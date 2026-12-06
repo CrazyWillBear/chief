@@ -6,13 +6,14 @@ them sqlite-vec/model2vec) to the moment the recall hook actually fires, so boot
 never pays for the vector stack. Recall is owner-gated first of all: a non-owner
 turn (a monitor/cron ``system`` wake, a stranger) never reaches the vault, save
 a ``system`` wake on a thread the owner listed in ``ambient_threads``. Even
-there only pointers (path + heading) are injected: excerpts of note bodies are for
-owner turns alone.
+there only pointers (path + heading) are injected: pinned notes and excerpts of
+note bodies are for owner turns alone.
 
 ``ambient_threads`` lists *wake sessions*, not content sources: the check is on
 the thread a ``system`` wake lands in. Every monitor or schedule whose wake
 targets a listed thread gets recall, whichever thread its triggering text came
-from (a stranger's chat included), and that text is the recall query.
+from (a stranger's chat included), and that text is the recall query. Pinned notes
+(``pinned_notes``) ride every owner turn, ignoring the ``ambient_n`` cadence.
 
 The relevance gate is core's classifier primitive, reached through
 ``context.classifier`` — the package configures no judge model of its own, so
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chief_obsidian_memory.config import MemorySettings, index_home_for
+from chief_obsidian_memory.pinned import pinned_block
 
 if TYPE_CHECKING:
     from chief.hooks import HookContext, PackageHookRegistrar, TurnContext
@@ -66,25 +68,34 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # vault data never enters a non-owner turn and a refused turn never
         # advances any cadence or reaches the thread. The one exception is a
         # system wake on an ambient_threads thread, which recalls and counts,
-        # but sees pointers only: bodies are owner-only.
+        # but sees pointers only: bodies and pinned notes are owner-only.
         if not _recall_allowed(turn, settings):
             return None
         counters[turn.thread_key] = counters.get(turn.thread_key, 0) + 1
-        if (counters[turn.thread_key] - 1) % settings.ambient_n != 0:
-            return None
         vault = _vault(settings)
         if vault is None:
             return None
         owner = turn.sender == "owner"
-        # Broad catch on purpose: an embedding, classifier or provider bug must
-        # cost the turn its recall nudge, not the turn; logged with the traceback.
-        try:
-            return await _recall(
-                context, settings, index_home, vault, turn, build_lock, owner
-            )
-        except Exception:
-            logger.exception("obsidian-memory recall failed on %s", turn.thread_key)
-            return None
+        # Each block is its own failure boundary: pinned notes are the standing
+        # context, so neither a pinned-read nor a recall failure may cost the
+        # owner the other. Broad catch on purpose (an embedding, classifier or
+        # provider bug must not abort the turn); logged with the traceback.
+        pinned = None
+        if owner and settings.pinned_notes:
+            try:
+                pinned = await asyncio.to_thread(pinned_block, vault, settings)
+            except Exception:
+                logger.exception("obsidian-memory pinned notes failed")
+        ambient = None
+        if (counters[turn.thread_key] - 1) % settings.ambient_n == 0:
+            try:
+                ambient = await _recall(
+                    context, settings, index_home, vault, turn, build_lock, owner
+                )
+            except Exception:
+                logger.exception("obsidian-memory recall failed on %s", turn.thread_key)
+        blocks = [block for block in (pinned, ambient) if block]
+        return "\n\n".join(blocks) or None
 
     @hooks.session_start
     async def reminder(_turn: TurnContext) -> str | None:
