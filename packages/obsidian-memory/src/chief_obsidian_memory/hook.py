@@ -5,23 +5,26 @@ config only — and defers every heavy import (the index, the gate, and through
 them sqlite-vec/model2vec) to the moment the recall hook actually fires, so boot
 never pays for the vector stack. Recall is owner-gated first of all: a non-owner
 turn (a monitor/cron ``system`` wake, a stranger) never reaches the vault, save
-a ``system`` wake on a thread the owner listed in ``ambient_threads``.
+a ``system`` wake on a thread the owner listed in ``ambient_threads``. Even
+there only pointers (path + heading) are injected: excerpts of note bodies are for
+owner turns alone.
 
 ``ambient_threads`` lists *wake sessions*, not content sources: the check is on
 the thread a ``system`` wake lands in. Every monitor or schedule whose wake
 targets a listed thread gets recall, whichever thread its triggering text came
-from (a stranger's chat included), and that text is the recall query. What the
-session sees is still pointers only, never note bodies.
+from (a stranger's chat included), and that text is the recall query.
 
 The relevance gate is core's classifier primitive, reached through
 ``context.classifier`` — the package configures no judge model of its own, so
 the prompt lives in an owner-editable ``classifiers/memory-relevance.md``.
-Recall emits pointers (path + heading) and never note bodies; see ``judge``.
+Recall is tiered by the gate's 0-1 score: pointers (path + heading) by default,
+and a capped excerpt of the chunk only above ``inject_threshold``; see ``judge``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,6 +34,8 @@ from chief_obsidian_memory.config import MemorySettings, index_home_for
 if TYPE_CHECKING:
     from chief.hooks import HookContext, PackageHookRegistrar, TurnContext
     from chief_obsidian_memory.retrieval import SearchHit
+
+logger = logging.getLogger(__name__)
 
 STANDING_REMINDER = (
     "You keep an Obsidian memory vault. To recall, call the `shell` tool with "
@@ -60,7 +65,8 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # Owner-gate + cadence stay on the event loop, first and cheap: private
         # vault data never enters a non-owner turn and a refused turn never
         # advances any cadence or reaches the thread. The one exception is a
-        # system wake on an ambient_threads thread, which recalls and counts.
+        # system wake on an ambient_threads thread, which recalls and counts,
+        # but sees pointers only: bodies are owner-only.
         if not _recall_allowed(turn, settings):
             return None
         counters[turn.thread_key] = counters.get(turn.thread_key, 0) + 1
@@ -69,7 +75,16 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         vault = _vault(settings)
         if vault is None:
             return None
-        return await _recall(context, settings, index_home, vault, turn, build_lock)
+        owner = turn.sender == "owner"
+        # Broad catch on purpose: an embedding, classifier or provider bug must
+        # cost the turn its recall nudge, not the turn; logged with the traceback.
+        try:
+            return await _recall(
+                context, settings, index_home, vault, turn, build_lock, owner
+            )
+        except Exception:
+            logger.exception("obsidian-memory recall failed on %s", turn.thread_key)
+            return None
 
     @hooks.session_start
     async def reminder(_turn: TurnContext) -> str | None:
@@ -96,6 +111,7 @@ async def _recall(
     vault: Path,
     turn: TurnContext,
     build_lock: threading.Lock,
+    allow_bodies: bool,
 ) -> str | None:
     from chief_obsidian_memory.judge import format_transcript, run_judge
 
@@ -108,13 +124,14 @@ async def _recall(
     candidates = await asyncio.to_thread(
         _fetch_candidates, vault, index_home, settings, turn.user_text, build_lock
     )
-    transcript = format_transcript(turn.messages, turn.user_text, settings.window)
+    transcript = format_transcript(turn.messages, turn.user_text, settings)
     return await run_judge(
         context.classifier,
         transcript,
         candidates,
-        settings.injection_cap_tokens,
+        settings,
         vault,
+        allow_bodies=allow_bodies,
     )
 
 

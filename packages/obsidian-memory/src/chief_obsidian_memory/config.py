@@ -54,14 +54,15 @@ def index_home_for(data_dir: Path) -> Path:
 class MemorySettings:
     """How the package indexes and recalls: cadence, scope, and the models.
 
-    ``ambient_n`` — the ambient recall hook fires every Nth owner turn.
+    ``ambient_n`` — the ambient recall hook fires every Nth allowed turn.
     ``window`` — transcript messages the relevance gate sees. ``top_k`` —
     candidates pre-fetched per query, and so also the number of gate calls per
-    firing; small on purpose now that recall emits pointers rather than note
-    bodies. Four rather than two because retrieval is hybrid — the hook's
+    firing; small on purpose because each candidate costs one classifier call.
+    Four rather than two because retrieval is hybrid — the hook's
     ``ambient_candidates`` reserves half its slots for literal matches, so four
     is the smallest split giving each half more than one candidate.
-    ``injection_cap_tokens`` — backstop ceiling on the pointer nudge.
+    ``injection_cap_tokens`` — ceiling on the whole tiered recall block
+    (excerpts and pointers).
     ``include``/``exclude`` — vault-relative path prefixes gating what indexes;
     an ``exclude`` entry with ``*``, ``?`` or ``[`` is a glob matched against the
     whole path and the file name (the defaults ``*.bak`` and ``*.bak.*`` skip
@@ -73,8 +74,8 @@ class MemorySettings:
     ``ambient_threads`` — thread_keys (e.g. a group chat the owner is in) where
     ambient recall also fires on ``system`` wakes, i.e. monitor wakes carrying
     other members' messages. Opt-in per thread, owner-granted: the session sees
-    pointers into the private vault there. Empty (the default) keeps recall
-    owner-turn-only everywhere.
+    pointers (never excerpts) into the private vault there.
+    Empty (the default) keeps recall owner-turn-only everywhere.
 
     ``auto_refresh`` — whether every ``search`` first runs the cheap mtime-gated
     sweep that keeps the index current (new/changed/deleted notes), so recall
@@ -84,10 +85,20 @@ class MemorySettings:
     home). Defaults to 60s so a burst of searches over a large vault does not
     re-scan on every one; set ``0`` to sweep on literally every search.
 
+    Recall is tiered by the gate's 0-1 score: ``>= inject_threshold`` injects a
+    capped excerpt (``excerpt_tokens``) of the matched chunk, ``>=
+    pointer_threshold`` emits a ``path :: heading`` pointer, below drops it.
+    ``injection_cap_tokens`` stays the backstop over the whole block. The gate's
+    payload is bounded by ``window`` (messages, at most 50 even for ``0``);
+    per-message and candidate-text caps are fixed in ``judge``. Excerpts reach
+    owner turns only: on an ``ambient_threads`` wake the strong tier degrades to
+    pointers. Excerpts also need the ``memory-relevance`` definition to declare
+    ``scores``.
+
     The gate's model is not configured here: it is the ``model:`` field of the
     ``memory-relevance`` classifier definition, which the install seeds to a
     fast OpenRouter model (``openai/gpt-4.1-nano``) rather than the daemon's
-    ``default_classifier`` role — a binary gate does not need the agent's big
+    ``default_classifier`` role — a scored gate does not need the agent's big
     model, and that role often routes over a serializing proxy.
     """
 
@@ -103,6 +114,9 @@ class MemorySettings:
     ambient_threads: tuple[str, ...] = ()
     auto_refresh: bool = True
     refresh_min_interval_s: float = 60.0
+    inject_threshold: float = 0.8
+    pointer_threshold: float = 0.5
+    excerpt_tokens: int = 250
 
     @classmethod
     def from_config(cls, mapping: Mapping[str, Any] | None) -> "MemorySettings":
@@ -116,6 +130,9 @@ class MemorySettings:
 
         Returns:
             The settings.
+
+        Raises:
+            ValueError: If ``ambient_n`` is below 1 (it is a modulus).
         """
         raw = dict(mapping or {})
         known = {f.name for f in fields(cls)}
@@ -124,4 +141,9 @@ class MemorySettings:
             if key not in known:
                 continue
             kwargs[key] = tuple(value) if key in _TUPLE_KEYS else value
-        return cls(**kwargs)
+        settings = cls(**kwargs)
+        if settings.ambient_n < 1:
+            raise ValueError(
+                f"obsidian_memory.ambient_n must be >= 1, got {settings.ambient_n}"
+            )
+        return settings

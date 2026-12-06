@@ -1,5 +1,6 @@
 """Ambient recall hook: counter cadence, owner-gating, per-candidate relevance
-gate, and pointer-only injection.
+gate, and pointer-tier injection (the LLM fallback never reaches the body tier;
+tiering itself is covered in test_obsidian_memory_tiered).
 
 Drives the real hook against a real HookRegistry and (for injection) a real
 Session, with the gate and the turn on separate FakeProviders so their scripts
@@ -338,6 +339,7 @@ def test_gate_payload_names_the_half_that_found_the_candidate() -> None:
 
 
 async def test_run_judge_truncates_to_the_token_cap(tmp_path: Path) -> None:
+    from chief_obsidian_memory.config import MemorySettings
     from chief_obsidian_memory.judge import run_judge
     from chief_obsidian_memory.retrieval import SearchHit
 
@@ -347,14 +349,16 @@ async def test_run_judge_truncates_to_the_token_cap(tmp_path: Path) -> None:
         _classifier(judge, tmp_path),
         "transcript",
         [huge],
-        cap_tokens=10,
+        settings=MemorySettings(injection_cap_tokens=10),
         vault=tmp_path,
+        allow_bodies=True,
     )
     assert out is not None
     assert len(out) <= 10 * 4 + 1  # cap in chars, plus the ellipsis
 
 
 async def test_irrelevant_candidates_are_dropped(tmp_path: Path) -> None:
+    from chief_obsidian_memory.config import MemorySettings
     from chief_obsidian_memory.judge import run_judge
     from chief_obsidian_memory.retrieval import SearchHit
 
@@ -367,8 +371,9 @@ async def test_irrelevant_candidates_are_dropped(tmp_path: Path) -> None:
         _classifier(judge, tmp_path),
         "transcript",
         hits,
-        cap_tokens=1500,
+        settings=MemorySettings(),
         vault=tmp_path,
+        allow_bodies=True,
     )
     assert out is not None
     assert "roof.md" in out
