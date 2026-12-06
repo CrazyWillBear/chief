@@ -498,6 +498,7 @@ class Dispatcher:
                 on_begin=on_begin,
                 on_interim=on_interim,
                 on_reasoning=on_reasoning,
+                is_group=message.is_group,
                 ticket=ticket,
                 at=message.at,
                 images=message.attachments,

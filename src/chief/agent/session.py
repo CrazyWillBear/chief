@@ -164,6 +164,7 @@ class Session:
         ticket: TurnTicket | None = None,
         at: float | None = None,
         images: tuple[str, ...] = (),
+        is_group: bool | None = None,
     ) -> TurnResult:
         """Queue one user turn and run it once it holds the thread.
 
@@ -190,6 +191,8 @@ class Session:
                 with when it was read too if the wait passed
                 ``BACKLOG_SECONDS``.
             images: Photo paths the turn carries (``provider.images``).
+            is_group: Whether the channel knows this is a group chat (None when
+                unknown), carried to the context hooks.
 
         Returns:
             The turn's result, once the model finishes its reply.
@@ -220,6 +223,7 @@ class Session:
                         ticket,
                         at,
                         images,
+                        is_group,
                     )
                 finally:
                     try:
@@ -240,6 +244,7 @@ class Session:
         ticket: TurnTicket | None = None,
         at: float | None = None,
         images: tuple[str, ...] = (),
+        is_group: bool | None = None,
     ) -> TurnResult:
         user = user_message(user_text, at, images, sender)
         model = self.model
@@ -249,7 +254,7 @@ class Session:
                 return await refuse_over_budget(self._commit, user, status)
             model = self._downgrade_model
         await self._maybe_compact(on_compact)
-        system = await self._assemble_system(user_text, sender)
+        system = await self._assemble_system(user_text, sender, is_group)
         # The user turn is persisted up front — before the model even starts —
         # so it's never lost to a mid-turn crash; the assistant/tool messages
         # the loop produces persist as they land (`_live_append`), not batched
@@ -325,7 +330,9 @@ class Session:
         notice = "\n".join(filter(None, (result.notice, *result.notes)))
         return replace(result, notice=notice)
 
-    async def _assemble_system(self, user_text: str, sender: str) -> str:
+    async def _assemble_system(
+        self, user_text: str, sender: str, is_group: bool | None = None
+    ) -> str:
         """Compose the system prompt fresh each turn, never persisting it."""
         first_turn = not self._session_started
         self._session_started = True
@@ -338,6 +345,7 @@ class Session:
             sender=sender,
             thread_key=self.thread_key,
             channel=self._origin_channel,
+            is_group=is_group,
         )
         return await assemble_system(
             base=self._base_system(),
