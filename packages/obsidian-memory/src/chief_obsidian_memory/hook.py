@@ -124,7 +124,7 @@ async def _recall(
     build_lock: threading.Lock,
     allow_bodies: bool,
 ) -> str | None:
-    from chief_obsidian_memory.judge import format_transcript, run_judge
+    from chief_obsidian_memory.judge import format_transcript, run_judge, turn_header
 
     # The heavy, blocking work — opening the store, a possible full vault build
     # (embedding every chunk, worst case a model2vec weight download), and the
@@ -135,7 +135,8 @@ async def _recall(
     candidates = await asyncio.to_thread(
         _fetch_candidates, vault, index_home, settings, turn.user_text, build_lock
     )
-    transcript = format_transcript(turn.messages, turn.user_text, settings)
+    header = turn_header(turn.sender, turn.thread_key, settings)
+    transcript = format_transcript(turn.messages, turn.user_text, settings, header)
     return await run_judge(
         context.classifier,
         transcript,

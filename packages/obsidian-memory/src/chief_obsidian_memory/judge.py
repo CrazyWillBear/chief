@@ -21,10 +21,17 @@ Deliberate shapes here:
   (``excerpt_tokens``), the inject section gets at most two thirds of
   ``injection_cap_tokens`` so pointers are never crowded out, and the whole
   block is capped by ``injection_cap_tokens`` as a backstop.
-- **Bounded payload.** The classifier input caps each transcript message, the
-  candidate text and the message count (even for ``window: 0``), so one call is
-  at most about 28k characters (roughly 7k tokens) however long the
-  conversation or the note.
+- **Bounded payload.** The classifier input caps each transcript message
+  (500 chars), the incoming turn (2000), the candidate text and the message
+  count (even for ``window: 0``), so one call is at most about 31k characters
+  (roughly 8k tokens): 50 x ~515 transcript + 2k incoming + ~0.3k header +
+  ~2.3k candidate, however long the conversation or the note.
+- **Plain text only, with orientation.** The transcript keeps user/assistant
+  text; tool calls and tool results are skipped (they are bulky and say little
+  about what the conversation is about), list content contributes only its text
+  parts. A header gives today's date, the thread kind and the sender, and each
+  candidate carries its note title and last-modified date, so the scorer can
+  judge recency and who is speaking.
 
 The candidates are already ranked upstream, so this does no re-ranking: the
 gate only removes and tiers, and search order survives within each tier. Each
@@ -35,8 +42,10 @@ keyword, or both), because those are different kinds of evidence.
 import asyncio
 import logging
 import math
+import re
+from datetime import date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from chief.classifiers import Classifier
 from chief_obsidian_memory.clip import CHARS_PER_TOKEN, clip_chars, clip_tokens
@@ -58,6 +67,10 @@ _PATH_CHARS = 300
 
 # Payload bounds on one gate call (see the module docstring).
 _MESSAGE_CHARS = 500
+_INCOMING_CHARS = 2000
+_TITLE_CHARS = 200
+_TITLE_SCAN_BYTES = 4096
+_H1 = re.compile(r"^# +(.+?)\s*$", re.MULTILINE)
 _CANDIDATE_CHARS = 1500
 _MAX_MESSAGES = 50
 
@@ -80,16 +93,54 @@ _POINTER_HEADER = (
 )
 
 
-def format_transcript(
-    messages: list[dict[str, object]], user_text: str, settings: MemorySettings
+def turn_header(
+    sender: str,
+    thread_key: str,
+    settings: MemorySettings,
+    today: date | None = None,
 ) -> str:
-    """Render the recent messages plus the incoming turn as one bounded block.
+    """One orientation line: today's date, the kind of thread and who is speaking.
+
+    The hook knows the sender (``owner``, ``system`` or a stranger id) and the
+    thread key, not a group flag; a system wake on an ``ambient_threads`` thread
+    is the owner's group-chat case, so that is how a group chat is recognised.
 
     Args:
-        messages: The thread's transcript messages.
+        sender: The incoming turn's origin.
+        thread_key: The thread the turn lands in.
+        settings: Supplies ``ambient_threads``.
+        today: Override for tests; defaults to the local date.
+
+    Returns:
+        The header line.
+    """
+    day = (today or date.today()).isoformat()
+    if sender == "owner":
+        kind, who = "owner chat", "owner"
+    elif sender == "system":
+        group = thread_key in settings.ambient_threads
+        kind = "group chat (system wake)" if group else "system wake"
+        who = "system (monitor/cron; the quoted text is from others)"
+    else:
+        kind, who = "contact chat", f"contact {clip_chars(sender, 80)}"
+    return f"Today is {day}. Thread: {kind}. Incoming turn from: {who}."
+
+
+def format_transcript(
+    messages: list[dict[str, object]],
+    user_text: str,
+    settings: MemorySettings,
+    header: str | None = None,
+) -> str:
+    """Render the recent plain-text messages plus the incoming turn as one block.
+
+    Args:
+        messages: The thread's transcript messages. Tool results, tool calls
+            and messages with no text are skipped.
         user_text: The incoming turn's text.
         settings: Supplies ``window`` (latest messages kept; 0 means the
             ``_MAX_MESSAGES`` ceiling, which also caps any larger value).
+        header: Optional orientation line (see :func:`turn_header`).
 
     Returns:
         The transcript text.
@@ -97,14 +148,18 @@ def format_transcript(
     window = (
         min(settings.window, _MAX_MESSAGES) if settings.window > 0 else _MAX_MESSAGES
     )
-    recent = messages[-window:]
-    cap = _MESSAGE_CHARS
-    lines = ["Conversation so far:"]
-    lines += [
-        f"{m.get('role', '?')}: {clip_chars(_text_of(m.get('content')), cap)}"
-        for m in recent
+    spoken = [
+        (str(m["role"]), text)
+        for m in messages
+        if m.get("role") in ("user", "assistant")
+        and (text := _text_of(m.get("content")))
     ]
-    lines.append(f"user (incoming): {clip_chars(user_text, cap)}")
+    lines = [header] if header else []
+    lines.append("Conversation so far:")
+    lines += [
+        f"{role}: {clip_chars(text, _MESSAGE_CHARS)}" for role, text in spoken[-window:]
+    ]
+    lines.append(f"user (incoming): {clip_chars(user_text, _INCOMING_CHARS)}")
     return "\n".join(lines)
 
 
@@ -140,8 +195,13 @@ async def run_judge(
     inject_at = (
         settings.inject_threshold if allow_bodies and declares_scores else math.inf
     )
+    # A few small head reads (top_k notes, <=4 KB each): cheaper than a thread hop.
+    metas = [note_meta(vault, h) for h in candidates]
     scores = await asyncio.gather(
-        *(_score(classifier, transcript, hit) for hit in candidates)
+        *(
+            _score(classifier, transcript, hit, meta)
+            for hit, meta in zip(candidates, metas, strict=True)
+        )
     )
     strong = [h for h, s in zip(candidates, scores, strict=True) if s >= inject_at]
     weak = [
@@ -154,22 +214,59 @@ async def run_judge(
     return _assemble(strong, weak, vault, settings)
 
 
-async def _score(classifier: Classifier, transcript: str, hit: "SearchHit") -> float:
+async def _score(
+    classifier: Classifier,
+    transcript: str,
+    hit: "SearchHit",
+    meta: "NoteMeta | None" = None,
+) -> float:
     """Score one candidate; any failure drops it (0.0) without losing the rest."""
     try:
-        return await classifier.score(CLASSIFIER_NAME, _payload(transcript, hit))
+        return await classifier.score(CLASSIFIER_NAME, _payload(transcript, hit, meta))
     except Exception:  # Deliberate boundary: one bad call must not cost the others.
         logger.exception("memory-relevance scoring failed for %s", hit.note_path)
         return 0.0
 
 
-def _payload(transcript: str, hit: "SearchHit") -> str:
+class NoteMeta(NamedTuple):
+    """A candidate note's title and last-modified date (ISO), either may be empty."""
+
+    title: str
+    modified: str
+
+
+def note_meta(vault: Path, hit: "SearchHit") -> NoteMeta:
+    """Read a candidate's title (first H1, else file stem) and modified date.
+
+    Never raises: an unreadable or vanished file just yields the stem and no date.
+    """
+    path = vault / hit.note_path
+    title = Path(hit.note_path).stem
+    modified = ""
+    try:
+        modified = datetime.fromtimestamp(path.stat().st_mtime).date().isoformat()
+        with path.open("rb") as handle:
+            head = handle.read(_TITLE_SCAN_BYTES).decode("utf-8", "ignore")
+        found = _H1.search(head)
+        if found:
+            title = found.group(1)
+    except OSError:
+        pass
+    return NoteMeta(title, modified)
+
+
+def _payload(transcript: str, hit: "SearchHit", meta: NoteMeta | None = None) -> str:
     """Build the classifier input: the transcript, then the bounded candidate."""
     # Transcript first, candidate last: every candidate in a run shares the
     # transcript prefix, so the provider can cache it across the concurrent calls.
+    label = ""
+    if meta is not None:
+        label = f"Title: {clip_chars(meta.title, _TITLE_CHARS)}\n"
+        if meta.modified:
+            label += f"Last modified: {meta.modified}\n"
     return (
         f"{transcript}\n\nCandidate note (matched by "
-        f"{_MATCHED_BY.get(hit.source, hit.source)}):\n"
+        f"{_MATCHED_BY.get(hit.source, hit.source)}):\n{label}"
         f"{clip_chars(hit.note_path, _PATH_CHARS)} :: "
         f"{clip_chars(hit.heading, _HEADING_CHARS)}\n"
         f"{clip_chars(hit.text, _CANDIDATE_CHARS)}"
@@ -208,4 +305,16 @@ def _excerpt(hit: "SearchHit", vault: Path, settings: MemorySettings) -> str:
 
 
 def _text_of(content: object) -> str:
-    return content if isinstance(content, str) else str(content)
+    """Plain text of a message: a string as is, a list's text parts only."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            p["text"]
+            for p in content
+            if isinstance(p, dict)
+            and p.get("type") == "text"
+            and isinstance(p.get("text"), str)
+        ]
+        return "\n".join(parts).strip()
+    return ""
