@@ -64,18 +64,27 @@ matches.
 ## Ambient recall (automatic)
 
 Every few owner turns, a `<hook source="obsidian-memory">` block may appear in
-your context listing a few notes that passed the `memory-relevance` gate.
+your context with notes that passed the `memory-relevance` gate, scored 0-1:
 
-Those are **pointers, not content** — an absolute path and a heading, nothing
-more. If a note looks like it would help, open the path directly with `read_file`;
-if it doesn't, ignore it and say nothing. Never claim to know what a note says on
-the strength of its heading alone: you have not read it yet.
+- **Strong matches** (owner turns only; score at or above `inject_threshold`,
+  default 0.8) arrive
+  as `path :: heading` plus a capped **excerpt** of the matched chunk. The
+  excerpt may be partial; open the path if you need the rest.
+- **Plausible matches** (at or above `pointer_threshold`, default 0.5) arrive as
+  a **pointer** only: an absolute path and a heading. Open it with `read_file`
+  if it would help; otherwise ignore it. Never claim to know what a pointed-at
+  note says: you have not read it.
+- **Pinned notes** (`obsidian_memory.pinned_notes`) are a separate, labeled block
+  injected on *every owner* turn, not just the cadence ones. It is standing
+  context, e.g. a current-activity note. Treat it as true as of its last edit.
 
 The block fires **only on owner turns** — never on a monitor/cron wake or a
 stranger — because the vault is private. The one exception is the owner's
 `obsidian_memory.ambient_threads` list: any monitor or schedule wake that lands
 in a listed thread gets recall, whatever thread the triggering text came from,
-and that text is the query. You never need to trigger it; it is not a tool.
+and that text is the query. There you get pointers only: no excerpts and no
+pinned notes, which are for owner turns alone. You never need to
+trigger it; it is not a tool.
 
 ## Saving — conventions (capability follows config)
 
@@ -109,3 +118,29 @@ for its running context (members, inside jokes, events).
   wakes comes from `data/contacts.yaml`, so add them there too.
 
 See `packages/obsidian-memory/docs/best-practices.md` for vault-layout options.
+
+## Memory sweep (scheduled)
+
+Live saving catches what is said in the moment; a **memory sweep** catches the
+rest. It is a scheduled, fresh-context session (e.g. nightly, with `fresh`
+set so each run starts clean) whose prompt tells it to review the day's
+conversations and fold what is durable into the vault. Needs writable paths.
+
+1. Read the day's conversations (every thread the owner uses, group chats
+   included) and the notes they touch; search before writing so you update
+   rather than duplicate.
+2. Update contact/person notes with new durable facts (interests, plans,
+   relationships, handles), the pinned current-activity note (rewrite it to what
+   is true now: what the owner is working on, upcoming plans, open threads; drop
+   what has gone stale), and other durable facts (decisions, preferences,
+   projects), each in its natural note.
+3. Write **atomic, linked** notes: one idea per note, `[[wikilinks]]` to the
+   people and projects involved, a clear `# Title`.
+4. **Honor opt-outs.** If anyone said not to save something ("don't save this",
+   "off the record", "keep this between us"), save nothing from that passage,
+   not even paraphrased, and do not mention it in the sweep's output.
+5. **Never store secrets**: passwords, tokens, API keys, one-time codes, full
+   card or account numbers, or similar. Record that something exists and where
+   it lives (e.g. "in the password manager"), never its value.
+6. Skip transient chatter. When a fact is uncertain, say so in the note or
+   leave it out rather than state it as true.
