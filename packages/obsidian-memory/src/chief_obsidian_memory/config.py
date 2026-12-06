@@ -10,7 +10,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
-_DEFAULT_EXCLUDE = (".obsidian/", "templates/", "attachments/")
+_DEFAULT_EXCLUDE = (".obsidian/", "templates/", "attachments/", "*.bak", "*.bak.*")
 _TUPLE_KEYS = (
     "include",
     "exclude",
@@ -62,7 +62,10 @@ class MemorySettings:
     ``ambient_candidates`` reserves half its slots for literal matches, so four
     is the smallest split giving each half more than one candidate.
     ``injection_cap_tokens`` — backstop ceiling on the pointer nudge.
-    ``include``/``exclude`` — vault-relative path prefixes gating what indexes.
+    ``include``/``exclude`` — vault-relative path prefixes gating what indexes;
+    an ``exclude`` entry with ``*``, ``?`` or ``[`` is a glob matched against the
+    whole path and the file name (the defaults ``*.bak`` and ``*.bak.*`` skip
+    backup files).
     ``vault_paths`` — the vault root; only the first entry is used (the code
     is single-vault end-to-end). ``writable_paths`` — where the agent
     may save notes (capability follows config; empty means read-only).

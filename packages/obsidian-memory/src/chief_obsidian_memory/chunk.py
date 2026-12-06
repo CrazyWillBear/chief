@@ -3,12 +3,14 @@
 A note is split at its Markdown headings: each heading plus the body beneath it
 (down to the next heading) is one chunk, carrying its note path and heading as
 metadata. Any content before the first heading becomes a leading, heading-less
-chunk. Iteration honors the include/exclude path prefixes from the settings.
+chunk. Iteration honors the include/exclude path prefixes (and exclude globs)
+from the settings.
 """
 
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 
 from chief_obsidian_memory.config import MemorySettings
@@ -113,4 +115,12 @@ def in_scope(rel: str, settings: MemorySettings) -> bool:
     """
     if settings.include and not rel.startswith(settings.include):
         return False
-    return not rel.startswith(settings.exclude)
+    return not any(_excluded(rel, entry) for entry in settings.exclude)
+
+
+def _excluded(rel: str, entry: str) -> bool:
+    # An entry with glob characters matches the whole path or just the file
+    # name; a plain entry stays a path prefix, so existing configs are unchanged.
+    if any(char in entry for char in "*?["):
+        return fnmatch(rel, entry) or fnmatch(rel.rsplit("/", 1)[-1], entry)
+    return rel.startswith(entry)
