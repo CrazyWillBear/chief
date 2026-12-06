@@ -1,0 +1,185 @@
+"""Classifier definitions: the markdown files, their parser and validator.
+
+A definition is a markdown file in the classifiers dir (YAML frontmatter: name,
+description, labels, optional model and ``scores``; body: the prompt).
+"""
+
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from chief import frontmatter
+
+logger = logging.getLogger(__name__)
+
+
+class _LabelSafeLoader(yaml.SafeLoader):  # type: ignore[misc]
+    """Load YAML with unquoted ``YES``/``NO`` kept as label strings."""
+
+
+# Cut the bool resolver down to true/false so ``labels: [YES, NO]`` stays strings.
+_LabelSafeLoader.yaml_implicit_resolvers = {
+    ch: [(tag, rx) for tag, rx in resolvers if tag != "tag:yaml.org,2002:bool"]
+    for ch, resolvers in _LabelSafeLoader.yaml_implicit_resolvers.items()
+}
+_LabelSafeLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:bool",
+    re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+    list("tTfF"),
+)
+
+
+@dataclass(frozen=True)
+class ClassifierDef:
+    """One parsed classifier definition file."""
+
+    name: str
+    description: str
+    labels: tuple[str, ...]
+    prompt: str
+    model: str | None
+    scores: dict[str, float] = field(default_factory=dict)
+
+    def score_of(self, label: str) -> float:
+        """Map a label to its 0-1 score.
+
+        Args:
+            label: One of the declared labels.
+
+        Returns:
+            The declared score; else 1.0 for the first label, 0.0 for the rest.
+        """
+        if label in self.scores:
+            return self.scores[label]
+        return 1.0 if self.labels and label == self.labels[0] else 0.0
+
+
+class ClassifierError(RuntimeError):
+    """A classifier could not resolve a valid label (unknown name, no match)."""
+
+
+class ClassifierRegistry:
+    """Scans the classifiers dir for definitions."""
+
+    def __init__(self, root: Path) -> None:
+        """Point the registry at a classifiers directory.
+
+        Args:
+            root: Directory holding the ``*.md`` definitions.
+        """
+        self._root = root
+
+    def scan(self) -> list[ClassifierDef]:
+        """Parse every definition file in the directory.
+
+        Returns:
+            The definitions, sorted by file name; files without frontmatter are
+            skipped.
+        """
+        return [d for f in sorted(self._root.glob("*.md")) if (d := _parse(f))]
+
+    def get(self, name: str) -> ClassifierDef | None:
+        """Look up a definition by name.
+
+        Args:
+            name: The classifier's name.
+
+        Returns:
+            The definition, or None when no file declares that name.
+        """
+        return next((d for d in self.scan() if d.name == name), None)
+
+
+def _parse(path: Path) -> ClassifierDef | None:
+    try:
+        meta, body = frontmatter.parse(path.read_text(), _LabelSafeLoader)
+    except frontmatter.FrontmatterError:
+        return None
+    labels = tuple(str(label) for label in (meta.get("labels") or ()))
+    return ClassifierDef(
+        name=str(meta.get("name") or path.stem),
+        description=str(meta.get("description") or "").strip(),
+        labels=labels,
+        prompt=body.strip(),
+        model=meta.get("model"),
+        scores=_parse_scores(path, meta.get("scores"), labels),
+    )
+
+
+def _parse_scores(path: Path, raw: object, labels: tuple[str, ...]) -> dict[str, float]:
+    """Keep well-formed ``label: 0-1 number`` entries for declared labels only."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        logger.warning("classifier %s: 'scores' is not a mapping; ignored", path)
+        return {}
+    scores: dict[str, float] = {}
+    for key, value in raw.items():
+        if (
+            key in labels
+            and isinstance(value, int | float)
+            and not isinstance(value, bool)
+            and 0 <= value <= 1
+        ):
+            scores[key] = float(value)
+        else:
+            logger.warning(
+                "classifier %s: bad scores entry %r: %r; skipped", path, key, value
+            )
+    return scores
+
+
+def validate(root: Path) -> list[str]:
+    """Check the well-formedness of every classifier definition under a directory.
+
+    Args:
+        root: Directory of ``*.md`` definitions; ``README.md`` is skipped.
+
+    Returns:
+        One message per problem; empty means each file has YAML frontmatter with
+        a non-empty name, description and labels list, plus a non-empty body.
+    """
+    # The self-edit done-check calls this, so a bogus write is rolled back.
+    problems: list[str] = []
+    for path in sorted(root.glob("*.md")):
+        if path.name == "README.md":
+            continue
+        problems.extend(_validate_classifier(path))
+    return problems
+
+
+def _validate_classifier(path: Path) -> list[str]:
+    try:
+        meta, body = frontmatter.parse(path.read_text(), _LabelSafeLoader)
+    except frontmatter.FrontmatterError as exc:
+        return [f"{path}: {exc}"]
+    problems = frontmatter.common_problems(path, meta, body)
+    labels = meta.get("labels")
+    if not isinstance(labels, list) or not labels:
+        problems.append(f"{path}: 'labels' must be a non-empty list")
+    elif not all(isinstance(item, str) and item.strip() for item in labels):
+        problems.append(f"{path}: every label must be a non-empty string")
+    problems.extend(_validate_scores(path, meta.get("scores"), labels))
+    return problems
+
+
+def _validate_scores(path: Path, scores: object, labels: object) -> list[str]:
+    if scores is None:
+        return []
+    declared = labels if isinstance(labels, list) else []
+    if not isinstance(scores, dict):
+        return [f"{path}: 'scores' must be a mapping of label to 0-1 number"]
+    problems = [
+        f"{path}: scores key {k!r} is not a declared label"
+        for k in scores
+        if k not in declared
+    ]
+    problems += [
+        f"{path}: scores value for {k!r} must be a number from 0 to 1"
+        for k, v in scores.items()
+        if isinstance(v, bool) or not isinstance(v, int | float) or not 0 <= v <= 1
+    ]
+    return problems

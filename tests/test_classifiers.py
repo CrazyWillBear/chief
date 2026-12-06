@@ -227,3 +227,131 @@ def test_validate_flags_unclosed_and_non_mapping(tmp_path: Path) -> None:
     problems = validate(root)
     assert any("unclosed" in p and "closing" in p for p in problems)
     assert any("scalar" in p and "mapping" in p for p in problems)
+
+
+WITH_SCORES = """---
+name: graded
+description: Declares its own label scores.
+labels: [HIGH, MID, LOW]
+scores: {HIGH: 0.9, MID: 0.5}
+---
+How strong is it?
+"""
+
+
+def _noul(value: float) -> dict[str, object]:
+    return {"score": {"type": "noul", "noul": value}}
+
+
+async def test_score_asks_typesafe_a_noul_question(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    client, bodies = typesafe_stub(lambda state, qs: _noul(0.62))
+    provider = FakeProvider([])
+    classifier = Classifier(provider, registry, "m", typesafe=client)
+    assert await classifier.score("wake-judge", "the text") == 0.62
+    assert provider.models == []
+    question = bodies[0]["questions"]["score"]
+    assert question["type"] == "noul"
+    assert question["instructions"].startswith("Decide whether the instruction")
+    assert bodies[0]["state"] == {"text": "the text"}
+
+
+async def test_score_falls_back_to_first_label_is_one(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    client, _ = typesafe_stub(lambda state, qs: 400)
+    first = Classifier(FakeProvider([text_turn("YES")]), registry, "m", typesafe=client)
+    other = Classifier(FakeProvider([text_turn("NO")]), registry, "m", typesafe=client)
+    assert await first.score("wake-judge", "x") == 1.0
+    assert await other.score("wake-judge", "x") == 0.0
+
+
+async def test_score_without_typesafe_uses_the_model(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    client, bodies = typesafe_stub(lambda state, qs: _noul(0.1))
+    provider = FakeProvider([text_turn("YES")])
+    classifier = Classifier(provider, registry, "m", typesafe=client)
+    assert await classifier.score("wake-judge", "x", typesafe=False) == 1.0
+    assert bodies == []
+
+
+async def test_score_non_noul_answer_falls_back(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    client, _ = typesafe_stub(
+        lambda state, qs: {"score": {"type": "choice", "choice": "YES"}}
+    )
+    classifier = Classifier(
+        FakeProvider([text_turn("NO")]), registry, "m", typesafe=client
+    )
+    assert await classifier.score("wake-judge", "x") == 0.0
+
+
+async def test_score_honors_declared_label_scores(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, graded=WITH_SCORES)
+    replies = [text_turn("HIGH"), text_turn("MID"), text_turn("LOW")]
+    classifier = Classifier(FakeProvider(replies), registry, "m")
+    got = [await classifier.score("graded", "x") for _ in range(3)]
+    assert got == [0.9, 0.5, 0.0]
+
+
+async def test_score_raises_like_classify(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    bad = Classifier(FakeProvider([text_turn("?")] * 3), registry, "m")
+    with pytest.raises(ClassifierError):
+        await bad.score("wake-judge", "x")
+    with pytest.raises(ClassifierError):
+        await bad.score("missing", "x")
+
+
+def test_validate_flags_bad_scores(tmp_path: Path) -> None:
+    root = tmp_path / "classifiers"
+    root.mkdir()
+    (root / "ghost.md").write_text(
+        "---\nname: a\ndescription: d\nlabels: [A]\nscores: {Z: 0.5}\n---\nb\n"
+    )
+    (root / "range.md").write_text(
+        "---\nname: b\ndescription: d\nlabels: [A]\nscores: {A: 2}\n---\nb\n"
+    )
+    problems = validate(root)
+    assert any("ghost" in p and "scores" in p for p in problems)
+    assert any("range" in p and "scores" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    "scores", ["[1, 2]", "{HIGH: high}", "{HIGH: 2}", "{HIGH: true}", "5", "{1: 0.5}"]
+)
+def test_malformed_scores_never_break_scanning(tmp_path: Path, scores: str) -> None:
+    text = WITH_SCORES.replace("{HIGH: 0.9, MID: 0.5}", scores)
+    registry = make_classifiers(tmp_path, graded=text)
+    found = registry.get("graded")
+    assert found is not None and "HIGH" not in found.scores
+
+
+def test_malformed_score_entry_is_skipped_but_good_ones_kept(tmp_path: Path) -> None:
+    text = WITH_SCORES.replace("{HIGH: 0.9, MID: 0.5}", "{HIGH: 0.9, MID: nope}")
+    found = make_classifiers(tmp_path, graded=text).get("graded")
+    assert found is not None and found.scores == {"HIGH": 0.9}
+
+
+def test_scores_for_undeclared_labels_are_dropped(tmp_path: Path) -> None:
+    text = WITH_SCORES.replace("{HIGH: 0.9, MID: 0.5}", "{HIGH: 0.9, GHOST: 0.7}")
+    found = make_classifiers(tmp_path, graded=text).get("graded")
+    assert found is not None and found.scores == {"HIGH": 0.9}
+
+
+async def test_score_missing_answer_key_falls_back(tmp_path: Path) -> None:
+    from chief.typesafe import Answer
+
+    class Silent:
+        async def ask(self, *_a: object, **_k: object) -> dict[str, Answer]:
+            return {}
+
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    classifier = Classifier(
+        FakeProvider([text_turn("YES")]), registry, "m", typesafe=Silent()
+    )
+    assert await classifier.score("wake-judge", "x") == 1.0
+
+
+def test_score_of_without_labels_is_zero() -> None:
+    empty = ClassifierDef("e", "d", (), "p", None)
+    assert empty.score_of("X") == 0.0
