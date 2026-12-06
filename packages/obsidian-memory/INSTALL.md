@@ -153,6 +153,16 @@ Side effect: until the file is re-copied, recall is quieter (pointers, no
 excerpts) than the new defaults suggest. Re-copy the skill
 as well (same `cp` as below) for the memory-sweep section.
 
+## Upgrading to the group-chat flag
+
+Core now tells the hook whether a turn is in a known group chat
+(`TurnContext.is_group`, set by the iMessage adapter, unknown/None elsewhere).
+No config or file to re-copy. Behaviour change: in a group chat even an owner
+turn gets pointers only, never note excerpts or `pinned_notes`, and the gate's
+header says "group chat". Channels that cannot tell (None) behave as before.
+iMessage already routes group messages away from the owner path, so this closes
+the case defensively rather than changing today's iMessage behaviour.
+
 ## Upgrading from the chromadb release
 
 A box that already had this package needs these steps after the core update

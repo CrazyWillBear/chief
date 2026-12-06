@@ -7,7 +7,8 @@ never pays for the vector stack. Recall is owner-gated first of all: a non-owner
 turn (a monitor/cron ``system`` wake, a stranger) never reaches the vault, save
 a ``system`` wake on a thread the owner listed in ``ambient_threads``. Even
 there only pointers (path + heading) are injected: pinned notes and excerpts of
-note bodies are for owner turns alone.
+note bodies are for owner turns alone, and never in a group chat (a turn
+``TurnContext.is_group`` marks True gets pointers even from the owner).
 
 ``ambient_threads`` lists *wake sessions*, not content sources: the check is on
 the thread a ``system`` wake lands in. Every monitor or schedule whose wake
@@ -75,7 +76,11 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         vault = _vault(settings)
         if vault is None:
             return None
-        owner = turn.sender == "owner"
+        # Bodies and pinned notes: an owner turn in a direct chat only. A group
+        # chat (is_group True) gets pointers, even when the owner is speaking in
+        # it, because a group's replies are visible to everyone in it. None
+        # (the channel cannot tell) keeps the old behaviour, owner => bodies.
+        owner = turn.sender == "owner" and turn.is_group is not True
         # Each block is its own failure boundary: pinned notes are the standing
         # context, so neither a pinned-read nor a recall failure may cost the
         # owner the other. Broad catch on purpose (an embedding, classifier or
@@ -135,7 +140,7 @@ async def _recall(
     candidates = await asyncio.to_thread(
         _fetch_candidates, vault, index_home, settings, turn.user_text, build_lock
     )
-    header = turn_header(turn.sender, turn.thread_key, settings)
+    header = turn_header(turn.sender, turn.thread_key, settings, is_group=turn.is_group)
     transcript = format_transcript(turn.messages, turn.user_text, settings, header)
     return await run_judge(
         context.classifier,

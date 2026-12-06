@@ -14,7 +14,8 @@ Deliberate shapes here:
   rarely opens a pointer; in ``[pointer_threshold, inject_threshold)`` the
   line is ``path :: heading`` and the agent opens the note itself if it wants it.
   Two things fold the strong tier into pointers: ``allow_bodies=False`` (a
-  system wake on an ``ambient_threads`` thread, where the session must not see
+  system wake on an ``ambient_threads`` thread or any turn in a known group
+  chat, where the session must not see
   private note content) and a classifier definition that declares no ``scores``
   (an install whose old yes/no definition was never re-copied would otherwise
   turn a TypeSafe 1.0 into a body). The excerpt is capped
@@ -98,31 +99,39 @@ def turn_header(
     thread_key: str,
     settings: MemorySettings,
     today: date | None = None,
+    is_group: bool | None = None,
 ) -> str:
     """One orientation line: today's date, the kind of thread and who is speaking.
 
-    The hook knows the sender (``owner``, ``system`` or a stranger id) and the
-    thread key, not a group flag; a system wake on an ``ambient_threads`` thread
-    is the owner's group-chat case, so that is how a group chat is recognised.
+    ``is_group`` (from the channel, via ``TurnContext``) is authoritative when
+    known: True is a group chat whoever speaks; False makes a stranger's thread
+    a contact chat. When it is None (the channel cannot tell) a system wake on an
+    ``ambient_threads`` thread is the group-chat case, and a stranger is labelled
+    a contact chat as before.
 
     Args:
         sender: The incoming turn's origin.
         thread_key: The thread the turn lands in.
         settings: Supplies ``ambient_threads``.
         today: Override for tests; defaults to the local date.
+        is_group: Whether the channel knows the chat is a group; None if not.
 
     Returns:
         The header line.
     """
     day = (today or date.today()).isoformat()
     if sender == "owner":
-        kind, who = "owner chat", "owner"
+        kind = "group chat" if is_group else "owner chat"
+        who = "owner"
     elif sender == "system":
-        group = thread_key in settings.ambient_threads
+        group = is_group or (
+            is_group is None and thread_key in settings.ambient_threads
+        )
         kind = "group chat (system wake)" if group else "system wake"
         who = "system (monitor/cron; the quoted text is from others)"
     else:
-        kind, who = "contact chat", f"contact {clip_chars(sender, 80)}"
+        kind = "group chat" if is_group else "contact chat"
+        who = f"contact {clip_chars(sender, 80)}"
     return f"Today is {day}. Thread: {kind}. Incoming turn from: {who}."
 
 
