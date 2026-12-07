@@ -80,6 +80,9 @@ class TurnContext:
     text as written. ``sender`` is the inbound message's origin (``"owner"``,
     ``"system"`` for monitor/cron wakes, or a stranger id) — hooks that touch
     private data gate on it. ``channel`` is None for wakes without a channel.
+    ``is_group`` is True when the channel knows the conversation is a group
+    chat, False for a known one-to-one chat, and None when it cannot say
+    (every channel but iMessage today): treat None as unknown, never as direct.
     """
 
     user_text: str
@@ -87,3 +90,4 @@ class TurnContext:
     sender: str
     thread_key: str
     channel: str | None
+    is_group: bool | None = None

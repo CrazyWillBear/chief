@@ -206,7 +206,12 @@ def nearest(conn: sqlite3.Connection, vector: list[float], k: int) -> list[Row]:
         (serialize_float32(vector), k),
     ).fetchall()
     # vec0 is declared cosine, so distance maps back onto a similarity.
-    return [(path, heading, text, 1.0 - dist) for path, heading, text, dist in rows]
+    # A zero or NaN query vector has no cosine distance: vec0 returns NULL.
+    return [
+        (path, heading, text, 1.0 - dist)
+        for path, heading, text, dist in rows
+        if dist is not None
+    ]
 
 
 def matching(conn: sqlite3.Connection, match: str, k: int) -> list[Row]:

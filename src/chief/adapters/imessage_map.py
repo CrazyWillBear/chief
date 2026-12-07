@@ -65,6 +65,14 @@ def map_row(
             thread_key=group_chat,
             text=text,
             at=at,
+            is_group=True,
         )
     mapped = "owner" if (in_self or sender in owner_handles) else raw
-    return Message(channel=channel, sender=mapped, thread_key=raw, text=text, at=at)
+    return Message(
+        channel=channel,
+        sender=mapped,
+        thread_key=raw,
+        text=text,
+        at=at,
+        is_group=False,
+    )

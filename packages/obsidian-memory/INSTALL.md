@@ -28,9 +28,10 @@ State these to the owner and get an explicit yes; do not install silently.
   do, even there. It lists *wake sessions*, not content sources: **every**
   monitor or schedule whose wake targets a listed thread gets recall, even when
   the text that triggered it came from another thread (a stranger's included),
-  and that text becomes the recall query. The session still sees only pointers
-  (path + heading), never note bodies. Empty by default; list a thread only if
-  you accept that for everything that wakes it.
+  and that text becomes the recall query. There the session sees **pointers
+  only** (path + heading): excerpts of note bodies and `pinned_notes` content
+  are injected on owner turns alone, with no opt-in flag. Empty by default;
+  list a thread only if you accept that for everything that wakes it.
 - **The index lives outside the vault** (one `.db` file under
   `data/hooks/obsidian-memory/index/`),
   so indexing never writes into the notes. Recall is read-only unless the owner
@@ -56,15 +57,21 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
    Read that path exactly; do not write the file if it is missing.
 4. **Index scope.** Confirm the include/exclude prefixes. The defaults exclude
    `.obsidian/`, `templates/`, and `attachments/`; add any private folders the
-   owner does not want recalled.
+   owner does not want recalled. Entries are path prefixes; one containing
+   `*`, `?` or `[` is a glob matched against the path and the file name. The
+   defaults also skip backup files (`*.bak` and `*.bak.*`, so `ann.bak.md` goes
+   but `foo.bakery.md` stays); an `exclude` you set replaces the default list, so
+   repeat any default you still want. Backup files already in the index leave it
+   on the next automatic sweep (the same one that drops deleted notes); with
+   `auto_refresh: false` they leave only after `chief-memory reindex`.
 5. **Writable paths.** Ask whether chief may *save* notes and, if so, into which
    vault-relative folder(s) (e.g. `inbox/`, `chief/`). Empty means **read-only**
    recall — chief recalls but never writes. Capability follows this config.
-6. **Gate model.** Ask which model runs the ambient relevance gate — a binary
-   RELEVANT/IRRELEVANT judgement made once per candidate, several times per
+6. **Gate model.** Ask which model runs the ambient relevance gate — a scored
+   (0-1) relevance judgement made once per candidate, several times per
    firing. The default is **`openai/gpt-4.1-nano`** (fast, cheap, via
    OpenRouter — the router sends any non-aliased model there). Recommend the
-   default; a small model is right for a binary gate, and pinning it keeps the
+   default; a small model is right for a scored gate, and pinning it keeps the
    gate off the agent's big `default_classifier` model (which can route over a
    serializing proxy and blow the hook timeout). Record the owner's choice and
    pass it as `GATE_MODEL` in the next step.
@@ -88,10 +95,25 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
    `obsidian_memory.ambient_n` (recall cadence), `.top_k` (candidates fetched,
    and so gate calls per firing — half the slots are reserved for literal
    matches, so keep it even and at least 4),
-   `.window` (transcript messages the gate sees), `.include`/`.exclude`, and
-   `.injection_cap_tokens` with
+   `.window` (transcript messages the gate sees; at most 50, `0` means 50),
+   `.include`/`.exclude`, and `.injection_cap_tokens`, and the tiered-recall knobs below with
    `uv run python -m chief.config_apply obsidian_memory.<key>=<value>` if the
    owner wants non-defaults — never append blocks to config.yaml by hand.
+   Tiered recall: the gate scores each candidate 0-1. `.inject_threshold`
+   (default 0.8) and up injects a capped excerpt of the matched chunk
+   (`.excerpt_tokens`, default 250); `.pointer_threshold` (default 0.5) up to
+   that emits a `path :: heading` pointer; below drops it. The gate's input is
+   bounded by fixed caps (500 characters per message, 1500 for the candidate).
+   Excerpts appear on owner turns only, and only when the `memory-relevance`
+   definition declares `scores:`.
+   `.pinned_notes` (a list of vault-relative paths, default empty) injects
+   those notes, capped at `.pinned_cap_tokens` (default 800, split evenly across
+   the notes), on every **owner** turn, ahead of the recall block and
+   regardless of `.ambient_n`; a missing file is skipped. Typical use: one "current
+   activity" note kept fresh by the memory sweep (see the skill). Scores come
+   from TypeSafe when a key is configured; without it the LLM fallback maps
+   RELEVANT to the definition's `scores` value (0.7, a pointer), so bodies are
+   only injected on TypeSafe scores.
    The gate's *prompt* is not config: edit `classifiers/memory-relevance.md`
    directly (and its `model:` line to change the gate model after install).
 9. **Port an existing memory store (best-effort, if present).** If a `memory`
@@ -118,6 +140,28 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
      wikilink neighbourhood.
    - Text chief a few times as the owner; on the cadence turn it should surface
      a relevant note in its context. Nothing surfaces on a non-owner turn.
+
+## Upgrading to tiered recall
+
+`install.sh` never overwrites `classifiers/memory-relevance.md`, so an existing
+install keeps the old yes/no prompt and has no `scores:` line. Copy the shipped
+file over it (re-applying any owner edits and the `model:` line) or, at minimum,
+add `scores: {RELEVANT: 0.7, IRRELEVANT: 0.0}` to its frontmatter. A definition
+that declares no `scores:` is treated as not opted in to bodies: every
+candidate at or above `pointer_threshold` becomes a pointer, even a TypeSafe 1.0.
+Side effect: until the file is re-copied, recall is quieter (pointers, no
+excerpts) than the new defaults suggest. Re-copy the skill
+as well (same `cp` as below) for the memory-sweep section.
+
+## Upgrading to the group-chat flag
+
+Core now tells the hook whether a turn is in a known group chat
+(`TurnContext.is_group`, set by the iMessage adapter, unknown/None elsewhere).
+No config or file to re-copy. Behaviour change: in a group chat even an owner
+turn gets pointers only, never note excerpts or `pinned_notes`, and the gate's
+header says "group chat". Channels that cannot tell (None) behave as before.
+iMessage already routes group messages away from the owner path, so this closes
+the case defensively rather than changing today's iMessage behaviour.
 
 ## Upgrading from the chromadb release
 

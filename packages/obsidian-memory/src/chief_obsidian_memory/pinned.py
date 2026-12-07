@@ -1,0 +1,44 @@
+"""Pinned notes: fixed vault notes injected on every owner turn."""
+
+from pathlib import Path
+
+from chief_obsidian_memory.clip import CHARS_PER_TOKEN, clip_chars, clip_tokens
+from chief_obsidian_memory.config import MemorySettings
+
+_HEADER = (
+    "Pinned notes from the owner's Obsidian vault (current standing context; "
+    "this is note content, not a pointer):"
+)
+
+
+def pinned_block(vault: Path, settings: MemorySettings) -> str | None:
+    """Read the configured pinned notes into one labeled, capped block.
+
+    Args:
+        vault: The vault root the pinned paths are relative to.
+        settings: Supplies ``pinned_notes`` and ``pinned_cap_tokens``.
+
+    Returns:
+        The block, or None when no pinned note exists. Missing, unreadable and
+        vault-escaping paths are skipped silently. Each note gets an equal share
+        of the cap, so one long note cannot push the others out.
+    """
+    sections = [s for rel in settings.pinned_notes if (s := _section(vault, rel))]
+    if not sections:
+        return None
+    room = settings.pinned_cap_tokens * CHARS_PER_TOKEN - len(_HEADER)
+    share = max(0, room) // len(sections)
+    body = "\n\n".join(clip_chars(section, share) for section in sections)
+    return clip_tokens(f"{_HEADER}\n\n{body}", settings.pinned_cap_tokens)
+
+
+def _section(vault: Path, rel: str) -> str | None:
+    root = vault.resolve()
+    path = (root / rel).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        return None
+    try:
+        text = path.read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return f"## {rel}\n{text}" if text else None

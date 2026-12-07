@@ -5,32 +5,40 @@ config only — and defers every heavy import (the index, the gate, and through
 them sqlite-vec/model2vec) to the moment the recall hook actually fires, so boot
 never pays for the vector stack. Recall is owner-gated first of all: a non-owner
 turn (a monitor/cron ``system`` wake, a stranger) never reaches the vault, save
-a ``system`` wake on a thread the owner listed in ``ambient_threads``.
+a ``system`` wake on a thread the owner listed in ``ambient_threads``. Even
+there only pointers (path + heading) are injected: pinned notes and excerpts of
+note bodies are for owner turns alone, and never in a group chat (a turn
+``TurnContext.is_group`` marks True gets pointers even from the owner).
 
 ``ambient_threads`` lists *wake sessions*, not content sources: the check is on
 the thread a ``system`` wake lands in. Every monitor or schedule whose wake
 targets a listed thread gets recall, whichever thread its triggering text came
-from (a stranger's chat included), and that text is the recall query. What the
-session sees is still pointers only, never note bodies.
+from (a stranger's chat included), and that text is the recall query. Pinned notes
+(``pinned_notes``) ride every owner turn, ignoring the ``ambient_n`` cadence.
 
 The relevance gate is core's classifier primitive, reached through
 ``context.classifier`` — the package configures no judge model of its own, so
 the prompt lives in an owner-editable ``classifiers/memory-relevance.md``.
-Recall emits pointers (path + heading) and never note bodies; see ``judge``.
+Recall is tiered by the gate's 0-1 score: pointers (path + heading) by default,
+and a capped excerpt of the chunk only above ``inject_threshold``; see ``judge``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chief_obsidian_memory.config import MemorySettings, index_home_for
+from chief_obsidian_memory.pinned import pinned_block
 
 if TYPE_CHECKING:
     from chief.hooks import HookContext, PackageHookRegistrar, TurnContext
     from chief_obsidian_memory.retrieval import SearchHit
+
+logger = logging.getLogger(__name__)
 
 STANDING_REMINDER = (
     "You keep an Obsidian memory vault. To recall, call the `shell` tool with "
@@ -60,16 +68,39 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # Owner-gate + cadence stay on the event loop, first and cheap: private
         # vault data never enters a non-owner turn and a refused turn never
         # advances any cadence or reaches the thread. The one exception is a
-        # system wake on an ambient_threads thread, which recalls and counts.
+        # system wake on an ambient_threads thread, which recalls and counts,
+        # but sees pointers only: bodies and pinned notes are owner-only.
         if not _recall_allowed(turn, settings):
             return None
         counters[turn.thread_key] = counters.get(turn.thread_key, 0) + 1
-        if (counters[turn.thread_key] - 1) % settings.ambient_n != 0:
-            return None
         vault = _vault(settings)
         if vault is None:
             return None
-        return await _recall(context, settings, index_home, vault, turn, build_lock)
+        # Bodies and pinned notes: an owner turn in a direct chat only. A group
+        # chat (is_group True) gets pointers, even when the owner is speaking in
+        # it, because a group's replies are visible to everyone in it. None
+        # (the channel cannot tell) keeps the old behaviour, owner => bodies.
+        owner = turn.sender == "owner" and turn.is_group is not True
+        # Each block is its own failure boundary: pinned notes are the standing
+        # context, so neither a pinned-read nor a recall failure may cost the
+        # owner the other. Broad catch on purpose (an embedding, classifier or
+        # provider bug must not abort the turn); logged with the traceback.
+        pinned = None
+        if owner and settings.pinned_notes:
+            try:
+                pinned = await asyncio.to_thread(pinned_block, vault, settings)
+            except Exception:
+                logger.exception("obsidian-memory pinned notes failed")
+        ambient = None
+        if (counters[turn.thread_key] - 1) % settings.ambient_n == 0:
+            try:
+                ambient = await _recall(
+                    context, settings, index_home, vault, turn, build_lock, owner
+                )
+            except Exception:
+                logger.exception("obsidian-memory recall failed on %s", turn.thread_key)
+        blocks = [block for block in (pinned, ambient) if block]
+        return "\n\n".join(blocks) or None
 
     @hooks.session_start
     async def reminder(_turn: TurnContext) -> str | None:
@@ -96,8 +127,9 @@ async def _recall(
     vault: Path,
     turn: TurnContext,
     build_lock: threading.Lock,
+    allow_bodies: bool,
 ) -> str | None:
-    from chief_obsidian_memory.judge import format_transcript, run_judge
+    from chief_obsidian_memory.judge import format_transcript, run_judge, turn_header
 
     # The heavy, blocking work — opening the store, a possible full vault build
     # (embedding every chunk, worst case a model2vec weight download), and the
@@ -108,13 +140,15 @@ async def _recall(
     candidates = await asyncio.to_thread(
         _fetch_candidates, vault, index_home, settings, turn.user_text, build_lock
     )
-    transcript = format_transcript(turn.messages, turn.user_text, settings.window)
+    header = turn_header(turn.sender, turn.thread_key, settings, is_group=turn.is_group)
+    transcript = format_transcript(turn.messages, turn.user_text, settings, header)
     return await run_judge(
         context.classifier,
         transcript,
         candidates,
-        settings.injection_cap_tokens,
+        settings,
         vault,
+        allow_bodies=allow_bodies,
     )
 
 

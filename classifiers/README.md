@@ -1,7 +1,14 @@
 Classifier definitions live here: one <name>.md per classifier
-(frontmatter: name, description, labels (a YAML list), optional model;
-body: its classification prompt).
+(frontmatter: name, description, labels (a YAML list), optional model,
+optional `scores`; body: its classification prompt).
 
 Classifiers are an internal, self-edit-only primitive — there is no
 agent-facing tool. Core services (e.g. monitors) call one by name to map an
 event to exactly one declared label.
+
+Besides `classify` (one label), `Classifier.score` returns a 0-1 number. With a
+TypeSafe key it asks a Noul question built from the body, so write the body so
+it also reads as "how strongly does this hold?". On TypeSafe failure (or
+`typesafe=False`) the LLM label path runs and the label maps to a score: the
+optional `scores` frontmatter mapping (`scores: {RELEVANT: 0.7}`), else the
+first declared label is 1.0 and every other label 0.0.
