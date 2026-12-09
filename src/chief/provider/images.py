@@ -32,25 +32,30 @@ MEDIA_TYPES = {
     ".webp": "image/webp",
 }
 STUB = "[photo]"
+OLD_STUB = "[photo, shown on an earlier turn]"
 MISSING = "[photo no longer available]"
 
 
 def with_images(
-    content: str, paths: list[str], load: int
+    content: str, paths: list[str], load: int | None
 ) -> str | list[dict[str, Any]]:
     """Return ``content`` plus its photos.
 
     Args:
         content: The message text.
         paths: Stored photo paths, oldest first.
-        load: How many of the newest photos to load as content parts; the rest
-            read as stubs. ``0`` makes them all stubs and returns a plain string.
+        load: ``None`` when the reader loads no photos (token estimates, the
+            summarizer): all read as :data:`STUB`. Otherwise how many of the
+            newest to load as content parts; ``0`` means they arrived on an
+            earlier turn and all read as :data:`OLD_STUB`, in a plain string.
 
     Returns:
         A string, or a list of OpenAI-style content parts when any photo loads.
     """
-    if load <= 0:
+    if load is None:
         return " ".join([content, *(STUB for _ in paths)]).strip()
+    if load <= 0:
+        return " ".join([content, *(OLD_STUB for _ in paths)]).strip()
     stubbed = len(paths) - min(load, len(paths))
     parts: list[dict[str, Any]] = [
         {
@@ -94,22 +99,25 @@ def _data_url(path: Path) -> str | None:
 
 
 def loadable(messages: list[dict[str, Any]]) -> dict[int, int]:
-    """Pick the newest :data:`MAX_LOADED` photos across the transcript to load.
+    """Pick the photos to load: only those of the turn they arrived on.
+
+    The arrival turn is the newest user message; its photos load (newest
+    :data:`MAX_LOADED` of them) for every call of that turn, tool rounds
+    included. Once a later user message exists, they read as stubs, so an old
+    photo is neither replayed on every call nor mistaken for a new one (#340).
 
     Args:
         messages: Stored transcript.
 
     Returns:
-        ``{message index: photos to load}``; every older photo is a stub.
+        ``{message index: photos to load}``; every other photo is a stub.
     """
-    chosen: dict[int, int] = {}
-    budget = MAX_LOADED
     for i in range(len(messages) - 1, -1, -1):
+        if messages[i].get("role") != "user":
+            continue
         count = len(messages[i].get(IMAGES_KEY) or ())
-        if count and budget:
-            chosen[i] = min(count, budget)
-            budget -= chosen[i]
-    return chosen
+        return {i: min(count, MAX_LOADED)} if count else {}
+    return {}
 
 
 def image_count(messages: list[dict[str, Any]]) -> int:

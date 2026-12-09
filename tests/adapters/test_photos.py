@@ -36,6 +36,7 @@ from chief.provider.images import (
     IMAGES_KEY,
     MAX_LOADED,
     MISSING,
+    OLD_STUB,
     STUB,
 )
 from chief.selfedit.inflight import InflightLog
@@ -299,15 +300,33 @@ def test_history_stashes_owner_photos_in_a_shared_chat(tmp_path: Path) -> None:
     assert history.photos(source, henry) == ()
 
 
-def test_only_the_newest_photos_load(tmp_path: Path) -> None:
+def test_a_photo_loads_on_its_arrival_turn_then_becomes_a_stub(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "a.jpg"
     path.write_bytes(JPEG)
-    messages = [
-        user_message(f"m{i}", images=(str(path),)) for i in range(MAX_LOADED + 2)
-    ]
-    sent = for_model(messages, images=True)
-    assert isinstance(sent[0]["content"], str) and isinstance(sent[1]["content"], str)
-    assert all(isinstance(m["content"], list) for m in sent[2:])
+    messages = [user_message("look", images=(str(path),))]
+    arrival = for_model(messages, images=True)
+    assert isinstance(arrival[0]["content"], list)
+    messages.append({"role": "assistant", "content": "nice"})
+    assert isinstance(for_model(messages, images=True)[0]["content"], list)
+    messages.append(user_message("and now?"))
+    later = for_model(messages, images=True)
+    assert later[0]["content"].endswith(f"look {OLD_STUB}")
+    assert all(isinstance(m["content"], str) for m in later)
+
+
+def test_only_the_newest_photos_of_one_turn_load(tmp_path: Path) -> None:
+    path = tmp_path / "a.jpg"
+    path.write_bytes(JPEG)
+    old = user_message("old", images=(str(path),))
+    album = user_message(
+        "album", images=tuple(str(path) for _ in range(MAX_LOADED + 2))
+    )
+    sent = for_model([old, album], images=True)
+    assert sent[0]["content"].endswith(f"old {OLD_STUB}")
+    parts = sent[1]["content"]
+    assert sum(1 for p in parts if p["type"] == "image_url") == MAX_LOADED
 
 
 def test_a_replay_keeps_its_photos(tmp_path: Path) -> None:

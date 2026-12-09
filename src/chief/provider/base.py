@@ -150,7 +150,8 @@ def for_model(
     Args:
         messages: Stored transcript.
         images: Load stored photo paths as content parts (only the real model
-            call does); otherwise they read as ``[photo]`` stubs.
+            call does, and only for the turn they arrived on, older ones read as
+            ``[photo, shown on an earlier turn]``); otherwise ``[photo]`` stubs.
 
     Returns:
         The transcript to send or measure.
@@ -159,10 +160,13 @@ def for_model(
     # prefixed here, so a message reaches the model byte-identical on every call,
     # which is what keeps provider prompt caches hitting.
     load = loadable(messages) if images else {}
-    return [_for_model(m, load.get(i, 0)) for i, m in enumerate(messages)]
+    return [
+        _for_model(m, load.get(i, 0) if images else None)
+        for i, m in enumerate(messages)
+    ]
 
 
-def _for_model(message: dict[str, Any], images: int) -> dict[str, Any]:
+def _for_model(message: dict[str, Any], images: int | None) -> dict[str, Any]:
     hidden = (*DISPLAY_ONLY_KEYS, STAMP_KEY, IMAGES_KEY, SENDER_KEY)
     if not any(k in message for k in hidden):
         return message
