@@ -16,6 +16,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 IMAGES_KEY = "images"
+# Set on a user message injected into a running turn (inbox follow-ups, peer
+# relays, subagent messages): it joins that turn, it does not start a new one.
+INJECTED_KEY = "injected"
 # A flat per-image estimate for the compaction threshold: a ~1568px photo is
 # about 1.6k tokens to Claude; counting its base64 (~400k chars) would trip
 # compaction on the first picture.
@@ -101,10 +104,15 @@ def _data_url(path: Path) -> str | None:
 def loadable(messages: list[dict[str, Any]]) -> dict[int, int]:
     """Pick the photos to load: only those of the turn they arrived on.
 
-    The arrival turn is the newest user message; its photos load (newest
-    :data:`MAX_LOADED` of them) for every call of that turn, tool rounds
-    included. Once a later user message exists, they read as stubs, so an old
-    photo is neither replayed on every call nor mistaken for a new one (#340).
+    The arrival turn is the one started by the newest user message that is not
+    injected (a message marked :data:`INJECTED_KEY` was added mid-turn by the
+    inbox, so it joins the running turn instead of ending it). Photos on that
+    message load (newest :data:`MAX_LOADED` of them) for every call of the turn,
+    tool rounds and injected messages included. Once a later turn-starting user
+    message exists (the next owner message, or a scheduled or monitor wake),
+    they read as stubs, so an old photo is neither replayed on every call nor
+    mistaken for a new one (#340). Injected messages themselves may carry
+    photos; those load only while no later turn has started.
 
     Args:
         messages: Stored transcript.
@@ -112,18 +120,33 @@ def loadable(messages: list[dict[str, Any]]) -> dict[int, int]:
     Returns:
         ``{message index: photos to load}``; every other photo is a stub.
     """
-    for i in range(len(messages) - 1, -1, -1):
-        if messages[i].get("role") != "user":
-            continue
+    start = next(
+        (
+            i
+            for i in range(len(messages) - 1, -1, -1)
+            if messages[i].get("role") == "user" and not messages[i].get(INJECTED_KEY)
+        ),
+        None,
+    )
+    if start is None:
+        return {}
+    # Photos of the starting message and of anything injected after it share
+    # the one cap, newest first.
+    budget = MAX_LOADED
+    picked: dict[int, int] = {}
+    for i in range(len(messages) - 1, start - 1, -1):
         count = len(messages[i].get(IMAGES_KEY) or ())
-        return {i: min(count, MAX_LOADED)} if count else {}
-    return {}
+        if messages[i].get("role") != "user" or not count or budget <= 0:
+            continue
+        picked[i] = min(count, budget)
+        budget -= picked[i]
+    return picked
 
 
 def image_count(messages: list[dict[str, Any]]) -> int:
-    """Return how many photos the transcript holds.
+    """Return how many photos a model call would load (see :func:`loadable`).
 
     Args:
         messages: Stored transcript.
     """
-    return sum(len(m.get(IMAGES_KEY) or ()) for m in messages)
+    return sum(loadable(messages).values())

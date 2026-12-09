@@ -1,6 +1,7 @@
 """Owner-only photos: stashed from chat.db, carried by path, sent as images."""
 
 import asyncio
+import base64
 import json
 import shutil
 import sqlite3
@@ -19,7 +20,7 @@ from chief.agent.compaction import estimate_tokens
 from chief.agent.model_call import stream_once
 from chief.agent.restart_gate import TurnTicket
 from chief.agent.session import Session
-from chief.agent.timestamps import user_message
+from chief.agent.timestamps import tool_message, user_message
 from chief.bus import EventBus
 from chief.monitors.imessage_history import HistoryStore, IMessageHistory
 from chief.persistence.store import MessageStore
@@ -464,3 +465,100 @@ async def test_self_mode_keeps_two_caption_less_photos(tmp_path: Path) -> None:
     await adapter.poll_once()
     await adapter.drain()
     assert len(delivered) == 2, "two photos are two messages, not twins"
+
+
+# --- arrival turn ----------------------------------------------------------
+
+
+def _photo_thread(tmp_path: Path) -> list[dict[str, Any]]:
+    path = tmp_path / "a.jpg"
+    path.write_bytes(JPEG)
+    return [user_message("look", images=(str(path),), sender="owner")]
+
+
+def _loaded(messages: list[dict[str, Any]]) -> bool:
+    return isinstance(for_model(messages, images=True)[0]["content"], list)
+
+
+def test_a_mid_turn_injection_keeps_the_photo_loaded(tmp_path: Path) -> None:
+    messages = _photo_thread(tmp_path)
+    messages.append({"role": "assistant", "content": "checking"})
+    for sender in ("owner", "system", "agent"):
+        messages.append(user_message("more", sender=sender, injected=True))
+        assert _loaded(messages), sender
+    sent = for_model(messages, images=True)
+    assert all(isinstance(m["content"], str) for m in sent[1:])
+
+
+def test_the_next_real_message_stubs_the_photo(tmp_path: Path) -> None:
+    messages = _photo_thread(tmp_path)
+    messages.append(user_message("more", sender="owner", injected=True))
+    messages.append({"role": "assistant", "content": "done"})
+    messages.append(user_message("next", sender="owner"))
+    assert not _loaded(messages)
+    assert for_model(messages, images=True)[0]["content"].endswith(OLD_STUB)
+    wake = _photo_thread(tmp_path) + [user_message("tick", sender="system")]
+    assert not _loaded(wake), "a scheduled wake starts a new turn"
+
+
+def test_an_injected_message_is_marked_by_the_inbox() -> None:
+    marked = user_message("x", sender="agent", injected=True)
+    assert marked["injected"] is True and "injected" not in user_message("x")
+    assert "injected" not in json.dumps(for_model([marked]))
+
+
+def test_default_for_model_stubs_plainly_even_after_a_turn(tmp_path: Path) -> None:
+    messages = _photo_thread(tmp_path) + [user_message("next")]
+    content = for_model(messages)[0]["content"]
+    assert content.endswith(f"look {STUB}") and OLD_STUB not in content
+
+
+def test_old_photos_cost_no_estimate(tmp_path: Path) -> None:
+    path = tmp_path / "a.jpg"
+    path.write_bytes(JPEG)
+    old = [user_message("look", images=(str(path),) * 3), user_message("next")]
+    plain = [user_message("look"), user_message("next")]
+    assert estimate_tokens(old) - estimate_tokens(plain) < 50
+    fresh = [user_message("next"), user_message("look", images=(str(path),) * 3)]
+    extra = estimate_tokens(fresh) - estimate_tokens(plain)
+    assert 3 * IMAGE_TOKENS <= extra < 3 * IMAGE_TOKENS + 50
+    wide = [user_message("look", images=(str(path),) * (MAX_LOADED + 5))]
+    cap = estimate_tokens(wide) - estimate_tokens([user_message("look")])
+    assert MAX_LOADED * IMAGE_TOKENS <= cap < (MAX_LOADED + 1) * IMAGE_TOKENS
+
+
+def test_the_cap_keeps_the_newest_photos_of_a_message(tmp_path: Path) -> None:
+    paths = []
+    for n in range(MAX_LOADED + 2):
+        p = tmp_path / f"{n}.jpg"
+        p.write_bytes(JPEG + bytes([n]))
+        paths.append(str(p))
+    parts = for_model([user_message("album", images=tuple(paths))], images=True)[0][
+        "content"
+    ]
+    urls = [p["image_url"]["url"] for p in parts if p["type"] == "image_url"]
+    expect = [
+        "data:image/jpeg;base64," + base64.b64encode(JPEG + bytes([n])).decode()
+        for n in range(2, MAX_LOADED + 2)
+    ]
+    assert urls == expect, "the two oldest are the stubs"
+
+
+def test_a_tool_round_keeps_the_photo_loaded(tmp_path: Path) -> None:
+    messages = _photo_thread(tmp_path)
+    messages.append(
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "echo", "arguments": "{}"},
+                }
+            ],
+        }
+    )
+    messages.append(tool_message("c1", "ok"))
+    assert _loaded(messages)
+    assert for_model(messages, images=True)[2]["role"] == "tool"
