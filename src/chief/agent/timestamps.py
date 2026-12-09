@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from chief.provider.base import SENDER_KEY, STAMP_KEY
-from chief.provider.images import IMAGES_KEY
+from chief.provider.images import IMAGES_KEY, INJECTED_KEY
 
 # How long a message may wait between arriving and being built into the
 # transcript before its stamp also says when it was read. Within a minute the
@@ -122,6 +122,7 @@ def user_message(
     at: float | None = None,
     images: tuple[str, ...] = (),
     sender: str | None = None,
+    injected: bool = False,
 ) -> dict[str, Any]:
     """Build a user turn with ``text`` raw, stamped with when it arrived.
 
@@ -133,6 +134,8 @@ def user_message(
         at: When it arrived, in epoch seconds; now by default.
         images: Photo paths, kept as paths (``provider.images``).
         sender: Who sent it, stored under ``SENDER_KEY`` (never shown to a model).
+        injected: Added to a running turn rather than starting one, stored under
+            ``INJECTED_KEY`` (``provider.images.loadable``).
 
     Returns:
         The stamped user message.
@@ -144,6 +147,8 @@ def user_message(
         message[IMAGES_KEY] = list(images)
     if sender is not None:
         message[SENDER_KEY] = sender
+    if injected:
+        message[INJECTED_KEY] = True
     return stamped(message, at, now if waited else None)
 
 

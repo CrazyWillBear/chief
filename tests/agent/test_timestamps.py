@@ -619,6 +619,7 @@ async def test_an_injected_message_is_stamped_when_it_arrived_not_at_the_tool_bo
         "content": "change course",
         "stamp": ARRIVED_STAMP,
         "sender": "owner",
+        "injected": True,
     }
 
 

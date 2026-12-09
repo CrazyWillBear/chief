@@ -159,7 +159,7 @@ class SubagentPool:
         """
         run = self._runs.get(run_id)
         if run is not None:
-            run.inbox.append(user_message(text, sender="agent"))
+            run.inbox.append(user_message(text, sender="agent", injected=True))
             run.wake.set()
 
     def report_to_parent(

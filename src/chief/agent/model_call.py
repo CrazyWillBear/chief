@@ -21,7 +21,7 @@ from chief.provider.base import (
     ToolCall,
     for_model,
 )
-from chief.provider.images import image_count
+from chief.provider.images import loadable
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ async def stream_once(
     try:
         return await attempt(images=True)
     except ProviderError:
-        if started or not image_count(messages):
+        if started or not loadable(messages):
             raise
         logger.warning("model %s refused the photos; retrying without them", model)
         return await attempt(images=False)
