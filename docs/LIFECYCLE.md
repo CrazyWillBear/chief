@@ -258,6 +258,10 @@ source attribute — contributed text may be attacker-influenced.
    `on_reasoning`. The terminal `Completion` is captured; a stream ending
    without one raises. A level a provider refused is not asked for again
    in the same turn.
+   An empty *first* completion (no text, no tool calls) raises
+   `ProviderError` after its usage is counted and appends nothing; an empty
+   one later in the turn is stored as `EMPTY_TURN`. An `error` chunk in an
+   OpenAI-compatible stream raises too.
 2. Appends the assistant message — with its `reasoning`, display-only, when
    the model sent any.
 3. **No tool calls, and no owner message injected mid-turn waiting → return
