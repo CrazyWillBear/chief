@@ -115,6 +115,8 @@ quiet_hours: ""
 #     # optional, any server: hide its tools from every session until a session
 #     # enables them for itself (`session action=mcp mcp=["mcp_big_*"]`, stored
 #     # per thread, not here). For one large server only one thread needs.
+#     # The reverse, one thread hiding any server's tools from itself, is
+#     # `session action=mcp_hide` (owner-approved card, also per thread).
 #     opt_in: true
 
 # Packages: bundled defaults live in packages_dir; more come from the public

@@ -170,13 +170,18 @@ what each discovers as `mcp_<server>_<tool>`. The pieces, each small on purpose:
 tool never reaches the registry, so neither its spec nor its dispatch exists.
 
 An `opt_in: true` server's tools do register, and their names go into a shared
-set (`SessionManager.mcp_opt_in`). Every session's dispatcher (`boot/app.py`
-`tools_factory`) is wrapped in `mcpclient.manager.OptInTools`, which drops a
-tool in that set from `specs()` and refuses it in `dispatch()` unless it matches
-one of the thread's globs. The globs live on the session row (`mcp_tools`,
-set via `session action=mcp`), cached on `SessionManager` and read live on every
-model call. A subagent is built with its parent's `thread_key`, so it inherits
-them. See [EXTENDING.md](./EXTENDING.md).
+set (`SessionManager.mcp.opt_in`); every MCP tool's name also goes into
+`SessionManager.mcp.registered`. Every session's dispatcher (`boot/app.py`
+`tools_factory`) is wrapped in `mcpclient.manager.McpVisibility`, which drops a
+tool from `specs()` and refuses it in `dispatch()` when the thread's hide globs
+match it (registered MCP tools only; refused as plain "not available"), or when
+it is in the opt-in set and matches none of the thread's opt-in globs. Hide
+wins. Both glob lists live on the session row (`mcp_tools` via `session
+action=mcp`, `mcp_hidden` via `session action=mcp_hide`, which raises its own
+approval card through `gate_surface.approval_asker` before a change), cached in
+`agent.mcp_globs.McpGlobs` and read live on every model call. A subagent is
+built with its parent's `thread_key`, so it inherits them. See
+[EXTENDING.md](./EXTENDING.md).
 
 A server opted in with `session_context: true` registers its tools `wants_context`:
 the handler `McpManager` builds takes chief's injected `context` off the arguments

@@ -57,7 +57,8 @@ login registers is `http://127.0.0.1:<web_port>/oauth/callback`. Any entry may
 set `opt_in: true` (only a real boolean counts) to hide that server's tools from
 every session until a session enables them with `session action=mcp`. Which
 sessions see them is stored per thread in the database, not in `config.yaml`;
-see [EXTENDING.md](./EXTENDING.md).
+so is the opposite, a thread hiding any server's tools from itself with
+`session action=mcp_hide` (owner-approved); see [EXTENDING.md](./EXTENDING.md).
 
 `web_host`, `web_port`, `skills_dir`, `agents_dir`, `classifiers_dir`, and
 `imessage.db_path` likewise have dataclass defaults but no template line.

@@ -69,7 +69,8 @@ def register_native_tools(
         model_aliases: Configured ``provider_aliases`` keys that
             ``switch_model`` and ``session`` create validate against.
         ask: Approval-card path the ``schedule`` tool raises for command
-            schedules; without it, creating one is refused.
+            schedules and ``session`` for a hide-list change; without it,
+            both are refused.
         router: Backs ``send_msg``; absent in unit wiring with no messaging.
         pool: Runs ``spawn_agent``'s subagents; absent in unit wiring with no
             messaging.
@@ -83,6 +84,7 @@ def register_native_tools(
         owner_handles=owner_handles,
         primary=primary,
         model_aliases=model_aliases,
+        ask=ask,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
     register_end_turn_silent_tool(registry)
