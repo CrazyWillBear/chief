@@ -115,6 +115,19 @@ async def _stream(
     return completion
 
 
+def refuse_empty(completion: Completion) -> None:
+    """Raise when a completion has neither text nor tool calls.
+
+    Args:
+        completion: A finished model call.
+
+    Raises:
+        ProviderError: When the completion is empty.
+    """
+    if not completion.text.strip() and not completion.tool_calls:
+        raise ProviderError("the model returned an empty reply")
+
+
 def assistant_message(completion: Completion) -> dict[str, Any]:
     """Build the transcript message for a completion.
 

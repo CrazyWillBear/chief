@@ -2,10 +2,13 @@
 
 from typing import Any
 
+import pytest
+
 from chief.agent.loop import run_turn
 from chief.agent.silent_tool import register_end_turn_silent_tool
 from chief.provider.base import (
     Completion,
+    ProviderError,
     ProviderEvent,
     ReasoningDelta,
     TextDelta,
@@ -14,7 +17,7 @@ from chief.provider.base import (
     Usage,
 )
 from chief.tools import Tool, ToolContext, ToolRegistry
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, tool_turn
 
 ECHO_SPEC = ToolSpec(
     name="echo",
@@ -226,6 +229,64 @@ async def test_empty_completion_never_persists_null_content() -> None:
     for text in ("", "  \n"):
         message = assistant_message(Completion(text=text))
         assert message == {"role": "assistant", "content": EMPTY_TURN}
+
+
+async def test_empty_first_completion_is_a_provider_failure() -> None:
+    """A model that answers a fresh message with nothing at all (no text, no
+    tool calls) is a dead backend — e.g. a logged-out proxy — not a reply.
+    It must raise so the owner sees an error instead of silence, and must not
+    commit a placeholder message to the thread."""
+    provider = FakeProvider([[Completion(text="  ")]])
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "hi"}]
+    with pytest.raises(ProviderError, match="empty reply"):
+        await run_turn(
+            provider=provider,
+            model="test-model",
+            messages=messages,
+            tools=ToolRegistry(),
+            on_delta=DeltaSink(),
+        )
+    assert messages == [{"role": "user", "content": "hi"}]
+
+
+async def test_refused_empty_first_completion_still_reports_its_usage() -> None:
+    """A billed empty reply (e.g. all reasoning) must still reach on_usage,
+    so per-call spend accounting does not lose it."""
+    spent = Usage(prompt_tokens=7, completion_tokens=3, cost=0.01)
+    provider = FakeProvider([[Completion(text="", usage=spent)]])
+    seen: list[Usage] = []
+
+    async def on_usage(usage: Usage) -> None:
+        seen.append(usage)
+
+    with pytest.raises(ProviderError):
+        await run_turn(
+            provider=provider,
+            model="test-model",
+            messages=[{"role": "user", "content": "hi"}],
+            tools=ToolRegistry(),
+            on_delta=DeltaSink(),
+            on_usage=on_usage,
+        )
+    assert seen == [spent]
+
+
+async def test_empty_completion_after_a_tool_call_still_ends_the_turn() -> None:
+    """After tool work, an empty closing answer is a model choice, not an
+    outage: it keeps the placeholder and ends the turn normally."""
+    from chief.provider.base import EMPTY_TURN
+
+    provider = FakeProvider([tool_turn("echo", {"text": "x"}), [Completion(text="")]])
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+    result = await run_turn(
+        provider=provider,
+        model="test-model",
+        messages=messages,
+        tools=echo_registry(),
+        on_delta=DeltaSink(),
+    )
+    assert result.text == ""
+    assert messages[-1] == {"role": "assistant", "content": EMPTY_TURN}
 
 
 async def test_reasoning_streams_to_its_callback_and_is_kept_for_display() -> None:

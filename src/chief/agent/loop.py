@@ -12,7 +12,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from chief.agent.inbox import Injections, OnInterim
-from chief.agent.model_call import OnDelta, assistant_message, stream_once
+from chief.agent.model_call import (
+    OnDelta,
+    assistant_message,
+    refuse_empty,
+    stream_once,
+)
 from chief.agent.silent_tool import ACCEPTED, END_TURN_SILENT
 from chief.agent.timestamps import tool_message
 from chief.hooks.context import TurnResult
@@ -141,6 +146,10 @@ async def run_turn(
         last_prompt = completion.usage.prompt_tokens
         if on_usage is not None:
             await on_usage(completion.usage)
+        if iteration == 0:
+            # Answering a fresh message with nothing at all is a dead backend,
+            # not a reply; raised after usage so a billed call is still counted.
+            refuse_empty(completion)
         last_text = completion.text or last_text
         message = assistant_message(completion)
         messages.append(message)

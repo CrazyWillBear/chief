@@ -128,6 +128,30 @@ async def test_http_error_raises_provider_error() -> None:
         await collect(provider)
 
 
+async def test_in_stream_error_chunk_raises_provider_error() -> None:
+    """An OpenAI-compatible backend that fails after the 200 (e.g. the local
+    claude proxy whose CLI is logged out) reports it as an ``error`` chunk in
+    the stream. It must raise, not end as an empty completion."""
+    provider = make_provider(
+        [
+            {
+                "error": {
+                    "message": "Not logged in · Please run /login",
+                    "type": "upstream_error",
+                }
+            }
+        ]
+    )
+    with pytest.raises(ProviderError, match="Not logged in"):
+        await collect(provider)
+
+
+async def test_in_stream_error_chunk_without_a_message_keeps_its_body() -> None:
+    provider = make_provider([{"error": {"code": 401}}])
+    with pytest.raises(ProviderError, match='"code": 401'):
+        await collect(provider)
+
+
 async def test_connection_error_wraps_as_loud_provider_error() -> None:
     # A down backend must fail LOUD as a ProviderError carrying base_url/model
     # context — never a raw httpx error that leaks past the dispatch handler.
