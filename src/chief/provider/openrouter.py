@@ -159,6 +159,13 @@ class _StreamAccumulator:
         """Consume one parsed SSE chunk; return its new reasoning/text deltas."""
         # Reasoning arrives as ``delta.reasoning``, as much as the request's
         # ``reasoning_effort`` asked for (the model's own default when unsent).
+        if error := chunk.get("error"):
+            # A failure after the 200 (OpenRouter mid-stream, or the claude
+            # proxy with a logged-out CLI); skipping it would end the call as
+            # an empty, silent completion.
+            message = error.get("message") if isinstance(error, dict) else None
+            message = message or json.dumps(error)
+            raise ProviderError(f"model stream error: {message}")
         if usage := chunk.get("usage"):
             self._usage = Usage(
                 prompt_tokens=usage.get("prompt_tokens", 0),
