@@ -1,15 +1,13 @@
 """Native tool for the agent to manage its own sessions (threads)."""
 
-import json
-
 from chief.agent.manager import SessionManager
-from chief.approvals import Approval
+from chief.agent.mcp_hide import approve_hide, parse_globs, unmatched_note
 from chief.gate import AskApproval
 from chief.policy import RESULT_MODES, StreamPolicy, owner_audience
 from chief.provider.base import ToolSpec
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.provider.sampling import DEFAULT
-from chief.tools import Tool, ToolContext, ToolRegistry, matches
+from chief.tools import Tool, ToolContext, ToolRegistry
 
 _SPEC = ToolSpec(
     name="session",
@@ -83,50 +81,6 @@ _SPEC = ToolSpec(
         "required": ["action"],
     },
 )
-
-
-_GLOBS_ERROR = "error: mcp must be a list of non-empty glob strings"
-
-
-def _parse_globs(mcp: object) -> tuple[str, ...] | None | str:
-    """The stripped globs, None when omitted, or the error text when malformed."""
-    # A bare string would iterate into one-char globs, `*` among them.
-    if mcp is None:
-        return None
-    if not (
-        isinstance(mcp, list) and all(isinstance(g, str) and g.strip() for g in mcp)
-    ):
-        return _GLOBS_ERROR
-    return tuple(g.strip() for g in mcp)
-
-
-def _unmatched_note(globs: tuple[str, ...], names: set[str], kind: str) -> str:
-    """A note naming globs that match none of ``names`` (empty when all do)."""
-    # A note, not a refusal: the server may not have connected yet.
-    unmatched = [g for g in globs if not any(matches(t, (g,)) for t in names)]
-    if not unmatched:
-        return ""
-    return (
-        f" (matches no {kind} tool: {', '.join(unmatched)} — globs are "
-        "over full names like mcp_<server>_<tool>)"
-    )
-
-
-async def _approve_hide(
-    ask: AskApproval | None, context: ToolContext, target: str, globs: tuple[str, ...]
-) -> bool:
-    """Ask the owner to approve a thread's new hide list."""
-    # `session` itself is often always-allowed, so the gate alone would never
-    # card this; no asker wired means refuse, not a silent yes.
-    if ask is None:
-        return False
-    # json.dumps escapes newlines, so no glob can forge its own answer line.
-    question = (
-        f"approve hiding MCP tools in session {json.dumps(target)}? new hide "
-        f"list: {json.dumps(list(globs))}\nyes / no"
-    )
-    # ALWAYS has nothing to persist here — treat it as this one yes.
-    return await ask(context, question) is not Approval.DENY
 
 
 def _busy_error(thread_key: str) -> str:
@@ -247,14 +201,15 @@ def register_session_tools(
         channel = await manager.channel(target)
         if channel is None:
             return f"error: no session '{target}'"
-        globs = _parse_globs(mcp)
+        globs = parse_globs(mcp)
         if isinstance(globs, str):
             return globs
         await manager.get_or_create(target, channel)  # loads its stored globs
         state = manager.mcp
         if hide:
-            if globs is not None:
-                if not await _approve_hide(ask, context, target, globs):
+            # A no-op (same list, or clearing an empty one) needs no card.
+            if globs is not None and globs != state.hidden(target):
+                if not await approve_hide(ask, context, target, globs):
                     # DENY also covers an unanswered card (gate_text.card_denied).
                     return "hide list not changed: it was not approved"
                 await state.set_hidden(target, globs)
@@ -266,7 +221,7 @@ def register_session_tools(
             current = state.shown(target)
             names, kind, label = state.opt_in, "opt-in", "opt-in"
         shown = f"session '{target}' {label} MCP tools: {', '.join(current) or 'none'}"
-        return shown + _unmatched_note(current, names, kind)
+        return shown + unmatched_note(current, names, kind)
 
     async def session(
         action: str,

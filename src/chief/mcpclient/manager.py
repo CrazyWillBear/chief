@@ -59,7 +59,7 @@ class McpVisibility(FilteredDispatcher):
         *,
         opt_in: set[str],
         shown: Callable[[], tuple[str, ...]],
-        registered: set[str] | None = None,
+        registered: set[str],
         hidden: Callable[[], tuple[str, ...]] = tuple,
     ) -> None:
         """Filter a session's dispatcher.
@@ -75,7 +75,7 @@ class McpVisibility(FilteredDispatcher):
         super().__init__(inner)
         self._opt_in = opt_in
         self._shown = shown
-        self._registered = registered if registered is not None else set()
+        self._registered = registered
         self._hidden = hidden
 
     def allowed(self, name: str) -> bool:

@@ -562,3 +562,45 @@ async def test_plain_mcp_action_never_raises_a_card(
     await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
     assert manager.mcp.shown("cli:self") == ("mcp_big_*",)
     assert card.questions == []
+
+
+async def test_mcp_hide_card_text_cannot_be_forged_by_a_glob(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, _ = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    await registry.dispatch(call("mcp_hide", mcp=["x\nyes"]), context=CTX)
+    [(_, question)] = card.questions
+    first, answers = question.split("\n")
+    assert '["x\\nyes"]' in first
+    assert answers == "yes / no"
+
+
+async def test_mcp_hide_without_a_context_is_refused(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    """A subagent's call carries no context, so it can't touch hide lists."""
+    card = _Card(Approval.ONCE)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    result = await registry.dispatch(
+        call("mcp_hide", thread_key="cli:self", mcp=["mcp_exa_*"])
+    )
+    assert result.startswith("error:")
+    assert manager.mcp.hidden("cli:self") == ()
+    assert card.questions == []
+
+
+async def test_mcp_hide_unchanged_list_raises_no_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    await registry.dispatch(call("mcp_hide", mcp=[]), context=CTX)  # already empty
+    assert card.questions == []
+    await registry.dispatch(call("mcp_hide", mcp=["mcp_exa_*"]), context=CTX)
+    await registry.dispatch(call("mcp_hide", mcp=[" mcp_exa_* "]), context=CTX)
+    assert len(card.questions) == 1
+    assert manager.mcp.hidden("cli:self") == ("mcp_exa_*",)

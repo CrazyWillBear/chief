@@ -459,7 +459,9 @@ async def test_opt_in_tools_hide_and_refuse_unlisted_opt_in_tools() -> None:
     )
     manager._register_tools(ServerConfig(name="small", command=("x",)), _listing("c"))
     globs: tuple[str, ...] = ("mcp_big_a",)
-    tools = McpVisibility(registry, opt_in=opt_in, shown=lambda: globs)
+    tools = McpVisibility(
+        registry, opt_in=opt_in, shown=lambda: globs, registered=set(opt_in)
+    )
     assert sorted(s.name for s in tools.specs()) == ["mcp_big_a", "mcp_small_c"]
     refused = await tools.dispatch(ToolCall(id="1", name="mcp_big_b", arguments={}))
     assert "not enabled for this session" in refused
