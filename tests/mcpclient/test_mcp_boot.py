@@ -256,3 +256,44 @@ async def test_an_opt_in_servers_tools_reach_only_a_session_that_enables_them(
         assert "mcp_testsrv_add" in offered[3]  # t1 keeps it
     finally:
         await shutdown(app, streams)
+
+
+async def test_a_hidden_plain_servers_tools_vanish_after_an_approved_card(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`session action=mcp_hide` raises its own card even with `session`
+    always-approved; once approved, that thread stops seeing the tools while
+    other threads keep them."""
+    command = write_server(tmp_path)
+    root = install_mcp_package(tmp_path, command, monkeypatch)
+    config = make_config(
+        tmp_path,
+        sock_path,
+        packages_dir=root,
+        mcp_servers={"testsrv": {"command": list(command)}},
+        gate_approved=("session",),
+    )
+    hide = {"action": "mcp_hide", "mcp": ["mcp_testsrv_*"]}
+    provider = FakeProvider(
+        [
+            tool_turn("session", hide),
+            text_turn("hidden"),
+            text_turn("t2 reply"),
+        ]
+    )
+    app, streams = await boot(config, provider)
+    try:
+        send_frame(streams, "hide exa")
+        card = (await read_finals(streams, 1))[0]
+        assert "approve hiding MCP tools" in card["text"]
+        send_frame(streams, "yes")
+        assert (await read_finals(streams, 1))[0]["text"] == "hidden"
+        send_frame(streams, "hi", thread="t2")
+        await read_finals(streams, 1)
+        offered = [{s.name for s in specs} for specs in provider.tool_specs]
+        assert "mcp_testsrv_add" in offered[0]  # before the hide
+        assert not any(n.startswith("mcp_testsrv_") for n in offered[1])
+        assert "mcp_testsrv_add" in offered[2]  # t2 is unaffected
+        assert await app.store.mcp_hidden("cli:t1") == ["mcp_testsrv_*"]
+    finally:
+        await shutdown(app, streams)

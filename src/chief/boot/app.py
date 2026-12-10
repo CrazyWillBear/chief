@@ -43,7 +43,7 @@ from chief.gate_surface import approval_asker, card_pointer, channel_announcer
 from chief.hooks.posttool import tool_screener
 from chief.hooks.pretool import tool_decider
 from chief.hub import ObserverHub
-from chief.mcpclient.manager import OptInTools
+from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
 from chief.persistence.db import SessionFactory
@@ -105,8 +105,13 @@ async def _build_agent_core(
             pre_tool=pre_tool,
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
-        return OptInTools(
-            gated, manager.mcp_opt_in, partial(manager.mcp_tools, thread_key)
+        globs = manager.mcp
+        return McpVisibility(
+            gated,
+            opt_in=globs.opt_in,
+            shown=partial(globs.shown, thread_key),
+            registered=globs.registered,
+            hidden=partial(globs.hidden, thread_key),
         )
 
     restart = RestartController(repo_root=Path.cwd())

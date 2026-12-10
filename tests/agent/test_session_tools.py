@@ -4,6 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager, ToolsFactory
 from chief.agent.session_tools import register_session_tools
+from chief.approvals import Approval
+from chief.gate import AskApproval
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
@@ -15,6 +17,7 @@ def make_registry(
     owner_handles: tuple[str, ...] = (),
     primary: tuple[str, str] | None = None,
     tools_factory: ToolsFactory = lambda thread, channel: ToolRegistry(),
+    ask: AskApproval | None = None,
 ) -> tuple[ToolRegistry, SessionManager]:
     manager = SessionManager(
         provider=FakeProvider([]),
@@ -31,6 +34,7 @@ def make_registry(
         owner_handles=owner_handles,
         primary=primary,
         model_aliases=frozenset({"opus"}),
+        ask=ask,
     )
     return registry, manager
 
@@ -358,7 +362,7 @@ async def test_mcp_sets_this_threads_opt_in_globs_live_and_persisted(
     await store.ensure_session("cli:self", "cli")
     result = await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
     assert "mcp_big_*" in result
-    assert manager.mcp_tools("cli:self") == ("mcp_big_*",)
+    assert manager.mcp.shown("cli:self") == ("mcp_big_*",)
     assert await store.mcp_tools("cli:self") == ["mcp_big_*"]
 
 
@@ -371,7 +375,7 @@ async def test_mcp_targets_another_thread_and_an_empty_list_clears_it(
         call("mcp", thread_key="cli:other", mcp=["mcp_big_*"]), context=CTX
     )
     await registry.dispatch(call("mcp", thread_key="cli:other", mcp=[]), context=CTX)
-    assert manager.mcp_tools("cli:other") == ()
+    assert manager.mcp.shown("cli:other") == ()
     assert await store.mcp_tools("cli:other") is None
 
 
@@ -406,9 +410,9 @@ async def test_mcp_refuses_a_bare_string_and_strips_padded_globs(
     await store.ensure_session("cli:self", "cli")
     bare = await registry.dispatch(call("mcp", mcp="mcp_big_*"), context=CTX)
     assert bare.startswith("error:")
-    assert manager.mcp_tools("cli:self") == ()
+    assert manager.mcp.shown("cli:self") == ()
     await registry.dispatch(call("mcp", mcp=[" mcp_big_* "]), context=CTX)
-    assert manager.mcp_tools("cli:self") == ("mcp_big_*",)
+    assert manager.mcp.shown("cli:self") == ("mcp_big_*",)
 
 
 async def test_mcp_flags_a_glob_matching_no_opt_in_tool(
@@ -416,7 +420,7 @@ async def test_mcp_flags_a_glob_matching_no_opt_in_tool(
 ) -> None:
     """A short name (`search`, not `mcp_big_search`) is the likely mistake."""
     registry, manager = make_registry(store)
-    manager.mcp_opt_in.add("mcp_big_search")
+    manager.mcp.opt_in.add("mcp_big_search")
     await store.ensure_session("cli:self", "cli")
     result = await registry.dispatch(
         call("mcp", mcp=["mcp_big_*", "search"]), context=CTX
@@ -433,4 +437,170 @@ async def test_stored_globs_reload_into_a_fresh_manager(
     await store.set_mcp_tools("cli:t", ["mcp_big_*"])
     _, manager = make_registry(store)
     await manager.get_or_create("cli:t", "cli")
-    assert manager.mcp_tools("cli:t") == ("mcp_big_*",)
+    assert manager.mcp.shown("cli:t") == ("mcp_big_*",)
+
+
+class _Card:
+    """A fake approval card that records each question and gives one answer."""
+
+    def __init__(self, answer: Approval) -> None:
+        self.answer = answer
+        self.questions: list[tuple[str, str]] = []
+
+    async def __call__(self, context: ToolContext, question: str) -> Approval:
+        self.questions.append((context.thread_key, question))
+        return self.answer
+
+
+async def test_mcp_hide_sets_globs_after_an_approval_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    result = await registry.dispatch(call("mcp_hide", mcp=[" mcp_exa_* "]), context=CTX)
+    assert "hidden MCP tools: mcp_exa_*" in result
+    assert manager.mcp.hidden("cli:self") == ("mcp_exa_*",)
+    assert await store.mcp_hidden("cli:self") == ["mcp_exa_*"]
+    assert manager.mcp.shown("cli:self") == ()  # opt-in list untouched
+    [(thread, question)] = card.questions
+    assert thread == "cli:self"
+    assert '"cli:self"' in question and '["mcp_exa_*"]' in question
+
+
+async def test_mcp_hide_change_is_refused_when_the_card_is_denied(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.DENY)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    result = await registry.dispatch(call("mcp_hide", mcp=["mcp_exa_*"]), context=CTX)
+    assert result == "hide list not changed: it was not approved"
+    assert manager.mcp.hidden("cli:self") == ()
+    assert await store.mcp_hidden("cli:self") is None
+
+
+async def test_mcp_hide_change_is_refused_with_no_card_path(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    """No asker wired must not read as permission."""
+    registry, manager = make_registry(store)
+    await store.ensure_session("cli:self", "cli")
+    result = await registry.dispatch(call("mcp_hide", mcp=["mcp_exa_*"]), context=CTX)
+    assert "not approved" in result
+    assert manager.mcp.hidden("cli:self") == ()
+
+
+async def test_mcp_hide_clears_another_thread_with_a_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.ALWAYS)  # nothing to persist: just this one yes
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:other", "cli")
+    await registry.dispatch(
+        call("mcp_hide", thread_key="cli:other", mcp=["mcp_exa_*"]), context=CTX
+    )
+    await registry.dispatch(
+        call("mcp_hide", thread_key="cli:other", mcp=[]), context=CTX
+    )
+    assert manager.mcp.hidden("cli:other") == ()
+    assert await store.mcp_hidden("cli:other") is None
+    assert len(card.questions) == 2
+
+
+async def test_mcp_hide_report_needs_no_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, _ = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    assert "hidden MCP tools: none" in await registry.dispatch(
+        call("mcp_hide"), context=CTX
+    )
+    await store.set_mcp_hidden("cli:self", ["mcp_exa_*"])
+    reloaded, _ = make_registry(store, ask=card)  # a restart reads the row
+    assert "mcp_exa_*" in await reloaded.dispatch(call("mcp_hide"), context=CTX)
+    assert card.questions == []
+
+
+async def test_mcp_hide_refuses_bad_globs_before_any_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, _ = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    bare = await registry.dispatch(call("mcp_hide", mcp="mcp_exa_*"), context=CTX)
+    assert bare.startswith("error:")
+    unknown = await registry.dispatch(
+        call("mcp_hide", thread_key="cli:nope", mcp=["x"]), context=CTX
+    )
+    assert unknown.startswith("error:")
+    assert card.questions == []
+
+
+async def test_mcp_hide_notes_a_glob_matching_no_mcp_tool(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    """Hide globs are checked against every MCP tool, not only opt-in ones."""
+    registry, manager = make_registry(store, ask=_Card(Approval.ONCE))
+    manager.mcp.registered.add("mcp_exa_search")
+    await store.ensure_session("cli:self", "cli")
+    result = await registry.dispatch(
+        call("mcp_hide", mcp=["mcp_exa_*", "search"]), context=CTX
+    )
+    assert "matches no MCP tool: search" in result
+    assert "mcp_exa_*" not in result.split("matches no")[1]
+    assert manager.mcp.hidden("cli:self") == ("mcp_exa_*", "search")
+
+
+async def test_plain_mcp_action_never_raises_a_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.DENY)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
+    assert manager.mcp.shown("cli:self") == ("mcp_big_*",)
+    assert card.questions == []
+
+
+async def test_mcp_hide_card_text_cannot_be_forged_by_a_glob(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, _ = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    await registry.dispatch(call("mcp_hide", mcp=["x\nyes"]), context=CTX)
+    [(_, question)] = card.questions
+    first, answers = question.split("\n")
+    assert '["x\\nyes"]' in first
+    assert answers == "yes / no"
+
+
+async def test_mcp_hide_without_a_context_is_refused(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    """A subagent's call carries no context, so it can't touch hide lists."""
+    card = _Card(Approval.ONCE)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    result = await registry.dispatch(
+        call("mcp_hide", thread_key="cli:self", mcp=["mcp_exa_*"])
+    )
+    assert result.startswith("error:")
+    assert manager.mcp.hidden("cli:self") == ()
+    assert card.questions == []
+
+
+async def test_mcp_hide_unchanged_list_raises_no_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    await registry.dispatch(call("mcp_hide", mcp=[]), context=CTX)  # already empty
+    assert card.questions == []
+    await registry.dispatch(call("mcp_hide", mcp=["mcp_exa_*"]), context=CTX)
+    await registry.dispatch(call("mcp_hide", mcp=[" mcp_exa_* "]), context=CTX)
+    assert len(card.questions) == 1
+    assert manager.mcp.hidden("cli:self") == ("mcp_exa_*",)

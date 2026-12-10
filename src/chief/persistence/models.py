@@ -37,6 +37,9 @@ class SessionRow(_Stamped, Base):
     # Globs over ``opt_in`` MCP tool names this thread sees; None = none.
     # Nullable so _reconcile_columns adds it to legacy DBs.
     mcp_tools: Mapped[list[str] | None] = mapped_column(JSON, default=None)
+    # Globs over any MCP tool names this thread never sees (wins over
+    # ``mcp_tools``); None = none. Nullable so _reconcile_columns adds it.
+    mcp_hidden: Mapped[list[str] | None] = mapped_column(JSON, default=None)
 
 
 class MessageRow(_Stamped, Base):

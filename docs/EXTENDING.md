@@ -110,6 +110,21 @@ The two halves live in different places on purpose:
 `include_tools` / `exclude_tools` still apply first: a session can only see an
 `opt_in` tool that registered at all. Servers without `opt_in` are unaffected.
 
+**Hiding tools from one session (`mcp_hide`).** The mirror of opting in: one
+thread can drop MCP tools that every other thread keeps, from *any* server,
+`opt_in` or not. `session action=mcp_hide mcp=["mcp_exa_*"]` stores hide globs
+on that thread's row (same full-name globs, same `thread_key` default, `[]`
+clears, leaving `mcp` out reports). Hide wins over opt-in: a tool a thread both
+opted into and hides stays hidden. A hidden tool is invisible: it is missing
+from the thread's tool list and a call by name is refused as unavailable,
+without saying how to get it back. Hide globs only ever match registered MCP
+tools, so a native tool (`session` itself) can't be hidden. Changing a hide
+list, for any thread including the caller's own, raises an owner approval card
+first even when `session` is always-approved (when it isn't, the gate's own
+card comes first, so the owner answers two); reporting it, or setting the list
+it already has, does not. Subagents can't change it at all. A glob
+that matches no registered MCP tool comes back as a note, not a refusal.
+
 A `url` entry may also send static `headers` (header name → string). Never put a
 secret in one by value: write `${secret:name}` and the value is read at boot from
 the env var `NAME` (upper-cased), then the file `secrets/name`. Only that exact

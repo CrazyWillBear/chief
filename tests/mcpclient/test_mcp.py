@@ -14,13 +14,13 @@ import pytest
 
 from chief.mcpclient.manager import (
     McpManager,
-    OptInTools,
+    McpVisibility,
     ServerConfig,
     server_config_from_entry,
 )
-from chief.provider.base import ToolCall
+from chief.provider.base import ToolCall, ToolSpec
 from chief.subagents import SubagentScope
-from chief.tools import ToolContext, ToolRegistry
+from chief.tools import Tool, ToolContext, ToolRegistry
 
 SERVER_SCRIPT = """
 import os
@@ -459,9 +459,81 @@ async def test_opt_in_tools_hide_and_refuse_unlisted_opt_in_tools() -> None:
     )
     manager._register_tools(ServerConfig(name="small", command=("x",)), _listing("c"))
     globs: tuple[str, ...] = ("mcp_big_a",)
-    tools = OptInTools(registry, opt_in, lambda: globs)
+    tools = McpVisibility(
+        registry, opt_in=opt_in, shown=lambda: globs, registered=set(opt_in)
+    )
     assert sorted(s.name for s in tools.specs()) == ["mcp_big_a", "mcp_small_c"]
     refused = await tools.dispatch(ToolCall(id="1", name="mcp_big_b", arguments={}))
     assert "not enabled for this session" in refused
     globs = ()  # read live: clearing takes effect at once
     assert [s.name for s in tools.specs()] == ["mcp_small_c"]
+
+
+def _hide_setup() -> tuple[ToolRegistry, set[str], set[str]]:
+    """A registry with an opt_in server (big: a, b) and a plain one (exa: x, y)."""
+    registry = ToolRegistry()
+    opt_in: set[str] = set()
+    names: set[str] = set()
+    manager = McpManager(registry, opt_in_tools=opt_in, mcp_tools=names)
+    manager._register_tools(
+        ServerConfig(name="big", command=("x",), opt_in=True), _listing("a", "b")
+    )
+    manager._register_tools(
+        ServerConfig(name="exa", command=("x",)), _listing("x", "y")
+    )
+    return registry, opt_in, names
+
+
+def test_every_registered_mcp_tool_is_recorded() -> None:
+    _, opt_in, names = _hide_setup()
+    assert names == {"mcp_big_a", "mcp_big_b", "mcp_exa_x", "mcp_exa_y"}
+    assert opt_in == {"mcp_big_a", "mcp_big_b"}
+
+
+async def test_hide_globs_drop_a_plain_servers_tools_as_unavailable() -> None:
+    registry, opt_in, names = _hide_setup()
+    hidden: tuple[str, ...] = ("mcp_exa_*",)
+    tools = McpVisibility(
+        registry, opt_in=opt_in, shown=tuple, registered=names, hidden=lambda: hidden
+    )
+    assert [s.name for s in tools.specs()] == []
+    refused = await tools.dispatch(ToolCall(id="1", name="mcp_exa_x", arguments={}))
+    assert refused == "error: tool 'mcp_exa_x' is not available here"
+    assert "opt_in" not in refused  # invisible: no hint how to enable it
+    hidden = ("mcp_exa_y",)  # read live
+    assert [s.name for s in tools.specs()] == ["mcp_exa_x"]
+
+
+async def test_hide_wins_over_opt_in() -> None:
+    registry, opt_in, names = _hide_setup()
+    tools = McpVisibility(
+        registry,
+        opt_in=opt_in,
+        shown=lambda: ("mcp_big_*",),
+        registered=names,
+        hidden=lambda: ("mcp_big_b",),
+    )
+    assert sorted(s.name for s in tools.specs()) == [
+        "mcp_big_a",
+        "mcp_exa_x",
+        "mcp_exa_y",
+    ]
+    refused = await tools.dispatch(ToolCall(id="1", name="mcp_big_b", arguments={}))
+    assert "not available here" in refused
+
+
+async def test_hide_globs_never_drop_a_native_tool() -> None:
+    """A `*` hide list can't lock a thread out of `session` itself."""
+    registry, opt_in, names = _hide_setup()
+    registry.register(
+        Tool(ToolSpec(name="session", description="", parameters={}), _echo)
+    )
+    tools = McpVisibility(
+        registry, opt_in=opt_in, shown=tuple, registered=names, hidden=lambda: ("*",)
+    )
+    assert [s.name for s in tools.specs()] == ["session"]
+    assert await tools.dispatch(ToolCall(id="1", name="session", arguments={})) == "ok"
+
+
+async def _echo(**_: object) -> str:
+    return "ok"

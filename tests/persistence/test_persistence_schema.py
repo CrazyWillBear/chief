@@ -99,6 +99,35 @@ async def test_a_sessions_table_from_before_effort_gains_it(tmp_path: Path) -> N
     await engine.dispose()
 
 
+async def test_hidden_mcp_globs_round_trip_on_a_legacy_sessions_table(
+    tmp_path: Path,
+) -> None:
+    """A row from before ``mcp_hidden`` gains the column and keeps its data."""
+    engine = make_engine(tmp_path / "old.db")
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE TABLE sessions (thread_key VARCHAR NOT NULL PRIMARY KEY, "
+                "channel VARCHAR NOT NULL, model_override VARCHAR, "
+                "created_at DATETIME NOT NULL)"
+            )
+        )
+        await conn.execute(
+            text("INSERT INTO sessions VALUES ('cli:t', 'cli', NULL, '2026-01-01')")
+        )
+    await init_schema(engine)
+    store = MessageStore(make_session_factory(engine))
+    assert await store.mcp_hidden("cli:t") is None
+    await store.set_mcp_hidden("cli:t", ["mcp_exa_*", "mcp_big_search"])
+    assert await store.mcp_hidden("cli:t") == ["mcp_exa_*", "mcp_big_search"]
+    assert await store.mcp_tools("cli:t") is None  # the opt-in list is separate
+    await store.set_mcp_hidden("cli:t", None)
+    assert await store.mcp_hidden("cli:t") is None
+    await store.set_mcp_hidden("cli:missing", ["x"])  # no row: ignored
+    assert await store.mcp_hidden("cli:missing") is None
+    await engine.dispose()
+
+
 async def test_init_schema_is_idempotent(legacy_engine: AsyncEngine) -> None:
     await init_schema(legacy_engine)
     await init_schema(legacy_engine)  # second run must not raise

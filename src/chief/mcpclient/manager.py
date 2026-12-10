@@ -17,7 +17,7 @@ from chief.mcpclient.config import (
     server_config_from_entry,
 )
 from chief.mcpclient.supervisor import Supervisor
-from chief.provider.base import ToolSpec
+from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import (
     FilteredDispatcher,
     Tool,
@@ -40,8 +40,13 @@ __all__ = [
 ]
 
 
-class OptInTools(FilteredDispatcher):
-    """A session's tools minus ``opt_in`` servers' tools its globs don't list."""
+class McpVisibility(FilteredDispatcher):
+    """A session's tools minus the MCP tools it may not see.
+
+    A tool is dropped when the session's hide globs match it (any MCP server,
+    winning over opt-in), or when it belongs to an ``opt_in`` server and the
+    session's opt-in globs don't list it.
+    """
 
     refusal = (
         "error: tool '{name}' is not enabled for this session (its MCP server "
@@ -51,22 +56,30 @@ class OptInTools(FilteredDispatcher):
     def __init__(
         self,
         inner: ToolDispatcher,
+        *,
         opt_in: set[str],
-        globs: Callable[[], tuple[str, ...]],
+        shown: Callable[[], tuple[str, ...]],
+        registered: set[str],
+        hidden: Callable[[], tuple[str, ...]] = tuple,
     ) -> None:
         """Filter a session's dispatcher.
 
         Args:
             inner: The session's dispatcher.
             opt_in: Registered names of ``opt_in`` servers' tools (live).
-            globs: Returns the session's current opt-in globs.
+            shown: Returns the session's current opt-in globs.
+            registered: Registered names of every MCP tool (live); hide globs
+                only ever drop these, so a native tool can't be hidden.
+            hidden: Returns the session's current hide globs.
         """
         super().__init__(inner)
         self._opt_in = opt_in
-        self._globs = globs
+        self._shown = shown
+        self._registered = registered
+        self._hidden = hidden
 
     def allowed(self, name: str) -> bool:
-        """Admit every tool except an opt-in one the session hasn't listed.
+        """Admit every tool except a hidden one or an unlisted opt-in one.
 
         Args:
             name: The tool's name.
@@ -74,7 +87,27 @@ class OptInTools(FilteredDispatcher):
         Returns:
             Whether the session sees it.
         """
-        return name not in self._opt_in or matches(name, self._globs())
+        if self._is_hidden(name):
+            return False
+        return name not in self._opt_in or matches(name, self._shown())
+
+    async def dispatch(self, call: ToolCall, context: ToolContext | None = None) -> str:
+        """Run an admitted call; a hidden tool is refused as unavailable.
+
+        Args:
+            call: The tool call the model made.
+            context: Passed through to the inner dispatcher.
+
+        Returns:
+            The tool's result, or a refusal for a filtered tool.
+        """
+        if self._is_hidden(call.name):
+            # Hidden means invisible: no hint that it exists or how to enable it.
+            return FilteredDispatcher.refusal.format(name=call.name)
+        return await super().dispatch(call, context)
+
+    def _is_hidden(self, name: str) -> bool:
+        return name in self._registered and matches(name, self._hidden())
 
 
 class McpManager:
@@ -85,6 +118,7 @@ class McpManager:
         registry: ToolRegistry,
         broker: "OAuthBroker | None" = None,
         opt_in_tools: set[str] | None = None,
+        mcp_tools: set[str] | None = None,
     ) -> None:
         """Create a manager with no connections yet.
 
@@ -93,10 +127,13 @@ class McpManager:
             broker: OAuth broker for servers with ``auth: oauth``.
             opt_in_tools: Filled with the registered names of ``opt_in``
                 servers' tools; the session tool filter reads it live.
+            mcp_tools: Filled with the registered names of every MCP tool,
+                for the session hide filter.
         """
         self._registry = registry
         self._broker = broker
         self._opt_in = opt_in_tools if opt_in_tools is not None else set()
+        self._names = mcp_tools if mcp_tools is not None else set()
         self._links: dict[str, Supervisor] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -181,6 +218,7 @@ class McpManager:
                     server,
                     tool.name,
                 )
+            self._names.add(spec.name)
             if config.opt_in:
                 self._opt_in.add(spec.name)
             handler = self._make_handler(server, tool.name, config.session_context)
