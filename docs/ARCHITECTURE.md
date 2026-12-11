@@ -48,7 +48,8 @@ through the adapter named on the `Message` that started it.
 
 - **Sessions / transcripts** — sqlite at `data/chief.db`. Schema (`SessionRow`,
   `MessageRow`) in `src/chief/persistence/models.py`; every read/write op is a
-  method on `MessageStore` in `src/chief/persistence/store.py`. `SessionManager`
+  method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
+  settings columns, its base class, in `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
   A stored assistant message may carry a display-only `reasoning` key (the
   model's thinking, shown in the web UI). A stored user or tool message
