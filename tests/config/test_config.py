@@ -311,7 +311,9 @@ def test_hooks_yaml_override(tmp_path: Path) -> None:
 def test_compaction_defaults(tmp_path: Path) -> None:
     config = load_config(tmp_path / "missing.yaml")
     assert config.compaction_ratio == 0.95
+    assert config.compaction_keep_chat == 10
     assert config.compaction_keep_recent == 20
+    assert config.compaction_trim_tool_tokens == 1000
     assert config.compaction_default_window == 60_000
     assert config.compaction_windows == {}
 
@@ -335,6 +337,29 @@ def test_compaction_yaml_override(tmp_path: Path) -> None:
         "anthropic/claude-opus-4": 200_000,
         "opus": 200_000,
     }
+
+
+def test_compaction_keep_rules_override(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "compaction:\n  keep_chat: 4\n  keep_recent: 8\n  trim_tool_tokens: 200\n"
+    )
+    config = load_config(path)
+    assert (config.compaction_keep_chat, config.compaction_keep_recent) == (4, 8)
+    assert config.compaction_trim_tool_tokens == 200
+
+
+def test_compaction_keep_rules_must_be_positive_and_consistent(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    for block, match in (
+        ("keep_chat: 0", "compaction.keep_chat"),
+        ("keep_recent: -1", "compaction.keep_recent"),
+        ("trim_tool_tokens: 0", "compaction.trim_tool_tokens"),
+        ("keep_chat: 30", "keep_recent is below"),  # default keep_recent is 20
+    ):
+        path.write_text(f"compaction:\n  {block}\n")
+        with pytest.raises(ConfigError, match=match):
+            load_config(path)
 
 
 def test_compaction_ratio_out_of_range_raises(tmp_path: Path) -> None:

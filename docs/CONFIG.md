@@ -110,7 +110,9 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `imessage.owner_db_path` | `imessage_owner_db_path` | `Path \| None` | `None` | — |
 | `imessage.self_handles` | `imessage_self_handles` | `tuple` | `()` | — |
 | `compaction.ratio` | `compaction_ratio` | `float` | `0.95` | — |
-| `compaction.keep_recent` | `compaction_keep_recent` | `int` | `20` | — |
+| `compaction.keep_chat` | `compaction_keep_chat` | positive `int` | `10` | — |
+| `compaction.keep_recent` | `compaction_keep_recent` | positive `int` | `20` | — |
+| `compaction.trim_tool_tokens` | `compaction_trim_tool_tokens` | positive `int` | `1000` | — |
 | `compaction.default_window` | `compaction_default_window` | `int` | `60000` | — |
 | `compaction.windows.<model>` | `compaction_windows` | `dict[str,int]` | `{}` | — |
 | `compaction.message_budget` | `compaction_message_budget` | `int` | `90000` | — |
@@ -202,11 +204,21 @@ Notes on specific keys:
   compaction now regardless of the threshold; `/context` shows how full the
   thread is against it. The owner is texted "Compacting before getting back to
   you…" when a threshold compaction is about to run on their thread.
+- **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
+  message, or an assistant message that calls no tools — and never more than
+  `keep_recent` messages of any kind, so a long tool run keeps only its last
+  steps (`keep_recent` must be at least `keep_chat`). The kept tail never opens
+  on a tool result whose call was folded away; when it opens mid-turn, the user
+  message that started that turn is kept too, in front of it. Kept tool results
+  and tool-call string arguments over `trim_tool_tokens` keep their first and
+  last half of that budget around `[trimmed for compaction]`; user and assistant
+  text is never trimmed. A second `/compact` with nothing older than the kept
+  messages is "nothing to compact".
 - **`compaction.message_budget`** also compacts a thread whose audience is more
   than the owner (a group chat, a friend's 1:1, a monitor's named session —
   anything `policy.owner_audience` rejects) once its messages alone pass that
   many tokens; the leading summary note and the system prompt do not count.
-  It keeps `keep_recent` messages plus the summary, as the window path does.
+  It keeps the same tail plus the summary, as the window path does.
   `0` turns it off; owner threads only ever use the window.
 - **`stream.channel_defaults` seeds the per-thread live stream policy** — each
   channel maps to `{deltas, tools, results: lazy|inline|off, send_guard}`,

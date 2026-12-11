@@ -150,7 +150,12 @@ class Config:
     # the window is the thread's *current* model's, resolved per turn (config
     # override -> OpenRouter metadata -> default_window fallback).
     compaction_ratio: Ratio = 0.95
-    compaction_keep_recent: int = 20
+    # What a compaction keeps word for word: the last keep_chat chat messages,
+    # capped at keep_recent messages of any kind; kept tool output over
+    # trim_tool_tokens is cut to its head and tail.
+    compaction_keep_chat: PositiveInt = 10
+    compaction_keep_recent: PositiveInt = 20
+    compaction_trim_tool_tokens: PositiveInt = 1000
     compaction_default_window: int = 60_000
     compaction_windows: dict[str, int] = field(default_factory=dict)
     # Threads reaching more than the owner (groups, friends' 1:1s) also compact

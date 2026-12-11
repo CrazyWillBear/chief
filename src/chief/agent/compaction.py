@@ -8,9 +8,11 @@ window edge.
 
 The threshold is ``ratio * window``, where the window tracks the thread's
 *current* model (resolved per turn by :class:`~chief.agent.windows.WindowResolver`)
-and ``ratio``/``keep_recent`` come from the ``compaction:`` config block — all
+and ``ratio`` and the keep-rules come from the ``compaction:`` config block — all
 owner-configurable. ``force=True`` (the ``/compact`` command, nightly autocompact)
-bypasses the threshold and compacts whatever old history exists.
+bypasses the threshold and compacts whatever old history exists. What stays
+verbatim, and how kept tool output is trimmed, is
+:mod:`~chief.agent.compaction_keep`.
 
 A thread whose audience is more than the owner (a group chat, a friend's 1:1)
 also compacts once its messages alone pass ``message_budget`` tokens — the
@@ -23,6 +25,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+from chief.agent.compaction_keep import Split, split_tail, trim_messages
 from chief.provider.base import Completion, Provider, for_model
 from chief.provider.images import IMAGE_TOKENS, image_count
 
@@ -31,7 +34,9 @@ Budgeted = Callable[[str, str], bool]  # (thread_key, channel) -> under the budg
 logger = logging.getLogger(__name__)
 
 DEFAULT_RATIO = 0.95
+KEEP_CHAT = 10
 KEEP_RECENT = 20
+TRIM_TOOL_TOKENS = 1000
 NOTE_PREFIX = "[compacted history summary]\n"
 
 SUMMARY_INSTRUCTION = (
@@ -99,7 +104,9 @@ class Compactor:
         resolver: WindowSource,
         *,
         ratio: float = DEFAULT_RATIO,
+        keep_chat: int = KEEP_CHAT,
         keep_recent: int = KEEP_RECENT,
+        trim_tool_tokens: int = TRIM_TOOL_TOKENS,
         message_budget: int = 0,
         budgeted: Budgeted | None = None,
     ) -> None:
@@ -110,7 +117,10 @@ class Compactor:
             model: Summarizer model, also the default for window lookups.
             resolver: Resolves a model name to its context window.
             ratio: Fraction of the window at which compaction triggers.
-            keep_recent: Messages kept verbatim past the summary note.
+            keep_chat: Chat messages kept verbatim past the summary note.
+            keep_recent: Cap on kept messages of any kind, tool steps included.
+            trim_tool_tokens: Tokens a kept tool result or call argument may
+                keep before it is trimmed.
             message_budget: Token budget for messages alone on non-owner
                 threads; 0 disables it.
             budgeted: Tells whether a ``(thread_key, channel)`` is under the
@@ -120,7 +130,9 @@ class Compactor:
         self._model = model
         self._resolver = resolver
         self._ratio = ratio
+        self._keep_chat = keep_chat
         self._keep_recent = keep_recent
+        self._trim_tool_tokens = trim_tool_tokens
         self._message_budget = message_budget
         self._budgeted = budgeted
 
@@ -150,26 +162,28 @@ class Compactor:
         Returns:
             The compacted transcript, or None when nothing needs compacting.
         """
-        if not force and not await self._due(messages, model, thread, overhead):
+        split = self._split(messages)
+        if split is None:
             return None
-        split = self._split_index(messages)
-        old, recent = messages[:split], messages[split:]
-        if not old:
+        if not force and not await self._due(messages, split, model, thread, overhead):
             return None
         if on_start is not None:
             try:
                 await on_start()
             except Exception:
                 logger.exception("compaction on_start callback failed")
-        summary = await self._summarize(old)
+        summary = await self._summarize(split.old)
         if not summary:
             # A model refusal / content-filter / empty stream yields no summary.
             # Truncating to an empty note would permanently discard the history
             # for nothing — especially bad on the unattended nightly force path.
             logger.warning("compaction aborted: summarizer returned empty")
             return None
-        logger.info("compacted %d messages into a note, kept %d", len(old), len(recent))
-        return [{"role": "system", "content": NOTE_PREFIX + summary}, *recent]
+        kept = trim_messages(split.kept, self._trim_tool_tokens)
+        logger.info(
+            "compacted %d messages into a note, kept %d", len(split.old), len(kept)
+        )
+        return [{"role": "system", "content": NOTE_PREFIX + summary}, *kept]
 
     async def usage(
         self,
@@ -184,6 +198,7 @@ class Compactor:
     async def _due(
         self,
         messages: list[dict[str, Any]],
+        split: Split,
         model: str | None,
         thread: tuple[str, str] | None,
         overhead: int = 0,
@@ -196,22 +211,20 @@ class Compactor:
             and message_tokens(messages) >= self._message_budget
             # Only when there is real history to fold: a kept tail that alone
             # passes the budget would otherwise re-summarize every turn.
-            and message_tokens(messages[: self._split_index(messages)])
-            >= self._message_budget // 4
+            and message_tokens(split.old) >= self._message_budget // 4
         ):
             return True
         used, threshold, _ = await self.usage(messages, model, overhead)
         return used >= threshold
 
-    def _split_index(self, messages: list[dict[str, Any]]) -> int:
-        """Return the first user message at or past the tail mark."""
-        # A user message is a turn boundary, so no assistant tool call is ever
-        # severed from its tool results.
-        candidate = max(0, len(messages) - self._keep_recent)
-        for i in range(candidate, len(messages)):
-            if messages[i].get("role") == "user":
-                return i
-        return len(messages)
+    def _split(self, messages: list[dict[str, Any]]) -> Split | None:
+        """Divide ``messages`` into the old part and the kept tail, if any."""
+        return split_tail(
+            messages,
+            floor=1 if messages and _is_note(messages[0]) else 0,
+            keep_chat=self._keep_chat,
+            keep_recent=self._keep_recent,
+        )
 
     async def _summarize(self, old: list[dict[str, Any]]) -> str:
         transcript = json.dumps(for_model(old), ensure_ascii=False)

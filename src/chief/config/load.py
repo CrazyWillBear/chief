@@ -127,8 +127,9 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         The typed config.
 
     Raises:
-        ConfigError: If a value is the wrong shape, or ``imessage.owner_db_path``
-            is set without ``imessage.self_handles``.
+        ConfigError: If a value is the wrong shape, ``imessage.owner_db_path``
+            is set without ``imessage.self_handles``, or ``compaction.keep_recent``
+            is below ``compaction.keep_chat``.
     """
     raw = load_raw(path)
     values: dict[str, Any] = {
@@ -168,6 +169,12 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
             "imessage.owner_db_path is set but imessage.self_handles is empty "
             "— chief would read its own replies back as input; set both or "
             "neither (docs/CONFIG.md)"
+        )
+    if config.compaction_keep_recent < config.compaction_keep_chat:
+        raise ConfigError(
+            "compaction.keep_recent is below compaction.keep_chat — the cap "
+            "would cut the chat tail short; raise it or lower keep_chat "
+            "(docs/CONFIG.md)"
         )
     return config
 
