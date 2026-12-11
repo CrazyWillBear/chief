@@ -314,6 +314,8 @@ def test_compaction_defaults(tmp_path: Path) -> None:
     assert config.compaction_keep_chat == 10
     assert config.compaction_keep_recent == 20
     assert config.compaction_trim_tool_tokens == 1000
+    assert config.compaction_prompt_file == Path("prompts/compaction.md")
+    assert config.compaction_note_max_tokens == 7500
     assert config.compaction_default_window == 60_000
     assert config.compaction_windows == {}
 
@@ -343,10 +345,13 @@ def test_compaction_keep_rules_override(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text(
         "compaction:\n  keep_chat: 4\n  keep_recent: 8\n  trim_tool_tokens: 200\n"
+        "  prompt_file: mine.md\n  note_max_tokens: 3000\n"
     )
     config = load_config(path)
     assert (config.compaction_keep_chat, config.compaction_keep_recent) == (4, 8)
     assert config.compaction_trim_tool_tokens == 200
+    assert config.compaction_prompt_file == Path("mine.md")
+    assert config.compaction_note_max_tokens == 3000
 
 
 def test_compaction_keep_rules_must_be_positive_and_consistent(tmp_path: Path) -> None:
@@ -355,6 +360,7 @@ def test_compaction_keep_rules_must_be_positive_and_consistent(tmp_path: Path) -
         ("keep_chat: 0", "compaction.keep_chat"),
         ("keep_recent: -1", "compaction.keep_recent"),
         ("trim_tool_tokens: 0", "compaction.trim_tool_tokens"),
+        ("note_max_tokens: 0", "compaction.note_max_tokens"),
         ("keep_chat: 30", "keep_recent is below"),  # default keep_recent is 20
     ):
         path.write_text(f"compaction:\n  {block}\n")

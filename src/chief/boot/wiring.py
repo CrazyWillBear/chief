@@ -146,6 +146,8 @@ def build_compactor(config: Config, provider: Provider) -> Compactor:
         keep_chat=config.compaction_keep_chat,
         keep_recent=config.compaction_keep_recent,
         trim_tool_tokens=config.compaction_trim_tool_tokens,
+        note_max_tokens=config.compaction_note_max_tokens,
+        prompt_file=config.compaction_prompt_file,
         message_budget=config.compaction_message_budget,
         budgeted=budgeted,
     )

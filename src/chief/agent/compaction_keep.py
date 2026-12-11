@@ -20,6 +20,7 @@ from typing import Any
 from chief.provider.base import parse_arguments
 
 CHARS_PER_TOKEN = 4  # the coarse estimate every compaction budget uses
+NOTE_PREFIX = "[compacted history summary]\n"
 TRIM_MARK = "\n[trimmed for compaction]\n"
 
 
@@ -37,21 +38,28 @@ class Split:
         return [*([self.pinned] if self.pinned else []), *self.tail]
 
 
+def is_note(message: dict[str, Any]) -> bool:
+    """Report whether ``message`` is a compaction summary note."""
+    return message.get("role") == "system" and str(
+        message.get("content", "")
+    ).startswith(NOTE_PREFIX)
+
+
 def split_tail(
-    messages: list[dict[str, Any]], *, floor: int, keep_chat: int, keep_recent: int
+    messages: list[dict[str, Any]], *, keep_chat: int, keep_recent: int
 ) -> Split | None:
     """Divide ``messages`` into the part to fold and the tail to keep.
 
     Args:
-        messages: The thread's transcript.
-        floor: How many leading messages are never part of the tail (1 when the
-            transcript opens with a compaction note, else 0).
+        messages: The thread's transcript; a leading note is folded into the
+            next one, never kept.
         keep_chat: Chat messages to keep.
         keep_recent: Hard cap on kept messages of any kind.
 
     Returns:
         The split, or None when nothing but the note would be folded.
     """
+    floor = 1 if messages and is_note(messages[0]) else 0
     end = len(messages)
     start, chat = end, 0
     while start > floor and chat < keep_chat and end - start < keep_recent:

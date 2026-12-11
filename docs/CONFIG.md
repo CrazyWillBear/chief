@@ -113,6 +113,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `compaction.keep_chat` | `compaction_keep_chat` | positive `int` | `10` | — |
 | `compaction.keep_recent` | `compaction_keep_recent` | positive `int` | `20` | — |
 | `compaction.trim_tool_tokens` | `compaction_trim_tool_tokens` | positive `int` | `1000` | — |
+| `compaction.prompt_file` | `compaction_prompt_file` | `Path` | `prompts/compaction.md` | — |
+| `compaction.note_max_tokens` | `compaction_note_max_tokens` | positive `int` | `7500` | — |
 | `compaction.default_window` | `compaction_default_window` | `int` | `60000` | — |
 | `compaction.windows.<model>` | `compaction_windows` | `dict[str,int]` | `{}` | — |
 | `compaction.message_budget` | `compaction_message_budget` | `int` | `90000` | — |
@@ -214,6 +216,16 @@ Notes on specific keys:
   last half of that budget around `[trimmed for compaction]`; user and assistant
   text is never trimmed. A second `/compact` with nothing older than the kept
   messages is "nothing to compact".
+- **The thread's own model writes the note.** It gets the whole transcript under
+  the thread's last system prompt, then `compaction.prompt_file` (read fresh
+  every compaction), then how many messages stay and any `/compact` focus. A
+  note over `note_max_tokens` (chars/4) goes back for trimming — three
+  reminders, so four attempts — and an empty or still-too-long note fails the
+  compaction. A request the model refuses as too long for its context is retried
+  once with tool output trimmed and the older half of the transcript left out.
+  A failed compaction changes nothing: the turn that tripped it runs on the full
+  history, `/compact` replies `compaction failed: <reason>`, and the next turn
+  tries again. A missing or blank prompt file is a failure too.
 - **`compaction.message_budget`** also compacts a thread whose audience is more
   than the owner (a group chat, a friend's 1:1, a monitor's named session —
   anything `policy.owner_audience` rejects) once its messages alone pass that

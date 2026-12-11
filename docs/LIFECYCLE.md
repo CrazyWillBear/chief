@@ -206,7 +206,10 @@ one busy thread can't starve every concurrency slot.
    `refuse_over_budget` commits the user message and a refusal to the transcript
    and **never reaches the provider**. Otherwise the downgrade model is swapped in.
 2. `_maybe_compact()` → `Compactor.compact`, replacing both in-memory history and
-   the stored copy.
+   the stored copy. The thread's own model writes the note from the whole
+   transcript (`agent/compaction_note.py`); a `CompactionError` is logged and
+   the turn goes ahead on the full history — a compaction that fails changes
+   nothing.
 3. `_assemble_system(user_text, sender)`, then commits the user message to the
    store immediately (never lost to a mid-turn crash) and builds
    `transcript = [system, *messages, user]`, recording a baseline index. The

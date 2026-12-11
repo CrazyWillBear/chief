@@ -189,7 +189,8 @@ async def test_send_once_compacts_a_named_thread(
 ) -> None:
     """`chief compact <thread>` path: a one-shot socket client sends /compact
     aimed at another thread, and the daemon force-compacts it in-process."""
-    from chief.agent.compaction import NOTE_PREFIX, Compactor
+    from chief.agent.compaction import Compactor
+    from chief.agent.compaction_keep import NOTE_PREFIX
     from chief.bus import EventBus
     from chief.classifiers import Classifier, ClassifierRegistry
     from chief.commands import CommandSet

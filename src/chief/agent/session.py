@@ -16,6 +16,7 @@ from dataclasses import replace
 from typing import Any
 
 from chief.agent.compaction import Compactor, estimate_tokens
+from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import Inbox, Injected, OnInterim
 from chief.agent.loop import OnTool, OnToolResult, run_turn
 from chief.agent.model_call import OnDelta
@@ -120,6 +121,9 @@ class Session:
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._session_started = False
+        # The prompt the last turn ran under; a compaction request reuses it so
+        # it shares the thread's cached prefix.
+        self._last_system: str | None = None
         # Tokens sent besides the transcript (system prompt, tool specs, hook
         # context). Seeded from static text, then calibrated after each turn
         # against the provider's exact reported prompt size.
@@ -255,6 +259,7 @@ class Session:
             model = self._downgrade_model
         await self._maybe_compact(on_compact)
         system = await self._assemble_system(user_text, sender, is_group)
+        self._last_system = system
         # The user turn is persisted up front — before the model even starts —
         # so it's never lost to a mid-turn crash; the assistant/tool messages
         # the loop produces persist as they land (`_live_append`), not batched
@@ -376,13 +381,20 @@ class Session:
         if self._compactor is None:
             return
         thread = (self.thread_key, self._origin_channel or "")
-        compacted = await self._compactor.compact(
-            self._messages,
-            model=self.model,
-            on_start=on_compact,
-            overhead=self._overhead,
-            thread=thread,
-        )
+        try:
+            compacted = await self._compactor.compact(
+                self._messages,
+                system=self._last_system or self._base_system(),
+                model=self.model,
+                on_start=on_compact,
+                overhead=self._overhead,
+                thread=thread,
+            )
+        except CompactionError as error:
+            # The history is untouched, so the turn runs on all of it; the next
+            # turn tries again.
+            logger.warning("compaction of %s failed: %s", self.thread_key, error)
+            return
         if compacted is not None:
             self._messages = compacted
             await self._store.replace(self.thread_key, compacted)
@@ -420,12 +432,15 @@ class Session:
             f"model {self.model}"
         )
 
-    async def compact(self) -> str:
+    async def compact(self, focus: str | None = None) -> str:
         """Force a compaction now, bypassing the threshold.
 
         Serves the ``/compact`` command and nightly autocompact. Refuses
         mid-turn rather than block on the turn lock, so a caller never hangs
         behind a long reply.
+
+        Args:
+            focus: What the note should concentrate on, if the caller said.
 
         Returns:
             A message saying what happened or why nothing did.
@@ -436,9 +451,17 @@ class Session:
             return "thread is mid-turn — try again in a moment"
         async with self._lock:
             before = len(self._messages)
-            compacted = await self._compactor.compact(
-                self._messages, model=self.model, force=True
-            )
+            try:
+                compacted = await self._compactor.compact(
+                    self._messages,
+                    system=self._last_system or self._base_system(),
+                    model=self.model,
+                    force=True,
+                    focus=focus,
+                )
+            except CompactionError as error:
+                logger.warning("compaction of %s failed: %s", self.thread_key, error)
+                return f"compaction failed: {error}"
             if compacted is None:
                 return "nothing to compact"
             self._messages = compacted

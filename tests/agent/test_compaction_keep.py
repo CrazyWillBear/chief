@@ -3,8 +3,14 @@
 import json
 from typing import Any
 
-from chief.agent.compaction import NOTE_PREFIX, Compactor
-from chief.agent.compaction_keep import TRIM_MARK, split_tail, trim_messages, trim_text
+from chief.agent.compaction import Compactor
+from chief.agent.compaction_keep import (
+    NOTE_PREFIX,
+    TRIM_MARK,
+    split_tail,
+    trim_messages,
+    trim_text,
+)
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, text_turn
 
@@ -25,12 +31,8 @@ def step(i: int, result: str = "ok", arguments: str = "{}") -> list[dict[str, An
     ]
 
 
-def split(
-    messages: list[dict[str, Any]], *, floor: int = 0, keep_recent: int = KEEP_RECENT
-) -> Any:
-    return split_tail(
-        messages, floor=floor, keep_chat=KEEP_CHAT, keep_recent=keep_recent
-    )
+def split(messages: list[dict[str, Any]], *, keep_recent: int = KEEP_RECENT) -> Any:
+    return split_tail(messages, keep_chat=KEEP_CHAT, keep_recent=keep_recent)
 
 
 def test_forty_plain_messages_keep_the_last_ten() -> None:
@@ -129,22 +131,22 @@ def test_a_tail_that_starts_on_a_user_message_pins_nothing() -> None:
 def test_an_old_note_is_folded_and_never_kept() -> None:
     note = {"role": "system", "content": "[compacted history summary]\nold"}
     messages = [note, *chat(20)]
-    kept = split(messages, floor=1)
+    kept = split(messages)
     assert kept.tail == messages[-10:]
     assert kept.old[0] == note
 
 
 def test_nothing_to_fold_but_the_note_is_nothing_to_compact() -> None:
     note = {"role": "system", "content": "[compacted history summary]\nold"}
-    assert split([note, *chat(5)], floor=1) is None
-    assert split([note], floor=1) is None
-    assert split([], floor=0) is None
+    assert split([note, *chat(5)]) is None
+    assert split([note]) is None
+    assert split([]) is None
 
 
 def test_a_pinned_request_with_only_the_note_before_it_is_nothing_to_compact() -> None:
     note = {"role": "system", "content": "[compacted history summary]\nold"}
     request = {"role": "user", "content": "go"}
-    assert split([note, request, *step(1)], floor=1) is None
+    assert split([note, request, *step(1)]) is None
 
 
 def test_trim_text_keeps_both_ends_and_marks_the_cut() -> None:
@@ -225,7 +227,7 @@ def compactor(provider: FakeProvider) -> Compactor:
 async def test_a_compaction_keeps_the_last_ten_chat_messages_by_default() -> None:
     provider = FakeProvider([text_turn("note")])
     messages = chat(20)
-    compacted = await compactor(provider).compact(messages, force=True)
+    compacted = await compactor(provider).compact(messages, system="s", force=True)
     assert compacted == [
         {"role": "system", "content": NOTE_PREFIX + "note"},
         *messages[-10:],
@@ -234,7 +236,7 @@ async def test_a_compaction_keeps_the_last_ten_chat_messages_by_default() -> Non
 
 async def test_nothing_old_enough_to_fold_is_left_alone() -> None:
     provider = FakeProvider([])
-    assert await compactor(provider).compact(chat(5), force=True) is None
+    assert await compactor(provider).compact(chat(5), system="s", force=True) is None
     assert provider.calls == []
 
 
@@ -244,7 +246,7 @@ async def test_a_tool_run_keeps_the_request_and_trims_what_it_keeps() -> None:
     final = {"role": "assistant", "content": "migrated"}
     messages = [*chat(2), request, *steps, final]
     provider = FakeProvider([text_turn("note")])
-    compacted = await compactor(provider).compact(messages, force=True)
+    compacted = await compactor(provider).compact(messages, system="s", force=True)
     assert compacted is not None
     note, pinned, *tail = compacted
     assert note["content"] == NOTE_PREFIX + "note"
@@ -259,9 +261,9 @@ async def test_a_tool_run_keeps_the_request_and_trims_what_it_keeps() -> None:
 
 async def test_compacting_twice_is_nothing_to_compact() -> None:
     provider = FakeProvider([text_turn("note")])
-    first = await compactor(provider).compact(chat(20), force=True)
+    first = await compactor(provider).compact(chat(20), system="s", force=True)
     assert first is not None
-    assert await compactor(provider).compact(first, force=True) is None
+    assert await compactor(provider).compact(first, system="s", force=True) is None
     assert len(provider.calls) == 1
 
 
@@ -271,16 +273,16 @@ async def test_a_long_tool_run_twice_is_nothing_to_compact() -> None:
         *[m for i in range(30) for m in step(i)],
     ]
     provider = FakeProvider([text_turn("note")])
-    first = await compactor(provider).compact(messages, force=True)
+    first = await compactor(provider).compact(messages, system="s", force=True)
     assert first is not None and first[1] == messages[0]
-    assert await compactor(provider).compact(first, force=True) is None
+    assert await compactor(provider).compact(first, system="s", force=True) is None
 
 
 async def test_an_old_note_is_folded_into_the_new_one() -> None:
     provider = FakeProvider([text_turn("newer note")])
     old_note = {"role": "system", "content": NOTE_PREFIX + "older note"}
     messages = [old_note, *chat(20)]
-    compacted = await compactor(provider).compact(messages, force=True)
+    compacted = await compactor(provider).compact(messages, system="s", force=True)
     assert compacted == [
         {"role": "system", "content": NOTE_PREFIX + "newer note"},
         *messages[-10:],

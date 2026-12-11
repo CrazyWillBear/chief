@@ -156,6 +156,10 @@ class Config:
     compaction_keep_chat: PositiveInt = 10
     compaction_keep_recent: PositiveInt = 20
     compaction_trim_tool_tokens: PositiveInt = 1000
+    # The thread's own model writes the note, from this instruction (read fresh
+    # each compaction), and is sent it back to trim while it runs over the cap.
+    compaction_prompt_file: Path = Path("prompts/compaction.md")
+    compaction_note_max_tokens: PositiveInt = 7500
     compaction_default_window: int = 60_000
     compaction_windows: dict[str, int] = field(default_factory=dict)
     # Threads reaching more than the owner (groups, friends' 1:1s) also compact

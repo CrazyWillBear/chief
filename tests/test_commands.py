@@ -5,7 +5,8 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
-from chief.agent.compaction import NOTE_PREFIX, Compactor
+from chief.agent.compaction import Compactor
+from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.manager import SessionManager
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
