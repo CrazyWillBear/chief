@@ -45,6 +45,10 @@ from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
 
+# Turns that run uncompacted after a threshold compaction fails, before the
+# next try; the history is whole meanwhile, and 0.4 of the window leaves room.
+COMPACT_BACKOFF_TURNS = 5
+
 # iMessage renders plain text only: markdown shows up as literal asterisks,
 # pound signs and backticks on the owner's phone.
 IMESSAGE_STYLE_NOTE = (
@@ -128,6 +132,8 @@ class Session:
         # Set while a forced compaction holds the lock, so a message that queues
         # behind it can be told why it waits.
         self._compacting = False
+        # Threshold compactions to skip after one failed (see _maybe_compact).
+        self._compact_backoff = 0
         # Tokens sent besides the transcript (system prompt, tool specs, hook
         # context). Seeded from static text, then calibrated after each turn
         # against the provider's exact reported prompt size.
@@ -236,11 +242,12 @@ class Session:
                         is_group,
                     )
                 finally:
-                    await self._stamp_turn_end()
                     try:
                         self._inbox.close()
                     finally:
                         self._gate.leave_turn()
+                        # Last, so a cancelled stamp can't strand the gate.
+                        await self._stamp_turn_end()
 
     async def _stamp_turn_end(self) -> None:
         """Restart the thread's idle timer; a failure only logs, never costs a reply."""
@@ -394,6 +401,9 @@ class Session:
         """Fold old history into a note once the transcript outgrows the window."""
         if self._compactor is None:
             return
+        if self._compact_backoff:
+            self._compact_backoff -= 1
+            return
         thread = (self.thread_key, self._origin_channel or "")
         try:
             compacted = await self._compactor.compact(
@@ -403,10 +413,14 @@ class Session:
                 on_start=on_compact,
                 overhead=self._overhead,
                 thread=thread,
+                tools=self._tools.specs(),
             )
         except CompactionError as error:
-            # The history is untouched, so the turn runs on all of it; the next
-            # turn tries again.
+            # The history is untouched, so the turn runs on all of it. Retrying
+            # on the very next turn would cost every owner message a slow
+            # notice and a few large note calls, so wait a few turns first.
+            # ponytail: fixed turn count, grow it if failures persist in practice
+            self._compact_backoff = COMPACT_BACKOFF_TURNS
             logger.warning("compaction of %s failed: %s", self.thread_key, error)
             return
         if compacted is not None:
@@ -480,6 +494,7 @@ class Session:
                 model=self.model,
                 force=True,
                 focus=focus,
+                tools=self._tools.specs(),
             )
         except CompactionError as error:
             logger.warning("compaction of %s failed: %s", self.thread_key, error)

@@ -229,8 +229,9 @@ Notes on specific keys:
   compaction. A request the model refuses as too long for its context is retried
   once with tool output trimmed and the older half of the transcript left out.
   A failed compaction changes nothing: the turn that tripped it runs on the full
-  history, `/compact` replies `compaction failed: <reason>`, and the next turn
-  tries again. A missing or blank prompt file is a failure too.
+  history, `/compact` replies `compaction failed: <reason>`, and the thread
+  skips its threshold compaction for the next 5 turns before trying again. A
+  missing or blank prompt file is a failure too.
 - **Idle compaction** compacts a thread once it has sat idle: `/idle-compact
   on|<duration>|off|clear` sets it for one thread (`on` is `idle_default_s`),
   `/idle-compact global ...` for every thread without a setting of its own

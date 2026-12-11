@@ -25,7 +25,7 @@ long transcript costs most and helps least; owner threads keep the window.
 
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -38,7 +38,7 @@ from chief.agent.compaction_keep import (
     trim_messages,
 )
 from chief.agent.compaction_note import instruction, write_note
-from chief.provider.base import Provider, for_model
+from chief.provider.base import Provider, ToolSpec, for_model
 from chief.provider.images import IMAGE_TOKENS, image_count
 
 Budgeted = Callable[[str, str], bool]  # (thread_key, channel) -> under the budget?
@@ -176,6 +176,7 @@ class Compactor:
         overhead: int = 0,
         thread: tuple[str, str] | None = None,
         focus: str | None = None,
+        tools: Sequence[ToolSpec] = (),
     ) -> list[dict[str, Any]] | None:
         """Compact ``messages`` into a model-written note plus the kept tail.
 
@@ -192,6 +193,9 @@ class Compactor:
                 specs, hook context), counted toward the window threshold.
             thread: ``(thread_key, channel)``, for the message budget.
             focus: What the note should concentrate on, if the caller said.
+            tools: The thread's tool specs, sent as a turn sends them: a
+                transcript with tool calls needs them, and they keep the
+                request's cached prefix the thread's own.
 
         Returns:
             The compacted transcript, or None when nothing needs compacting.
@@ -217,6 +221,7 @@ class Compactor:
             prompt,
             cap=self._note_max_tokens,
             trim_tokens=self._trim_tool_tokens,
+            tools=tools,
         )
         kept = trim_messages(split.kept, self._trim_tool_tokens)
         logger.info(

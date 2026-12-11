@@ -13,8 +13,8 @@ from chief.agent.compaction_note import CompactionError
 from chief.agent.session import Session
 from chief.config import Config
 from chief.persistence.store import MessageStore
-from chief.provider.base import ProviderError, is_context_overflow
-from chief.tools import ToolRegistry
+from chief.provider.base import ProviderError, ToolSpec, is_context_overflow
+from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.agent.test_compaction_keep import step
 from tests.fakes import FakeProvider, text_turn
@@ -217,9 +217,29 @@ async def test_the_reduced_copy_never_opens_on_a_tool_result(tmp_path: Path) -> 
     messages = [request, *[m for i in range(16) for m in step(i)]]
     provider = FakeProvider([TOO_LONG, text_turn("note")])
     assert await compact(provider, tmp_path, messages=messages) is not None
-    marker, first = provider.calls[1][1:3]
-    assert marker["content"] == "[17 earlier messages omitted]"  # 16 would start
-    assert first == messages[17] and first["role"] == "assistant"  # on a result
+    marker, pinned, first = provider.calls[1][1:4]
+    # Half would start on a result; past it is a call, so the request it
+    # continues is pinned ahead of it and the copy still opens on a user turn.
+    assert marker["content"] == "[16 earlier messages omitted]"
+    assert pinned == request
+    assert first == messages[17] and first["role"] == "assistant"
+
+
+async def test_the_reduced_copy_opens_on_a_user_turn_in_plain_chat(
+    tmp_path: Path,
+) -> None:
+    messages = [*chat(8), {"role": "assistant", "content": "and one more"}]
+    provider = FakeProvider([TOO_LONG, text_turn("note")])
+    assert await compact(provider, tmp_path, messages=messages) is not None
+    body = provider.calls[1][2:-1]  # after the system prompt and the marker
+    assert body[0]["role"] == "user"
+
+
+async def test_the_note_request_carries_the_threads_tools(tmp_path: Path) -> None:
+    spec = ToolSpec(name="shell", description="run", parameters={})
+    provider = FakeProvider([text_turn("note")])
+    assert await compact(provider, tmp_path, tools=[spec]) is not None
+    assert provider.tool_specs == [[spec]]
 
 
 async def test_a_request_still_too_long_when_reduced_fails(tmp_path: Path) -> None:
@@ -303,6 +323,51 @@ async def test_a_failed_threshold_compaction_still_runs_the_turn(
     assert persisted[: len(history)] == history  # no note, nothing folded
     assert [m["role"] for m in persisted[-2:]] == ["user", "assistant"]
     assert len(persisted) == len(history) + 2
+
+
+async def test_a_failed_threshold_compaction_backs_off_for_a_few_turns(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    history = chat(20)
+    await store.ensure_session("t", "cli")
+    await store.append("t", history)
+    boom = ProviderError("OpenRouter HTTP 500: boom")
+    provider = FakeProvider([boom, text_turn("one"), text_turn("two")])
+    session = session_for(
+        store, provider, history, compactor(provider, tmp_path, window=100)
+    )
+    for text in ("q1", "q2"):
+        await session.run_turn(text, lambda _: asyncio.sleep(0), sender="owner")
+    # One failed note call, then two plain turns: no note call on the second.
+    assert len(provider.calls) == 3
+
+
+async def test_a_session_sends_its_tools_with_the_note_request(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    async def noop() -> str:
+        return ""
+
+    spec = ToolSpec(name="noop", description="", parameters={})
+    registry = ToolRegistry()
+    registry.register(Tool(spec, noop))
+    history = chat(20)
+    await store.ensure_session("t", "cli")
+    await store.append("t", history)
+    provider = FakeProvider([text_turn("note")])
+    session = Session(
+        thread_key="t",
+        provider=provider,
+        tools=registry,
+        store=store,
+        model="m",
+        system_prompt="s",
+        history=list(history),
+        turn_semaphore=asyncio.Semaphore(1),
+        compactor=compactor(provider, tmp_path),
+    )
+    assert (await session.compact()).status == "compacted"
+    assert provider.tool_specs == [[spec]]
 
 
 async def test_a_failed_forced_compaction_says_why_and_changes_nothing(

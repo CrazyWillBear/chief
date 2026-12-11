@@ -72,3 +72,45 @@ async def test_a_failure_to_stamp_never_costs_the_reply(
     result = await session.run_turn("q", lambda _: asyncio.sleep(0), sender="owner")
 
     assert result.text == "the reply"
+
+
+class CountingGate:
+    def __init__(self) -> None:
+        self.left = 0
+
+    async def enter_turn(self) -> None:
+        return None
+
+    def leave_turn(self) -> None:
+        self.left += 1
+
+    async def fire_if_requested(self) -> None:
+        return None
+
+
+async def test_a_cancelled_stamp_still_lets_the_restart_gate_go(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await store.ensure_session("t", "cli")
+
+    async def cancelled(thread_key: str, at: datetime) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(store, "mark_turn_ended", cancelled)
+    gate = CountingGate()
+    session = Session(
+        thread_key="t",
+        provider=FakeProvider([text_turn("hi")]),
+        tools=ToolRegistry(),
+        store=store,
+        model="m",
+        system_prompt="s",
+        history=[],
+        turn_semaphore=asyncio.Semaphore(1),
+        restart_gate=gate,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await session.run_turn("q", lambda _: asyncio.sleep(0), sender="owner")
+
+    assert gate.left == 1  # a restart waiting on this turn is not stuck

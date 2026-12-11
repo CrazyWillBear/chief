@@ -9,6 +9,7 @@ pre-estimated, so a roomy window pays nothing. Whatever else goes wrong raises
 """
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from chief.provider.base import (
     Completion,
     Provider,
     ProviderError,
+    ToolSpec,
     for_model,
     is_context_overflow,
 )
@@ -76,6 +78,7 @@ async def write_note(
     *,
     cap: int,
     trim_tokens: int,
+    tools: Sequence[ToolSpec] = (),
 ) -> str:
     """Have ``model`` write the note that stands in for ``transcript``.
 
@@ -87,6 +90,7 @@ async def write_note(
         prompt: The closing instruction, from :func:`instruction`.
         cap: Tokens the note may take (chars over four).
         trim_tokens: Tool-output budget when the request has to be reduced.
+        tools: The thread's tool specs, so its tool calls are well-formed.
 
     Returns:
         The note, no longer than ``cap``.
@@ -101,7 +105,7 @@ async def write_note(
         {"role": "user", "content": prompt},
     ]
     try:
-        return await _ladder(provider, model, request, cap)
+        return await _ladder(provider, model, request, cap, tools)
     except ProviderError as error:
         if not is_context_overflow(error):
             raise CompactionError(f"model call failed: {error}") from error
@@ -113,18 +117,22 @@ async def write_note(
         len(request),
     )
     try:
-        return await _ladder(provider, model, reduced, cap)
+        return await _ladder(provider, model, reduced, cap, tools)
     except ProviderError as error:
         raise CompactionError(f"model call failed: {error}") from error
 
 
 async def _ladder(
-    provider: Provider, model: str, request: list[dict[str, Any]], cap: int
+    provider: Provider,
+    model: str,
+    request: list[dict[str, Any]],
+    cap: int,
+    tools: Sequence[ToolSpec],
 ) -> str:
     """Ask for the note, sending it back to trim for as long as it is over the cap."""
     messages = list(request)
     for reminder in (*_REMINDERS, None):
-        note = await _complete(provider, model, messages)
+        note = await _complete(provider, model, messages, tools)
         used = len(note) // CHARS_PER_TOKEN
         if not note:
             raise CompactionError("the model wrote an empty note")
@@ -143,10 +151,14 @@ async def _ladder(
 
 
 async def _complete(
-    provider: Provider, model: str, messages: list[dict[str, Any]]
+    provider: Provider,
+    model: str,
+    messages: list[dict[str, Any]],
+    tools: Sequence[ToolSpec],
 ) -> str:
     text = ""
-    async for event in provider.stream(model=model, messages=messages, tools=[]):
+    stream = provider.stream(model=model, messages=messages, tools=list(tools))
+    async for event in stream:
         if isinstance(event, Completion):
             text = event.text
     return text.strip()
@@ -159,9 +171,15 @@ def _reduced(request: list[dict[str, Any]], trim_tokens: int) -> list[dict[str, 
     cut = len(body) // 2
     while cut < len(body) and body[cut]["role"] == "tool":
         cut += 1  # its call is among the dropped, and a lone result is refused
+    kept = body[cut:]
+    if kept and kept[0]["role"] != "user":
+        # A model turn must follow a user turn: keep the request it continues.
+        pin = next((m for m in reversed(body[:cut]) if m["role"] == "user"), None)
+        kept = [pin, *kept] if pin is not None else kept
+    dropped = len(body) - len(kept)
     marker = (
-        [{"role": "system", "content": f"[{cut} earlier messages omitted]"}]
-        if cut
+        [{"role": "system", "content": f"[{dropped} earlier messages omitted]"}]
+        if dropped
         else []
     )
-    return [system, *note, *marker, *body[cut:], prompt]
+    return [system, *note, *marker, *kept, prompt]
