@@ -202,10 +202,12 @@ Notes on specific keys:
   `compaction.windows.<model>` override wins; else it is fetched once from
   OpenRouter's `/models` metadata (OpenRouter-backed models only); else
   `default_window`. Set a `windows` entry for any model on a non-OpenRouter
-  backend (a local proxy). `/compact` (and `chief compact <thread>`) forces a
-  compaction now regardless of the threshold; `/context` shows how full the
-  thread is against it. The owner is texted "Compacting before getting back to
-  you…" when a threshold compaction is about to run on their thread.
+  backend (a local proxy). `/compact [focus]` forces a compaction of this thread
+  now regardless of the threshold, the text steering what the note keeps;
+  `/compact thread=<key> [focus]` (and `chief compact <thread> [focus]`) names
+  another thread. `/context` shows how full the thread is against the threshold.
+  The owner is texted "Compacting before getting back to you…" when a threshold
+  compaction is about to run on their thread.
 - **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
   message, or an assistant message that calls no tools — and never more than
   `keep_recent` messages of any kind, so a long tool run keeps only its last

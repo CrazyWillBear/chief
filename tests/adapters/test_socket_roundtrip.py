@@ -227,7 +227,9 @@ async def test_send_once_compacts_a_named_thread(
     dispatcher.register(adapter)
     await adapter.start()
     try:
-        reply = await send_once(str(sock_path), "compact-job", "/compact +15551234567")
+        reply = await send_once(
+            str(sock_path), "compact-job", "/compact thread=+15551234567"
+        )
     finally:
         await adapter.stop()
 

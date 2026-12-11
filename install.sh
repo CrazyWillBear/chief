@@ -154,7 +154,8 @@ chief — personal AI agent
   chief release <major|minor|patch>  cut a release (upstream repo only)
   chief wizard     re-run the first-run wizard (password / key / budget cap)
   chief account    give chief its own system user (interactive only)
-  chief compact <thread>  force-compact a thread's history now (via the daemon)
+  chief compact <thread> [focus]  force-compact a thread's history now (via the
+                          daemon), optionally steering what the note keeps
   chief uninstall  remove service + launcher (--purge-data removes data too)
 USAGE
     ;;

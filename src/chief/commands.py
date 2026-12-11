@@ -191,11 +191,18 @@ class CommandSet:
         return f"pruned {pruned} web buffer(s)"
 
     async def _compact(self, args: str, message: Message) -> str:
-        """Force-compact a thread now, bypassing the size threshold."""
-        # An argument names the target thread_key: how the nightly ``chief compact
-        # <handle>`` job, arriving on a ``cli:`` socket thread, aims at the
-        # owner's self-chat. No argument compacts THIS thread.
-        return await self._manager.compact(args or message.thread_key)
+        """Force-compact a thread now, bypassing the size threshold.
+
+        ``/compact [focus]`` acts on THIS thread, the text steering what the
+        note keeps. ``/compact thread=<key> [focus]`` names another thread —
+        how the nightly ``chief compact <handle>`` job, arriving on a ``cli:``
+        socket thread, aims at the owner's self-chat.
+        """
+        thread, focus = message.thread_key, args
+        first, _, rest = args.partition(" ")
+        if first.startswith("thread="):
+            thread, focus = first.removeprefix("thread="), rest.strip()
+        return await self._manager.compact(thread, focus or None)
 
     async def _context(self, args: str, message: Message) -> str:
         """Show how full THIS thread's context is against the compaction mark."""

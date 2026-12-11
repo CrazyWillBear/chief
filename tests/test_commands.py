@@ -17,6 +17,7 @@ from chief.dispatch import Dispatcher
 from chief.monitors.service import MonitorService
 from chief.persistence.db import SessionFactory, make_session_factory
 from chief.persistence.store import MessageStore
+from chief.provider.base import ProviderError
 from chief.tools import ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, text_turn
@@ -333,7 +334,7 @@ async def test_compact_targets_a_named_thread(
     await store.append("+15551234567", chat(20))
 
     # arrives on a cli: socket thread but names the imessage self-chat target
-    reply = await commands.run(msg("/compact +15551234567"))
+    reply = await commands.run(msg("/compact thread=+15551234567"))
 
     assert isinstance(reply, str) and reply.startswith("compacted")
     persisted = await store.load("+15551234567")
@@ -346,7 +347,58 @@ async def test_compact_unknown_thread_reports_cleanly(
     commands, _ = make_commands_with_compactor(
         FakeProvider([]), store, make_session_factory(engine)
     )
-    assert await commands.run(msg("/compact no:such")) == "no such thread: no:such"
+    reply = await commands.run(msg("/compact thread=no:such"))
+    assert reply == "no such thread: no:such"
+
+
+async def test_compact_text_is_the_focus_for_this_thread(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    provider = FakeProvider([text_turn("focused note")])
+    commands, _ = make_commands_with_compactor(
+        provider, store, make_session_factory(engine)
+    )
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", chat(20))
+
+    reply = await commands.run(msg("/compact the +1555 deploy plan"))
+
+    assert isinstance(reply, str) and reply.startswith("compacted")
+    assert provider.calls[0][-1]["content"].endswith("Focus: the +1555 deploy plan")
+    assert (await store.load("cli:t"))[0]["content"].endswith("focused note")
+
+
+async def test_compact_names_another_thread_and_still_takes_a_focus(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    provider = FakeProvider([text_turn("other note")])
+    commands, _ = make_commands_with_compactor(
+        provider, store, make_session_factory(engine)
+    )
+    await store.ensure_session("+15551234567", "imessage")
+    await store.append("+15551234567", chat(20))
+
+    reply = await commands.run(msg("/compact thread=+15551234567 taxes"))
+
+    assert isinstance(reply, str) and reply.startswith("compacted")
+    assert provider.calls[0][-1]["content"].endswith("Focus: taxes")
+    assert (await store.load("+15551234567"))[0]["content"].endswith("other note")
+
+
+async def test_compact_says_when_the_note_could_not_be_written(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    provider = FakeProvider([ProviderError("OpenRouter HTTP 500: boom")])
+    commands, _ = make_commands_with_compactor(
+        provider, store, make_session_factory(engine)
+    )
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", chat(20))
+
+    reply = await commands.run(msg("/compact"))
+
+    assert isinstance(reply, str) and reply.startswith("compaction failed:")
+    assert await store.load("cli:t") == chat(20)
 
 
 async def test_dispatcher_answers_commands_without_a_turn(

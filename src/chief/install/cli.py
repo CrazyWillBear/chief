@@ -91,6 +91,9 @@ def build_parser() -> argparse.ArgumentParser:
         "thread", help="thread_key to compact (e.g. the iMessage self-chat handle)"
     )
     compact_cmd.add_argument(
+        "focus", nargs="*", help="what the note should concentrate on"
+    )
+    compact_cmd.add_argument(
         "--socket", default=None, help="daemon socket path (default: from config)"
     )
     return parser

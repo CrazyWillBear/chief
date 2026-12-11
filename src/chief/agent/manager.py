@@ -224,11 +224,12 @@ class SessionManager:
         session.effort = effort
         await self._store.set_effort_override(thread_key, effort)
 
-    async def compact(self, thread_key: str) -> str:
+    async def compact(self, thread_key: str, focus: str | None = None) -> str:
         """Force-compact one thread now (``/compact`` and nightly autocompact).
 
         Args:
             thread_key: Thread to compact.
+            focus: What the note should concentrate on, if given.
 
         Returns:
             The outcome message, or an error text for an unknown thread.
@@ -239,7 +240,7 @@ class SessionManager:
         if channel is None:
             return f"no such thread: {thread_key}"
         session = await self.get_or_create(thread_key, channel)
-        return await session.compact()
+        return await session.compact(focus)
 
     def set_on_wipe(self, callback: Callable[[str], None]) -> None:
         """Add a callback run after each successful clear or delete.
