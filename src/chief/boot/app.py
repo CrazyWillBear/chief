@@ -44,6 +44,7 @@ from chief.gate_surface import approval_asker, card_pointer, channel_announcer
 from chief.hooks.posttool import tool_screener
 from chief.hooks.pretool import tool_decider
 from chief.hub import ObserverHub
+from chief.idle_commands import IdleCompactCommand
 from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
@@ -251,6 +252,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         model_aliases=model_aliases,
         pool=peers.pool,
         alias_settings=alias_settings,
+        idle=IdleCompactCommand(core.idle, store, config.compaction_idle_default_s),
     )
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)

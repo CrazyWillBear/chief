@@ -225,7 +225,7 @@ class SessionManager:
         await self._store.set_effort_override(thread_key, effort)
 
     async def compact(self, thread_key: str, focus: str | None = None) -> CompactResult:
-        """Force-compact one thread now (``/compact`` and nightly autocompact).
+        """Force-compact one thread now (``/compact`` and idle compaction).
 
         Args:
             thread_key: Thread to compact.

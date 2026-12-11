@@ -31,7 +31,8 @@ is constructed *after* it — late binding resolves at call time. Don't "fix" it
 by reordering. `MonitorService` and `CronService` both receive `dispatcher.handle`
 as their `wake` callable.
 
-`App.start()` (`daemon.py`) then starts socket → imessage → cron → web → MCP.
+`App.start()` (`daemon.py`) then starts socket → imessage → cron → idle
+compaction → web → MCP.
 An `auth: oauth` server with no login does not fail or block here: it is parked and
 `connect` returns 0 (see EXTENDING.md).
 
@@ -199,6 +200,12 @@ async with self._lock:            # per-thread, ordered
 
 **The per-thread lock is taken BEFORE the global semaphore**, so turns queued on
 one busy thread can't starve every concurrency slot.
+
+A turn's end (even an errored one) stamps `last_turn_at` on the thread's session
+row and reopens its idle stretch (`Session._stamp_turn_end`) — what idle
+compaction counts from. A forced compaction (`/compact`, or the idle loop's) holds
+this same lock, so an owner message that arrives meanwhile is told so (`on_compact`,
+`COMPACT_NOTICE`) before it waits; everyone else's just waits.
 
 `Session._one_turn` then:
 

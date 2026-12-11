@@ -90,6 +90,15 @@ through the adapter named on the `Message` that started it.
   origin note, then package hook blocks) is assembled fresh each turn in
   `Session._assemble_system`. **It is never persisted**, so prompt and package
   edits apply to existing threads on the next turn.
+- **Compaction** — the threshold and `Compactor` are `src/chief/agent/compaction.py`;
+  what the compacted transcript keeps (a tail of chat messages, with long tool
+  output trimmed) is `compaction_keep.py`; the note the thread's own model
+  writes under a token cap, and its retry ladder, is `compaction_note.py`,
+  prompted from `prompts/compaction.md` (read fresh each time). **Idle
+  compaction** is `src/chief/agent/idle_compact.py` — a loop started beside
+  cron that compacts a thread once after it sits idle; the timer is three
+  columns on the session row, and `/idle-compact` (`src/chief/idle_commands.py`)
+  sets it.
 - **Agent-loop hooks** — `src/chief/hooks/`: `registry.py` (the store),
   `runner.py` (timeout-bounded execution, `<hook>` rendering, system assembly),
   `context.py` (`HookContext` and the per-turn `TurnContext`), `loader.py` (the
@@ -117,8 +126,8 @@ through the adapter named on the `Message` that started it.
   is `src/chief/tools/shell/service.py` over `src/chief/tools/shell/host.py` +
   `src/chief/tools/shell/frame.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
-  `/clear`, `/prune`, `/model`, `/effort`, `/compact`, `/context`, `/tasks`,
-  `/cancel <id>`, …). These run *before* a turn.
+  `/clear`, `/prune`, `/model`, `/effort`, `/compact`, `/idle-compact`,
+  `/context`, `/tasks`, `/cancel <id>`, …). These run *before* a turn.
 - **Packages** — bundled under `packages/`, cloned under `data/packages/`; loader
   is `src/chief/pkg/loader.py`. Discover with `chief-pkg` (`src/chief/pkg/cli.py`).
   Install/uninstall are **document-driven** — follow the package's `INSTALL.md`

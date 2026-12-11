@@ -11,8 +11,9 @@ nothing; callers decide whether that is fatal (it never is for a turn).
 The threshold is ``ratio * window``, where the window tracks the thread's
 *current* model (resolved per turn by :class:`~chief.agent.windows.WindowResolver`)
 and ``ratio`` and the keep-rules come from the ``compaction:`` config block — all
-owner-configurable. ``force=True`` (the ``/compact`` command, nightly autocompact)
-bypasses the threshold and compacts whatever old history exists. What stays
+owner-configurable. ``force=True`` (the ``/compact`` command, and idle compaction
+in :mod:`~chief.agent.idle_compact`) bypasses the threshold and compacts whatever
+old history exists. What stays
 verbatim, and how kept tool output is trimmed, is
 :mod:`~chief.agent.compaction_keep`.
 
