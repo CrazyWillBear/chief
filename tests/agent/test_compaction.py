@@ -227,7 +227,7 @@ async def test_session_force_compact_below_threshold(store: MessageStore) -> Non
             provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
         ),
     )
-    reply = await session.compact()
+    reply = (await session.compact()).message
     assert reply.startswith("compacted")
     persisted = await store.load("t")
     assert persisted[0]["content"].startswith(NOTE_PREFIX + "forced note")
@@ -252,7 +252,7 @@ async def test_session_force_compact_reports_nothing_to_compact(
             provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
         ),
     )
-    assert await session.compact() == "nothing to compact"
+    assert (await session.compact()).message == "nothing to compact"
     assert provider.calls == []
 
 

@@ -1,11 +1,33 @@
 """Per-thread settings: the columns of a thread's session row."""
 
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import SessionRow
+
+
+@dataclass(frozen=True)
+class IdleState:
+    """What decides whether a thread is due an idle compaction."""
+
+    thread_key: str
+    setting: int | None  # seconds idle first; None follows the global, 0 is off
+    last_turn_at: datetime | None  # when its last turn ended, in UTC
+    compacted: bool  # this idle stretch has been dealt with; a turn clears it
+
+
+def _idle_state(row: SessionRow) -> IdleState:
+    ended = row.last_turn_at
+    if ended is not None and ended.tzinfo is None:
+        ended = ended.replace(tzinfo=UTC)  # sqlite stores no zone; all of it is UTC
+    return IdleState(
+        row.thread_key, row.idle_compact_s, ended, bool(row.idle_compacted)
+    )
 
 
 class SessionSettings:
@@ -126,3 +148,95 @@ class SessionSettings:
             if row is not None:
                 setattr(row, column.key, value)
                 await db.commit()
+
+    async def idle_state(self, thread_key: str) -> IdleState | None:
+        """Read a thread's idle-compaction setting and timer.
+
+        Args:
+            thread_key: The thread's key.
+
+        Returns:
+            Its state, or None if the thread has no session row.
+        """
+        async with self._factory() as db:
+            row = await db.get(SessionRow, thread_key)
+            return _idle_state(row) if row else None
+
+    async def set_idle_compact_s(self, thread_key: str, seconds: int | None) -> None:
+        """Persist a thread's own idle-compact setting.
+
+        Args:
+            thread_key: The thread's key; a thread with no row is ignored.
+            seconds: Idle time before it compacts, 0 for off, or None to follow
+                the global setting.
+        """
+        await self._set_row_value(thread_key, SessionRow.idle_compact_s, seconds)
+
+    async def mark_turn_ended(self, thread_key: str, at: datetime) -> None:
+        """Start a thread's idle timer over: a turn just ended.
+
+        Args:
+            thread_key: The thread's key; a thread with no row is ignored.
+            at: When the turn ended.
+        """
+        async with self._factory() as db:
+            row = await db.get(SessionRow, thread_key)
+            if row is not None:
+                row.last_turn_at = at
+                row.idle_compacted = False
+                await db.commit()
+
+    async def mark_idle_compacted(
+        self, thread_key: str, last_turn_at: datetime
+    ) -> None:
+        """Record that an idle stretch has been dealt with.
+
+        Args:
+            thread_key: The thread's key.
+            last_turn_at: The turn end that stretch began at; a turn that has
+                ended since started a new stretch, which this leaves running.
+        """
+        async with self._factory() as db:
+            row = await db.get(SessionRow, thread_key)
+            if row is not None and _idle_state(row).last_turn_at == last_turn_at:
+                row.idle_compacted = True
+                await db.commit()
+
+    async def idle_candidates(self) -> list[IdleState]:
+        """List the threads whose idle timer is running.
+
+        Returns:
+            Those where a turn has ended and its idle stretch is still open.
+        """
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(SessionRow).where(
+                    SessionRow.last_turn_at.is_not(None),
+                    SessionRow.idle_compacted.is_not(True),
+                )
+            )
+            return [_idle_state(row) for row in rows]
+
+    async def idle_pins(self) -> dict[str, int]:
+        """List the threads with their own idle-compact setting.
+
+        Returns:
+            Thread key to its setting in seconds (0 is off).
+        """
+        async with self._factory() as db:
+            rows = await db.execute(
+                select(SessionRow.thread_key, SessionRow.idle_compact_s).where(
+                    SessionRow.idle_compact_s.is_not(None)
+                )
+            )
+            return {thread_key: seconds for thread_key, seconds in rows}
+
+    async def clear_idle_pins(self) -> None:
+        """Make every thread follow the global idle-compact setting again."""
+        async with self._factory() as db:
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.idle_compact_s.is_not(None))
+                .values(idle_compact_s=None)
+            )
+            await db.commit()

@@ -13,9 +13,10 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
-from chief.agent.compaction import Compactor, estimate_tokens
+from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import Inbox, Injected, OnInterim
 from chief.agent.loop import OnTool, OnToolResult, run_turn
@@ -124,6 +125,9 @@ class Session:
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
         self._last_system: str | None = None
+        # Set while a forced compaction holds the lock, so a message that queues
+        # behind it can be told why it waits.
+        self._compacting = False
         # Tokens sent besides the transcript (system prompt, tool specs, hook
         # context). Seeded from static text, then calibrated after each turn
         # against the provider's exact reported prompt size.
@@ -201,6 +205,8 @@ class Session:
         Returns:
             The turn's result, once the model finishes its reply.
         """
+        if self._compacting:
+            await announce(on_compact)
         # The per-thread lock is taken before the global semaphore so queued
         # turns on one busy thread can't starve every concurrency slot.
         async with self._lock:
@@ -230,10 +236,18 @@ class Session:
                         is_group,
                     )
                 finally:
+                    await self._stamp_turn_end()
                     try:
                         self._inbox.close()
                     finally:
                         self._gate.leave_turn()
+
+    async def _stamp_turn_end(self) -> None:
+        """Restart the thread's idle timer; a failure only logs, never costs a reply."""
+        try:
+            await self._store.mark_turn_ended(self.thread_key, datetime.now(UTC))
+        except Exception:
+            logger.exception("could not record a turn's end on %s", self.thread_key)
 
     async def _one_turn(
         self,
@@ -432,41 +446,51 @@ class Session:
             f"model {self.model}"
         )
 
-    async def compact(self, focus: str | None = None) -> str:
+    async def compact(self, focus: str | None = None) -> CompactResult:
         """Force a compaction now, bypassing the threshold.
 
-        Serves the ``/compact`` command and nightly autocompact. Refuses
-        mid-turn rather than block on the turn lock, so a caller never hangs
-        behind a long reply.
+        Serves ``/compact`` and idle compaction. Refuses mid-turn rather than
+        block on the turn lock, so a caller never hangs behind a long reply.
 
         Args:
             focus: What the note should concentrate on, if the caller said.
 
         Returns:
-            A message saying what happened or why nothing did.
+            How it ended, with the message to show for it.
         """
         if self._compactor is None:
-            return "compaction is not configured"
+            return CompactResult("failed", "compaction is not configured")
         if self._lock.locked():
-            return "thread is mid-turn — try again in a moment"
+            return CompactResult("busy", "thread is mid-turn — try again in a moment")
         async with self._lock:
-            before = len(self._messages)
+            self._compacting = True
             try:
-                compacted = await self._compactor.compact(
-                    self._messages,
-                    system=self._last_system or self._base_system(),
-                    model=self.model,
-                    force=True,
-                    focus=focus,
-                )
-            except CompactionError as error:
-                logger.warning("compaction of %s failed: %s", self.thread_key, error)
-                return f"compaction failed: {error}"
-            if compacted is None:
-                return "nothing to compact"
-            self._messages = compacted
-            await self._store.replace(self.thread_key, compacted)
-            return f"compacted {before} messages into {len(compacted)}"
+                return await self._compact_held(self._compactor, focus)
+            finally:
+                self._compacting = False
+
+    async def _compact_held(
+        self, compactor: Compactor, focus: str | None
+    ) -> CompactResult:
+        before = len(self._messages)
+        try:
+            compacted = await compactor.compact(
+                self._messages,
+                system=self._last_system or self._base_system(),
+                model=self.model,
+                force=True,
+                focus=focus,
+            )
+        except CompactionError as error:
+            logger.warning("compaction of %s failed: %s", self.thread_key, error)
+            return CompactResult("failed", f"compaction failed: {error}")
+        if compacted is None:
+            return CompactResult("nothing", "nothing to compact")
+        self._messages = compacted
+        await self._store.replace(self.thread_key, compacted)
+        return CompactResult(
+            "compacted", f"compacted {before} messages into {len(compacted)}"
+        )
 
     async def _commit(self, new_messages: list[dict[str, Any]]) -> None:
         self._messages.extend(new_messages)

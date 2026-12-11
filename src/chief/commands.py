@@ -202,7 +202,7 @@ class CommandSet:
         first, _, rest = args.partition(" ")
         if first.startswith("thread="):
             thread, focus = first.removeprefix("thread="), rest.strip()
-        return await self._manager.compact(thread, focus or None)
+        return (await self._manager.compact(thread, focus or None)).message
 
     async def _context(self, args: str, message: Message) -> str:
         """Show how full THIS thread's context is against the compaction mark."""

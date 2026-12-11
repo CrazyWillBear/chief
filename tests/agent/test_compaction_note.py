@@ -313,7 +313,7 @@ async def test_a_failed_forced_compaction_says_why_and_changes_nothing(
     await store.append("t", history)
     provider = FakeProvider([ProviderError("OpenRouter HTTP 500: boom")])
     session = session_for(store, provider, history, compactor(provider, tmp_path))
-    reply = await session.compact()
+    reply = (await session.compact()).message
     assert reply.startswith("compaction failed:") and "boom" in reply
     assert await store.load("t") == history
     assert session._messages == history
@@ -327,7 +327,7 @@ async def test_a_forced_compaction_focuses_the_note(
     await store.append("t", history)
     provider = FakeProvider([text_turn("note")])
     session = session_for(store, provider, history, compactor(provider, tmp_path))
-    assert (await session.compact("the deploy")).startswith("compacted")
+    assert (await session.compact("the deploy")).status == "compacted"
     assert provider.calls[0][-1]["content"].endswith("Focus: the deploy")
     assert provider.models == ["thread-model"]
 

@@ -25,8 +25,9 @@ long transcript costs most and helps least; owner threads keep the window.
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from chief.agent.compaction_keep import (
     NOTE_PREFIX,
@@ -49,6 +50,29 @@ KEEP_RECENT = 20
 TRIM_TOOL_TOKENS = 1000
 NOTE_MAX_TOKENS = 7500
 PROMPT_FILE = Path("prompts/compaction.md")
+
+
+@dataclass(frozen=True)
+class CompactResult:
+    """How a forced compaction ended."""
+
+    status: Literal["compacted", "nothing", "busy", "failed"]
+    message: str  # what ``/compact`` replies with
+
+
+async def announce(notice: Callable[[], Awaitable[None]] | None) -> None:
+    """Tell the owner a compaction is about to hold up their message.
+
+    Args:
+        notice: The callback that sends it, if the sender wants one; a failure
+            is only logged, since a missed notice must not stop a compaction.
+    """
+    if notice is None:
+        return
+    try:
+        await notice()
+    except Exception:
+        logger.exception("compaction notice failed")
 
 
 class WindowSource(Protocol):
@@ -183,11 +207,7 @@ class Compactor:
         if not force and not await self._due(messages, split, model, thread, overhead):
             return None
         prompt = instruction(self._prompt_file, split, focus, self._note_max_tokens)
-        if on_start is not None:
-            try:
-                await on_start()
-            except Exception:
-                logger.exception("compaction on_start callback failed")
+        await announce(on_start)
         note = await write_note(
             self._provider,
             model or self._model,
