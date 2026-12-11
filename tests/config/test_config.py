@@ -310,7 +310,7 @@ def test_hooks_yaml_override(tmp_path: Path) -> None:
 
 def test_compaction_defaults(tmp_path: Path) -> None:
     config = load_config(tmp_path / "missing.yaml")
-    assert config.compaction_ratio == 0.95
+    assert config.compaction_ratio == 0.40
     assert config.compaction_keep_chat == 10
     assert config.compaction_keep_recent == 20
     assert config.compaction_trim_tool_tokens == 1000

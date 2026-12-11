@@ -180,7 +180,8 @@ stream:
 
 # Context compaction: when a thread's transcript nears the model's context
 # window, the old messages are folded into one summary note and the tail kept.
-# Threshold = ratio * window. The window tracks the thread's CURRENT model,
+# Threshold = ratio * window (0.40: a long context costs more and recalls worse
+# well before the window is full). The window tracks the thread's CURRENT model,
 # resolved per turn: a `windows` override wins; else it is fetched once from
 # OpenRouter's /models metadata (only for OpenRouter-backed models); else
 # `default_window`. Set a `windows` entry for any model on a non-OpenRouter
@@ -193,7 +194,7 @@ stream:
 # (read fresh each time, so edits apply at once) and is sent it back to trim
 # while it runs over `note_max_tokens`; a compaction that fails changes nothing.
 compaction:
-  ratio: 0.95
+  ratio: 0.40
   keep_chat: 10
   keep_recent: 20
   trim_tool_tokens: 1000

@@ -109,7 +109,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `imessage.mode` | `imessage_mode` | `str` | `self` | — |
 | `imessage.owner_db_path` | `imessage_owner_db_path` | `Path \| None` | `None` | — |
 | `imessage.self_handles` | `imessage_self_handles` | `tuple` | `()` | — |
-| `compaction.ratio` | `compaction_ratio` | `float` | `0.95` | — |
+| `compaction.ratio` | `compaction_ratio` | `float` | `0.40` | — |
 | `compaction.keep_chat` | `compaction_keep_chat` | positive `int` | `10` | — |
 | `compaction.keep_recent` | `compaction_keep_recent` | positive `int` | `20` | — |
 | `compaction.trim_tool_tokens` | `compaction_trim_tool_tokens` | positive `int` | `1000` | — |
@@ -195,10 +195,11 @@ Notes on specific keys:
 - **`quiet_hours` is `"HH:MM-HH:MM"`** and may span midnight; prompt-waking
   schedule fires inside the window defer to its end (command schedules run
   silently and are never deferred).
-- **`compaction` threshold = `ratio * window`**, measured on the messages plus
-  everything else each call sends (system prompt, tool specs, hook context),
-  calibrated after every turn against the provider's reported prompt size. The
-  window tracks the thread's *current* model, resolved per turn: a
+- **`compaction` threshold = `ratio * window`** (default `0.40`: a long context
+  costs more and recalls worse well before the window is full), measured on the
+  messages plus everything else each call sends (system prompt, tool specs, hook
+  context), calibrated after every turn against the provider's reported prompt
+  size. The window tracks the thread's *current* model, resolved per turn: a
   `compaction.windows.<model>` override wins; else it is fetched once from
   OpenRouter's `/models` metadata (OpenRouter-backed models only); else
   `default_window`. Set a `windows` entry for any model on a non-OpenRouter

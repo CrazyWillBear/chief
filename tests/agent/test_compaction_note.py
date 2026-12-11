@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from chief.agent.compaction import Compactor
+from chief.agent.compaction import DEFAULT_RATIO, Compactor
 from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.compaction_note import CompactionError
 from chief.agent.session import Session
@@ -361,3 +361,7 @@ def test_the_shipped_prompt_file_names_every_section_of_the_note() -> None:
         "Misc notes",
     )
     assert all(f"## {name}\n" in text for name in sections)
+
+
+def test_the_compactor_and_the_config_default_to_the_same_ratio() -> None:
+    assert DEFAULT_RATIO == Config().compaction_ratio == 0.40

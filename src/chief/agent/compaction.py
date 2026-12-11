@@ -43,7 +43,7 @@ Budgeted = Callable[[str, str], bool]  # (thread_key, channel) -> under the budg
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_RATIO = 0.95
+DEFAULT_RATIO = 0.40
 KEEP_CHAT = 10
 KEEP_RECENT = 20
 TRIM_TOOL_TOKENS = 1000

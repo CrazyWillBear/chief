@@ -260,7 +260,11 @@ async def test_overhead_counts_toward_the_threshold_and_announces_the_run() -> N
     messages = chat(10)
     used = estimate_tokens(messages)
     compactor = Compactor(
-        FakeProvider([text_turn("note")]), "m", FixedWindow(used * 2), keep_recent=4
+        FakeProvider([text_turn("note")]),
+        "m",
+        FixedWindow(used * 2),
+        ratio=1.0,
+        keep_recent=4,
     )
     started: list[bool] = []
 
