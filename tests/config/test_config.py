@@ -382,7 +382,7 @@ def test_idle_compaction_keys_override_and_validate(tmp_path: Path) -> None:
     assert load_config(path).compaction_idle_global_s == 0
     for block, match in (
         ("idle_global_s: -1", "compaction.idle_global_s"),
-        ("idle_default_s: 0", "compaction.idle_default_s"),
+        ("idle_default_s: -1", "compaction.idle_default_s"),
     ):
         path.write_text(f"compaction:\n  {block}\n")
         with pytest.raises(ConfigError, match=match):

@@ -125,6 +125,36 @@ async def test_a_busy_thread_is_skipped_and_tried_again_at_the_next_check(
     assert len(provider.calls) == 1 and await compacted(store, "a")
 
 
+async def test_an_owner_message_queued_behind_an_idle_compaction_is_told(
+    store: MessageStore,
+) -> None:
+    service, manager, provider = service_for(
+        store, [text_turn("note"), text_turn("the reply")]
+    )
+    await idle_thread(store, "a", 2 * HOUR, setting=3600)
+    provider.gate = asyncio.Event()  # holds the note call, and with it the lock
+    told = asyncio.Event()
+
+    async def on_compact() -> None:
+        told.set()
+
+    compaction = asyncio.create_task(service.tick(NOW))
+    await provider.entered.wait()
+    session = manager.peek("a")
+    assert session is not None
+    turn = asyncio.create_task(
+        session.run_turn(
+            "hi", lambda _: asyncio.sleep(0), "owner", on_compact=on_compact
+        )
+    )
+    await asyncio.wait_for(told.wait(), 5)
+    assert not turn.done()  # it waits for the compaction, and now knows why
+    provider.gate.set()
+    await compaction
+    assert (await turn).text == "the reply"
+    assert not await compacted(store, "a")  # the turn that followed reopened it
+
+
 async def test_a_thread_with_nothing_to_compact_is_marked_done(
     store: MessageStore,
 ) -> None:

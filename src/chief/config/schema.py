@@ -25,7 +25,7 @@ Ratio = Annotated[float, Field(gt=0, le=1)]
 # 0 would mean "no subagent may run" or "warn on every message" — never what a
 # typo meant — and a bool, float or string is refused rather than truncated.
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
-# Zero is meaningful where it means "off" (compaction.idle_global_s).
+# Zero is meaningful where it means "off" (the compaction.idle_* keys).
 NonNegativeInt = Annotated[int, Field(strict=True, ge=0)]
 
 
@@ -166,7 +166,7 @@ class Config:
     # unless a thread (/idle-compact on) or the global setting turns it on.
     # idle_default_s is what "on" sets; idle_global_s covers every thread
     # without a setting of its own, 0 = off (/idle-compact global writes it).
-    compaction_idle_default_s: PositiveInt = 3600
+    compaction_idle_default_s: NonNegativeInt = 3600
     compaction_idle_global_s: NonNegativeInt = 0
     compaction_default_window: int = 60_000
     compaction_windows: dict[str, int] = field(default_factory=dict)

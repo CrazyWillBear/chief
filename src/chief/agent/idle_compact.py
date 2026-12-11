@@ -47,7 +47,7 @@ class IdleCompactService:
         self._store = store
         self._manager = manager
         self.global_s = global_s
-        self._check = check_seconds
+        self._interval = check_seconds
         self._task: asyncio.Task[None] | None = None
         # Threads whose current idle stretch (named by the turn it follows) has
         # failed to compact once; a second failure gives the stretch up.
@@ -91,7 +91,7 @@ class IdleCompactService:
                 # Same rule as the cron loop: one bad pass (a transient DB
                 # error) must not end idle compaction until the next restart.
                 logger.exception("idle compaction pass failed; retrying")
-            await asyncio.sleep(self._check)
+            await asyncio.sleep(self._interval)
 
     async def _visit(self, state: IdleState, now: datetime) -> None:
         limit = self.global_s if state.setting is None else state.setting
