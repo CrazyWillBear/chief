@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.imessage import IMessageAdapter
 from chief.adapters.socket import SocketAdapter
+from chief.agent.idle_compact import IdleCompactService
 from chief.bus import EventBus
 from chief.config import Config
 from chief.cron.service import CronService
@@ -55,6 +56,7 @@ class App:
     socket_adapter: SocketAdapter
     monitor_service: MonitorService
     cron_service: CronService
+    idle_service: IdleCompactService
     bus: EventBus
     hub: ObserverHub
     web_adapter: WebAdapter
@@ -78,6 +80,7 @@ class App:
         if self.imessage_adapter is not None:
             await self.imessage_adapter.start()
         self.cron_service.start()
+        self.idle_service.start()
         if self.web_server is not None:
             await self.web_server.start()
         for server in self.mcp_configs:
@@ -98,6 +101,7 @@ class App:
         if self.web_server is not None:
             await self.web_server.stop()
         await self.cron_service.stop()
+        await self.idle_service.stop()
         if self.peers is not None:
             await self.peers.aclose()
         if self.imessage_adapter is not None:

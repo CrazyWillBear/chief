@@ -180,15 +180,32 @@ stream:
 
 # Context compaction: when a thread's transcript nears the model's context
 # window, the old messages are folded into one summary note and the tail kept.
-# Threshold = ratio * window. The window tracks the thread's CURRENT model,
+# Threshold = ratio * window (0.40: a long context costs more and recalls worse
+# well before the window is full). The window tracks the thread's CURRENT model,
 # resolved per turn: a `windows` override wins; else it is fetched once from
 # OpenRouter's /models metadata (only for OpenRouter-backed models); else
 # `default_window`. Set a `windows` entry for any model on a non-OpenRouter
 # backend (a local proxy), whose window can't be fetched. `/compact` forces a
 # compaction now regardless of the threshold.
+# What stays word for word: the last `keep_chat` chat messages (user messages
+# and assistant replies without tool calls), never more than `keep_recent`
+# messages of any kind. Kept tool output over `trim_tool_tokens` is cut to its
+# head and tail. The thread's own model writes the note from `prompt_file`
+# (read fresh each time, so edits apply at once) and is sent it back to trim
+# while it runs over `note_max_tokens`; a compaction that fails changes nothing.
 compaction:
-  ratio: 0.95
+  ratio: 0.40
+  keep_chat: 10
   keep_recent: 20
+  trim_tool_tokens: 1000
+  prompt_file: prompts/compaction.md
+  note_max_tokens: 7500
+  # Idle compaction: a thread idle this many seconds is compacted once, off
+  # unless turned on. `/idle-compact on` sets idle_default_s for one thread;
+  # idle_global_s covers every thread without a setting of its own (0 = off;
+  # `/idle-compact global ...` writes it).
+  idle_default_s: 3600
+  idle_global_s: 0
   default_window: 60000
   windows: {}
   #   opus: 200000

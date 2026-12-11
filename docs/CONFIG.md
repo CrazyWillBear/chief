@@ -109,8 +109,14 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `imessage.mode` | `imessage_mode` | `str` | `self` | — |
 | `imessage.owner_db_path` | `imessage_owner_db_path` | `Path \| None` | `None` | — |
 | `imessage.self_handles` | `imessage_self_handles` | `tuple` | `()` | — |
-| `compaction.ratio` | `compaction_ratio` | `float` | `0.95` | — |
-| `compaction.keep_recent` | `compaction_keep_recent` | `int` | `20` | — |
+| `compaction.ratio` | `compaction_ratio` | `float` | `0.40` | — |
+| `compaction.keep_chat` | `compaction_keep_chat` | positive `int` | `10` | — |
+| `compaction.keep_recent` | `compaction_keep_recent` | positive `int` | `20` | — |
+| `compaction.trim_tool_tokens` | `compaction_trim_tool_tokens` | positive `int` | `1000` | — |
+| `compaction.prompt_file` | `compaction_prompt_file` | `Path` | `prompts/compaction.md` | — |
+| `compaction.note_max_tokens` | `compaction_note_max_tokens` | positive `int` | `7500` | — |
+| `compaction.idle_default_s` | `compaction_idle_default_s` | `int` ≥ 0 | `3600` | — |
+| `compaction.idle_global_s` | `compaction_idle_global_s` | `int` ≥ 0 | `0` | — |
 | `compaction.default_window` | `compaction_default_window` | `int` | `60000` | — |
 | `compaction.windows.<model>` | `compaction_windows` | `dict[str,int]` | `{}` | — |
 | `compaction.message_budget` | `compaction_message_budget` | `int` | `90000` | — |
@@ -191,22 +197,60 @@ Notes on specific keys:
 - **`quiet_hours` is `"HH:MM-HH:MM"`** and may span midnight; prompt-waking
   schedule fires inside the window defer to its end (command schedules run
   silently and are never deferred).
-- **`compaction` threshold = `ratio * window`**, measured on the messages plus
-  everything else each call sends (system prompt, tool specs, hook context),
-  calibrated after every turn against the provider's reported prompt size. The
-  window tracks the thread's *current* model, resolved per turn: a
+- **`compaction` threshold = `ratio * window`** (default `0.40`: a long context
+  costs more and recalls worse well before the window is full), measured on the
+  messages plus everything else each call sends (system prompt, tool specs, hook
+  context), calibrated after every turn against the provider's reported prompt
+  size. The window tracks the thread's *current* model, resolved per turn: a
   `compaction.windows.<model>` override wins; else it is fetched once from
   OpenRouter's `/models` metadata (OpenRouter-backed models only); else
   `default_window`. Set a `windows` entry for any model on a non-OpenRouter
-  backend (a local proxy). `/compact` (and `chief compact <thread>`) forces a
-  compaction now regardless of the threshold; `/context` shows how full the
-  thread is against it. The owner is texted "Compacting before getting back to
-  you…" when a threshold compaction is about to run on their thread.
+  backend (a local proxy). `/compact [focus]` forces a compaction of this thread
+  now regardless of the threshold, the text steering what the note keeps;
+  `/compact thread=<key> [focus]` (and `chief compact <thread> [focus]`) names
+  another thread. `/context` shows how full the thread is against the threshold.
+  The owner is texted "Compacting before getting back to you…" when a threshold
+  compaction is about to run on their thread.
+- **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
+  message, or an assistant message that calls no tools — and never more than
+  `keep_recent` messages of any kind, so a long tool run keeps only its last
+  steps (`keep_recent` must be at least `keep_chat`). The kept tail never opens
+  on a tool result whose call was folded away; when it opens mid-turn, the user
+  message that started that turn is kept too, in front of it. Kept tool results
+  and tool-call string arguments over `trim_tool_tokens` keep their first and
+  last half of that budget around `[trimmed for compaction]`; user and assistant
+  text is never trimmed. A second `/compact` with nothing older than the kept
+  messages is "nothing to compact".
+- **The thread's own model writes the note.** It gets the whole transcript under
+  the thread's last system prompt, then `compaction.prompt_file` (read fresh
+  every compaction), then how many messages stay and any `/compact` focus. A
+  note over `note_max_tokens` (chars/4) goes back for trimming — three
+  reminders, so four attempts — and an empty or still-too-long note fails the
+  compaction. A request the model refuses as too long for its context is retried
+  once with tool output trimmed and the older half of the transcript left out.
+  A failed compaction changes nothing: the turn that tripped it runs on the full
+  history, `/compact` replies `compaction failed: <reason>`, and the thread
+  skips its threshold compaction for the next 5 turns before trying again. A
+  missing or blank prompt file is a failure too.
+- **Idle compaction** compacts a thread once it has sat idle: `/idle-compact
+  on|<duration>|off|clear` sets it for one thread (`on` is `idle_default_s`),
+  `/idle-compact global ...` for every thread without a setting of its own
+  (`idle_global_s`, written to `config.yaml`; `0` is off, which is the default
+  everywhere). A thread's own setting beats the global one. It covers every
+  thread with a session — `cli:`, cron, group and helper threads too — and a
+  global setting compacts all of them, so per-thread is the intended use. Each
+  idle stretch compacts once and any turn starts a new one; a turn in flight is
+  never interrupted, and an owner message that queues behind a compaction is
+  told why. A failed compaction is retried once at the next check (every
+  minute), then waits for the thread's next turn. The timer is stored on the
+  session row (`idle_compact_s`, `last_turn_at`, `idle_compacted`), so a thread
+  already overdue at boot compacts on the first check; a thread that has not had
+  a turn since the feature arrived has no timer until its next one.
 - **`compaction.message_budget`** also compacts a thread whose audience is more
   than the owner (a group chat, a friend's 1:1, a monitor's named session —
   anything `policy.owner_audience` rejects) once its messages alone pass that
   many tokens; the leading summary note and the system prompt do not count.
-  It keeps `keep_recent` messages plus the summary, as the window path does.
+  It keeps the same tail plus the summary, as the window path does.
   `0` turns it off; owner threads only ever use the window.
 - **`stream.channel_defaults` seeds the per-thread live stream policy** — each
   channel maps to `{deltas, tools, results: lazy|inline|off, send_guard}`,

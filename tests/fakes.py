@@ -6,7 +6,7 @@ real daemon round-trip with only the model call swapped out.
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,11 +24,14 @@ from chief.provider.base import (
 )
 from chief.typesafe import TypeSafeClient
 
+#: One scripted model call: the events it streams, or the error it raises.
+Turn = list[ProviderEvent] | Exception
+
 
 @dataclass
 class _Route:
     marker: str
-    script: list[list[ProviderEvent]]
+    script: list[Turn]
     hold: asyncio.Event | None
 
 
@@ -40,7 +43,7 @@ class FakeProvider:
     effort and temperature each call asked for.
     """
 
-    def __init__(self, script: list[list[ProviderEvent]]) -> None:
+    def __init__(self, script: Sequence[Turn]) -> None:
         self._script = list(script)
         self.calls: list[list[dict[str, Any]]] = []
         self.models: list[str] = []
@@ -57,7 +60,7 @@ class FakeProvider:
     def route(
         self,
         marker: str,
-        script: list[list[ProviderEvent]],
+        script: Sequence[Turn],
         hold: asyncio.Event | None = None,
     ) -> None:
         """Play calls whose messages contain ``marker`` from ``script`` instead
@@ -91,7 +94,10 @@ class FakeProvider:
             hold, route.hold = route.hold, None
             await hold.wait()
         script = route.script if route is not None else self._script
-        for event in script.pop(0):
+        turn = script.pop(0)
+        if isinstance(turn, Exception):
+            raise turn
+        for event in turn:
             yield event
 
 

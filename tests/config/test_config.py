@@ -310,8 +310,14 @@ def test_hooks_yaml_override(tmp_path: Path) -> None:
 
 def test_compaction_defaults(tmp_path: Path) -> None:
     config = load_config(tmp_path / "missing.yaml")
-    assert config.compaction_ratio == 0.95
+    assert config.compaction_ratio == 0.40
+    assert config.compaction_keep_chat == 10
     assert config.compaction_keep_recent == 20
+    assert config.compaction_trim_tool_tokens == 1000
+    assert config.compaction_prompt_file == Path("prompts/compaction.md")
+    assert config.compaction_note_max_tokens == 7500
+    assert config.compaction_idle_default_s == 3600
+    assert config.compaction_idle_global_s == 0  # idle compaction is off
     assert config.compaction_default_window == 60_000
     assert config.compaction_windows == {}
 
@@ -335,6 +341,52 @@ def test_compaction_yaml_override(tmp_path: Path) -> None:
         "anthropic/claude-opus-4": 200_000,
         "opus": 200_000,
     }
+
+
+def test_compaction_keep_rules_override(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "compaction:\n  keep_chat: 4\n  keep_recent: 8\n  trim_tool_tokens: 200\n"
+        "  prompt_file: mine.md\n  note_max_tokens: 3000\n"
+    )
+    config = load_config(path)
+    assert (config.compaction_keep_chat, config.compaction_keep_recent) == (4, 8)
+    assert config.compaction_trim_tool_tokens == 200
+    assert config.compaction_prompt_file == Path("mine.md")
+    assert config.compaction_note_max_tokens == 3000
+
+
+def test_compaction_keep_rules_must_be_positive_and_consistent(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    for block, match in (
+        ("keep_chat: 0", "compaction.keep_chat"),
+        ("keep_recent: -1", "compaction.keep_recent"),
+        ("trim_tool_tokens: 0", "compaction.trim_tool_tokens"),
+        ("note_max_tokens: 0", "compaction.note_max_tokens"),
+        ("keep_chat: 30", "keep_recent is below"),  # default keep_recent is 20
+    ):
+        path.write_text(f"compaction:\n  {block}\n")
+        with pytest.raises(ConfigError, match=match):
+            load_config(path)
+
+
+def test_idle_compaction_keys_override_and_validate(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("compaction:\n  idle_default_s: 600\n  idle_global_s: 7200\n")
+    config = load_config(path)
+    assert (config.compaction_idle_default_s, config.compaction_idle_global_s) == (
+        600,
+        7200,
+    )
+    path.write_text("compaction:\n  idle_global_s: 0\n")  # 0 means off: allowed
+    assert load_config(path).compaction_idle_global_s == 0
+    for block, match in (
+        ("idle_global_s: -1", "compaction.idle_global_s"),
+        ("idle_default_s: -1", "compaction.idle_default_s"),
+    ):
+        path.write_text(f"compaction:\n  {block}\n")
+        with pytest.raises(ConfigError, match=match):
+            load_config(path)
 
 
 def test_compaction_ratio_out_of_range_raises(tmp_path: Path) -> None:

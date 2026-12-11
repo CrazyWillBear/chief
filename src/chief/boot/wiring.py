@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.imessage import IMessageAdapter
 from chief.adapters.socket import SocketAdapter
 from chief.agent.compaction import Compactor
+from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.windows import WindowResolver
 from chief.approvals import ApprovalBroker
@@ -75,6 +76,7 @@ class Core:
     dispatcher: Dispatcher
     monitors: MonitorService
     cron: CronService
+    idle: IdleCompactService
     hooks: HookRegistry
     post_tool: PostTool | None = None
     ask: AskApproval | None = None
@@ -143,7 +145,11 @@ def build_compactor(config: Config, provider: Provider) -> Compactor:
         config.default_model,
         resolver,
         ratio=config.compaction_ratio,
+        keep_chat=config.compaction_keep_chat,
         keep_recent=config.compaction_keep_recent,
+        trim_tool_tokens=config.compaction_trim_tool_tokens,
+        note_max_tokens=config.compaction_note_max_tokens,
+        prompt_file=config.compaction_prompt_file,
         message_budget=config.compaction_message_budget,
         budgeted=budgeted,
     )

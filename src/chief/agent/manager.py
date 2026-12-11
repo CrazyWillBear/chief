@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from chief.agent.compaction import Compactor
+from chief.agent.compaction import Compactor, CompactResult
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import Session
@@ -224,22 +224,23 @@ class SessionManager:
         session.effort = effort
         await self._store.set_effort_override(thread_key, effort)
 
-    async def compact(self, thread_key: str) -> str:
-        """Force-compact one thread now (``/compact`` and nightly autocompact).
+    async def compact(self, thread_key: str, focus: str | None = None) -> CompactResult:
+        """Force-compact one thread now (``/compact`` and idle compaction).
 
         Args:
             thread_key: Thread to compact.
+            focus: What the note should concentrate on, if given.
 
         Returns:
-            The outcome message, or an error text for an unknown thread.
+            How it ended; an unknown thread is a failure.
         """
         # Compact the live session so in-memory history folds too; a store-only
         # compaction is clobbered by the session's next commit.
         channel = await self._store.channel(thread_key)
         if channel is None:
-            return f"no such thread: {thread_key}"
+            return CompactResult("failed", f"no such thread: {thread_key}")
         session = await self.get_or_create(thread_key, channel)
-        return await session.compact()
+        return await session.compact(focus)
 
     def set_on_wipe(self, callback: Callable[[str], None]) -> None:
         """Add a callback run after each successful clear or delete.

@@ -12,6 +12,7 @@ from chief.adapters.base import Message
 from chief.agent.manager import SessionManager
 from chief.config import OFF, AliasSpec
 from chief.cron.service import CronService
+from chief.idle_commands import IdleCompactCommand
 from chief.monitors.service import MonitorService
 from chief.persistence.store import MessageStore
 from chief.provider.model_names import UnknownModelError, validate_model_name
@@ -37,6 +38,7 @@ class CommandSet:
         model_aliases: frozenset[str] = frozenset(),
         pool: SubagentPool | None = None,
         alias_settings: Mapping[str, AliasSpec] | None = None,
+        idle: IdleCompactCommand | None = None,
     ) -> None:
         """Create the command set with its built-ins registered.
 
@@ -50,6 +52,7 @@ class CommandSet:
             pool: Subagent pool; ``/tasks`` and ``/cancel`` exist only with it.
             alias_settings: Each model's live alias settings, which ``/effort``
                 reports (the sampling policy keeps them current).
+            idle: Runs ``/idle-compact``; the command exists only with it.
         """
         self._manager = manager
         self._monitors = monitors
@@ -73,6 +76,8 @@ class CommandSet:
         if pool is not None:
             self._commands["tasks"] = self._tasks
             self._commands["cancel"] = self._cancel
+        if idle is not None:
+            self._commands["idle-compact"] = idle.handle
 
     def register(self, name: str, handler: CommandHandler) -> None:
         """Add a command, replacing any of the same name.
@@ -191,11 +196,18 @@ class CommandSet:
         return f"pruned {pruned} web buffer(s)"
 
     async def _compact(self, args: str, message: Message) -> str:
-        """Force-compact a thread now, bypassing the size threshold."""
-        # An argument names the target thread_key: how the nightly ``chief compact
-        # <handle>`` job, arriving on a ``cli:`` socket thread, aims at the
-        # owner's self-chat. No argument compacts THIS thread.
-        return await self._manager.compact(args or message.thread_key)
+        """Force-compact a thread now, bypassing the size threshold.
+
+        ``/compact [focus]`` acts on THIS thread, the text steering what the
+        note keeps. ``/compact thread=<key> [focus]`` names another thread —
+        how the nightly ``chief compact <handle>`` job, arriving on a ``cli:``
+        socket thread, aims at the owner's self-chat.
+        """
+        thread, focus = message.thread_key, args
+        first, _, rest = args.partition(" ")
+        if first.startswith("thread="):
+            thread, focus = first.removeprefix("thread="), rest.strip()
+        return (await self._manager.compact(thread, focus or None)).message
 
     async def _context(self, args: str, message: Message) -> str:
         """Show how full THIS thread's context is against the compaction mark."""

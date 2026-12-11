@@ -40,6 +40,15 @@ class SessionRow(_Stamped, Base):
     # Globs over any MCP tool names this thread never sees (wins over
     # ``mcp_tools``); None = none. Nullable so _reconcile_columns adds it.
     mcp_hidden: Mapped[list[str] | None] = mapped_column(JSON, default=None)
+    # Idle compaction, all nullable so _reconcile_columns adds them: seconds the
+    # thread may sit idle before it compacts (None = follow the global setting,
+    # 0 = off), when its last turn ended, and whether that idle stretch has
+    # already been dealt with (a turn clears it).
+    idle_compact_s: Mapped[int | None] = mapped_column(Integer, default=None)
+    last_turn_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    idle_compacted: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
 
 class MessageRow(_Stamped, Base):

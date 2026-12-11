@@ -3,7 +3,8 @@
 import asyncio
 from pathlib import Path
 
-from chief.agent.compaction import NOTE_PREFIX, Compactor, message_tokens
+from chief.agent.compaction import Compactor, message_tokens
+from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.session import Session
 from chief.config import load_config
 from chief.persistence.store import MessageStore
@@ -34,7 +35,9 @@ async def test_a_shared_thread_compacts_at_its_message_budget() -> None:
     provider = FakeProvider([text_turn("gc summary")])
     messages = chat(20)
     compactor = budgeted(provider, message_tokens(messages) - 1)
-    compacted = await compactor.compact(messages, thread=("chat123", "imessage"))
+    compacted = await compactor.compact(
+        messages, system="s", thread=("chat123", "imessage")
+    )
     assert compacted is not None
     assert compacted[0]["content"] == NOTE_PREFIX + "gc summary"
     assert compacted[1:] == messages[-4:]
@@ -44,8 +47,11 @@ async def test_an_owner_thread_ignores_the_budget() -> None:
     provider = FakeProvider([])
     messages = chat(20)
     compactor = budgeted(provider, 1)
-    assert await compactor.compact(messages, thread=("+1555", "imessage")) is None
-    assert await compactor.compact(messages) is None, "no thread, no budget"
+    assert (
+        await compactor.compact(messages, system="s", thread=("+1555", "imessage"))
+        is None
+    )
+    assert await compactor.compact(messages, system="s") is None, "no thread, no budget"
     assert provider.calls == []
 
 
@@ -55,13 +61,18 @@ async def test_the_summary_note_does_not_count_toward_the_budget() -> None:
     note = {"role": "system", "content": NOTE_PREFIX + "z" * 40_000}
     compactor = budgeted(provider, message_tokens(tail) + 1)
     assert message_tokens([note, *tail]) == message_tokens(tail)
-    assert await compactor.compact([note, *tail], thread=("chat123", "x")) is None
+    assert (
+        await compactor.compact([note, *tail], system="s", thread=("chat123", "x"))
+        is None
+    )
 
 
 async def test_zero_budget_turns_it_off() -> None:
     provider = FakeProvider([])
     compactor = budgeted(provider, 0)
-    assert await compactor.compact(chat(20), thread=("chat123", "x")) is None
+    assert (
+        await compactor.compact(chat(20), system="s", thread=("chat123", "x")) is None
+    )
 
 
 async def test_session_applies_the_budget_to_its_own_thread(
@@ -102,5 +113,8 @@ async def test_a_tail_that_alone_passes_the_budget_does_not_thrash() -> None:
     note = {"role": "system", "content": NOTE_PREFIX + "old summary"}
     tail = chat(2)  # keep_recent=4: all of this stays
     compactor = budgeted(provider, message_tokens(tail) - 1)
-    assert await compactor.compact([note, *tail], thread=("chat123", "x")) is None
+    assert (
+        await compactor.compact([note, *tail], system="s", thread=("chat123", "x"))
+        is None
+    )
     assert provider.calls == []

@@ -76,6 +76,25 @@ def test_compact_subcommand_reports_a_dead_daemon(
     assert "is chief running?" in capsys.readouterr().err
 
 
+def test_compact_subcommand_sends_the_thread_and_focus_to_the_daemon(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent: list[str] = []
+
+    async def fake_send(socket_path: str, thread: str, text: str) -> str:
+        sent.append(text)
+        return "compacted 40 messages into 11"
+
+    monkeypatch.setattr("chief.install.commands.send_once", fake_send)
+    assert main(["compact", "+15551234567", "--socket", "x"]) == 0
+    assert main(["compact", "+15551234567", "the", "tax", "work", "--socket", "x"]) == 0
+    assert sent == [
+        "/compact thread=+15551234567",
+        "/compact thread=+15551234567 the tax work",
+    ]
+    assert "compacted 40 messages" in capsys.readouterr().out
+
+
 def test_ensure_config_keeps_existing_config(tmp_path: Path) -> None:
     # config.yaml is install-local state: the wizard edits it in place, so a
     # re-run must never clobber the owner's configured values.

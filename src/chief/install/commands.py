@@ -182,10 +182,9 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         # Per-pid thread id: the socket adapter keeps only the last writer per
         # thread_key, so two concurrent `chief compact` runs must not collide.
         job_thread = f"compact-job-{os.getpid()}"
+        text = " ".join(["/compact", f"thread={args.thread}", *args.focus])
         try:
-            reply = asyncio.run(
-                send_once(socket_path, job_thread, f"/compact {args.thread}")
-            )
+            reply = asyncio.run(send_once(socket_path, job_thread, text))
         except ConnectionError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1

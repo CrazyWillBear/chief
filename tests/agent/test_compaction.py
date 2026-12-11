@@ -3,7 +3,11 @@
 import asyncio
 from typing import Any
 
-from chief.agent.compaction import NOTE_PREFIX, Compactor, estimate_tokens
+import pytest
+
+from chief.agent.compaction import Compactor, estimate_tokens
+from chief.agent.compaction_keep import NOTE_PREFIX
+from chief.agent.compaction_note import CompactionError
 from chief.agent.session import Session
 from chief.persistence.store import MessageStore
 from chief.provider.base import STAMP_KEY, Completion, Usage
@@ -51,7 +55,9 @@ async def test_stored_reasoning_is_not_fed_to_the_summary() -> None:
         {"role": m["role"], "content": m["content"], "reasoning": "SECRET-THOUGHT"}
         for m in chat(6)
     ]
-    await compactor_for(provider, messages, keep_recent=2).compact(messages, force=True)
+    await compactor_for(provider, messages, keep_recent=2).compact(
+        messages, system="s", force=True
+    )
     assert provider.calls and "SECRET-THOUGHT" not in str(provider.calls[0])
 
 
@@ -77,7 +83,7 @@ async def test_the_summary_sees_stamps_and_the_kept_tail_keeps_them() -> None:
     provider = FakeProvider([text_turn("summary")])
     messages = [{**m, STAMP_KEY: STAMP} if m["role"] == "user" else m for m in chat(6)]
     compacted = await compactor_for(provider, messages, keep_recent=2).compact(
-        messages, force=True
+        messages, system="s", force=True
     )
     assert compacted is not None
     # When things happened is exactly what a summary of the past must keep ...
@@ -90,7 +96,7 @@ async def test_the_summary_sees_stamps_and_the_kept_tail_keeps_them() -> None:
 async def test_under_threshold_is_untouched() -> None:
     provider = FakeProvider([])
     compactor = Compactor(provider, "m", FixedWindow(10_000), ratio=1.0, keep_recent=4)
-    assert await compactor.compact(chat(3)) is None
+    assert await compactor.compact(chat(3), system="s") is None
     assert provider.calls == []
 
 
@@ -101,7 +107,7 @@ async def test_bigger_window_avoids_compaction() -> None:
     compactor = Compactor(
         provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
     )
-    assert await compactor.compact(messages) is None
+    assert await compactor.compact(messages, system="s") is None
     assert provider.calls == []
 
 
@@ -111,7 +117,7 @@ async def test_ratio_lowers_the_threshold() -> None:
     messages = chat(20)
     window = estimate_tokens(messages) * 10
     compactor = Compactor(provider, "m", FixedWindow(window), ratio=0.01, keep_recent=4)
-    assert await compactor.compact(messages) is not None
+    assert await compactor.compact(messages, system="s") is not None
 
 
 async def test_force_compacts_below_threshold() -> None:
@@ -121,7 +127,7 @@ async def test_force_compacts_below_threshold() -> None:
     compactor = Compactor(
         provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
     )
-    compacted = await compactor.compact(messages, force=True)
+    compacted = await compactor.compact(messages, system="s", force=True)
     assert compacted is not None
     assert compacted[0]["content"] == NOTE_PREFIX + "forced summary"
 
@@ -134,23 +140,23 @@ async def test_empty_summary_aborts_instead_of_destroying_history() -> None:
     compactor = Compactor(
         provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
     )
-    assert await compactor.compact(messages, force=True) is None
+    with pytest.raises(CompactionError, match="empty"):
+        await compactor.compact(messages, system="s", force=True)
 
 
 async def test_compacts_old_history_into_a_leading_note() -> None:
     provider = FakeProvider([text_turn("the dense summary")])
     messages = chat(20)
     compactor = compactor_for(provider, messages, keep_recent=4)
-    compacted = await compactor.compact(messages)
+    compacted = await compactor.compact(messages, system="s")
     assert compacted is not None
     assert compacted[0]["role"] == "system"
     assert compacted[0]["content"] == NOTE_PREFIX + "the dense summary"
     tail = compacted[1:]
     assert tail[0]["role"] == "user"  # split lands on a turn boundary
     assert tail == messages[-4:]
-    # The summarize call saw the old half, not the kept tail.
-    assert "question 0" in provider.calls[0][1]["content"]
-    assert "question 19" not in provider.calls[0][1]["content"]
+    # The note is written from the whole transcript, kept tail included.
+    assert provider.calls[0][1:-1] == messages
 
 
 async def test_split_never_severs_a_tool_exchange() -> None:
@@ -165,7 +171,7 @@ async def test_split_never_severs_a_tool_exchange() -> None:
     )
     provider = FakeProvider([text_turn("s")])
     compactor = compactor_for(provider, messages, keep_recent=3)
-    compacted = await compactor.compact(messages)
+    compacted = await compactor.compact(messages, system="s")
     assert compacted is not None
     # keep_recent=3 would cut inside the tool exchange; the whole exchange
     # gets summarized instead, and nothing dangles.
@@ -221,7 +227,7 @@ async def test_session_force_compact_below_threshold(store: MessageStore) -> Non
             provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
         ),
     )
-    reply = await session.compact()
+    reply = (await session.compact()).message
     assert reply.startswith("compacted")
     persisted = await store.load("t")
     assert persisted[0]["content"].startswith(NOTE_PREFIX + "forced note")
@@ -246,7 +252,7 @@ async def test_session_force_compact_reports_nothing_to_compact(
             provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
         ),
     )
-    assert await session.compact() == "nothing to compact"
+    assert (await session.compact()).message == "nothing to compact"
     assert provider.calls == []
 
 
@@ -254,7 +260,11 @@ async def test_overhead_counts_toward_the_threshold_and_announces_the_run() -> N
     messages = chat(10)
     used = estimate_tokens(messages)
     compactor = Compactor(
-        FakeProvider([text_turn("note")]), "m", FixedWindow(used * 2), keep_recent=4
+        FakeProvider([text_turn("note")]),
+        "m",
+        FixedWindow(used * 2),
+        ratio=1.0,
+        keep_recent=4,
     )
     started: list[bool] = []
 
@@ -262,10 +272,12 @@ async def test_overhead_counts_toward_the_threshold_and_announces_the_run() -> N
         started.append(True)
 
     # The transcript alone sits at half the window: not due.
-    assert await compactor.compact(messages, on_start=on_start) is None
+    assert await compactor.compact(messages, system="s", on_start=on_start) is None
     assert started == []
     # The system prompt and tool specs are sent too, and tip it over.
-    compacted = await compactor.compact(messages, on_start=on_start, overhead=used)
+    compacted = await compactor.compact(
+        messages, system="s", on_start=on_start, overhead=used
+    )
     assert compacted is not None and started == [True]
 
 

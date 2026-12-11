@@ -8,6 +8,7 @@ dicts) — that dict shape is part of this seam's contract.
 """
 
 import json
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -17,6 +18,28 @@ from chief.provider.images import IMAGES_KEY, INJECTED_KEY, loadable, with_image
 
 class ProviderError(RuntimeError):
     """A model call failed (HTTP error, malformed stream, refused request)."""
+
+
+# Backends share no error code for a request longer than the model's context
+# (OpenAI/OpenRouter "maximum context length", Anthropic "prompt is too long",
+# Gemini "exceeds the maximum number of tokens"), so the wording is all there is.
+_OVERFLOW = re.compile(
+    r"context[ _](length|limit|window)|prompt is too long|input is too long"
+    r"|too many tokens|exceeds the maximum number of tokens",
+    re.IGNORECASE,
+)
+
+
+def is_context_overflow(error: ProviderError) -> bool:
+    """Tell whether a provider refused a request for outgrowing the model's context.
+
+    Args:
+        error: The failure a model call raised.
+
+    Returns:
+        True when the refusal reads as "too long for this model".
+    """
+    return _OVERFLOW.search(str(error)) is not None
 
 
 #: Stands in for an empty assistant turn, stored or sent: providers reject an

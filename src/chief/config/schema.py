@@ -25,6 +25,8 @@ Ratio = Annotated[float, Field(gt=0, le=1)]
 # 0 would mean "no subagent may run" or "warn on every message" — never what a
 # typo meant — and a bool, float or string is refused rather than truncated.
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
+# Zero is meaningful where it means "off" (the compaction.idle_* keys).
+NonNegativeInt = Annotated[int, Field(strict=True, ge=0)]
 
 
 class ConfigError(ValueError):
@@ -149,8 +151,23 @@ class Config:
     # transcript nears the model's context window. Threshold = ratio * window;
     # the window is the thread's *current* model's, resolved per turn (config
     # override -> OpenRouter metadata -> default_window fallback).
-    compaction_ratio: Ratio = 0.95
-    compaction_keep_recent: int = 20
+    compaction_ratio: Ratio = 0.40
+    # What a compaction keeps word for word: the last keep_chat chat messages,
+    # capped at keep_recent messages of any kind; kept tool output over
+    # trim_tool_tokens is cut to its head and tail.
+    compaction_keep_chat: PositiveInt = 10
+    compaction_keep_recent: PositiveInt = 20
+    compaction_trim_tool_tokens: PositiveInt = 1000
+    # The thread's own model writes the note, from this instruction (read fresh
+    # each compaction), and is sent it back to trim while it runs over the cap.
+    compaction_prompt_file: Path = Path("prompts/compaction.md")
+    compaction_note_max_tokens: PositiveInt = 7500
+    # Idle compaction: seconds a thread may sit idle before it compacts, off
+    # unless a thread (/idle-compact on) or the global setting turns it on.
+    # idle_default_s is what "on" sets; idle_global_s covers every thread
+    # without a setting of its own, 0 = off (/idle-compact global writes it).
+    compaction_idle_default_s: NonNegativeInt = 3600
+    compaction_idle_global_s: NonNegativeInt = 0
     compaction_default_window: int = 60_000
     compaction_windows: dict[str, int] = field(default_factory=dict)
     # Threads reaching more than the owner (groups, friends' 1:1s) also compact
