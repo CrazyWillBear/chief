@@ -316,6 +316,8 @@ def test_compaction_defaults(tmp_path: Path) -> None:
     assert config.compaction_trim_tool_tokens == 1000
     assert config.compaction_prompt_file == Path("prompts/compaction.md")
     assert config.compaction_note_max_tokens == 7500
+    assert config.compaction_idle_default_s == 3600
+    assert config.compaction_idle_global_s == 0  # idle compaction is off
     assert config.compaction_default_window == 60_000
     assert config.compaction_windows == {}
 
@@ -362,6 +364,25 @@ def test_compaction_keep_rules_must_be_positive_and_consistent(tmp_path: Path) -
         ("trim_tool_tokens: 0", "compaction.trim_tool_tokens"),
         ("note_max_tokens: 0", "compaction.note_max_tokens"),
         ("keep_chat: 30", "keep_recent is below"),  # default keep_recent is 20
+    ):
+        path.write_text(f"compaction:\n  {block}\n")
+        with pytest.raises(ConfigError, match=match):
+            load_config(path)
+
+
+def test_idle_compaction_keys_override_and_validate(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("compaction:\n  idle_default_s: 600\n  idle_global_s: 7200\n")
+    config = load_config(path)
+    assert (config.compaction_idle_default_s, config.compaction_idle_global_s) == (
+        600,
+        7200,
+    )
+    path.write_text("compaction:\n  idle_global_s: 0\n")  # 0 means off: allowed
+    assert load_config(path).compaction_idle_global_s == 0
+    for block, match in (
+        ("idle_global_s: -1", "compaction.idle_global_s"),
+        ("idle_default_s: 0", "compaction.idle_default_s"),
     ):
         path.write_text(f"compaction:\n  {block}\n")
         with pytest.raises(ConfigError, match=match):

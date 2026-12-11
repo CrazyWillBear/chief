@@ -115,6 +115,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `compaction.trim_tool_tokens` | `compaction_trim_tool_tokens` | positive `int` | `1000` | — |
 | `compaction.prompt_file` | `compaction_prompt_file` | `Path` | `prompts/compaction.md` | — |
 | `compaction.note_max_tokens` | `compaction_note_max_tokens` | positive `int` | `7500` | — |
+| `compaction.idle_default_s` | `compaction_idle_default_s` | positive `int` | `3600` | — |
+| `compaction.idle_global_s` | `compaction_idle_global_s` | `int` ≥ 0 | `0` | — |
 | `compaction.default_window` | `compaction_default_window` | `int` | `60000` | — |
 | `compaction.windows.<model>` | `compaction_windows` | `dict[str,int]` | `{}` | — |
 | `compaction.message_budget` | `compaction_message_budget` | `int` | `90000` | — |
@@ -229,6 +231,19 @@ Notes on specific keys:
   A failed compaction changes nothing: the turn that tripped it runs on the full
   history, `/compact` replies `compaction failed: <reason>`, and the next turn
   tries again. A missing or blank prompt file is a failure too.
+- **Idle compaction** compacts a thread once it has sat idle: `/idle-compact
+  on|<duration>|off|clear` sets it for one thread (`on` is `idle_default_s`),
+  `/idle-compact global ...` for every thread without a setting of its own
+  (`idle_global_s`, written to `config.yaml`; `0` is off, which is the default
+  everywhere). A thread's own setting beats the global one. It covers every
+  thread — subagent, `cli:`, cron and group threads too — and a global setting
+  compacts all of them, so per-thread is the intended use. Each idle stretch
+  compacts once and any turn starts a new one; a turn in flight is never
+  interrupted, and an owner message that queues behind a compaction is told why.
+  A failed compaction is retried once at the next check (every minute), then
+  waits for the thread's next turn. The timer is stored on the session row
+  (`idle_compact_s`, `last_turn_at`, `idle_compacted`), so a thread already
+  overdue at boot compacts on the first check.
 - **`compaction.message_budget`** also compacts a thread whose audience is more
   than the owner (a group chat, a friend's 1:1, a monitor's named session —
   anything `policy.owner_audience` rejects) once its messages alone pass that

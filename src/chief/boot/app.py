@@ -13,6 +13,7 @@ from functools import partial
 from pathlib import Path
 
 from chief.adapters.imessage_send import owner_send_guard
+from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
 from chief.boot.hooks import build_hooks
@@ -156,6 +157,7 @@ async def _build_agent_core(
         run_command=guarded_runner(shell_service, shell_guards),
         clear_session=manager.clear,
     )
+    idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
     # Subagent turns get the same post_tool seam (core injection screen first).
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
     return Core(
@@ -168,6 +170,7 @@ async def _build_agent_core(
         dispatcher,
         monitors,
         cron,
+        idle,
         hooks,
         post_tool,
         ask,
@@ -263,6 +266,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         socket_adapter=adapters.socket,
         monitor_service=core.monitors,
         cron_service=core.cron,
+        idle_service=core.idle,
         bus=core.bus,
         hub=core.hub,
         web_adapter=adapters.web_adapter,

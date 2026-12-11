@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.imessage import IMessageAdapter
 from chief.adapters.socket import SocketAdapter
 from chief.agent.compaction import Compactor
+from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.windows import WindowResolver
 from chief.approvals import ApprovalBroker
@@ -75,6 +76,7 @@ class Core:
     dispatcher: Dispatcher
     monitors: MonitorService
     cron: CronService
+    idle: IdleCompactService
     hooks: HookRegistry
     post_tool: PostTool | None = None
     ask: AskApproval | None = None

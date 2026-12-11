@@ -200,6 +200,12 @@ compaction:
   trim_tool_tokens: 1000
   prompt_file: prompts/compaction.md
   note_max_tokens: 7500
+  # Idle compaction: a thread idle this many seconds is compacted once, off
+  # unless turned on. `/idle-compact on` sets idle_default_s for one thread;
+  # idle_global_s covers every thread without a setting of its own (0 = off;
+  # `/idle-compact global ...` writes it).
+  idle_default_s: 3600
+  idle_global_s: 0
   default_window: 60000
   windows: {}
   #   opus: 200000
