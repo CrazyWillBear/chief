@@ -6,6 +6,7 @@ so every default lives on the schema and nowhere else.
 """
 
 import dataclasses
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,8 @@ from pydantic import TypeAdapter, ValidationError
 
 from chief.config import coerce
 from chief.config.schema import Config, ConfigError
+
+logger = logging.getLogger(__name__)
 
 
 class _StrictLoader(yaml.SafeLoader):  # type: ignore[misc]  # yaml is untyped
@@ -127,9 +130,8 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         The typed config.
 
     Raises:
-        ConfigError: If a value is the wrong shape, ``imessage.owner_db_path``
-            is set without ``imessage.self_handles``, or ``compaction.keep_recent``
-            is below ``compaction.keep_chat``.
+        ConfigError: If a value is the wrong shape, or
+            ``imessage.owner_db_path`` is set without ``imessage.self_handles``.
     """
     raw = load_raw(path)
     values: dict[str, Any] = {
@@ -171,10 +173,17 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
             "neither (docs/CONFIG.md)"
         )
     if config.compaction_keep_recent < config.compaction_keep_chat:
-        raise ConfigError(
-            "compaction.keep_recent is below compaction.keep_chat — the cap "
-            "would cut the chat tail short; raise it or lower keep_chat "
-            "(docs/CONFIG.md)"
+        # A warning, not an error: configs from before keep_chat existed set
+        # keep_recent low, and must still boot.
+        logger.warning(
+            "compaction.keep_recent (%d) is below compaction.keep_chat (%d) — "
+            "using %d; raise it or lower keep_chat (docs/CONFIG.md)",
+            config.compaction_keep_recent,
+            config.compaction_keep_chat,
+            config.compaction_keep_chat,
+        )
+        config = dataclasses.replace(
+            config, compaction_keep_recent=config.compaction_keep_chat
         )
     return config
 

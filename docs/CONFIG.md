@@ -214,8 +214,9 @@ Notes on specific keys:
 - **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
   message, or an assistant message that calls no tools — and never more than
   `keep_recent` messages of any kind, so a long tool run keeps only its last
-  steps (`keep_recent` must be at least `keep_chat`). The kept tail never opens
-  on a tool result whose call was folded away; when it opens mid-turn, the user
+  steps (a `keep_recent` below `keep_chat` is raised to it, with a warning).
+  The kept tail never opens on a tool result whose call was folded away; when
+  it opens mid-turn, the user
   message that started that turn is kept too, in front of it. Kept tool results
   and tool-call string arguments over `trim_tool_tokens` keep their first and
   last half of that budget around `[trimmed for compaction]`; user and assistant

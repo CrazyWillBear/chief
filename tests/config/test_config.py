@@ -356,18 +356,28 @@ def test_compaction_keep_rules_override(tmp_path: Path) -> None:
     assert config.compaction_note_max_tokens == 3000
 
 
-def test_compaction_keep_rules_must_be_positive_and_consistent(tmp_path: Path) -> None:
+def test_compaction_keep_rules_must_be_positive(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     for block, match in (
         ("keep_chat: 0", "compaction.keep_chat"),
         ("keep_recent: -1", "compaction.keep_recent"),
         ("trim_tool_tokens: 0", "compaction.trim_tool_tokens"),
         ("note_max_tokens: 0", "compaction.note_max_tokens"),
-        ("keep_chat: 30", "keep_recent is below"),  # default keep_recent is 20
     ):
         path.write_text(f"compaction:\n  {block}\n")
         with pytest.raises(ConfigError, match=match):
             load_config(path)
+
+
+def test_a_keep_recent_below_keep_chat_is_raised_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # An old config's keep_recent: 7 must not stop the daemon booting.
+    path = tmp_path / "config.yaml"
+    path.write_text("compaction:\n  keep_recent: 7\n")
+    config = load_config(path)
+    assert (config.compaction_keep_chat, config.compaction_keep_recent) == (10, 10)
+    assert "keep_recent" in caplog.text
 
 
 def test_idle_compaction_keys_override_and_validate(tmp_path: Path) -> None:
