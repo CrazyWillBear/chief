@@ -196,11 +196,16 @@ class SessionSettings:
             last_turn_at: The turn end that stretch began at; a turn that has
                 ended since started a new stretch, which this leaves running.
         """
+        # One statement, so a turn ending between a read and a write can't be
+        # overwritten.
         async with self._factory() as db:
-            row = await db.get(SessionRow, thread_key)
-            if row is not None and _idle_state(row).last_turn_at == last_turn_at:
-                row.idle_compacted = True
-                await db.commit()
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.thread_key == thread_key)
+                .where(SessionRow.last_turn_at == last_turn_at)
+                .values(idle_compacted=True)
+            )
+            await db.commit()
 
     async def idle_candidates(self) -> list[IdleState]:
         """List the threads whose idle timer is running.
