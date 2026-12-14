@@ -2,11 +2,12 @@
 
 import asyncio
 import json
+from collections.abc import Callable
 from pathlib import Path
 
-from chief.adapters.base import Adapter
+from chief.adapters.base import SYSTEM, Adapter, Message
 from chief.agent.manager import SessionManager
-from chief.approvals import Approval, ApprovalBroker
+from chief.approvals import Answer, Approval, ApprovalBroker, Settled
 from chief.audit import AuditLog
 from chief.dispatch import Dispatcher
 from chief.gate import (
@@ -14,11 +15,14 @@ from chief.gate import (
     Decision,
     GatedTools,
     GatePolicy,
+    ParkApproval,
+    Settle,
     load_approved,
     save_approved,
 )
-from chief.gate_surface import approval_asker, channel_announcer
-from chief.gate_text import announce_text
+from chief.gate_surface import approval_asker, approval_parker, channel_announcer
+from chief.gate_text import announce_text, pending_text
+from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Turn, Verdict, run_pre_tool
 from chief.hub import ObserverHub
 from chief.persistence.store import MessageStore
@@ -58,8 +62,13 @@ def test_star_wildcard_approves_every_tool() -> None:
 
 def test_core_approved_tools_need_no_list_entry() -> None:
     # The two login tools only ever hand the owner a link or take back what the
-    # owner pasted; they are approved by core, not by config.
-    assert CORE_APPROVED == {"server_login", "server_login_complete"}
+    # owner pasted, and a withdrawal only cancels chief's own request; all are
+    # approved by core, not by config.
+    assert CORE_APPROVED == {
+        "server_login",
+        "server_login_complete",
+        "withdraw_approval",
+    }
     policy = GatePolicy()
     for name in CORE_APPROVED:
         assert policy.decide(name) is Decision.APPROVED
@@ -73,12 +82,16 @@ def test_never_still_beats_core_approved() -> None:
 
 def make_gated(
     tmp_path: Path,
-    answer: Approval,
+    answer: Approval | Settled,
     *,
     on_always: object = None,
     announced: list[str] | None = None,
     pre_tool: PreTool | None = None,
+    post_tool: PostTool | None = None,
+    settled: list[str | None] | None = None,
+    park: ParkApproval | None = None,
 ) -> tuple[GatedTools, list[str]]:
+    """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
 
     async def echo(text: str = "") -> str:
@@ -95,9 +108,15 @@ def make_gated(
         registry.register(Tool(spec=spec, handler=echo))
     questions: list[str] = []
 
-    async def ask(context: ToolContext, question: str) -> Approval:
-        questions.append(question)
-        return answer
+    async def answer_at_once(
+        context: ToolContext, question: Callable[[int], str], settle: Settle
+    ) -> int:
+        questions.append(question(1))
+        resolution = answer if isinstance(answer, Settled) else Answer(answer)
+        text = await settle(1, resolution)
+        if settled is not None:
+            settled.append(text)
+        return 1
 
     async def announce(context: ToolContext, text: str) -> None:
         assert announced is not None
@@ -108,10 +127,11 @@ def make_gated(
         policy=make_policy(),
         audit=AuditLog(tmp_path / "audit.jsonl"),
         context=CONTEXT,
-        ask=ask,
+        park=park or answer_at_once,
         on_always=on_always,  # type: ignore[arg-type]
         announce=announce if announced is not None else None,
         pre_tool=pre_tool,
+        post_tool=post_tool,
     )
     return gated, questions
 
@@ -156,24 +176,52 @@ async def test_read_only_tool_auto_approves(tmp_path: Path) -> None:
 
 
 async def test_gray_tool_asks_and_runs_on_yes(tmp_path: Path) -> None:
-    gated, questions = make_gated(tmp_path, Approval.ONCE)
+    settled: list[str | None] = []
+    gated, questions = make_gated(tmp_path, Approval.ONCE, settled=settled)
     result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
-    assert result == "ran:"
-    assert len(questions) == 1
-    assert "gray" in questions[0]
-    assert "always" in questions[0]
+    assert result == pending_text(1)
+    assert questions == ["approve tool call gray({}) (#1)? yes / always / no"]
+    assert settled == [
+        "[approval #1] the owner approved 'gray'; it ran with the original "
+        "arguments and returned:\nran:"
+    ]
+
+
+async def test_carded_call_returns_exact_pending_text_and_does_not_run(
+    tmp_path: Path,
+) -> None:
+    parked: list[Settle] = []
+
+    async def hold(
+        context: ToolContext, question: Callable[[int], str], settle: Settle
+    ) -> int:
+        parked.append(settle)
+        return 3
+
+    ran: list[str] = []
+
+    async def note_run(call: ToolCall, result: str) -> str:
+        ran.append(result)
+        return result
+
+    gated, _ = make_gated(tmp_path, Approval.ONCE, park=hold, post_tool=note_run)
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    assert result == "waiting for owner approval (#3); you'll be told the result."
+    assert len(parked) == 1
+    assert ran == []
 
 
 async def test_gray_tool_denied_on_no(tmp_path: Path) -> None:
-    gated, _ = make_gated(tmp_path, Approval.DENY)
-    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
-    assert result == (
-        "error: the owner did not approve tool 'gray' — they declined, or the "
-        "card went unanswered. Treat this as a no. Do not retry it on your "
-        "own and do not reach the same effect another way (a shell "
-        "equivalent, a different tool). Stop and tell the owner what you were "
-        "about to do and why; if they then tell you to go ahead, you may."
-    )
+    settled: list[str | None] = []
+    gated, _ = make_gated(tmp_path, Approval.DENY, settled=settled)
+    await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    assert settled == [
+        "[approval #1] 'gray' was denied by the owner. It did not run. Treat this "
+        "as a no. Do not retry it on your own and do not reach the same effect "
+        "another way (a shell equivalent, a different tool). Stop and tell the "
+        "owner what you were about to do and why; if they then tell you to go "
+        "ahead, you may."
+    ]
 
 
 async def test_a_card_decline_stays_revisitable_but_a_never_list_hit_does_not(
@@ -185,9 +233,11 @@ async def test_a_card_decline_stays_revisitable_but_a_never_list_hit_does_not(
     changed by editing config — which `self-edit/SKILL.md` teaches as routine
     — so that route has to be named and forbidden, or the denial is advisory.
     """
-    gated, _ = make_gated(tmp_path, Approval.DENY)
-    carded = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    settled: list[str | None] = []
+    gated, _ = make_gated(tmp_path, Approval.DENY, settled=settled)
+    await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     listed = await gated.dispatch(ToolCall(id="2", name="rm_rf", arguments={}))
+    carded = str(settled[0])
 
     assert "if they then tell you to go ahead" in carded
     assert "config" not in carded  # nothing for the model to go edit
@@ -201,22 +251,58 @@ async def test_card_denial_names_the_owner_not_the_never_list(
     """The two denials must read differently: a card decline is a decision the
     owner can revisit, a never-list hit is not, and an agent told the wrong one
     either nags about a permanent denial or gives up on a retryable ask."""
-    gated, _ = make_gated(tmp_path, Approval.DENY)
-    carded = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    settled: list[str | None] = []
+    gated, _ = make_gated(tmp_path, Approval.DENY, settled=settled)
+    await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     listed = await gated.dispatch(ToolCall(id="2", name="rm_rf", arguments={}))
+    carded = str(settled[0])
     assert "owner" in carded and "never list" not in carded
-    assert "never list" in listed and "owner did not approve" not in listed
+    assert "never list" in listed and "denied by the owner" not in listed
     # Both must carry the stop instruction; that is the whole point.
     for message in (carded, listed):
         assert "Do not retry" in message or "do not retry" in message
 
 
-async def test_always_answer_runs_and_persists_tool(tmp_path: Path) -> None:
+async def test_settle_always_persists_and_runs(tmp_path: Path) -> None:
     promoted: list[str] = []
-    gated, _ = make_gated(tmp_path, Approval.ALWAYS, on_always=promoted.append)
+    settled: list[str | None] = []
+    gated, _ = make_gated(
+        tmp_path, Approval.ALWAYS, on_always=promoted.append, settled=settled
+    )
     result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
-    assert result == "ran:"
+    assert result == pending_text(1)
+    assert str(settled[0]).endswith("returned:\nran:")
     assert promoted == ["gray"]
+
+
+async def test_settled_result_passes_post_tool(tmp_path: Path) -> None:
+    async def screen(call: ToolCall, result: str) -> str:
+        return f"screened {call.name}:{result}"
+
+    settled: list[str | None] = []
+    gated, _ = make_gated(tmp_path, Approval.ONCE, post_tool=screen, settled=settled)
+    await gated.dispatch(ToolCall(id="1", name="gray", arguments={"text": "x"}))
+    assert str(settled[0]).endswith("returned:\nscreened gray:ran:x")
+
+
+async def test_expired_and_withdrawn_settle(tmp_path: Path) -> None:
+    settled: list[str | None] = []
+    expired, _ = make_gated(tmp_path, Settled.EXPIRED, settled=settled)
+    withdrawn, _ = make_gated(tmp_path, Settled.WITHDRAWN, settled=settled)
+    await expired.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    await withdrawn.dispatch(ToolCall(id="2", name="gray", arguments={}))
+    assert settled == [
+        "[approval #1] 'gray' expired: the owner did not answer within 48h, so "
+        "it did not run.",
+        None,
+    ]
+    lines = (tmp_path / "audit.jsonl").read_text().splitlines()
+    assert [json.loads(line)["outcome"] for line in lines] == [
+        "card:pending",
+        "card:expired",
+        "card:pending",
+        "card:withdrawn",
+    ]
 
 
 async def test_unknown_tool_errors_without_card(tmp_path: Path) -> None:
@@ -247,6 +333,10 @@ async def test_audit_records_each_outcome(tmp_path: Path) -> None:
     await gated.dispatch(ToolCall(id="4", name="peek", arguments={}))
     entries = [
         json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()
+    ]
+    assert [e["outcome"] for e in entries if e["tool"] == "gray"] == [
+        "card:pending",
+        "card:once",
     ]
     outcomes = {e["tool"]: e["outcome"] for e in entries}
     assert outcomes == {
@@ -309,8 +399,10 @@ async def test_announce_failure_does_not_break_the_call(tmp_path: Path) -> None:
         Tool(spec=ToolSpec(name="echo", description=".", parameters={}), handler=echo)
     )
 
-    async def ask(context: ToolContext, question: str) -> Approval:
-        return Approval.DENY
+    async def park(
+        context: ToolContext, question: Callable[[int], str], settle: Settle
+    ) -> int:
+        return 1
 
     async def announce(context: ToolContext, text: str) -> None:
         raise RuntimeError("channel is gone")
@@ -320,7 +412,7 @@ async def test_announce_failure_does_not_break_the_call(tmp_path: Path) -> None:
         policy=make_policy(),
         audit=AuditLog(tmp_path / "audit.jsonl"),
         context=CONTEXT,
-        ask=ask,
+        park=park,
         announce=announce,
     )
     assert await gated.dispatch(ToolCall(id="1", name="echo", arguments={})) == "ran:"
@@ -472,6 +564,129 @@ async def test_approval_asker_untapped_thread_gets_no_frames(
     assert queue.empty()
 
 
+class _Parked:
+    """A real gate on a real broker and hub, its wakes recorded."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        store: MessageStore,
+        *,
+        approvals: ApprovalBroker | None = None,
+        context: ToolContext = CONTEXT,
+    ) -> None:
+        self.approvals = approvals or ApprovalBroker()
+        self.ran: list[str] = []
+        self.woken: list[Message] = []
+        self.wake_seen = asyncio.Event()
+        hub = ObserverHub()
+        dispatcher = _dispatcher(hub, self.approvals, store)
+        dispatcher.register(_RecordingAdapter())
+        self.frames = hub.listen(context.thread_key)
+        registry = ToolRegistry()
+
+        async def gray(text: str = "") -> str:
+            self.ran.append(text)
+            return f"ran:{text}"
+
+        spec = ToolSpec(name="gray", description=".", parameters={})
+        registry.register(Tool(spec=spec, handler=gray))
+
+        async def wake(message: Message) -> None:
+            self.woken.append(message)
+            self.wake_seen.set()
+
+        self.gated = GatedTools(
+            registry=registry,
+            policy=GatePolicy(),
+            audit=AuditLog(tmp_path / "audit.jsonl"),
+            context=context,
+            park=approval_parker(dispatcher, self.approvals, wake),
+        )
+
+    async def call(self) -> str:
+        call = ToolCall(id="1", name="gray", arguments={"text": "hi"})
+        return await self.gated.dispatch(call)
+
+    async def wake(self) -> Message:
+        await asyncio.wait_for(self.wake_seen.wait(), 1)
+        return self.woken[0]
+
+
+async def test_approved_parked_card_runs_original_args_and_wakes_the_thread(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    parked = _Parked(tmp_path, store)
+    assert await parked.call() == pending_text(1)
+    assert parked.ran == []
+
+    assert parked.approvals.answer(1, "yes") is True
+    message = await parked.wake()
+
+    assert (message.sender, message.thread_key, message.channel) == (
+        SYSTEM,
+        "cli:t",
+        "cli",
+    )
+    assert "[approval #1]" in message.text and "ran:hi" in message.text
+    assert parked.ran == ["hi"]
+    assert parked.frames.get_nowait() == {
+        "type": "approval",
+        "thread": "cli:t",
+        "id": 1,
+        "question": "approve tool call gray({'text': 'hi'}) (#1)? yes / always / no",
+    }
+    assert parked.frames.get_nowait() == {
+        "type": "approval_resolved",
+        "thread": "cli:t",
+        "id": 1,
+        "verdict": "once",
+    }
+
+
+async def test_denied_parked_card_wakes_with_denied_and_reason(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    parked = _Parked(tmp_path, store)
+    await parked.call()
+    parked.approvals.answer(1, "no", "not on a friday")
+    message = await parked.wake()
+    assert "denied by the owner: not on a friday" in message.text
+    assert parked.ran == []
+
+
+async def test_expired_parked_card_wakes_with_expired(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    parked = _Parked(tmp_path, store, approvals=ApprovalBroker(expiry=0.01))
+    await parked.call()
+    message = await parked.wake()
+    assert "expired" in message.text
+    assert parked.ran == []
+
+
+async def test_withdrawn_parked_card_wakes_nothing(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    parked = _Parked(tmp_path, store)
+    await parked.call()
+    parked.approvals.withdraw(1, "cli:t")
+    await asyncio.sleep(0.01)
+    assert parked.woken == [] and parked.ran == []
+    assert parked.frames.get_nowait()["type"] == "approval"
+    assert parked.frames.get_nowait()["verdict"] == "withdrawn"
+
+
+async def test_subagent_parked_card_wakes_the_parent_thread(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    context = ToolContext("cli:parent", "cli", "sub:x")
+    parked = _Parked(tmp_path, store, context=context)
+    await parked.call()
+    parked.approvals.answer(1, "yes")
+    assert (await parked.wake()).thread_key == "cli:parent"
+
+
 def test_approved_store_round_trips(tmp_path: Path) -> None:
     path = tmp_path / "data" / "gate_approved.json"
     assert load_approved(path) == set()
@@ -557,7 +772,8 @@ async def test_pre_tool_ask_cards_even_an_always_approved_tool(tmp_path: Path) -
     gated, questions = make_gated(
         tmp_path, Approval.ONCE, pre_tool=fixed_decider(Verdict.ASK)
     )
-    assert await gated.dispatch(ToolCall(id="1", name="echo", arguments={})) == "ran:"
+    result = await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert result == pending_text(1)
     assert len(questions) == 1
     line = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
     assert line["outcome"] == "hook:auto:ask+card:once"

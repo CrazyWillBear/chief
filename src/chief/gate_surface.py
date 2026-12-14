@@ -9,13 +9,15 @@ the owner notices it. Only an owner answer resolves a card (the dispatcher's
 ``resolve_approval`` checks the sender), so the stranger can't approve either.
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
+from chief.adapters.base import SYSTEM, Message
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
-from chief.approvals import Approval, ApprovalBroker, Card
+from chief.approvals import Answer, Approval, ApprovalBroker, Card, SendCard
 from chief.dispatch import WEB_CHANNEL, Dispatcher
-from chief.gate import Announce, AskApproval
+from chief.gate import Announce, AskApproval, ParkApproval, Settle
 from chief.gate_text import DENIED_SUFFIX
 from chief.policy import Audience
 from chief.tools import ToolContext
@@ -63,19 +65,62 @@ def card_pointer(dispatcher: Dispatcher, target: tuple[str, str]) -> Pointer:
     return point
 
 
+def _card_sender(
+    dispatcher: Dispatcher,
+    ctx: ToolContext,
+    audience: Audience | None,
+    pointer: Pointer | None,
+) -> SendCard:
+    """Build the delivery of one context's card to the owner's surfaces."""
+    tk = ctx.thread_key
+    owner_surface = audience is None or audience(ctx.channel, tk)
+
+    async def send_and_card(card: Card) -> None:
+        dispatcher.tapped(
+            tk,
+            {
+                "type": "approval",
+                "thread": tk,
+                "id": card.id,
+                "question": card.question,
+            },
+        )
+        if not owner_surface:
+            if pointer is not None:
+                await pointer(tk)
+        elif ctx.channel != WEB_CHANNEL:  # web's card above is enough (#267)
+            await dispatcher.adapter(ctx.channel).send(tk, card.question)
+
+    return send_and_card
+
+
+def _tap_resolved(
+    dispatcher: Dispatcher, thread_key: str, card_id: int, verdict: str
+) -> None:
+    """Tell a tapped client the card is closed."""
+    dispatcher.tapped(
+        thread_key,
+        {
+            "type": "approval_resolved",
+            "thread": thread_key,
+            "id": card_id,
+            "verdict": verdict,
+        },
+    )
+
+
 def approval_asker(
     dispatcher: Dispatcher,
     approvals: ApprovalBroker,
     audience: Audience | None = None,
     pointer: Pointer | None = None,
 ) -> AskApproval:
-    """Build the card path that approval cards take to the owner.
+    """Build the blocking card path, for tools that raise their own card.
 
     The card is mirrored to any dashboard client tapped into the calling thread
     (#267), and sent on the thread's own surface only when that surface is the
-    owner's; a non-owner thread gets ``pointer`` instead. Shared by the gate's
-    gray-zone cards and by tools that raise their own card (``schedule``'s
-    command creation), so both reach the owner the same way.
+    owner's; a non-owner thread gets ``pointer`` instead. Used by ``schedule``'s
+    command creation and ``session``'s hide list.
 
     Args:
         dispatcher: Taps web clients and resolves channel adapters.
@@ -90,42 +135,73 @@ def approval_asker(
     """
 
     async def ask(ctx: ToolContext, question: str) -> Approval:
-        tk = ctx.thread_key
-        owner_surface = audience is None or audience(ctx.channel, tk)
-
+        send = _card_sender(dispatcher, ctx, audience, pointer)
         card_id = 0
 
-        async def send_and_card(card: Card) -> None:
+        async def send_and_note(card: Card) -> None:
             nonlocal card_id
             card_id = card.id
-            dispatcher.tapped(
-                tk,
-                {
-                    "type": "approval",
-                    "thread": tk,
-                    "id": card.id,
-                    "question": card.question,
-                },
-            )
-            if not owner_surface:
-                if pointer is not None:
-                    await pointer(tk)
-            elif ctx.channel != WEB_CHANNEL:  # web's card above is enough (#267)
-                await dispatcher.adapter(ctx.channel).send(tk, card.question)
+            await send(card)
 
-        answer = await approvals.ask(tk, question, send_and_card)
-        dispatcher.tapped(
-            tk,
-            {
-                "type": "approval_resolved",
-                "thread": tk,
-                "id": card_id,
-                "verdict": answer.value,
-            },
-        )
+        answer = await approvals.ask(ctx.thread_key, question, send_and_note)
+        _tap_resolved(dispatcher, ctx.thread_key, card_id, answer.value)
         return answer
 
     return ask
+
+
+def approval_parker(
+    dispatcher: Dispatcher,
+    approvals: ApprovalBroker,
+    wake: Callable[[Message], Awaitable[None]],
+    audience: Audience | None = None,
+    pointer: Pointer | None = None,
+) -> ParkApproval:
+    """Build the non-blocking card path the gate's gray-zone calls take.
+
+    The card reaches the owner as :func:`approval_asker`'s does. When it closes,
+    the call is settled and any outcome is delivered into the card's thread (a
+    subagent's card: its parent's) as a system message.
+
+    Args:
+        dispatcher: Taps web clients and resolves channel adapters.
+        approvals: Broker holding the open cards.
+        wake: Runs the outcome message as a turn.
+        audience: Tells whether a thread's surface is the owner's; None treats
+            every thread as the owner's (unit-test wiring).
+        pointer: Notifies the owner of a card raised in a non-owner thread.
+
+    Returns:
+        An async callable that parks a card and returns its number.
+    """
+    # Referenced here so a follow-up isn't collected while its card is open.
+    follow_ups: set[asyncio.Task[None]] = set()
+
+    async def follow_up(ctx: ToolContext, card: Card, settle: Settle) -> None:
+        try:
+            resolution = await card.future
+            closed = (
+                resolution.verdict if isinstance(resolution, Answer) else resolution
+            )
+            _tap_resolved(dispatcher, ctx.thread_key, card.id, closed.value)
+            if (text := await settle(card.id, resolution)) is not None:
+                await wake(Message(ctx.channel, SYSTEM, ctx.thread_key, text))
+        except Exception:
+            logger.exception(
+                "parked approval #%d on %s failed", card.id, ctx.thread_key
+            )
+
+    async def park(
+        ctx: ToolContext, question: Callable[[int], str], settle: Settle
+    ) -> int:
+        send = _card_sender(dispatcher, ctx, audience, pointer)
+        card = await approvals.park(ctx.thread_key, question, send)
+        task = asyncio.create_task(follow_up(ctx, card, settle))
+        follow_ups.add(task)
+        task.add_done_callback(follow_ups.discard)
+        return card.id
+
+    return park
 
 
 def channel_announcer(dispatcher: Dispatcher, audience: Audience) -> Announce:

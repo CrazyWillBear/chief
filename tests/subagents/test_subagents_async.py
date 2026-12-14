@@ -367,8 +367,9 @@ async def test_subagent_tool_calls_are_gated_carded_on_the_parent_and_audited(
     }
     provider = FakeProvider([])
     go = asyncio.Event()
+    provider.route("[approval #1]", [text_turn("heard")])
     provider.route(
-        SUB_PROMPT, [tool_turn("schedule", create), text_turn("denied")], hold=go
+        SUB_PROMPT, [tool_turn("schedule", create), text_turn("asked")], hold=go
     )
     provider.route("from subagent", [text_turn("ok")])
     provider.route("GATE-FLOW", [spawn(), text_turn("spawned")])
@@ -379,13 +380,17 @@ async def test_subagent_tool_calls_are_gated_carded_on_the_parent_and_audited(
         card_thread = next(t for t, x in cli.sent if "approve tool call" in x)
         assert card_thread == "cli:a"
         await app.dispatcher.handle(owner("cli", "cli:a", "no"))
-        await ticks.wait("cli:a", 2)
+        # The subagent went on; the denial arrives as a turn on its parent
+        # (after the spawn turn and the subagent's own answer).
+        await ticks.wait("cli:a", 3)
+        result = parent_calls(provider, "[approval #1]")[0][-1]["content"]
+        assert "'schedule' was denied by the owner" in result
         assert await app.cron_service.list_enabled() == []
         entries = [
             json.loads(line)
             for line in (tmp_path / "audit.jsonl").read_text().splitlines()
         ]
-        [gated] = [e for e in entries if e.get("tool") == "schedule"]
+        [_, gated] = [e for e in entries if e.get("tool") == "schedule"]
         assert gated["subagent"] == SUB and gated["outcome"] == "card:deny"
         assert gated["thread"] == "cli:a"
         # No per-call announcements for subagent calls.
@@ -473,6 +478,7 @@ async def test_a_subagent_cannot_act_as_its_parent_through_native_tools(
     # shell would move the parent's persistent cwd.
     provider = FakeProvider([])
     go = asyncio.Event()
+    provider.route("[approval #1]", [text_turn("heard")])
     provider.route(
         SUB_PROMPT,
         [tool_turn("switch_model", {"model": "acme/other"}), text_turn("tried")],
@@ -487,9 +493,9 @@ async def test_a_subagent_cannot_act_as_its_parent_through_native_tools(
             lambda: any("approve tool call switch_model" in t for _, t in cli.sent)
         )
         await app.dispatcher.handle(owner("cli", "cli:a", "yes"))
-        await until(lambda: len(sub_calls(provider)) >= 2)
-        result = tool_results(sub_calls(provider)[1])[-1]
-        assert result == "error: switch_model needs a session context"
+        await ticks.wait("cli:a", 3)
+        result = parent_calls(provider, "[approval #1]")[0][-1]["content"]
+        assert "error: switch_model needs a session context" in result
         assert await app.store.model_override("cli:a") is None
 
 

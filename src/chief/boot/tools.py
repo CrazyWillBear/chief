@@ -17,6 +17,8 @@ from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
 from chief.agent.session_tools import register_session_tools
 from chief.agent.silent_tool import register_end_turn_silent_tool
+from chief.approval_tools import register_withdraw_tool
+from chief.approvals import ApprovalBroker
 from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
 from chief.cron.service import CronService
@@ -82,6 +84,7 @@ def register_native_tools(
     blocked: Sequence[Path] = (),
     model_aliases: frozenset[str] = frozenset(),
     ask: AskApproval | None = None,
+    approvals: ApprovalBroker | None = None,
     router: PeerRouter | None = None,
     pool: SubagentPool | None = None,
     owner_handles: tuple[str, ...] = (),
@@ -106,6 +109,7 @@ def register_native_tools(
         ask: Approval-card path the ``schedule`` tool raises for command
             schedules and ``session`` for a hide-list change; without it,
             both are refused.
+        approvals: Broker whose parked cards ``withdraw_approval`` closes.
         router: Backs ``send_msg``; absent in unit wiring with no messaging.
         pool: Runs ``spawn_agent``'s subagents; absent in unit wiring with no
             messaging.
@@ -129,6 +133,8 @@ def register_native_tools(
     register_shell_tool(registry, shell_service, guards=shell_guards)
     register_restart_tool(registry, selfedit_pipeline)
     register_skill_tools(registry, skills)
+    if approvals is not None:
+        register_withdraw_tool(registry, approvals)
     if router is not None:
         register_send_msg_tool(registry, router)
     if pool is not None:

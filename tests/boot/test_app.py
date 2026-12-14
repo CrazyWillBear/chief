@@ -14,6 +14,7 @@ import pytest
 
 from chief.adapters.base import Message
 from chief.agent.windows import WindowResolver
+from chief.approvals import PENDING_NOTE
 from chief.boot.app import App, build_app
 from chief.boot.mcp import build_mcp_configs
 from chief.boot.wiring import build_compactor, build_provider
@@ -403,7 +404,11 @@ async def test_switch_model_is_gated_and_persists_the_override(
 ) -> None:
     switch = ToolCall(id="c1", name="switch_model", arguments={"model": "opus"})
     provider = FakeProvider(
-        [[Completion(text="", tool_calls=(switch,))], text_turn("switched")]
+        [
+            [Completion(text="", tool_calls=(switch,))],
+            text_turn("asked"),
+            text_turn("switched"),
+        ]
     )
     # `opus` has to be a configured alias to be accepted — a bare name that
     # routes nowhere is rejected before it can wedge the thread.
@@ -415,8 +420,9 @@ async def test_switch_model_is_gated_and_persists_the_override(
     app, streams = await boot(config, provider)
     try:
         send_frame(streams, "use opus please", thread="t1")
-        card = (await read_finals(streams, 1))[0]
+        card, asked = await read_finals(streams, 2)
         assert "approve tool call switch_model" in card["text"]
+        assert asked["text"] == "asked"  # the turn went on without the answer
         send_frame(streams, "yes", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "switched"
@@ -561,12 +567,16 @@ async def test_gray_tool_raises_an_approval_card_first_answer_wins(
         },
     )
     provider = FakeProvider(
-        [[Completion(text="", tool_calls=(create,))], text_turn("scheduled")]
+        [
+            [Completion(text="", tool_calls=(create,))],
+            text_turn("asked"),
+            text_turn("scheduled"),
+        ]
     )
     app, streams = await boot(make_config(tmp_path, sock_path), provider)
     try:
         send_frame(streams, "remind me daily", thread="t1")
-        card = (await read_finals(streams, 1))[0]
+        card = (await read_finals(streams, 2))[0]
         assert "approve tool call schedule" in card["text"]
         send_frame(streams, "yes", thread="t1")
         final = (await read_finals(streams, 1))[0]
@@ -590,22 +600,39 @@ async def test_denied_card_blocks_the_tool(tmp_path: Path, sock_path: Path) -> N
         },
     )
     provider = FakeProvider(
-        [[Completion(text="", tool_calls=(create,))], text_turn("understood, denied")]
+        [
+            [Completion(text="", tool_calls=(create,))],
+            text_turn("asked"),
+            text_turn("understood, denied"),
+        ]
     )
     app, streams = await boot(make_config(tmp_path, sock_path), provider)
     try:
         send_frame(streams, "remind me", thread="t1")
-        await read_finals(streams, 1)  # the card
+        await read_finals(streams, 2)  # the card, then the turn that went on
         send_frame(streams, "no", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "understood, denied"
         assert await app.cron_service.list_enabled() == []
-        # The model was told the gate denied it.
-        denied = provider.calls[1][-1]
-        assert denied["role"] == "tool"
-        assert "did not approve" in denied["content"]
+        # The model was told, in a new turn, that the owner denied it.
+        denied = provider.calls[2][-1]
+        assert denied["role"] == "user"
+        assert "denied by the owner" in denied["content"]
     finally:
         await shutdown(app, streams)
+
+
+async def test_system_prompt_carries_the_pending_note(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("hi")])
+    app, streams = await boot(make_config(tmp_path, sock_path), provider)
+    try:
+        send_frame(streams, "hello", thread="t1")
+        await read_finals(streams, 1)
+    finally:
+        await shutdown(app, streams)
+    assert PENDING_NOTE.strip() in provider.calls[0][0]["content"]
 
 
 def command_create(command: str) -> ToolCall:

@@ -25,7 +25,8 @@ also gets that turn's final and — as the
 thread's :class:`~chief.policy.StreamPolicy` allows (resolved once per turn from
 the row override or channel default) — its delta / tool-tick / inline
 tool-result frames. Via the public ``tapped()``, it also gets an out-of-turn
-approval card the gate's ``approval_asker`` raises (#267).
+approval card ``gate_surface`` raises (#267); what becomes of a parked call
+arrives through ``wake``.
 
 Every owner/system message is recorded in flight (``chief.selfedit.inflight``)
 from ``handle`` (or the caller's enqueue) until it is answered, so a process
