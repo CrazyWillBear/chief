@@ -208,8 +208,9 @@ def _manifest_package(tmp_path: Path) -> Package:
 
 
 def test_verify_install_reports_every_missing_postcondition(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("CHIEF_SANDBOXED", raising=False)
     package = _manifest_package(tmp_path)
     problems = verify_install(
         package,
@@ -223,6 +224,21 @@ def test_verify_install_reports_every_missing_postcondition(
     assert "skill 'demo' missing" in text
     assert "config key 'demo_block' absent" in text
     assert "secret file 'demo_key' absent" in text
+
+
+def test_verify_install_says_sandboxed_shell_cannot_see_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = _manifest_package(tmp_path)
+    kwargs = {"installed": {}, "config_raw": {}, "secrets_root": tmp_path / "s"}
+    monkeypatch.delenv("CHIEF_SANDBOXED", raising=False)
+    assert "secret file 'demo_key' absent" in "\n".join(
+        verify_install(package, **kwargs)  # type: ignore[arg-type]
+    )
+    monkeypatch.setenv("CHIEF_SANDBOXED", "1")
+    text = "\n".join(verify_install(package, **kwargs))  # type: ignore[arg-type]
+    assert "secrets/demo_key: can't be checked from the sandboxed shell" in text
+    assert "secret file" not in text
 
 
 def test_verify_install_passes_when_everything_landed(tmp_path: Path) -> None:

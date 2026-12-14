@@ -7,6 +7,7 @@ import pytest
 
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import (
+    SANDBOXED_ENV,
     SandboxNotice,
     build_sandbox,
     sandbox_prefix,
@@ -21,7 +22,7 @@ def _which(name: str) -> str:
 def test_macos_prefix_denies_every_hidden_path(tmp_path: Path) -> None:
     a, b = tmp_path / "secrets", tmp_path / "ssh"
     prefix = sandbox_prefix((a, b), "darwin", _which)
-    assert prefix[0] == "/usr/bin/sandbox-exec"
+    assert prefix[:3] == ("/usr/bin/env", f"{SANDBOXED_ENV}=1", "/usr/bin/sandbox-exec")
     assert f"P0={a.resolve()}" in prefix and f"P1={b.resolve()}" in prefix
     profile = prefix[prefix.index("-p") + 1]
     assert (
@@ -39,6 +40,8 @@ def test_linux_prefix_masks_dirs_with_tmpfs_and_files_with_null(
     single.write_text("t")
     prefix = sandbox_prefix((folder, single), "linux", _which)
     assert prefix == (
+        "/usr/bin/env",
+        f"{SANDBOXED_ENV}=1",
         "/usr/bin/bwrap",
         "--dev-bind",
         "/",
@@ -159,6 +162,8 @@ async def test_live_shell_cannot_read_hidden_paths(tmp_path: Path) -> None:
             leaked = await service.run("t", attempt)
             assert "SUPERSECRET" not in leaked["stdout"], attempt
         assert (await service.run("t", "cat public.txt"))["stdout"] == "hello"
+        env = await service.run("t", f"echo ${SANDBOXED_ENV}")
+        assert env["stdout"].strip() == "1"
         slow = await service.run("t", "sleep 30", timeout=0.5)
         assert slow["exit_code"] == TIMEOUT_EXIT_CODE
     finally:

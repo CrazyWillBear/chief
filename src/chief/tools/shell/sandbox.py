@@ -29,6 +29,9 @@ logger = logging.getLogger("chief.tools.shell.sandbox")
 
 #: File (next to the database) holding the last sandbox status the owner was told.
 SANDBOX_STATUS = "shell-sandbox-status"
+#: Set to ``1`` in every sandboxed shell, so tools can tell a hidden file from a
+#: missing one (bwrap hides even the names under ``secrets/``).
+SANDBOXED_ENV = "CHIEF_SANDBOXED"
 _PROBE_TIMEOUT_SECONDS = 5.0
 #: How long the status notice may take to send; a hung channel can't stall boot.
 _NOTICE_TIMEOUT_SECONDS = 10.0
@@ -50,6 +53,7 @@ def sandbox_prefix(
         The prefix, or ``()`` when this platform has no sandbox tool installed.
     """
     real = [p.resolve() for p in hidden]
+    mark = (env, f"{SANDBOXED_ENV}=1") if (env := which("env")) else ()
     if platform == "darwin" and (tool := which("sandbox-exec")):
         params = [arg for i, p in enumerate(real) for arg in ("-D", f"P{i}={p}")]
         paths = " ".join(f'(subpath (param "P{i}"))' for i in range(len(real)))
@@ -57,7 +61,7 @@ def sandbox_prefix(
             "(version 1)(allow default)"
             f"(deny file-read-data file-write* file-link {paths})"
         )
-        return (tool, *params, "-p", profile)
+        return (*mark, tool, *params, "-p", profile)
     if platform.startswith("linux") and (tool := which("bwrap")):
         masks = [
             arg
@@ -68,7 +72,7 @@ def sandbox_prefix(
                 else ("--ro-bind", "/dev/null", str(p))
             )
         ]
-        return (tool, "--dev-bind", "/", "/", *masks, "--")
+        return (*mark, tool, "--dev-bind", "/", "/", *masks, "--")
     return ()
 
 
