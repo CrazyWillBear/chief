@@ -156,6 +156,12 @@ additionally early-returns on `sender == "owner"` to avoid double-waking.
 6. `fire_restart and restart` → `fire_if_requested()`, after the reply is sent.
    iMessage passes `fire_restart=False` and fires in its own worker instead.
 
+`Dispatcher.wake` is `handle` for a message produced outside any turn (a parked
+approval's outcome): it records the message, fires any pending restart, then
+handles it. The call that just settled may have requested that restart, and the
+next turn's admission would otherwise block on it forever; after the exec the
+recorded message is replayed.
+
 `_run_turn` resolves the adapter from `message.channel`, gets or creates the
 session, wires `on_delta` → `adapter.send_delta`, and runs the turn. Error
 handling splits deliberately: `ProviderError` surfaces `f"error: {exc}"` to the
@@ -305,13 +311,16 @@ tool name is recorded and passed through to the registry for a helpful error —
 a bad-arguments string, anything else becomes an error string. Tool handlers
 follow the same rule — return error strings, don't raise.
 
-Approval cards ride the session's own channel (owner threads only — a non-owner
-thread's card goes to the cockpit plus a pointer on the owner's primary surface;
-`gate_surface.py`): the `ask` closure resolves
-`dispatcher.adapter(ctx.channel).send`, so the card appears where the
-conversation is — and also mirrors to any dashboard client tapped into that
-thread via `dispatcher.tapped()`, answerable there through the same broker
-(`POST /approve`; see [SECURITY.md](./SECURITY.md#approvals--approvalspy), #267).
+A gate card does not block: the call returns the pending notice, and once the card
+is answered, expired (48h) or withdrawn, `gate_surface.approval_parker` settles
+it outside the turn and delivers any outcome through `Dispatcher.wake`. An
+approved `restart` or self-edit therefore fires its restart from the wake, and
+its result is delivered after the reboot. A tool's own card (`approval_asker`)
+still blocks its turn. Either card rides the session's own channel (owner threads
+only — a non-owner thread's card goes to the cockpit plus a pointer on the
+owner's primary surface) and mirrors to any dashboard client tapped into that
+thread, answerable there by number (`POST /approve`; see
+[SECURITY.md](./SECURITY.md#approvals--approvalspy), #267).
 
 ## 7. Reply out
 

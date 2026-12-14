@@ -40,7 +40,7 @@ still reaches the owner there: a text per ordinary tool call is noise on a phone
 deliberate, gated tool call. The web cockpit's send-guard confirm still fires on
 such a thread, now to say the reply stays in the cockpit.
 
-**Cards in a non-owner thread** (`gate_surface.approval_asker`) render only in the
+**Cards in a non-owner thread** (`gate_surface`) render only in the
 cockpit (the hub tap, replayed by `/events` to a late watcher), and a one-line
 pointer — "approval pending in thread X — answer in the web cockpit" — goes to the
 owner's primary surface (`owner.primary_target`: the iMessage self-chat,
@@ -70,10 +70,11 @@ below) is the one place arguments can decide, and it sees approved tools too.
 2. **`policy.decide(name)`** — `never` → NEVER; a name in `CORE_APPROVED` →
    APPROVED; `"*"` or an exact name in `approved` → APPROVED; else ASK. **`never`
    is checked first and beats both the `"*"` wildcard and `CORE_APPROVED`.**
-   `CORE_APPROVED` is a hard-coded two-name set — `server_login` and
-   `server_login_complete`, the MCP OAuth tools — approved by core rather than by
-   config because they only hand the owner a login link or take back what the
-   owner pasted (see "MCP OAuth" below)
+   `CORE_APPROVED` is a hard-coded set, approved by core rather than by config:
+   the MCP OAuth tools `server_login` and `server_login_complete`, which only
+   hand the owner a login link or take back what the owner pasted (see "MCP
+   OAuth" below), and `withdraw_approval`, which only cancels chief's own
+   pending request
 3. **`pre_tool` hooks** (`hooks/pretool.py`) — for every call not already NEVER,
    `CORE_APPROVED`, or `read_only`, *including* approved/"always" ones. ALLOW
    runs it (`hook:<pkg>:allow`, announced), DENY refuses it with `hook_denied`
@@ -81,24 +82,25 @@ below) is the one place arguments can decide, and it sees approved tools too.
    silent), ASK cards it even if approved (`hook:<pkg>:ask+card:<answer>`),
    None falls through. Strictest verdict wins; a raising or slow hook is ASK.
 4. **ASK + `read_only`** → auto-approved and announced (except on iMessage).
-5. **ASK otherwise** → approval card. Deliberately *not* announced — the card
-   already shows the call, and a second line would double it.
+5. **ASK otherwise** → approval card. The call returns at once with `waiting for
+   owner approval (#N); you'll be told the result.` and the turn goes on (see
+   "Approvals"). Deliberately *not* announced — the card already shows the call,
+   and a second line would double it.
 6. **NEVER** → returns an error *string* to the model, not an exception. The turn
    continues and the model sees the denial.
 
-`ASK` is never terminal; it always resolves to NEVER or APPROVED.
+`ASK` never runs anything by itself: a carded call runs only on the owner's yes.
 
 **Separate denial strings** (`gate_text.py`; `hook_denied`, for a `pre_tool`
 DENY, reads like a card decline — the owner can overrule it). A never-list hit and a declined
-card both land on NEVER, so the string is the only thing that tells them apart —
+card both refuse, so the string is the only thing that tells them apart —
 and the right next move differs. Both forbid reaching the same effect another
 way, which is the failure this replaced: a bare "denied" reliably had the model
 retry through `shell` instead. `never_denied` additionally forbids editing
 `gate.never` to lift the denial, since `self-edit/SKILL.md` otherwise teaches
-config edits as routine. `card_denied` does *not* claim the owner typed "no" —
-`Approval.DENY` also covers the 600s timeout, an unparseable answer, and a card
-refused because one was already pending — and it leaves room for a retry the
-owner explicitly authorises afterwards.
+config edits as routine. `pending_denied` carries the owner's reason when the
+cockpit sent one, and leaves room for a retry the owner explicitly authorises
+afterwards.
 
 These are behavioural, not enforcement: a model that ignores them still hits the
 gate on the next call. The enforcement is the list check above.
@@ -157,31 +159,43 @@ Passing one does nothing.
 
 ## Approvals — `approvals.py`
 
+**A gate card blocks nothing.** `ApprovalBroker.park` numbers the card, renders it
+and returns; the gate answers the model with the pending notice, and the system
+prompt (`PENDING_NOTE`) says such a call has not run. When the card closes,
+`gate_surface.approval_parker` settles it — outside any turn — and delivers the
+outcome into the thread as a `system` message that starts a turn
+(`Dispatcher.wake`):
+
+- **yes / always** — the call runs with its original arguments, its result passes
+  the `post_tool` screen, and the result is delivered.
+- **no** — "denied", with the owner's reason.
+- **48h unanswered** (`PENDING_EXPIRY_SECONDS`) — "expired".
+- **`withdraw_approval(card_id)`**, only for a card of the calling thread —
+  nothing runs and nothing is delivered.
+
+An approved `restart` or self-edit fires its restart from that wake, so its
+result is delivered after the reboot.
+
+**A tool's own card still blocks** (`ApprovalBroker.ask`: `schedule` command
+creation, `session` hide list): the tool waits for the verdict and a 600s timeout
+(`APPROVAL_TIMEOUT_SECONDS`) denies.
+
 **Cards ride the session's own channel, and mirror to the dashboard (#267).**
-`gate.approval_asker`'s `ask` closure resolves `dispatcher.adapter(ctx.channel).send`
-so the card appears wherever the conversation is happening, *and* calls the
-dispatcher's `tapped()` to push an `approval` frame to any dashboard client
-watching that thread — the same tapped-in path a turn's own frames take. The
-owner answers by replying normally on the origin channel, or from the
-dashboard's card buttons (`POST /approve`), which calls `ApprovalBroker.resolve`
-directly — the identical broker a text reply resolves, so first answer wins
-regardless of which surface it came from; the loser's call is a no-op (`resolve`
-returns `False`, the route reports 409). A client that taps into a thread after
-the card was raised still sees it: `GET /events?thread=` replays
-`ApprovalBroker.pending_question` as an immediate `approval` frame, and the
-`ask` closure emits `approval_resolved` once answered so the dashboard clears it.
+Both paths send on `dispatcher.adapter(ctx.channel)`, so the card appears where
+the conversation is, *and* `tapped()` an `approval` frame (with the card's `id`)
+to any dashboard client watching that thread. `GET /events?thread=` replays every
+open card to a late watcher, and `approval_resolved` clears it.
 
-**Storage: none — purely in-memory**, keyed by thread (now storing the question
-text alongside the future, for that replay). A pending card does not survive a
-restart, and since self-edit can `execv`, an in-flight card is silently lost.
+**Two ways to answer, first one wins.** The cockpit's buttons `POST /approve
+{id, answer, reason}`, which answers that card. On `cli` and iMessage a typed
+reply answers the **newest** open card on the thread; a message on the `web`
+channel never answers one. A second answer is a no-op (the route reports 409).
 
-Fail-closed, four ways:
+**Storage: none — purely in-memory.** Open cards do not survive a restart, chief
+is not told, and numbering starts over at 1.
 
-- Timeout (`APPROVAL_TIMEOUT_SECONDS`, 600s) → DENY.
-- Unparseable answer → DENY.
-- A second concurrent card on the same thread → denied outright without even
-  being sent. At most one pending card per thread.
-- `finally` frees the pending slot on every exit path.
+Fail-closed: an unparseable answer denies, a timeout or expiry never runs the
+call, and a card that cannot be sent is dropped and the call fails.
 
 `ALWAYS_ANSWERS` is checked **before** `YES_ANSWERS` so "always" wins rather than
 matching as a plain yes. That ordering is load-bearing.
@@ -189,21 +203,21 @@ matching as a plain yes. That ordering is load-bearing.
 **Only the owner answers a card.** `Dispatcher.resolve_approval` returns False
 unless `message.sender == "owner"`, on every path (dispatcher and the iMessage poll
 stage), so a stranger's "yes" in their own thread — or a group's — never approves
-anything. The cockpit `/approve` resolves the broker directly.
+anything. The cockpit `/approve` answers the broker directly.
 
 **Subagent cards** key on and render on the *parent's* thread (the run's
 `ToolContext` is the parent's, plus `subagent=<id>`), following the rule above when
-the parent thread is non-owner. Known limit: one pending card per thread, so a
-subagent card and a parent card open at once means the second is denied unsent.
+the parent thread is non-owner. A parked subagent call's outcome is delivered to
+the parent thread too, the subagent not waiting for it.
 
 **Careful with `resolve`:** it returns `True` only when it actually consumed the
 message — and `True` means *no turn runs*. Make it over-match and owner messages
-get silently swallowed. It checks `future.done()` so a second answer to an
-already-resolved card falls through into a normal turn.
+get silently swallowed. A closed card leaves the broker at once, so a second
+answer falls through into a normal turn.
 
 ### The deadlock this module exists to avoid
 
-A turn blocked on a card holds the session lock. So the answer must be consumed
+A turn blocked on an asked card holds the session lock. So the answer must be consumed
 *before* the dispatcher starts a turn — `Dispatcher.handle` calls
 `resolve_approval` as its very first statement, ahead of the stranger check and
 commands. On a channel with a serialized per-thread worker (iMessage), it must

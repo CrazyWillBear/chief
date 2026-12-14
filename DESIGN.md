@@ -135,7 +135,8 @@ its first call.
 ### Gate, budget, audit
 
 - **Gate:** thin, code-enforced. NEVER/APPROVED lists, approval cards for the gray
-  zone. Cards render on the surface the session came from (web buttons, iMessage
+  zone. A carded call returns at once and its outcome arrives later as a new turn.
+  Cards render on the surface the session came from (web buttons, iMessage
   plain-text yes/no, CLI frames); first answer wins.
 - **Budget:** OpenRouter dollars per cycle; warn/exhaust thresholds; downgrade-model
   behavior on exhaustion.
