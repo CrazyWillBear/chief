@@ -29,9 +29,14 @@ def read_secret(path: Path) -> str:
         path: The secret file.
 
     Returns:
-        Its stripped contents, or ``""`` when the file is absent.
+        Its stripped contents, or ``""`` when the file is absent or this process
+        may not read it — a chief command run from the sandboxed shell sees
+        ``secrets/`` but cannot read it, and must still load its config.
     """
-    return path.read_text().strip() if path.exists() else ""
+    try:
+        return path.read_text().strip() if path.exists() else ""
+    except PermissionError:
+        return ""
 
 
 def mapping(value: Any, key: str) -> dict[str, Any]:
