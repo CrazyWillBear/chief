@@ -11,7 +11,7 @@ from starlette.applications import Starlette
 
 from chief.adapters.base import Message, Requeue
 from chief.agent.manager import SessionManager
-from chief.approvals import Approval, ApprovalBroker, Card
+from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.hub import ObserverHub
@@ -203,17 +203,18 @@ async def test_interrupt_send_on_an_idle_thread_runs_a_normal_turn(
     assert [m.text for m in HANDLED] == ["hi"]
 
 
-async def test_send_while_a_card_is_pending_answers_it(web: WebParts) -> None:
-    """The reply says so, so the client can drop its pending bubble — that
-    message will never start a turn or stream an inbound frame."""
+async def test_send_while_a_card_is_pending_queues_and_leaves_it_open(
+    web: WebParts,
+) -> None:
+    """A card is answered by its buttons, never by chat text."""
     client, _, _, _, _, _, approvals = web
-    card = asyncio.create_task(approvals.ask("web:main", "ok?", _noop_send))
-    await asyncio.sleep(0)
+    card = await approvals.park("web:main", lambda n: "ok?", _noop_send)
     await login(client)
     response = await client.post("/send", json={"thread": "web:main", "text": "yes"})
-    assert response.text == "answered"
-    assert await card is Approval.ONCE
-    assert HANDLED == []
+    assert response.text == "queued"
+    await asyncio.sleep(0)
+    assert [m.text for m in HANDLED] == ["yes"]
+    assert approvals.pending("web:main") == [card]
 
 
 async def test_slash_command_send_says_command_and_never_injects(
@@ -398,7 +399,7 @@ async def _noop_send(_: Card) -> None:
 
 async def test_approve_requires_auth(web: WebParts) -> None:
     client, *_ = web
-    response = await client.post("/approve", json={"thread": "cli:t", "answer": "yes"})
+    response = await client.post("/approve", json={"id": 1, "answer": "yes"})
     assert response.status_code == 401
 
 
@@ -415,9 +416,20 @@ async def test_approve_resolves_the_broker_like_an_origin_channel_answer(
         approvals.ask("cli:t", "approve rm_rf? yes/no", _noop_send)
     )
     await asyncio.sleep(0.01)
-    response = await client.post("/approve", json={"thread": "cli:t", "answer": "yes"})
+    response = await client.post("/approve", json={"id": 1, "answer": "yes"})
     assert response.status_code == 200
     assert await card is Approval.ONCE
+
+
+async def test_approve_forwards_the_deny_reason(web: WebParts) -> None:
+    client, _, _, _, _, _, approvals = web
+    await login(client)
+    card = await approvals.park("cli:t", lambda n: "ok?", _noop_send)
+    response = await client.post(
+        "/approve", json={"id": card.id, "answer": "no", "reason": "not today"}
+    )
+    assert response.status_code == 200
+    assert await card.future == Answer(Approval.DENY, "not today")
 
 
 async def test_approve_racing_answers_only_one_resolves(web: WebParts) -> None:
@@ -428,30 +440,36 @@ async def test_approve_racing_answers_only_one_resolves(web: WebParts) -> None:
 
     card = asyncio.create_task(approvals.ask("cli:t", "ok?", _noop_send))
     await asyncio.sleep(0.01)
-    first = await client.post("/approve", json={"thread": "cli:t", "answer": "yes"})
-    second = await client.post("/approve", json={"thread": "cli:t", "answer": "no"})
+    first = await client.post("/approve", json={"id": 1, "answer": "yes"})
+    second = await client.post("/approve", json={"id": 1, "answer": "no"})
     assert first.status_code == 200
     assert second.status_code == 409
     assert await card is Approval.ONCE  # the winning (first) answer stands
 
 
-async def test_approve_with_no_pending_card_is_a_409(web: WebParts) -> None:
-    client, *_ = web
+@pytest.mark.parametrize(
+    "body", [{"id": 99, "answer": "yes"}, {"answer": "yes"}, {"id": "1"}]
+)
+async def test_approve_of_an_unknown_or_missing_card_is_a_409(
+    web: WebParts, body: dict[str, object]
+) -> None:
+    client, _, _, _, _, _, approvals = web
     await login(client)
-    response = await client.post("/approve", json={"thread": "cli:t", "answer": "yes"})
+    card = await approvals.park("cli:t", lambda n: "ok?", _noop_send)
+    response = await client.post("/approve", json=body)
     assert response.status_code == 409
+    assert approvals.pending("cli:t") == [card]
 
 
-async def test_events_replays_a_pending_card_to_a_late_joiner(
+async def test_events_replays_every_open_card_to_a_late_joiner(
     web: WebParts,
 ) -> None:
-    """A blocked, watched thread shows the pending card instead of stalling
-    silently — even for a client that connects after the card was raised
-    (#267 AC4)."""
+    """A watched thread shows its open cards instead of stalling silently —
+    even for a client that connects after they were raised (#267 AC4)."""
     client, _, _, _, _, hub, approvals = web
     await login(client)
-    card = asyncio.create_task(approvals.ask("cli:home", "approve rm_rf?", _noop_send))
-    await asyncio.sleep(0.01)
+    await approvals.park("cli:home", lambda n: "approve rm_rf?", _noop_send)
+    await approvals.park("cli:home", lambda n: "approve dd?", _noop_send)
 
     async def feed() -> None:
         while not hub._watchers:  # wait until the route registers its listener
@@ -473,12 +491,11 @@ async def test_events_replays_a_pending_card_to_a_late_joiner(
         {
             "type": "approval",
             "thread": "cli:home",
-            "id": 1,
-            "question": "approve rm_rf?",
-        },
+            "id": card_id,
+            "question": question,
+        }
+        for card_id, question in ((1, "approve rm_rf?"), (2, "approve dd?"))
     ]
-    approvals.resolve("cli:home", "no")
-    assert await card is Approval.DENY
 
 
 async def test_monitor_list_route(web: WebParts) -> None:

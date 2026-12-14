@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import socket
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from chief.boot.mcp import build_mcp_configs
 from chief.boot.wiring import build_compactor, build_provider
 from chief.bus import Event
 from chief.config import AliasSpec, BackendSpec, Config, load_config
+from chief.gate_text import pending_text
 from chief.mcpclient.manager import ServerConfig
 from chief.policy import RICH, StreamPolicy
 from chief.provider.anthropic import AnthropicProvider
@@ -28,7 +30,7 @@ from chief.provider.openrouter import OpenRouterProvider
 from chief.provider.router import RouterProvider
 from chief.provider.sampling import SamplingPolicy
 from chief.tools.shell.service import GUARD_REFUSED_EXIT_CODE
-from tests.fakes import CapturingAdapter, FakeProvider, text_turn
+from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.provider.test_sampling import Backend, refuse_effort_except
 
 Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
@@ -620,6 +622,84 @@ async def test_denied_card_blocks_the_tool(tmp_path: Path, sock_path: Path) -> N
         assert "denied by the owner" in denied["content"]
     finally:
         await shutdown(app, streams)
+
+
+@contextlib.asynccontextmanager
+async def web_cockpit(
+    tmp_path: Path, sock_path: Path, provider: FakeProvider
+) -> AsyncIterator[tuple[App, Streams, httpx.AsyncClient]]:
+    """A booted daemon, its socket client and a logged-in web client."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        free_port = probe.getsockname()[1]
+    config = make_config(
+        tmp_path, sock_path, web_password="hunter2", web_port=free_port
+    )
+    app, streams = await boot(config, provider)
+    assert app.web_server is not None
+    client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app.web_server.app),
+        base_url="http://web",
+    )
+    try:
+        resp = await client.post("/login", data={"password": "hunter2"})
+        client.cookies.update(resp.cookies)
+        yield app, streams, client
+    finally:
+        await client.aclose()
+        await shutdown(app, streams)
+
+
+DAILY_CHECKIN = {
+    "action": "create",
+    "description": "daily checkin",
+    "spec": "0 9 * * *",
+    "prompt": "say hi",
+}
+
+
+async def test_carded_call_parks_and_its_result_arrives_as_a_new_turn(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked"), text_turn("done")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, streams, client):
+        send_frame(streams, "remind me daily", thread="t1")
+        card, asked = await read_finals(streams, 2)
+        assert "(#1)" in card["text"]
+        assert asked["text"] == "asked"
+        # Tool messages are time-stamped, so the notice ends the content.
+        assert provider.calls[1][-1]["content"].endswith(pending_text(1))
+        assert await app.cron_service.list_enabled() == []
+
+        resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
+        assert resp.status_code == 200
+        final = (await read_finals(streams, 1))[0]
+
+        assert final["text"] == "done"
+        [schedule] = await app.cron_service.list_enabled()
+        assert schedule.spec == "0 9 * * *"
+        assert "[approval #1]" in provider.calls[2][-1]["content"]
+
+
+async def test_denied_parked_card_delivers_denied_and_reason_via_web(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked"), text_turn("ok")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, streams, client):
+        send_frame(streams, "remind me daily", thread="t1")
+        await read_finals(streams, 2)
+        resp = await client.post(
+            "/approve", json={"id": 1, "answer": "no", "reason": "too early"}
+        )
+        assert resp.status_code == 200
+        await read_finals(streams, 1)
+        delivered = provider.calls[2][-1]["content"]
+        assert "denied by the owner: too early" in delivered
+        assert await app.cron_service.list_enabled() == []
 
 
 async def test_system_prompt_carries_the_pending_note(

@@ -12,7 +12,7 @@ from chief.adapters.base import SYSTEM, Adapter, Message
 from chief.agent.compaction import Compactor
 from chief.agent.manager import SessionManager
 from chief.agent.silent_tool import register_end_turn_silent_tool
-from chief.approvals import Approval, ApprovalBroker
+from chief.approvals import Approval, ApprovalBroker, Card
 from chief.bus import Event, EventBus
 from chief.dispatch import COMPACT_NOTICE, Dispatcher
 from chief.hub import ObserverHub
@@ -707,3 +707,18 @@ async def test_wake_runs_a_turn_when_no_restart_is_pending(
 
     assert adapter.sent == [("cli:t", "noted")]
     assert InflightLog(tmp_path).take_interrupted() == []
+
+
+async def test_chat_on_the_web_channel_never_answers_a_card(
+    store: MessageStore,
+) -> None:
+    approvals = ApprovalBroker()
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store), approvals=approvals)
+
+    async def send(card: Card) -> None:
+        pass
+
+    card = await approvals.park("web:main", lambda n: "ok?", send)
+    typed = Message(channel="web", sender="owner", thread_key="web:main", text="yes")
+    assert dispatcher.resolve_approval(typed) is False
+    assert approvals.pending("web:main") == [card]

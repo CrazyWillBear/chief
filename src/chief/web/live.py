@@ -21,9 +21,10 @@ def build_live_routes(
 ) -> list[Route]:
     """Build the ``/approve`` and ``/events`` routes.
 
-    ``/approve`` resolves the broker's pending card; a second or too-late answer
-    is a no-op reported as 409. ``/events`` streams hub frames over SSE and
-    replays a still-pending card to a late-joining watcher.
+    ``/approve`` answers one card by its number, with an optional deny reason; a
+    second, too-late or unknown answer is a no-op reported as 409. ``/events``
+    streams hub frames over SSE and replays the thread's open cards to a
+    late-joining watcher.
 
     Args:
         hub: Fans frames out to watchers.
@@ -36,9 +37,12 @@ def build_live_routes(
     # First answer wins, whether it lands here or on the origin channel.
     async def approve(request: Request) -> Response:
         body = await request.json()
-        thread = str(body.get("thread") or "")
+        card_id = body.get("id")
         answer = str(body.get("answer") or "")
-        if not thread or not approvals.resolve(thread, answer):
+        reason = str(body.get("reason") or "")
+        if not isinstance(card_id, int) or not approvals.answer(
+            card_id, answer, reason
+        ):
             return PlainTextResponse("no pending card", status_code=409)
         return PlainTextResponse("", status_code=200)
 
