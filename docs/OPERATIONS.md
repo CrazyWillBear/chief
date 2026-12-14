@@ -282,17 +282,6 @@ a matching **prompt** schedule — chief woken as a normal turn, so quiet hours 
 safe-boundary restarts come for free. Config is the source of truth: chief can
 retune or delete the schedule, but clearing the key is what stops it coming back.
 
-### Crossing over from the merge-based update (one time)
-
-An existing box takes one final old-style `chief update`, then the new code's
-boot migration runs, idempotently: untrack `skills/` (one
-`chore: untrack installed skills` commit, working-tree copies kept), seed any
-missing core skill from `core-skills/`, and record the base pin at the newest
-release contained in HEAD (falling back to the shared ancestor; if there is
-neither it logs loudly and pins nothing rather than inventing a base). If a
-self-edited core skill was clobbered by that final merge, its pre-migration copy
-is still in git history.
-
 Cloned packages update separately via `chief-pkg update`, which restarts nothing.
 
 ### There are no migrations — new columns are a manual deploy step

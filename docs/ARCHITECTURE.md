@@ -141,9 +141,9 @@ through the adapter named on the `Message` that started it.
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
   resolution), `basepin.py` (the `refs/chief/base` pin and the advance-on-healthy
   record), `layer.py` (the three-way `merge-tree` application), `update.py`
-  (the `chief update` command), `release.py` (`chief release`), `migrate.py`
-  (the one-time crossover run at boot). Judgment lives in the `self-update`
-  skill, not in a tool; the restart seatbelt is reused unchanged.
+  (the `chief update` command), `release.py` (`chief release`). Judgment lives
+  in the `self-update` skill, not in a tool; the restart seatbelt is reused
+  unchanged.
 - **Boot wiring** — `src/chief/boot/app.py` (`build_app`, the table of contents) with
   infrastructure phases in `src/chief/boot/wiring.py` (MCP's in
   `src/chief/boot/mcp.py`). The entrypoint

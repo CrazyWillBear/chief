@@ -825,6 +825,7 @@ async def test_a_failed_boot_after_a_config_change_restores_it(
     import chief.boot.app
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CHIEF_HOME", str(tmp_path))
     config, history, good = booted(tmp_path, "{}\n")
     config.write_text("shell_timeout_seconds: 7\n")
     marker(tmp_path, committed=False, config_snapshot=str(good))
@@ -865,6 +866,7 @@ async def test_a_failed_boot_with_no_snapshot_does_not_restart(
     monkeypatch.setattr(chief.boot.app, "build_app", boom)
     monkeypatch.setattr(entrypoint, "restart_daemon", restarted)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CHIEF_HOME", str(tmp_path))
 
     with pytest.raises(RuntimeError):
         await entrypoint.amain()
