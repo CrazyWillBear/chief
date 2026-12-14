@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.home import code_dir
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.store import MessageStore
 
@@ -49,6 +50,17 @@ def _isolate_installed_packages(
     # Same reason: a box with a real TypeSafe key must not screen test traffic
     # over the network.
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_chief_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep every test off the operator's real ``~/.chief``."""
+    monkeypatch.setenv("CHIEF_HOME", str(tmp_path_factory.mktemp("chief-home")))
+    monkeypatch.setenv("UV_PROJECT", str(code_dir()))
+    # Registers the cwd, so a ``chdir`` by ``enter_home()`` is undone.
+    monkeypatch.chdir(Path.cwd())
 
 
 @pytest.fixture
