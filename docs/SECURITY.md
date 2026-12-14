@@ -505,9 +505,11 @@ notice flag file (`data/mcp-oauth-notified.json`) holds server names only.
 
 **Only the shell can read the token file.** Mode 0600 keeps other OS users out; it
 does not keep the model out. `read_file`, `grep`, and `edit_file` refuse any path
-that resolves (symlinks and `..` followed) under the repo's `secrets/`
-(`tools/files.py`), so the auto-approved read tools cannot reach this file or any
-other secret. The `shell` tool can (`cat secrets/...`); it is gated per call, but
+that is the same file as, or sits inside, the repo's `secrets/` (`tools/files.py`;
+compared by device + inode, so symlinks, `..`, macOS case and firmlinks, and
+hardlinks all fail), so the auto-approved read tools cannot reach this file or any
+other file under `secrets/`. Credentials elsewhere (`~/.ssh`, other tools' login
+files) are not covered. The `shell` tool can (`cat secrets/...`); it is gated per call, but
 an owner who has "always allow"ed it has opened every file under `secrets/` to a
 model steered by an injected prompt, the refresh token included. "No token reaches
 the model" is therefore a claim about the login flow and the file tools, not about

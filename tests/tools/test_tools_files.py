@@ -188,3 +188,26 @@ async def test_write_file_may_still_store_a_secret(tmp_path: Path) -> None:
     result = await call(tmp_path, "write_file", path="secrets/new_key", content="v")
     assert result.startswith("wrote")
     assert (tmp_path / "secrets" / "new_key").read_text() == "v"
+
+
+async def test_read_file_refuses_a_hardlinked_secret(tmp_path: Path) -> None:
+    secret = _seed_secret(tmp_path)
+    (tmp_path / "innocent.txt").hardlink_to(secret)
+    result = await call(tmp_path, "read_file", path="innocent.txt")
+    assert "SUPERSECRET" not in result
+
+
+async def test_read_file_refuses_secrets_in_another_case(tmp_path: Path) -> None:
+    _seed_secret(tmp_path)
+    if not (tmp_path / "SECRETS").exists():
+        pytest.skip("filesystem is case-sensitive (macOS APFS is not)")
+    result = await call(tmp_path, "read_file", path="Secrets/openrouter_api_key")
+    assert "SUPERSECRET" not in result
+
+
+async def test_grep_path_in_secrets_does_not_reveal_existence(tmp_path: Path) -> None:
+    _seed_secret(tmp_path)
+    there = await call(tmp_path, "grep", pattern="x", path="secrets/openrouter_api_key")
+    absent = await call(tmp_path, "grep", pattern="x", path="secrets/no_such_key")
+    assert there.startswith("error:") and absent.startswith("error:")
+    assert "no such path" not in there + absent

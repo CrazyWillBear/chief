@@ -17,7 +17,7 @@ guarded `restart`:
   reach the whole filesystem except `secrets/`, which they refuse (as does
   `edit_file`). **Always read a file before you change it.**
 - `write_file` (whole-file) and `edit_file` (targeted string replace): make the
-  change. These write **anywhere you have permission** — there are no carve-outs
+  change. These write **anywhere you have permission** — no repo confinement
   (you *can* `write_file` into `secrets/`, `.git/`, `data/`, and off-repo paths), so the
   approval gate is the only guard; be deliberate. Edits are **inert** until you
   restart — Python does not reload live imports, so a half-finished or broken

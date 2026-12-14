@@ -3,16 +3,19 @@
 ``read_file`` and ``grep`` are ``read_only`` so the gate auto-approves them;
 both reach the **full filesystem** the OS user can see, not just the repo.
 ``write_file`` and ``edit_file`` mutate any path the user can write — no repo
-confinement and no carve-outs (``secrets``/``.git``/``data``/off-repo all
-included). Edits are inert until ``restart`` runs the done-check and reboots;
-the approval gate is the only guard on where writes land (guardrails: #197).
+confinement (``.git``/``data``/off-repo all included). Edits are inert until
+``restart`` runs the done-check and reboots; the approval gate is the only
+guard on where writes land (guardrails: #197).
 
 The one hard carve-out is on *reading*: nothing under the repo's ``secrets/``
-comes back through read_file, grep, or edit_file (symlinks and ``..``
-resolved first). write_file may still store a new secret there. The gated
-``shell`` tool is not covered.
+comes back through read_file, grep, or edit_file. The check is by file
+identity (device + inode), not path text, so symlinks, ``..``, a different
+letter case on macOS, firmlinks, and hardlinks all land on the refusal.
+write_file may still store a new secret there. The gated ``shell`` tool is
+not covered.
 """
 
+import os
 import re
 from pathlib import Path
 
@@ -25,7 +28,8 @@ _READ_SPEC = ToolSpec(
     name="read_file",
     description=(
         "Read any file the OS user can — your own source, a package manifest, "
-        "anything on the machine. Path is absolute or relative to the repo root."
+        "anything on the machine except the repo's secrets/. Path is absolute "
+        "or relative to the repo root."
     ),
     parameters={
         "type": "object",
@@ -86,8 +90,34 @@ _SKIP_DIRS = {".git", "__pycache__", ".venv", "node_modules", ".mypy_cache"}
 
 
 def _is_secret(path: Path, secrets: Path) -> bool:
-    """True when ``path`` (after symlinks and ``..``) is inside ``secrets``."""
-    return path.resolve().is_relative_to(secrets)
+    """True when ``path`` is, or is inside, the ``secrets`` directory.
+
+    Compared by identity, not by path text: a string check misses a differently
+    cased spelling on a case-insensitive disk (macOS) and firmlinks. A hardlink
+    to a secret elsewhere is caught by comparing against every inode in it.
+    """
+    try:
+        secret_dir = secrets.stat()
+    except OSError:
+        return False  # no secrets/ yet, nothing to protect
+    target = path.resolve()
+    for candidate in (target, *target.parents):
+        try:
+            if os.path.samestat(candidate.stat(), secret_dir):
+                return True
+        except OSError:
+            continue  # this part doesn't exist (yet); keep walking up
+    # ponytail: rescans secrets/ per file checked (grep pays it per file); fine
+    # for a handful of keys, cache the inode set if secrets/ ever gets large.
+    try:
+        here = target.stat()
+    except OSError:
+        return False
+    return any(
+        os.path.samestat(here, inner.stat())
+        for inner in secrets.rglob("*")
+        if inner.is_file()
+    )
 
 
 def _grep_tree(root: Path, matcher: re.Pattern[str], secrets: Path) -> list[str]:
@@ -120,7 +150,7 @@ def register_file_tools(registry: ToolRegistry, root: Path) -> None:
         registry: The registry to add the tools to.
         root: Directory relative paths resolve against.
     """
-    secrets = (root / "secrets").resolve()
+    secrets = root / "secrets"
 
     def resolve(path: str) -> Path:
         p = Path(path)
@@ -142,6 +172,8 @@ def register_file_tools(registry: ToolRegistry, root: Path) -> None:
 
     async def grep(pattern: str, path: str | None = None) -> str:
         search = resolve(path) if path is not None else root
+        if path is not None and _is_secret(search, secrets):
+            return refused(path)
         if not search.exists():
             return f"error: no such path: {path}"
         try:
