@@ -13,7 +13,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
-from chief.approvals import Approval, ApprovalBroker
+from chief.approvals import Approval, ApprovalBroker, Card
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import Announce, AskApproval
 from chief.gate_text import DENIED_SUFFIX
@@ -93,17 +93,35 @@ def approval_asker(
         tk = ctx.thread_key
         owner_surface = audience is None or audience(ctx.channel, tk)
 
-        async def send_and_card(q: str) -> None:
-            dispatcher.tapped(tk, {"type": "approval", "thread": tk, "question": q})
+        card_id = 0
+
+        async def send_and_card(card: Card) -> None:
+            nonlocal card_id
+            card_id = card.id
+            dispatcher.tapped(
+                tk,
+                {
+                    "type": "approval",
+                    "thread": tk,
+                    "id": card.id,
+                    "question": card.question,
+                },
+            )
             if not owner_surface:
                 if pointer is not None:
                     await pointer(tk)
             elif ctx.channel != WEB_CHANNEL:  # web's card above is enough (#267)
-                await dispatcher.adapter(ctx.channel).send(tk, q)
+                await dispatcher.adapter(ctx.channel).send(tk, card.question)
 
         answer = await approvals.ask(tk, question, send_and_card)
         dispatcher.tapped(
-            tk, {"type": "approval_resolved", "thread": tk, "verdict": answer.value}
+            tk,
+            {
+                "type": "approval_resolved",
+                "thread": tk,
+                "id": card_id,
+                "verdict": answer.value,
+            },
         )
         return answer
 

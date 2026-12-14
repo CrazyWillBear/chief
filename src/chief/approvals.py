@@ -1,17 +1,20 @@
-"""Approval cards: ask the owner on the session's surface, first answer wins.
+"""Approval cards: numbered, answered by id or by thread, first answer wins.
 
-The dispatcher offers every inbound message here before starting a turn, so
-an answer is consumed even while the thread's session is mid-turn (a turn
-blocked on this very approval would otherwise deadlock the reply behind the
-session lock).
+A card is either parked (:meth:`ApprovalBroker.park`: the caller carries on and
+awaits ``card.future`` later; it expires after 48h and can be withdrawn) or
+asked (:meth:`ApprovalBroker.ask`: the caller blocks and a timeout denies).
+Cards live in memory only.
+
+The dispatcher offers an inbound message here before starting a turn, so an
+answer is consumed even while the thread's session is mid-turn (a turn blocked
+on an asked card would otherwise deadlock the reply behind the session lock).
 """
 
 import asyncio
-import logging
+import itertools
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from enum import Enum
-
-logger = logging.getLogger(__name__)
 
 
 class Approval(Enum):
@@ -26,10 +29,23 @@ class Approval(Enum):
 ALWAYS_ANSWERS = frozenset({"always", "always allow", "a", "aa"})
 YES_ANSWERS = frozenset({"yes", "y", "approve", "approved", "ok"})
 
-# Fail closed: an unanswered card denies after this long.
+# Fail closed: an unanswered asked card denies after this long.
 APPROVAL_TIMEOUT_SECONDS = 600.0
+# A parked card blocks nobody, so the owner gets two days to find it.
+PENDING_EXPIRY_SECONDS = 48 * 3600.0
 
-SendText = Callable[[str], Awaitable[None]]
+PENDING_NOTE = (
+    "\n\nA tool call answered 'waiting for owner approval (#N)' has NOT run yet: "
+    "do not act or report as if it succeeded until its result arrives as a new "
+    "message."
+)
+
+
+class Settled(Enum):
+    """How a card closed without the owner answering it."""
+
+    EXPIRED = "expired"
+    WITHDRAWN = "withdrawn"
 
 
 def parse_answer(text: str) -> Approval:
@@ -49,77 +65,167 @@ def parse_answer(text: str) -> Approval:
     return Approval.DENY
 
 
-class ApprovalBroker:
-    """At most one pending approval per thread; unanswered cards deny."""
+@dataclass(frozen=True)
+class Answer:
+    """The owner's verdict on a card, with any reason given."""
 
-    def __init__(self, timeout: float = APPROVAL_TIMEOUT_SECONDS) -> None:
-        """Create a broker with no pending cards.
+    verdict: Approval
+    reason: str = ""
+
+
+Resolution = Answer | Settled
+
+
+@dataclass
+class Card:
+    """One open approval request; ``future`` resolves when it closes."""
+
+    id: int
+    thread_key: str
+    question: str
+    future: asyncio.Future[Resolution]
+
+
+SendCard = Callable[[Card], Awaitable[None]]
+
+
+class ApprovalBroker:
+    """The open cards, numbered from 1 for the life of the process."""
+
+    def __init__(
+        self,
+        timeout: float = APPROVAL_TIMEOUT_SECONDS,
+        expiry: float = PENDING_EXPIRY_SECONDS,
+    ) -> None:
+        """Create a broker with no open cards.
 
         Args:
-            timeout: Seconds an unanswered card waits before it denies.
+            timeout: Seconds an asked card waits before it denies.
+            expiry: Seconds any card stays open before it expires.
         """
         self._timeout = timeout
-        self._pending: dict[str, tuple[str, asyncio.Future[Approval]]] = {}
+        self._expiry = expiry
+        self._ids = itertools.count(1)
+        self._cards: dict[int, Card] = {}
 
-    def resolve(self, thread_key: str, text: str) -> bool:
-        """Try to consume an inbound message as an approval answer.
-
-        The verdict (deny/once/always) is passed to the waiting card; anything
-        that isn't a clear yes/always denies. First answer wins: a race between
-        two callers (e.g. the origin channel and the dashboard) resolves once.
+    async def park(
+        self, thread_key: str, question: Callable[[int], str], send: SendCard
+    ) -> Card:
+        """Open a card and render it, without waiting for the answer.
 
         Args:
-            thread_key: Thread whose pending card the message may answer.
+            thread_key: Thread the card belongs to.
+            question: Builds the card text from the card's number.
+            send: Delivers the card to the owner's surface.
+
+        Returns:
+            The card; its ``future`` resolves when it is answered, expires or is
+            withdrawn.
+
+        Raises:
+            Exception: Whatever ``send`` raised; the card is dropped.
+        """
+        loop = asyncio.get_running_loop()
+        card_id = next(self._ids)
+        card = Card(card_id, thread_key, question(card_id), loop.create_future())
+        self._cards[card_id] = card
+        timer = loop.call_later(self._expiry, self._settle, card_id, Settled.EXPIRED)
+
+        def closed(_future: asyncio.Future[Resolution]) -> None:
+            timer.cancel()
+            self._cards.pop(card_id, None)
+
+        card.future.add_done_callback(closed)
+        try:
+            await send(card)
+        except BaseException:
+            self._cards.pop(card_id, None)
+            card.future.cancel()
+            raise
+        return card
+
+    async def ask(self, thread_key: str, question: str, send: SendCard) -> Approval:
+        """Open a card and block until it is answered (or time out to deny).
+
+        Args:
+            thread_key: Thread the card belongs to.
+            question: Card text shown to the owner.
+            send: Delivers the card to the owner's surface.
+
+        Returns:
+            The owner's verdict; ``DENY`` when the card closes unanswered.
+        """
+        card = await self.park(thread_key, lambda _card_id: question, send)
+        try:
+            resolution = await asyncio.wait_for(
+                asyncio.shield(card.future), self._timeout
+            )
+        except TimeoutError:
+            return Approval.DENY
+        finally:
+            # No-op once answered; closes a timed-out or cancelled card.
+            self._settle(card.id, Settled.EXPIRED)
+        return resolution.verdict if isinstance(resolution, Answer) else Approval.DENY
+
+    def answer(self, card_id: int, text: str, reason: str = "") -> bool:
+        """Answer one card by its number; anything but a clear yes denies.
+
+        Args:
+            card_id: The card's number.
+            text: The owner's answer.
+            reason: Why, when the owner said.
+
+        Returns:
+            True when this answer closed the card; False when it is not open.
+        """
+        return self._settle(card_id, Answer(parse_answer(text), reason))
+
+    def resolve(self, thread_key: str, text: str) -> bool:
+        """Try to consume an inbound message as an answer to the newest card.
+
+        Args:
+            thread_key: Thread whose newest open card the message may answer.
             text: The inbound message text.
 
         Returns:
-            True when the message answered a pending card (and so must not
-            start a turn); False for the loser of a race or when none is pending.
+            True when the message answered a card (and so must not start a
+            turn); False when the thread has none open.
         """
-        entry = self._pending.get(thread_key)
-        if entry is None or entry[1].done():
+        cards = self.pending(thread_key)
+        return bool(cards) and self.answer(cards[-1].id, text)
+
+    def withdraw(self, card_id: int, thread_key: str) -> bool:
+        """Close a card its own thread no longer wants.
+
+        Args:
+            card_id: The card's number.
+            thread_key: Thread asking; it must be the card's own.
+
+        Returns:
+            True when the card was open on that thread.
+        """
+        card = self._cards.get(card_id)
+        if card is None or card.thread_key != thread_key:
             return False
-        entry[1].set_result(parse_answer(text))
-        return True
+        return self._settle(card_id, Settled.WITHDRAWN)
 
-    def pending_question(self, thread_key: str) -> str | None:
-        """Return the card text still waiting on a thread.
+    def pending(self, thread_key: str) -> list[Card]:
+        """List the cards still open on a thread.
 
-        Lets a late subscriber (dashboard reconnect) render the card.
+        Lets a late subscriber (dashboard reconnect) render them.
 
         Args:
             thread_key: Thread to look up.
 
         Returns:
-            The pending card text, or None when nothing is pending.
+            The open cards, oldest first.
         """
-        entry = self._pending.get(thread_key)
-        return entry[0] if entry is not None else None
+        return [c for c in self._cards.values() if c.thread_key == thread_key]
 
-    async def ask(self, thread_key: str, question: str, send: SendText) -> Approval:
-        """Render one card and wait for the first answer (or time out to deny).
-
-        A second card on a thread that already has one pending is denied.
-
-        Args:
-            thread_key: Thread the card belongs to.
-            question: Card text shown to the owner.
-            send: Delivers the card text to the owner's surface.
-
-        Returns:
-            The owner's verdict; ``DENY`` on timeout.
-        """
-        if thread_key in self._pending:
-            logger.warning(
-                "approval already pending on %s; denying new card", thread_key
-            )
-            return Approval.DENY
-        future: asyncio.Future[Approval] = asyncio.get_running_loop().create_future()
-        self._pending[thread_key] = (question, future)
-        try:
-            await send(question)
-            return await asyncio.wait_for(future, self._timeout)
-        except TimeoutError:
-            return Approval.DENY
-        finally:
-            del self._pending[thread_key]
+    def _settle(self, card_id: int, resolution: Resolution) -> bool:
+        """Close a card with ``resolution``; False when it was already closed."""
+        card = self._cards.pop(card_id, None)
+        if card is None or card.future.done():
+            return False
+        card.future.set_result(resolution)
+        return True

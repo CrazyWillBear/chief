@@ -47,10 +47,14 @@ def build_live_routes(
         # A blocked, watched thread must never stall silently (#267 AC4).
         queue = hub.listen(thread)
         if thread is not None:
-            question = approvals.pending_question(thread)
-            if question is not None:
+            for card in approvals.pending(thread):
                 queue.put_nowait(
-                    {"type": "approval", "thread": thread, "question": question}
+                    {
+                        "type": "approval",
+                        "thread": thread,
+                        "id": card.id,
+                        "question": card.question,
+                    }
                 )
 
         async def stream() -> AsyncIterator[str]:

@@ -372,6 +372,7 @@ async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None
     assert queue.get_nowait() == {
         "type": "approval",
         "thread": "cli:t",
+        "id": 1,
         "question": "approve tool call gray({})? yes",
     }
     assert approvals.resolve("cli:t", "yes") is True
@@ -379,6 +380,7 @@ async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None
     assert queue.get_nowait() == {
         "type": "approval_resolved",
         "thread": "cli:t",
+        "id": 1,
         "verdict": "once",
     }
 
@@ -445,6 +447,7 @@ async def test_approval_asker_web_thread_skips_the_duplicate_final(
     assert queue.get_nowait() == {
         "type": "approval",
         "thread": "web:t",
+        "id": 1,
         "question": "approve tool call gray({})? yes",
     }
     assert web_adapter.sent == []

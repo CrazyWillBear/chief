@@ -11,7 +11,7 @@ from starlette.applications import Starlette
 
 from chief.adapters.base import Message, Requeue
 from chief.agent.manager import SessionManager
-from chief.approvals import Approval, ApprovalBroker
+from chief.approvals import Approval, ApprovalBroker, Card
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.hub import ObserverHub
@@ -392,7 +392,7 @@ async def test_events_thread_param_subscribes_to_that_thread(
     ]
 
 
-async def _noop_send(_: str) -> None:
+async def _noop_send(_: Card) -> None:
     return None
 
 
@@ -470,7 +470,12 @@ async def test_events_replays_a_pending_card_to_a_late_joiner(
     finally:
         await feeder
     assert frames == [
-        {"type": "approval", "thread": "cli:home", "question": "approve rm_rf?"},
+        {
+            "type": "approval",
+            "thread": "cli:home",
+            "id": 1,
+            "question": "approve rm_rf?",
+        },
     ]
     approvals.resolve("cli:home", "no")
     assert await card is Approval.DENY

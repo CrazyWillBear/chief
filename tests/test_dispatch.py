@@ -73,7 +73,7 @@ async def test_approval_answer_is_consumed_not_dispatched(
     adapter = RecordingAdapter()
     dispatcher.register(adapter)
     card = asyncio.create_task(
-        approvals.ask("cli:t", "ok?", lambda q: adapter.send("cli:t", q))
+        approvals.ask("cli:t", "ok?", lambda card: adapter.send("cli:t", card.question))
     )
     await asyncio.sleep(0.01)
     await dispatcher.handle(owner_message("yes"))
@@ -94,7 +94,7 @@ async def test_resolve_approval_answers_pending_card_without_a_turn(
     dispatcher.register(adapter)
     assert dispatcher.resolve_approval(owner_message("yes")) is False  # no card
     card = asyncio.create_task(
-        approvals.ask("cli:t", "ok?", lambda q: adapter.send("cli:t", q))
+        approvals.ask("cli:t", "ok?", lambda card: adapter.send("cli:t", card.question))
     )
     await asyncio.sleep(0.01)
     assert dispatcher.resolve_approval(owner_message("yes")) is True
