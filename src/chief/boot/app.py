@@ -60,6 +60,7 @@ from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.shell.prompt import shell_prompt_line
+from chief.tools.shell.sandbox import SANDBOX_STATUS, SandboxNotice, probe_sandbox
 from chief.tools.shell.service import ShellGuard, ShellService, guarded_runner
 
 logger = logging.getLogger(__name__)
@@ -200,11 +201,14 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     gate = build_gate(config)
     skills = SkillLibrary(config.skills_dir)
     # Built before the core: cron runs command schedules on these shells.
+    sandbox = await probe_sandbox(
+        Path.cwd() / "secrets", config.shell_blocked_paths, config.shell_sandbox
+    )
     shell_service = ShellService(
         workspace_dir=str(Path.cwd()),
         timeout_seconds=config.shell_timeout_seconds,
         output_limit=config.shell_output_limit,
-        secrets_dir=Path.cwd() / "secrets",
+        argv=sandbox.argv,
     )
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)
@@ -259,7 +263,15 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)
     mcp_manager, mcp_configs, broker = build_mcp(config, core, commands, gate.audit)
-    adapters = build_adapters(config, core, store, commands, gate.approvals, broker)
+    adapters = build_adapters(
+        config, core, store, commands, gate.approvals, broker, sandbox.problem
+    )
+
+    async def tell_owner(text: str) -> None:
+        channel, thread = primary
+        await core.dispatcher.adapter(channel).send(thread, text)
+
+    sandbox_notice = SandboxNotice(config.db_path.parent / SANDBOX_STATUS, tell_owner)
 
     return App(
         config=config,
@@ -280,4 +292,5 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service=shell_service,
         peers=peers,
         inflight=core.inflight,
+        boot_checks=(lambda: sandbox_notice.check(sandbox.problem),),
     )

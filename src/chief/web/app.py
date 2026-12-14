@@ -46,6 +46,7 @@ def build_web_app(
     channel_defaults: dict[str, StreamPolicy],
     owner_handles: tuple[str, ...],
     oauth: OAuthBroker | None = None,
+    shell_problem: str | None = None,
 ) -> Starlette:
     """Assemble the routes around the shared core services.
 
@@ -68,6 +69,8 @@ def build_web_app(
         owner_handles: The owner's handles, for the send-guard audience.
         oauth: Mounts the password-free ``/oauth/callback`` an MCP login ends
             on; omitted when there is no broker.
+        shell_problem: Why the shell is unsandboxed (None = sandboxed); shown
+            in the statusbar's boot-check segment.
 
     Returns:
         The ASGI app.
@@ -157,7 +160,7 @@ def build_web_app(
                     Route("/commands", commands),
                     *build_live_routes(hub, approvals),
                     *build_policy_routes(store, channel_defaults),
-                    *build_status_routes(monitors),
+                    *build_status_routes(monitors, shell_problem),
                 ]
             ),
             *(build_oauth_routes(oauth) if oauth is not None else []),

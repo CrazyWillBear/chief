@@ -125,6 +125,8 @@ class Config:
     packages_repo: str = "https://github.com/Wilcus-Industries/chief-packages"
     shell_timeout_seconds: float = 20.0
     shell_output_limit: int = 30_000
+    shell_sandbox: bool = True
+    shell_blocked_paths: tuple[str, ...] = ("~/.ssh",)
     hooks_timeout_seconds: float = 10.0
     hooks_disabled: tuple[str, ...] = ()
     imessage_enabled: bool = False

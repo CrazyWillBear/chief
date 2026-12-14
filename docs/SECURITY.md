@@ -509,21 +509,34 @@ does not keep the model out, so two mechanisms do:
 - `read_file`, `grep`, and `edit_file` refuse any path that is the same file as, or
   sits inside, the repo's `secrets/` (`tools/files.py`; compared by device + inode,
   so symlinks, `..`, macOS case and firmlinks, and hardlinks all fail).
-- Every agent shell runs in an OS sandbox that cannot read `secrets/`
-  (`tools/shell/sandbox.py`): `sandbox-exec` on macOS (no reading, writing, moving,
-  or hardlinking under it), `bwrap` on Linux (an empty tmpfs over it). This holds
-  whatever the gate allows, and covers every child process and cron command
-  schedules. The daemon itself is not sandboxed; it reads its keys directly.
+- Every agent shell runs in an OS sandbox that cannot read `secrets/` nor the
+  owner's `shell.blocked_paths` (default `~/.ssh`) (`tools/shell/sandbox.py`):
+  `sandbox-exec` on macOS (no reading, writing, moving, or hardlinking under
+  them), `bwrap` on Linux (an empty tmpfs over each dir, `/dev/null` over each
+  file). This holds whatever the gate allows, and covers every child process and
+  cron command schedules. The daemon itself is not sandboxed; it reads its keys
+  directly, and the MCP servers it spawns run outside the sandbox too.
 
-Limits: if the sandbox tool is missing or unusable, the shell runs **unsandboxed**
-after a boot-log warning (`shell is NOT sandboxed`), by the owner's choice. A
-self-edit plus `restart` runs new daemon code outside the sandbox, so the approval
-gate still guards that route. Credentials elsewhere (`~/.ssh`, other tools' login
-files) are not covered. On Linux, `sudo` does not work inside the sandbox. A script
-that needs a key from `secrets/` cannot read it from the shell; pass it in some
-other way. `/logout` closes a
-login that may have leaked only where the provider offers revocation; otherwise it
-just deletes chief's copy, and the provider's own account settings are the way.
+A sandbox can't tell *using* a key from *reading* it: a program allowed to use
+`~/.ssh/id_ed25519` can print it. So keys in a blocked path are used through a
+broker outside the sandbox (`ssh-agent` for SSH), and a package login that has
+to touch `secrets/` runs in its own daemon-spawned MCP server, not the shell.
+
+Limits:
+- With `shell.sandbox: false`, or a sandbox tool missing or unusable, the shell
+  runs **unsandboxed**, by the owner's choice. Boot then logs `shell is NOT
+  sandboxed`, the web statusbar shows it in red, and the owner is messaged once
+  each time that status changes (`data/shell-sandbox-status` remembers it).
+- A self-edit plus `restart` runs new daemon code outside the sandbox, so the
+  approval gate still guards that route; chief may also edit `shell.*` itself
+  that way, with approval.
+- Credentials outside `secrets/` and `blocked_paths` (other tools' login files,
+  e.g. `~/.config/gh`) are readable.
+- On Linux, `sudo` does not work inside the sandbox.
+
+If an MCP login did leak (say, through an unsandboxed shell), `/logout` closes it
+only where the provider offers revocation; otherwise it just deletes chief's copy,
+and the provider's own account settings are the way.
 
 **`CORE_APPROVED`.** `server_login` and `server_login_complete` skip the approval
 card (`gate.py`): they only ever hand the owner a link or take back an address

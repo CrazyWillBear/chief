@@ -99,7 +99,9 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `packages_dir` | `packages_dir` | `Path` | `packages` | `CHIEF_PACKAGES_DIR` |
 | `packages_repo` | `packages_repo` | `str` | chief-packages repo | `CHIEF_PACKAGES_REPO` |
 | `shell.timeout_seconds` | `shell_timeout_seconds` | `float` | `20.0` | — |
-| `shell.output_limit` | `shell_output_limit` | `int` | `30000` | — |
+| `shell.output_limit` | `shell_output_limit` | `int` | `30000` (characters per stream) | — |
+| `shell.sandbox` | `shell_sandbox` | `bool` | `True` | — |
+| `shell.blocked_paths` | `shell_blocked_paths` | `tuple` | `("~/.ssh",)` | — |
 | `hooks.timeout_seconds` | `hooks_timeout_seconds` | `float` | `10.0` | — |
 | `hooks.disabled` | `hooks_disabled` | `tuple` | `()` | — |
 | `imessage.enabled` | `imessage_enabled` | `bool` | `False` | — |

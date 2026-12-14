@@ -1,95 +1,203 @@
-"""Keep the shell out of the repo's ``secrets/``.
+"""Keep the agent's shells out of ``secrets/`` and the owner's blocked paths.
 
 The daemon reads its keys itself; the shells it spawns for the agent run inside
-an OS sandbox that cannot read that directory, so ``cat secrets/...`` fails no
+an OS sandbox that cannot read those paths, so ``cat secrets/...`` fails no
 matter what the gate has been told to allow. Every child of the shell inherits
-it. macOS uses ``sandbox-exec`` (file names stay listable; contents can't be
-read, and nothing under it can be moved, hardlinked out, or written);
-Linux uses ``bwrap`` to lay an empty tmpfs over the directory (sudo stops
-working inside, since bwrap sets no_new_privs).
+it. macOS uses ``sandbox-exec`` (names stay listable; contents can't be read,
+and nothing under a hidden path can be written, moved, or hardlinked out — the
+rule is by path, so a key given a new path would escape it). Linux uses
+``bwrap``: an empty tmpfs over each hidden dir, ``/dev/null`` over each hidden
+file (sudo stops working inside, since bwrap sets no_new_privs).
 
-With no working sandbox tool the shell still runs, unsandboxed, after a loud
-warning — the owner's call: a box missing ``bwrap`` keeps its shell.
+With the sandbox off (``shell.sandbox: false``) or no working tool, the shell
+still runs unsandboxed — the owner's call — and :class:`SandboxNotice` tells the
+owner whenever that status changes.
 """
 
+import asyncio
 import logging
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+
+from chief.tools.shell.frame import resolve_shell
 
 logger = logging.getLogger("chief.tools.shell.sandbox")
 
-#: Allow everything except reading, writing, or hardlinking under SECRETS. The
-#: rule is by path, so moving or hardlinking a key out (giving it a path outside
-#: SECRETS) must be denied too, not just reading it.
-_MACOS_PROFILE = (
-    "(version 1)(allow default)"
-    '(deny file-read-data file-write* file-link (subpath (param "SECRETS")))'
-)
+#: File (next to the database) holding the last sandbox status the owner was told.
+SANDBOX_STATUS = "shell-sandbox-status"
 _PROBE_TIMEOUT_SECONDS = 5.0
+#: How long the status notice may take to send; a hung channel can't stall boot.
+_NOTICE_TIMEOUT_SECONDS = 10.0
 
 
 def sandbox_prefix(
-    secrets_dir: Path,
+    hidden: Sequence[Path],
     platform: str = sys.platform,
     which: Callable[[str], str | None] = shutil.which,
 ) -> tuple[str, ...]:
-    """The argv prefix that runs a command with ``secrets_dir`` unreadable.
+    """The argv prefix that runs a command with every ``hidden`` path unreadable.
 
     Args:
-        secrets_dir: The directory to hide.
+        hidden: Existing paths to hide (dirs or files).
         platform: ``sys.platform`` value to pick the tool for.
         which: Looks a tool up on PATH.
 
     Returns:
         The prefix, or ``()`` when this platform has no sandbox tool installed.
     """
-    real = str(secrets_dir.resolve())
+    real = [p.resolve() for p in hidden]
     if platform == "darwin" and (tool := which("sandbox-exec")):
-        return (tool, "-D", f"SECRETS={real}", "-p", _MACOS_PROFILE)
+        params = [arg for i, p in enumerate(real) for arg in ("-D", f"P{i}={p}")]
+        paths = " ".join(f'(subpath (param "P{i}"))' for i in range(len(real)))
+        profile = (
+            "(version 1)(allow default)"
+            f"(deny file-read-data file-write* file-link {paths})"
+        )
+        return (tool, *params, "-p", profile)
     if platform.startswith("linux") and (tool := which("bwrap")):
-        return (tool, "--dev-bind", "/", "/", "--tmpfs", real, "--")
+        masks = [
+            arg
+            for p in real
+            for arg in (
+                ("--tmpfs", str(p))
+                if p.is_dir()
+                else ("--ro-bind", "/dev/null", str(p))
+            )
+        ]
+        return (tool, "--dev-bind", "/", "/", *masks, "--")
     return ()
 
 
-def sandboxed_argv(
+@dataclass(frozen=True)
+class Sandbox:
+    """The shell argv to spawn, and why it is unsandboxed (None = sandboxed)."""
+
+    argv: tuple[str, ...]
+    problem: str | None
+
+
+def build_sandbox(
     argv: tuple[str, ...],
     secrets_dir: Path,
-    prefix: tuple[str, ...] | None = None,
-) -> tuple[str, ...]:
-    """Wrap a shell argv in the sandbox, or return it bare after a warning.
+    blocked_paths: Sequence[str],
+    *,
+    enabled: bool,
+    prefix: Callable[[tuple[Path, ...]], tuple[str, ...]] = sandbox_prefix,
+) -> Sandbox:
+    """Wrap a shell argv in the sandbox, probing once that it actually starts.
 
-    The wrapped argv is probed once (runs ``true``): bwrap can be installed yet
-    unusable where unprivileged user namespaces are off.
+    ``bwrap`` can be installed yet unusable (unprivileged user namespaces off),
+    so the wrapped argv must run ``true`` before it is trusted.
 
     Args:
-        argv: The shell argv to wrap.
-        secrets_dir: The directory to hide; created (0700) if missing so the
-            sandbox has something to cover.
-        prefix: Override for :func:`sandbox_prefix` (tests).
+        argv: The bare shell argv.
+        secrets_dir: Always hidden; created (0700) if missing so there is
+            something to cover.
+        blocked_paths: More paths to hide (``~`` expands); missing ones are
+            skipped with a log line, since neither tool can mask a path that
+            doesn't exist.
+        enabled: ``shell.sandbox``; False runs bare, reported as a problem.
+        prefix: Builds the wrapper for the hidden paths (tests override it).
 
     Returns:
-        The sandboxed argv, or ``argv`` unchanged when no sandbox works.
+        The sandboxed argv, or the bare argv plus the reason.
     """
+    if not enabled:
+        return Sandbox(argv, "turned off (shell.sandbox: false)")
     secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    prefix = sandbox_prefix(secrets_dir) if prefix is None else prefix
-    if prefix:
-        # ponytail: blocking probe, once per daemon on the first shell command.
+    hidden = [secrets_dir]
+    for raw in blocked_paths:
+        path = Path(raw).expanduser()
+        if path.exists():
+            hidden.append(path)
+        else:
+            logger.info("shell.blocked_paths: %s does not exist; skipped", raw)
+    wrapper = prefix(tuple(hidden))
+    if not wrapper:
+        return Sandbox(argv, "no sandbox tool (sandbox-exec on macOS, bwrap on Linux)")
+    try:
+        probe = subprocess.run(
+            [*wrapper, "true"],
+            capture_output=True,
+            timeout=_PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return Sandbox(argv, f"sandbox failed to start: {exc}")
+    if probe.returncode != 0:
+        reason = probe.stderr.decode(errors="replace").strip() or "no output"
+        return Sandbox(argv, f"sandbox failed to start: {reason}")
+    return Sandbox((*wrapper, *argv), None)
+
+
+async def probe_sandbox(
+    secrets_dir: Path, blocked_paths: Sequence[str], enabled: bool
+) -> Sandbox:
+    """Build the sandbox for this host's shell at boot, off the event loop.
+
+    Args:
+        secrets_dir: Always hidden.
+        blocked_paths: ``shell.blocked_paths``.
+        enabled: ``shell.sandbox``.
+
+    Returns:
+        The shell argv to spawn and why it is unsandboxed, if it is.
+    """
+    return await asyncio.to_thread(
+        build_sandbox, resolve_shell(), secrets_dir, blocked_paths, enabled=enabled
+    )
+
+
+class SandboxNotice:
+    """Message the owner when the sandbox status changes between boots.
+
+    The last status is kept in a small file (``ok`` or the problem). A first
+    boot with a healthy sandbox is quiet; a notice that fails to send leaves the
+    file alone, so the next boot tries again.
+    """
+
+    def __init__(self, path: Path, send: Callable[[str], Awaitable[None]]) -> None:
+        """Remember where the status lives and how to reach the owner.
+
+        Args:
+            path: File holding the last status the owner was told.
+            send: Delivers one message to the owner.
+        """
+        self._path = path
+        self._send = send
+
+    async def check(self, problem: str | None) -> None:
+        """Compare ``problem`` to the last status; on a change, tell the owner.
+
+        Args:
+            problem: Why the shell is unsandboxed, or None when it is sandboxed.
+        """
+        if problem is not None:
+            logger.warning("shell is NOT sandboxed: %s", problem)
+        status = problem or "ok"
         try:
-            probe = subprocess.run(
-                [*prefix, "true"],
-                capture_output=True,
-                timeout=_PROBE_TIMEOUT_SECONDS,
-                check=False,
+            last = self._path.read_text().strip()
+        except OSError:
+            last = "ok"
+        if status == last:
+            return
+        if problem is None:
+            text = "Shell sandbox is back on: commands can't read secrets/ again."
+        else:
+            text = (
+                f"⚠ Shell is NOT sandboxed ({problem}). Commands can read "
+                "secrets/ and shell.blocked_paths until this is fixed."
             )
-            if probe.returncode == 0:
-                return (*prefix, *argv)
-            reason = probe.stderr.decode(errors="replace").strip()
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            reason = str(exc)
-    else:
-        reason = "no sandbox tool (sandbox-exec on macOS, bwrap on Linux)"
-    logger.warning("shell is NOT sandboxed — commands can read secrets/: %s", reason)
-    return argv
+        try:
+            await asyncio.wait_for(self._send(text), _NOTICE_TIMEOUT_SECONDS)
+        except Exception:
+            logger.exception("could not tell the owner the shell sandbox status")
+            return
+        try:
+            self._path.write_text(status)
+        except OSError:
+            logger.warning("could not save %s; may repeat the notice", self._path)

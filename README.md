@@ -85,6 +85,12 @@ just answer no); the single-user install stays first-class. Taking it ends the
 install before the daemon starts, with the remaining steps printed; details are
 in [docs/OPERATIONS.md](./docs/OPERATIONS.md).
 
+On Linux the prerequisites include `bubblewrap` (`bwrap`), which sandboxes
+chief's shell away from `secrets/` and `~/.ssh` (macOS has `sandbox-exec`
+built in). On a non-Debian distro install git, uv and bubblewrap yourself first
+(Arch: `pacman -S git uv bubblewrap`). Without it chief still runs, its shell
+unsandboxed, and tells you so.
+
 From a clone, `./install.sh` does the same without the prerequisite step.
 
 ## Running it

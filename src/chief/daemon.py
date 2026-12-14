@@ -1,7 +1,7 @@
 """The assembled daemon and its lifecycle (built by chief.boot.app.build_app)."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -67,6 +67,8 @@ class App:
     shell_service: ShellService
     peers: Peers | None = None
     inflight: InflightLog | None = None
+    #: Run once the adapters are up, so a check can message the owner.
+    boot_checks: tuple[Callable[[], Awaitable[None]], ...] = ()
 
     async def start(self) -> None:
         """Start the adapters and services, then connect the MCP servers.
@@ -83,6 +85,8 @@ class App:
         self.idle_service.start()
         if self.web_server is not None:
             await self.web_server.start()
+        for check in self.boot_checks:
+            await check()
         for server in self.mcp_configs:
             try:
                 await self.mcp_manager.connect(server)

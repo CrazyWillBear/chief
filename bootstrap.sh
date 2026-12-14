@@ -101,6 +101,23 @@ ensure_git() {
   ok "git"
 }
 
+# The shell sandbox (src/chief/tools/shell/sandbox.py): macOS ships sandbox-exec;
+# Linux needs bubblewrap. Missing, chief still runs, its shell unsandboxed.
+ensure_bwrap() {
+  local os="$1"
+  case "$os" in
+    darwin) return ;;
+  esac
+  if have bwrap; then
+    ok "bubblewrap"
+    return
+  fi
+  case "$os" in
+    debian) apt_install bubblewrap && ok "bubblewrap" ;;
+    *) miss "bubblewrap not found — install it, or chief's shell runs unsandboxed" ;;
+  esac
+}
+
 ensure_uv() {
   local os="$1"
   if have uv; then
@@ -181,13 +198,14 @@ main() {
       fail "unsupported OS ($(uname -s)) — chief installs on macOS and Debian-family Linux"
       ;;
     linux-other)
-      miss "non-Debian Linux — best effort: git and uv must already be installed"
+      miss "non-Debian Linux — best effort: git, uv and bubblewrap must already be installed"
       ;;
     darwin) ensure_brew ;;
   esac
 
   ensure_git "$os"
   ensure_uv "$os"
+  ensure_bwrap "$os"
   fetch_repo "$dir" "$ref"
 
   say "handing off to install.sh"

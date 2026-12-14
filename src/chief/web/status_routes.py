@@ -2,7 +2,8 @@
 
 ``/posture`` is the web half of the boot check (#286) — automatic login is
 documented to break silently after an OS update, so the owner must be able to
-see chief's session state rather than notice its absence.
+see chief's session state rather than notice its absence. An unsandboxed shell
+(:mod:`chief.tools.shell.sandbox`) shows there too, for the same reason.
 """
 
 import asyncio
@@ -20,11 +21,14 @@ from chief.monitors.service import MonitorService
 
 def build_status_routes(
     monitors: MonitorService,
+    shell_problem: str | None = None,
 ) -> list[Route]:
     """Build the read-only ``/monitors`` and ``/posture`` routes.
 
     Args:
         monitors: Source of the monitor list.
+        shell_problem: Why the shell is unsandboxed (None = sandboxed); leads
+            the ``/posture`` line so it shows red like a login problem.
 
     Returns:
         The two status routes.
@@ -44,7 +48,10 @@ def build_status_routes(
         state = await asyncio.to_thread(
             read_posture, platform=platform, user=getpass.getuser(), uid=os.getuid()
         )
-        return PlainTextResponse(state.summary())
+        problems = state.problems()
+        if shell_problem is not None:
+            problems = (f"shell NOT sandboxed: {shell_problem}", *problems)
+        return PlainTextResponse("; ".join(problems) or "ok")
 
     return [
         Route("/monitors", monitor_list),
