@@ -15,6 +15,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
+from chief.home import code_dir
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 
 # Load-time constraints; a ``Config(...)`` built in code is not checked.
@@ -121,7 +122,7 @@ class Config:
     agents_dir: Path = Path("agents")
     classifiers_dir: Path = Path("classifiers")
     mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
-    packages_dir: Path = Path("packages")
+    packages_dir: Path = code_dir() / "packages"
     packages_repo: str = "https://github.com/Wilcus-Industries/chief-packages"
     shell_timeout_seconds: float = 20.0
     shell_output_limit: int = 30_000
@@ -162,7 +163,7 @@ class Config:
     compaction_trim_tool_tokens: PositiveInt = 1000
     # The thread's own model writes the note, from this instruction (read fresh
     # each compaction), and is sent it back to trim while it runs over the cap.
-    compaction_prompt_file: Path = Path("prompts/compaction.md")
+    compaction_prompt_file: Path = code_dir() / "prompts" / "compaction.md"
     compaction_note_max_tokens: PositiveInt = 7500
     # Idle compaction: seconds a thread may sit idle before it compacts, off
     # unless a thread (/idle-compact on) or the global setting turns it on.

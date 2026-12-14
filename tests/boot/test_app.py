@@ -19,6 +19,7 @@ from chief.boot.mcp import build_mcp_configs
 from chief.boot.wiring import build_compactor, build_provider
 from chief.bus import Event
 from chief.config import AliasSpec, BackendSpec, Config, load_config
+from chief.home import code_dir
 from chief.mcpclient.manager import ServerConfig
 from chief.policy import RICH, StreamPolicy
 from chief.provider.anthropic import AnthropicProvider
@@ -36,6 +37,7 @@ Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 def make_config(tmp_path: Path, sock: Path, **overrides: Any) -> Config:
     return Config(
         models={"default": "test-model"},
+        classifiers_dir=code_dir() / "core-classifiers",
         db_path=tmp_path / "chief.db",
         socket_path=sock,
         **overrides,

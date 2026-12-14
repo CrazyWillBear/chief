@@ -20,6 +20,7 @@ from chief.config import (
 )
 from chief.config.write import set_dedicated_mode, turn_off
 from chief.config_apply import main as config_apply_main
+from chief.home import code_dir
 
 TEMPLATE = Path(__file__).parents[2] / "config.default.yaml"
 
@@ -315,7 +316,7 @@ def test_compaction_defaults(tmp_path: Path) -> None:
     assert config.compaction_keep_chat == 10
     assert config.compaction_keep_recent == 20
     assert config.compaction_trim_tool_tokens == 1000
-    assert config.compaction_prompt_file == Path("prompts/compaction.md")
+    assert config.compaction_prompt_file == code_dir() / "prompts/compaction.md"
     assert config.compaction_note_max_tokens == 7500
     assert config.compaction_idle_default_s == 3600
     assert config.compaction_idle_global_s == 0  # idle compaction is off
@@ -877,3 +878,11 @@ def test_an_unreadable_secret_loads_as_absent(
         assert load_config(tmp_path / "config.yaml").openrouter_api_key == ""
     finally:
         secret.chmod(0o600)
+
+
+def test_code_owned_paths_default_to_the_code_dir() -> None:
+    config = load_config(TEMPLATE)
+    assert config.packages_dir == code_dir() / "packages"
+    assert config.packages_dir.is_dir()
+    assert config.compaction_prompt_file.is_file()
+    assert config.compaction_prompt_file.is_absolute()
