@@ -204,6 +204,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         workspace_dir=str(Path.cwd()),
         timeout_seconds=config.shell_timeout_seconds,
         output_limit=config.shell_output_limit,
+        secrets_dir=Path.cwd() / "secrets",
     )
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)

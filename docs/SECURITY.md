@@ -503,17 +503,25 @@ deletion is preceded by shutting its token store: a late refresh cannot write th
 login back, and a restart cannot quietly reconnect as if nobody had logged out. The
 notice flag file (`data/mcp-oauth-notified.json`) holds server names only.
 
-**Only the shell can read the token file.** Mode 0600 keeps other OS users out; it
-does not keep the model out. `read_file`, `grep`, and `edit_file` refuse any path
-that is the same file as, or sits inside, the repo's `secrets/` (`tools/files.py`;
-compared by device + inode, so symlinks, `..`, macOS case and firmlinks, and
-hardlinks all fail), so the auto-approved read tools cannot reach this file or any
-other file under `secrets/`. Credentials elsewhere (`~/.ssh`, other tools' login
-files) are not covered. The `shell` tool can (`cat secrets/...`); it is gated per call, but
-an owner who has "always allow"ed it has opened every file under `secrets/` to a
-model steered by an injected prompt, the refresh token included. "No token reaches
-the model" is therefore a claim about the login flow and the file tools, not about
-a shell the owner has fully approved. `/logout` closes a
+**No agent tool can read the token file.** Mode 0600 keeps other OS users out; it
+does not keep the model out, so two mechanisms do:
+
+- `read_file`, `grep`, and `edit_file` refuse any path that is the same file as, or
+  sits inside, the repo's `secrets/` (`tools/files.py`; compared by device + inode,
+  so symlinks, `..`, macOS case and firmlinks, and hardlinks all fail).
+- Every agent shell runs in an OS sandbox that cannot read `secrets/`
+  (`tools/shell/sandbox.py`): `sandbox-exec` on macOS (no reading, writing, moving,
+  or hardlinking under it), `bwrap` on Linux (an empty tmpfs over it). This holds
+  whatever the gate allows, and covers every child process and cron command
+  schedules. The daemon itself is not sandboxed; it reads its keys directly.
+
+Limits: if the sandbox tool is missing or unusable, the shell runs **unsandboxed**
+after a boot-log warning (`shell is NOT sandboxed`), by the owner's choice. A
+self-edit plus `restart` runs new daemon code outside the sandbox, so the approval
+gate still guards that route. Credentials elsewhere (`~/.ssh`, other tools' login
+files) are not covered. On Linux, `sudo` does not work inside the sandbox. A script
+that needs a key from `secrets/` cannot read it from the shell; pass it in some
+other way. `/logout` closes a
 login that may have leaked only where the provider offers revocation; otherwise it
 just deletes chief's copy, and the provider's own account settings are the way.
 

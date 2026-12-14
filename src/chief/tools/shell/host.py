@@ -1,10 +1,12 @@
 """Stateful host shell drivers: the persistent subprocess and its per-thread router.
 
-Host-native — a real subprocess of the daemon, no sandbox, no RPC. :class:`_Shell` owns
-one long-lived shell whose ``export``/``cd``/jobs persist across commands; each command
-is parse-checked (:func:`~chief.tools.shell.frame._shell_syntax_error`) then framed with
-a unique sentinel carrying ``$?`` so the readers know where output ends and can recover
-the exit code. A per-command timeout SIGINTs then respawns a hung shell (state lost); a
+Host-native — a real subprocess of the daemon, no RPC; the only sandbox is the
+secrets/ read block :mod:`chief.tools.shell.sandbox` wraps the argv in.
+:class:`_Shell` owns one long-lived shell whose ``export``/``cd``/jobs persist
+across commands; each command is parse-checked
+(:func:`~chief.tools.shell.frame._shell_syntax_error`) then framed with a unique
+sentinel carrying ``$?`` so the readers know where output ends and can recover the
+exit code. A per-command timeout SIGINTs then respawns a hung shell (state lost); a
 shell that dies mid-command yields a distinct non-zero code, never a bogus 0.
 :class:`ShellHost` keeps one shell per thread key. Framing primitives live in
 :mod:`chief.tools.shell.frame`; the tool surface in :mod:`chief.tools.shell.service`.

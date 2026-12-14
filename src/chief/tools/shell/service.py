@@ -12,12 +12,15 @@ by the daemon at shutdown; the prompt-side labels live in
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
+from chief.tools.shell.frame import resolve_shell
 from chief.tools.shell.host import ShellHost
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
+from chief.tools.shell.sandbox import sandboxed_argv
 
 
 def format_shell_result(result: dict[str, Any]) -> str:
@@ -59,7 +62,21 @@ class ShellService:
     workspace_dir: str
     timeout_seconds: float
     output_limit: int
+    #: Directory the shells may not read (see :mod:`.sandbox`); None = no sandbox.
+    secrets_dir: Path | None = None
     _host: ShellHost | None = field(default=None, init=False, repr=False)
+    _argv: tuple[str, ...] | None = field(default=None, init=False, repr=False)
+
+    def argv(self) -> tuple[str, ...]:
+        """The shell argv, sandboxed when ``secrets_dir`` is set; resolved once."""
+        if self._argv is None:
+            bare = resolve_shell()
+            self._argv = (
+                bare
+                if self.secrets_dir is None
+                else sandboxed_argv(bare, self.secrets_dir)
+            )
+        return self._argv
 
     def _ensure_host(self) -> ShellHost:
         if self._host is None:
@@ -67,6 +84,7 @@ class ShellService:
                 workdir=self.workspace_dir,
                 timeout=self.timeout_seconds,
                 output_limit=self.output_limit,
+                argv=self.argv(),
             )
         return self._host
 
