@@ -43,36 +43,6 @@ async def test_read_file_reaches_absolute_paths(tmp_path: Path) -> None:
     assert result == "off-repo"
 
 
-# --- grep -------------------------------------------------------------------
-
-
-async def test_grep_finds_matches(tmp_path: Path) -> None:
-    (tmp_path / "a.py").write_text("def target():\n    pass\n")
-    (tmp_path / "b.py").write_text("x = 1\n")
-    result = await call(tmp_path, "grep", pattern="target")
-    assert "a.py" in result
-    assert "def target" in result
-
-
-async def test_grep_no_matches(tmp_path: Path) -> None:
-    (tmp_path / "a.py").write_text("nothing here\n")
-    assert await call(tmp_path, "grep", pattern="zzznotfound") == "no matches"
-
-
-async def test_grep_narrows_to_path(tmp_path: Path) -> None:
-    (tmp_path / "keep.py").write_text("NEEDLE = 1\n")
-    (tmp_path / "sub").mkdir()
-    (tmp_path / "sub" / "other.py").write_text("NEEDLE = 2\n")
-    result = await call(tmp_path, "grep", pattern="NEEDLE", path="sub")
-    assert "other.py" in result
-    assert "keep.py" not in result
-
-
-async def test_grep_bad_pattern_is_error(tmp_path: Path) -> None:
-    result = await call(tmp_path, "grep", pattern="(")
-    assert result.startswith("error: bad pattern")
-
-
 # --- write_file / edit_file -------------------------------------------------
 
 
@@ -116,7 +86,6 @@ async def test_only_read_tools_are_read_only(tmp_path: Path) -> None:
     by_name = {s.name: s.read_only for s in make_registry(tmp_path).specs()}
     assert by_name == {
         "read_file": True,
-        "grep": True,
         "write_file": False,
         "edit_file": False,
     }
@@ -165,16 +134,6 @@ async def test_read_file_refuses_secrets_absolute_and_via_symlink(
         assert "SUPERSECRET" not in result
 
 
-async def test_grep_skips_secrets(tmp_path: Path) -> None:
-    _seed_secret(tmp_path)
-    (tmp_path / "a.py").write_text("SUPERSECRET_NAME = 1\n")
-    tree = await call(tmp_path, "grep", pattern="SUPERSECRET")
-    assert "a.py" in tree
-    assert "sk-SUPERSECRET" not in tree
-    direct = await call(tmp_path, "grep", pattern="SUPER", path="secrets")
-    assert "sk-SUPERSECRET" not in direct
-
-
 async def test_edit_file_refuses_secrets(tmp_path: Path) -> None:
     secret = _seed_secret(tmp_path)
     result = await call(
@@ -205,9 +164,25 @@ async def test_read_file_refuses_secrets_in_another_case(tmp_path: Path) -> None
     assert "SUPERSECRET" not in result
 
 
-async def test_grep_path_in_secrets_does_not_reveal_existence(tmp_path: Path) -> None:
-    _seed_secret(tmp_path)
-    there = await call(tmp_path, "grep", pattern="x", path="secrets/openrouter_api_key")
-    absent = await call(tmp_path, "grep", pattern="x", path="secrets/no_such_key")
-    assert there.startswith("error:") and absent.startswith("error:")
-    assert "no such path" not in there + absent
+async def test_there_is_no_grep_tool(tmp_path: Path) -> None:
+    # Searching goes through the gated shell; a read-only grep was one more
+    # unapproved way to read files.
+    names = {spec.name for spec in make_registry(tmp_path).specs()}
+    assert "grep" not in names
+    assert {"read_file", "write_file", "edit_file"} <= names
+
+
+async def test_blocked_dirs_are_refused_like_secrets(tmp_path: Path) -> None:
+    ssh = tmp_path / "home" / ".ssh"
+    ssh.mkdir(parents=True)
+    (ssh / "id_ed25519").write_text("PRIVATE-KEY")
+    registry = ToolRegistry()
+    register_file_tools(registry, tmp_path / "repo", blocked=(ssh,))
+    for args in (
+        {"path": str(ssh / "id_ed25519")},
+        {"path": str(ssh / "id_ed25519"), "old": "PRIVATE", "new": "x"},
+    ):
+        name = "read_file" if len(args) == 1 else "edit_file"
+        result = await registry.dispatch(ToolCall(id="1", name=name, arguments=args))
+        assert result.startswith("error:") and "PRIVATE" not in result
+    assert (ssh / "id_ed25519").read_text() == "PRIVATE-KEY"

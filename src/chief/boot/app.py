@@ -19,7 +19,7 @@ from chief.agent.prompt import boot_prompt
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
-from chief.boot.tools import register_native_tools
+from chief.boot.tools import build_shell, register_native_tools
 from chief.boot.wiring import (
     Core,
     Gate,
@@ -60,7 +60,7 @@ from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.shell.prompt import shell_prompt_line
-from chief.tools.shell.sandbox import SANDBOX_STATUS, SandboxNotice, probe_sandbox
+from chief.tools.shell.sandbox import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.service import ShellGuard, ShellService, guarded_runner
 
 logger = logging.getLogger(__name__)
@@ -201,15 +201,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     gate = build_gate(config)
     skills = SkillLibrary(config.skills_dir)
     # Built before the core: cron runs command schedules on these shells.
-    sandbox = await probe_sandbox(
-        Path.cwd() / "secrets", config.shell_blocked_paths, config.shell_sandbox
-    )
-    shell_service = ShellService(
-        workspace_dir=str(Path.cwd()),
-        timeout_seconds=config.shell_timeout_seconds,
-        output_limit=config.shell_output_limit,
-        argv=sandbox.argv,
-    )
+    blocked, sandbox, shell_service = await build_shell(config, Path.cwd())
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)
     core = await _build_agent_core(
@@ -240,6 +232,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         agents_dir=config.agents_dir,
         root=Path.cwd(),
         shell_guards=shell_guards,
+        blocked=blocked,
         model_aliases=model_aliases,
         ask=core.ask,
         router=peers.router,

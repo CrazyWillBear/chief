@@ -132,8 +132,8 @@ the session name (an iMessage one can be a contact's handle).
 
 `ToolSpec.read_only` means "a pure read — no filesystem write, network, state, or
 send". It is the only thing *core* auto-approves (a `pre_tool` hook can too,
-above). Exactly four tools set
-it today: `load_skill`, `read_file`, `grep`, `end_turn_silent`. `model_tools.py` leaves it False on
+above). Exactly three tools set
+it today: `load_skill`, `read_file`, `end_turn_silent`. `model_tools.py` leaves it False on
 purpose and comments why — it is gray by construction, so the gate should ask.
 
 Setting `read_only=True` on a tool is a security change. Treat it as one.
@@ -302,7 +302,7 @@ every `mcp_*` tool, and `spawn_agent` (subagent turns get the same seam on their
 own tool results; an *async* subagent's result arrives as a peer message, not a
 `spawn_agent` result, so that glob now covers only the spawn ack and the
 `wait=true` result — the content was already screened once, inside the subagent); `typesafe.screen_tools` (fnmatch globs) narrows or widens
-that, and a tool it leaves out reaches the model unscreened and unmarked. File tools (`read_file`, `grep`, `edit_file`, `write_file`) read
+that, and a tool it leaves out reaches the model unscreened and unmarked. File tools (`read_file`, `edit_file`, `write_file`) read
 the owner's workspace and are not screened. Neither are the owner's own words:
 a direct owner message never reaches a monitor at all, and in a group chat — where
 the owner's sender stays the raw handle — the screen is skipped only when every
@@ -506,33 +506,46 @@ notice flag file (`data/mcp-oauth-notified.json`) holds server names only.
 **No agent tool can read the token file.** Mode 0600 keeps other OS users out; it
 does not keep the model out, so two mechanisms do:
 
-- `read_file`, `grep`, and `edit_file` refuse any path that is the same file as, or
-  sits inside, the repo's `secrets/` (`tools/files.py`; compared by device + inode,
-  so symlinks, `..`, macOS case and firmlinks, and hardlinks all fail).
-- Every agent shell runs in an OS sandbox that cannot read `secrets/` nor the
-  owner's `shell.blocked_paths` (default `~/.ssh`) (`tools/shell/sandbox.py`):
-  `sandbox-exec` on macOS (no reading, writing, moving, or hardlinking under
-  them), `bwrap` on Linux (an empty tmpfs over each dir, `/dev/null` over each
-  file). This holds whatever the gate allows, and covers every child process and
-  cron command schedules. The daemon itself is not sandboxed; it reads its keys
-  directly, and the MCP servers it spawns run outside the sandbox too.
+- `read_file` and `edit_file` refuse any path that is the same file as, or sits
+  inside, the repo's `secrets/` or a `shell.blocked_paths` folder (default
+  `~/.ssh`) (`tools/files.py`; compared by device + inode, so symlinks, `..`,
+  macOS case and firmlinks, and hardlinks all fail). There is no grep tool.
+- Every agent shell runs in an OS sandbox that cannot read those folders
+  (`tools/shell/sandbox.py`), covering every child process and cron command
+  schedules. macOS: `sandbox-exec`, no reading, writing, moving, hardlinking
+  or cloning under them, no signals to other processes. Linux: `bwrap`, a
+  read-only empty tmpfs over each, its own pid space, the user's D-Bus and
+  systemd sockets hidden (so `systemd-run --user` can't run a command
+  outside). Both strip the core secret env vars (`OPENROUTER_API_KEY`,
+  `TYPESAFE_API_KEY`, `CHIEF_WEB_PASSWORD`) and block chief's owner socket. At
+  boot a canary file in `secrets/` must be unreadable through the sandbox, or
+  it counts as off. The daemon and the MCP servers it spawns are not
+  sandboxed; they read keys directly.
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
-`~/.ssh/id_ed25519` can print it. So keys in a blocked path are used through a
-broker outside the sandbox (`ssh-agent` for SSH), and a package login that has
-to touch `secrets/` runs in its own daemon-spawned MCP server, not the shell.
+`~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through
+a broker outside the sandbox (`ssh-agent` for SSH), and a package that needs a
+secret gets it daemon-side (a `${secret:name}` header, or its own MCP server),
+never by reading `secrets/` from the shell.
 
 Limits:
-- With `shell.sandbox: false`, or a sandbox tool missing or unusable, the shell
-  runs **unsandboxed**, by the owner's choice. Boot then logs `shell is NOT
-  sandboxed`, the web statusbar shows it in red, and the owner is messaged once
-  each time that status changes (`data/shell-sandbox-status` remembers it).
-- A self-edit plus `restart` runs new daemon code outside the sandbox, so the
-  approval gate still guards that route; chief may also edit `shell.*` itself
-  that way, with approval.
-- Credentials outside `secrets/` and `blocked_paths` (other tools' login files,
-  e.g. `~/.config/gh`) are readable.
-- On Linux, `sudo` does not work inside the sandbox.
+- **This hides files; it is not a jail.** A shell the owner has approved can
+  still write chief's code, `config.yaml` or `.git/config`, and the daemon will
+  run those later outside the sandbox (after a restart, a crash restart by the
+  service manager, or a background `git fetch`), with no further approval card.
+  Containing that is separate, planned work. Until then, an "always allowed"
+  shell can reach every secret through a deliberate multi-step attack.
+- With `shell.sandbox: false`, or a sandbox tool missing, unusable or not
+  hiding the canary, the shell runs **unsandboxed**, by the owner's choice.
+  Boot then logs `shell is NOT sandboxed`, the web statusbar shows it in red,
+  and the owner is messaged once each time that status changes
+  (`data/shell-sandbox-status`). On a web-only install that message is dropped
+  if no browser is connected at boot; the statusbar still shows it.
+- Credentials outside `secrets/` and `blocked_paths` (other tools' login
+  files, e.g. `~/.config/gh`), and secret env vars other than the three above
+  (a backend's `api_key_env`), are readable.
+- On Linux, `sudo` does not work inside the sandbox. Ubuntu 23.10+ restricts
+  the user namespaces bwrap needs, so expect it to report unsandboxed there.
 
 If an MCP login did leak (say, through an unsandboxed shell), `/logout` closes it
 only where the provider offers revocation; otherwise it just deletes chief's copy,

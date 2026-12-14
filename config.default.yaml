@@ -140,8 +140,10 @@ shell:
   # does a missing/broken sandbox tool. Either way the owner is messaged once
   # when that status changes, and the web statusbar shows it.
   sandbox: true
-  # Use keys here through an agent (ssh-agent), not by reading them. A path
-  # that doesn't exist is skipped. An empty list keeps this default.
+  # Folders the shell AND read_file/edit_file can't read, on top of secrets/.
+  # Use keys here through an agent (ssh-agent), not by reading them. Folders
+  # only (a single file can't be hidden reliably); a missing path is skipped.
+  # An empty list [] blocks nothing extra.
   blocked_paths: [~/.ssh]
 
 # Agent-loop hooks: packages that contribute per-turn context (pre_turn),

@@ -366,7 +366,7 @@ Rules that matter:
 
 ## Working with file tools and shell
 
-`read_file` and `grep` are `read_only`. `write_file` (whole-file replace) and
+`read_file` is `read_only`; there is no grep tool (search with the gated `shell`). `write_file` (whole-file replace) and
 `edit_file` (replaces **every** occurrence of `old`) are not.
 
 **Writes have no repo confinement and no carve-outs** — `secrets/`, `.git/`,

@@ -3,7 +3,7 @@
 One place wires every in-process tool the agent gets at boot: the
 self-management tools (``session``/``switch_model``/``end_turn_silent``/
 ``monitor``/``schedule``), the
-file tools (``read_file``/``grep``/``write_file``/``edit_file``), the host
+file tools (``read_file``/``write_file``/``edit_file``), the host
 ``shell``, the guarded ``restart``, skills, and subagent spawn. Package discovery
 is the ``chief-pkg`` CLI run through ``shell`` and install is document-driven, so
 neither is its own native tool. Channel- and capability-specific tools arrive later
@@ -17,6 +17,8 @@ from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
 from chief.agent.session_tools import register_session_tools
 from chief.agent.silent_tool import register_end_turn_silent_tool
+from chief.config import Config
+from chief.config.load import SECRET_ENV_NAMES
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
@@ -31,7 +33,38 @@ from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolRegistry
 from chief.tools.files import register_file_tools
+from chief.tools.shell.sandbox import Sandbox, blocked_dirs, probe_sandbox
 from chief.tools.shell.service import ShellGuard, ShellService, register_shell_tool
+
+
+async def build_shell(
+    config: Config, root: Path
+) -> tuple[tuple[Path, ...], Sandbox, ShellService]:
+    """Probe the shell sandbox and build the shell service on it.
+
+    Args:
+        config: Supplies the shell settings and the owner socket path.
+        root: Repo root; its ``secrets/`` is always hidden.
+
+    Returns:
+        The blocked dirs (the file tools refuse them too), the sandbox, and
+        the shell service spawning its argv.
+    """
+    blocked = blocked_dirs(config.shell_blocked_paths)
+    sandbox = await probe_sandbox(
+        root / "secrets",
+        blocked,
+        sockets=(config.socket_path,),
+        strip_env=SECRET_ENV_NAMES,
+        enabled=config.shell_sandbox,
+    )
+    service = ShellService(
+        workspace_dir=str(root),
+        timeout_seconds=config.shell_timeout_seconds,
+        output_limit=config.shell_output_limit,
+        argv=sandbox.argv,
+    )
+    return blocked, sandbox, service
 
 
 def register_native_tools(
@@ -46,6 +79,7 @@ def register_native_tools(
     agents_dir: Path,
     root: Path,
     shell_guards: Sequence[ShellGuard] = (),
+    blocked: Sequence[Path] = (),
     model_aliases: frozenset[str] = frozenset(),
     ask: AskApproval | None = None,
     router: PeerRouter | None = None,
@@ -65,6 +99,7 @@ def register_native_tools(
         shell_service: Owns the host shells the ``shell`` tool drives.
         agents_dir: Seeds the subagent registry for ``spawn_agent``.
         root: Repo root the file tools resolve relative paths against.
+        blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         shell_guards: Guards the ``shell`` tool consults.
         model_aliases: Configured ``provider_aliases`` keys that
             ``switch_model`` and ``session`` create validate against.
@@ -90,7 +125,7 @@ def register_native_tools(
     register_end_turn_silent_tool(registry)
     register_monitor_tools(registry, monitor_service)
     register_cron_tools(registry, cron_service, ask=ask)
-    register_file_tools(registry, root)
+    register_file_tools(registry, root, blocked)
     register_shell_tool(registry, shell_service, guards=shell_guards)
     register_restart_tool(registry, selfedit_pipeline)
     register_skill_tools(registry, skills)

@@ -1,6 +1,8 @@
 """The shell sandbox: shell commands cannot read secrets/ or blocked paths."""
 
+import asyncio
 import logging
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,7 @@ from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import (
     SANDBOXED_ENV,
     SandboxNotice,
+    blocked_dirs,
     build_sandbox,
     sandbox_prefix,
 )
@@ -19,26 +22,35 @@ def _which(name: str) -> str:
     return f"/usr/bin/{name}"
 
 
-def test_macos_prefix_denies_every_hidden_path(tmp_path: Path) -> None:
-    a, b = tmp_path / "secrets", tmp_path / "ssh"
-    prefix = sandbox_prefix((a, b), "darwin", _which)
-    assert prefix[:3] == ("/usr/bin/env", f"{SANDBOXED_ENV}=1", "/usr/bin/sandbox-exec")
+def test_macos_prefix_denies_dirs_socket_and_signals(tmp_path: Path) -> None:
+    a, b, sock = tmp_path / "secrets", tmp_path / "ssh", tmp_path / "chief.sock"
+    prefix = sandbox_prefix((a, b), (sock,), ("OPENROUTER_API_KEY",), "darwin", _which)
+    assert prefix[:5] == (
+        "/usr/bin/env",
+        "-u",
+        "OPENROUTER_API_KEY",
+        f"{SANDBOXED_ENV}=1",
+        "/usr/bin/sandbox-exec",
+    )
     assert f"P0={a.resolve()}" in prefix and f"P1={b.resolve()}" in prefix
+    assert f"S0={sock.resolve()}" in prefix
     profile = prefix[prefix.index("-p") + 1]
     assert (
-        "(deny file-read-data file-write* file-link "
+        "(deny file-read-data file-write* file-link file-clone "
         '(subpath (param "P0")) (subpath (param "P1")))'
     ) in profile
+    assert "(deny signal (target others))" in profile
+    assert '(path-literal (param "S0"))' in profile
 
 
-def test_linux_prefix_masks_dirs_with_tmpfs_and_files_with_null(
-    tmp_path: Path,
+def test_linux_prefix_isolates_pids_and_masks_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     folder = tmp_path / "secrets"
-    folder.mkdir()
-    single = tmp_path / "token"
-    single.write_text("t")
-    prefix = sandbox_prefix((folder, single), "linux", _which)
+    sock = tmp_path / "chief.sock"
+    sock.write_text("")
+    prefix = sandbox_prefix((folder,), (sock,), (), "linux", _which)
     assert prefix == (
         "/usr/bin/env",
         f"{SANDBOXED_ENV}=1",
@@ -46,40 +58,70 @@ def test_linux_prefix_masks_dirs_with_tmpfs_and_files_with_null(
         "--dev-bind",
         "/",
         "/",
+        "--unshare-pid",
+        "--die-with-parent",
+        "--proc",
+        "/proc",
         "--tmpfs",
+        str(folder.resolve()),
+        "--remount-ro",
         str(folder.resolve()),
         "--ro-bind",
         "/dev/null",
-        str(single.resolve()),
+        str(sock),
         "--",
     )
 
 
+def test_linux_prefix_hides_the_user_bus_and_systemd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "systemd").mkdir()
+    (tmp_path / "bus").write_text("")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    prefix = sandbox_prefix((), (), (), "linux", _which)
+    assert str(tmp_path / "systemd") in prefix
+    assert prefix[prefix.index(str(tmp_path / "bus")) - 1] == "/dev/null"
+
+
 def test_no_sandbox_tool_means_no_prefix(tmp_path: Path) -> None:
-    assert sandbox_prefix((tmp_path,), "linux", lambda name: None) == ()
-    assert sandbox_prefix((tmp_path,), "win32", _which) == ()
+    assert sandbox_prefix((tmp_path,), which=lambda name: None) == ()
+    assert sandbox_prefix((tmp_path,), platform="win32", which=_which) == ()
 
 
-def test_build_sandbox_creates_secrets_and_skips_missing_blocked_paths(
+def test_blocked_dirs_keeps_existing_folders_only(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO)
-    seen: list[tuple[Path, ...]] = []
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "token").write_text("t")
+    dirs = blocked_dirs(
+        (str(tmp_path / "keys"), str(tmp_path / "token"), str(tmp_path / "gone"))
+    )
+    assert dirs == (tmp_path / "keys",)
+    assert "not a folder" in caplog.text and "does not exist" in caplog.text
 
-    def prefix(hidden: tuple[Path, ...]) -> tuple[str, ...]:
-        seen.append(hidden)
-        return ()
 
+def test_build_sandbox_creates_secrets(tmp_path: Path) -> None:
     build_sandbox(
-        ("/bin/sh",),
-        tmp_path / "secrets",
-        ("~/definitely-not-here-xyz",),
-        enabled=True,
-        prefix=prefix,
+        ("/bin/sh",), tmp_path / "secrets", (), enabled=True, prefix=lambda h: ()
     )
     assert (tmp_path / "secrets").is_dir()
-    assert seen == [(tmp_path / "secrets",)]
-    assert "definitely-not-here-xyz" in caplog.text
+
+
+def test_a_sandbox_that_does_not_hide_is_a_problem(tmp_path: Path) -> None:
+    # A wrapper that starts fine but hides nothing (a rule that stopped
+    # matching) must not count as sandboxed: the canary read gives it away.
+    sandbox = build_sandbox(
+        ("/bin/sh",),
+        tmp_path / "secrets",
+        (),
+        enabled=True,
+        prefix=lambda hidden: ("/usr/bin/env",),
+    )
+    assert sandbox.argv == ("/bin/sh",)
+    assert sandbox.problem == "sandbox starts but does not hide secrets/"
+    assert not (tmp_path / "secrets" / ".sandbox-canary").exists()
 
 
 def test_unusable_sandbox_falls_back_with_a_problem(tmp_path: Path) -> None:
@@ -139,7 +181,15 @@ def _live_service(tmp_path: Path) -> ShellService:
     blocked.mkdir()
     (blocked / "id").write_text("ssh-SUPERSECRET")
     (tmp_path / "public.txt").write_text("hello")
-    sandbox = build_sandbox(resolve_shell(), secrets, (str(blocked),), enabled=True)
+    sandbox = build_sandbox(
+        resolve_shell(),
+        secrets,
+        (blocked,),
+        enabled=True,
+        prefix=lambda hidden: sandbox_prefix(
+            hidden, (tmp_path / "chief.sock",), ("FAKE_SECRET_ENV",)
+        ),
+    )
     if sandbox.problem is not None:
         pytest.skip(f"no working sandbox here: {sandbox.problem}")
     return ShellService(
@@ -150,7 +200,10 @@ def _live_service(tmp_path: Path) -> ShellService:
     )
 
 
-async def test_live_shell_cannot_read_hidden_paths(tmp_path: Path) -> None:
+async def test_live_shell_cannot_read_hidden_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_SECRET_ENV", "env-SUPERSECRET")
     service = _live_service(tmp_path)
     try:
         for attempt in (
@@ -158,13 +211,36 @@ async def test_live_shell_cannot_read_hidden_paths(tmp_path: Path) -> None:
             "ln secrets/key linked; cat linked",
             "mv secrets/key moved; cat moved",
             "cp secrets/key copied; cat copied",
+            "cp -c secrets/key cloned 2>/dev/null; cat cloned",
+            "echo $FAKE_SECRET_ENV",
+            # Asks the user's systemd to run it outside the sandbox (Linux).
+            'timeout 5 systemd-run --user --pipe --quiet cat "$PWD/secrets/key"'
+            " 2>/dev/null",
         ):
             leaked = await service.run("t", attempt)
             assert "SUPERSECRET" not in leaked["stdout"], attempt
         assert (await service.run("t", "cat public.txt"))["stdout"] == "hello"
         env = await service.run("t", f"echo ${SANDBOXED_ENV}")
         assert env["stdout"].strip() == "1"
-        slow = await service.run("t", "sleep 30", timeout=0.5)
+        wrote = await service.run("t", "echo x > secrets/new")
+        assert wrote["exit_code"] != 0  # fails loudly, never a vanishing write
+    finally:
+        await service.aclose()
+
+
+async def test_live_timeout_kills_a_command_that_ignores_ctrl_c(
+    tmp_path: Path,
+) -> None:
+    service = _live_service(tmp_path)
+    try:
+        slow = await service.run(
+            "t", "trap '' INT; sleep 31.4159; echo survived", timeout=0.5
+        )
         assert slow["exit_code"] == TIMEOUT_EXIT_CODE
+        await asyncio.sleep(1.5)
+        left = subprocess.run(
+            ["pgrep", "-fx", "sleep 31.4159"], capture_output=True, check=False
+        )
+        assert left.stdout == b"", "an orphaned command outlived its timeout"
     finally:
         await service.aclose()

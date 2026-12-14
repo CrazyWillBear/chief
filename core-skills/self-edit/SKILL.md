@@ -13,9 +13,10 @@ You edit your own files — config, system prompt, skills, source code, anything
 on your machine — with ordinary file tools, then make the change live with one
 guarded `restart`:
 
-- `read_file` / `grep` (read-only, no approval): look before you leap. They
-  reach the whole filesystem except `secrets/`, which they refuse (as does
-  `edit_file`). **Always read a file before you change it.**
+- `read_file` (read-only, no approval): look before you leap. It reaches the
+  whole filesystem except `secrets/` and the owner's `shell.blocked_paths`,
+  which it refuses (as does `edit_file`). Search with `grep`/`rg` in the
+  `shell`. **Always read a file before you change it.**
 - `write_file` (whole-file) and `edit_file` (targeted string replace): make the
   change. These write **anywhere you have permission** — no repo confinement
   (you *can* `write_file` into `secrets/`, `.git/`, `data/`, and off-repo paths), so the
@@ -38,7 +39,7 @@ guarded `restart`:
 
 Recipe:
 
-1. `grep`/`read_file` the files you'll touch.
+1. Search (`shell` grep) and `read_file` the files you'll touch.
 2. `edit_file` (or `write_file`) each change. Prefer `edit_file` for surgical
    edits; keep one coherent change per restart so a red check is easy to read.
 3. Call `restart` with a `rationale` (it becomes the commit message).
