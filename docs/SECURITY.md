@@ -503,15 +503,15 @@ deletion is preceded by shutting its token store: a late refresh cannot write th
 login back, and a restart cannot quietly reconnect as if nobody had logged out. The
 notice flag file (`data/mcp-oauth-notified.json`) holds server names only.
 
-**The file tools can read the token file.** Mode 0600 keeps other OS users out; it
-does not keep the model out. `read_file` and `grep` are `read_only`, so the gate
-auto-approves them, and they reach any file chief's OS user can — this one included
-— with nothing screening what they return. A model steered by an injected prompt can
-read the access and refresh tokens straight from `secrets/mcp-oauth/<server>.json`,
-and the refresh token outlives the access token. "No token reaches the model" is
-therefore a claim about the login flow only (what `server_login`,
-`server_login_complete`, the notices and the audit trail carry), not about the file
-at rest. The same holds for every other file under `secrets/`. `/logout` closes a
+**Only the shell can read the token file.** Mode 0600 keeps other OS users out; it
+does not keep the model out. `read_file`, `grep`, and `edit_file` refuse any path
+that resolves (symlinks and `..` followed) under the repo's `secrets/`
+(`tools/files.py`), so the auto-approved read tools cannot reach this file or any
+other secret. The `shell` tool can (`cat secrets/...`); it is gated per call, but
+an owner who has "always allow"ed it has opened every file under `secrets/` to a
+model steered by an injected prompt, the refresh token included. "No token reaches
+the model" is therefore a claim about the login flow and the file tools, not about
+a shell the owner has fully approved. `/logout` closes a
 login that may have leaked only where the provider offers revocation; otherwise it
 just deletes chief's copy, and the provider's own account settings are the way.
 

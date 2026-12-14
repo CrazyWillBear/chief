@@ -6,6 +6,11 @@ both reach the **full filesystem** the OS user can see, not just the repo.
 confinement and no carve-outs (``secrets``/``.git``/``data``/off-repo all
 included). Edits are inert until ``restart`` runs the done-check and reboots;
 the approval gate is the only guard on where writes land (guardrails: #197).
+
+The one hard carve-out is on *reading*: nothing under the repo's ``secrets/``
+comes back through read_file, grep, or edit_file (symlinks and ``..``
+resolved first). write_file may still store a new secret there. The gated
+``shell`` tool is not covered.
 """
 
 import re
@@ -80,12 +85,19 @@ _EDIT_SPEC = ToolSpec(
 _SKIP_DIRS = {".git", "__pycache__", ".venv", "node_modules", ".mypy_cache"}
 
 
-def _grep_tree(root: Path, matcher: re.Pattern[str]) -> list[str]:
+def _is_secret(path: Path, secrets: Path) -> bool:
+    """True when ``path`` (after symlinks and ``..``) is inside ``secrets``."""
+    return path.resolve().is_relative_to(secrets)
+
+
+def _grep_tree(root: Path, matcher: re.Pattern[str], secrets: Path) -> list[str]:
     """Walk ``root`` (a file or dir) for lines matching ``matcher``, capped."""
     files = [root] if root.is_file() else sorted(root.rglob("*"))
     hits: list[str] = []
     for path in files:
         if not path.is_file() or any(part in _SKIP_DIRS for part in path.parts):
+            continue
+        if _is_secret(path, secrets):
             continue
         try:
             text = path.read_text()
@@ -108,13 +120,19 @@ def register_file_tools(registry: ToolRegistry, root: Path) -> None:
         registry: The registry to add the tools to.
         root: Directory relative paths resolve against.
     """
+    secrets = (root / "secrets").resolve()
 
     def resolve(path: str) -> Path:
         p = Path(path)
         return p if p.is_absolute() else root / p
 
+    def refused(path: str) -> str:
+        return f"error: {path} is in secrets/, which you may not read"
+
     async def read_file(path: str) -> str:
         target = resolve(path)
+        if _is_secret(target, secrets):
+            return refused(path)
         if not target.is_file():
             return f"error: no such file: {path}"
         try:
@@ -130,7 +148,7 @@ def register_file_tools(registry: ToolRegistry, root: Path) -> None:
             matcher = re.compile(pattern)
         except re.error as exc:
             return f"error: bad pattern: {exc}"
-        hits = _grep_tree(search, matcher)
+        hits = _grep_tree(search, matcher, secrets)
         return "\n".join(hits) if hits else "no matches"
 
     async def write_file(path: str, content: str) -> str:
@@ -144,6 +162,8 @@ def register_file_tools(registry: ToolRegistry, root: Path) -> None:
 
     async def edit_file(path: str, old: str, new: str) -> str:
         target = resolve(path)
+        if _is_secret(target, secrets):
+            return refused(path)
         if not target.is_file():
             return f"error: no such file: {path}"
         try:

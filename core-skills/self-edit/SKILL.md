@@ -14,10 +14,11 @@ on your machine — with ordinary file tools, then make the change live with one
 guarded `restart`:
 
 - `read_file` / `grep` (read-only, no approval): look before you leap. They
-  reach the whole filesystem. **Always read a file before you change it.**
+  reach the whole filesystem except `secrets/`, which they refuse (as does
+  `edit_file`). **Always read a file before you change it.**
 - `write_file` (whole-file) and `edit_file` (targeted string replace): make the
   change. These write **anywhere you have permission** — there are no carve-outs
-  (you *can* write `secrets/`, `.git/`, `data/`, and off-repo paths), so the
+  (you *can* `write_file` into `secrets/`, `.git/`, `data/`, and off-repo paths), so the
   approval gate is the only guard; be deliberate. Edits are **inert** until you
   restart — Python does not reload live imports, so a half-finished or broken
   tree cannot hurt the running daemon.
