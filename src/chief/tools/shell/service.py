@@ -59,6 +59,8 @@ class ShellService:
     workspace_dir: str
     timeout_seconds: float
     output_limit: int
+    #: Shell argv to spawn (the sandboxed one from boot); None = bare shell.
+    argv: tuple[str, ...] | None = None
     _host: ShellHost | None = field(default=None, init=False, repr=False)
 
     def _ensure_host(self) -> ShellHost:
@@ -67,6 +69,7 @@ class ShellService:
                 workdir=self.workspace_dir,
                 timeout=self.timeout_seconds,
                 output_limit=self.output_limit,
+                argv=self.argv,
             )
         return self._host
 

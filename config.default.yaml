@@ -130,11 +130,21 @@ packages_repo: https://github.com/Wilcus-Industries/chief-packages
 # asks before each one until "always allow"ed). timeout_seconds is the DEFAULT bound
 # on one command before it is killed — the agent can override it per call with the
 # tool's `timeout` arg for genuinely slow work; output_limit caps captured
-# stdout/stderr (bytes) before truncation. Persistent per-thread state (cwd, env) is
+# stdout/stderr before truncation. Persistent per-thread state (cwd, env) is
 # lost only on a restart.
 shell:
   timeout_seconds: 20
-  output_limit: 30000
+  output_limit: 30000  # characters, per stream (stdout and stderr each)
+  # The shell runs in an OS sandbox (sandbox-exec on macOS, bwrap on Linux)
+  # that cannot read secrets/ (always) or blocked_paths. false runs it bare; so
+  # does a missing/broken sandbox tool. Either way the owner is messaged once
+  # when that status changes, and the web statusbar shows it.
+  sandbox: true
+  # Folders the shell AND read_file/edit_file can't read, on top of secrets/.
+  # Use keys here through an agent (ssh-agent), not by reading them. Folders
+  # only (a single file can't be hidden reliably); a missing path is skipped.
+  # An empty list [] blocks nothing extra.
+  blocked_paths: [~/.ssh]
 
 # Agent-loop hooks: packages that contribute per-turn context (pre_turn),
 # once-per-thread context (session_start), or observe finished turns

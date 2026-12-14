@@ -830,3 +830,13 @@ async def test_stop_completes_while_a_web_events_stream_is_open(
         reader.cancel()
         with contextlib.suppress(asyncio.CancelledError, httpx.HTTPError):
             await reader
+
+
+async def test_boot_tells_the_owner_once_when_the_shell_is_unsandboxed(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    config = make_config(tmp_path, sock_path, shell_sandbox=False)
+    app, streams = await boot(config, FakeProvider([]))
+    await shutdown(app, streams)
+    status = tmp_path / "shell-sandbox-status"
+    assert status.read_text() == "turned off (shell.sandbox: false)"

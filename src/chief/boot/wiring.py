@@ -186,6 +186,7 @@ def build_adapters(
     commands: CommandSet,
     approvals: ApprovalBroker,
     broker: OAuthBroker,
+    shell_problem: str | None = None,
 ) -> Adapters:
     """Register the socket, darwin-gated iMessage and web adapters, and the web server.
 
@@ -196,6 +197,8 @@ def build_adapters(
         commands: Command set whose palette feeds the web UI.
         approvals: Broker the web UI answers cards through.
         broker: OAuth broker for the web UI's MCP logins.
+        shell_problem: Why the shell is unsandboxed (None = sandboxed), for
+            the web statusbar.
 
     Returns:
         The adapters; the web server exists only when a web password is set.
@@ -244,6 +247,7 @@ def build_adapters(
             config.stream_channel_defaults,
             config.imessage_owner_handles,
             broker,
+            shell_problem,
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)
     return Adapters(socket_adapter, imessage_adapter, web_adapter, web_server)

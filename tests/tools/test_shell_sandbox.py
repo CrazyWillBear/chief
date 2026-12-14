@@ -1,0 +1,246 @@
+"""The shell sandbox: shell commands cannot read secrets/ or blocked paths."""
+
+import asyncio
+import logging
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
+from chief.tools.shell.sandbox import (
+    SANDBOXED_ENV,
+    SandboxNotice,
+    blocked_dirs,
+    build_sandbox,
+    sandbox_prefix,
+)
+from chief.tools.shell.service import ShellService
+
+
+def _which(name: str) -> str:
+    return f"/usr/bin/{name}"
+
+
+def test_macos_prefix_denies_dirs_socket_and_signals(tmp_path: Path) -> None:
+    a, b, sock = tmp_path / "secrets", tmp_path / "ssh", tmp_path / "chief.sock"
+    prefix = sandbox_prefix((a, b), (sock,), ("OPENROUTER_API_KEY",), "darwin", _which)
+    assert prefix[:5] == (
+        "/usr/bin/env",
+        "-u",
+        "OPENROUTER_API_KEY",
+        f"{SANDBOXED_ENV}=1",
+        "/usr/bin/sandbox-exec",
+    )
+    assert f"P0={a.resolve()}" in prefix and f"P1={b.resolve()}" in prefix
+    assert f"S0={sock.resolve()}" in prefix
+    profile = prefix[prefix.index("-p") + 1]
+    assert (
+        "(deny file-read-data file-write* file-link file-clone "
+        '(subpath (param "P0")) (subpath (param "P1")))'
+    ) in profile
+    assert "(deny signal (target others))" in profile
+    assert '(path-literal (param "S0"))' in profile
+
+
+def test_linux_prefix_isolates_pids_and_masks_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    folder = tmp_path / "secrets"
+    sock = tmp_path / "chief.sock"
+    sock.write_text("")
+    prefix = sandbox_prefix((folder,), (sock,), (), "linux", _which)
+    assert prefix == (
+        "/usr/bin/env",
+        f"{SANDBOXED_ENV}=1",
+        "/usr/bin/bwrap",
+        "--dev-bind",
+        "/",
+        "/",
+        "--unshare-pid",
+        "--die-with-parent",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        str(folder.resolve()),
+        "--remount-ro",
+        str(folder.resolve()),
+        "--ro-bind",
+        "/dev/null",
+        str(sock),
+        "--",
+    )
+
+
+def test_linux_prefix_hides_the_user_bus_and_systemd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "systemd").mkdir()
+    (tmp_path / "bus").write_text("")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    prefix = sandbox_prefix((), (), (), "linux", _which)
+    assert str(tmp_path / "systemd") in prefix
+    assert prefix[prefix.index(str(tmp_path / "bus")) - 1] == "/dev/null"
+
+
+def test_no_sandbox_tool_means_no_prefix(tmp_path: Path) -> None:
+    assert sandbox_prefix((tmp_path,), which=lambda name: None) == ()
+    assert sandbox_prefix((tmp_path,), platform="win32", which=_which) == ()
+
+
+def test_blocked_dirs_keeps_existing_folders_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "token").write_text("t")
+    dirs = blocked_dirs(
+        (str(tmp_path / "keys"), str(tmp_path / "token"), str(tmp_path / "gone"))
+    )
+    assert dirs == (tmp_path / "keys",)
+    assert "not a folder" in caplog.text and "does not exist" in caplog.text
+
+
+def test_build_sandbox_creates_secrets(tmp_path: Path) -> None:
+    build_sandbox(
+        ("/bin/sh",), tmp_path / "secrets", (), enabled=True, prefix=lambda h: ()
+    )
+    assert (tmp_path / "secrets").is_dir()
+
+
+def test_a_sandbox_that_does_not_hide_is_a_problem(tmp_path: Path) -> None:
+    # A wrapper that starts fine but hides nothing (a rule that stopped
+    # matching) must not count as sandboxed: the canary read gives it away.
+    sandbox = build_sandbox(
+        ("/bin/sh",),
+        tmp_path / "secrets",
+        (),
+        enabled=True,
+        prefix=lambda hidden: ("/usr/bin/env",),
+    )
+    assert sandbox.argv == ("/bin/sh",)
+    assert sandbox.problem == "sandbox starts but does not hide secrets/"
+    assert not (tmp_path / "secrets" / ".sandbox-canary").exists()
+
+
+def test_unusable_sandbox_falls_back_with_a_problem(tmp_path: Path) -> None:
+    sandbox = build_sandbox(
+        ("/bin/sh",),
+        tmp_path / "secrets",
+        (),
+        enabled=True,
+        prefix=lambda hidden: ("/nonexistent/sandbox",),
+    )
+    assert sandbox.argv == ("/bin/sh",)
+    assert sandbox.problem is not None
+
+
+def test_disabled_sandbox_is_a_problem_too(tmp_path: Path) -> None:
+    sandbox = build_sandbox(("/bin/sh",), tmp_path / "secrets", (), enabled=False)
+    assert sandbox.argv == ("/bin/sh",)
+    assert sandbox.problem is not None and "shell.sandbox" in sandbox.problem
+
+
+async def test_notice_only_on_change(tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    async def send(text: str) -> None:
+        sent.append(text)
+
+    state = tmp_path / "shell-sandbox-state"
+    await SandboxNotice(state, send).check(None)  # first boot, healthy: quiet
+    await SandboxNotice(state, send).check("no bwrap")
+    await SandboxNotice(state, send).check("no bwrap")  # unchanged: quiet
+    await SandboxNotice(state, send).check(None)  # back on: news
+    assert len(sent) == 2
+    assert "NOT sandboxed" in sent[0] and "no bwrap" in sent[0]
+    assert "back on" in sent[1]
+
+
+async def test_notice_that_fails_to_send_stays_due(tmp_path: Path) -> None:
+    async def broken(text: str) -> None:
+        raise OSError("channel down")
+
+    sent: list[str] = []
+
+    async def send(text: str) -> None:
+        sent.append(text)
+
+    state = tmp_path / "shell-sandbox-state"
+    await SandboxNotice(state, broken).check("no bwrap")
+    await SandboxNotice(state, send).check("no bwrap")
+    assert len(sent) == 1
+
+
+def _live_service(tmp_path: Path) -> ShellService:
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "key").write_text("sk-SUPERSECRET")
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    (blocked / "id").write_text("ssh-SUPERSECRET")
+    (tmp_path / "public.txt").write_text("hello")
+    sandbox = build_sandbox(
+        resolve_shell(),
+        secrets,
+        (blocked,),
+        enabled=True,
+        prefix=lambda hidden: sandbox_prefix(
+            hidden, (tmp_path / "chief.sock",), ("FAKE_SECRET_ENV",)
+        ),
+    )
+    if sandbox.problem is not None:
+        pytest.skip(f"no working sandbox here: {sandbox.problem}")
+    return ShellService(
+        workspace_dir=str(tmp_path),
+        timeout_seconds=2.0,
+        output_limit=10_000,
+        argv=sandbox.argv,
+    )
+
+
+async def test_live_shell_cannot_read_hidden_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_SECRET_ENV", "env-SUPERSECRET")
+    service = _live_service(tmp_path)
+    try:
+        for attempt in (
+            "cat secrets/key; cat secrets/*; cat blocked/id",
+            "ln secrets/key linked; cat linked",
+            "mv secrets/key moved; cat moved",
+            "cp secrets/key copied; cat copied",
+            "cp -c secrets/key cloned 2>/dev/null; cat cloned",
+            "echo $FAKE_SECRET_ENV",
+            # Asks the user's systemd to run it outside the sandbox (Linux).
+            'timeout 5 systemd-run --user --pipe --quiet cat "$PWD/secrets/key"'
+            " 2>/dev/null",
+        ):
+            leaked = await service.run("t", attempt)
+            assert "SUPERSECRET" not in leaked["stdout"], attempt
+        assert (await service.run("t", "cat public.txt"))["stdout"] == "hello"
+        env = await service.run("t", f"echo ${SANDBOXED_ENV}")
+        assert env["stdout"].strip() == "1"
+        wrote = await service.run("t", "echo x > secrets/new")
+        assert wrote["exit_code"] != 0  # fails loudly, never a vanishing write
+    finally:
+        await service.aclose()
+
+
+async def test_live_timeout_kills_a_command_that_ignores_ctrl_c(
+    tmp_path: Path,
+) -> None:
+    service = _live_service(tmp_path)
+    try:
+        slow = await service.run(
+            "t", "trap '' INT; sleep 31.4159; echo survived", timeout=0.5
+        )
+        assert slow["exit_code"] == TIMEOUT_EXIT_CODE
+        await asyncio.sleep(1.5)
+        left = subprocess.run(
+            ["pgrep", "-fx", "sleep 31.4159"], capture_output=True, check=False
+        )
+        assert left.stdout == b"", "an orphaned command outlived its timeout"
+    finally:
+        await service.aclose()

@@ -18,6 +18,7 @@ whole daemon.
 """
 
 import argparse
+import os
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from chief.config import Config, load_config, load_raw
 from chief.pkg import CLONED_PACKAGES_DIR, Package, PackageLibrary, dep_importable
 from chief.pkg.sync import clone_if_missing, pull_clone
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
+from chief.tools.shell.sandbox import SANDBOXED_ENV
 
 
 @dataclass(frozen=True)
@@ -135,7 +137,14 @@ def verify_install(
         if not _config_has(config_raw, key):
             problems.append(f"config key '{key}' absent from config.yaml")
     for secret in package.secrets:
-        if not (secrets_root / secret).exists():
+        if (secrets_root / secret).exists():
+            continue
+        if os.environ.get(SANDBOXED_ENV):  # the sandbox hides secrets/ entirely
+            problems.append(
+                f"secrets/{secret}: can't be checked from the sandboxed shell "
+                "— ask the owner to confirm it exists"
+            )
+        else:
             problems.append(f"secret file '{secret}' absent from {secrets_root}/")
     for dep in package.python_deps:
         if not dep_importable(dep):

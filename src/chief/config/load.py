@@ -102,6 +102,8 @@ _SECRET_ENV = {
     "typesafe_api_key": "TYPESAFE_API_KEY",
     "web_password": "CHIEF_WEB_PASSWORD",
 }
+#: Env vars that carry a core secret: the shell sandbox strips them.
+SECRET_ENV_NAMES = tuple(_SECRET_ENV.values())
 # Keys whose acceptable shapes are a judgement call (see coerce.py), applied
 # whenever the key is written — even empty — before the type check.
 _JUDGED = {

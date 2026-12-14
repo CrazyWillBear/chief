@@ -1,6 +1,7 @@
 """Config loading: defaults, yaml, env overrides, secret file fallback, and the
 deterministic config-writer (``merge_config`` / ``config_apply``)."""
 
+import os
 import re
 import traceback
 from datetime import date
@@ -857,3 +858,22 @@ def test_a_blank_model_role_reads_as_unset(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("models:\n  default: x\n  downgrade:\n")
     assert load_config(path).models == {"default": "x"}
+
+
+def test_an_unreadable_secret_loads_as_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The macOS shell sandbox lets a secret be seen but not read: a chief
+    # command run from that shell (config_apply) must still load its config.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    secret = tmp_path / "secrets" / "openrouter_api_key"
+    secret.parent.mkdir()
+    secret.write_text("sk-x")
+    secret.chmod(0)
+    try:
+        if os.access(secret, os.R_OK):
+            pytest.skip("running as root; permissions are not enforced")
+        assert load_config(tmp_path / "config.yaml").openrouter_api_key == ""
+    finally:
+        secret.chmod(0o600)
