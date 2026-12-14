@@ -2,6 +2,7 @@
 
 import os
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -62,3 +63,15 @@ def test_seeding_fills_what_is_missing_and_keeps_edits(tmp_path: Path) -> None:
     assert (home / "agents").is_dir()
     assert stat.S_IMODE((home / "secrets").stat().st_mode) == 0o700
     assert seed_instance(code, home) == []
+
+
+def test_the_checkout_ships_no_instance_dirs() -> None:
+    tracked = subprocess.run(
+        ["git", "ls-files", "config.yaml", "secrets", "data", "skills"]
+        + ["classifiers", "agents"],
+        cwd=code_dir(),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert tracked.stdout == ""

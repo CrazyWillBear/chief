@@ -43,7 +43,7 @@ async def test_wake_carries_sender_name(engine: AsyncEngine, tmp_path: Path) -> 
     bus = EventBus()
     wake = WakeSink()
     classifier = Classifier(
-        FakeProvider([]), ClassifierRegistry(REPO / "classifiers"), "judge-model"
+        FakeProvider([]), ClassifierRegistry(REPO / "core-classifiers"), "judge-model"
     )
     service = MonitorService(
         make_session_factory(engine), bus, wake, classifier, roster=Roster(path)

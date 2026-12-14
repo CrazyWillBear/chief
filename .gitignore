@@ -17,9 +17,8 @@ dist/
 /data/
 # Self-edit rollback marker — runtime state, survives restart, never committed.
 /.selfedit-pending.json
-# Secrets — keep dir structure, never the real secret files
+# Secrets — they live in the instance; never commit a stray one
 /secrets/*
-!/secrets/README.md
 # Local sqlite databases
 *.db
 .aider*
