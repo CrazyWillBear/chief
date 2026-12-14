@@ -331,6 +331,23 @@ class Dispatcher:
         if fire_restart and self._restart is not None:
             await self._restart.fire_if_requested()
 
+    async def wake(self, message: Message) -> None:
+        """Run a turn for a message produced outside any turn.
+
+        Fires a pending restart first, with the message already on record so the
+        next boot replays it.
+
+        Args:
+            message: The message to run.
+        """
+        # A parked call settles outside any turn and may have requested a restart
+        # (``restart``, a self-edit). The next turn's admission would block on it,
+        # and only a finished turn fires it, so it has to fire here.
+        ticket = self.track(message)
+        if self._restart is not None:
+            await self._restart.fire_if_requested()
+        await self.handle(message, ticket=ticket)
+
     async def replay(self, message: Message, ticket: TurnTicket) -> None:
         """Run a message a death killed (see ``chief.selfedit.resume``).
 

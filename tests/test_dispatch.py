@@ -2,11 +2,13 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from chief.adapters.base import Adapter, Message
+from chief.adapters.base import SYSTEM, Adapter, Message
 from chief.agent.compaction import Compactor
 from chief.agent.manager import SessionManager
 from chief.agent.silent_tool import register_end_turn_silent_tool
@@ -26,6 +28,7 @@ from chief.provider.base import (
     ToolCall,
     ToolSpec,
 )
+from chief.selfedit.inflight import InflightLog
 from chief.selfedit.recovery import RestartController
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolContext, ToolRegistry
@@ -655,3 +658,52 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
 
     assert COMPACT_NOTICE in await run("owner", "cli:a")
     assert COMPACT_NOTICE not in await run("system", "cli:b")
+
+
+class _Exec(Exception):
+    """Stands in for ``execv``, which never returns."""
+
+
+class _PendingRestart:
+    async def fire_if_requested(self) -> None:
+        raise _Exec
+
+
+def system_message(text: str) -> Message:
+    return Message(channel="cli", sender=SYSTEM, thread_key="cli:t", text=text)
+
+
+async def test_wake_records_the_message_before_firing_a_pending_restart(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("never")])
+    dispatcher = Dispatcher(
+        make_manager(provider, store),
+        restart=_PendingRestart(),
+        inflight=InflightLog(tmp_path),
+    )
+    dispatcher.register(RecordingAdapter())
+
+    with pytest.raises(_Exec):
+        await dispatcher.wake(system_message("the result"))
+
+    [left] = InflightLog(tmp_path).take_interrupted()  # as the next boot reads it
+    assert (left.text, left.sender, left.started) == ("the result", SYSTEM, False)
+    assert provider.calls == []
+
+
+async def test_wake_runs_a_turn_when_no_restart_is_pending(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    adapter = RecordingAdapter()
+    dispatcher = Dispatcher(
+        make_manager(FakeProvider([text_turn("noted")]), store),
+        restart=RestartController(restart=lambda: None),
+        inflight=InflightLog(tmp_path),
+    )
+    dispatcher.register(adapter)
+
+    await dispatcher.wake(system_message("the result"))
+
+    assert adapter.sent == [("cli:t", "noted")]
+    assert InflightLog(tmp_path).take_interrupted() == []
