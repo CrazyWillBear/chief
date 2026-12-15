@@ -125,4 +125,6 @@ class RestartController:
 
 def restart_daemon() -> None:
     """Replace this process with a fresh daemon (works under any supervisor)."""
-    os.execv(sys.executable, [sys.executable, "-m", "chief.entrypoint"])
+    # -P: the working directory is the instance, which the sandboxed shell can
+    # write, and ``-m`` would otherwise import from it first.
+    os.execv(sys.executable, [sys.executable, "-P", "-m", "chief.entrypoint"])

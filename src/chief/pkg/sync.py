@@ -29,11 +29,12 @@ def clone_if_missing(repo_url: str, dest: Path) -> None:
 
     Args:
         repo_url: The packages repo to clone; empty skips the clone.
-        dest: Where the clone lives; an existing path skips the clone.
+        dest: Where the clone lives; an existing clone skips the clone.
     """
     # The remote may not exist yet, so failure is a warning. GIT_TERMINAL_PROMPT=0
     # stops git blocking on an auth prompt; the timeout bounds a stalled network.
-    if dest.exists() or not repo_url:
+    # An empty dir is not a clone: boot creates it, and git clones into it.
+    if (dest / ".git").exists() or not repo_url:
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:

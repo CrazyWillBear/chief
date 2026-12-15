@@ -136,8 +136,10 @@ shell:
   timeout_seconds: 20
   output_limit: 30000  # characters, per stream (stdout and stderr each)
   # The shell runs in an OS sandbox (sandbox-exec on macOS, bwrap on Linux)
-  # that cannot read secrets/ (always) or blocked_paths. false runs it bare; so
-  # does a missing/broken sandbox tool. Either way the owner is messaged once
+  # that cannot read secrets/ (always) or blocked_paths, has no network, and
+  # cannot change the code, installed packages, classifiers, this file or the
+  # "always allow" list. false runs it bare; so does a missing/broken sandbox
+  # tool. Either way the owner is messaged once
   # when that status changes, and the web statusbar shows it.
   sandbox: true
   # Folders the shell AND read_file/edit_file can't read, on top of secrets/.

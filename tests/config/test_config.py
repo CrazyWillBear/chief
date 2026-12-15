@@ -534,6 +534,16 @@ def test_load_raw_rejects_duplicate_nested_keys(tmp_path: Path) -> None:
         load_raw(path)
 
 
+def test_merge_config_keeps_the_file_inode(tmp_path: Path) -> None:
+    # The shell sandbox binds this inode read-only; a rename would free the new one.
+    path = tmp_path / "config.yaml"
+    path.write_text("web_port: 8130\n")
+    inode = path.stat().st_ino
+    merge_config({"web_port": 9}, path)
+    assert path.stat().st_ino == inode
+    assert load_config(path).web_port == 9
+
+
 def test_merge_config_refuses_a_duplicated_base(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("block: {a: 1}\nblock: {a: 2}\n")

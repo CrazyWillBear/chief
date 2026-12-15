@@ -118,11 +118,15 @@ def write_private(
     mode: int,
     scratch_dir: Path | None = None,
     check: Callable[[Path], object] | None = None,
+    *,
+    in_place: bool = False,
 ) -> None:
     """Write ``data`` to ``path`` at ``mode`` by an fsynced temp file and rename.
 
     The file is never readable wider than ``mode``, and an interrupted write
-    leaves the old ``path`` whole.
+    leaves the old ``path`` whole. ``in_place`` gives up the second promise: an
+    existing file is rewritten rather than replaced, so a crash during that one
+    small write can leave it short.
 
     Args:
         path: The file to replace. A symlink is followed: its target is
@@ -131,8 +135,9 @@ def write_private(
         mode: Its permission bits.
         scratch_dir: Where the temp file goes; default beside the file
             ``path`` resolves to. It must be on that file's filesystem.
-        check: Runs on the temp file before the rename; when it raises,
-            ``path`` is left as it was.
+        check: Runs on the temp file before ``path`` is touched; when it
+            raises, ``path`` is left as it was.
+        in_place: Keep the existing file's inode.
 
     Raises:
         OSError: The write or the rename failed.
@@ -153,8 +158,25 @@ def write_private(
             os.fsync(handle.fileno())
         if check is not None:
             check(tmp)
-        tmp.chmod(mode)
-        os.replace(tmp, path)
+        # The shell sandbox's read-only bind sits on the file itself: renaming
+        # over it detaches the bind and leaves the new file writable.
+        if in_place and path.exists():
+            _rewrite(path, data, mode)
+            tmp.unlink()
+        else:
+            tmp.chmod(mode)
+            os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _rewrite(path: Path, data: bytes, mode: int) -> None:
+    """Overwrite an existing file's bytes, keeping its inode."""
+    # Narrowed before the write, so the new bytes are never readable wider.
+    path.chmod(mode)
+    with path.open("r+b") as handle:
+        handle.truncate(0)
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())

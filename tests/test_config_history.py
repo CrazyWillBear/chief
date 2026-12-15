@@ -223,3 +223,37 @@ def test_a_failed_write_leaves_no_temp_file(tmp_path: Path) -> None:
         write_private(path, b"new\n", 0o600, check=refuse)
     assert path.read_bytes() == b"old\n"
     assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
+
+
+def test_write_private_in_place_keeps_inode(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_bytes(b"a much longer old value\n")
+    path.chmod(0o644)
+    inode = path.stat().st_ino
+
+    write_private(path, b"new\n", 0o600, in_place=True)
+
+    assert path.stat().st_ino == inode
+    assert path.read_bytes() == b"new\n"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
+
+
+def test_in_place_write_creates_a_missing_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    write_private(path, b"new\n", 0o600, in_place=True)
+    assert path.read_bytes() == b"new\n"
+    assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
+
+
+def test_in_place_check_failure_leaves_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_bytes(b"old\n")
+
+    def refuse(tmp: Path) -> None:
+        raise ValueError("bad config")
+
+    with pytest.raises(ValueError, match="bad config"):
+        write_private(path, b"new\n", 0o600, check=refuse, in_place=True)
+    assert path.read_bytes() == b"old\n"
+    assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
