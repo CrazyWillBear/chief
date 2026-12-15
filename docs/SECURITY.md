@@ -67,7 +67,8 @@ resolved path, and the tool follows no symlink when it opens it
 (`tools/nofollow.py`). The offline shell runs ungated, so it could otherwise
 swap a link in between the check and the write. `read_file` and `edit_file`
 open the same way after their `secrets/` check. Any new code that checks a
-path the shell can write and then opens it must do the same.
+path the shell can write and then opens it must do the same, resolving with
+`real_path`: 3.12's `Path.resolve` raises on a symlink loop the shell planted.
 
 `GatedTools.dispatch` decides in strict order:
 

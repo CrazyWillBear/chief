@@ -13,6 +13,7 @@ from pathlib import Path
 from chief.policy import normalize_handle
 from chief.provider.base import ToolCall
 from chief.tools.files import is_within
+from chief.tools.nofollow import real_path
 
 _FILE_TOOLS = frozenset({"write_file", "edit_file"})
 _HOUSEKEEPING_TOOLS = frozenset({"schedule", "session", "monitor"})
@@ -66,7 +67,7 @@ class CoreRules:
         target = self._target(call)
         if target is None:
             return call
-        path = str(target.resolve())
+        path = str(real_path(target))
         return replace(call, arguments={**call.arguments, "path": path})
 
     def owner_only(self, call: ToolCall) -> str | None:
@@ -115,6 +116,7 @@ class CoreRules:
         path = call.arguments.get("path")
         if self.instance is None or call.name not in _FILE_TOOLS:
             return None
-        if not isinstance(path, str) or not path:
+        # No file has a NUL in its name, and resolving one raises.
+        if not isinstance(path, str) or not path or "\0" in path:
             return None
         return Path(path) if Path(path).is_absolute() else self.instance / path

@@ -24,6 +24,7 @@ from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
 from chief.policy import normalize_handle
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.tools.files import is_within
+from chief.tools.nofollow import real_path
 
 logger = logging.getLogger(__name__)
 
@@ -105,13 +106,13 @@ def _package_data(root: Path) -> list[Path]:
 
 def _server_paths(config: Config, root: Path) -> list[Path]:
     """What inside the instance an MCP server's ``command`` or ``cwd`` names."""
-    home = root.resolve()
+    home = real_path(root)
     # Walling one of these whole would take housekeeping or the data dir along.
     shared = {
         home,
         home / "data",
-        (home / config.skills_dir).resolve(),
-        (home / config.agents_dir).resolve(),
+        real_path(home / config.skills_dir),
+        real_path(home / config.agents_dir),
     }
     found: list[Path] = []
     for entry in config.mcp_servers.values():
@@ -121,7 +122,7 @@ def _server_paths(config: Config, root: Path) -> list[Path]:
         for named in [base, *(base / a for a in arguments if isinstance(a, str))]:
             if not os.path.exists(named):  # False, not an error, on a junk arg
                 continue
-            path = named.resolve()
+            path = real_path(named)
             if path in shared or not path.is_relative_to(home):
                 continue
             found.append(path)

@@ -28,7 +28,7 @@ from pathlib import Path
 from chief.home import chief_home
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolRegistry
-from chief.tools.nofollow import open_resolved
+from chief.tools.nofollow import open_resolved, real_path
 
 _READ_SPEC = ToolSpec(
     name="read_file",
@@ -91,8 +91,8 @@ def is_within(path: Path, roots: Sequence[Path]) -> bool:
     """
     # Identity too, not just text: a string check misses a differently cased
     # spelling on a case-insensitive disk (macOS) and firmlinks.
-    target = path.resolve()
-    if any(target.is_relative_to(root.resolve()) for root in roots):
+    target = real_path(path)
+    if any(target.is_relative_to(real_path(root)) for root in roots):
         return True
     stats = []
     for root in roots:
@@ -117,7 +117,7 @@ def _is_hidden(path: Path, hidden: Sequence[Path]) -> bool:
     # ponytail: rescans the hidden dirs per call; fine for a handful of keys,
     # cache the inode set if one of them ever gets large.
     try:
-        here = path.resolve().stat()
+        here = real_path(path).stat()
     except OSError:
         return False
     return any(
@@ -162,7 +162,7 @@ def register_file_tools(
         return f"error: {path} is in secrets/ or a blocked path; you may not read it"
 
     async def read_file(path: str) -> str:
-        target = resolve(path).resolve()
+        target = real_path(resolve(path))
         if _is_hidden(target, hidden):
             return refused(path)
         if not target.is_file():

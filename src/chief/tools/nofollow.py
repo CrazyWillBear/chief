@@ -8,6 +8,22 @@ swapped into any part of it since fails the open instead of redirecting it.
 import os
 from pathlib import Path
 
+
+def real_path(path: Path) -> Path:
+    """``Path.resolve`` that does not raise on a symlink loop, as 3.12's does.
+
+    The shell can plant a loop. What can't be followed stays in the result, so
+    :func:`open_resolved` then refuses it.
+
+    Args:
+        path: A path; it need not exist.
+
+    Returns:
+        The absolute path with its symlinks followed.
+    """
+    return Path(os.path.realpath(path))
+
+
 # O_PATH (Linux) needs no read permission on the directories walked through.
 _DIR_FLAGS = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
 

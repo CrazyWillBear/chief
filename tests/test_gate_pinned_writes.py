@@ -136,3 +136,20 @@ async def test_an_existing_link_is_judged_and_shown_as_its_target(
         (str(box.memory / "real.md"), "core:allow"),
         (str(box.config), "floor+card:once"),
     ]
+
+
+async def test_a_planted_symlink_loop_refuses_the_write_not_the_turn(
+    tmp_path: Path,
+) -> None:
+    # 3.12's ``Path.resolve`` raises on a loop, which left the call unanswered.
+    box = _Box(tmp_path)
+    box.memory.rmdir()
+    box.memory.symlink_to(box.memory)  # also a housekeeping root, judged on every write
+
+    looped = await box.run("write_file", path="memory/notes.md", content="x")
+    junk = await box.run("write_file", path="a\0b", content="x")
+    other = await box.run("write_file", path="notes.md", content="x")
+
+    assert looped.startswith("error: cannot write")
+    assert junk.startswith("error: ")
+    assert other.startswith("wrote")
