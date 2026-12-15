@@ -57,7 +57,7 @@ class InstanceHistory:
         self._enabled = not root.resolve().is_relative_to(code_dir())
 
     async def ensure(self) -> None:
-        """Create the repo and ignore list, and commit anything outstanding."""
+        """Create the repo and exclude list, and commit anything outstanding."""
         if not self._enabled:
             return
         async with self._lock:
@@ -92,9 +92,10 @@ class InstanceHistory:
         if not self._enabled:
             return []
         async with self._lock:
-            log = await asyncio.to_thread(
-                self._git, "log", f"-{limit}", "--format=%h %s"
-            )
+            return await asyncio.to_thread(self._log, limit)
+
+    def _log(self, limit: int) -> list[str]:
+        log = self._git("log", f"-{limit}", "--format=%h %s", quiet=(128,))
         return log.stdout.splitlines() if log and log.returncode == 0 else []
 
     async def rollback(self, commit: str, path: str | None = None) -> str:
@@ -124,6 +125,11 @@ class InstanceHistory:
         )
         if found is None or found.returncode != 0:
             return f"error: unknown commit {commit!r}"
+        # The restore overwrites the worktree, so save what is outstanding first.
+        self._commit_all(f"saved before rolling back {commit}")
+        saved = self._git("diff", "--quiet", "--ignore-submodules", "HEAD", quiet=(1,))
+        if saved is None or saved.returncode != 0:
+            return "error: could not save the current edits; nothing restored"
         # --staged with --worktree also deletes what did not exist at the source.
         restored = self._git(
             "restore",
@@ -147,30 +153,44 @@ class InstanceHistory:
         try:
             if not (self._root / ".git").exists():
                 self._git("init", "--quiet")
-            ignore = self._root / ".gitignore"
-            text = ignore.read_text() if ignore.exists() else ""
+            # Untracked, so no turn or rollback can change it.
+            exclude = self._root / ".git" / "info" / "exclude"
+            exclude.parent.mkdir(exist_ok=True)
+            text = exclude.read_text() if exclude.exists() else ""
             missing = [line for line in IGNORED if line not in text.splitlines()]
             if missing:
                 gap = "\n" if text and not text.endswith("\n") else ""
-                ignore.write_text(text + gap + "\n".join(missing) + "\n")
+                exclude.write_text(text + gap + "\n".join(missing) + "\n")
         except OSError:
             # Without the ignore list a commit could take secrets.
             logger.exception("could not set up instance history in %s", self._root)
             self._enabled = False
             return
+        head = self._git("rev-parse", "--verify", "--quiet", "HEAD", quiet=(1,))
         self._commit_all("boot: instance baseline")
+        if head is not None and head.returncode == 1 and not self._log(1):
+            # An empty instance still needs a commit the first turn can restore to.
+            self._commit("boot: instance baseline", "--allow-empty")
 
     def _commit_all(self, message: str) -> str | None:
         # One unaddable entry (a nested repo with no commit) must not stop the rest.
         self._git("add", "-A", "--ignore-errors")
+        self._unstage_ignored()
         return self._commit(message) if self._staged() else None
+
+    def _unstage_ignored(self) -> None:
+        # A .gitignore negation outranks info/exclude; command-line patterns don't.
+        excludes = (f"--exclude={pattern}" for pattern in IGNORED)
+        found = self._git("ls-files", "-z", "--cached", "--ignored", *excludes)
+        if found and (paths := [p for p in found.stdout.split("\0") if p]):
+            self._git("--literal-pathspecs", "rm", "--cached", "-f", "-q", "--", *paths)
 
     def _staged(self) -> bool:
         diff = self._git("diff", "--cached", "--quiet", quiet=(1,))
         return diff is not None and diff.returncode == 1
 
-    def _commit(self, message: str) -> str | None:
-        done = self._git(*_AS_CHIEF, "commit", "--quiet", "-m", message)
+    def _commit(self, message: str, *flags: str) -> str | None:
+        done = self._git(*_AS_CHIEF, "commit", "--quiet", "-m", message, *flags)
         if done is None or done.returncode != 0:
             return None
         sha = self._git("rev-parse", "--short", "HEAD")

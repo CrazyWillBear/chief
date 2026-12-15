@@ -35,19 +35,31 @@ async def history(tmp_path: Path) -> InstanceHistory:
 async def test_ensure_creates_repo_and_one_baseline(
     tmp_path: Path, history: InstanceHistory
 ) -> None:
-    assert (tmp_path / ".gitignore").is_file()
+    assert "secrets/" in (tmp_path / ".git/info/exclude").read_text().splitlines()
     assert count(tmp_path) == 1
     await history.ensure()
     assert count(tmp_path) == 1
 
 
-async def test_ensure_appends_to_an_existing_gitignore(tmp_path: Path) -> None:
-    write(tmp_path, ".gitignore", "mine\nsecrets/")
+async def test_ensure_appends_to_an_existing_exclude_file(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
+    write(tmp_path, ".git/info/exclude", "mine\nsecrets/")
     await InstanceHistory(tmp_path).ensure()
-    lines = (tmp_path / ".gitignore").read_text().splitlines()
+    lines = (tmp_path / ".git/info/exclude").read_text().splitlines()
     assert lines[:2] == ["mine", "secrets/"]
     assert lines.count("secrets/") == 1
     assert "*.db" in lines
+
+
+@pytest.mark.parametrize("gitignore", ["", "!secrets/\n!*.db\n!*.log\n"])
+async def test_a_turn_editing_gitignore_cannot_expose_private_files(
+    tmp_path: Path, history: InstanceHistory, gitignore: str
+) -> None:
+    write(tmp_path, ".gitignore", gitignore)
+    for name in ("secrets/k", "data/x.db", "data/chief.log"):
+        write(tmp_path, name)
+    await history.commit_turn("t1", "unignore")
+    assert git(tmp_path, "ls-files").splitlines() == [".gitignore"]
 
 
 async def test_private_and_noisy_files_are_never_tracked(tmp_path: Path) -> None:
@@ -67,7 +79,7 @@ async def test_private_and_noisy_files_are_never_tracked(tmp_path: Path) -> None
     await history.ensure()
     write(tmp_path, "notes.md")
     await history.commit_turn("t1", "note")
-    assert git(tmp_path, "ls-files").splitlines() == [".gitignore", "notes.md"]
+    assert git(tmp_path, "ls-files").splitlines() == ["notes.md"]
 
 
 async def test_commit_turn_without_a_change_commits_nothing(
@@ -132,6 +144,36 @@ async def test_rollback_the_whole_instance_leaves_ignored_files(
     assert not (tmp_path / "new.md").exists()
     assert (tmp_path / "secrets/k").read_text() == "key"
     assert git(tmp_path, "status", "--porcelain") == ""
+
+
+async def test_rollback_first_commits_outstanding_edits(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, "notes.md", "v1")
+    await history.commit_turn("t1", "one")
+    write(tmp_path, "notes.md", "v2")
+    sha = await history.commit_turn("t1", "two")
+    assert sha
+    write(tmp_path, "notes.md", "unsaved")
+    write(tmp_path, "new.md", "unsaved too")
+    await history.rollback(sha)
+    assert (tmp_path / "notes.md").read_text() == "v1"
+    saved = git(tmp_path, "rev-parse", "HEAD~1")
+    assert git(tmp_path, "show", f"{saved}:notes.md") == "unsaved"
+    assert git(tmp_path, "show", f"{saved}:new.md") == "unsaved too"
+
+
+async def test_rollback_restores_nothing_it_could_not_save(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, "notes.md", "v1")
+    sha = await history.commit_turn("t1", "one")
+    assert sha
+    write(tmp_path, "notes.md", "unsaved")
+    write(tmp_path, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n")
+    (tmp_path / ".git/hooks/pre-commit").chmod(0o755)
+    assert (await history.rollback(sha)).startswith("error: ")
+    assert (tmp_path / "notes.md").read_text() == "unsaved"
 
 
 async def test_rollback_refuses_bad_input(history: InstanceHistory) -> None:

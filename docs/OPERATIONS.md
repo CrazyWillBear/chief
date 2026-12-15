@@ -180,8 +180,8 @@ displays it.
 
 The instance dir is its own git repo, created at boot. Every turn that changes
 it gets one commit, `<thread>: <first line of the message>`; a boot commits
-anything left outstanding as `boot: instance baseline`. Never tracked (see
-`.gitignore` there): `secrets/`, databases, sockets, logs, `data/audit.jsonl`,
+anything left outstanding as `boot: instance baseline`. Never tracked (listed in
+its `.git/info/exclude`, which no turn or rollback restores): `secrets/`, databases, sockets, logs, `data/audit.jsonl`,
 the lock and caches. The code checkout is never committed to this way.
 
 ```
@@ -191,7 +191,8 @@ the lock and caches. The code checkout is never committed to this way.
 ```
 
 chief has the same as the `rollback` tool, which needs no approval card. A
-rollback is itself a commit, so it can be rolled back. A whole-instance one also
+rollback first commits any outstanding edits and is itself a commit, so it can
+be rolled back. A whole-instance one also
 reverts `config.yaml`, gate lists included (restart to apply).
 
 ## The service
