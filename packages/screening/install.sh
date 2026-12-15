@@ -5,11 +5,14 @@
 #
 # The done-check gates the restart, but config.yaml is gitignored — a bad
 # config write is NOT rolled back (the pre-restart config gate is the only
-# protection). Paths are
-# relative to the repo root.
+# protection).
+#
+# Sources come from this script's own dir; everything is written under the
+# cwd, the instance dir (~/.chief).
 set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
 
-src="packages/screening/skills/screening"
+src="$here/skills/screening"
 dst="skills/screening"
 mkdir -p "$dst"
 cp "$src/SKILL.md" "$dst/SKILL.md"

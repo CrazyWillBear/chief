@@ -4,7 +4,7 @@
 # Vendored from NousResearch/hermes-agent (MIT); adapted for chief.
 """Watch an RSS 2.0 or Atom feed; print new items to stdout, silent on empty.
 
-Run from chief's repo root via the shell tool (usually from a `schedule`
+Run from chief's instance dir via the shell tool (usually from a `schedule`
 prompt):
 
     uv run python skills/watchers/scripts/watch_rss.py \

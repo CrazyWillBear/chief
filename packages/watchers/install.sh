@@ -4,17 +4,19 @@
 # dir. Schedules are NOT created here — the agent wires those per-watcher
 # from the skill, on the owner's ask.
 #
-# Paths are relative to the repo root.
+# Sources come from this script's own dir; everything is written under the
+# cwd, the instance dir (~/.chief).
 set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
 
-src="packages/watchers/skills/watchers"
+src="$here/skills/watchers"
 dst="skills/watchers"
 mkdir -p "$dst/scripts"
 cp "$src/SKILL.md" "$dst/SKILL.md"
-cp packages/watchers/scripts/_watermark.py \
-  packages/watchers/scripts/watch_rss.py \
-  packages/watchers/scripts/watch_http_json.py \
-  packages/watchers/scripts/watch_github.py \
+cp "$here/scripts/_watermark.py" \
+  "$here/scripts/watch_rss.py" \
+  "$here/scripts/watch_http_json.py" \
+  "$here/scripts/watch_github.py" \
   "$dst/scripts/"
 
 mkdir -p data/watcher-state

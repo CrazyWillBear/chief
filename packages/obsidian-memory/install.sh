@@ -16,9 +16,12 @@
 #
 # The done-check gates the restart, but config.yaml is gitignored — a bad
 # config write is NOT rolled back (the pre-restart config gate is the only
-# protection). Paths are relative
-# to the repo root.
+# protection).
+#
+# Sources come from this script's own dir; everything is written under the
+# cwd, the instance dir (~/.chief).
 set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
 
 # Fail loud, first, if this Python cannot run the vector half of the index.
 # Recall is one SQLite file holding both halves, and the vector half is a
@@ -56,7 +59,7 @@ then
   exit 1
 fi
 
-src="packages/obsidian-memory/skills/obsidian-memory"
+src="$here/skills/obsidian-memory"
 dst="skills/obsidian-memory"
 mkdir -p "$dst"
 cp "$src/SKILL.md" "$dst/SKILL.md"
@@ -66,7 +69,7 @@ cp "$src/SKILL.md" "$dst/SKILL.md"
 # prompt in place, and a re-install must not silently revert their edits.
 mkdir -p classifiers
 if [ ! -f classifiers/memory-relevance.md ]; then
-  cp packages/obsidian-memory/classifiers/memory-relevance.md \
+  cp "$here/classifiers/memory-relevance.md" \
     classifiers/memory-relevance.md
   # Pin the interview-chosen gate model into the freshly seeded def. The source
   # already carries the default; rewrite the one frontmatter line so a custom

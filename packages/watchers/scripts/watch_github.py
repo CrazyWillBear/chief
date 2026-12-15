@@ -4,7 +4,7 @@
 # Vendored from NousResearch/hermes-agent (MIT); adapted for chief.
 """Watch GitHub activity — issues, pulls, releases, or commits — with dedup.
 
-Run from chief's repo root via the shell tool (usually from a `schedule`
+Run from chief's instance dir via the shell tool (usually from a `schedule`
 prompt):
 
     uv run python skills/watchers/scripts/watch_github.py --name <name> ...

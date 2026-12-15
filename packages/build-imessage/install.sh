@@ -13,9 +13,12 @@
 #
 # The done-check gates the restart, but config.yaml is gitignored — a bad
 # config write is NOT rolled back (the pre-restart config gate is the only
-# protection). Paths are
-# relative to the repo root.
+# protection).
+#
+# Sources come from this script's own dir; everything is written under the
+# cwd, the instance dir (~/.chief).
 set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
 
 # imsg — the CLI chief drives (via the shell tool) to send outbound iMessages
 # to any recipient and read/search conversations on demand; the core adapter
@@ -41,7 +44,7 @@ esac
 
 # Copy both skills verbatim: build-imessage (channel policy) + imsg (CLI usage).
 for skill in build-imessage imsg; do
-  src="packages/build-imessage/skills/$skill"
+  src="$here/skills/$skill"
   dst="skills/$skill"
   mkdir -p "$dst"
   cp "$src/SKILL.md" "$dst/SKILL.md"
