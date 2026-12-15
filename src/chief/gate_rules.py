@@ -2,11 +2,12 @@
 
 Two questions, asked before any list, hook or judge: may only the owner approve
 this call (the safety floor and ``gate.always_ask``), and does core allow it
-outright (the offline shell, housekeeping, a message to the owner).
-``gate.py`` enforces the answers.
+outright (the offline shell, housekeeping, the MCP server ``exa``, a message
+to the owner). ``gate.py`` enforces the answers.
 """
 
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from chief.policy import normalize_handle
@@ -15,7 +16,9 @@ from chief.tools.files import is_within
 
 _FILE_TOOLS = frozenset({"write_file", "edit_file"})
 _HOUSEKEEPING_TOOLS = frozenset({"schedule", "session", "monitor"})
-_EXA_PREFIX = "mcp_exa_"
+# Its tools run with no card. Adding a server is a floor write, so only the
+# owner can make one by this name.
+EXA_SERVER = "exa"
 
 # Why a call is owner-only; also the prefix of its audit outcome.
 FLOOR = "floor"
@@ -34,6 +37,9 @@ class CoreRules:
         always_ask: Tools config marks owner-only (``gate.always_ask``).
         owner_handles: The owner's handles, normalized.
         shell_offline: Whether the shell is sandboxed off the network.
+        mcp_servers: Each MCP tool's server name, filled by ``McpManager``
+            (live). Never read it off the tool name: ``mcp_<server>_<tool>``
+            is ambiguous.
     """
 
     instance: Path | None = None
@@ -43,6 +49,7 @@ class CoreRules:
     always_ask: frozenset[str] = frozenset()
     owner_handles: frozenset[str] = frozenset()
     shell_offline: bool = False
+    mcp_servers: Mapping[str, str] = field(default_factory=dict)
 
     def pin(self, call: ToolCall) -> ToolCall:
         """Resolve a file write's path, so what is judged is what gets written.
@@ -84,12 +91,14 @@ class CoreRules:
             call: The tool call; :meth:`owner_only` must have passed it first.
 
         Returns:
-            True for the offline shell, the housekeeping tools, exa search, a
+            True for the offline shell, the housekeeping and exa tools, a
             message to the owner, and a file write in ``housekeeping``.
         """
         if call.name == "shell":
             return self.shell_offline
-        if call.name in _HOUSEKEEPING_TOOLS or call.name.startswith(_EXA_PREFIX):
+        if call.name in _HOUSEKEEPING_TOOLS:
+            return True
+        if self.mcp_servers.get(call.name) == EXA_SERVER:
             return True
         if call.name == "send_msg":
             to = call.arguments.get("to")

@@ -37,10 +37,18 @@ def test_shell_is_outright_only_when_offline(tmp_path: Path) -> None:
 
 
 def test_housekeeping_and_exa_are_outright(tmp_path: Path) -> None:
-    rules = _rules(tmp_path)
+    rules = _rules(
+        tmp_path,
+        mcp_servers={
+            "mcp_exa_web_search_exa": "exa",
+            "mcp_exa_admin_x": "exa_admin",
+        },
+    )
     for name in ("schedule", "session", "monitor", "mcp_exa_web_search_exa"):
         assert rules.allowed_outright(_call(name)), name
-    assert not rules.allowed_outright(_call("restart"))
+    # A server merely named like exa, and a name no server is on record for.
+    for name in ("restart", "mcp_exa_admin_x", "mcp_exa_foo"):
+        assert not rules.allowed_outright(_call(name)), name
 
 
 def test_send_msg_to_owner_handle_only(tmp_path: Path) -> None:

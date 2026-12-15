@@ -91,7 +91,9 @@ path the shell can write and then opens it must do the same.
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `schedule` / `session` /
-   `monitor`, exa search (`mcp_exa_*`), `send_msg` to an owner handle, and
+   `monitor`, the tools of the MCP server named `exa`
+   (judged by which server registered the tool, never by its name; adding or
+   renaming a server is a floor change), `send_msg` to an owner handle, and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/`, `data/system.md` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is

@@ -221,7 +221,15 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     read_only = prepare_read_only(config, root)
     blocked, sandbox, shell_service = await build_shell(config, root, read_only)
     offline = sandbox.problem is None
-    rules = core_rules(config, root, read_only, blocked, shell_offline=offline)
+    mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's
+    rules = core_rules(
+        config,
+        root,
+        read_only,
+        blocked,
+        shell_offline=offline,
+        mcp_servers=mcp_servers,
+    )
     gate = build_gate(config, rules)
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)
@@ -285,7 +293,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)
-    mcp_manager, mcp_configs, broker = build_mcp(config, core, commands, gate.audit)
+    mcp_manager, mcp_configs, broker = build_mcp(
+        config, core, commands, gate.audit, mcp_servers
+    )
     adapters = build_adapters(
         config, core, store, commands, gate.approvals, broker, sandbox.problem
     )

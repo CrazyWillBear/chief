@@ -886,6 +886,7 @@ def _box(tmp_path: Path, **overrides: object) -> CoreRules:
         "always_ask": frozenset({"vault_rotate"}),
         "owner_handles": frozenset({"15551234567"}),
         "shell_offline": True,
+        "mcp_servers": {"mcp_exa_search": "exa"},
     }
     return CoreRules(**{**defaults, **overrides})  # type: ignore[arg-type]
 
@@ -927,6 +928,17 @@ async def test_owner_send_exa_and_housekeeping_run_without_card(
         assert await gated.dispatch(call) == "ran:"
     assert questions == [] and seen == []
     assert _outcomes(tmp_path) == ["core:allow"] * 4
+
+
+async def test_an_exa_named_tool_no_server_is_on_record_for_cards(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path, Approval.ONCE, rules=_box(tmp_path, mcp_servers={})
+    )
+    call = ToolCall(id="1", name="mcp_exa_search", arguments={})
+    assert await gated.dispatch(call) == pending_text(1)
+    assert len(questions) == 1
 
 
 async def test_floor_call_cards_with_star_and_hook_allow(tmp_path: Path) -> None:

@@ -8,7 +8,7 @@ paths is on the gate's floor (:func:`core_rules`).
 
 import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from chief.agent.prompt import INSTRUCTIONS_PATH, SYSTEM_PROMPT_PATH
@@ -138,6 +138,7 @@ def core_rules(
     blocked: Sequence[Path],
     *,
     shell_offline: bool,
+    mcp_servers: Mapping[str, str],
 ) -> CoreRules:
     """Build the gate's core rules for this box.
 
@@ -147,6 +148,7 @@ def core_rules(
         read_only: The shell's read-only paths; writing one is owner-only too.
         blocked: ``shell.blocked_paths`` dirs.
         shell_offline: Whether the shell is sandboxed off the network.
+        mcp_servers: Each MCP tool's server name, filled after boot (live).
 
     Returns:
         The rules.
@@ -170,4 +172,5 @@ def core_rules(
             normalize_handle(h) for h in config.imessage_owner_handles if h.strip()
         ),
         shell_offline=shell_offline,
+        mcp_servers=mcp_servers,
     )

@@ -139,7 +139,13 @@ def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
     read_only = prepare_read_only(config, tmp_path)
     blocked = (tmp_path / "keys",)
 
-    rules = core_rules(config, tmp_path, read_only, blocked, shell_offline=True)
+    servers: dict[str, str] = {}
+
+    rules = core_rules(
+        config, tmp_path, read_only, blocked, shell_offline=True, mcp_servers=servers
+    )
+
+    assert rules.mcp_servers is servers  # the manager fills it after boot
 
     assert rules.instance == tmp_path
     assert {
