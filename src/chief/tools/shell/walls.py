@@ -1,0 +1,125 @@
+"""The arguments that build the shell sandbox's walls, per platform tool.
+
+All paths come in already resolved, except the sockets ``bwrap`` masks by name.
+"""
+
+import os
+from collections.abc import Sequence
+from pathlib import Path
+
+#: Host daemons that resolve names for whoever can reach their socket, so a
+#: shell with no network of its own could still send data out in DNS lookups.
+SYSTEM_RESOLVERS = (
+    Path("/run/systemd/resolve"),
+    Path("/run/dbus/system_bus_socket"),
+    Path("/run/nscd/socket"),
+)
+
+
+def renamable_ancestors(read_only: Sequence[Path]) -> list[Path]:
+    """The directories that could be renamed to get around a read-only path.
+
+    Args:
+        read_only: Resolved paths the shell may not change.
+
+    Returns:
+        Their ancestors whose parent is writable, shallowest first, leaving out
+        any already inside a read-only path.
+    """
+    found = {
+        ancestor
+        for path in read_only
+        for ancestor in path.parents
+        if ancestor.parent != ancestor
+        and os.access(ancestor.parent, os.W_OK)
+        and not any(ancestor.is_relative_to(wall) for wall in read_only)
+    }
+    return sorted(found, key=lambda p: (len(p.parts), p))
+
+
+def macos_args(
+    hidden: Sequence[Path], sockets: Sequence[Path], read_only: Sequence[Path]
+) -> list[str]:
+    """sandbox-exec params and profile.
+
+    Args:
+        hidden: Directories to make unreadable.
+        sockets: Unix sockets to deny connecting to.
+        read_only: Paths to make unwritable.
+
+    Returns:
+        The arguments following ``sandbox-exec``.
+    """
+    ancestors = renamable_ancestors(read_only)
+    named = (("P", hidden), ("S", sockets), ("R", read_only), ("A", ancestors))
+    params = [
+        arg
+        for prefix, paths in named
+        for i, p in enumerate(paths)
+        for arg in ("-D", f"{prefix}{i}={p}")
+    ]
+    subpaths = " ".join(f'(subpath (param "P{i}"))' for i in range(len(hidden)))
+    # By path, so moving, hardlinking, or cloning a key out (giving it a path
+    # outside the rule) must be denied too, not just reading it.
+    profile = (
+        "(version 1)(allow default)"
+        f"(deny file-read-data file-write* file-link file-clone {subpaths})"
+        "(deny signal (target others))"
+    )
+    for i in range(len(read_only)):
+        profile += f'(deny file-write* (subpath (param "R{i}")))'
+    # literal, not subpath: the directory itself can't be renamed or removed,
+    # while files inside it stay writable.
+    for i in range(len(ancestors)):
+        profile += f'(deny file-write* (literal (param "A{i}")))'
+    # DNS is answered by a system service, so denying sockets isn't enough.
+    profile += (
+        "(deny network-outbound)"
+        '(deny mach-lookup (global-name "com.apple.dnssd.service"))'
+    )
+    for i in range(len(sockets)):
+        profile += (
+            "(deny network-outbound "
+            f'(remote unix-socket (path-literal (param "S{i}"))))'
+        )
+    return [*params, "-p", profile]
+
+
+def linux_args(
+    hidden: Sequence[Path], sockets: Sequence[Path], read_only: Sequence[Path]
+) -> list[str]:
+    """Bwrap args: own pid and net space, read-only binds, hidden dirs masked.
+
+    Args:
+        hidden: Directories to mask with an empty read-only tmpfs.
+        sockets: Unix sockets to mask.
+        read_only: Existing paths to bind read-only.
+
+    Returns:
+        The arguments following ``bwrap``.
+    """
+    # --unshare-pid: the shell can't signal (or see) the daemon. --die-with-
+    # parent: a timeout that kills bwrap takes everything inside with it.
+    args = ["--dev-bind", "/", "/", "--unshare-pid", "--unshare-net"]
+    args += ["--die-with-parent", "--proc", "/proc"]
+    # A directory bound onto itself is a mount point, so renaming it fails
+    # (EBUSY) and the read-only path under it can't be swapped out. These come
+    # first: a later recursive bind would cover the read-only mounts.
+    for ancestor in renamable_ancestors(read_only):
+        args += ["--bind", str(ancestor), str(ancestor)]
+    for path in read_only:
+        args += ["--ro-bind", str(path), str(path)]
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    dirs = [*hidden, *(p for p in SYSTEM_RESOLVERS if p.is_dir())]
+    files = [p for p in sockets if p.exists()]
+    files += [p for p in SYSTEM_RESOLVERS if p.exists() and not p.is_dir()]
+    if runtime:
+        dirs += [d for d in (Path(runtime) / "systemd",) if d.is_dir()]
+        files += [f for f in (Path(runtime) / "bus",) if f.exists()]
+    for d in dirs:
+        # Read-only, so a write fails loudly instead of landing in a scratch
+        # layer that vanishes when the shell restarts.
+        args += ["--tmpfs", str(d), "--remount-ro", str(d)]
+    for f in files:
+        args += ["--ro-bind", "/dev/null", str(f)]
+    return args

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import subprocess
 from pathlib import Path
 
@@ -16,20 +17,31 @@ from chief.tools.shell.sandbox import (
     sandbox_prefix,
 )
 from chief.tools.shell.service import ShellService
+from chief.tools.shell.walls import renamable_ancestors
 
 
 def _which(name: str) -> str:
     return f"/usr/bin/{name}"
 
 
+def _resolvers(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
+    monkeypatch.setattr("chief.tools.shell.walls.SYSTEM_RESOLVERS", paths)
+
+
+def _pairs(prefix: tuple[str, ...], flag: str) -> list[str]:
+    """The destinations of every ``flag SRC DEST`` mount in the prefix."""
+    return [prefix[i + 2] for i, arg in enumerate(prefix) if arg == flag]
+
+
 def test_macos_prefix_denies_dirs_socket_and_signals(tmp_path: Path) -> None:
     a, b, sock = tmp_path / "secrets", tmp_path / "ssh", tmp_path / "chief.sock"
     prefix = sandbox_prefix((a, b), (sock,), ("OPENROUTER_API_KEY",), "darwin", _which)
-    assert prefix[:5] == (
+    assert prefix[:6] == (
         "/usr/bin/env",
         "-u",
         "OPENROUTER_API_KEY",
         f"{SANDBOXED_ENV}=1",
+        "UV_NO_SYNC=1",
         "/usr/bin/sandbox-exec",
     )
     assert f"P0={a.resolve()}" in prefix and f"P1={b.resolve()}" in prefix
@@ -47,6 +59,7 @@ def test_linux_prefix_isolates_pids_and_masks_read_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    _resolvers(monkeypatch)
     folder = tmp_path / "secrets"
     sock = tmp_path / "chief.sock"
     sock.write_text("")
@@ -54,11 +67,13 @@ def test_linux_prefix_isolates_pids_and_masks_read_only(
     assert prefix == (
         "/usr/bin/env",
         f"{SANDBOXED_ENV}=1",
+        "UV_NO_SYNC=1",
         "/usr/bin/bwrap",
         "--dev-bind",
         "/",
         "/",
         "--unshare-pid",
+        "--unshare-net",
         "--die-with-parent",
         "--proc",
         "/proc",
@@ -82,6 +97,85 @@ def test_linux_prefix_hides_the_user_bus_and_systemd(
     prefix = sandbox_prefix((), (), (), "linux", _which)
     assert str(tmp_path / "systemd") in prefix
     assert prefix[prefix.index(str(tmp_path / "bus")) - 1] == "/dev/null"
+
+
+def test_linux_prefix_binds_ancestors_then_read_only(tmp_path: Path) -> None:
+    inst, code = tmp_path / "inst", tmp_path / "code"
+    inst.mkdir()
+    (code / "sub").mkdir(parents=True)
+    (inst / "config.yaml").write_text("a: 1\n")
+    prefix = sandbox_prefix(
+        (),
+        platform="linux",
+        which=_which,
+        read_only=(inst / "config.yaml", code, code / "sub"),
+    )
+    ancestors, walls = _pairs(prefix, "--bind"), _pairs(prefix, "--ro-bind")
+    assert str(inst) in ancestors and str(tmp_path) in ancestors
+    assert not any(Path(a).is_relative_to(code) for a in ancestors)
+    assert str(inst / "config.yaml") in walls and str(code) in walls
+    last_bind = max(i for i, arg in enumerate(prefix) if arg == "--bind")
+    assert last_bind < prefix.index("--ro-bind")
+
+
+def test_linux_masks_system_resolvers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    folder, sock = tmp_path / "resolve", tmp_path / "nscd.socket"
+    folder.mkdir()
+    sock.write_text("")
+    _resolvers(monkeypatch, folder, sock, tmp_path / "absent")
+    prefix = sandbox_prefix((), platform="linux", which=_which)
+    at = prefix.index("--tmpfs")
+    assert prefix[at : at + 4] == ("--tmpfs", str(folder), "--remount-ro", str(folder))
+    assert prefix[prefix.index(str(sock)) - 2 :][:2] == ("--ro-bind", "/dev/null")
+    assert str(tmp_path / "absent") not in prefix
+
+
+def test_macos_prefix_walls(tmp_path: Path) -> None:
+    (tmp_path / "code").mkdir()
+    (tmp_path / "config.yaml").write_text("")
+    prefix = sandbox_prefix(
+        (),
+        platform="darwin",
+        which=_which,
+        read_only=(tmp_path / "code", tmp_path / "config.yaml"),
+    )
+    profile = prefix[prefix.index("-p") + 1]
+    assert "(deny network-outbound)" in profile
+    assert '(deny mach-lookup (global-name "com.apple.dnssd.service"))' in profile
+    assert '(deny file-write* (subpath (param "R0")))' in profile
+    assert '(deny file-write* (subpath (param "R1")))' in profile
+    assert '(deny file-write* (literal (param "A0")))' in profile
+    assert f"R0={(tmp_path / 'code').resolve()}" in prefix
+    assert f"R1={(tmp_path / 'config.yaml').resolve()}" in prefix
+    defined = {arg.partition("=")[0] for arg in prefix if "=" in arg}
+    for name in ("R", "A"):
+        for i in range(profile.count(f'(param "{name}')):
+            assert f"{name}{i}" in defined
+    assert f"A0={renamable_ancestors([tmp_path / 'code'])[0]}" in prefix
+
+
+def test_renamable_ancestors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    code, inst = home / "code", home / "inst"
+    (code / "packages").mkdir(parents=True)
+    inst.mkdir()
+    real_access = os.access
+    monkeypatch.setattr(
+        os,
+        "access",
+        lambda path, mode: Path(path) != tmp_path and real_access(path, mode),
+    )
+    found = renamable_ancestors(
+        [code, inst / "config.yaml", code / "packages" / "p", home / "code.yaml"]
+    )
+    assert [len(p.parts) for p in found] == sorted(len(p.parts) for p in found)
+    assert inst in found
+    assert Path("/") not in found
+    assert home not in found  # its parent is not writable: it can't be renamed
+    assert not any(p.is_relative_to(code) for p in found)
 
 
 def test_no_sandbox_tool_means_no_prefix(tmp_path: Path) -> None:
