@@ -1,0 +1,161 @@
+"""The instance history: a git repo committed per turn, restorable per file."""
+
+from pathlib import Path
+
+import pytest
+
+from chief.gitrun import run_git
+from chief.home import code_dir
+from chief.instance_git import InstanceHistory
+
+
+def git(root: Path, *args: str) -> str:
+    done = run_git(root, *args, timeout=30)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def count(root: Path) -> int:
+    return int(git(root, "rev-list", "--count", "HEAD"))
+
+
+def write(root: Path, name: str, content: str = "x") -> None:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+
+
+@pytest.fixture
+async def history(tmp_path: Path) -> InstanceHistory:
+    history = InstanceHistory(tmp_path)
+    await history.ensure()
+    return history
+
+
+async def test_ensure_creates_repo_and_one_baseline(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    assert (tmp_path / ".gitignore").is_file()
+    assert count(tmp_path) == 1
+    await history.ensure()
+    assert count(tmp_path) == 1
+
+
+async def test_ensure_appends_to_an_existing_gitignore(tmp_path: Path) -> None:
+    write(tmp_path, ".gitignore", "mine\nsecrets/")
+    await InstanceHistory(tmp_path).ensure()
+    lines = (tmp_path / ".gitignore").read_text().splitlines()
+    assert lines[:2] == ["mine", "secrets/"]
+    assert lines.count("secrets/") == 1
+    assert "*.db" in lines
+
+
+async def test_private_and_noisy_files_are_never_tracked(tmp_path: Path) -> None:
+    hidden = (
+        "secrets/openrouter_api_key",
+        "data/x.db",
+        "data/x.db-wal",
+        "data/chief.log",
+        "data/audit.jsonl",
+        "data/chief.lock",
+        "lib/__pycache__/a.pyc",
+        ".venv/pyvenv.cfg",
+    )
+    for name in hidden:
+        write(tmp_path, name)
+    history = InstanceHistory(tmp_path)
+    await history.ensure()
+    write(tmp_path, "notes.md")
+    await history.commit_turn("t1", "note")
+    assert git(tmp_path, "ls-files").splitlines() == [".gitignore", "notes.md"]
+
+
+async def test_commit_turn_without_a_change_commits_nothing(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    assert await history.commit_turn("t1", "just chat") is None
+    assert count(tmp_path) == 1
+
+
+async def test_commit_turn_names_the_thread_and_first_line(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, "notes.md")
+    sha = await history.commit_turn("t1", "\n  write   the\tnote " + "y" * 90 + "\nno")
+    assert sha == git(tmp_path, "rev-parse", "--short", "HEAD")
+    subject = git(tmp_path, "log", "-1", "--format=%s")
+    assert subject == "t1: " + ("write the note " + "y" * 90)[:72]
+    assert await history.recent(1) == [f"{sha} {subject}"]
+
+
+async def test_a_nested_repo_without_commits_does_not_block_the_rest(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    git(tmp_path, "init", "-q", "scratch")
+    write(tmp_path, "scratch/a")
+    write(tmp_path, "notes.md")
+    assert await history.commit_turn("t1", "note") is not None
+    assert "notes.md" in git(tmp_path, "ls-files").splitlines()
+
+
+async def test_rollback_one_file(tmp_path: Path, history: InstanceHistory) -> None:
+    write(tmp_path, "notes.md", "v1")
+    await history.commit_turn("t1", "one")
+    write(tmp_path, "notes.md", "v2")
+    write(tmp_path, "other.md", "o")
+    sha = await history.commit_turn("t1", "two")
+    assert sha
+    result = await history.rollback(sha, "notes.md")
+    assert result == f"restored notes.md to before {sha}"
+    assert (tmp_path / "notes.md").read_text() == "v1"
+    assert (tmp_path / "other.md").exists()
+    assert count(tmp_path) == 4
+    assert await history.rollback(sha, "notes.md") == "nothing to restore"
+    # A file that did not exist before that turn is deleted.
+    await history.rollback(sha, "other.md")
+    assert not (tmp_path / "other.md").exists()
+    assert count(tmp_path) == 5
+
+
+async def test_rollback_the_whole_instance_leaves_ignored_files(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, "notes.md", "v1")
+    await history.commit_turn("t1", "one")
+    write(tmp_path, "notes.md", "v2")
+    write(tmp_path, "new.md")
+    sha = await history.commit_turn("t1", "two")
+    assert sha
+    write(tmp_path, "secrets/k", "key")
+    assert await history.rollback(sha) == f"restored the instance to before {sha}"
+    assert (tmp_path / "notes.md").read_text() == "v1"
+    assert not (tmp_path / "new.md").exists()
+    assert (tmp_path / "secrets/k").read_text() == "key"
+    assert git(tmp_path, "status", "--porcelain") == ""
+
+
+async def test_rollback_refuses_bad_input(history: InstanceHistory) -> None:
+    head = (await history.recent(1))[0].split()[0]
+    for commit, path in (
+        ("deadbeef", None),
+        ("--help", None),
+        (head, "/etc/passwd"),
+        (head, "../x"),
+        (head, None),  # the baseline has nothing before it
+    ):
+        assert (await history.rollback(commit, path)).startswith("error: ")
+
+
+@pytest.mark.parametrize("root", [code_dir(), code_dir() / "src"])
+async def test_never_touches_the_code_checkout(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("git ran in the code checkout")
+
+    monkeypatch.setattr("chief.instance_git.run_git", forbidden)
+    history = InstanceHistory(root)
+    await history.ensure()
+    assert await history.commit_turn("t1", "x") is None
+    assert await history.recent() == []
+    assert (await history.rollback("HEAD")).startswith("error: ")
