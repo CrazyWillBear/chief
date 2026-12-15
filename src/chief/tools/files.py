@@ -73,33 +73,46 @@ _EDIT_SPEC = ToolSpec(
 )
 
 
-def _is_hidden(path: Path, hidden: Sequence[Path]) -> bool:
-    """True when ``path`` is, or is inside, any ``hidden`` directory.
+def is_within(path: Path, roots: Sequence[Path]) -> bool:
+    """Whether ``path`` is, or is inside, any of ``roots``.
 
-    Compared by identity, not by path text: a string check misses a differently
-    cased spelling on a case-insensitive disk (macOS) and firmlinks. A hardlink
-    to a hidden file elsewhere is caught by comparing against every inode in it.
+    Args:
+        path: The file or directory in question; it need not exist.
+        roots: Directories (or files); they need not exist either.
+
+    Returns:
+        True when the resolved path is under a resolved root, or it or one of
+        its parents is the same file as a root (device + inode).
     """
-    dirs = []
-    for folder in hidden:
-        try:
-            dirs.append(folder.stat())
-        except OSError:
-            continue  # absent: nothing to protect
-    if not dirs:
-        return False
+    # Identity too, not just text: a string check misses a differently cased
+    # spelling on a case-insensitive disk (macOS) and firmlinks.
     target = path.resolve()
+    if any(target.is_relative_to(root.resolve()) for root in roots):
+        return True
+    stats = []
+    for root in roots:
+        try:
+            stats.append(root.stat())
+        except OSError:
+            continue  # absent: only the path test above can match it
     for candidate in (target, *target.parents):
         try:
             stat = candidate.stat()
         except OSError:
             continue  # this part doesn't exist (yet); keep walking up
-        if any(os.path.samestat(stat, d) for d in dirs):
+        if any(os.path.samestat(stat, d) for d in stats):
             return True
+    return False
+
+
+def _is_hidden(path: Path, hidden: Sequence[Path]) -> bool:
+    """Also true for a hardlink elsewhere to a file in a ``hidden`` directory."""
+    if is_within(path, hidden):
+        return True
     # ponytail: rescans the hidden dirs per call; fine for a handful of keys,
     # cache the inode set if one of them ever gets large.
     try:
-        here = target.stat()
+        here = path.resolve().stat()
     except OSError:
         return False
     return any(

@@ -6,7 +6,7 @@ import pytest
 
 from chief.provider.base import ToolCall
 from chief.tools import ToolRegistry
-from chief.tools.files import register_file_tools
+from chief.tools.files import is_within, register_file_tools
 
 
 def make_registry(root: Path) -> ToolRegistry:
@@ -186,3 +186,25 @@ async def test_blocked_dirs_are_refused_like_secrets(tmp_path: Path) -> None:
         result = await registry.dispatch(ToolCall(id="1", name=name, arguments=args))
         assert result.startswith("error:") and "PRIVATE" not in result
     assert (ssh / "id_ed25519").read_text() == "PRIVATE-KEY"
+
+
+# --- is_within ----------------------------------------------------------------
+
+
+def test_is_within_by_identity_and_symlink(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(root / "sub")
+    assert is_within(root / "sub" / "new.txt", (root,))
+    assert is_within(tmp_path / "link" / "new.txt", (root,))
+    assert is_within(root, (root,))
+
+
+def test_is_within_a_root_that_does_not_exist_yet(tmp_path: Path) -> None:
+    assert is_within(tmp_path / "later" / "x.md", (tmp_path / "later",))
+
+
+def test_is_within_outside_is_false(tmp_path: Path) -> None:
+    (tmp_path / "root").mkdir()
+    assert not is_within(tmp_path / "other" / "x", (tmp_path / "root",))
+    assert not is_within(tmp_path / "root" / ".." / "x", (tmp_path / "root",))
