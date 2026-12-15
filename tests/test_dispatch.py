@@ -709,7 +709,7 @@ async def test_wake_runs_a_turn_when_no_restart_is_pending(
     assert InflightLog(tmp_path).take_interrupted() == []
 
 
-async def test_chat_on_the_web_channel_never_answers_a_card(
+async def test_text_typed_in_the_cockpit_never_answers_a_card(
     store: MessageStore,
 ) -> None:
     approvals = ApprovalBroker()
@@ -718,7 +718,8 @@ async def test_chat_on_the_web_channel_never_answers_a_card(
     async def send(card: Card) -> None:
         pass
 
-    card = await approvals.park("web:main", lambda n: "ok?", send)
-    typed = Message(channel="web", sender="owner", thread_key="web:main", text="yes")
+    card = await approvals.park("cli:t", lambda n: "ok?", send)
+    typed = Message("cli", "owner", "cli:t", "yes", from_cockpit=True)
     assert dispatcher.resolve_approval(typed) is False
-    assert approvals.pending("web:main") == [card]
+    assert approvals.pending("cli:t") == [card]
+    assert dispatcher.resolve_approval(owner_message("yes")) is True

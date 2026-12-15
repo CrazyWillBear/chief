@@ -238,8 +238,9 @@ class Dispatcher:
         """Consume a message as an approval answer if a card is pending.
 
         Only the owner answers: a stranger's "yes" on a thread with a pending
-        card (theirs, or a group's) is never consumed as an approval. Text on
-        the web channel never answers either; the cockpit has buttons.
+        card (theirs, or a group's) is never consumed as an approval. Text typed
+        in the web cockpit never answers either, whatever the thread's channel;
+        the cockpit has buttons.
 
         Args:
             message: The inbound message.
@@ -251,11 +252,7 @@ class Dispatcher:
         # calls this in its poll/route stage, before enqueuing the row, so the
         # owner's answer bypasses the head-of-line-blocked turn it must unblock
         # (queuing behind it is the approval deadlock).
-        if (
-            self._approvals is None
-            or message.sender != OWNER
-            or message.channel == WEB_CHANNEL
-        ):
+        if self._approvals is None or message.sender != OWNER or message.from_cockpit:
             return False
         return self._approvals.resolve(message.thread_key, message.text)
 

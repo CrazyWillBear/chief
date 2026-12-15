@@ -188,8 +188,9 @@ open card to a late watcher, and `approval_resolved` clears it.
 
 **Two ways to answer, first one wins.** The cockpit's buttons `POST /approve
 {id, answer, reason}`, which answers that card. On `cli` and iMessage a typed
-reply answers the **newest** open card on the thread; a message on the `web`
-channel never answers one. A second answer is a no-op (the route reports 409).
+reply answers the **newest** open card on the thread; text typed in the web
+cockpit, on any thread, never answers one (`Message.from_cockpit`). A second
+answer is a no-op (the route reports 409).
 
 **Storage: none — purely in-memory.** Open cards do not survive a restart, chief
 is not told, and numbering starts over at 1.

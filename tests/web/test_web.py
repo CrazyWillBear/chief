@@ -217,6 +217,22 @@ async def test_send_while_a_card_is_pending_queues_and_leaves_it_open(
     assert approvals.pending("web:main") == [card]
 
 
+async def test_send_on_a_cli_thread_while_a_card_is_pending_leaves_it_open(
+    web: WebParts,
+) -> None:
+    """Cockpit text runs on the thread's own channel, yet still answers no card."""
+    client, _, _, store, _, _, approvals = web
+    await store.ensure_session("cli:t", "cli")
+    card = await approvals.park("cli:t", lambda n: "ok?", _noop_send)
+    await login(client)
+    response = await client.post("/send", json={"thread": "cli:t", "text": "yes"})
+    assert response.text == "queued"
+    await asyncio.sleep(0)
+    [message] = HANDLED
+    assert (message.channel, message.from_cockpit) == ("cli", True)
+    assert approvals.pending("cli:t") == [card]
+
+
 async def test_slash_command_send_says_command_and_never_injects(
     web: WebParts,
 ) -> None:

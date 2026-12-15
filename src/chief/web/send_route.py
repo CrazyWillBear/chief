@@ -61,7 +61,11 @@ def build_send_route(
             )
         text = str(body["text"])
         message = Message(
-            channel=channel, sender=OWNER, thread_key=thread_key, text=text
+            channel=channel,
+            sender=OWNER,
+            thread_key=thread_key,
+            text=text,
+            from_cockpit=True,
         )
         loop = asyncio.get_running_loop()
 
