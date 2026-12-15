@@ -26,6 +26,8 @@ class Message:
     monitor reads its thread from that record and finds the event exactly.
     ``is_group`` is whether the channel knows the chat is a group (True), a
     one-to-one chat (False), or cannot tell (None, the default).
+    ``from_cockpit`` marks text typed in the web cockpit, which never answers an
+    approval card (the cockpit has buttons).
     """
 
     channel: str
@@ -37,6 +39,7 @@ class Message:
     store: str = field(default="", compare=False)
     rowid: int = field(default=0, compare=False)
     is_group: bool | None = field(default=None, compare=False)
+    from_cockpit: bool = field(default=False, compare=False)
 
 
 # The two senders that run a turn: the owner, and chief's own wakes (monitor,

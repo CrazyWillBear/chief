@@ -16,6 +16,7 @@ from chief.adapters.imessage_send import owner_send_guard
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
+from chief.approvals import PENDING_NOTE
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
@@ -38,9 +39,14 @@ from chief.cron.service import CronService
 from chief.cron.timing import parse_quiet_hours
 from chief.cron.updates import ensure_update_schedule
 from chief.daemon import App
-from chief.dispatch import Dispatcher
+from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import GatedTools
-from chief.gate_surface import approval_asker, card_pointer, channel_announcer
+from chief.gate_surface import (
+    approval_asker,
+    approval_parker,
+    card_pointer,
+    channel_announcer,
+)
 from chief.hooks.posttool import tool_screener
 from chief.hooks.pretool import tool_decider
 from chief.hub import ObserverHub
@@ -90,6 +96,7 @@ async def _build_agent_core(
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
+    post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
 
     def tools_factory(
         thread_key: str, channel: str, subagent: str | None = None
@@ -103,9 +110,11 @@ async def _build_agent_core(
             audit=gate.audit,
             context=context,
             ask=ask,
+            park=park if channel == WEB_CHANNEL else None,
             on_always=gate.allow_always,
             announce=announce if config.gate_announce and not subagent else None,
             pre_tool=pre_tool,
+            post_tool=post_tool,
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp
@@ -125,7 +134,7 @@ async def _build_agent_core(
         store=store,
         default_model=config.default_model,
         system_prompt=await boot_prompt(
-            store, skills.prompt_lines() + shell_prompt_line()
+            store, skills.prompt_lines() + shell_prompt_line() + PENDING_NOTE
         ),
         max_concurrent=config.max_concurrent_sessions,
         budget=budget,
@@ -148,6 +157,9 @@ async def _build_agent_core(
     )
     pointer = card_pointer(dispatcher, primary_target(config))
     ask = approval_asker(dispatcher, gate.approvals, audience, pointer)
+    park = approval_parker(
+        dispatcher, gate.approvals, dispatcher.wake, audience, pointer
+    )
     monitors = build_monitors(
         config, factory, bus, dispatcher.handle, classifier, screen
     )
@@ -160,8 +172,6 @@ async def _build_agent_core(
         clear_session=manager.clear,
     )
     idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
-    # Subagent turns get the same post_tool seam (core injection screen first).
-    post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
     return Core(
         budget,
         bus,
@@ -235,6 +245,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         blocked=blocked,
         model_aliases=model_aliases,
         ask=core.ask,
+        approvals=gate.approvals,
         router=peers.router,
         pool=peers.pool,
         owner_handles=config.imessage_owner_handles,

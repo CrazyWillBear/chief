@@ -2,9 +2,10 @@
 
 The reply body names what became of the message, so the client knows when its
 pending bubble resolves: ``queued`` and ``injected`` both stream an ``inbound``
-frame once the agent actually takes the text; ``answered`` (it resolved an
-approval card) and ``command`` (a slash command, answered without the text
-joining a turn verbatim) never do, so the client settles those itself.
+frame once the agent actually takes the text; ``command`` (a slash command,
+answered without the text joining a turn verbatim) never does, so the client
+settles it itself. Sent text never answers an approval card here: the cockpit
+answers cards by their buttons (``/approve``).
 """
 
 import asyncio
@@ -16,7 +17,6 @@ from starlette.routing import Route
 
 from chief.adapters.base import OWNER, HandleMessage, Inject, Message
 from chief.agent.restart_gate import TurnTicket
-from chief.approvals import ApprovalBroker
 from chief.persistence.store import MessageStore
 
 # An iMessage group's thread_key is an opaque 32-char hex chat id; a 1:1 key is
@@ -29,7 +29,6 @@ def build_send_route(
     default_channel: str,
     handle: HandleMessage,
     inject: Inject,
-    approvals: ApprovalBroker,
 ) -> Route:
     """Build the ``POST /send`` route.
 
@@ -42,7 +41,6 @@ def build_send_route(
         default_channel: Channel for a thread the store does not know.
         handle: Runs a queued message as a turn.
         inject: Offers text to a thread's running turn.
-        approvals: Broker whose pending card a reply may answer.
 
     Returns:
         The ``/send`` route.
@@ -62,10 +60,12 @@ def build_send_route(
                 "group threads are view-only — send with imsg", status_code=400
             )
         text = str(body["text"])
-        if approvals.resolve(thread_key, text):
-            return PlainTextResponse("answered", status_code=202)
         message = Message(
-            channel=channel, sender=OWNER, thread_key=thread_key, text=text
+            channel=channel,
+            sender=OWNER,
+            thread_key=thread_key,
+            text=text,
+            from_cockpit=True,
         )
         loop = asyncio.get_running_loop()
 

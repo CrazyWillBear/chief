@@ -210,7 +210,7 @@ def register_session_tools(
             # A no-op (same list, or clearing an empty one) needs no card.
             if globs is not None and globs != state.hidden(target):
                 if not await approve_hide(ask, context, target, globs):
-                    # DENY also covers an unanswered card (gate_text.card_denied).
+                    # ``ApprovalBroker.ask`` DENY also covers an unanswered card.
                     return "hide list not changed: it was not approved"
                 await state.set_hidden(target, globs)
             current = state.hidden(target)

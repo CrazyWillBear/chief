@@ -27,7 +27,8 @@ from chief.commands import CommandSet
 from chief.config import Config
 from chief.cron.service import CronService
 from chief.dispatch import Dispatcher
-from chief.gate import AskApproval, GatePolicy, load_approved, save_approved
+from chief.gate import AskApproval, GatePolicy
+from chief.gate_store import load_approved, save_approved
 from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub

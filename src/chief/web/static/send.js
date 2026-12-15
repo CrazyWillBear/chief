@@ -70,8 +70,6 @@ async function send(interrupt){
       const w = sentCmds[tk] || [], j = w.indexOf(cmd);
       if (j >= 0) w.splice(j, 1);
     }
-    /* a card answer: shown, but never streamed back or stored */
-    if (outcome && !cmd && tk === state.current) addEph("owner", text);
     if (!outcome){                              /* failed: keep the draft */
       if (cmd) dropEph(tk, cmd);
       if (!input.value){ input.value = text; fitInput(); }

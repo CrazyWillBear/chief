@@ -1,10 +1,12 @@
 
-/* approval card: mirrors a gray-zone tool call's card to this dashboard —
-   answering here resolves the same broker an origin-channel reply would */
-function addApproval(thread, question){
-  dropEmpty();
+/* approval card: mirrors a tool call's card to this dashboard — the buttons
+   answer it by number; typed text never does */
+function addApproval(thread, id, question){
+  dropEmpty(); resolveApproval(id);        /* a replay never doubles a card */
   const d = document.createElement("div"); d.className = "msg approval";
-  d.dataset.thread = thread;
+  d.dataset.thread = thread; d.dataset.id = id;
+  const reason = document.createElement("input");
+  reason.className = "approval-reason"; reason.placeholder = "reason (optional)";
   const btns = document.createElement("div"); btns.className = "approval-btns";
   [["yes", "approve"], ["always", "always allow"], ["no", "deny"]].forEach(
     ([answer, label]) => {
@@ -14,24 +16,18 @@ function addApproval(thread, question){
         [...btns.children].forEach((x) => x.disabled = true);
         await fetch("/approve", {method: "POST",
           headers: {"content-type": "application/json"},
-          body: JSON.stringify({thread, answer})});
+          body: JSON.stringify({id, answer, reason: reason.value})});
       };
       btns.appendChild(b);
     }
   );
-  d.append(span("who", "approval"), span(null, question), btns);
+  d.append(span("who", `approval #${id}`), span(null, question), reason, btns);
   log.appendChild(d); follow();
-  /* the server takes the next message as this card's answer, not a turn */
-  if (!input.dataset.ph) input.dataset.ph = input.placeholder;
-  input.placeholder = "typing here answers the approval card";
 }
 
-function resolveApproval(thread){
-  const card = log.querySelector(`.approval[data-thread="${CSS.escape(thread)}"]`);
+function resolveApproval(id){
+  const card = log.querySelector(`.approval[data-id="${CSS.escape(String(id))}"]`);
   if (card) card.remove();
-  if (input.dataset.ph){
-    input.placeholder = input.dataset.ph; delete input.dataset.ph;
-  }
 }
 
 /* ---- activity groups ---- */
