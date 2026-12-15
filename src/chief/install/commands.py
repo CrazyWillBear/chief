@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from chief.config import load_config
+from chief.home import chief_home, code_dir, enter_home
 from chief.install.account_steps import record_path
 from chief.install.cli import build_parser
 from chief.install.dedicated import setup_account
@@ -26,12 +27,12 @@ from chief.install.posture import chief_account, read_posture
 from chief.install.release import cut_release
 from chief.install.service import ServiceManager
 from chief.install.update import abort_update, update
-from chief.install.updatecheck import refresh
+from chief.install.updatecheck import STATUS_PATH, refresh
 from chief.install.wizard import WizardIO, run_wizard
 from chief.socket_client import send_once
 
 DEFAULT_CONFIG = Path("config.yaml")
-DEFAULT_CONFIG_TEMPLATE = Path("config.default.yaml")
+DEFAULT_CONFIG_TEMPLATE = code_dir() / "config.default.yaml"
 
 
 def ensure_config(
@@ -47,9 +48,7 @@ def ensure_config(
     Returns:
         ``True`` when a fresh copy was made.
     """
-    # config.yaml is gitignored: the wizard edits it in place, and were it
-    # tracked that would leave the tree permanently dirty, which the self-edit
-    # pipeline refuses to run against.
+    # config.yaml lives in the instance dir, so wizard edits never touch the checkout.
     if config_path.exists() or not template.exists():
         return False
     config_path.write_text(template.read_text())
@@ -80,6 +79,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
             io=WizardIO(),
             interactive=not args.non_interactive,
             report=args.report,
+            instance=chief_home(),
             **({"tree": args.tree} if args.tree else {}),
         )
         print(f"account: {setup.mode} ({setup.user}), session {setup.session}")
@@ -91,7 +91,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         if args.home:
             service = replace(service, home=args.home, uid=args.uid or service.uid)
         service.install(
-            repo_dir=args.repo, launcher=args.launcher, start=not args.no_start
+            instance=chief_home(), launcher=args.launcher, start=not args.no_start
         )
         print(
             f"autostart service written to {service.definition_path}"
@@ -139,7 +139,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
     if command == "check-updates":
         # Synchronous on purpose: the daemon's hook reads the cache this writes,
         # but someone typing the command wants an answer, not yesterday's.
-        status = refresh(args.repo)
+        status = refresh(args.repo, status_path=chief_home() / STATUS_PATH)
         if status is None:
             print("could not check: git did not answer (offline? auth?)")
             return 1
@@ -155,7 +155,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         return uninstall(
             service=ServiceManager.detect(),
             launcher=args.launcher,
-            repo_dir=args.repo,
+            instance=chief_home(),
             purge_data=args.purge_data,
             assume_yes=args.yes,
             remove_account=args.remove_account,
@@ -204,6 +204,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     args = build_parser().parse_args(argv)
     try:
+        enter_home()
         return _dispatch(args)
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 
 from chief.config import load_config
+from chief.home import chief_home
 from chief.install.account import DEFAULT_GROUP, DEFAULT_USER
 from chief.install.account_steps import Step, record_path, remove_steps
 from chief.install.dedicated import StepRunner, _run, default_step_runner
@@ -67,7 +68,7 @@ def uninstall(
     *,
     service: ServiceManager,
     launcher: Path,
-    repo_dir: Path,
+    instance: Path,
     purge_data: bool,
     assume_yes: bool,
     remove_account: bool = False,
@@ -87,7 +88,7 @@ def uninstall(
     Args:
         service: The autostart service to remove.
         launcher: The launcher script to delete.
-        repo_dir: The checkout whose ``data/`` and ``secrets/`` may be purged.
+        instance: The instance whose ``data/`` and ``secrets/`` may be purged.
         purge_data: Also delete ``data/`` and ``secrets/``.
         assume_yes: Skip confirmation; the account is then kept unless
             ``remove_account`` is set.
@@ -102,23 +103,23 @@ def uninstall(
         ``0`` on success, ``1`` if the owner declined the data purge, or asked
         for the account's removal and it was refused or a step failed.
     """
-    # The account is removed only on request: its home holds chief's own
-    # message store.
+    # The account is removed only on request: its home holds chief's instance
+    # and its own message store.
     if purge_data and not assume_yes:
         answer = confirm(
-            f"Delete {repo_dir / 'data'} and {repo_dir / 'secrets'} too? [y/N] "
+            f"Delete {instance / 'data'} and {instance / 'secrets'} too? [y/N] "
         )
         if answer.strip().lower() not in ("y", "yes"):
             say("aborted — nothing removed.")
             return 1
     record = record_path(service.platform)
-    account, refusal = _recorded(record, repo_dir / ACCOUNT_REPORT)
+    account, refusal = _recorded(record, instance / ACCOUNT_REPORT)
     service.uninstall()
     launcher.unlink(missing_ok=True)
     say("service + launcher removed.")
     if purge_data:
-        shutil.rmtree(repo_dir / "data", ignore_errors=True)
-        shutil.rmtree(repo_dir / "secrets", ignore_errors=True)
+        shutil.rmtree(instance / "data", ignore_errors=True)
+        shutil.rmtree(instance / "secrets", ignore_errors=True)
         say("data + secrets removed.")
     else:
         say("data + secrets kept (pass --purge-data to remove them).")
@@ -152,7 +153,19 @@ def uninstall(
         say(f"system account {user} not removed: {exc}.")
         return 1
     say(f"system account {user} removed.")
+    _drop_dangling_links(instance, say)
     return 0
+
+
+def _drop_dangling_links(instance: Path, say: Callable[[str], None]) -> None:
+    """Delete the links to the instance that left with the account's home."""
+    # The launcher names the moved instance, so the link the move left at the
+    # default path has to be looked for too. A link left there makes the next
+    # install.sh fail on `mkdir -p`.
+    for link in {instance, chief_home({})}:
+        if link.is_symlink() and not link.exists():
+            link.unlink()
+            say(f"removed the dangling link {link}.")
 
 
 def _recorded(record: Path, legacy: Path) -> tuple[tuple[str, int] | None, str | None]:
@@ -187,8 +200,8 @@ def _account_wanted(
         if assume_yes:
             return False
         answer = confirm(
-            f"Type {user} to delete that system account, its home and its "
-            "message store (anything else keeps it): "
+            f"Type {user} to delete that system account and its home, chief's "
+            "instance and message store included (anything else keeps it): "
         )
         return answer.strip() == user
     if remove_account:
@@ -196,6 +209,7 @@ def _account_wanted(
     if assume_yes:
         return False
     answer = confirm(
-        f"Delete the {user} system account, its home and its message store too? [y/N] "
+        f"Delete the {user} system account and its home (instance and message "
+        "store) too? [y/N] "
     )
     return answer.strip().lower() in ("y", "yes")

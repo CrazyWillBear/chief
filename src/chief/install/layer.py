@@ -197,7 +197,7 @@ def checkout_tree(repo_dir: Path, tree: str) -> None:
         GitError: Git failed.
     """
     # ``--reset`` overwrites a path the release starts tracking that the install
-    # holds untracked. The gitignored instance dirs are safe, but a new top-level
+    # holds untracked. The instance lives outside the checkout, but a new top-level
     # tracked file colliding with local scratch would be clobbered.
     git(repo_dir, "read-tree", "-u", "--reset", tree)
 

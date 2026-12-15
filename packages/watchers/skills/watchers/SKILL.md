@@ -18,13 +18,13 @@ monitor.
 ## The three scripts
 
 ```
-uv run python skills/watchers/scripts/watch_rss.py \
+uv run --project "$CHIEF_CODE" python skills/watchers/scripts/watch_rss.py \
   --name hn --url https://news.ycombinator.com/rss --max 5
 
-uv run python skills/watchers/scripts/watch_github.py \
+uv run --project "$CHIEF_CODE" python skills/watchers/scripts/watch_github.py \
   --name chief-issues --repo owner/repo --scope issues   # issues|pulls|releases|commits
 
-uv run python skills/watchers/scripts/watch_http_json.py \
+uv run --project "$CHIEF_CODE" python skills/watchers/scripts/watch_http_json.py \
   --name api --url https://api.example.com/events \
   --id-field event_id --items-path data.events
 ```
@@ -42,7 +42,7 @@ Shared contract:
 
 Create one `schedule` per watcher. The prompt must carry the whole contract:
 
-> Run `uv run python skills/watchers/scripts/watch_rss.py --name hn --url
+> Run `uv run --project "$CHIEF_CODE" python skills/watchers/scripts/watch_rss.py --name hn --url
 > https://news.ycombinator.com/rss --max 5` with the shell tool. If it prints
 > items, summarize them for the owner. If stdout is empty, do nothing and
 > send no message.

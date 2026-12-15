@@ -1,8 +1,11 @@
 """Package conventions: manifest parsing and two-root scan (bundled wins)."""
 
+import os
 import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from chief.pkg import HookSpec, McpServerSpec, PackageLibrary, validate
 
@@ -276,6 +279,7 @@ _FOR = re.compile(r"^\s*for\s+(\w+)\s+in\b", re.M)
 _READ = re.compile(r"\bread\s+((?:-\w+\s+)*)([\w\s]+)")
 # Set by the shell itself, never assigned by the script.
 _SHELL_PROVIDED = {
+    "0",
     "BASH_SOURCE",
     "HOME",
     "IFS",
@@ -337,6 +341,41 @@ def test_every_package_installer_defines_the_vars_it_expands() -> None:
         "installers expanding names they never assign and do not guard with "
         "${x:-}/${x:?} — fatal under `set -u`:\n" + "\n".join(offenders)
     )
+
+
+@pytest.mark.parametrize(
+    "name", sorted(p.parent.name for p in REPO_PACKAGES.glob("*/install.sh"))
+)
+def test_a_package_installer_runs_from_the_instance(name: str, tmp_path: Path) -> None:
+    """The shell's cwd is the instance, not the checkout holding the sources."""
+    instance, bin_dir = tmp_path / "instance", tmp_path / "bin"
+    instance.mkdir()
+    bin_dir.mkdir()
+    uv_log = tmp_path / "uv-project.log"
+    for tool in ("uv", "imsg", "brew"):
+        stub = bin_dir / tool
+        log = f'echo "$UV_PROJECT" >>"{uv_log}"\n' if tool == "uv" else ""
+        stub.write_text(f"#!/bin/sh\n{log}exit 0\n")
+        stub.chmod(0o755)
+
+    result = subprocess.run(
+        ["bash", str(REPO_PACKAGES / name / "install.sh")],
+        cwd=instance,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "IMESSAGE_HANDLES": "+15551234567",
+            "VAULT_PATH": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert any(instance.rglob("*.*")), "nothing was installed"
+    projects = uv_log.read_text().splitlines()
+    assert all(projects), "an installer ran uv without naming chief's project"
+    assert {Path(p).resolve() for p in projects} == {REPO_PACKAGES.parent}
 
 
 def test_the_check_catches_the_bug_that_shipped() -> None:

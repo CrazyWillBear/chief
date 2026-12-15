@@ -90,7 +90,7 @@ def gc_service(
     wake = WakeSink()
     classifier = Classifier(
         FakeProvider([]),
-        ClassifierRegistry(REPO / "classifiers"),
+        ClassifierRegistry(REPO / "core-classifiers"),
         "judge-model",
         typesafe=typesafe,  # type: ignore[arg-type]
     )

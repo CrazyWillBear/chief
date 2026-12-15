@@ -276,7 +276,7 @@ Install is **document-driven** — there is no install tool. The agent reads
 1. `chief-pkg search` → path
 2. read `manifest.yaml` + `INSTALL.md`, gather owner-facing questions
 3. run `install.sh` when present
-4. set config keys **only** via `uv run python -m chief.config_apply key=value`
+4. set config keys **only** via `uv run --project "$CHIEF_CODE" python -m chief.config_apply key=value`
 5. `restart`
 6. `chief-pkg verify <name>` must print "fully installed"
 

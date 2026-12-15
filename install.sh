@@ -2,8 +2,9 @@
 # chief installer — host-native.
 #
 # Core runs natively on this machine. This script checks prerequisites,
-# scaffolds the config/secrets/data layout, installs Python deps, walks the
-# first-run wizard (owner password → the web UI login, OpenRouter API key,
+# scaffolds the config/secrets/data layout in the instance directory
+# (~/.chief, or CHIEF_HOME — the checkout holds only code), installs Python
+# deps, walks the first-run wizard (owner password → the web UI login, OpenRouter API key,
 # monthly budget cap), offers chief its own system account, installs the
 # `chief` launcher and the autostart service, then starts the daemon, waits
 # for health, and opens the web UI. A dedicated-account install ends WITHOUT
@@ -28,6 +29,7 @@ set -euo pipefail
 
 REPO_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cd "$REPO_DIR"
+export CHIEF_HOME="${CHIEF_HOME:-$HOME/.chief}"
 
 NO_SERVICE=0
 NO_LAUNCH=0
@@ -40,7 +42,7 @@ for arg in "$@"; do
     --non-interactive) NON_INTERACTIVE=1 ;;
     --single-user) SINGLE_USER=1 ;;
     -h|--help)
-      sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) echo "unknown flag: $arg (try --help)" >&2; exit 2 ;;
@@ -62,11 +64,14 @@ command -v uv >/dev/null 2>&1 \
   || fail "uv is required — bootstrap.sh (the curl one-liner) auto-installs it (https://docs.astral.sh/uv/)"
 ok "uv"
 
-# ---- repo layout -------------------------------------------------------------
-say "scaffolding directories"
-mkdir -p data secrets
-ok "data/ (sqlite, audit log, cloned packages — gitignored)"
-ok "secrets/ (one file per secret — gitignored)"
+# ---- instance layout ---------------------------------------------------------
+say "scaffolding $CHIEF_HOME"
+mkdir -p "$CHIEF_HOME/data" "$CHIEF_HOME/secrets"
+# Not on a re-run onto an instance chief's own account has taken over: only
+# its owner may chmod it, and 700 would lock the shared group out.
+[ ! -O "$CHIEF_HOME" ] || chmod 700 "$CHIEF_HOME"
+ok "data/ (sqlite, audit log, cloned packages)"
+ok "secrets/ (one file per secret)"
 
 # ---- python deps ---------------------------------------------------------------
 say "installing python dependencies (uv sync)"
@@ -89,10 +94,10 @@ fi
 
 # ---- dedicated account -----------------------------------------------------------
 # After the wizard on purpose: on a first run the account plan chowns the tree
-# and locks down secrets/, and the wizard is what writes the files in there. A
-# re-run onto a tree chief already owns skips that sweep (#323).
+# and what the wizard wrote, locks down secrets/, and moves the instance into
+# chief's ~/.chief. A re-run onto ones chief already owns skips that (#323).
 CHIEF_USER=""
-CHIEF_HOME=""
+CHIEF_USER_HOME=""
 if [ "$SINGLE_USER" = 1 ]; then
   say "skipping the dedicated-account offer (--single-user)"
 elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
@@ -112,7 +117,9 @@ else
   # not understand \(a\|b\), and a silent no-match installs the wrong mode.
   if grep -qE '^mode=(create|existing)$' "$FRESH_REPORT" 2>/dev/null; then
     CHIEF_USER=$(sed -n 's/^user=//p' "$FRESH_REPORT")
-    CHIEF_HOME=$(sed -n 's/^home=//p' "$FRESH_REPORT")
+    CHIEF_USER_HOME=$(sed -n 's/^home=//p' "$FRESH_REPORT")
+    # Where the instance is now; the launcher and service below point there.
+    CHIEF_HOME=$(sed -n 's/^instance=//p' "$FRESH_REPORT")
   fi
   rm -f "$FRESH_REPORT"
 fi
@@ -128,6 +135,7 @@ cat > "$BIN_DIR/chief" <<EOF
 set -euo pipefail
 REPO_DIR="$REPO_DIR"
 UV_BIN="$UV_BIN"
+export CHIEF_HOME="\${CHIEF_HOME:-$CHIEF_HOME}"
 if [ ! -x "\$UV_BIN" ]; then
   UV_BIN="\$(command -v uv)" || { echo "uv not found" >&2; exit 1; }
 fi
@@ -186,15 +194,17 @@ elif [ -n "$CHIEF_USER" ]; then
     || fail "$CHIEF_USER cannot read $REPO_DIR — grant it traversal (chmod o+x on the parents) or move the tree, then re-run"
   sudo -u "$CHIEF_USER" test -x "$BIN_DIR/chief" \
     || fail "$CHIEF_USER cannot run $BIN_DIR/chief — grant traversal or move the launcher somewhere shared, then re-run"
+  sudo -u "$CHIEF_USER" test -r "$CHIEF_HOME/config.yaml" \
+    || fail "$CHIEF_USER cannot read $CHIEF_HOME — grant it traversal (chmod o+x on the parents), then re-run"
   # Written BY chief: the definition lands in chief's home, which the owner
   # cannot write (macOS ~/Library is 0700), and a chown afterwards is too late.
-  sudo -u "$CHIEF_USER" -H "$UV_BIN" run python -m chief.install service-install \
-    --repo "$REPO_DIR" --launcher "$BIN_DIR/chief" \
-    --home "$CHIEF_HOME" --uid "$(id -u "$CHIEF_USER")" --no-start
+  sudo -u "$CHIEF_USER" -H env CHIEF_HOME="$CHIEF_HOME" \
+    "$UV_BIN" run python -m chief.install service-install \
+    --launcher "$BIN_DIR/chief" \
+    --home "$CHIEF_USER_HOME" --uid "$(id -u "$CHIEF_USER")" --no-start
 else
   say "installing the autostart service (launchd agent / systemd user unit)"
-  uv run python -m chief.install service-install \
-    --repo "$REPO_DIR" --launcher "$BIN_DIR/chief"
+  uv run python -m chief.install service-install --launcher "$BIN_DIR/chief"
 fi
 
 # ---- launch -----------------------------------------------------------------------
@@ -207,13 +217,13 @@ elif [ "$NO_LAUNCH" = 1 ]; then
 else
   if [ "$NO_SERVICE" = 1 ]; then
     say "starting the daemon in the background (no service installed)"
-    nohup "$BIN_DIR/chief" run >> data/chief.log 2>&1 &
+    nohup "$BIN_DIR/chief" run >> "$CHIEF_HOME/data/chief.log" 2>&1 &
   fi
   say "waiting for the web UI"
   if uv run python -m chief.install await-health --timeout 120; then
     uv run python -m chief.install open-browser
   else
-    miss "the web UI did not come up — check data/chief.log (or: journalctl --user -u chief)"
+    miss "the web UI did not come up — check $CHIEF_HOME/data/chief.log (or: journalctl --user -u chief)"
   fi
 fi
 
@@ -222,4 +232,4 @@ say "done"
 echo "  chat in the browser — the first conversation is onboarding: chief"
 echo "  introduces itself and offers packages (iMessage on macOS, Google, memory)."
 echo "  lifecycle: chief start | stop | status | update | uninstall"
-echo "  config: config.yaml (models, gate lists, budget, quiet hours)"
+echo "  config: $CHIEF_HOME/config.yaml (models, gate lists, budget, quiet hours)"

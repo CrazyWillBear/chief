@@ -92,11 +92,11 @@ class ServiceManager:
     def _domain_target(self) -> str:
         return f"gui/{self.uid}/{LAUNCHD_LABEL}"
 
-    def install(self, *, repo_dir: Path, launcher: Path, start: bool = True) -> None:
+    def install(self, *, instance: Path, launcher: Path, start: bool = True) -> None:
         """Write the definition and enable + start it; idempotent.
 
         Args:
-            repo_dir: Working directory for the daemon.
+            instance: The instance directory the daemon runs in.
             launcher: The launcher script the service runs.
             start: When false, write the definition only and load nothing.
 
@@ -110,10 +110,10 @@ class ServiceManager:
             # that does not exist yet — the dedicated-account case, where the
             # session appears at chief's first login and the agent loads with it.
             self.definition_path.write_text(
-                launchd_plist(launcher=launcher, repo_dir=repo_dir, path_env=path_env)
+                launchd_plist(launcher=launcher, instance=instance, path_env=path_env)
                 if self.platform == "darwin"
                 else systemd_unit(
-                    launcher=launcher, repo_dir=repo_dir, path_env=path_env
+                    launcher=launcher, instance=instance, path_env=path_env
                 )
             )
             return
@@ -122,13 +122,13 @@ class ServiceManager:
             # (a failure there just means "not loaded").
             self.runner(["launchctl", "bootout", self._domain_target])
             self.definition_path.write_text(
-                launchd_plist(launcher=launcher, repo_dir=repo_dir, path_env=path_env)
+                launchd_plist(launcher=launcher, instance=instance, path_env=path_env)
             )
             self._bootstrap_after_bootout()
             self.runner(["launchctl", "kickstart", self._domain_target])
         else:
             self.definition_path.write_text(
-                systemd_unit(launcher=launcher, repo_dir=repo_dir, path_env=path_env)
+                systemd_unit(launcher=launcher, instance=instance, path_env=path_env)
             )
             self._checked(["systemctl", "--user", "daemon-reload"])
             self._checked(["systemctl", "--user", "enable", "--now", SYSTEMD_UNIT_NAME])

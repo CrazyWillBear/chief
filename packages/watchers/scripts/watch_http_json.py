@@ -4,10 +4,10 @@
 # Vendored from NousResearch/hermes-agent (MIT); adapted for chief.
 """Watch any JSON endpoint that returns a list of objects; dedup by ID field.
 
-Run from chief's repo root via the shell tool (usually from a `schedule`
+Run from chief's instance dir via the shell tool (usually from a `schedule`
 prompt):
 
-    uv run python skills/watchers/scripts/watch_http_json.py --name <name> ...
+    uv run --project "$CHIEF_CODE" python skills/watchers/scripts/watch_http_json.py --name <name> ...
 
 First run records a baseline (emits nothing); later runs emit only new
 items. Empty stdout means nothing new.

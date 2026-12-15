@@ -16,7 +16,7 @@ import pytest
 
 from chief.audit import AuditLog
 from chief.gitrun import run_git
-from chief.install import basepin, layer, migrate, releases, updatecheck
+from chief.install import basepin, layer, releases, updatecheck
 from chief.install.commands import main
 from chief.install.release import cut_release
 from chief.install.update import abort_update, update
@@ -589,81 +589,7 @@ def test_release_notes_list_the_commits_since_the_last_tag(
     assert "feat: a new thing" in notes[0]
 
 
-# --- the skills eviction migration ------------------------------------------
-
-
-def test_migration_untracks_installed_skills_without_losing_content(
-    box: Path,
-) -> None:
-    """The one-time crossover: skills/ becomes instance data, contents intact."""
-    _write(box / "skills/screening/SKILL.md", "chief's own edit\n")
-    _write(box / "core-skills/self-edit/SKILL.md", "---\nname: self-edit\n---\nbody\n")
-    _commit(box, "instance state: an installed skill")
-    assert "skills/screening/SKILL.md" in git(box, "ls-files", "skills")
-    migrate.migrate_instance(box)
-    assert not git(box, "ls-files", "skills").strip()  # untracked now
-    assert (box / "skills/screening/SKILL.md").read_text() == "chief's own edit\n"
-    assert not git(box, "status", "--porcelain", "--untracked-files=no").strip()
-    assert "/skills/" in (box / ".gitignore").read_text()
-
-
-def test_a_failed_untrack_commit_leaves_a_clean_tree(box: Path) -> None:
-    """If the crossover commit fails, nothing may be left staged.
-
-    A leftover staged ``rm`` + .gitignore edit would keep the tree dirty, and
-    the boot guard would then skip the whole migration forever — the base pin
-    would never be recorded. A blocking pre-commit hook forces the failure.
-    """
-    _write(box / "skills/screening/SKILL.md", "chief's own edit\n")
-    _commit(box, "instance state: an installed skill")
-    original_ignore = (box / ".gitignore").read_text()
-    hook = box / ".git/hooks/pre-commit"
-    _write(hook, "#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
-
-    migrate.migrate_instance(box)  # fail-soft: logs and skips
-
-    assert not git(box, "status", "--porcelain", "--untracked-files=no").strip()
-    assert "skills/screening/SKILL.md" in git(box, "ls-files", "skills")
-    assert (box / ".gitignore").read_text() == original_ignore
-
-
-def test_migration_seeds_core_skills_that_are_missing(box: Path) -> None:
-    _write(box / "core-skills/self-edit/SKILL.md", "---\nname: self-edit\n---\nbody\n")
-    _write(box / "skills/self-edit/SKILL.md", "chief's own edit\n")
-    _commit(box, "core skills")
-    migrate.migrate_instance(box)
-    # An existing installed copy is never clobbered by the seed...
-    assert (box / "skills/self-edit/SKILL.md").read_text() == "chief's own edit\n"
-    # ...but a missing one is restored.
-    (box / "skills/self-edit/SKILL.md").unlink()
-    migrate.migrate_instance(box)
-    assert "name: self-edit" in (box / "skills/self-edit/SKILL.md").read_text()
-
-
-def test_migration_records_the_base_pin_at_the_release_the_box_is_on(
-    box: Path,
-) -> None:
-    git(box, "update-ref", "-d", basepin.BASE_REF)
-    _self_edit(box, box / "src/chief/local.py", "chief wrote this\n")
-    migrate.migrate_instance(box)
-    assert basepin.read_base(box) == git(box, "rev-parse", "v0.3.0^{commit}").strip()
-
-
-def test_migration_is_idempotent(box: Path) -> None:
-    _write(box / "core-skills/self-edit/SKILL.md", "---\nname: self-edit\n---\nbody\n")
-    _commit(box, "core skills")
-    first = migrate.migrate_instance(box)
-    assert first  # something was done
-    assert not migrate.migrate_instance(box)  # and nothing is left to do
-    assert not git(box, "status", "--porcelain", "--untracked-files=no").strip()
-
-
-def test_migration_leaves_the_pin_alone_when_already_set(box: Path) -> None:
-    pinned = basepin.read_base(box)
-    _self_edit(box, box / "src/chief/local.py", "x\n")
-    migrate.migrate_instance(box)
-    assert basepin.read_base(box) == pinned
+# --- the base pin ---------------------------------------------------------
 
 
 def test_an_unknown_commit_never_wipes_the_pin(box: Path) -> None:

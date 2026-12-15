@@ -38,6 +38,7 @@ from chief.agent.compaction_keep import (
     trim_messages,
 )
 from chief.agent.compaction_note import instruction, write_note
+from chief.home import code_dir
 from chief.provider.base import Provider, ToolSpec, for_model
 from chief.provider.images import IMAGE_TOKENS, image_count
 
@@ -50,7 +51,7 @@ KEEP_CHAT = 10
 KEEP_RECENT = 20
 TRIM_TOOL_TOKENS = 1000
 NOTE_MAX_TOKENS = 7500
-PROMPT_FILE = Path("prompts/compaction.md")
+PROMPT_FILE = code_dir() / "prompts" / "compaction.md"
 
 
 @dataclass(frozen=True)

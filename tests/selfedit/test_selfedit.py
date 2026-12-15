@@ -505,6 +505,7 @@ async def test_boot_failure_after_selfedit_rolls_back(
     monkeypatch.setattr(chief.boot.app, "build_app", boom)
     monkeypatch.setattr(chief.entrypoint, "restart_daemon", restarted)
     monkeypatch.chdir(repo)
+    monkeypatch.setenv("CHIEF_HOME", str(repo))
 
     with pytest.raises(RuntimeError):
         await chief.entrypoint.amain()

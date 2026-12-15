@@ -51,6 +51,16 @@ def _isolate_installed_packages(
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_chief_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep every test off the operator's real ``~/.chief``."""
+    monkeypatch.setenv("CHIEF_HOME", str(tmp_path_factory.mktemp("chief-home")))
+    # Registers the cwd, so a ``chdir`` by ``enter_home()`` is undone.
+    monkeypatch.chdir(Path.cwd())
+
+
 @pytest.fixture
 async def engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
     engine = make_engine(tmp_path / "chief.db")

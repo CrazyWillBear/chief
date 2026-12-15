@@ -53,7 +53,7 @@ def make_service(
     wake = WakeSink()
     classifier = Classifier(
         judge_provider or FakeProvider([]),
-        ClassifierRegistry(REPO / "classifiers"),
+        ClassifierRegistry(REPO / "core-classifiers"),
         "judge-model",
     )
     service = MonitorService(make_session_factory(engine), bus, wake, classifier)
@@ -1028,7 +1028,7 @@ def screened_service(
     wake = WakeSink()
     classifier = Classifier(
         judge_provider or FakeProvider([]),
-        ClassifierRegistry(REPO / "classifiers"),
+        ClassifierRegistry(REPO / "core-classifiers"),
         "judge-model",
         typesafe=typesafe,
     )
@@ -1135,7 +1135,7 @@ async def test_owner_handle_in_a_group_is_not_screened(engine: AsyncEngine) -> N
     wake = WakeSink()
     classifier = Classifier(
         FakeProvider([]),
-        ClassifierRegistry(REPO / "classifiers"),
+        ClassifierRegistry(REPO / "core-classifiers"),
         "judge-model",
         typesafe=client,
     )

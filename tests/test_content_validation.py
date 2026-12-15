@@ -111,7 +111,7 @@ def test_classifier_missing_labels_is_flagged(tmp_path: Path) -> None:
 
 
 def test_bundled_classifiers_are_wellformed() -> None:
-    problems = classifiers.validate(REPO / "classifiers")
+    problems = classifiers.validate(REPO / "core-classifiers")
     assert problems == [], "\n".join(problems)
 
 

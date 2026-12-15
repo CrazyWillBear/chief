@@ -122,8 +122,9 @@ quiet_hours: ""
 # Packages: bundled defaults live in packages_dir; more come from the public
 # chief-packages repo (cloned into data/packages by the chief-pkg CLI on first
 # run). Discover with `chief-pkg list`/`search`; install/uninstall are
-# document-driven (see the package-manager skill).
-packages_dir: packages
+# document-driven (see the package-manager skill). packages_dir defaults to the
+# bundled `packages/` in the code checkout; relative paths are under ~/.chief.
+# packages_dir: /path/to/packages
 packages_repo: https://github.com/Wilcus-Industries/chief-packages
 
 # The host `shell` tool. It runs commands on the owner's machine (the gate still
@@ -208,7 +209,8 @@ compaction:
   keep_chat: 10
   keep_recent: 20
   trim_tool_tokens: 1000
-  prompt_file: prompts/compaction.md
+  # Defaults to `prompts/compaction.md` in the code checkout.
+  # prompt_file: my-compaction.md
   note_max_tokens: 7500
   # Idle compaction: a thread idle this many seconds is compacted once, off
   # unless turned on. `/idle-compact on` sets idle_default_s for one thread;

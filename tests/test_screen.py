@@ -41,7 +41,7 @@ def make_screen(
 ) -> Screen:
     classifier = Classifier(
         provider or FakeProvider([]),
-        ClassifierRegistry(REPO / "classifiers"),
+        ClassifierRegistry(REPO / "core-classifiers"),
         "classifier-model",
         typesafe=typesafe,
     )

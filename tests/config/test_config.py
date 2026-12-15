@@ -20,6 +20,7 @@ from chief.config import (
 )
 from chief.config.write import set_dedicated_mode, turn_off
 from chief.config_apply import main as config_apply_main
+from chief.home import code_dir
 
 TEMPLATE = Path(__file__).parents[2] / "config.default.yaml"
 
@@ -315,7 +316,7 @@ def test_compaction_defaults(tmp_path: Path) -> None:
     assert config.compaction_keep_chat == 10
     assert config.compaction_keep_recent == 20
     assert config.compaction_trim_tool_tokens == 1000
-    assert config.compaction_prompt_file == Path("prompts/compaction.md")
+    assert config.compaction_prompt_file == code_dir() / "prompts/compaction.md"
     assert config.compaction_note_max_tokens == 7500
     assert config.compaction_idle_default_s == 3600
     assert config.compaction_idle_global_s == 0  # idle compaction is off
@@ -379,6 +380,33 @@ def test_a_keep_recent_below_keep_chat_is_raised_with_a_warning(
     config = load_config(path)
     assert (config.compaction_keep_chat, config.compaction_keep_recent) == (10, 10)
     assert "keep_recent" in caplog.text
+
+
+def test_an_old_layouts_paths_are_warned_about_by_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A config carried into the instance names paths that now live in the code
+    # dir; without a warning the bundled packages and compaction just vanish.
+    monkeypatch.delenv("CHIEF_PACKAGES_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "packages_dir: packages\ncompaction:\n  prompt_file: prompts/compaction.md\n"
+    )
+    load_config(path)
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert [m.split(" ")[0] for m in warned] == [
+        "packages_dir",
+        "compaction.prompt_file",
+    ]
+    assert all("delete" in m for m in warned)
+
+
+def test_the_shipped_paths_draw_no_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    load_config(tmp_path / "missing.yaml")
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
 def test_idle_compaction_keys_override_and_validate(tmp_path: Path) -> None:
@@ -877,3 +905,11 @@ def test_an_unreadable_secret_loads_as_absent(
         assert load_config(tmp_path / "config.yaml").openrouter_api_key == ""
     finally:
         secret.chmod(0o600)
+
+
+def test_code_owned_paths_default_to_the_code_dir() -> None:
+    config = load_config(TEMPLATE)
+    assert config.packages_dir == code_dir() / "packages"
+    assert config.packages_dir.is_dir()
+    assert config.compaction_prompt_file.is_file()
+    assert config.compaction_prompt_file.is_absolute()

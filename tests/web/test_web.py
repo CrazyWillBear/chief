@@ -76,7 +76,7 @@ def build_app(
         factory,
         EventBus(),
         _no_wake,
-        Classifier(FakeProvider([]), ClassifierRegistry(Path("classifiers")), "m"),
+        Classifier(FakeProvider([]), ClassifierRegistry(Path("core-classifiers")), "m"),
     )
     store = MessageStore(factory)
     manager = SessionManager(

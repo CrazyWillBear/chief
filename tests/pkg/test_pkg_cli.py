@@ -479,6 +479,9 @@ def test_verify_fails_a_manifest_declared_server_that_never_reached_config(
         "mcpfixture:\n  source: bundled\n"
     )
 
+    config_yaml = tmp_path / "config.yaml"
+    config_yaml.write_text("packages_dir: packages\n")
+
     with pytest.raises(SystemExit) as exit_info:
         _run_verify("mcpfixture", load_config())
     assert exit_info.value.code == 1
@@ -486,8 +489,8 @@ def test_verify_fails_a_manifest_declared_server_that_never_reached_config(
     assert "install INCOMPLETE" in out
     assert "mcp server 'testsrv' absent from config.yaml" in out
 
-    (tmp_path / "config.yaml").write_text(
-        "mcp_servers:\n  testsrv:\n    command: [echo, hi]\n"
+    config_yaml.write_text(
+        "packages_dir: packages\nmcp_servers:\n  testsrv:\n    command: [echo, hi]\n"
     )
     _run_verify("mcpfixture", load_config())
     assert "verified" in capsys.readouterr().out

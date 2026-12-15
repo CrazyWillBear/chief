@@ -531,7 +531,7 @@ notice flag file (`data/mcp-oauth-notified.json`) holds server names only.
 does not keep the model out, so two mechanisms do:
 
 - `read_file` and `edit_file` refuse any path that is the same file as, or sits
-  inside, the repo's `secrets/` or a `shell.blocked_paths` folder (default
+  inside, the instance's `secrets/` or a `shell.blocked_paths` folder (default
   `~/.ssh`) (`tools/files.py`; compared by device + inode, so symlinks, `..`,
   macOS case and firmlinks, and hardlinks all fail). There is no grep tool.
 - Every agent shell runs in an OS sandbox that cannot read those folders
@@ -625,13 +625,14 @@ What the boundary buys:
 - **Chief's shell tool, self-edit and file access carry chief's authority, not
   the owner's.** Before, "chief made a mistake" and "the owner's home directory
   is gone" were the same event.
-- **The owner cannot read chief's credentials without escalating.** The tree is
-  owned by chief and shared with the group so the owner can still *edit the
-  code*; `secrets/` is carved back out (`chmod -R go-rwx`) and is chief-only.
-  The carve-out runs **after** the group sweep — reversed, it re-opens what it
-  just closed (`install/account.py`). The sweep runs only while the tree is
-  still the owner's: on a re-run where chief already owns it there is nothing
-  to hand over, and chief could have planted a hard link or symlink for root's
+- **The owner cannot read chief's credentials without escalating.** The tree
+  and the instance dir (chief's `~/.chief`) are owned by chief and shared with
+  the group so the owner can still *edit the code* and the config; the instance's `secrets/` is carved
+  back out (`chmod -R go-rwx`) and is chief-only. The carve-out runs **after**
+  the group sweep — reversed, it re-opens what it just closed
+  (`install/account.py`). Each sweep runs only while its directory is still the
+  owner's: on a re-run where chief already owns it there is nothing to hand
+  over, and chief could have planted a hard link or symlink for root's
   recursive pass to follow, so it is skipped.
 - **The owner picks what chief may reach.** The wizard asks two questions —
   directories to read, directories to write — defaulting to **none**, applied

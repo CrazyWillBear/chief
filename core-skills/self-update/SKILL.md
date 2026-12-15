@@ -22,7 +22,7 @@ rollback). There is no separate update machinery to learn.
    ```
    chief update
    ```
-   (or `uv run python -m chief.install update` if the launcher is not on PATH)
+   (or `uv run --project "$CHIEF_CODE" python -m chief.install update` if the launcher is not on PATH)
 
    Use `timeout=180`; the default shell timeout is far too short for a fetch.
 

@@ -14,6 +14,7 @@ import pwd
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -23,6 +24,7 @@ from typing import Any
 import pytest
 
 from chief.config.write import set_dedicated_mode
+from chief.home import chief_home, code_dir
 from chief.hooks.context import TurnContext
 from chief.install import (
     dedicated_ask,
@@ -32,6 +34,7 @@ from chief.install import (
     wizard_steps,
 )
 from chief.install.account import Step, account_plan, default_home, grant_steps
+from chief.install.cli import build_parser
 from chief.install.commands import ensure_config, main
 from chief.install.dedicated import existing_home, setup_account, tree_belongs_to
 from chief.install.dedicated_ask import ask
@@ -50,7 +53,7 @@ from chief.install.session import (
 )
 from chief.install.units import default_path_env, launchd_plist, systemd_unit
 from chief.install.updatecheck import UpdateStatus
-from chief.install.wizard import WizardIO, run_wizard
+from chief.install.wizard import WizardIO, WizardResult, run_wizard
 
 CONFIG = "budget:\n  cap_usd: 0\n  warn_ratio: 0.8\n"
 
@@ -61,6 +64,36 @@ def test_ensure_config_creates_from_template_when_missing(tmp_path: Path) -> Non
     config = tmp_path / "config.yaml"
     assert ensure_config(config, template) is True
     assert config.read_text() == CONFIG
+
+
+def test_the_wizard_command_writes_to_the_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written: list[Path] = []
+
+    def recording_wizard(**kwargs: Any) -> WizardResult:
+        written.extend(kwargs[key].resolve() for key in ("secrets_dir", "config_path"))
+        return WizardResult("set", "set", "set", "set", "set")
+
+    monkeypatch.setattr("chief.install.commands.run_wizard", recording_wizard)
+    monkeypatch.chdir(tmp_path)
+    assert main(["wizard", "--non-interactive"]) == 0
+    instance = chief_home().resolve()
+    assert written == [instance / "secrets", instance / "config.yaml"]
+    template = code_dir() / "config.default.yaml"
+    assert (instance / "config.yaml").read_text() == template.read_text()
+    assert not (tmp_path / "config.yaml").exists()
+
+
+def test_relative_path_arguments_resolve_where_they_were_typed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The command moves into the instance before it runs.
+    monkeypatch.chdir(tmp_path)
+    args = build_parser().parse_args(["account", "--tree", "t", "--report", "r"])
+    assert (args.tree, args.report) == (tmp_path / "t", tmp_path / "r")
+    update_args = build_parser().parse_args(["update"])
+    assert update_args.repo == code_dir()
 
 
 def test_compact_subcommand_reports_a_dead_daemon(
@@ -336,11 +369,21 @@ def test_service_definitions_wrap_the_launcher(tmp_path: Path) -> None:
     launcher = tmp_path / "bin" / "chief"
     path_env = default_path_env(launcher)
     assert path_env.startswith(str(launcher.parent))
-    unit = systemd_unit(launcher=launcher, repo_dir=tmp_path, path_env=path_env)
+    instance = tmp_path / ".chief"
+    unit = systemd_unit(launcher=launcher, instance=instance, path_env=path_env)
     assert f"ExecStart={launcher} run" in unit
-    assert f"WorkingDirectory={tmp_path}" in unit
-    plist = launchd_plist(launcher=launcher, repo_dir=tmp_path, path_env=path_env)
+    assert f"WorkingDirectory={instance}\n" in unit
+    assert f'Environment="CHIEF_HOME={instance}"' in unit
+    plist = launchd_plist(launcher=launcher, instance=instance, path_env=path_env)
     assert "com.chief.daemon" in plist
+    job = plistlib.loads(plist.encode())
+    assert job["WorkingDirectory"] == str(instance)
+    assert job["EnvironmentVariables"] == {
+        "PATH": path_env,
+        "CHIEF_HOME": str(instance),
+    }
+    assert job["StandardOutPath"] == str(instance / "data/chief.log")
+    assert job["StandardErrorPath"] == str(instance / "data/chief.log")
     # Apple's bash runs the launcher: its Full Disk Access grant survives a
     # Homebrew upgrade, which renames the Cellar path of brew's bash or uv.
     args = plistlib.loads(plist.encode())["ProgramArguments"]
@@ -374,7 +417,7 @@ class FakeRunner:
 def test_linux_service_install_writes_unit_and_enables(tmp_path: Path) -> None:
     runner = FakeRunner()
     manager = ServiceManager(platform="linux", home=tmp_path, runner=runner, uid=1000)
-    manager.install(repo_dir=tmp_path, launcher=tmp_path / "chief")
+    manager.install(instance=tmp_path, launcher=tmp_path / "chief")
     assert manager.unit_path.is_file()
     joined = [" ".join(c) for c in runner.calls]
     assert "systemctl --user daemon-reload" in joined
@@ -411,7 +454,7 @@ def test_uninstall_purge_needs_confirmation(tmp_path: Path) -> None:
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=True,
         assume_yes=False,
         confirm=lambda _: "n",
@@ -612,7 +655,6 @@ def test_darwin_account_plan_is_pinned() -> None:
             "{}",
             "+",
         ],
-        ["sudo", "chmod", "-R", "go-rwx", "/opt/chief/secrets"],
         ["sudo", "-u", "chief", "git", "config", "--global", "user.name", "chief"],
         ["sudo", "-u", "chief", "git", "config", "--global", "user.email", "c@l"],
         ["git", "config", "--global", "--add", "safe.directory", "/opt/chief"],
@@ -653,7 +695,6 @@ def test_linux_account_plan_is_pinned() -> None:
             "{}",
             "+",
         ],
-        ["sudo", "chmod", "-R", "go-rwx", "/opt/chief/secrets"],
         ["sudo", "-u", "chief", "git", "config", "--global", "user.name", "chief"],
         ["sudo", "-u", "chief", "git", "config", "--global", "user.email", "c@l"],
         ["git", "config", "--global", "--add", "safe.directory", "/opt/chief"],
@@ -675,17 +716,53 @@ def test_using_an_existing_account_skips_creation_but_keeps_the_rest() -> None:
     joined = [" ".join(s.command()) for s in plan.steps]
     assert not any("useradd" in c or "chpasswd" in c for c in joined)
     assert "sudo usermod -aG chief owner" in joined
-    assert "sudo chmod -R go-rwx /opt/chief/secrets" in joined
     assert "sudo loginctl enable-linger chief" in joined
 
 
-def test_secrets_are_carved_out_after_the_group_sweep() -> None:
-    """Ordering is the whole point: a later g+rwX sweep would re-open them."""
-    plan = account_plan(platform="linux", owner="owner", create=False)
-    joined = [" ".join(s.command()) for s in plan.steps]
-    assert joined.index("sudo chmod -R g+rwX /opt/chief") < joined.index(
-        "sudo chmod -R go-rwx /opt/chief/secrets"
+@pytest.mark.parametrize(
+    ("platform", "chief_home_dir", "no_follow"),
+    [("linux", "/home/chief", "-T"), ("darwin", "/Users/chief", "-h")],
+)
+def test_the_instance_moves_into_chiefs_home_with_secrets_carved_out(
+    platform: str, chief_home_dir: str, no_follow: str
+) -> None:
+    """Ordering is the whole point: the recursive passes run while the tree is
+    still the owner's (chief cannot plant links in it), and a later g+rwX
+    sweep would re-open secrets/."""
+    plan = account_plan(
+        platform=platform,
+        owner="owner",
+        create=False,
+        take_tree=False,
+        instance=Path("/home/owner/.chief"),
     )
+    source, moved = "/home/owner/.chief", f"{chief_home_dir}/.chief"
+    steps = [list(step.command()) for step in plan.steps]
+    start = steps.index(["sudo", "test", "!", "-e", moved])
+    assert steps[start + 1 : start + 9] == [
+        ["sudo", "chown", "-R", "chief:chief", source],
+        ["sudo", "chmod", "-R", "g+rwX", source],
+        ["sudo", "find", source, "-type", "d", "-exec", "chmod", "g+s", "{}", "+"],
+        ["sudo", "chmod", "-R", "go-rwx", f"{source}/secrets"],
+        ["sudo", "chgrp", "chief", chief_home_dir],
+        ["sudo", "chmod", "g+x", chief_home_dir],
+        ["sudo", "mv", no_follow, source, moved],
+        ["ln", "-s", moved, source],
+    ]
+
+
+def test_an_instance_chief_already_owns_gets_no_recursive_root_pass() -> None:
+    plan = account_plan(
+        platform="linux",
+        owner="owner",
+        create=False,
+        take_tree=False,
+        instance=Path("/home/owner/.chief"),
+        take_instance=False,
+    )
+    joined = [" ".join(s.command()) for s in plan.steps]
+    assert not any("-R" in c or " -exec " in c for c in joined)
+    assert not any(" mv " in c for c in joined)
 
 
 def test_a_tree_chief_already_owns_gets_no_recursive_root_pass() -> None:
@@ -936,6 +1013,7 @@ def test_creating_the_account_runs_the_plan_and_reports_what_is_left(
         io=io,
         interactive=True,
         tree=tmp_path / "tree",
+        instance=tmp_path / ".chief",
         config_path=config,
         encrypted=True,
         execute=runner,
@@ -956,22 +1034,27 @@ def test_a_rerun_onto_a_tree_chief_owns_skips_roots_recursive_pass(
     tmp_path: Path,
 ) -> None:
     """The account already owns the tree, so root has nothing to hand over (#323)."""
-    tree = tmp_path / "tree"
+    tree, instance = tmp_path / "tree", tmp_path / ".chief"
     tree.mkdir()
+    instance.mkdir()
     io, _, runner = _answers("e", getpass.getuser(), "", "", "y")
-    setup_account(
+    setup = setup_account(
         platform="linux",
         owner="owner",
         home=tmp_path,
         io=io,
         interactive=True,
         tree=tree,
+        instance=instance,
         config_path=tmp_path / "config.yaml",
         encrypted=False,
         execute=runner,
     )
     ran = [" ".join(s.command()) for s in runner.steps]
     assert ran and not any(" -R " in c or " -exec " in c for c in ran)
+    # It stays where it is, and install.sh is told so.
+    assert not any(" mv " in c for c in ran)
+    assert f"instance={instance}\n" in setup.report()
 
 
 def test_a_failed_step_stops_the_run_rather_than_half_building(
@@ -1583,6 +1666,41 @@ def test_the_tree_writes_all_land_before_the_chown_takes_it_away(
     assert "mode=create" in report.read_text()
 
 
+def test_setup_hands_the_instance_to_chief(tmp_path: Path) -> None:
+    instance, report = tmp_path / ".chief", tmp_path / "report"
+    instance.mkdir()
+    io, _, runner = _answers("c", "", "", "", "y")
+    setup_account(
+        platform="linux",
+        owner="owner",
+        home=tmp_path,
+        io=io,
+        interactive=True,
+        tree=tmp_path / "tree",
+        instance=instance,
+        config_path=tmp_path / "config.yaml",
+        report=report,
+        encrypted=None,
+        execute=runner,
+    )
+    ran = [" ".join(s.command()) for s in runner.steps]
+    assert f"sudo chown -R chief:chief {instance}" in ran
+    assert f"sudo chmod -R go-rwx {instance / 'secrets'}" in ran
+    assert f"sudo mv -T {instance} /home/chief/.chief" in ran
+    assert "instance=/home/chief/.chief\n" in report.read_text()
+
+
+def test_a_grant_overlapping_the_instance_is_refused(home: Path) -> None:
+    """The instance holds the secrets, and chief owns it after the account steps."""
+    instance = home / ".chief"
+    (instance / "data").mkdir(parents=True)
+    said: list[str] = []
+    io = _grant_io(str(instance / "data"), "", said=said)
+    answers = ask(io, home=home, instance=instance)
+    assert answers.read == ()
+    assert any("chief's instance directory" in line for line in said)
+
+
 def test_the_mode_flip_finds_the_imessage_block_not_the_first_mode_key(
     tmp_path: Path,
 ) -> None:
@@ -1661,7 +1779,7 @@ def test_darwin_reinstall_waits_for_bootout_before_bootstrapping(
     """`bootout` returns while the old job drains; bootstrapping in that window
     fails with 5: Input/output error and leaves chief down (seen for real)."""
     runner = ScriptedRunner({"launchctl print": [0, 0, 113]})
-    darwin(tmp_path, runner).install(repo_dir=tmp_path, launcher=tmp_path / "c")
+    darwin(tmp_path, runner).install(instance=tmp_path, launcher=tmp_path / "c")
     prints = [i for i, c in enumerate(runner.calls) if "launchctl print" in c]
     boot = next(i for i, c in enumerate(runner.calls) if "bootstrap" in c)
     assert len(prints) == 3 and boot > prints[-1]
@@ -1672,7 +1790,7 @@ def test_darwin_reinstall_retries_a_transient_bootstrap_failure(
     tmp_path: Path,
 ) -> None:
     runner = ScriptedRunner({"launchctl print": [113], "bootstrap": [5, 5, 0]})
-    darwin(tmp_path, runner).install(repo_dir=tmp_path, launcher=tmp_path / "c")
+    darwin(tmp_path, runner).install(instance=tmp_path, launcher=tmp_path / "c")
     assert sum("bootstrap" in c for c in runner.calls) == 3
     assert "kickstart" in runner.calls[-1]
 
@@ -1682,7 +1800,7 @@ def test_darwin_reinstall_still_fails_loud_when_bootstrap_never_works(
 ) -> None:
     runner = ScriptedRunner({"launchctl print": [113], "bootstrap": [5]})
     with pytest.raises(RuntimeError, match="bootstrap"):
-        darwin(tmp_path, runner).install(repo_dir=tmp_path, launcher=tmp_path / "c")
+        darwin(tmp_path, runner).install(instance=tmp_path, launcher=tmp_path / "c")
 
 
 def test_the_service_definition_can_be_written_without_starting_it(
@@ -1692,7 +1810,7 @@ def test_the_service_definition_can_be_written_without_starting_it(
     dedicated install writes the plist and lets chief's first login load it."""
     runner = FakeRunner()
     manager = ServiceManager(platform="darwin", home=tmp_path, runner=runner, uid=502)
-    manager.install(repo_dir=tmp_path, launcher=tmp_path / "chief", start=False)
+    manager.install(instance=tmp_path, launcher=tmp_path / "chief", start=False)
     assert manager.plist_path.is_file()
     assert runner.calls == []
 
@@ -1762,7 +1880,7 @@ def test_uninstall_keeps_the_system_account_unless_asked(
     uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=True,
         confirm=lambda _: pytest.fail("must not ask with --yes"),
@@ -1783,7 +1901,7 @@ def test_uninstall_removes_the_account_when_asked(
     uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=True,
         remove_account=True,
@@ -1812,7 +1930,7 @@ def test_keep_account_skips_the_question_and_the_steps(
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=False,
         keep_account=True,
@@ -1836,7 +1954,7 @@ def test_purging_data_leaves_the_sealed_record(
     uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=True,
         assume_yes=True,
         say=lambda _: None,
@@ -1858,7 +1976,7 @@ def test_uninstall_never_touches_an_account_this_install_did_not_create(
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,  # no data/account-setup: nothing was ever created
+        instance=tmp_path,  # no data/account-setup: nothing was ever created
         purge_data=False,
         assume_yes=False,
         confirm=lambda _: pytest.fail("must not ask about an absent account"),
@@ -1884,7 +2002,7 @@ def test_purging_data_does_not_hide_the_account_from_the_same_run(
     uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=True,
         assume_yes=True,
         remove_account=True,
@@ -1908,7 +2026,7 @@ def test_uninstall_stops_and_fails_when_a_removal_step_fails(
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=True,
         remove_account=True,
@@ -1930,7 +2048,7 @@ def test_uninstall_reports_a_failed_account_removal_step(
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=True,
         remove_account=True,
@@ -1953,7 +2071,7 @@ def _remove_account(
             platform="linux", home=tmp_path, runner=FakeRunner(), uid=1000
         ),
         "launcher": tmp_path / "chief",
-        "repo_dir": tmp_path,
+        "instance": tmp_path,
         "purge_data": False,
         "assume_yes": True,
         "remove_account": True,
@@ -1962,6 +2080,42 @@ def _remove_account(
     }
     code = uninstall(**(kwargs | overrides))
     return code, said, steps
+
+
+@pytest.mark.parametrize(
+    ("overrides", "left"),
+    [
+        ({}, False),
+        ({"execute": RecordingRunner(fail="userdel")}, True),
+        ({"keep_account": True}, True),
+    ],
+    ids=["removed", "removal-failed", "account-kept"],
+)
+def test_removing_the_account_drops_the_link_to_its_instance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    overrides: dict[str, Any],
+    left: bool,
+) -> None:
+    """A dangling ~/.chief makes the next install.sh die on `mkdir -p`. The
+    launcher names the moved instance, so the link is not `instance` itself."""
+    _account_report(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    moved = tmp_path / "chief-home" / ".chief"
+    (tmp_path / ".chief").symlink_to(moved)
+    _remove_account(tmp_path, instance=moved, **overrides)
+    assert (tmp_path / ".chief").is_symlink() is left
+
+
+def test_removing_the_account_keeps_a_real_instance_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _account_report(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".chief").mkdir()
+    code, _, _ = _remove_account(tmp_path, instance=tmp_path / ".chief")
+    assert code == 0
+    assert (tmp_path / ".chief").is_dir()
 
 
 @pytest.mark.parametrize("mode", [0o664, 0o646])
@@ -2127,3 +2281,80 @@ def test_the_launcher_never_rewrites_the_lockfile() -> None:
     launcher = (Path(__file__).parents[2] / "install.sh").read_text()
     runs = re.findall(r'"\\\$UV_BIN" run( --frozen)?', launcher)
     assert runs and all(runs), "every launcher `uv run` must pass --frozen"
+
+
+def test_install_sh_scaffolds_the_instance_outside_the_checkout(
+    tmp_path: Path,
+) -> None:
+    """The real script, with `uv` stubbed out: nothing lands in the checkout."""
+    checkout, user_home, bin_dir = (
+        tmp_path / "checkout",
+        tmp_path / "user",
+        tmp_path / "bin",
+    )
+    for made in (checkout, user_home, bin_dir):
+        made.mkdir()
+    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    uv = bin_dir / "uv"
+    uv.write_text("#!/bin/sh\nexit 0\n")
+    uv.chmod(0o755)
+    env = {"HOME": str(user_home), "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    subprocess.run(
+        ["bash", str(checkout / "install.sh")]
+        + ["--non-interactive", "--no-service", "--no-launch"],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    instance = user_home / ".chief"
+    assert (instance / "data").is_dir() and (instance / "secrets").is_dir()
+    assert instance.stat().st_mode & 0o777 == 0o700
+    assert [p.name for p in checkout.iterdir()] == ["install.sh"]
+    launcher = (user_home / ".local/bin/chief").read_text()
+    assert f'export CHIEF_HOME="${{CHIEF_HOME:-{instance}}}"' in launcher
+
+
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="needs a terminal")
+def test_a_dedicated_install_points_launcher_and_service_at_chiefs_instance(
+    tmp_path: Path,
+) -> None:
+    """The real script on a real pty, with `uv` and `sudo` stubbed out."""
+    checkout, user_home, bin_dir = (
+        tmp_path / "checkout",
+        tmp_path / "user",
+        tmp_path / "bin",
+    )
+    for made in (checkout, user_home, bin_dir):
+        made.mkdir()
+    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    calls = tmp_path / "sudo-calls"
+    stubs = {
+        "sudo": f'#!/bin/sh\necho "$@" >> {calls}\n',
+        "uv": """#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = --report ]; then
+    printf 'mode=create\\nuser=root\\nhome=/h/chief\\n' > "$2"
+    printf 'instance=/h/chief/.chief\\n' >> "$2"
+  fi
+  shift
+done
+""",
+    }
+    for name, body in stubs.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    spawn = (
+        "import os, pty, sys; "
+        "sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"
+    )
+    subprocess.run(
+        [sys.executable, "-c", spawn, "bash", str(checkout / "install.sh")],
+        env={"HOME": str(user_home), "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        stdin=subprocess.DEVNULL,
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    launcher = (user_home / ".local/bin/chief").read_text()
+    assert 'export CHIEF_HOME="${CHIEF_HOME:-/h/chief/.chief}"' in launcher
+    assert "env CHIEF_HOME=/h/chief/.chief " in calls.read_text()

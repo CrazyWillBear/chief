@@ -361,7 +361,7 @@ context.channel`, `wake_channel=context.channel`,
 `wake_thread=context.thread_key`. All failures return `"error: ..."` strings
 rather than raising — this file is the reference pattern for new tools.
 
-## Classifiers — `src/chief/classifiers.py` + `classifiers/`
+## Classifiers — `src/chief/classifiers.py` + `classifiers/` (seeded from `core-classifiers/`)
 
 An internal categorical-label operation over the model seam. **Internal and
 self-edit only — there is no agent-facing tool.** Core services call one by name.

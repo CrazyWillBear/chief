@@ -13,7 +13,7 @@ silently-different collection. ``--vault`` / ``CHIEF_MEMORY_VAULT`` and
 ``--index-home`` / ``CHIEF_MEMORY_INDEX_HOME`` override the config block; every
 result line carries its source note path, so recall is always traceable.
 
-Defaults resolve against the **repo root** (the nearest ancestor of the CWD
+Defaults resolve against the **instance dir** (the nearest ancestor of the CWD
 holding a ``config.yaml``), never the bare CWD: run from the wrong directory,
 a CWD-relative CLI silently built a fresh empty index and answered
 "no matches" — indistinguishable, to the model, from a broken tool.
@@ -128,7 +128,7 @@ def _print(
     vault = _vault(settings)
     for hit in hits:
         # Absolute path so the agent read_files it directly — a vault-relative
-        # path does not resolve from the repo root the daemon runs in.
+        # path does not resolve from the instance dir the daemon runs in.
         # The tag rides in the score field, single-spaced: consumers split the
         # line on the double space to get the path, and that must keep working.
         tag = f" [{hit.source}]" if tagged else ""
@@ -182,7 +182,7 @@ def _index(args: argparse.Namespace) -> VaultIndex:
 
 
 def _repo_root() -> Path | None:
-    """Find the nearest ancestor of the CWD that is the daemon repo root."""
+    """Find the nearest ancestor of the CWD that is the daemon instance dir."""
     # Requiring the install registry beside config.yaml (this CLI only exists
     # once a package install wrote it) stops a stray config.yaml higher up from
     # silently binding recall to the wrong vault and index.

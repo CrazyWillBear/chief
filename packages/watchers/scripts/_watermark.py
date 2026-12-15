@@ -35,7 +35,7 @@ def _state_dir() -> Path:
     override = os.environ.get("WATCHER_STATE_DIR")
     if override:
         return Path(override)
-    # Default: data/watcher-state/ relative to the cwd (chief's repo root —
+    # Default: data/watcher-state/ relative to the cwd (chief's instance dir —
     # the shell tool starts there).
     return Path("data") / "watcher-state"
 

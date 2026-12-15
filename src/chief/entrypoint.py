@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chief.config_history import HISTORY_DIR, snapshot
+from chief.home import code_dir, enter_home, seed_instance
 from chief.install.basepin import resolve_pending
-from chief.install.migrate import migrate_instance
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.jsonlog import JsonFormatter
 from chief.selfedit.notice import mark_notice_rolled_back, take_restart_notice
@@ -101,6 +101,8 @@ async def amain() -> None:
     # daemon's own log. Their warnings and errors still come through.
     for noisy in ("httpx", "httpcore"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    # Before anything reads a path: every instance path is relative to it.
+    enter_home()
     repo_root = Path.cwd()
     # Only for a marker that names no snapshot (written before markers did).
     # Never derived from the config being booted: that may be the bad one.
@@ -112,11 +114,9 @@ async def amain() -> None:
         from chief.boot.app import build_app
         from chief.config import load_config
 
-        # Before anything is served: the one-time crossover onto the
-        # release-based update system (untrack installed skills, seed core's
-        # own, record the base pin). Idempotent, and a no-op once done.
-        for step in migrate_instance(repo_root):
-            logger.info("update migration: %s", step)
+        # Core's own skills and classifiers, where the instance lacks them.
+        for seeded in seed_instance(code_dir(), repo_root):
+            logger.info("seeded %s", seeded)
         config = load_config()
         # One daemon per data dir: a stray second instance would double-poll
         # chat.db and answer every iMessage twice. Held for the whole process.

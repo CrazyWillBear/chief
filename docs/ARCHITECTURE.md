@@ -46,6 +46,11 @@ through the adapter named on the `Message` that started it.
 
 ## Where things live
 
+- **Code vs instance** — the checkout holds only code. `config.yaml`,
+  `secrets/`, `data/`, `skills/`, `agents/` and `classifiers/` live in the
+  instance dir (`~/.chief`, or `CHIEF_HOME`), which every chief process moves
+  into as it starts (`src/chief/home.py`); the relative paths below are under
+  it. Layout: [CONFIG.md](./CONFIG.md#on-disk-layout).
 - **Sessions / transcripts** — sqlite at `data/chief.db`. Schema (`SessionRow`,
   `MessageRow`) in `src/chief/persistence/models.py`; every read/write op is a
   method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
@@ -111,7 +116,7 @@ through the adapter named on the `Message` that started it.
   calls too, as they ride the tool loop and the gate.
 - **Skills** — one directory per skill under `skills/`, each a `SKILL.md`.
   Loader/validator: `src/chief/skills.py`. The prompt carries only one-liners;
-  `load_skill` pulls a full body. `skills/` is **untracked instance data** —
+  `load_skill` pulls a full body. `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
   seeded on boot when missing) and `packages/*/skills/`.
 - **Native tools** — registry and dispatch in `src/chief/tools/registry.py`
@@ -141,9 +146,9 @@ through the adapter named on the `Message` that started it.
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
   resolution), `basepin.py` (the `refs/chief/base` pin and the advance-on-healthy
   record), `layer.py` (the three-way `merge-tree` application), `update.py`
-  (the `chief update` command), `release.py` (`chief release`), `migrate.py`
-  (the one-time crossover run at boot). Judgment lives in the `self-update`
-  skill, not in a tool; the restart seatbelt is reused unchanged.
+  (the `chief update` command), `release.py` (`chief release`). Judgment lives
+  in the `self-update` skill, not in a tool; the restart seatbelt is reused
+  unchanged.
 - **Boot wiring** — `src/chief/boot/app.py` (`build_app`, the table of contents) with
   infrastructure phases in `src/chief/boot/wiring.py` (MCP's in
   `src/chief/boot/mcp.py`). The entrypoint
@@ -170,7 +175,7 @@ iMessage worker after the cursor is durable — never inside `Session.run_turn`
 where the reply is still unsent. New turns are held while in-flight ones drain,
 bounded by a timeout, then `os.execv`.
 
-Rollback covers **repo files**, plus `config.yaml`: it is gitignored, so a boot
+Rollback covers **repo files**, plus `config.yaml`: git does not track it, so a boot
 that fails after a restart puts back the `data/config-history/` snapshot the
 daemon last booted on (the replaced config is kept under `data/config-failed/`). Other writes into
 `data/`, `secrets/`, or outside the repo are gated but unversioned. A config

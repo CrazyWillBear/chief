@@ -14,7 +14,8 @@ is no install/uninstall tool.
 
 ## Discover — `chief-pkg`
 
-Run it with the `shell` tool (its cwd is the repo root):
+Run it with the `shell` tool (its cwd is your instance dir, `~/.chief`, which
+holds `config.yaml`, `secrets/`, `data/` and `skills/`; the code is elsewhere):
 
 - `chief-pkg list` — every available package (bundled + cloned).
 - `chief-pkg search <query>` — match by name/description.
@@ -23,9 +24,10 @@ Run it with the `shell` tool (its cwd is the repo root):
 
 Each line shows the name, `[installed|available]`, source (`bundled`/`cloned`),
 and the **on-disk path** — read and edit the package right there. Bundled
-packages live under `packages/`; cloned ones under `data/packages/` (the CLI
-clones the chief-packages repo the first time it runs). Bundled wins a name
-collision.
+packages live under `packages/` in the code checkout; cloned ones under
+`data/packages/` in the instance (the CLI clones the chief-packages repo the
+first time it runs). Bundled wins a name collision. In a package's own docs,
+`<pkg>` means that path.
 
 Every `chief-pkg` run pulls the clone first, so cloned packages are current
 without you asking. It fails soft — on a slow or offline network you get a
@@ -42,13 +44,15 @@ daemon. A bundled package edit therefore needs `chief update`, not this.
 2. `read_file` its `manifest.yaml` (skills, config_keys, secrets) and its
    `INSTALL.md`. Gather anything the INSTALL.md marks as a **question** (handles,
    tiers, secrets) from the owner first, conversationally.
-3. Do the INSTALL.md's steps. **Run the package's `install.sh`** when it has
-   one — it is the deterministic path (skills, config keys, and the
-   `data/installed.yaml` registry entry all land correctly); do not re-create
-   its steps by hand. For `secrets`, ask the owner to place each file under
+3. Do the INSTALL.md's steps. Your shell starts in the instance dir, which is
+   not a uv project: add `--project "$CHIEF_CODE"` to any `uv` command a package
+   doc gives without one. **Run the package's `install.sh`** when it has one, as
+   `UV_PROJECT="$CHIEF_CODE" bash <package>/install.sh` — it is the
+   deterministic path (skills, config keys, and the `data/installed.yaml`
+   registry entry all land correctly); do not re-create its steps by hand. For `secrets`, ask the owner to place each file under
    `secrets/` themselves — never have them paste secret values into chat.
 4. Config keys are ALWAYS set with
-   `uv run python -m chief.config_apply dotted.key=<value>` (shell tool) — a
+   `uv run --project "$CHIEF_CODE" python -m chief.config_apply dotted.key=<value>` (shell tool) — a
    deterministic deep-merge. Never hand-edit or shell-append blocks to
    `config.yaml`: a duplicated block now fails the restart gate, and
    a bad value that still boots is not rolled back (only a config whose
@@ -64,7 +68,7 @@ daemon. A bundled package edit therefore needs `chief update`, not this.
 1. `chief-pkg search <name>` to find its path.
 2. `read_file` its `UNINSTALL.md` and do its steps with your file tools — remove
    the installed skill dir, unset the config keys, and deregister with
-   `uv run python -m chief.registry_apply <name> --remove`. Its **final step
+   `uv run --project "$CHIEF_CODE" python -m chief.registry_apply <name> --remove`. Its **final step
    deletes the `UNINSTALL.md` itself**; the vanished file is the completion
    signal.
 3. `restart` to bring the removal live.
