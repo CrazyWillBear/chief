@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 from chief.config.write import set_dedicated_mode
+from chief.home import chief_home, code_dir
 from chief.hooks.context import TurnContext
 from chief.install import (
     dedicated_ask,
@@ -32,6 +33,7 @@ from chief.install import (
     wizard_steps,
 )
 from chief.install.account import Step, account_plan, default_home, grant_steps
+from chief.install.cli import build_parser
 from chief.install.commands import ensure_config, main
 from chief.install.dedicated import existing_home, setup_account, tree_belongs_to
 from chief.install.dedicated_ask import ask
@@ -50,7 +52,7 @@ from chief.install.session import (
 )
 from chief.install.units import default_path_env, launchd_plist, systemd_unit
 from chief.install.updatecheck import UpdateStatus
-from chief.install.wizard import WizardIO, run_wizard
+from chief.install.wizard import WizardIO, WizardResult, run_wizard
 
 CONFIG = "budget:\n  cap_usd: 0\n  warn_ratio: 0.8\n"
 
@@ -61,6 +63,36 @@ def test_ensure_config_creates_from_template_when_missing(tmp_path: Path) -> Non
     config = tmp_path / "config.yaml"
     assert ensure_config(config, template) is True
     assert config.read_text() == CONFIG
+
+
+def test_the_wizard_command_writes_to_the_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written: list[Path] = []
+
+    def recording_wizard(**kwargs: Any) -> WizardResult:
+        written.extend(kwargs[key].resolve() for key in ("secrets_dir", "config_path"))
+        return WizardResult("set", "set", "set", "set", "set")
+
+    monkeypatch.setattr("chief.install.commands.run_wizard", recording_wizard)
+    monkeypatch.chdir(tmp_path)
+    assert main(["wizard", "--non-interactive"]) == 0
+    instance = chief_home().resolve()
+    assert written == [instance / "secrets", instance / "config.yaml"]
+    template = code_dir() / "config.default.yaml"
+    assert (instance / "config.yaml").read_text() == template.read_text()
+    assert not (tmp_path / "config.yaml").exists()
+
+
+def test_relative_path_arguments_resolve_where_they_were_typed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The command moves into the instance before it runs.
+    monkeypatch.chdir(tmp_path)
+    args = build_parser().parse_args(["account", "--tree", "t", "--report", "r"])
+    assert (args.tree, args.report) == (tmp_path / "t", tmp_path / "r")
+    update_args = build_parser().parse_args(["update"])
+    assert update_args.repo == code_dir()
 
 
 def test_compact_subcommand_reports_a_dead_daemon(

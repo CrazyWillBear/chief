@@ -7,7 +7,13 @@ chief and its owner can run, and that file reads as what each one does.
 import argparse
 from pathlib import Path
 
+from chief.home import code_dir
 from chief.install.lifecycle import DEFAULT_LAUNCHER
+
+
+def _path(typed: str) -> Path:
+    """Resolve a path argument now: the command runs from the instance dir."""
+    return Path(typed).absolute()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,16 +33,16 @@ def build_parser() -> argparse.ArgumentParser:
         "account", help="give chief its own system user (interactive only)"
     )
     account.add_argument("--non-interactive", action="store_true")
-    account.add_argument("--tree", type=Path, default=None)
+    account.add_argument("--tree", type=_path, default=None)
     account.add_argument(
-        "--report", type=Path, default=None, help="write key=value facts here"
+        "--report", type=_path, default=None, help="write key=value facts here"
     )
     service_install = sub.add_parser(
         "service-install", help="install + start the autostart service"
     )
-    service_install.add_argument("--launcher", type=Path, default=DEFAULT_LAUNCHER)
+    service_install.add_argument("--launcher", type=_path, default=DEFAULT_LAUNCHER)
     service_install.add_argument(
-        "--home", type=Path, default=None, help="whose home the definition goes in"
+        "--home", type=_path, default=None, help="whose home the definition goes in"
     )
     service_install.add_argument("--uid", type=int, default=None)
     service_install.add_argument(
@@ -52,19 +58,19 @@ def build_parser() -> argparse.ArgumentParser:
     update_cmd = sub.add_parser(
         "update", help="apply the newest release onto this box's own edits"
     )
-    update_cmd.add_argument("--repo", type=Path, default=Path.cwd())
+    update_cmd.add_argument("--repo", type=_path, default=code_dir())
     update_cmd.add_argument(
         "--abort",
         action="store_true",
         help="give up on an applied update: undo it and forget it",
     )
     check = sub.add_parser("check-updates", help="is a newer core release out?")
-    check.add_argument("--repo", type=Path, default=Path.cwd())
+    check.add_argument("--repo", type=_path, default=code_dir())
     release_cmd = sub.add_parser("release", help="cut a release (upstream only)")
     release_cmd.add_argument("part", choices=("major", "minor", "patch"))
-    release_cmd.add_argument("--repo", type=Path, default=Path.cwd())
+    release_cmd.add_argument("--repo", type=_path, default=code_dir())
     uninstall_cmd = sub.add_parser("uninstall", help="remove service + launcher")
-    uninstall_cmd.add_argument("--launcher", type=Path, default=DEFAULT_LAUNCHER)
+    uninstall_cmd.add_argument("--launcher", type=_path, default=DEFAULT_LAUNCHER)
     uninstall_cmd.add_argument("--purge-data", action="store_true")
     uninstall_cmd.add_argument("--yes", action="store_true")
     uninstall_cmd.add_argument(

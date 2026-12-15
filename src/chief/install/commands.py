@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from chief.config import load_config
-from chief.home import chief_home
+from chief.home import chief_home, code_dir, enter_home
 from chief.install.account_steps import record_path
 from chief.install.cli import build_parser
 from chief.install.dedicated import setup_account
@@ -27,12 +27,12 @@ from chief.install.posture import chief_account, read_posture
 from chief.install.release import cut_release
 from chief.install.service import ServiceManager
 from chief.install.update import abort_update, update
-from chief.install.updatecheck import refresh
+from chief.install.updatecheck import STATUS_PATH, refresh
 from chief.install.wizard import WizardIO, run_wizard
 from chief.socket_client import send_once
 
 DEFAULT_CONFIG = Path("config.yaml")
-DEFAULT_CONFIG_TEMPLATE = Path("config.default.yaml")
+DEFAULT_CONFIG_TEMPLATE = code_dir() / "config.default.yaml"
 
 
 def ensure_config(
@@ -141,7 +141,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
     if command == "check-updates":
         # Synchronous on purpose: the daemon's hook reads the cache this writes,
         # but someone typing the command wants an answer, not yesterday's.
-        status = refresh(args.repo)
+        status = refresh(args.repo, status_path=chief_home() / STATUS_PATH)
         if status is None:
             print("could not check: git did not answer (offline? auth?)")
             return 1
@@ -206,6 +206,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     args = build_parser().parse_args(argv)
     try:
+        enter_home()
         return _dispatch(args)
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)
