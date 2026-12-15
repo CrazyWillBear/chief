@@ -535,16 +535,28 @@ does not keep the model out, so two mechanisms do:
   `~/.ssh`) (`tools/files.py`; compared by device + inode, so symlinks, `..`,
   macOS case and firmlinks, and hardlinks all fail). There is no grep tool.
 - Every agent shell runs in an OS sandbox that cannot read those folders
-  (`tools/shell/sandbox.py`), covering every child process and cron command
-  schedules. macOS: `sandbox-exec`, no reading, writing, moving, hardlinking
-  or cloning under them, no signals to other processes. Linux: `bwrap`, a
-  read-only empty tmpfs over each, its own pid space, the user's D-Bus and
-  systemd sockets hidden (so `systemd-run --user` can't run a command
+  (`tools/shell/sandbox.py`, `walls.py`), covering every child process and cron
+  command schedules. macOS: `sandbox-exec`, no reading, writing, moving,
+  hardlinking or cloning under them, no signals to other processes. Linux:
+  `bwrap`, a read-only empty tmpfs over each, its own pid space, the user's
+  D-Bus and systemd sockets hidden (so `systemd-run --user` can't run a command
   outside). Both strip the core secret env vars (`OPENROUTER_API_KEY`,
   `TYPESAFE_API_KEY`, `CHIEF_WEB_PASSWORD`) and block chief's owner socket. At
   boot a canary file in `secrets/` must be unreadable through the sandbox, or
   it counts as off. The daemon and the MCP servers it spawns are not
   sandboxed; they read keys directly.
+- The same sandbox has **no network**: `bwrap --unshare-net`, with the sockets
+  of the host's resolvers (systemd-resolved, the system D-Bus, nscd) masked;
+  on macOS `network-outbound` and the DNS lookup service are denied.
+- It keeps the **code and safety files read-only** (`boot/tools.py`,
+  `prepare_read_only`): the code checkout (its `.git/config` included), both
+  instance package dirs (`packages/`, `data/packages/`), the configured
+  `packages_dir`, `classifiers/`, `config.yaml` (gate rules, sandbox settings,
+  blocked paths, update source) and `data/gate_approved.json`. The directories
+  above them can't be renamed, so they can't be swapped for a copy. The rest of
+  the instance (memory, skills, prompts, new files) stays writable. The daemon
+  rewrites `config.yaml` in place, because a rename would drop the running
+  shell's read-only bind.
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through
@@ -553,12 +565,12 @@ secret gets it daemon-side (a `${secret:name}` header, or its own MCP server),
 never by reading `secrets/` from the shell.
 
 Limits:
-- **This hides files; it is not a jail.** A shell the owner has approved can
-  still write chief's code, `config.yaml` or `.git/config`, and the daemon will
-  run those later outside the sandbox (after a restart, a crash restart by the
-  service manager, or a background `git fetch`), with no further approval card.
-  Containing that is separate, planned work. Until then, an "always allowed"
-  shell can reach every secret through a deliberate multi-step attack.
+- **What the walls leave open.** `data/installed.yaml` is writable, so a shell
+  can enable the hooks of a package already on disk (it cannot add new code).
+  Another local socket that reaches the network (`docker.sock`, say) is an exit
+  unless its folder is in `blocked_paths`. On macOS, XPC services other than
+  DNS are not covered. A git worktree's config lives outside the code dir, so
+  only a plain clone's `.git/config` is protected.
 - With `shell.sandbox: false`, or a sandbox tool missing, unusable or not
   hiding the canary, the shell runs **unsandboxed**, by the owner's choice.
   Boot then logs `shell is NOT sandboxed`, the web statusbar shows it in red,

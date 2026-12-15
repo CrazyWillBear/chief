@@ -88,8 +88,9 @@ install before the daemon starts, with the remaining steps printed; details are
 in [docs/OPERATIONS.md](./docs/OPERATIONS.md).
 
 On Linux the prerequisites include `bubblewrap` (`bwrap`), which sandboxes
-chief's shell away from `~/.chief/secrets/` and `~/.ssh` (macOS has `sandbox-exec`
-built in). On a non-Debian distro install git, uv and bubblewrap yourself first
+chief's shell: no network, no reading `~/.chief/secrets/` or `~/.ssh`, and no
+changing chief's code, packages or safety files (macOS has `sandbox-exec` built
+in). On a non-Debian distro install git, uv and bubblewrap yourself first
 (Arch: `pacman -S git uv bubblewrap`). Without it chief still runs, its shell
 unsandboxed, and tells you so.
 
