@@ -1,9 +1,11 @@
 # Installing screening
 
+`<pkg>` = this package's path as `chief-pkg list` prints it.
+
 Screening is prompt policy, not code — one skill file, nothing to configure.
 
-1. Place the skill: copy `packages/screening/skills/screening/SKILL.md` to
-   `skills/screening/SKILL.md`. Run `bash packages/screening/install.sh` with the
+1. Place the skill: copy `<pkg>/skills/screening/SKILL.md` to
+   `skills/screening/SKILL.md`. Run `bash <pkg>/install.sh` with the
    `shell` tool (it does the copy), or `read_file` the source and `write_file` the
    destination yourself.
 2. The script records the install in `data/installed.yaml` (via

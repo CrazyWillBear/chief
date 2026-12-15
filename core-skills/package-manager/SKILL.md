@@ -14,7 +14,8 @@ is no install/uninstall tool.
 
 ## Discover — `chief-pkg`
 
-Run it with the `shell` tool (its cwd is the repo root):
+Run it with the `shell` tool (its cwd is your instance dir, `~/.chief`, which
+holds `config.yaml`, `secrets/`, `data/` and `skills/`; the code is elsewhere):
 
 - `chief-pkg list` — every available package (bundled + cloned).
 - `chief-pkg search <query>` — match by name/description.
@@ -23,9 +24,10 @@ Run it with the `shell` tool (its cwd is the repo root):
 
 Each line shows the name, `[installed|available]`, source (`bundled`/`cloned`),
 and the **on-disk path** — read and edit the package right there. Bundled
-packages live under `packages/`; cloned ones under `data/packages/` (the CLI
-clones the chief-packages repo the first time it runs). Bundled wins a name
-collision.
+packages live under `packages/` in the code checkout; cloned ones under
+`data/packages/` in the instance (the CLI clones the chief-packages repo the
+first time it runs). Bundled wins a name collision. In a package's own docs,
+`<pkg>` means that path.
 
 Every `chief-pkg` run pulls the clone first, so cloned packages are current
 without you asking. It fails soft — on a slow or offline network you get a

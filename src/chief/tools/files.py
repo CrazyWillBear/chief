@@ -8,7 +8,7 @@ tool: searching goes through the gated ``shell``. ``write_file`` and
 runs the done-check and reboots; the approval gate is the only guard on where
 writes land (guardrails: #197).
 
-The one hard carve-out is on *reading*: nothing under the repo's ``secrets/``
+The one hard carve-out is on *reading*: nothing under the instance's ``secrets/``
 or a ``shell.blocked_paths`` dir comes back through read_file or edit_file —
 the same paths the shell sandbox hides. The check is by file identity
 (device + inode), not path text, so symlinks, ``..``, a different letter case
@@ -27,8 +27,8 @@ _READ_SPEC = ToolSpec(
     name="read_file",
     description=(
         "Read any file the OS user can — your own source, a package manifest, "
-        "anything on the machine except the repo's secrets/ and the owner's "
-        "blocked paths. Path is absolute or relative to the repo root."
+        "anything on the machine except the instance's secrets/ and the owner's "
+        "blocked paths. Path is absolute or relative to the instance dir (`~/.chief`)."
     ),
     parameters={
         "type": "object",

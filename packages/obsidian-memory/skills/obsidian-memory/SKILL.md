@@ -5,6 +5,8 @@ description: Owner's Obsidian vault memory. Not a tool — recall via the `uv ru
 
 # Obsidian vault memory
 
+`<pkg>` = this package's path as `chief-pkg list` prints it.
+
 The owner keeps a personal Obsidian vault. You have a hybrid (meaning +
 keyword) + wikilink index over it and an ambient recall hook that surfaces
 relevant notes on a cadence. Your job is to **use recall well** and **save
@@ -117,7 +119,7 @@ for its running context (members, inside jokes, events).
 - Record handles (phone, email) in their note; the display name chief shows in
   wakes comes from `data/contacts.yaml`, so add them there too.
 
-See `packages/obsidian-memory/docs/best-practices.md` for vault-layout options.
+See `<pkg>/docs/best-practices.md` for vault-layout options.
 
 ## Memory sweep (scheduled)
 

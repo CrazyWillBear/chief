@@ -1,7 +1,9 @@
 # Uninstalling obsidian-memory
 
+`<pkg>` = this package's path as `chief-pkg list` prints it.
+
 This turns off vault memory. The subpackage code stays in core
-(`packages/obsidian-memory/src/`); uninstall unwires the hook, config, deps,
+(`<pkg>/src/`); uninstall unwires the hook, config, deps,
 and skill, so it can be re-enabled later by reinstalling. It never touches the
 vault itself — the owner's notes are theirs.
 
@@ -19,6 +21,6 @@ vault itself — the owner's notes are theirs.
    reclaim disk — it is one SQLite file (plus its WAL sidecars) per vault, and
    it rebuilds itself from the notes on the first search after a reinstall. The
    **vault is never touched** — do not delete the owner's notes.
-6. Delete this `UNINSTALL.md` (`packages/obsidian-memory/UNINSTALL.md`) — its
+6. Delete this `UNINSTALL.md` (`<pkg>/UNINSTALL.md`) — its
    absence signals the uninstall completed.
 7. `restart` to bring the change live.

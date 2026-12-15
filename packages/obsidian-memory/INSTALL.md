@@ -1,11 +1,13 @@
 # Installing obsidian-memory
 
+`<pkg>` = this package's path as `chief-pkg list` prints it.
+
 Gives chief a long-term memory backed by an **Obsidian vault**: heading-chunked
 notes indexed into a single persistent SQLite store that holds both halves of
 retrieval — FTS5 keyword search and model2vec vectors via sqlite-vec — a
 wikilink graph for "related notes", and an **owner-gated ambient recall hook**
 that quietly surfaces relevant notes every few owner turns. The package code already ships in core (the `chief_obsidian_memory`
-subpackage under `packages/obsidian-memory/src/`); this install pulls in its
+subpackage under `<pkg>/src/`); this install pulls in its
 Python dependencies, configures the vault, and turns the hook on.
 
 ## Read before installing — the trade-offs
@@ -51,7 +53,7 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
    recommended: versioned, diffable), **iCloud**, **Obsidian Sync**, or
    **none**. This is the owner's setup, not chief's; just record it so the skill
    can advise.
-3. **Layout.** Read `packages/obsidian-memory/docs/best-practices.md` with the
+3. **Layout.** Read `<pkg>/docs/best-practices.md` with the
    owner and pick a note organization — PARA, Zettelkasten, MOC/atomic, or
    daily-notes. Fill in the gaps: which folders exist, where new notes go.
    Read that path exactly; do not write the file if it is missing.
@@ -78,14 +80,15 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
 7. **Add the Python dependencies (guarded self-edit).** With your file tools,
    add the subpackage to the project's runtime dependencies so the running
    daemon can import the hook, then sync:
-   - Ensure `pyproject.toml` depends on `chief-obsidian-memory` (it ships as an
+   - Ensure the code checkout's `pyproject.toml` (two levels above `<pkg>`)
+     depends on `chief-obsidian-memory` (it ships as an
      editable path source under `[tool.uv.sources]`). If it is only in the dev
      group, add it to `[project.dependencies]` so production runs load it.
    - Run `uv sync` with the `shell` tool to install the index stack.
 8. **Write the config, deterministically.** Run
    `VAULT_PATH="<abs vault path>" WRITABLE_PATHS="<comma-sep dirs or empty>"
    GATE_MODEL="<model from step 6, or omit for the default>"
-   bash packages/obsidian-memory/install.sh` with the `shell` tool. It copies
+   bash <pkg>/install.sh` with the `shell` tool. It copies
    the skill and sets `obsidian_memory.vault_paths` + `.writable_paths` via
    `chief.config_apply`, seeds the `memory-relevance` classifier definition
    into `classifiers/` (never overwriting an existing one) with its `model:`
@@ -166,14 +169,14 @@ the case defensively rather than changing today's iMessage behaviour.
 ## Upgrading from the chromadb release
 
 A box that already had this package needs these steps after the core update
-lands (run from the repo root). The update re-syncs dependencies itself
+lands (run from the instance dir, `~/.chief`). The update re-syncs dependencies itself
 (sqlite-vec in, chromadb out); everything below is what it does *not* touch.
 
 1. **Re-copy the skill.** Updates refresh only core skills, so the installed
    copy still lacks the `grep`/`semantic` verbs and the provenance tags:
 
    ```
-   cp packages/obsidian-memory/skills/obsidian-memory/SKILL.md \
+   cp <pkg>/skills/obsidian-memory/SKILL.md \
      skills/obsidian-memory/SKILL.md
    ```
 
@@ -182,7 +185,7 @@ lands (run from the repo root). The update re-syncs dependencies itself
    gate now receives `(matched by exact keyword)` and the old text still says
    every candidate "matched the conversation by vector similarity". See what
    differs with
-   `diff classifiers/memory-relevance.md packages/obsidian-memory/classifiers/memory-relevance.md`,
+   `diff classifiers/memory-relevance.md <pkg>/classifiers/memory-relevance.md`,
    then, keeping any owner edits elsewhere, replace this paragraph:
 
    ```

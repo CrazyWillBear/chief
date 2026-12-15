@@ -1,5 +1,7 @@
 # Installing build-imessage
 
+`<pkg>` = this package's path as `chief-pkg list` prints it.
+
 macOS only — stop with a clear message on any other platform. The adapter
 code already ships in core (`src/chief/adapters/imessage.py`); this install
 configures and enables it.
@@ -47,10 +49,10 @@ scoped to that one chat then (see the build-imessage skill).
    `+15551234567` — for self-DM their **own** number/email (the self-chat id +
    send target); for a dedicated ID the **owner's phone** (the sender).
 3. Install `screening` first (it is a prerequisite for any public-facing
-   package) — follow `packages/screening/INSTALL.md`. Then place this package's
+   package) — follow the screening package's `INSTALL.md`. Then place this package's
    skills and set its config, deterministically:
    - Run `IMESSAGE_HANDLES="<handle(s), comma-separated>" bash
-     packages/build-imessage/install.sh` with the `shell` tool. It
+     <pkg>/install.sh` with the `shell` tool. It
      `brew install steipete/tap/imsg` (idempotent — the outbound-send CLI, see
      the imsg skill), copies **both** skills verbatim (`build-imessage` channel
      policy + `imsg` CLI usage), and sets `imessage.enabled: true` +

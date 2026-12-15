@@ -1,11 +1,13 @@
 # Installing auto-tool-approval
 
+`<pkg>` = this package's path as `chief-pkg list` prints it.
+
 Adds an owner-toggled **auto mode**: while it is on, a classifier decides each
 tool call that would otherwise raise an approval card — and re-judges calls the
 owner "always"-approved — answering ALLOW or DENY instead of asking. `never`,
 `read_only` tools, and core's login tools are untouched. Off by default.
 
-1. Run `bash packages/auto-tool-approval/install.sh` with the `shell` tool. It
+1. Run `bash <pkg>/install.sh` with the `shell` tool. It
    copies `classifiers/tool-approval.md` (never over an existing one) and
    records the install.
 2. Optional: set a `models.approval` entry in `config.yaml` for the fallback

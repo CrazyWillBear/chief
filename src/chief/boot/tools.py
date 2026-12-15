@@ -44,7 +44,7 @@ async def build_shell(
 
     Args:
         config: Supplies the shell settings and the owner socket path.
-        root: Repo root; its ``secrets/`` is always hidden.
+        root: The instance dir; its ``secrets/`` is always hidden.
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and

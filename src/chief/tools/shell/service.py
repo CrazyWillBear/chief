@@ -103,7 +103,7 @@ _SHELL_SPEC = ToolSpec(
         "Run a shell command on the host and return its stdout/stderr and exit code. "
         "Shell state — environment variables, the current directory, background jobs — "
         "persists across calls within a thread (but not across a restart). The working "
-        f"directory starts at the repo root. {HOST_SHELL_CONTRACT}"
+        f"directory starts at the instance dir (`~/.chief`). {HOST_SHELL_CONTRACT}"
     ),
     parameters={
         "type": "object",
