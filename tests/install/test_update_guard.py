@@ -1,0 +1,164 @@
+"""The boot guard: a release that never gets healthy is backed out, for real."""
+
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+from chief.install import update_guard
+from chief.install.update import update
+from chief.restart.notice import (
+    NOTICE_TTL_SECONDS,
+    RestartNotice,
+    take_restart_notice,
+    write_restart_notice,
+)
+from tests.install.test_update import (
+    SyncSpy,
+    _head,
+    _local_commit,
+    _release,
+    box,
+    upstream,
+)
+
+__all__ = ["box", "upstream"]  # fixtures, borrowed from the update tests
+
+
+@dataclass
+class Switched:
+    """A box just moved from v0.3.0 to v0.4.0, with the guard's spies."""
+
+    box: Path
+    instance: Path
+    previous: str
+    target: str
+    sync: SyncSpy = field(default_factory=SyncSpy)
+    restarts: list[bool] = field(default_factory=list)
+
+    @property
+    def marker(self) -> Path:
+        return self.instance / update_guard.PENDING_PATH
+
+    def boot(self, timeout: float = 60.0) -> None:
+        update_guard.check_pending(
+            self.instance,
+            self.box,
+            sync=self.sync,
+            restart=lambda: self.restarts.append(True),
+            timeout=timeout,
+        )
+
+
+@pytest.fixture
+def switched(box: Path, upstream: Path, tmp_path: Path) -> Switched:
+    previous = _head(box)
+    target = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    state = Switched(box, tmp_path / "instance", previous, target)
+    assert (
+        update(
+            repo_dir=box,
+            source=str(upstream),
+            pending_path=state.marker,
+            say=lambda _: None,
+            sync=SyncSpy(),
+        )
+        == 0
+    )
+    return state
+
+
+def test_a_boot_without_a_marker_does_nothing(box: Path, tmp_path: Path) -> None:
+    before = _head(box)
+    update_guard.check_pending(
+        tmp_path, box, sync=SyncSpy(), restart=lambda: pytest.fail("restarted")
+    )
+    update_guard.mark_healthy(tmp_path)
+    assert _head(box) == before
+
+
+def test_a_healthy_boot_keeps_the_new_tag_and_clears_the_marker(
+    switched: Switched,
+) -> None:
+    switched.boot(timeout=0.05)
+    update_guard.mark_healthy(switched.instance)
+    time.sleep(0.2)  # past the timeout: a cancelled timer must not fire
+    assert _head(switched.box) == switched.target
+    assert not switched.marker.exists()
+    assert switched.restarts == [] and switched.sync.calls == []
+
+
+def test_a_boot_that_never_got_healthy_reverts_to_the_previous_tag(
+    switched: Switched,
+) -> None:
+    switched.boot()
+    assert _head(switched.box) == switched.target  # first boot gets its chance
+    switched.boot()
+    assert _head(switched.box) == switched.previous
+    assert (switched.box / "README.md").read_text() == "chief\n"
+    assert switched.sync.calls == [switched.box]
+    assert switched.restarts == [True]
+    assert not switched.marker.exists()
+    update_guard.mark_healthy(switched.instance)  # cancels the first boot's timer
+
+
+def test_a_hung_boot_reverts_after_the_timeout(switched: Switched) -> None:
+    switched.boot(timeout=0.05)
+    deadline = time.monotonic() + 2.0
+    while not switched.restarts and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert switched.restarts == [True]
+    assert _head(switched.box) == switched.previous
+    assert not switched.marker.exists()
+
+
+def test_a_revert_rewrites_the_pending_restart_notice(switched: Switched) -> None:
+    switched.boot()
+    write_restart_notice(
+        switched.instance, RestartNotice("web", "web:1", "update to v0.4.0")
+    )
+    switched.boot()
+    notice = take_restart_notice(switched.instance)
+    assert notice is not None and (notice.channel, notice.thread_key) == (
+        "web",
+        "web:1",
+    )
+    assert notice.reason == (
+        "update to v0.4.0 — v0.4.0 failed its health check; reverted to v0.3.0"
+    )
+    update_guard.mark_healthy(switched.instance)
+
+
+def test_a_moved_checkout_drops_the_marker_without_reverting(
+    switched: Switched,
+) -> None:
+    moved = _local_commit(switched.box, switched.box / "src/chief/local.py", "x\n")
+    switched.boot()
+    assert _head(switched.box) == moved
+    assert not switched.marker.exists()
+    assert switched.restarts == []
+
+
+def test_a_revert_that_cannot_reset_gives_up_without_restarting(
+    switched: Switched,
+) -> None:
+    switched.boot()
+    (switched.box / "README.md").write_text("edited on top of the release\n")
+    switched.boot()
+    assert _head(switched.box) == switched.target
+    assert switched.restarts == []
+    assert not switched.marker.exists()
+    update_guard.mark_healthy(switched.instance)
+
+
+def test_a_corrupt_marker_is_removed_and_never_blocks_a_boot(tmp_path: Path) -> None:
+    marker = tmp_path / update_guard.PENDING_PATH
+    marker.parent.mkdir(parents=True)
+    marker.write_text("{not json")
+    assert update_guard.read_pending(marker) is None
+    assert not marker.exists()
+
+
+def test_health_timeout_is_below_the_restart_notice_ttl() -> None:
+    assert update_guard.HEALTH_TIMEOUT_SECONDS < NOTICE_TTL_SECONDS
