@@ -176,6 +176,24 @@ hand (`sudo sysadminctl -deleteUser chief -secure` and
 the account step. `chief status` still reads the old file, since it only
 displays it.
 
+## Instance history and `/rollback`
+
+The instance dir is its own git repo, created at boot. Every turn that changes
+it gets one commit, `<thread>: <first line of the message>`; a boot commits
+anything left outstanding as `boot: instance baseline`. Never tracked (see
+`.gitignore` there): `secrets/`, databases, sockets, logs, `data/audit.jsonl`,
+the lock and caches. The code checkout is never committed to this way.
+
+```
+/rollback                  # list recent turns and their commits
+/rollback <sha>            # the whole instance, to before that turn
+/rollback <sha> <path>     # one file, to before that turn
+```
+
+chief has the same as the `rollback` tool, which needs no approval card. A
+rollback is itself a commit, so it can be rolled back. A whole-instance one also
+reverts `config.yaml`, gate lists included (restart to apply).
+
 ## The service
 
 macOS uses a launchd agent (`com.chief.daemon`, plist in `~/Library/LaunchAgents`);

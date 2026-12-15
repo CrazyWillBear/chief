@@ -73,8 +73,10 @@ below) is the one place arguments can decide, and it sees approved tools too.
    `CORE_APPROVED` is a hard-coded set, approved by core rather than by config:
    the MCP OAuth tools `server_login` and `server_login_complete`, which only
    hand the owner a login link or take back what the owner pasted (see "MCP
-   OAuth" below), and `withdraw_approval`, which only cancels chief's own
-   pending request
+   OAuth" below), `withdraw_approval`, which only cancels chief's own
+   pending request, and `rollback`, which restores instance files from their
+   history without a card (#360) — so it can also undo a later tightening of
+   `config.yaml`
 3. **`pre_tool` hooks** (`hooks/pretool.py`) — for every call not already NEVER,
    `CORE_APPROVED`, or `read_only`, *including* approved/"always" ones. ALLOW
    runs it (`hook:<pkg>:allow`, announced), DENY refuses it with `hook_denied`

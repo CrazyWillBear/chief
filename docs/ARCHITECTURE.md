@@ -132,7 +132,10 @@ through the adapter named on the `Message` that started it.
   `src/chief/tools/shell/frame.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model`, `/effort`, `/compact`, `/idle-compact`,
-  `/context`, `/tasks`, `/cancel <id>`, …). These run *before* a turn.
+  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, …). These run *before* a turn.
+- **Instance history** — `src/chief/instance_git.py` commits the instance per
+  turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
+  and the `rollback` tool.
 - **Packages** — bundled under `packages/`, cloned under `data/packages/`; loader
   is `src/chief/pkg/loader.py`. Discover with `chief-pkg` (`src/chief/pkg/cli.py`).
   Install/uninstall are **document-driven** — follow the package's `INSTALL.md`

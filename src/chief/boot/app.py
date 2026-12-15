@@ -1,5 +1,8 @@
 """Application wiring: build the whole daemon from a Config.
 
+styleguide: file-length — the one table of contents for boot; every phase that
+could leave already has, and splitting the core trio would break its closure.
+
 ``build_app`` reads as a table of contents — each phase is a helper called in
 order. Persistence, gate, and adapters live in ``chief.boot.wiring`` (MCP in
 ``chief.boot.mcp``); the default toolset in ``chief.boot.tools``; hook
@@ -47,10 +50,13 @@ from chief.gate_surface import (
     card_pointer,
     channel_announcer,
 )
+from chief.home import chief_home
 from chief.hooks.posttool import tool_screener
 from chief.hooks.pretool import tool_decider
 from chief.hub import ObserverHub
 from chief.idle_commands import IdleCompactCommand
+from chief.instance_git import InstanceHistory
+from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
@@ -83,6 +89,7 @@ async def _build_agent_core(
     skills: SkillLibrary,
     shell_service: ShellService,
     shell_guards: tuple[ShellGuard, ...],
+    history: InstanceHistory,
 ) -> Core:
     """Build the budget, bus, registry, manager/dispatcher trio, monitors and cron."""
     # The trio stays in one scope so ``tools_factory``'s late binding of
@@ -143,6 +150,7 @@ async def _build_agent_core(
         restart_gate=restart,
         hooks=hooks,
         hooks_timeout_seconds=config.hooks_timeout_seconds,
+        on_turn_end=history.commit_turn,
     )
     dispatcher = Dispatcher(
         manager,
@@ -214,8 +222,19 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     blocked, sandbox, shell_service = await build_shell(config, Path.cwd())
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)
+    # chief_home, not the cwd: history must never land in a code checkout.
+    history = InstanceHistory(chief_home())
+    await history.ensure()
     core = await _build_agent_core(
-        config, provider, store, factory, gate, skills, shell_service, shell_guards
+        config,
+        provider,
+        store,
+        factory,
+        gate,
+        skills,
+        shell_service,
+        shell_guards,
+        history,
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
@@ -251,6 +270,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         owner_handles=config.imessage_owner_handles,
         primary=primary,
     )
+    register_rollback_tool(core.registry, history)
     await ensure_update_schedule(core.cron, config)
     commands = CommandSet(
         core.manager,
@@ -263,6 +283,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         alias_settings=alias_settings,
         idle=IdleCompactCommand(core.idle, store, config.compaction_idle_default_s),
     )
+    commands.register("rollback", rollback_command(history))
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)

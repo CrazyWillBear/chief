@@ -64,12 +64,13 @@ def test_star_wildcard_approves_every_tool() -> None:
 
 def test_core_approved_tools_need_no_list_entry() -> None:
     # The two login tools only ever hand the owner a link or take back what the
-    # owner pasted, and a withdrawal only cancels chief's own request; all are
-    # approved by core, not by config.
+    # owner pasted, a withdrawal only cancels chief's own request, and rollback
+    # takes no card; all are approved by core, not by config.
     assert CORE_APPROVED == {
         "server_login",
         "server_login_complete",
         "withdraw_approval",
+        "rollback",
     }
     policy = GatePolicy()
     for name in CORE_APPROVED:
