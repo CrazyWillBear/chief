@@ -3,6 +3,9 @@
 import json
 from pathlib import Path
 
+#: The "always allow" file's name in the data dir.
+APPROVED_NAME = "gate_approved.json"
+
 
 def load_approved(path: Path) -> set[str]:
     """Read the persisted "always allow" tool names.
