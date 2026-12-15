@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sse_starlette.sse import AppStatus
 
 from chief import entrypoint
 from chief.boot import app as boot_app
@@ -72,6 +73,9 @@ async def test_the_daemon_boots_from_chief_home(
         return booted[-1]
 
     monkeypatch.setattr(boot_app, "build_app", build_with_fake)
+    # The SIGTERM below latches this process-wide flag, which would end every
+    # later SSE response; monkeypatch puts it back.
+    monkeypatch.setattr(AppStatus, "should_exit", False)
     code_before = sorted(code_dir().iterdir())
 
     daemon = asyncio.create_task(entrypoint.amain())
