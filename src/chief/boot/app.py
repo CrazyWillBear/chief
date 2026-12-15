@@ -34,7 +34,6 @@ from chief.budget import Budget
 from chief.bus import EventBus
 from chief.commands import CommandSet
 from chief.config import Config
-from chief.config_history import HISTORY_DIR
 from chief.cron.service import CronService
 from chief.cron.timing import parse_quiet_hours
 from chief.cron.updates import ensure_update_schedule
@@ -58,9 +57,8 @@ from chief.persistence.db import SessionFactory
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
-from chief.selfedit.inflight import InflightLog
-from chief.selfedit.pipeline import SelfEditPipeline
-from chief.selfedit.recovery import RestartController
+from chief.restart.controller import RestartController
+from chief.restart.inflight import InflightLog
 from chief.skills import SkillLibrary
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
@@ -126,7 +124,7 @@ async def _build_agent_core(
             hidden=partial(globs.hidden, thread_key),
         )
 
-    restart = RestartController(repo_root=Path.cwd())
+    restart = RestartController(instance_dir=Path.cwd())
     inflight = InflightLog(config.db_path.parent)
     manager = SessionManager(
         provider=provider,
@@ -219,12 +217,6 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
-    selfedit_pipeline = SelfEditPipeline(
-        Path.cwd(),
-        gate.audit,
-        core.restart.request,
-        config_history=config.db_path.parent / HISTORY_DIR,
-    )
     # Accepted by `/model` / `switch_model` — see chief.provider.model_names.
     model_aliases = frozenset(config.provider_aliases)
     # A forward to the owner targets this row by its `(owner, primary)` tag,
@@ -236,7 +228,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         manager=core.manager,
         monitor_service=core.monitors,
         cron_service=core.cron,
-        selfedit_pipeline=selfedit_pipeline,
+        restart_request=core.restart.request,
+        audit=gate.audit,
         skills=skills,
         shell_service=shell_service,
         agents_dir=config.agents_dir,

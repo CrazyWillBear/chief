@@ -45,8 +45,8 @@ from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
-from chief.selfedit.inflight import InflightLog
-from chief.selfedit.recovery import RestartController
+from chief.restart.controller import RestartController
+from chief.restart.inflight import InflightLog
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app

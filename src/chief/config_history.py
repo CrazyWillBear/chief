@@ -1,25 +1,16 @@
 """Timestamped copies of every ``config.yaml`` that booted healthy.
 
-The self-edit seatbelt is git, and git can only restore what it tracks.
-``config.yaml`` is gitignored — it holds ``owner_handles`` and this repo is
-published, so tracking it would push the owner's handles upstream — which
-leaves a bad config write with **no undo at all**: it is absent from
-``git status``, never enters the commit, and ``git reset --hard`` steps right
-past it.
-
-This is the recovery path git cannot provide, kept deliberately dumber than
-git: plain files in a directory, so ``ls`` is the history, ``diff`` is the
-diff, and ``cp`` is the restore. No repo, no index, nothing to learn.
+``config.yaml`` is gitignored — it holds ``owner_handles`` — so git offers no
+undo for a bad write to it. These copies are that undo, restored by hand and
+kept deliberately dumber than git: plain files in a directory, so ``ls`` is the
+history, ``diff`` is the diff, and ``cp`` is the restore. Nothing restores them
+automatically.
 
 Written where the boot healthcheck passes, so the directory holds only configs
 that actually came all the way up — a config too broken to boot never enters
 the history it would have to be recovered from. A snapshot is skipped when the
 content matches the newest one already there, which makes the directory a
 record of every *change* rather than of every restart.
-
-Stdlib only, and outside the ``chief.config`` package on purpose: the
-boot-failure rollback restores from here, so a self-edit that breaks the config
-loader must not be able to break the undo too.
 """
 
 import os
@@ -36,13 +27,8 @@ KEEP = 20
 #: is what makes plain name order the same as write order.
 STAMP_FORMAT = "%Y-%m-%dT%H-%M-%SZ"
 
-#: The history's directory name under the data dir. One name, so the boot that
-#: writes snapshots and the boot that restores from them cannot drift apart.
+#: The history's directory name under the data dir.
 HISTORY_DIR = "config-history"
-
-#: Under the data dir beside the history: each config a failed boot was rolled
-#: back *from*, one file per rollback, never overwritten.
-FAILED_DIR = "config-failed"
 
 
 def snapshots(history_dir: Path) -> list[Path]:
@@ -58,71 +44,6 @@ def snapshots(history_dir: Path) -> list[Path]:
     if not history_dir.is_dir():
         return []
     return sorted(path for path in history_dir.glob("*.yaml") if _is_stamped(path))
-
-
-def booted_snapshot(history_dir: Path, config: bytes) -> Path | None:
-    """Find the newest snapshot holding exactly ``config``.
-
-    Args:
-        history_dir: The history directory; may not exist.
-        config: The config the running daemon booted on.
-
-    Returns:
-        The snapshot, or ``None`` when that config was never recorded.
-    """
-    # By content, not by position: a future-stamped entry or a failed snapshot
-    # write makes "the last file" a config this daemon never ran.
-    for path in reversed(snapshots(history_dir)):
-        if path.read_bytes() == config:
-            return path
-    return None
-
-
-def restore_snapshot(
-    snapshot_path: Path,
-    config_path: Path,
-    failed_dir: Path,
-    scratch_dir: Path | None,
-    now: datetime,
-) -> Path | None:
-    """Put a snapshot back as the live config, keeping the config it replaces.
-
-    The replaced config is kept as a new file in ``failed_dir``, never
-    overwriting an earlier one. Both files are written no looser than the live
-    config, and each lands by an atomic rename, so an interrupted restore leaves
-    the old file whole.
-
-    Args:
-        snapshot_path: The snapshot to restore.
-        config_path: The live ``config.yaml``; if a symlink, its target is
-            restored and the link kept.
-        failed_dir: Where the replaced config is kept; created if absent.
-        scratch_dir: Where the live config's temp file is written: gitignored
-            and on the filesystem of the file ``config_path`` resolves to.
-            None puts it beside that file.
-        now: The timestamp for the kept copy's name.
-
-    Returns:
-        The kept copy, or ``None`` when the config already matches the
-        snapshot and nothing was written.
-
-    Raises:
-        OSError: A file could not be read or written.
-    """
-    restored = snapshot_path.read_bytes()
-    mode = snapshot_path.stat().st_mode & 0o777
-    current = config_path.read_bytes() if config_path.is_file() else b""
-    if current == restored:
-        return None
-    if config_path.is_file():
-        # The narrower of the two: an owner who ran ``chmod 600 config.yaml``
-        # must not have it widened again by a snapshot taken before they did.
-        mode &= config_path.stat().st_mode & 0o777
-    # Kept, not discarded: it may hold a hand edit the owner still wants.
-    kept = _unused_name(failed_dir, now.strftime(STAMP_FORMAT))
-    write_private(kept, current, mode)
-    write_private(config_path, restored, mode, scratch_dir)
-    return kept
 
 
 def snapshot(config_path: Path, history_dir: Path, now: datetime) -> Path | None:
@@ -183,37 +104,12 @@ def record_snapshot(
     return written
 
 
-def is_snapshot(path: Path) -> bool:
-    """Tell whether a path names a snapshot in a config-history directory.
-
-    Args:
-        path: The path to check; it need not exist.
-
-    Returns:
-        True for a :data:`STAMP_FORMAT` ``.yaml`` name directly inside a
-        :data:`HISTORY_DIR` directory.
-    """
-    return (
-        path.suffix == ".yaml" and path.parent.name == HISTORY_DIR and _is_stamped(path)
-    )
-
-
 def _is_stamped(path: Path) -> bool:
     try:
         datetime.strptime(path.stem, STAMP_FORMAT)
     except ValueError:
         return False
     return True
-
-
-def _unused_name(directory: Path, stem: str) -> Path:
-    """Return ``directory/<stem>.yaml``, or a numbered variant not yet taken."""
-    path = directory / f"{stem}.yaml"
-    count = 1
-    while path.exists():
-        path = directory / f"{stem}-{count}.yaml"
-        count += 1
-    return path
 
 
 def write_private(

@@ -28,8 +28,8 @@ from chief.provider.base import (
     ToolCall,
     ToolSpec,
 )
-from chief.selfedit.inflight import InflightLog
-from chief.selfedit.recovery import RestartController
+from chief.restart.controller import RestartController
+from chief.restart.inflight import InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat

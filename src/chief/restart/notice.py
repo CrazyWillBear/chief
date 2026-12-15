@@ -14,9 +14,8 @@ whatever boots next — not necessarily the restart that wrote it:
 * stamped, and dropped unread past :data:`NOTICE_TTL_SECONDS` — a notice whose
   exec never happened expires instead of congratulating a later reboot.
 
-Written under gitignored ``data/`` so it never lands in a self-edit commit,
-and consumed on read so a later crash-restart can't resurrect a stale
-"restart success".
+Written under the instance's ``data/`` and consumed on read, so a later
+crash-restart can't resurrect a stale "restart success".
 """
 
 import json
@@ -29,81 +28,70 @@ logger = logging.getLogger(__name__)
 
 NOTICE_PATH = Path("data") / "restart_notice.json"
 
-# A restart's own reboot lands in seconds (the done-check ran before the exec).
+# A restart's own reboot lands in seconds.
 # Anything older means the exec never happened and something else is booting.
 NOTICE_TTL_SECONDS = 300.0
 
 
 @dataclass(frozen=True)
 class RestartNotice:
-    """Who asked for the restart, and how it turned out.
+    """Who asked for the restart, and why.
 
     Attributes:
         channel: The channel the restart was asked on.
         thread_key: The thread it was asked in.
-        rationale: The restart's commit message.
-        rolled_back: Whether the new code failed to boot and was rolled back.
-        undone: What the rollback put back, as reported by the recovery.
+        reason: Why the restart was asked for.
     """
 
     channel: str
     thread_key: str
-    rationale: str = ""
-    rolled_back: bool = False
-    # A restart moves the commit, the config, or both, so the report names
-    # what moved instead of assuming a previous commit.
-    undone: str = ""
+    reason: str = ""
 
     def text(self) -> str:
         """Phrase what the fresh daemon says on the requesting thread.
 
         Returns:
-            The success or rollback message.
+            The success message.
         """
-        if self.rolled_back:
-            what = self.undone or "it was rolled back"
-            return f"⚠️ restart failed — the restart did not boot, so {what}."
-        detail = f" ({self.rationale})" if self.rationale else ""
+        detail = f" ({self.reason})" if self.reason else ""
         return f"✅ restart success — back up{detail}"
 
 
-def write_restart_notice(repo_root: Path, notice: RestartNotice) -> None:
+def write_restart_notice(instance_dir: Path, notice: RestartNotice) -> None:
     """Record the requesting thread, stamped now.
 
     Call it at the exec, not when the restart is requested, so the window in
     which an unrelated boot could claim it stays tiny.
 
     Args:
-        repo_root: The chief checkout.
+        instance_dir: The instance directory.
         notice: The notice to write.
     """
-    path = repo_root / NOTICE_PATH
+    path = instance_dir / NOTICE_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(
             {
                 "channel": notice.channel,
                 "thread_key": notice.thread_key,
-                "rationale": notice.rationale,
-                "rolled_back": notice.rolled_back,
-                "undone": notice.undone,
+                "reason": notice.reason,
                 "written_at": time.time(),
             }
         )
     )
 
 
-def take_restart_notice(repo_root: Path) -> RestartNotice | None:
+def take_restart_notice(instance_dir: Path) -> RestartNotice | None:
     """Read and consume the restart notice.
 
     Args:
-        repo_root: The chief checkout.
+        instance_dir: The instance directory.
 
     Returns:
         The notice, or ``None`` when no restart is owed a report or it expired
         or is unreadable. The file is always removed.
     """
-    path = repo_root / NOTICE_PATH
+    path = instance_dir / NOTICE_PATH
     if not path.exists():
         return None
     # Always removed below: a notice this boot won't report is one no later
@@ -118,34 +106,10 @@ def take_restart_notice(repo_root: Path) -> RestartNotice | None:
             notice = RestartNotice(
                 channel=str(data["channel"]),
                 thread_key=str(data["thread_key"]),
-                rationale=str(data.get("rationale", "")),
-                rolled_back=bool(data.get("rolled_back", False)),
-                undone=str(data.get("undone", "")),
+                reason=str(data.get("reason", "")),
             )
     except Exception:
         # A corrupt notice is dropped, not raised: it must never block a boot.
         logger.exception("unreadable restart notice at %s", path)
     path.unlink()
     return notice
-
-
-def mark_notice_rolled_back(repo_root: Path, undone: str = "") -> None:
-    """Turn the pending notice into one that reports a rollback.
-
-    Args:
-        repo_root: The chief checkout.
-        undone: What the recovery put back, named in the report.
-    """
-    notice = take_restart_notice(repo_root)
-    if notice is None:
-        return
-    write_restart_notice(
-        repo_root,
-        RestartNotice(
-            channel=notice.channel,
-            thread_key=notice.thread_key,
-            rationale=notice.rationale,
-            rolled_back=True,
-            undone=undone,
-        ),
-    )

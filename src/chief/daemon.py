@@ -18,7 +18,7 @@ from chief.mcpclient.manager import McpManager, ServerConfig
 from chief.monitors.service import MonitorService
 from chief.peers.router import PeerRouter
 from chief.persistence.store import MessageStore
-from chief.selfedit.inflight import InflightLog
+from chief.restart.inflight import InflightLog
 from chief.subagents.pool import SubagentPool
 from chief.tools.shell.service import ShellService
 from chief.web.adapter import WebAdapter

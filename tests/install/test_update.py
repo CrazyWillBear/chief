@@ -1,28 +1,20 @@
 """The release + update system, end-to-end against real git repositories.
 
-Git is never faked here. This feature *is* git behaviour plus conflict
-handling, so a mocked runner would assert nothing — the pattern the old
-``install/update.py`` tests used and the reason they missed everything.
-
-The central mechanism every test cuts through: the real three-way application
-of a box's local layer onto a newer release, against real repos on disk.
+Git is never faked here. This feature *is* git behaviour, so a mocked runner
+would assert nothing — the pattern the old ``install/update.py`` tests used and
+the reason they missed everything. Only the dependency sync is stood in for.
 """
 
-import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from chief.audit import AuditLog
 from chief.gitrun import run_git
-from chief.install import basepin, layer, releases, updatecheck
+from chief.install import releases, updatecheck
 from chief.install.commands import main
 from chief.install.release import cut_release
-from chief.install.update import abort_update, update
-from chief.selfedit.pipeline import SelfEditPipeline
-from chief.selfedit.recovery import MARKER_NAME
-from chief.selfedit.rollback import rollback_if_marked
+from chief.install.update import update
 
 
 def git(repo: Path, *args: str) -> str:
@@ -65,13 +57,24 @@ def upstream(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def box(tmp_path: Path, upstream: Path) -> Path:
-    """A real install: cloned from upstream, pinned at v0.3.0, self-edited."""
+    """A real install: cloned from upstream at v0.3.0."""
     repo = tmp_path / "box"
     git(tmp_path, "clone", "-q", str(upstream), str(repo))
     git(repo, "config", "user.email", "box@test")
     git(repo, "config", "user.name", "box")
-    basepin.write_base(repo, git(repo, "rev-parse", "v0.3.0^{commit}").strip())
     return repo
+
+
+class SyncSpy:
+    """Stands in for ``uv sync``; records the checkouts it was asked to sync."""
+
+    def __init__(self, error: str | None = None) -> None:
+        self.calls: list[Path] = []
+        self.error = error
+
+    def __call__(self, repo_dir: Path) -> str | None:
+        self.calls.append(repo_dir)
+        return self.error
 
 
 def _release(upstream: Path, version: str, edit: Path, text: str) -> str:
@@ -86,9 +89,9 @@ def _release(upstream: Path, version: str, edit: Path, text: str) -> str:
     return commit
 
 
-def _self_edit(box: Path, path: Path, text: str) -> str:
+def _local_commit(box: Path, path: Path, text: str) -> str:
     _write(path, text)
-    return _commit(box, "self-edit: local change")
+    return _commit(box, "a local commit")
 
 
 # --- versions and release resolution ----------------------------------------
@@ -137,150 +140,65 @@ def test_project_version_round_trips(upstream: Path) -> None:
     assert 'name = "chief"' in pyproject.read_text()
 
 
-# --- the base pin -----------------------------------------------------------
+# --- updating: a plain fast-forward -----------------------------------------
 
 
-def test_base_pin_round_trips_as_a_local_ref(box: Path) -> None:
-    head = git(box, "rev-parse", "HEAD").strip()
-    basepin.write_base(box, head)
-    assert basepin.read_base(box) == head
-    # A local ref, so no upstream rewrite can move or delete it.
-    assert basepin.BASE_REF.startswith("refs/chief/")
+def _head(repo: Path) -> str:
+    return git(repo, "rev-parse", "HEAD").strip()
 
 
-def test_base_pin_is_none_when_unset(tmp_path: Path) -> None:
-    repo = tmp_path / "fresh"
-    repo.mkdir()
-    git(repo, "init", "-q")
-    assert basepin.read_base(repo) is None
-
-
-def test_pending_advances_the_pin_only_once_a_commit_landed(box: Path) -> None:
-    """The pin must not move for an update that never reached green."""
-    before = git(box, "rev-parse", "HEAD").strip()
-    basepin.record_pending(box, commit="deadbeef", version="v0.4.0", head=before)
-    assert basepin.resolve_pending(box) is None  # HEAD never moved
-    assert basepin.read_pending(box) is None  # ...and the record is cleared
-    assert basepin.read_base(box) != "deadbeef"
-
-
-def test_pending_advances_the_pin_after_a_healthy_boot(box: Path) -> None:
-    before = git(box, "rev-parse", "HEAD").strip()
-    landed = _self_edit(
-        box, box / "src/chief/boot/app.py", "committed by the seatbelt\n"
-    )
-    basepin.record_pending(box, commit=landed, version="v0.4.0", head=before)
-    assert basepin.resolve_pending(box) == "v0.4.0"
-    assert basepin.read_base(box) == landed
-    assert basepin.read_pending(box) is None
-
-
-# --- the three-way layer application ----------------------------------------
-
-
-def test_clean_update_applies_and_pins_after_health(box: Path, upstream: Path) -> None:
-    """The central mechanism: a real local layer onto a real newer release."""
-    _self_edit(box, box / "src/chief/local.py", "chief wrote this\n")
+def test_update_fast_forwards_a_clean_box_and_syncs(box: Path, upstream: Path) -> None:
     release = _release(upstream, "0.4.0", upstream / "README.md", "chief v0.4.0\n")
-    head_before = git(box, "rev-parse", "HEAD").strip()
     said: list[str] = []
-    assert update(repo_dir=box, say=said.append) == 0
-    # Upstream's change arrived...
+    sync = SyncSpy()
+    assert update(repo_dir=box, say=said.append, sync=sync) == 0
+    assert _head(box) == release
     assert (box / "README.md").read_text() == "chief v0.4.0\n"
-    # ...the self-edit survived...
-    assert (box / "src/chief/local.py").read_text() == "chief wrote this\n"
-    # ...and it is staged on the pre-update commit for the seatbelt to commit.
-    assert git(box, "rev-parse", "HEAD").strip() == head_before
-    assert git(box, "status", "--porcelain").strip()
-    assert any("clean" in line for line in said)
-    # The pin only advances once the box comes back healthy.
-    assert basepin.read_base(box) != release
-    _commit(box, "update to v0.4.0")
-    assert basepin.resolve_pending(box) == "v0.4.0"
-    assert basepin.read_base(box) == release
+    assert sync.calls == [box]
+    assert any("updated to v0.4.0" in line for line in said)
 
 
-def test_colliding_update_reports_the_conflicted_files(
-    box: Path, upstream: Path
-) -> None:
-    """A collision must surface, not be resolved by a strategy flag."""
-    _self_edit(box, box / "src/chief/boot/app.py", "line1\nLOCAL\nline3\n")
-    _release(
-        upstream,
-        "0.4.0",
-        upstream / "src/chief/boot/app.py",
-        "line1\nUPSTREAM\nline3\n",
-    )
+def test_update_is_a_no_op_when_head_contains_the_newest_release(box: Path) -> None:
+    ahead = _local_commit(box, box / "src/chief/local.py", "x\n")
     said: list[str] = []
-    assert update(repo_dir=box, say=said.append) == layer.CONFLICTS_EXIT
-    report = "\n".join(said)
-    assert "src/chief/boot/app.py" in report
-    assert "conflict" in report.lower()
-    body = (box / "src/chief/boot/app.py").read_text()
-    assert "LOCAL" in body and "UPSTREAM" in body  # neither side discarded
-    assert "<<<<<<<" in body
-
-
-def test_local_intent_is_not_silently_discarded(box: Path, upstream: Path) -> None:
-    """The old `-X theirs` merge dropped this edit without a word."""
-    _self_edit(box, box / "src/chief/boot/app.py", "line1\nLOCAL\nline3\n")
-    _release(
-        upstream,
-        "0.4.0",
-        upstream / "src/chief/boot/app.py",
-        "line1\nUPSTREAM\nline3\n",
-    )
-    update(repo_dir=box, say=lambda _: None)
-    assert "LOCAL" in (box / "src/chief/boot/app.py").read_text()
-
-
-def test_update_survives_an_upstream_history_rewrite(box: Path, upstream: Path) -> None:
-    """The pin is a local ref, so a rewritten upstream still has a base."""
-    _self_edit(box, box / "src/chief/local.py", "chief wrote this\n")
-    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    assert update(repo_dir=box, say=lambda _: None) == 0
-    _commit(box, "update to v0.4.0")
-    assert basepin.resolve_pending(box) == "v0.4.0"
-    # Upstream rewrites everything: new root, no shared ancestry, tags remade.
-    git(upstream, "checkout", "-q", "--orphan", "scrubbed")
-    _write(upstream / "README.md", "four\n")
-    _write(upstream / "src/chief/boot/app.py", "line1\nline2\nline3\n")
-    _write(
-        upstream / "pyproject.toml", '[project]\nname = "chief"\nversion = "0.4.0"\n'
-    )
-    _commit(upstream, "scrubbed history")
-    git(upstream, "branch", "-qD", "main")
-    git(upstream, "branch", "-qm", "main")
-    _release(upstream, "0.5.0", upstream / "README.md", "five\n")
-    said: list[str] = []
-    assert update(repo_dir=box, say=said.append) == 0
-    assert (box / "README.md").read_text() == "five\n"
-    assert (box / "src/chief/local.py").read_text() == "chief wrote this\n"
-
-
-def test_update_is_a_no_op_at_the_newest_release(box: Path) -> None:
-    said: list[str] = []
-    assert update(repo_dir=box, say=said.append) == 0
-    assert not git(box, "status", "--porcelain").strip()
+    sync = SyncSpy()
+    assert update(repo_dir=box, say=said.append, sync=sync) == 0
+    assert _head(box) == ahead
+    assert sync.calls == []
     assert any("up to date" in line for line in said)
 
 
+def test_update_refuses_local_commits_and_moves_nothing(
+    box: Path, upstream: Path
+) -> None:
+    mine = _local_commit(box, box / "src/chief/local.py", "x\n")
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    said: list[str] = []
+    sync = SyncSpy()
+    assert update(repo_dir=box, say=said.append, sync=sync) == 1
+    assert _head(box) == mine
+    assert (box / "README.md").read_text() == "chief\n"
+    assert sync.calls == []
+    assert any("local commits" in line for line in said)
+
+
 def test_update_refuses_a_dirty_tracked_tree(box: Path, upstream: Path) -> None:
-    """read-tree would silently discard the uncommitted work."""
+    before = _head(box)
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     (box / "src/chief/boot/app.py").write_text("half-finished edit\n")
     said: list[str] = []
-    assert update(repo_dir=box, say=said.append) == 1
+    assert update(repo_dir=box, say=said.append, sync=SyncSpy()) == 1
+    assert _head(box) == before
     assert (box / "src/chief/boot/app.py").read_text() == "half-finished edit\n"
     assert any("uncommitted" in line for line in said)
 
 
-def test_update_refuses_without_a_base_pin(box: Path, upstream: Path) -> None:
+def test_update_reports_a_failed_dependency_sync(box: Path, upstream: Path) -> None:
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    git(box, "update-ref", "-d", basepin.BASE_REF)
     said: list[str] = []
-    assert update(repo_dir=box, say=said.append) == 1
-    assert any("base" in line for line in said)
+    sync = SyncSpy(error="no network")
+    assert update(repo_dir=box, say=said.append, sync=sync) == 1
+    assert any("uv sync --frozen" in line and "no network" in line for line in said)
 
 
 def test_update_leaves_untracked_instance_data_alone(box: Path, upstream: Path) -> None:
@@ -288,174 +206,23 @@ def test_update_leaves_untracked_instance_data_alone(box: Path, upstream: Path) 
     _write(box / "skills/self-edit/SKILL.md", "chief's own edit\n")
     _write(box / "config.yaml", "models: {}\n")
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    assert update(repo_dir=box, say=lambda _: None) == 0
+    assert update(repo_dir=box, say=lambda _: None, sync=SyncSpy()) == 0
     assert (box / "skills/self-edit/SKILL.md").read_text() == "chief's own edit\n"
     assert (box / "config.yaml").read_text() == "models: {}\n"
-
-
-def test_a_red_check_leaves_the_box_on_the_old_version(
-    box: Path, upstream: Path
-) -> None:
-    """The seatbelt keeps the edits and never commits; the pin must not move.
-
-    Stands in only for the model: the abort is the existing ``revert_edits``
-    (``git checkout HEAD -- .``), run here against the real applied tree.
-    """
-    pinned = basepin.read_base(box)
-    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    assert update(repo_dir=box, say=lambda _: None) == 0
-    git(box, "checkout", "HEAD", "--", ".")  # what revert_edits does
-    assert (box / "README.md").read_text() == "chief\n"
-    assert basepin.resolve_pending(box) is None
-    assert basepin.read_base(box) == pinned
-
-
-async def test_a_failed_boot_after_an_update_rolls_back_and_leaves_the_pin(
-    box: Path, upstream: Path, tmp_path: Path
-) -> None:
-    """The update's restart commits, so its marker is a committed one — even
-    after a later no-op restart: a bad boot resets to the pre-update HEAD, and
-    the next healthy boot discards the pending record without moving the pin."""
-    pinned = basepin.read_base(box)
-    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    head_before = git(box, "rev-parse", "HEAD").strip()
-    assert update(repo_dir=box, say=lambda _: None) == 0
-    pipeline = SelfEditPipeline(
-        box,
-        AuditLog(tmp_path / "audit.jsonl"),
-        lambda notice: None,
-        checks=(("true",),),
-        validate_config=lambda: None,
-    )
-    assert "committed" in await pipeline.restart("update to v0.4.0", confirm=True)
-    # A second restart (a package install, say) while the update's reboot is
-    # still draining commits nothing — and must not drop the update's undo.
-    assert "no repo changes" in await pipeline.restart("install a package")
-    marker = json.loads((box / MARKER_NAME).read_text())
-    assert marker["committed"] is True
-    assert marker["rollback_to"] == head_before
-
-    assert rollback_if_marked(box, box / "data" / "config-history")
-
-    assert git(box, "rev-parse", "HEAD").strip() == head_before
-    assert (box / "README.md").read_text() == "chief\n"
-    assert basepin.resolve_pending(box) is None
-    assert basepin.read_pending(box) is None
-    assert basepin.read_base(box) == pinned
-
-
-def test_abort_reverts_the_apply_and_forgets_the_pending_record(
-    box: Path, upstream: Path
-) -> None:
-    """Giving up on an update must undo it *and* clear the pending record.
-
-    Reverting the tree alone (``revert_edits``) leaves the record on disk with
-    HEAD unmoved; a later unrelated commit then reboots and ``resolve_pending``
-    reads that HEAD movement as proof the update landed — pinning a release
-    whose changes were thrown away. The abort closes that by clearing the
-    record while HEAD is still on the pre-update commit.
-    """
-    pinned = basepin.read_base(box)
-    _self_edit(box, box / "src/chief/local.py", "chief wrote this\n")
-    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    assert update(repo_dir=box, say=lambda _: None) == 0
-    assert basepin.read_pending(box) is not None
-
-    said: list[str] = []
-    assert abort_update(repo_dir=box, say=said.append) == 0
-    # The apply is undone: upstream's change is gone, the self-edit stays, and
-    # the tree is clean on the old version.
-    assert (box / "README.md").read_text() == "chief\n"
-    assert (box / "src/chief/local.py").read_text() == "chief wrote this\n"
-    assert not git(box, "status", "--porcelain", "--untracked-files=no").strip()
-    assert basepin.read_pending(box) is None
-
-    # The mispin the record enabled can no longer happen: an unrelated self-edit
-    # commits and a healthy boot resolves nothing, leaving the pin put.
-    _self_edit(box, box / "src/chief/other.py", "unrelated later edit\n")
-    assert basepin.resolve_pending(box) is None
-    assert basepin.read_base(box) == pinned
-
-
-def test_abort_without_a_pending_update_changes_nothing(box: Path) -> None:
-    """No update in flight: abort must not touch a clean, legitimate tree."""
-    _self_edit(box, box / "src/chief/local.py", "chief wrote this\n")
-    before = git(box, "rev-parse", "HEAD").strip()
-    said: list[str] = []
-    assert abort_update(repo_dir=box, say=said.append) == 0
-    assert git(box, "rev-parse", "HEAD").strip() == before
-    assert (box / "src/chief/local.py").read_text() == "chief wrote this\n"
-    assert any("nothing" in line.lower() for line in said)
-
-
-def test_abort_command_reverts_and_clears(box: Path, upstream: Path) -> None:
-    """The `--abort` flag is the shell-invocable half the skill calls."""
-    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    assert update(repo_dir=box, say=lambda _: None) == 0
-    assert main(["update", "--repo", str(box), "--abort"]) == 0
-    assert (box / "README.md").read_text() == "chief\n"
-    assert basepin.read_pending(box) is None
-
-
-def _with_lock(upstream: Path, box: Path) -> None:
-    """Give both sides a committed uv.lock, as every real install has."""
-    _write(upstream / "uv.lock", 'name = "chief"\nversion = "0.3.0"\n')
-    _commit(upstream, "lock")
-    git(upstream, "tag", "-f", "v0.3.0")
-    git(box, "pull", "-q", "origin", "main")
-    basepin.write_base(box, git(box, "rev-parse", "HEAD").strip())
 
 
 def test_an_uncommitted_lock_rewrite_never_blocks_an_update(
     box: Path, upstream: Path
 ) -> None:
     """`uv run` rewriting uv.lock is not an edit the owner made (#157)."""
-    _with_lock(upstream, box)
-    _release(upstream, "0.4.0", upstream / "README.md", "new\n")
+    _write(upstream / "uv.lock", 'name = "chief"\nversion = "0.3.0"\n')
+    _commit(upstream, "lock")
+    git(box, "pull", "-q", "origin", "main")
+    release = _release(upstream, "0.4.0", upstream / "README.md", "new\n")
     (box / "uv.lock").write_text('name = "chief"\nversion = "0.3.0"\n# churn\n')
-    assert update(repo_dir=box, say=lambda _: None) == 0
+    assert update(repo_dir=box, say=lambda _: None, sync=SyncSpy()) == 0
+    assert _head(box) == release
     assert "churn" not in (box / "uv.lock").read_text()
-
-
-def test_lock_drift_beside_other_edits_is_left_for_the_dirty_guard(
-    box: Path, upstream: Path
-) -> None:
-    """An applied-but-uncommitted update must not lose the release's lock."""
-    _with_lock(upstream, box)
-    _release(upstream, "0.4.0", upstream / "README.md", "new\n")
-    (box / "uv.lock").write_text('name = "chief"\nversion = "0.4.0"\n')
-    (box / "README.md").write_text("pending\n")
-    assert update(repo_dir=box, say=lambda _: None) == 1
-    assert "0.4.0" in (box / "uv.lock").read_text()
-
-
-def test_a_conflicting_lock_takes_the_release_side(box: Path, upstream: Path) -> None:
-    _with_lock(upstream, box)
-    _self_edit(box, box / "uv.lock", 'name = "chief"\nversion = "0.3.0"\n# box\n')
-    _write(upstream / "uv.lock", 'name = "chief"\nversion = "0.4.0"\n')
-    _release(upstream, "0.4.0", upstream / "README.md", "new\n")
-    assert update(repo_dir=box, say=lambda _: None) == 0
-    assert (box / "uv.lock").read_text() == 'name = "chief"\nversion = "0.4.0"\n'
-
-
-def test_a_resolved_collision_commits_once_and_advances(
-    box: Path, upstream: Path
-) -> None:
-    _self_edit(box, box / "src/chief/boot/app.py", "line1\nLOCAL\nline3\n")
-    release = _release(
-        upstream,
-        "0.4.0",
-        upstream / "src/chief/boot/app.py",
-        "line1\nUPSTREAM\nline3\n",
-    )
-    before = git(box, "rev-parse", "HEAD").strip()
-    assert update(repo_dir=box, say=lambda _: None) == layer.CONFLICTS_EXIT
-    # The model's resolution, supplied directly against the real conflicted tree.
-    _write(box / "src/chief/boot/app.py", "line1\nUPSTREAM\nLOCAL\nline3\n")
-    _commit(box, "update to v0.4.0")
-    assert git(box, "rev-list", "--count", f"{before}..HEAD").strip() == "1"
-    assert basepin.resolve_pending(box) == "v0.4.0"
-    assert basepin.read_base(box) == release
 
 
 # --- cutting a release ------------------------------------------------------
@@ -589,21 +356,10 @@ def test_release_notes_list_the_commits_since_the_last_tag(
     assert "feat: a new thing" in notes[0]
 
 
-# --- the base pin ---------------------------------------------------------
-
-
-def test_an_unknown_commit_never_wipes_the_pin(box: Path) -> None:
-    """`git update-ref` reads a bad object as *delete*, and a box with no pin
-    cannot update itself at all."""
-    pinned = basepin.read_base(box)
-    assert basepin.write_base(box, "0" * 40) is False
-    assert basepin.read_base(box) == pinned
-
-
 # --- the cached "is there a newer release?" verdict -------------------------
 
 
-def test_check_reports_the_pinned_release_and_the_newest_one(
+def test_check_reports_the_running_tag_and_the_newest_one(
     box: Path, upstream: Path
 ) -> None:
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
@@ -631,15 +387,15 @@ def test_check_is_not_behind_at_the_newest_release(box: Path) -> None:
     assert not status.behind
 
 
-def test_check_survives_a_pin_that_is_not_a_release_commit(
+def test_check_reports_no_running_tag_on_an_untagged_commit(
     box: Path, upstream: Path
 ) -> None:
-    """A box pinned at a shared ancestor still gets told a release is out."""
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    basepin.write_base(box, _self_edit(box, box / "src/chief/local.py", "x\n"))
+    _local_commit(box, box / "src/chief/local.py", "x\n")
     status = updatecheck.refresh(box, status_path=box / "data/update_status.json")
     assert status is not None and status.current == ""
     assert status.behind
+    assert "on an untagged commit" in (updatecheck.notice(status) or "")
 
 
 def test_check_updates_command_reports_without_changing_anything(
@@ -651,12 +407,6 @@ def test_check_updates_command_reports_without_changing_anything(
     assert "v0.4.0" in capsys.readouterr().out
     assert git(box, "rev-parse", "HEAD").strip() == before
     assert not git(box, "status", "--porcelain", "--untracked-files=no").strip()
-
-
-def test_pending_record_is_json_a_human_can_read(box: Path) -> None:
-    basepin.record_pending(box, commit="abc", version="v9.9.9", head="def")
-    raw = json.loads((box / basepin.PENDING_NAME).read_text())
-    assert raw == {"commit": "abc", "version": "v9.9.9", "head": "def"}
 
 
 def test_run_git_runs_in_the_repo_without_prompting(

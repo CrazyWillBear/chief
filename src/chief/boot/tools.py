@@ -4,13 +4,13 @@ One place wires every in-process tool the agent gets at boot: the
 self-management tools (``session``/``switch_model``/``end_turn_silent``/
 ``monitor``/``schedule``), the
 file tools (``read_file``/``write_file``/``edit_file``), the host
-``shell``, the guarded ``restart``, skills, and subagent spawn. Package discovery
+``shell``, ``restart``, skills, and subagent spawn. Package discovery
 is the ``chief-pkg`` CLI run through ``shell`` and install is document-driven, so
 neither is its own native tool. Channel- and capability-specific tools arrive later
 as package-registered tools; this is only the always-on core set.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from chief.agent.manager import SessionManager
@@ -19,6 +19,7 @@ from chief.agent.session_tools import register_session_tools
 from chief.agent.silent_tool import register_end_turn_silent_tool
 from chief.approval_tools import register_withdraw_tool
 from chief.approvals import ApprovalBroker
+from chief.audit import AuditLog
 from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
 from chief.cron.service import CronService
@@ -28,8 +29,8 @@ from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.selfedit.pipeline import SelfEditPipeline
-from chief.selfedit.tools import register_restart_tool
+from chief.restart.notice import RestartNotice
+from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.pool import SubagentPool
@@ -75,7 +76,8 @@ def register_native_tools(
     manager: SessionManager,
     monitor_service: MonitorService,
     cron_service: CronService,
-    selfedit_pipeline: SelfEditPipeline,
+    restart_request: Callable[[RestartNotice | None], None],
+    audit: AuditLog,
     skills: SkillLibrary,
     shell_service: ShellService,
     agents_dir: Path,
@@ -97,7 +99,8 @@ def register_native_tools(
         manager: Session manager the session and model tools drive.
         monitor_service: Backs the ``monitor`` tool.
         cron_service: Backs the ``schedule`` tool.
-        selfedit_pipeline: Backs the guarded ``restart`` tool.
+        restart_request: Asks for the deferred restart the ``restart`` tool wants.
+        audit: Where ``restart`` records itself.
         skills: Library the skill tools load from.
         shell_service: Owns the host shells the ``shell`` tool drives.
         agents_dir: Seeds the subagent registry for ``spawn_agent``.
@@ -131,7 +134,7 @@ def register_native_tools(
     register_cron_tools(registry, cron_service, ask=ask)
     register_file_tools(registry, root, blocked)
     register_shell_tool(registry, shell_service, guards=shell_guards)
-    register_restart_tool(registry, selfedit_pipeline)
+    register_restart_tool(registry, restart_request, audit)
     register_skill_tools(registry, skills)
     if approvals is not None:
         register_withdraw_tool(registry, approvals)

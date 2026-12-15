@@ -40,7 +40,7 @@ from chief.provider.images import (
     OLD_STUB,
     STUB,
 )
-from chief.selfedit.inflight import InflightLog
+from chief.restart.inflight import InflightLog
 from chief.tools import ToolRegistry
 from tests.adapters.test_imessage import FakeStore
 from tests.fakes import FakeProvider, text_turn
