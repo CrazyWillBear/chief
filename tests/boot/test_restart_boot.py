@@ -58,7 +58,7 @@ async def test_restart_reboots_without_committing_or_checking(
     # No background ``git fetch`` against the real checkout's origin.
     monkeypatch.setattr(
         "chief.boot.hooks.session_start_notice",
-        lambda repo_dir, *, status_path: _notice([], repo_dir, status_path),
+        lambda repo_dir, *, source, status_path: _notice([], repo_dir, status_path),
     )
     execs: list[bool] = []
     monkeypatch.setattr(controller, "restart_daemon", lambda: execs.append(True))

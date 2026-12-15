@@ -52,10 +52,17 @@ class Decision(Enum):
 # Approved by core itself, not by config: the login tools only ever hand the owner
 # a link or take back what the owner pasted, so a card would put a prompt in front
 # of a flow the owner has already started; a withdrawal only cancels chief's own
-# request; the owner asked for ``rollback`` without a card (#360). ``never``
-# still wins.
+# request; the owner asked for ``rollback`` without a card (#360); ``update``
+# takes no argument and only switches to the configured source's tags (#363).
+# ``never`` still wins.
 CORE_APPROVED: frozenset[str] = frozenset(
-    {"server_login", "server_login_complete", "withdraw_approval", "rollback"}
+    {
+        "server_login",
+        "server_login_complete",
+        "withdraw_approval",
+        "rollback",
+        "update",
+    }
 )
 
 

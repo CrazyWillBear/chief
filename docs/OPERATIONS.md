@@ -122,7 +122,7 @@ red when not `ok`).
 
 ```
 chief status     # service + web UI state
-chief update     # fast-forward to the newest release
+chief update     # switch to the newest release
 chief check-updates  # is a newer core release out? (changes nothing)
 chief release <part>  # cut a release — upstream repo only, never a box
 chief start      # / stop
@@ -240,26 +240,46 @@ the subject lines since the previous tag. Boxes consume releases; never run this
 on one.
 
 Core code is **read-only** on a box: what chief shapes about itself lives in the
-instance dir, outside the checkout. So an update is a plain fast-forward.
+instance dir, outside the checkout. So an update is a switch to a release tag,
+taken only from `update.source` (the official repo by default).
 
-1. `git fetch --force --tags origin`; failure returns 1.
-2. Resolve the newest `vX.Y.Z` tag — **numerically**, so `v0.10.0` beats `v0.9.0`.
+1. `git ls-remote --tags <source>`, keeping exact `vX.Y.Z` names and ordering
+   them **numerically**, so `v0.10.0` beats `v0.9.0`. Untagged branch commits
+   and tags fetched from anywhere else are never targets.
+2. Fetch the newest tag alone. If it no longer names the listed commit, refuse.
 3. HEAD already contains it → "already up to date", return 0.
 4. **Dirty guard** on tracked files only; untracked files never count. An
    uncommitted rewrite of `uv.lock` is discarded first: it is `uv run` churn,
    not an edit.
-5. `git merge --ff-only vX.Y.Z`. A checkout carrying local commits cannot
+5. `git merge --ff-only <commit>`. A checkout carrying local commits cannot
    fast-forward: nothing moves, return 1.
-6. `uv sync --frozen`. On failure the code has moved but its dependencies have
-   not: run that by hand before restarting.
-7. Print `updated to vX.Y.Z`. Exit `0` updated or nothing to do, `1` refused or
-   failed.
+6. `uv sync --frozen`. On failure, `git reset --keep` to the previous commit,
+   sync again, return 1.
+7. Write the marker (the commit to go back to) and print `updated to vX.Y.Z`.
+   Exit `0` updated or nothing to do, `1` refused or failed.
 
-The running daemon keeps the old code until it restarts; chief follows the
-**`self-update` skill** and calls `restart`. Nothing reverts a release that fails
-to boot — the service manager keeps relaunching it until someone fixes the box.
-Switching tags with an automatic revert is
-[#363](https://github.com/Wilcus-Industries/chief/issues/363).
+Chief does this with the `update` tool (no approval card), which then restarts;
+the **`self-update` skill** drives it. The owner's `chief update` restarts
+nothing: run `chief stop && chief start`.
+
+**The boot guard.** The entrypoint reads the marker before it imports the app
+and clears it once the app is up. A release that is not up within 180 seconds,
+or that is booted a second time without ever having been up, is reverted: reset
+to the previous commit, `uv sync --frozen`, re-exec. The restart notice then
+says it reverted.
+
+The marker names where core is reset to, so it lives in the checkout's git
+directory (`git rev-parse --git-path chief-update-pending.json`), behind the
+same wall as the code, and never in the instance's `data/`, which chief writes:
+a forged marker there could put an old release back with no approval card. One
+that is unreadable or malformed, or whose previous commit is not a strict
+ancestor of its target, is dropped and the boot goes on. The guard does not
+cover:
+
+- a release that breaks `entrypoint.py`, `update_guard.py` or their imports,
+  since the guard runs from the new code;
+- a failure after the app is up;
+- the update onto the first release that has the guard, run by the old code.
 
 ### A checkout with its own commits
 

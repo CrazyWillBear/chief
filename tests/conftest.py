@@ -61,6 +61,18 @@ def _isolate_chief_home(
     monkeypatch.chdir(Path.cwd())
 
 
+@pytest.fixture(autouse=True)
+def _isolate_update_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test off a real pending update.
+
+    The marker lives in the checkout's git dir, so a test booting ``amain``
+    would otherwise settle, or revert, one the developer's own checkout holds.
+    """
+    monkeypatch.setattr(
+        "chief.install.update_guard.MARKER_NAME", "chief-update-pending.test.json"
+    )
+
+
 @pytest.fixture
 async def engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
     engine = make_engine(tmp_path / "chief.db")

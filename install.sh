@@ -156,8 +156,7 @@ chief — personal AI agent
   chief start      start the daemon (autostart service)
   chief stop       stop the daemon
   chief status     service + web UI state
-  chief update     apply the newest release onto this box's own edits
-                   (leaves the result staged; chief restarts to commit it)
+  chief update     switch to the newest release (reverts if it fails to boot)
   chief check-updates  is a newer core release out? (no changes)
   chief release <major|minor|patch>  cut a release (upstream repo only)
   chief wizard     re-run the first-run wizard (password / key / budget cap)

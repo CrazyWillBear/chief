@@ -55,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("stop", help="stop the daemon via the service")
     status = sub.add_parser("status", help="service + web UI state")
     status.add_argument("--port", type=int, default=None)
-    update_cmd = sub.add_parser("update", help="fast-forward to the newest release")
+    update_cmd = sub.add_parser("update", help="switch to the newest release tag")
     update_cmd.add_argument("--repo", type=_path, default=code_dir())
     check = sub.add_parser("check-updates", help="is a newer core release out?")
     check.add_argument("--repo", type=_path, default=code_dir())

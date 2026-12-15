@@ -111,6 +111,7 @@ _JUDGED = {
     "imessage_self_handles": coerce.as_handles,
     "imessage_mode": coerce.imessage_mode,
     "update_autonomy": coerce.autonomy,
+    "update_source": coerce.update_source,
     "provider_backends": coerce.backends,
     "provider_aliases": coerce.aliases,
     "stream_channel_defaults": coerce.stream_channel_defaults,

@@ -2,7 +2,8 @@
 
 Core code is read-only on a box, so an update is a plain fast-forward to the
 release tag: no merge, nothing to resolve. A checkout carrying
-its own commits cannot fast-forward, and is left exactly as it is.
+its own commits cannot fast-forward, and is left exactly as it is. A release
+that fails is backed out again with ``reset --keep``.
 """
 
 import subprocess
@@ -54,6 +55,23 @@ def head(repo_dir: Path) -> str:
     return git(repo_dir, "rev-parse", "HEAD").strip()
 
 
+def git_path(repo_dir: Path, name: str) -> Path:
+    """Locate a file of this checkout's git directory, linked worktrees included.
+
+    Args:
+        repo_dir: The git checkout.
+        name: The file's name within the git directory.
+
+    Returns:
+        Its path; the file need not exist.
+
+    Raises:
+        GitError: Git failed.
+    """
+    # Git prints it relative to the checkout or absolute; ``/`` takes either.
+    return repo_dir / git(repo_dir, "rev-parse", "--git-path", name).strip()
+
+
 def dirty_tracked(repo_dir: Path) -> str:
     """List modified tracked files; untracked instance data never counts.
 
@@ -92,22 +110,57 @@ def discard_lock_drift(repo_dir: Path) -> None:
         git(repo_dir, "checkout", "HEAD", "--", LOCKFILE)
 
 
-def fetch(repo_dir: Path) -> str | None:
-    """Fetch branches and tags from origin.
+def fetch_tag(repo_dir: Path, source: str, tag: str) -> str | None:
+    """Fetch one release tag from the source, and nothing else.
 
     Args:
         repo_dir: The git checkout.
+        source: Repo URL or path.
+        tag: The release tag.
 
     Returns:
         An error message, or ``None`` on success.
     """
-    # ``--force`` because upstream may have moved a tag; no ``--prune-tags``,
-    # which would delete the box's record of a release it still runs.
-    code, out, err = _run(
-        repo_dir,
-        ("fetch", "--force", "--tags", "origin"),
-        FETCH_TIMEOUT_SECONDS,
-    )
+    # ``--force`` because the source may have moved a tag.
+    ref = f"refs/tags/{tag}"
+    args = ("fetch", "--no-tags", "--force", source, f"+{ref}:{ref}")
+    code, out, err = _run(repo_dir, args, FETCH_TIMEOUT_SECONDS)
+    return None if code == 0 else (err or out).strip()
+
+
+def tag_commit(repo_dir: Path, tag: str) -> str | None:
+    """Resolve a tag in the checkout to its commit.
+
+    Args:
+        repo_dir: The git checkout.
+        tag: The tag name.
+
+    Returns:
+        The commit hash, or ``None`` when there is no such tag.
+    """
+    args = ("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
+    code, out, _ = _run(repo_dir, args, GIT_TIMEOUT_SECONDS)
+    return out.strip() if code == 0 else None
+
+
+def reset_to(repo_dir: Path, commit: str) -> str | None:
+    """Move the checked-out branch back to a commit, keeping uncommitted edits.
+
+    Args:
+        repo_dir: The git checkout.
+        commit: The commit to return to.
+
+    Returns:
+        An error message, or ``None`` on success. On error nothing has moved.
+    """
+    # Resolved first, so an option-shaped value never reaches ``reset``.
+    spec = f"{commit}^{{commit}}"
+    lookup = ("rev-parse", "--verify", "--quiet", "--end-of-options", spec)
+    code, found, _ = _run(repo_dir, lookup, GIT_TIMEOUT_SECONDS)
+    if code != 0:
+        return f"unknown commit {commit!r}"
+    args = ("reset", "--keep", found.strip())
+    code, out, err = _run(repo_dir, args, GIT_TIMEOUT_SECONDS)
     return None if code == 0 else (err or out).strip()
 
 
@@ -121,21 +174,35 @@ def contains(repo_dir: Path, commit: str) -> bool:
     Returns:
         True when ``commit`` is HEAD or one of its ancestors.
     """
-    args = ("merge-base", "--is-ancestor", commit, "HEAD")
-    return _run(repo_dir, args, GIT_TIMEOUT_SECONDS)[0] == 0
+    return is_ancestor(repo_dir, commit, "HEAD")
 
 
-def fast_forward(repo_dir: Path, tag: str) -> str | None:
-    """Move the checked-out branch forward to a release tag, never merging.
+def is_ancestor(repo_dir: Path, ancestor: str, descendant: str) -> bool:
+    """Tell whether one commit is in another's history.
 
     Args:
         repo_dir: The git checkout.
-        tag: The release tag.
+        ancestor: The commit to look for.
+        descendant: The commit whose history is searched.
+
+    Returns:
+        True when ``ancestor`` is ``descendant`` or one of its ancestors.
+    """
+    args = ("merge-base", "--is-ancestor", "--end-of-options", ancestor, descendant)
+    return _run(repo_dir, args, GIT_TIMEOUT_SECONDS)[0] == 0
+
+
+def fast_forward(repo_dir: Path, commit: str) -> str | None:
+    """Move the checked-out branch forward to a release commit, never merging.
+
+    Args:
+        repo_dir: The git checkout.
+        commit: The release commit.
 
     Returns:
         An error message, or ``None`` on success. On error nothing has moved.
     """
-    args = ("merge", "--ff-only", tag)
+    args = ("merge", "--ff-only", commit)
     code, out, err = _run(repo_dir, args, GIT_TIMEOUT_SECONDS)
     return None if code == 0 else (err or out).strip()
 

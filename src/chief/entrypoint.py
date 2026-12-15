@@ -9,8 +9,11 @@ from typing import TYPE_CHECKING
 
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.home import code_dir, enter_home, seed_instance
+from chief.install.update import sync_deps
+from chief.install.update_guard import check_pending, mark_healthy
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.jsonlog import JsonFormatter
+from chief.restart.controller import restart_daemon
 from chief.restart.notice import take_restart_notice
 from chief.restart.resume import resume_interrupted, resume_plan
 from chief.subagents.notices import take_notices
@@ -99,6 +102,8 @@ async def amain() -> None:
     # Before anything reads a path: every instance path is relative to it.
     enter_home()
     instance_dir = Path.cwd()
+    # Before the app is imported: a release too broken to import it still counts.
+    check_pending(instance_dir, code_dir(), sync=sync_deps, restart=restart_daemon)
     try:
         from chief.boot.app import build_app
         from chief.config import load_config
@@ -120,6 +125,7 @@ async def amain() -> None:
         logger.error("another chief instance is already running — refusing to start")
         raise SystemExit(1) from None
     record_config(instance_dir / "config.yaml", config.db_path.parent)
+    mark_healthy(instance_dir, code_dir())
     await report_restart(app, instance_dir)
     await deliver_subagent_notices(app, config.db_path.parent)
     # Held on to until shutdown; each releases its thread when done.

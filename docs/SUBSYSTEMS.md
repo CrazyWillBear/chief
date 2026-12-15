@@ -470,7 +470,7 @@ run_id), allow, subagent=True))`: the parent's **gated** tools (cards on the
 parent's thread, audit `subagent` field, no announcements), filtered, plus
 `finish`, which `RunTools` intercepts before the gate.
 
-**`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`)
+**`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`)
 before consulting the allowlist**, so a subagent can never spawn further subagents,
 nor restart the daemon, even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn

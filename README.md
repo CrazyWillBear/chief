@@ -100,7 +100,7 @@ From a clone, `./install.sh` does the same without the prerequisite step.
 
 ```
 chief status     # service + web UI state
-chief update     # fast-forward to the newest release
+chief update     # switch to the newest release
 chief stop       # stop the daemon (chief start brings it back)
 chief run        # run in the foreground instead of the service
 chief wizard     # re-run the first-run wizard

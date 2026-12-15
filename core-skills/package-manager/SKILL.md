@@ -34,9 +34,9 @@ without you asking. It fails soft — on a slow or offline network you get a
 warning on stderr and the previous clone, never a hang.
 
 **`chief-pkg update` is not `chief update`.** This one moves *cloned* packages
-only (data you read; nothing restarts). `chief update` moves core and the
+only (data you read; nothing restarts). The `update` tool moves core and the
 *bundled* packages — they live in core's own git repo — and restarts the
-daemon. A bundled package edit therefore needs `chief update`, not this.
+daemon. A bundled package edit therefore needs `update`, not this.
 
 ## Install (follow the package's `INSTALL.md`)
 
