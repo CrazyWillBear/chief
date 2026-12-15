@@ -56,6 +56,8 @@ class BackendSpec:
 
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".
 OFF = "off"
+#: Where updates come from: the repo ``bootstrap.sh`` clones.
+DEFAULT_UPDATE_SOURCE = "https://github.com/Wilcus-Industries/chief.git"
 
 
 @dataclass(frozen=True)
@@ -192,6 +194,8 @@ class Config:
     # when it is missing — so switching scheduled updates off means clearing
     # this key, not only deleting the schedule.
     update_schedule: str = ""
+    # The repo whose ``vX.Y.Z`` tags an update switches to.
+    update_source: str = DEFAULT_UPDATE_SOURCE
     # Async subagents (PRD #308): their own turn cap, apart from
     # max_concurrent_sessions so a fan-out can't starve the owner's threads; a
     # slot is held only while a subagent turn runs, never while it sits idle.

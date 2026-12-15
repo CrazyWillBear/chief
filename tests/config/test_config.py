@@ -18,6 +18,7 @@ from chief.config import (
     load_raw,
     merge_config,
 )
+from chief.config.schema import DEFAULT_UPDATE_SOURCE
 from chief.config.write import set_dedicated_mode, turn_off
 from chief.config_apply import main as config_apply_main
 from chief.home import code_dir
@@ -913,3 +914,39 @@ def test_code_owned_paths_default_to_the_code_dir() -> None:
     assert config.packages_dir.is_dir()
     assert config.compaction_prompt_file.is_file()
     assert config.compaction_prompt_file.is_absolute()
+
+
+def test_update_source_defaults_to_the_official_repo(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("update:\n  source:\n")
+    assert load_config(path).update_source == DEFAULT_UPDATE_SOURCE
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://example.com/chief.git",
+        "ssh://git@example.com/chief.git",
+        "git@example.com:o/chief.git",
+        "file:///srv/chief.git",
+        "/srv/chief",
+    ],
+)
+def test_update_source_accepts_repo_urls_and_local_paths(
+    tmp_path: Path, source: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"update:\n  source: '  {source} '\n")
+    assert load_config(path).update_source == source
+
+
+@pytest.mark.parametrize(
+    "source", ["'ext::sh -c x'", "--upload-pack=x", "http://example.com/c.git", "7"]
+)
+def test_update_source_refuses_ext_and_option_shaped_values(
+    tmp_path: Path, source: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"update:\n  source: {source}\n")
+    with pytest.raises(ConfigError, match="update.source"):
+        load_config(path)
