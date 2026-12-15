@@ -427,3 +427,23 @@ def test_run_git_runs_in_the_repo_without_prompting(
     assert isinstance(env, dict) and env["GIT_TERMINAL_PROMPT"] == "0"
     assert local_cmd == ["git", "-C", str(tmp_path), "status"]
     assert local_env is None
+
+
+# --- releases listed by the source ------------------------------------------
+
+
+def test_remote_releases_lists_only_release_tags_with_their_commits(
+    upstream: Path,
+) -> None:
+    annotated = _local_commit(upstream, upstream / "README.md", "four\n")
+    git(upstream, "tag", "-a", "v0.4.0", "-m", "four")
+    git(upstream, "tag", "v1.0.0-rc1")
+    _local_commit(upstream, upstream / "README.md", "untagged\n")
+    found = releases.remote_releases(str(upstream))
+    assert found is not None
+    assert [r.tag for r in found] == ["v0.3.0", "v0.4.0"]
+    assert found[-1].commit == annotated
+
+
+def test_remote_releases_is_none_for_an_unreachable_source(tmp_path: Path) -> None:
+    assert releases.remote_releases(str(tmp_path / "nowhere")) is None

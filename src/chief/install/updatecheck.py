@@ -108,10 +108,7 @@ def _running_tag(repo_dir: Path) -> str:
         head = checkout.head(repo_dir)
     except checkout.GitError:
         return ""
-    for release in releases.all_releases(repo_dir):
-        if release.commit == head:
-            return release.tag
-    return ""
+    return releases.tag_at(repo_dir, head)
 
 
 def _write(status: UpdateStatus, status_path: Path) -> None:
