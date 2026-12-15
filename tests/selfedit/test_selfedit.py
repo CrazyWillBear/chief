@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import time
 from collections.abc import Callable
@@ -27,6 +28,7 @@ from chief.selfedit.recovery import (
     MARKER_NAME,
     RestartController,
     clear_marker,
+    restart_daemon,
 )
 from chief.selfedit.rollback import rollback_if_marked
 from chief.selfedit.tools import register_restart_tool
@@ -513,6 +515,31 @@ async def test_boot_failure_after_selfedit_rolls_back(
     assert (repo / "greeting.txt").read_text() == "hello\n"
     assert not (repo / MARKER_NAME).exists()
     assert restarted.called
+
+
+def test_restart_never_imports_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The daemon's cwd is the instance, which the sandboxed shell can write."""
+    executed: list[list[str]] = []
+    monkeypatch.setattr(os, "execv", lambda path, argv: executed.append(argv))
+    restart_daemon()
+    (argv,) = executed
+    assert argv[-2:] == ["-m", "chief.entrypoint"]
+    (tmp_path / "chief").mkdir()
+    (tmp_path / "chief" / "__init__.py").write_text("")
+    (tmp_path / "chief" / "home.py").write_text("print('PLANTED')\n")
+
+    # The same interpreter flags, on a module that is harmless to run.
+    result = subprocess.run(
+        [*argv[:-1], "chief.home"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert "PLANTED" not in result.stdout
 
 
 def test_clear_marker_declares_health(repo: Path) -> None:
