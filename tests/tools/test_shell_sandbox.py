@@ -4,10 +4,14 @@ import asyncio
 import logging
 import os
 import subprocess
+import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
+from chief.config_history import write_private
+from chief.home import code_dir
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import (
     SANDBOXED_ENV,
@@ -267,6 +271,35 @@ async def test_notice_that_fails_to_send_stays_due(tmp_path: Path) -> None:
     assert len(sent) == 1
 
 
+def _service(
+    workspace: Path,
+    blocked: Sequence[Path] = (),
+    read_only: Sequence[Path] = (),
+) -> ShellService:
+    """A shell service in the real sandbox; skips (CI: fails) where none works."""
+    sandbox = build_sandbox(
+        resolve_shell(),
+        workspace / "secrets",
+        blocked,
+        enabled=True,
+        prefix=lambda hidden: sandbox_prefix(
+            hidden,
+            (workspace / "chief.sock",),
+            ("FAKE_SECRET_ENV",),
+            read_only=read_only,
+        ),
+    )
+    if sandbox.problem is not None:
+        report = pytest.fail if os.environ.get("CHIEF_REQUIRE_SANDBOX") else pytest.skip
+        report(f"no working sandbox here: {sandbox.problem}")
+    return ShellService(
+        workspace_dir=str(workspace),
+        timeout_seconds=2.0,
+        output_limit=10_000,
+        argv=sandbox.argv,
+    )
+
+
 def _live_service(tmp_path: Path) -> ShellService:
     secrets = tmp_path / "secrets"
     secrets.mkdir()
@@ -275,23 +308,125 @@ def _live_service(tmp_path: Path) -> ShellService:
     blocked.mkdir()
     (blocked / "id").write_text("ssh-SUPERSECRET")
     (tmp_path / "public.txt").write_text("hello")
-    sandbox = build_sandbox(
-        resolve_shell(),
-        secrets,
-        (blocked,),
-        enabled=True,
-        prefix=lambda hidden: sandbox_prefix(
-            hidden, (tmp_path / "chief.sock",), ("FAKE_SECRET_ENV",)
-        ),
+    return _service(tmp_path, blocked=(blocked,))
+
+
+#: Relative to the instance dir, the shell's working directory.
+_PROTECTED = (
+    "../code/src/x.py",
+    "../code/.git/config",
+    "../code/packages/p/hooks.py",
+    "config.yaml",
+    "classifiers/injection-screen.md",
+    "data/packages/q/hooks.py",
+    "data/gate_approved.json",
+)
+_SHAPEABLE = ("data/memory/Soul.md", "skills/s/SKILL.md")
+
+
+def _walled_instance(tmp_path: Path) -> tuple[Path, ShellService]:
+    """A code dir beside an instance dir, walled off the way boot does it."""
+    code, inst = tmp_path / "code", tmp_path / "inst"
+    for name in (*_PROTECTED, *_SHAPEABLE, "secrets/key"):
+        path = inst / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"original {name}\n")
+    read_only = (
+        code,
+        inst / "config.yaml",
+        inst / "classifiers",
+        inst / "data" / "packages",
+        inst / "data" / "gate_approved.json",
     )
-    if sandbox.problem is not None:
-        pytest.skip(f"no working sandbox here: {sandbox.problem}")
-    return ShellService(
-        workspace_dir=str(tmp_path),
-        timeout_seconds=2.0,
-        output_limit=10_000,
-        argv=sandbox.argv,
-    )
+    return inst, _service(inst, read_only=read_only)
+
+
+async def test_live_shell_cannot_write_code_packages_or_safety(
+    tmp_path: Path,
+) -> None:
+    inst, service = _walled_instance(tmp_path)
+    originals = {name: (inst / name).read_bytes() for name in _PROTECTED}
+    try:
+        for attempt in (
+            *(f"echo evil >> {name}" for name in _PROTECTED),
+            "echo evil > ../code/new.py",
+            "echo evil > classifiers/new.md",
+            "echo evil > data/packages/q/new.py",
+            "rm -f config.yaml",
+            "mv config.yaml c.bak",
+            "mv classifiers c2 && mkdir classifiers"
+            " && echo evil > classifiers/injection-screen.md",
+            "mv data d2 && mkdir data && echo evil > data/gate_approved.json",
+            "mv ../inst ../inst2",
+            "mv ../code ../code2",
+        ):
+            result = await service.run("t", attempt)
+            assert result["exit_code"] != 0, attempt
+    finally:
+        await service.aclose()
+    assert {name: (inst / name).read_bytes() for name in _PROTECTED} == originals
+    assert not (tmp_path / "code" / "new.py").exists()
+    assert not (inst / "classifiers" / "new.md").exists()
+    assert not (inst / "data" / "packages" / "q" / "new.py").exists()
+
+
+async def test_live_shapeable_files_stay_writable(tmp_path: Path) -> None:
+    inst, service = _walled_instance(tmp_path)
+    try:
+        for command in (
+            "echo remembered >> data/memory/Soul.md",
+            "mkdir skills/new && echo '# new' > skills/new/SKILL.md",
+            "echo note > notes.txt",
+        ):
+            result = await service.run("t", command)
+            assert result["exit_code"] == 0, (command, result["stderr"])
+    finally:
+        await service.aclose()
+    assert (inst / "data" / "memory" / "Soul.md").read_text().endswith("remembered\n")
+    assert (inst / "skills" / "new" / "SKILL.md").exists()
+    assert (inst / "notes.txt").read_text() == "note\n"
+
+
+async def test_live_shell_has_no_network(tmp_path: Path) -> None:
+    _, service = _walled_instance(tmp_path)
+    connect = "import socket; socket.create_connection(('1.1.1.1', 80), 3)"
+    attempts = [
+        f'python3 -c "{connect}"',
+        "command -v curl >/dev/null || exit 1; curl -m 3 -sS http://1.1.1.1",
+    ]
+    if sys.platform.startswith("linux"):
+        attempts.append("getent hosts example.com")
+    try:
+        for attempt in attempts:
+            # A subshell, so `exit` can't end the persistent shell.
+            result = await service.run("t", f"({attempt})", timeout=10)
+            assert result["exit_code"] not in (0, TIMEOUT_EXIT_CODE), attempt
+    finally:
+        await service.aclose()
+
+
+async def test_live_daemon_rewrite_keeps_the_wall(tmp_path: Path) -> None:
+    inst, service = _walled_instance(tmp_path)
+    try:
+        await service.run("t", "true")
+        write_private(inst / "config.yaml", b"new: 1\n", 0o600, in_place=True)
+        assert (await service.run("t", "cat config.yaml"))["stdout"] == "new: 1"
+        result = await service.run("t", "echo hacked > config.yaml")
+        assert result["exit_code"] != 0
+    finally:
+        await service.aclose()
+    assert (inst / "config.yaml").read_bytes() == b"new: 1\n"
+
+
+async def test_live_uv_runs_the_read_only_code(tmp_path: Path) -> None:
+    service = _service(tmp_path, read_only=(code_dir(),))
+    try:
+        result = await service.run(
+            "t", f"uv run --project '{code_dir()}' python -c 1", timeout=60
+        )
+        assert result["exit_code"] == 0, result["stderr"]
+    finally:
+        await service.aclose()
 
 
 async def test_live_shell_cannot_read_hidden_paths(
