@@ -1,6 +1,7 @@
 """Sessions: serial turn queue, persistence, restart resume, concurrency cap."""
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -53,6 +54,7 @@ def make_manager(
     store: MessageStore,
     max_concurrent: int = 4,
     soul_reader: Any = None,
+    on_turn_end: Any = None,
 ) -> SessionManager:
     return SessionManager(
         provider=provider,
@@ -64,6 +66,7 @@ def make_manager(
         # Default to no soul so prompt assertions don't depend on a real
         # data/memory/Soul.md under the test's cwd.
         soul_reader=soul_reader or (lambda: ""),
+        on_turn_end=on_turn_end,
     )
 
 
@@ -488,3 +491,33 @@ async def test_imessage_thread_is_told_to_write_plain_text(
     web = await manager.get_or_create("web:t", "web")
     await web.run_turn("hi", noop_delta, sender="owner")
     assert "no markdown" not in provider.calls[1][0]["content"]
+
+
+@pytest.mark.parametrize(
+    "provider", [FakeProvider([text_turn("ok")]), _RaisingProvider()]
+)
+async def test_turn_end_hook_fires_once_per_turn_failed_or_not(
+    store: MessageStore, provider: Provider
+) -> None:
+    seen: list[tuple[str, str]] = []
+
+    async def record(thread_key: str, text: str) -> None:
+        seen.append((thread_key, text))
+
+    manager = make_manager(provider, store, on_turn_end=record)
+    session = await manager.get_or_create("t1", "socket")
+    with contextlib.suppress(RuntimeError):
+        await session.run_turn("do it", noop_delta, "owner")
+    assert seen == [("t1", "do it")]
+
+
+async def test_a_raising_turn_end_hook_still_returns_the_reply(
+    store: MessageStore,
+) -> None:
+    async def boom(thread_key: str, text: str) -> None:
+        raise RuntimeError("disk full")
+
+    provider = FakeProvider([text_turn("ok")])
+    manager = make_manager(provider, store, on_turn_end=boom)
+    session = await manager.get_or_create("t1", "socket")
+    assert (await session.run_turn("do it", noop_delta, "owner")).text == "ok"
