@@ -263,12 +263,26 @@ A package is a directory with `manifest.yaml`:
 | `skills` | list[str] | package-relative paths |
 | `config_keys` | list[str] | top-level config keys the package owns |
 | `secrets` | list[str] | filenames expected under `secrets/` |
-| `python_deps` | list[str] | **import** names (`yaml`), never dist names (`PyYAML`) |
+| `python_deps` | list[str] | **import** names (`yaml`), never dist names (`PyYAML`); checked in the package's own environment (below) |
 | `hooks` | mapping | `{module, register}` |
 | `mcp_servers` | mapping | `{<name>: {url}}` or `{<name>: {command}}` — exactly one. A `url` entry may add `auth: oauth`, `headers` (name → string; secrets only as `${secret:name}` refs, never by value) and `scopes` (list of str); `auth`/`headers` on a `command` entry fail validation |
 
 Plus `INSTALL.md` / `UNINSTALL.md`, and ideally an `install.sh` for the
 deterministic path.
+
+### Python dependencies
+
+A package's dependencies live in its own environment. **Never edit core's
+`pyproject.toml` or `uv.lock`** for a package.
+
+- Ship a virtual uv `pyproject.toml` (`[project].dependencies`, no
+  `[build-system]`); a `uv.lock` beside it is used too.
+- `install.sh` runs `uv run python -m chief.pkg.env sync <name> "$here"`, which
+  creates `~/.chief/packages/<name>/`.
+- Scripts run from the instance dir as
+  `uv run --project packages/<name> python <script>`.
+- `UNINSTALL.md` runs
+  `uv run --project "$CHIEF_CODE" python -m chief.pkg.env remove <name>`.
 
 Install is **document-driven** — there is no install tool. The agent reads
 `INSTALL.md` and executes it. The flow:
@@ -331,6 +345,10 @@ no stamp.
 
 Rules that matter:
 
+- **Hooks load in the daemon, so they may import only core's dependencies.**
+  Anything heavier goes in a script or MCP server with its own environment.
+  `obsidian-memory` predates this and is the one exception: its install still
+  adds its index stack to core.
 - Every hook runs under `asyncio.wait_for`. A raise or timeout is logged and the
   contribution is **dropped**; siblings are unaffected. Don't rely on a hook
   always landing.

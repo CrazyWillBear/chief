@@ -356,7 +356,8 @@ chief is two directories:
   `core-skills/`, `core-classifiers/`, `config.default.yaml` and these docs.
 - **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
   0700). It holds everything that makes this install itself: `config.yaml`,
-  `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`.
+  `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `packages/` (one
+  Python environment per package that has dependencies).
 
 Every `chief` process moves into the instance dir as it starts
 (`src/chief/home.py`), so every relative path here and in `config.yaml` is under
