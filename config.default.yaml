@@ -221,8 +221,9 @@ compaction:
   windows: {}
   #   opus: 200000
 
-# Keeping yourself current. Chief fast-forwards to a new core release as an
-# ordinary turn (the `self-update` skill), then restarts into it.
+# Keeping yourself current. Chief switches to a new core release as an ordinary
+# turn (the `self-update` skill) and restarts into it; a release that fails to
+# boot is reverted.
 #   autonomy: what a SCHEDULED update may do with nobody present.
 #     off        — manual only; a schedule fires and does nothing but say so.
 #     clean-only — update unattended (default).
@@ -231,7 +232,10 @@ compaction:
 #   schedule: cron spec (UTC) for chief's own update check; "" = none. This key
 #     is the source of truth — chief re-creates the schedule from it — so turn
 #     scheduled updates off by clearing it, not only by deleting the schedule.
+#   source: the repo updates come from (https://, ssh://, git@, file:// or an
+#     absolute path). Only its vX.Y.Z tags are used.
 update:
+  source: https://github.com/Wilcus-Industries/chief.git
   autonomy: clean-only
   schedule: ""
 

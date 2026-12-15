@@ -53,8 +53,8 @@ class Decision(Enum):
 # a link or take back what the owner pasted, so a card would put a prompt in front
 # of a flow the owner has already started; a withdrawal only cancels chief's own
 # request; the owner asked for ``rollback`` without a card (#360); ``update``
-# only ever takes the configured source, which is owner-only (#363). ``never``
-# still wins.
+# takes no argument and only switches to the configured source's tags (#363).
+# ``never`` still wins.
 CORE_APPROVED: frozenset[str] = frozenset(
     {
         "server_login",

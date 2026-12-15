@@ -8,28 +8,26 @@ description: Update yourself onto the newest core release.
 Core code is read-only on this box: you run a release, and everything you have
 shaped about yourself lives in your instance, which an update never touches.
 
-`chief update` fast-forwards the code checkout to the newest release and syncs
-its dependencies. It restarts nothing — the old code keeps running until you
-call `restart`.
+The `update` tool switches the code checkout to the newest release tag of
+`update.source`, syncs its dependencies and restarts you into it. A release that
+fails to boot is reverted to the one you were on.
 
 ## Doing it
 
-1. Run the command through the shell tool, with a generous timeout — it fetches
-   and installs:
-
-   ```
-   chief update
-   ```
-   (or `uv run --project "$CHIEF_CODE" python -m chief.install update` if the launcher is not on PATH)
-
-   Use `timeout=600`; the default shell timeout is far too short for this.
+1. Call the `update` tool. It fetches and installs, so it can take minutes. Do
+   not run `chief update` in the shell; that is the owner's terminal command.
 
 2. Read what it says:
 
    - **`already up to date (vX.Y.Z)`** — stop here. Nothing to do.
-   - **`updated to vX.Y.Z`** — `restart` with the reason `update to vX.Y.Z`.
-   - **`local commits`**, or any other error — stop and tell the owner what it
-     said. Do not try to force the checkout; do not restart.
+   - **`updated to vX.Y.Z` … `restarting`** — do nothing more. Do not call
+     `restart`.
+   - **`reverted`**, **`local commits`**, or any other error — stop and tell the
+     owner what it said. Do not try to force the checkout; do not restart.
+
+3. After the reboot, the restart notice on the thread reads either success or
+   `failed its health check; reverted to …`. Tell the owner when it reverted,
+   and do not retry that release on your own.
 
 ## When you may do this unattended
 

@@ -90,6 +90,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `budget.cap_usd` | `budget_cap_usd` | `float` | `0.0` (unlimited) | — |
 | `budget.warn_ratio` | `budget_warn_ratio` | `float` | `0.8` | — |
 | `quiet_hours` | `quiet_hours` | `str` | `""` | — |
+| `update.source` | `update_source` | `str`: `https://`, `ssh://`, `git@`, `file://` or an absolute path | the official chief repo | — |
 | `web_host` | `web_host` | `str` | `127.0.0.1` | `CHIEF_WEB_HOST` |
 | `web_port` | `web_port` | `int` | `8130` | `CHIEF_WEB_PORT` |
 | *(secret file)* | `web_password` | `str` | `""` | `CHIEF_WEB_PASSWORD` |

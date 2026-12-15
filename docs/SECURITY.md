@@ -74,9 +74,11 @@ below) is the one place arguments can decide, and it sees approved tools too.
    the MCP OAuth tools `server_login` and `server_login_complete`, which only
    hand the owner a login link or take back what the owner pasted (see "MCP
    OAuth" below), `withdraw_approval`, which only cancels chief's own
-   pending request, and `rollback`, which restores instance files from their
+   pending request, `rollback`, which restores instance files from their
    history without a card (#360) — so it can also undo a later tightening of
-   `config.yaml`
+   `config.yaml` — and `update`, which only switches core to a release tag of
+   `update.source` (#363; that key is ordinary config until #365 makes it
+   owner-only)
 3. **`pre_tool` hooks** (`hooks/pretool.py`) — for every call not already NEVER,
    `CORE_APPROVED`, or `read_only`, *including* approved/"always" ones. ALLOW
    runs it (`hook:<pkg>:allow`, announced), DENY refuses it with `hook_denied`
@@ -717,7 +719,7 @@ own reply for input.
    persisted**. **Nothing is auto-sent to a non-owner audience** — whoever
    triggered the turn — and **only the owner answers an approval card**.
 4. **Nothing is auto-approved except tools explicitly marked `read_only=True`,
-   the two `CORE_APPROVED` login tools, and calls an installed package's
+   the `CORE_APPROVED` tools, and calls an installed package's
    `pre_tool` hook ALLOWs** — and a hook can never touch `never`, `read_only`,
    or `CORE_APPROVED`, and fails toward a card.
 5. **A hallucinated tool name never raises a card and never persists an "always".**

@@ -29,9 +29,10 @@ Run in the foreground with `chief run` or
 `uv run python -m chief.entrypoint`; lifecycle via
 `chief start|stop|status|update|uninstall`. Upstream cuts tagged releases with
 `chief release [major|minor|patch]`; core code is **read-only** on a box, so
-`chief update` only fast-forwards the checkout to the newest release and syncs
-deps, and the plain `restart` tool (no commit, no checks) loads it. The
-`self-update` skill drives that; `docs/OPERATIONS.md` has the mechanics. The
+`chief update` (and chief's card-free `update` tool, which also restarts) switches
+the checkout to the newest release tag of `update.source` and syncs deps, and a
+release that fails its boot health check reverts itself. The `self-update` skill
+drives that; `docs/OPERATIONS.md` has the mechanics. The
 checkout holds only code: the instance (config, secrets, data, skills, agents, classifiers)
 lives in `~/.chief` (or `CHIEF_HOME`), which every chief process moves into as it
 starts (`chief/home.py`), so instance paths stay relative and code-owned files
