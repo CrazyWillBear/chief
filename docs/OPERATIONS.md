@@ -344,7 +344,8 @@ down **before** starting; it is the last section here.
 
 **The migration**
 
-6. `chief stop`.
+6. `chief stop`. Delete `packages_dir` and `compaction.prompt_file` from
+   `config.yaml` if set: relative paths now resolve against the instance dir.
 7. Move the tree to its permanent home if it is not there already, and run
    `chief account` from inside it (or re-run `install.sh`). Answer the two file
    grant questions deliberately; the default is none and none is usually right.

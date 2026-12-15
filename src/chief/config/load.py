@@ -187,7 +187,25 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         config = dataclasses.replace(
             config, compaction_keep_recent=config.compaction_keep_chat
         )
+    _warn_missing_paths(config)
     return config
+
+
+def _warn_missing_paths(config: Config) -> None:
+    """Warn about a configured code-dir path that is not there."""
+    # Not an error: the box must still boot so it can be fixed in chat. A config
+    # from the old layout names these relative, and they now miss silently.
+    for field, path in (
+        ("packages_dir", config.packages_dir),
+        ("compaction_prompt_file", config.compaction_prompt_file),
+    ):
+        if not path.exists():
+            logger.warning(
+                "%s points at %s, which does not exist — delete the key from "
+                "config.yaml to use the shipped default",
+                _yaml_key(field),
+                path.resolve(),
+            )
 
 
 def _yaml_key(field: str) -> str:

@@ -382,6 +382,33 @@ def test_a_keep_recent_below_keep_chat_is_raised_with_a_warning(
     assert "keep_recent" in caplog.text
 
 
+def test_an_old_layouts_paths_are_warned_about_by_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A config carried into the instance names paths that now live in the code
+    # dir; without a warning the bundled packages and compaction just vanish.
+    monkeypatch.delenv("CHIEF_PACKAGES_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "packages_dir: packages\ncompaction:\n  prompt_file: prompts/compaction.md\n"
+    )
+    load_config(path)
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert [m.split(" ")[0] for m in warned] == [
+        "packages_dir",
+        "compaction.prompt_file",
+    ]
+    assert all("delete" in m for m in warned)
+
+
+def test_the_shipped_paths_draw_no_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    load_config(tmp_path / "missing.yaml")
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
 def test_idle_compaction_keys_override_and_validate(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("compaction:\n  idle_default_s: 600\n  idle_global_s: 7200\n")
