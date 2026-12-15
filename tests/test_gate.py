@@ -23,7 +23,13 @@ from chief.gate import (
 )
 from chief.gate_store import load_approved, save_approved
 from chief.gate_surface import approval_asker, approval_parker, channel_announcer
-from chief.gate_text import announce_text, card_denied, pending_text
+from chief.gate_text import (
+    ONCE_ONLY_NOTE,
+    announce_text,
+    card_denied,
+    card_question,
+    pending_text,
+)
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Turn, Verdict, run_pre_tool
 from chief.hub import ObserverHub
@@ -60,6 +66,13 @@ def test_star_wildcard_approves_every_tool() -> None:
     assert policy.decide("write_file") is Decision.APPROVED
     # never still wins over the wildcard.
     assert policy.decide("rm_rf") is Decision.NEVER
+
+
+def test_once_only_card_says_always_counts_once() -> None:
+    call = ToolCall(id="1", name="gray", arguments={})
+    assert card_question(call, 2, once_only=True) == (
+        f"approve tool call gray({{}}) (#2)? yes / no ({ONCE_ONLY_NOTE})"
+    )
 
 
 def test_core_approved_tools_need_no_list_entry() -> None:

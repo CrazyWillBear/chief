@@ -26,6 +26,8 @@ ANNOUNCE_ARG_LIMIT = 160
 # Marks a refusal; the announcer keeps these lines on channels that mute the rest.
 DENIED_SUFFIX = " — denied by the gate"
 
+ONCE_ONLY_NOTE = 'owner-only: "always" counts as once and saves no rule'
+
 
 def announce_text(
     call: ToolCall, *, denied: bool = False, by: str | None = None
@@ -61,19 +63,23 @@ def pending_text(card_id: int) -> str:
     return f"waiting for owner approval (#{card_id}); you'll be told the result."
 
 
-def card_question(call: ToolCall, card_id: int | None = None) -> str:
+def card_question(
+    call: ToolCall, card_id: int | None = None, *, once_only: bool = False
+) -> str:
     """Build the text of the gate's approval card.
 
     Args:
         call: The call awaiting approval.
         card_id: The number of a parked card; None for a blocking one, which is
             answered in place.
+        once_only: Whether the call is owner-only, so no answer saves a rule.
 
     Returns:
         The question for the owner.
     """
     number = "" if card_id is None else f" (#{card_id})"
-    return f"approve tool call {call.name}({call.arguments}){number}? yes / always / no"
+    answers = f"yes / no ({ONCE_ONLY_NOTE})" if once_only else "yes / always / no"
+    return f"approve tool call {call.name}({call.arguments}){number}? {answers}"
 
 
 def card_denied(tool_name: str) -> str:
