@@ -2,9 +2,10 @@
 
 NEVER and APPROVED lists decide most calls; read-only tools auto-approve; a
 package's ``pre_tool`` hook may then decide what is left, before the approved
-list (``chief.hooks.pretool``); the remaining gray zone parks an approval card
-(where it lands: ``gate_surface``). A carded call returns at once; it runs when
-the owner approves, and its outcome reaches the thread as a new message. From a
+list (``chief.hooks.pretool``); the remaining gray zone raises an approval card
+(where it lands: ``gate_surface``). With a parker (web threads) a carded call
+returns at once; it runs when the owner approves, and its outcome reaches the
+thread as a new message. Without one the call blocks for the answer. From a
 card the owner can approve once or "always allow" a tool, which persists it to
 the approved set (#187). Every call that does *not* raise a card is instead
 announced on the session's surface as it starts (on an iMessage thread only a refusal:
@@ -13,18 +14,17 @@ instead of running silently. Everything
 behavioral lives in prompts — this file only enforces.
 """
 
-import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
-from pathlib import Path
 
 from chief.approvals import Approval, Resolution, Settled
 from chief.audit import AuditLog
 from chief.gate_text import (
     announce_text,
+    card_denied,
     card_question,
     hook_denied,
     never_denied,
@@ -107,31 +107,6 @@ AllowAlways = Callable[[str], None]
 Announce = Callable[[ToolContext, str], Awaitable[None]]
 
 
-def load_approved(path: Path) -> set[str]:
-    """Read the persisted "always allow" tool names.
-
-    Args:
-        path: JSON file written by ``save_approved``.
-
-    Returns:
-        The tool names; empty when the file does not exist.
-    """
-    if not path.exists():
-        return set()
-    return set(json.loads(path.read_text()))
-
-
-def save_approved(names: set[str], path: Path) -> None:
-    """Persist the "always allow" tool names, sorted for a stable file.
-
-    Args:
-        names: Tool names to store.
-        path: JSON file to write; its directory is created if missing.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(sorted(names)))
-
-
 class GatedTools:
     """Per-session tool dispatcher: gate + audit around the shared registry."""
 
@@ -142,7 +117,8 @@ class GatedTools:
         policy: GatePolicy,
         audit: AuditLog,
         context: ToolContext,
-        park: ParkApproval,
+        ask: AskApproval,
+        park: ParkApproval | None = None,
         on_always: AllowAlways | None = None,
         announce: Announce | None = None,
         pre_tool: PreTool | None = None,
@@ -155,7 +131,10 @@ class GatedTools:
             policy: The never/approved lists.
             audit: Log every call is recorded in.
             context: The session's thread, channel and subagent identity.
-            park: Raises an approval card without waiting for the answer.
+            ask: Raises an approval card and blocks for the answer.
+            park: Raises a card without waiting; None blocks on ``ask``. Only
+                for a thread typed text can't answer: there an open card would
+                consume every later owner message.
             on_always: Called with the tool name on an "always allow" answer.
             announce: Tells the owner's surface a call is starting; None is silent.
             pre_tool: Asks the packages' pre_tool hooks; None skips the seam.
@@ -166,6 +145,7 @@ class GatedTools:
         self._policy = policy
         self._audit = audit
         self._context = context
+        self._ask = ask
         self._park = park
         self._on_always = on_always or (lambda _name: None)
         self._announce = announce
@@ -189,7 +169,7 @@ class GatedTools:
 
         Returns:
             The tool's result, an error string for an unknown or denied tool, or
-            the pending notice for a carded one.
+            the pending notice for a parked one.
         """
         if call.name not in {spec.name for spec in self._registry.specs()}:
             # A hallucinated tool name must never interrupt the owner with an
@@ -212,13 +192,13 @@ class GatedTools:
                 return hook_denied(call.name, package)
             return await self._registry.dispatch(call, self._context)
         if hooked is not None:  # a hook asked: card, even for an approved tool
-            return await self._park_card(call, via=hooked[0])
+            return await self._card(call, via=hooked[0])
         if decision is Decision.ASK and read_only:
             self._record(call, "read_only")
             await self._announce_call(call, denied=False)
         elif decision is Decision.ASK:
             # The card already shows the call; a second line would double it.
-            return await self._park_card(call)
+            return await self._card(call)
         else:
             self._record(call, f"list:{decision.value}")
             await self._announce_call(call, denied=decision is Decision.NEVER)
@@ -246,8 +226,17 @@ class GatedTools:
         except Exception:
             logger.exception("failed to announce tool call %s", call.name)
 
-    async def _park_card(self, call: ToolCall, via: str | None = None) -> str:
-        """Card the call and answer at once; ``_settle`` finishes it later."""
+    async def _card(self, call: ToolCall, via: str | None = None) -> str:
+        """Card the call: park it (``_settle`` finishes it), or block on it."""
+        if self._park is None:
+            answer = await self._ask(self._context, card_question(call))
+            self._record_card(call, via, answer.value)
+            if answer is Approval.DENY:
+                return card_denied(call.name)
+            if answer is Approval.ALWAYS:
+                self._on_always(call.name)
+            # Unscreened here: the turn loop screens what a call returns.
+            return await self._registry.dispatch(call, self._context)
         self._record_card(call, via, "pending")
         card_id = await self._park(
             self._context,

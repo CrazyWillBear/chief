@@ -82,9 +82,9 @@ below) is the one place arguments can decide, and it sees approved tools too.
    silent), ASK cards it even if approved (`hook:<pkg>:ask+card:<answer>`),
    None falls through. Strictest verdict wins; a raising or slow hook is ASK.
 4. **ASK + `read_only`** → auto-approved and announced (except on iMessage).
-5. **ASK otherwise** → approval card. The call returns at once with `waiting for
-   owner approval (#N); you'll be told the result.` and the turn goes on (see
-   "Approvals"). Deliberately *not* announced — the card already shows the call,
+5. **ASK otherwise** → approval card. On a web thread the call returns at once
+   with `waiting for owner approval (#N); you'll be told the result.` and the turn
+   goes on; elsewhere it blocks for the answer (see "Approvals"). Deliberately *not* announced — the card already shows the call,
    and a second line would double it.
 6. **NEVER** → returns an error *string* to the model, not an exception. The turn
    continues and the model sees the denial.
@@ -98,8 +98,10 @@ and the right next move differs. Both forbid reaching the same effect another
 way, which is the failure this replaced: a bare "denied" reliably had the model
 retry through `shell` instead. `never_denied` additionally forbids editing
 `gate.never` to lift the denial, since `self-edit/SKILL.md` otherwise teaches
-config edits as routine. `pending_denied` carries the owner's reason when the
-cockpit sent one, and leaves room for a retry the owner explicitly authorises
+config edits as routine. `card_denied` (a blocking card) does *not* claim the
+owner typed "no" — `Approval.DENY` also covers the timeout and an unparseable
+answer. It and `pending_denied` (a parked card, with the owner's reason when the
+cockpit sent one) leave room for a retry the owner explicitly authorises
 afterwards.
 
 These are behavioural, not enforcement: a model that ignores them still hits the
@@ -159,8 +161,8 @@ Passing one does nothing.
 
 ## Approvals — `approvals.py`
 
-**A gate card blocks nothing.** `ApprovalBroker.park` numbers the card, renders it
-and returns; the gate answers the model with the pending notice, and the system
+**A gate card on a web thread blocks nothing.** `ApprovalBroker.park` numbers the
+card, renders it and returns; the gate answers the model with the pending notice, and the system
 prompt (`PENDING_NOTE`) says such a call has not run. When the card closes,
 `gate_surface.approval_parker` settles it — outside any turn — and delivers the
 outcome into the thread as a `system` message that starts a turn
@@ -176,9 +178,15 @@ outcome into the thread as a `system` message that starts a turn
 An approved `restart` or self-edit fires its restart from that wake, so its
 result is delivered after the reboot.
 
-**A tool's own card still blocks** (`ApprovalBroker.ask`: `schedule` command
-creation, `session` hide list): the tool waits for the verdict and a 600s timeout
-(`APPROVAL_TIMEOUT_SECONDS`) denies.
+**Every other card blocks** (`ApprovalBroker.ask`): a gate card on a `cli` or
+iMessage thread, and a tool's own card on any thread (`schedule` command creation,
+`session` hide list). The call waits for the verdict, a 600s timeout
+(`APPROVAL_TIMEOUT_SECONDS`) denies, and a reason typed in the cockpit is dropped.
+
+**Never park a card where typed text answers it.** `resolve` consumes every owner
+message on a thread with an open card, so a card outliving its turn there would
+swallow the owner's follow-ups as "denied" for up to 48h. `boot/app.py` therefore
+hands `GatedTools` a parker only for web threads.
 
 **Cards ride the session's own channel, and mirror to the dashboard (#267).**
 Both paths send on `dispatcher.adapter(ctx.channel)`, so the card appears where
@@ -208,8 +216,9 @@ anything. The cockpit `/approve` answers the broker directly.
 
 **Subagent cards** key on and render on the *parent's* thread (the run's
 `ToolContext` is the parent's, plus `subagent=<id>`), following the rule above when
-the parent thread is non-owner. A parked subagent call's outcome is delivered to
-the parent thread too, the subagent not waiting for it.
+the parent thread is non-owner. Under a web parent the call parks and its outcome
+is delivered to the parent thread, the subagent not waiting for it; elsewhere the
+subagent blocks on the card.
 
 **Careful with `resolve`:** it returns `True` only when it actually consumed the
 message — and `True` means *no turn runs*. Make it over-match and owner messages

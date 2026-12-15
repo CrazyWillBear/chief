@@ -168,9 +168,7 @@ async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
         "spec": "0 9 * * *",
         "prompt": "say hi",
     }
-    provider = FakeProvider(
-        [tool_turn("schedule", create), text_turn("asked"), text_turn("scheduled")]
-    )
+    provider = FakeProvider([tool_turn("schedule", create), text_turn("scheduled")])
     async with running(tmp_path, sock_path, provider) as (app, device, web):
         assert app.web_server is not None
         watcher = app.hub.listen(STRANGER)
@@ -207,9 +205,8 @@ async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
             client.cookies.update(resp.cookies)
             resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
             assert resp.status_code == 200  # still pending: the "yes" didn't count
+        await next_frame(ticks, "tick", STRANGER)
         await turn
-        await next_frame(ticks, "tick", STRANGER)  # the turn that carded
-        await next_frame(ticks, "tick", STRANGER)  # the approved call's result
         assert len(await app.cron_service.list_enabled()) == 1
         assert device.sent == []
 

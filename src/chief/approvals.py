@@ -3,7 +3,8 @@
 A card is either parked (:meth:`ApprovalBroker.park`: the caller carries on and
 awaits ``card.future`` later; it expires after 48h and can be withdrawn) or
 asked (:meth:`ApprovalBroker.ask`: the caller blocks and a timeout denies).
-Cards live in memory only.
+Cards live in memory only. Never park a card on a thread typed text answers: it
+would consume every owner message there until it closed.
 
 The dispatcher offers an inbound message here before starting a turn, so an
 answer is consumed even while the thread's session is mid-turn (a turn blocked

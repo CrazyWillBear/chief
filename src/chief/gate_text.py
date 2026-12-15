@@ -61,19 +61,38 @@ def pending_text(card_id: int) -> str:
     return f"waiting for owner approval (#{card_id}); you'll be told the result."
 
 
-def card_question(call: ToolCall, card_id: int) -> str:
+def card_question(call: ToolCall, card_id: int | None = None) -> str:
     """Build the text of the gate's approval card.
 
     Args:
         call: The call awaiting approval.
-        card_id: The card's number.
+        card_id: The number of a parked card; None for a blocking one, which is
+            answered in place.
 
     Returns:
         The question for the owner.
     """
+    number = "" if card_id is None else f" (#{card_id})"
+    return f"approve tool call {call.name}({call.arguments}){number}? yes / always / no"
+
+
+def card_denied(tool_name: str) -> str:
+    """Build the denial for a blocking card that did not come back a yes.
+
+    Args:
+        tool_name: The tool that was refused.
+
+    Returns:
+        The error text for the model.
+    """
+    # ``Approval.DENY`` also covers the timeout and an unparseable answer, so
+    # this must not claim the owner typed "no", only that no approval arrived.
     return (
-        f"approve tool call {call.name}({call.arguments}) (#{card_id})? "
-        "yes / always / no"
+        f"error: the owner did not approve tool {tool_name!r} — they declined, "
+        "or the card went unanswered. Treat this as a no. Do not retry it on "
+        "your own and do not reach the same effect another way (a shell "
+        "equivalent, a different tool). Stop and tell the owner what you were "
+        "about to do and why; if they then tell you to go ahead, you may."
     )
 
 

@@ -39,7 +39,7 @@ from chief.cron.service import CronService
 from chief.cron.timing import parse_quiet_hours
 from chief.cron.updates import ensure_update_schedule
 from chief.daemon import App
-from chief.dispatch import Dispatcher
+from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import GatedTools
 from chief.gate_surface import (
     approval_asker,
@@ -96,7 +96,6 @@ async def _build_agent_core(
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
-    # Subagent turns and calls run after their card get it too (core screen first).
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
 
     def tools_factory(
@@ -110,7 +109,8 @@ async def _build_agent_core(
             policy=gate.policy,
             audit=gate.audit,
             context=context,
-            park=park,
+            ask=ask,
+            park=park if channel == WEB_CHANNEL else None,
             on_always=gate.allow_always,
             announce=announce if config.gate_announce and not subagent else None,
             pre_tool=pre_tool,

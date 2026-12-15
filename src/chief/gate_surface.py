@@ -115,12 +115,12 @@ def approval_asker(
     audience: Audience | None = None,
     pointer: Pointer | None = None,
 ) -> AskApproval:
-    """Build the blocking card path, for tools that raise their own card.
+    """Build the blocking card path.
 
     The card is mirrored to any dashboard client tapped into the calling thread
     (#267), and sent on the thread's own surface only when that surface is the
-    owner's; a non-owner thread gets ``pointer`` instead. Used by ``schedule``'s
-    command creation and ``session``'s hide list.
+    owner's; a non-owner thread gets ``pointer`` instead. Used by the gate off the
+    web, and by ``schedule``'s command creation and ``session``'s hide list.
 
     Args:
         dispatcher: Taps web clients and resolves channel adapters.
@@ -157,7 +157,7 @@ def approval_parker(
     audience: Audience | None = None,
     pointer: Pointer | None = None,
 ) -> ParkApproval:
-    """Build the non-blocking card path the gate's gray-zone calls take.
+    """Build the non-blocking card path the gate takes on web threads.
 
     The card reaches the owner as :func:`approval_asker`'s does. When it closes,
     the call is settled and any outcome is delivered into the card's thread (a

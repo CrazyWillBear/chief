@@ -5,6 +5,8 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
 from chief.adapters.base import SYSTEM, Adapter, Message
 from chief.agent.manager import SessionManager
 from chief.approvals import Answer, Approval, ApprovalBroker, Settled
@@ -12,16 +14,16 @@ from chief.audit import AuditLog
 from chief.dispatch import Dispatcher
 from chief.gate import (
     CORE_APPROVED,
+    AskApproval,
     Decision,
     GatedTools,
     GatePolicy,
     ParkApproval,
     Settle,
-    load_approved,
-    save_approved,
 )
+from chief.gate_store import load_approved, save_approved
 from chief.gate_surface import approval_asker, approval_parker, channel_announcer
-from chief.gate_text import announce_text, pending_text
+from chief.gate_text import announce_text, card_denied, pending_text
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Turn, Verdict, run_pre_tool
 from chief.hub import ObserverHub
@@ -80,6 +82,10 @@ def test_never_still_beats_core_approved() -> None:
     assert policy.decide("server_login_complete") is Decision.APPROVED
 
 
+async def _no_blocking_card(context: ToolContext, question: str) -> Approval:
+    raise AssertionError("a parking gate never blocks on a card")
+
+
 def make_gated(
     tmp_path: Path,
     answer: Approval | Settled,
@@ -90,6 +96,8 @@ def make_gated(
     post_tool: PostTool | None = None,
     settled: list[str | None] | None = None,
     park: ParkApproval | None = None,
+    ask: AskApproval | None = None,
+    parks: bool = True,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -127,7 +135,8 @@ def make_gated(
         policy=make_policy(),
         audit=AuditLog(tmp_path / "audit.jsonl"),
         context=CONTEXT,
-        park=park or answer_at_once,
+        ask=ask or _no_blocking_card,
+        park=(park or answer_at_once) if parks else None,
         on_always=on_always,  # type: ignore[arg-type]
         announce=announce if announced is not None else None,
         pre_tool=pre_tool,
@@ -305,6 +314,38 @@ async def test_expired_and_withdrawn_settle(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("answer", "result", "kept"),
+    [
+        (Approval.ONCE, "ran:hi", []),
+        (Approval.ALWAYS, "ran:hi", ["gray"]),
+        (Approval.DENY, card_denied("gray"), []),
+    ],
+)
+async def test_without_a_parker_a_carded_call_blocks_for_the_answer(
+    tmp_path: Path, answer: Approval, result: str, kept: list[str]
+) -> None:
+    # A thread answered by typing (cli, iMessage) must not hold an open card
+    # past its turn: every later message would be consumed as the answer.
+    always: list[str] = []
+    asked: list[str] = []
+
+    async def ask(context: ToolContext, question: str) -> Approval:
+        asked.append(question)
+        return answer
+
+    gated, _ = make_gated(
+        tmp_path, Approval.DENY, ask=ask, parks=False, on_always=always.append
+    )
+    call = ToolCall(id="1", name="gray", arguments={"text": "hi"})
+
+    assert await gated.dispatch(call) == result
+    assert asked == ["approve tool call gray({'text': 'hi'})? yes / always / no"]
+    assert always == kept
+    [entry] = (tmp_path / "audit.jsonl").read_text().splitlines()
+    assert json.loads(entry)["outcome"] == f"card:{answer.value}"
+
+
 async def test_unknown_tool_errors_without_card(tmp_path: Path) -> None:
     """A phantom tool name never raises a card and never persists (audit C2)."""
     promoted: list[str] = []
@@ -412,6 +453,7 @@ async def test_announce_failure_does_not_break_the_call(tmp_path: Path) -> None:
         policy=make_policy(),
         audit=AuditLog(tmp_path / "audit.jsonl"),
         context=CONTEXT,
+        ask=_no_blocking_card,
         park=park,
         announce=announce,
     )
@@ -601,6 +643,7 @@ class _Parked:
             policy=GatePolicy(),
             audit=AuditLog(tmp_path / "audit.jsonl"),
             context=context,
+            ask=_no_blocking_card,
             park=approval_parker(dispatcher, self.approvals, wake),
         )
 

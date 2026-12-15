@@ -311,12 +311,12 @@ tool name is recorded and passed through to the registry for a helpful error —
 a bad-arguments string, anything else becomes an error string. Tool handlers
 follow the same rule — return error strings, don't raise.
 
-A gate card does not block: the call returns the pending notice, and once the card
+A gate card on a web thread does not block: the call returns the pending notice, and once the card
 is answered, expired (48h) or withdrawn, `gate_surface.approval_parker` settles
 it outside the turn and delivers any outcome through `Dispatcher.wake`. An
 approved `restart` or self-edit therefore fires its restart from the wake, and
-its result is delivered after the reboot. A tool's own card (`approval_asker`)
-still blocks its turn. Either card rides the session's own channel (owner threads
+its result is delivered after the reboot. Every other card (a gate card off the
+web, a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel (owner threads
 only — a non-owner thread's card goes to the cockpit plus a pointer on the
 owner's primary surface) and mirrors to any dashboard client tapped into that
 thread, answerable there by number (`POST /approve`; see

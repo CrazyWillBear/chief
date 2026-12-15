@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -799,8 +798,9 @@ async def test_half_installed_package_warns_loudly(
 async def test_pre_tool_hook_sees_the_live_transcript_with_senders(
     store: MessageStore, tmp_path: Path
 ) -> None:
+    from chief.approvals import Approval
     from chief.audit import AuditLog
-    from chief.gate import GatedTools, GatePolicy, Settle
+    from chief.gate import GatedTools, GatePolicy
     from chief.hooks.pretool import Turn, Verdict, tool_decider
     from chief.tools import ToolContext
 
@@ -813,9 +813,7 @@ async def test_pre_tool_hook_sees_the_live_transcript_with_senders(
 
     hooks.register_pre_tool("auto", decide)
 
-    async def no_card(
-        context: ToolContext, question: Callable[[int], str], settle: Settle
-    ) -> int:
+    async def no_card(context: ToolContext, question: str) -> Approval:
         raise AssertionError("the hook allowed it; no card")
 
     def gated(thread: str, channel: str) -> GatedTools:
@@ -824,7 +822,7 @@ async def test_pre_tool_hook_sees_the_live_transcript_with_senders(
             policy=GatePolicy(),
             audit=AuditLog(tmp_path / "audit.jsonl"),
             context=ToolContext(thread, channel),
-            park=no_card,
+            ask=no_card,
             pre_tool=tool_decider(hooks, 1.0, logging.getLogger("t")),
         )
 

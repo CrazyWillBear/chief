@@ -406,11 +406,7 @@ async def test_switch_model_is_gated_and_persists_the_override(
 ) -> None:
     switch = ToolCall(id="c1", name="switch_model", arguments={"model": "opus"})
     provider = FakeProvider(
-        [
-            [Completion(text="", tool_calls=(switch,))],
-            text_turn("asked"),
-            text_turn("switched"),
-        ]
+        [[Completion(text="", tool_calls=(switch,))], text_turn("switched")]
     )
     # `opus` has to be a configured alias to be accepted — a bare name that
     # routes nowhere is rejected before it can wedge the thread.
@@ -422,9 +418,8 @@ async def test_switch_model_is_gated_and_persists_the_override(
     app, streams = await boot(config, provider)
     try:
         send_frame(streams, "use opus please", thread="t1")
-        card, asked = await read_finals(streams, 2)
+        card = (await read_finals(streams, 1))[0]
         assert "approve tool call switch_model" in card["text"]
-        assert asked["text"] == "asked"  # the turn went on without the answer
         send_frame(streams, "yes", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "switched"
@@ -569,16 +564,12 @@ async def test_gray_tool_raises_an_approval_card_first_answer_wins(
         },
     )
     provider = FakeProvider(
-        [
-            [Completion(text="", tool_calls=(create,))],
-            text_turn("asked"),
-            text_turn("scheduled"),
-        ]
+        [[Completion(text="", tool_calls=(create,))], text_turn("scheduled")]
     )
     app, streams = await boot(make_config(tmp_path, sock_path), provider)
     try:
         send_frame(streams, "remind me daily", thread="t1")
-        card = (await read_finals(streams, 2))[0]
+        card = (await read_finals(streams, 1))[0]
         assert "approve tool call schedule" in card["text"]
         send_frame(streams, "yes", thread="t1")
         final = (await read_finals(streams, 1))[0]
@@ -602,33 +593,47 @@ async def test_denied_card_blocks_the_tool(tmp_path: Path, sock_path: Path) -> N
         },
     )
     provider = FakeProvider(
-        [
-            [Completion(text="", tool_calls=(create,))],
-            text_turn("asked"),
-            text_turn("understood, denied"),
-        ]
+        [[Completion(text="", tool_calls=(create,))], text_turn("understood, denied")]
     )
     app, streams = await boot(make_config(tmp_path, sock_path), provider)
     try:
         send_frame(streams, "remind me", thread="t1")
-        await read_finals(streams, 2)  # the card, then the turn that went on
+        await read_finals(streams, 1)  # the card
         send_frame(streams, "no", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "understood, denied"
         assert await app.cron_service.list_enabled() == []
-        # The model was told, in a new turn, that the owner denied it.
-        denied = provider.calls[2][-1]
-        assert denied["role"] == "user"
-        assert "denied by the owner" in denied["content"]
+        # The model was told the gate denied it.
+        denied = provider.calls[1][-1]
+        assert denied["role"] == "tool"
+        assert "did not approve" in denied["content"]
     finally:
         await shutdown(app, streams)
+
+
+WEB = "web:t1"
+
+
+async def web_send(client: httpx.AsyncClient, text: str) -> None:
+    resp = await client.post("/send", json={"thread": WEB, "text": text})
+    assert resp.status_code == 202
+
+
+async def next_reply(
+    frames: asyncio.Queue[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Collect frames until the next turn on the watched thread ends."""
+    seen = [await asyncio.wait_for(frames.get(), 5)]
+    while seen[-1]["type"] != "tick":
+        seen.append(await asyncio.wait_for(frames.get(), 5))
+    return seen
 
 
 @contextlib.asynccontextmanager
 async def web_cockpit(
     tmp_path: Path, sock_path: Path, provider: FakeProvider
-) -> AsyncIterator[tuple[App, Streams, httpx.AsyncClient]]:
-    """A booted daemon, its socket client and a logged-in web client."""
+) -> AsyncIterator[tuple[App, httpx.AsyncClient, asyncio.Queue[dict[str, Any]]]]:
+    """A booted daemon, a logged-in web client and the frames of thread WEB."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         free_port = probe.getsockname()[1]
@@ -644,7 +649,8 @@ async def web_cockpit(
     try:
         resp = await client.post("/login", data={"password": "hunter2"})
         client.cookies.update(resp.cookies)
-        yield app, streams, client
+        frames = app.hub.listen(WEB)
+        yield app, client, frames
     finally:
         await client.aclose()
         await shutdown(app, streams)
@@ -664,20 +670,19 @@ async def test_carded_call_parks_and_its_result_arrives_as_a_new_turn(
     provider = FakeProvider(
         [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked"), text_turn("done")]
     )
-    async with web_cockpit(tmp_path, sock_path, provider) as (app, streams, client):
-        send_frame(streams, "remind me daily", thread="t1")
-        card, asked = await read_finals(streams, 2)
-        assert "(#1)" in card["text"]
-        assert asked["text"] == "asked"
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await web_send(client, "remind me daily")
+        seen = await next_reply(frames)  # the turn went on without the answer
+        [card] = [f for f in seen if f["type"] == "approval"]
+        assert "(#1)" in card["question"]
         # Tool messages are time-stamped, so the notice ends the content.
         assert provider.calls[1][-1]["content"].endswith(pending_text(1))
         assert await app.cron_service.list_enabled() == []
 
         resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
         assert resp.status_code == 200
-        final = (await read_finals(streams, 1))[0]
+        await next_reply(frames)
 
-        assert final["text"] == "done"
         [schedule] = await app.cron_service.list_enabled()
         assert schedule.spec == "0 9 * * *"
         assert "[approval #1]" in provider.calls[2][-1]["content"]
@@ -689,14 +694,14 @@ async def test_denied_parked_card_delivers_denied_and_reason_via_web(
     provider = FakeProvider(
         [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked"), text_turn("ok")]
     )
-    async with web_cockpit(tmp_path, sock_path, provider) as (app, streams, client):
-        send_frame(streams, "remind me daily", thread="t1")
-        await read_finals(streams, 2)
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await web_send(client, "remind me daily")
+        await next_reply(frames)
         resp = await client.post(
             "/approve", json={"id": 1, "answer": "no", "reason": "too early"}
         )
         assert resp.status_code == 200
-        await read_finals(streams, 1)
+        await next_reply(frames)
         delivered = provider.calls[2][-1]["content"]
         assert "denied by the owner: too early" in delivered
         assert await app.cron_service.list_enabled() == []
