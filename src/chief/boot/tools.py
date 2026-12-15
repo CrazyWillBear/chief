@@ -20,6 +20,7 @@ from chief.agent.session_tools import register_session_tools
 from chief.agent.silent_tool import register_end_turn_silent_tool
 from chief.approval_tools import register_withdraw_tool
 from chief.approvals import ApprovalBroker
+from chief.audit import AuditLog
 from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
 from chief.config_history import HISTORY_DIR
@@ -33,7 +34,7 @@ from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
 from chief.pkg import CLONED_PACKAGES_DIR
-from chief.selfedit.pipeline import SelfEditPipeline
+from chief.selfedit.pipeline import RequestRestart, SelfEditPipeline
 from chief.selfedit.recovery import MARKER_NAME
 from chief.selfedit.tools import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
@@ -114,6 +115,29 @@ async def build_shell(
         argv=sandbox.argv,
     )
     return blocked, sandbox, service
+
+
+def build_selfedit(
+    config: Config, root: Path, audit: AuditLog, restart: RequestRestart
+) -> SelfEditPipeline:
+    """Build the guarded-restart pipeline.
+
+    Args:
+        config: Supplies the data dir holding the config history.
+        root: The instance dir.
+        audit: Log that records each restart outcome.
+        restart: Asks the controller for a restart.
+
+    Returns:
+        The pipeline, running git and the done-check in the code dir.
+    """
+    return SelfEditPipeline(
+        root,
+        audit,
+        restart,
+        config_history=config.db_path.parent / HISTORY_DIR,
+        code_root=code_dir(),
+    )
 
 
 def register_native_tools(

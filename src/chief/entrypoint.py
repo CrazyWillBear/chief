@@ -133,7 +133,7 @@ async def amain() -> None:
     except Exception:
         # A failed boot right after a restart undoes it and re-execs: the
         # commit via git, the config from the snapshot this one booted on.
-        if undone := rollback_if_marked(repo_root, history):
+        if undone := rollback_if_marked(repo_root, history, code_root=code_dir()):
             # The next boot reports the rollback on the requesting thread
             # instead of a "restart success" that never happened.
             mark_notice_rolled_back(repo_root, undone)
@@ -144,7 +144,8 @@ async def amain() -> None:
     # The box is up on the new code, so an update that landed is now proven.
     # Only here does the base pin advance; a rollback or an abandoned update
     # leaves HEAD where it was and the pin unmoved.
-    if (version := resolve_pending(repo_root)) is not None:
+    # Git never runs in the instance: the shell can write a repo there.
+    if (version := resolve_pending(code_dir())) is not None:
         logger.info("now running %s", version)
     await report_restart(app, repo_root)
     await deliver_subagent_notices(app, config.db_path.parent)

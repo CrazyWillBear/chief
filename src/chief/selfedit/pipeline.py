@@ -47,19 +47,24 @@ class SelfEditPipeline:
         checks: tuple[tuple[str, ...], ...] = DEFAULT_CHECKS,
         validate_config: Callable[[], object] = load_config,
         config_history: Path | None = None,
+        code_root: Path | None = None,
     ) -> None:
         """Wire the pipeline to a checkout, its audit log and the restart request.
 
         Args:
-            repo_root: The chief checkout whose working tree is edited.
+            repo_root: The instance dir: its ``config.yaml`` and the marker.
             audit: Log that records each restart outcome.
             restart: Asks the controller for a restart, handed the notice.
             checks: The done-check commands, run in order.
             validate_config: Loads the live config; a replaceable stand-in in tests.
             config_history: The running daemon's config-history directory, so a
                 failed boot can restore the config this process booted on.
+            code_root: The chief checkout git and the done-check run in;
+                ``repo_root`` when they are one directory. It must not be
+                shell-writable: a repo there can run programs from git.
         """
         self._root = repo_root
+        self._code = code_root or repo_root
         self._audit = audit
         self._restart = restart
         self._checks = checks
@@ -131,7 +136,7 @@ class SelfEditPipeline:
                 "rationale that honestly describes it."
             )
         base = (await self._git("rev-parse", "HEAD")).strip()
-        failure = await run_checks(self._checks, self._root)
+        failure = await run_checks(self._checks, self._code)
         if failure is not None:
             self._consecutive_failures += 1
             self._audit.record(
@@ -266,7 +271,7 @@ class SelfEditPipeline:
             return message
 
     async def _dirty_files(self) -> list[str]:
-        return await dirty_files(self._root)
+        return await dirty_files(self._code)
 
     async def _git(self, *args: str) -> str:
-        return await run_git(self._root, *args)
+        return await run_git(self._code, *args)

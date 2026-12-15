@@ -35,6 +35,7 @@ def rollback_if_marked(
     repo_root: Path,
     config_history: Path | None = None,
     run: Callable[[list[str]], object] | None = None,
+    code_root: Path | None = None,
 ) -> str:
     """After a failed boot, undo whatever the marked restart changed.
 
@@ -50,11 +51,13 @@ def rollback_if_marked(
     for the next boot to retry.
 
     Args:
-        repo_root: The chief checkout.
+        repo_root: The instance dir: the marker and ``config.yaml``.
         config_history: The fallback config-history directory; ``None`` skips
             the config half for a marker that names no snapshot.
         run: Runs ``git`` with the given arguments, raising on failure;
             replaceable in tests.
+        code_root: The chief checkout git runs in; ``repo_root`` when they are
+            one directory.
 
     Returns:
         What was undone, for the owner's restart notice; empty when nothing
@@ -68,7 +71,7 @@ def rollback_if_marked(
         return ""
     undone = []
     owed: dict[str, Any] = {"committed": False, "config_snapshot": None}
-    done, code_owed = _undo_code(repo_root, record, run)
+    done, code_owed = _undo_code(code_root or repo_root, record, run)
     if done:
         undone.append(done)
     owed.update(code_owed)

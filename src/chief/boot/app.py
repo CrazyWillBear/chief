@@ -20,7 +20,7 @@ from chief.approvals import PENDING_NOTE
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
-from chief.boot.tools import build_shell, register_native_tools
+from chief.boot.tools import build_selfedit, build_shell, register_native_tools
 from chief.boot.wiring import (
     Core,
     Gate,
@@ -34,7 +34,6 @@ from chief.budget import Budget
 from chief.bus import EventBus
 from chief.commands import CommandSet
 from chief.config import Config
-from chief.config_history import HISTORY_DIR
 from chief.cron.service import CronService
 from chief.cron.timing import parse_quiet_hours
 from chief.cron.updates import ensure_update_schedule
@@ -59,7 +58,6 @@ from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
 from chief.selfedit.inflight import InflightLog
-from chief.selfedit.pipeline import SelfEditPipeline
 from chief.selfedit.recovery import RestartController
 from chief.skills import SkillLibrary
 from chief.strangers import StrangerLog
@@ -219,11 +217,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
 
     peers = build_peers(core, config, store, gate.audit, provider)
-    selfedit_pipeline = SelfEditPipeline(
-        Path.cwd(),
-        gate.audit,
-        core.restart.request,
-        config_history=config.db_path.parent / HISTORY_DIR,
+    selfedit_pipeline = build_selfedit(
+        config, Path.cwd(), gate.audit, core.restart.request
     )
     # Accepted by `/model` / `switch_model` — see chief.provider.model_names.
     model_aliases = frozenset(config.provider_aliases)

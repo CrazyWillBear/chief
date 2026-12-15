@@ -512,6 +512,7 @@ async def test_boot_failure_after_selfedit_rolls_back(
     restarted = RestartSpy()
     monkeypatch.setattr(chief.boot.app, "build_app", boom)
     monkeypatch.setattr(chief.entrypoint, "restart_daemon", restarted)
+    monkeypatch.setattr(chief.entrypoint, "code_dir", lambda: repo)
     monkeypatch.chdir(repo)
     monkeypatch.setenv("CHIEF_HOME", str(repo))
 
