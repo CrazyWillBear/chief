@@ -20,8 +20,18 @@ jobs:
       - name: Install dependencies
         run: uv sync --group dev
 
+      # The shell sandbox tests run real bwrap; CI must not skip them. Ubuntu
+      # restricts the user namespaces it needs until the sysctl is cleared.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: pytest
         run: uv run pytest
+        env:
+          CHIEF_REQUIRE_SANDBOX: "1"
 
       - name: ruff format
         run: uv run ruff format --check .
