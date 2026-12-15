@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from chief.boot.tools import prepare_read_only
+from chief.boot.tools import core_rules, prepare_read_only
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.home import code_dir
@@ -53,3 +53,27 @@ def test_prepare_read_only_keeps_what_is_there(
     assert tmp_path / "gone" not in paths
     assert (tmp_path / "data" / "gate_approved.json").read_text() == '["shell"]'
     assert not caplog.records
+
+
+def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
+    config = Config(
+        imessage_owner_handles=("+15551234567", " "),
+        gate_always_ask=("vault_rotate",),
+    )
+    read_only = prepare_read_only(config, tmp_path)
+    blocked = (tmp_path / "keys",)
+
+    rules = core_rules(config, tmp_path, read_only, blocked, shell_offline=True)
+
+    assert rules.instance == tmp_path
+    assert {
+        tmp_path / "config.yaml",  # floor even before it exists
+        tmp_path / "classifiers",
+        tmp_path / "data" / "gate_approved.json",
+        code_dir(),
+        code_dir() / "packages",
+    } <= set(rules.floor_paths)
+    assert set(rules.private) == {tmp_path / "secrets", *blocked, tmp_path / ".git"}
+    assert rules.owner_handles == {"15551234567"}
+    assert rules.always_ask == {"vault_rotate"}
+    assert rules.shell_offline

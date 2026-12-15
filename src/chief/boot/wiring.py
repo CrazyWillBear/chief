@@ -28,6 +28,7 @@ from chief.config import Config
 from chief.cron.service import CronService
 from chief.dispatch import Dispatcher
 from chief.gate import AskApproval, GatePolicy
+from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, load_approved, save_approved
 from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
@@ -156,11 +157,12 @@ def build_compactor(config: Config, provider: Provider) -> Compactor:
     )
 
 
-def build_gate(config: Config) -> Gate:
+def build_gate(config: Config, rules: CoreRules | None = None) -> Gate:
     """Build the audit log, gate policy, always-allow persister, and broker.
 
     Args:
         config: Supplies the gate lists and the data directory.
+        rules: Core's own rules for this box; None allows and floors nothing.
 
     Returns:
         The gate layer.
@@ -171,6 +173,7 @@ def build_gate(config: Config) -> Gate:
     policy = GatePolicy(
         never=frozenset(config.gate_never),
         approved=config_approved | load_approved(approved_path),
+        rules=rules or CoreRules(),
     )
 
     def allow_always(tool_name: str) -> None:

@@ -27,6 +27,7 @@ from chief.config_history import HISTORY_DIR
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
+from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, save_approved
 from chief.home import code_dir
 from chief.instance_git import git_walls
@@ -35,6 +36,7 @@ from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
 from chief.pkg import CLONED_PACKAGES_DIR
+from chief.policy import normalize_handle
 from chief.restart.notice import RestartNotice
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
@@ -86,13 +88,14 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
 
 
 async def build_shell(
-    config: Config, root: Path
+    config: Config, root: Path, read_only: tuple[Path, ...]
 ) -> tuple[tuple[Path, ...], Sandbox, ShellService]:
     """Probe the shell sandbox and build the shell service on it.
 
     Args:
         config: Supplies the shell settings and the owner socket path.
         root: The instance dir; its ``secrets/`` is always hidden.
+        read_only: What the shell may not change (:func:`prepare_read_only`).
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and
@@ -105,7 +108,7 @@ async def build_shell(
         sockets=(config.socket_path,),
         strip_env=SECRET_ENV_NAMES,
         enabled=config.shell_sandbox,
-        read_only=prepare_read_only(config, root),
+        read_only=read_only,
     )
     service = ShellService(
         workspace_dir=str(root),
@@ -114,6 +117,39 @@ async def build_shell(
         argv=sandbox.argv,
     )
     return blocked, sandbox, service
+
+
+def core_rules(
+    config: Config,
+    root: Path,
+    read_only: tuple[Path, ...],
+    blocked: Sequence[Path],
+    *,
+    shell_offline: bool,
+) -> CoreRules:
+    """Build the gate's core rules for this box.
+
+    Args:
+        config: Supplies ``gate.always_ask``, the owner handles and packages dir.
+        root: The instance dir.
+        read_only: The shell's read-only paths; writing one is owner-only too.
+        blocked: ``shell.blocked_paths`` dirs.
+        shell_offline: Whether the shell is sandboxed off the network.
+
+    Returns:
+        The rules.
+    """
+    return CoreRules(
+        instance=root,
+        # config.yaml and packages_dir even when missing at boot.
+        floor_paths=(*read_only, root / "config.yaml", root / config.packages_dir),
+        private=(root / "secrets", *blocked, root / ".git"),
+        always_ask=frozenset(config.gate_always_ask),
+        owner_handles=frozenset(
+            normalize_handle(h) for h in config.imessage_owner_handles if h.strip()
+        ),
+        shell_offline=shell_offline,
+    )
 
 
 def register_native_tools(

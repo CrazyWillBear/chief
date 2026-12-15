@@ -23,7 +23,12 @@ from chief.approvals import PENDING_NOTE
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
-from chief.boot.tools import build_shell, register_native_tools
+from chief.boot.tools import (
+    build_shell,
+    core_rules,
+    prepare_read_only,
+    register_native_tools,
+)
 from chief.boot.wiring import (
     Core,
     Gate,
@@ -214,10 +219,14 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         config, Path.cwd() / "config.yaml", alias_settings
     )
     engine, factory, store = await build_persistence(config)
-    gate = build_gate(config)
     skills = SkillLibrary(config.skills_dir)
     # Built before the core: cron runs command schedules on these shells.
-    blocked, sandbox, shell_service = await build_shell(config, Path.cwd())
+    root = Path.cwd()
+    read_only = prepare_read_only(config, root)
+    blocked, sandbox, shell_service = await build_shell(config, root, read_only)
+    offline = sandbox.problem is None
+    rules = core_rules(config, root, read_only, blocked, shell_offline=offline)
+    gate = build_gate(config, rules)
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)
     # chief_home, not the cwd: history must never land in a code checkout.
@@ -252,7 +261,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         skills=skills,
         shell_service=shell_service,
         agents_dir=config.agents_dir,
-        root=Path.cwd(),
+        root=root,
         shell_guards=shell_guards,
         blocked=blocked,
         model_aliases=model_aliases,
