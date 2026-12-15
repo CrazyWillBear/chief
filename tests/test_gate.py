@@ -12,15 +12,8 @@ from chief.agent.manager import SessionManager
 from chief.approvals import Answer, Approval, ApprovalBroker, Settled
 from chief.audit import AuditLog
 from chief.dispatch import Dispatcher
-from chief.gate import (
-    CORE_APPROVED,
-    AskApproval,
-    Decision,
-    GatedTools,
-    GatePolicy,
-    ParkApproval,
-    Settle,
-)
+from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
+from chief.gate_policy import CORE_APPROVED, Decision, GatePolicy
 from chief.gate_store import load_approved, save_approved
 from chief.gate_surface import approval_asker, approval_parker, channel_announcer
 from chief.gate_text import announce_text, card_denied, pending_text
