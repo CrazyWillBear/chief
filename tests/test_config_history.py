@@ -10,7 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from chief.config_history import KEEP, snapshot, snapshots, write_private
+from chief.config_history import (
+    KEEP,
+    restore_snapshot,
+    snapshot,
+    snapshots,
+    write_private,
+)
 
 MOMENT = datetime(2026, 8, 18, 14, 22, 1, tzinfo=UTC)
 
@@ -225,3 +231,49 @@ def test_a_failed_write_leaves_no_temp_file(tmp_path: Path) -> None:
         write_private(path, b"new\n", 0o600, check=refuse)
     assert path.read_bytes() == b"old\n"
     assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
+
+
+def test_write_private_in_place_keeps_inode(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_bytes(b"a much longer old value\n")
+    path.chmod(0o644)
+    inode = path.stat().st_ino
+
+    write_private(path, b"new\n", 0o600, in_place=True)
+
+    assert path.stat().st_ino == inode
+    assert path.read_bytes() == b"new\n"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
+
+
+def test_in_place_write_creates_a_missing_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    write_private(path, b"new\n", 0o600, in_place=True)
+    assert path.read_bytes() == b"new\n"
+    assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
+
+
+def test_in_place_check_failure_leaves_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_bytes(b"old\n")
+
+    def refuse(tmp: Path) -> None:
+        raise ValueError("bad config")
+
+    with pytest.raises(ValueError, match="bad config"):
+        write_private(path, b"new\n", 0o600, check=refuse, in_place=True)
+    assert path.read_bytes() == b"old\n"
+    assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
+
+
+def test_restoring_a_snapshot_keeps_the_config_inode(tmp_path: Path) -> None:
+    config = write_config(tmp_path, "bad\n")
+    good = tmp_path / "good.yaml"
+    good.write_text("good\n")
+    inode = config.stat().st_ino
+
+    restore_snapshot(good, config, tmp_path / "failed", None, at(1))
+
+    assert config.read_text() == "good\n"
+    assert config.stat().st_ino == inode

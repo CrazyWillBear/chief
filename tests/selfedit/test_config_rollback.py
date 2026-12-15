@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -135,21 +136,23 @@ def test_restored_and_failed_copies_are_no_looser_than_the_config(
     assert kept.stat().st_mode & 0o777 == 0o600
 
 
-def test_a_restore_that_dies_mid_write_leaves_the_config_whole(
+def test_a_restore_that_dies_before_the_write_leaves_the_config_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The live config is only ever replaced by a rename, so a crash before it
-    cannot leave config.yaml empty or half-written."""
+    """The new config is on disk in a temp file before the live one is touched,
+    so a failure getting it there cannot empty or shorten config.yaml."""
     config, history, good = booted(tmp_path)
     config.write_text("bad but whole\n")
-    real_replace = os.replace
+    real_fsync = os.fsync
+    synced: list[int] = []
 
-    def crash_on_config(src: Path, dst: Path) -> None:
-        if Path(dst) == config:
+    def crash_on_config(fd: int) -> None:
+        synced.append(fd)
+        if len(synced) == 2:  # the kept copy first, then the config's temp
             raise OSError("killed mid-restore")
-        real_replace(src, dst)
+        real_fsync(fd)
 
-    monkeypatch.setattr("chief.config_history.os.replace", crash_on_config)
+    monkeypatch.setattr("chief.config_history.os.fsync", crash_on_config)
 
     with pytest.raises(OSError):
         restore_snapshot(good, config, tmp_path / "f", tmp_path / "data", MOMENT)
@@ -165,14 +168,7 @@ def test_every_temp_file_of_a_restore_is_under_a_data_dir(
     to — so the next ``git add -A`` can never commit the handles it holds."""
     config, history, good = booted(tmp_path)
     config.write_text("bad\n")
-    sources: list[Path] = []
-    real_replace = os.replace
-
-    def spy(src: Path, dst: Path) -> None:
-        sources.append(Path(src))
-        real_replace(src, dst)
-
-    monkeypatch.setattr("chief.config_history.os.replace", spy)
+    sources = temp_files(monkeypatch)
 
     restore_snapshot(
         good, config, tmp_path / "data" / FAILED_DIR, tmp_path / "data", MOMENT
@@ -623,17 +619,24 @@ def test_a_marker_snapshot_outside_the_history_is_not_restored(
     assert config.read_text() == "current\n"
 
 
-def renames(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, Path]]:
-    """Record each (temp file, destination) rename config_history makes."""
-    moves: list[tuple[Path, Path]] = []
-    real_replace = os.replace
+def temp_files(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Record each temp file config_history creates."""
+    made: list[Path] = []
+    real_mkstemp = tempfile.mkstemp
 
-    def spy(src: Path, dst: Path) -> None:
-        moves.append((Path(src), Path(dst)))
-        real_replace(src, dst)
+    def spy(dir: Path, prefix: str) -> tuple[int, str]:
+        fd, name = real_mkstemp(dir=dir, prefix=prefix)
+        made.append(Path(name))
+        return fd, name
 
-    monkeypatch.setattr("chief.config_history.os.replace", spy)
-    return moves
+    monkeypatch.setattr("chief.config_history.tempfile.mkstemp", spy)
+    return made
+
+
+def config_temp(made: list[Path]) -> Path:
+    """The one temp file written on the way to config.yaml."""
+    [tmp] = [path for path in made if path.name.startswith(".config.yaml.")]
+    return tmp
 
 
 def test_recovery_writes_its_temp_files_under_the_repo_data_dir(
@@ -648,20 +651,18 @@ def test_recovery_writes_its_temp_files_under_the_repo_data_dir(
     assert good is not None
     config.write_text("bad\n")
     marker(repo, committed=False, config_snapshot=str(good))
-    moves = renames(monkeypatch)
+    made = temp_files(monkeypatch)
 
     rollback_if_marked(repo)
 
-    [config_tmp] = [src for src, dst in moves if dst == config.resolve()]
-    assert config_tmp.parent == repo / "data"
+    assert config_temp(made).parent == repo / "data"
 
 
 def test_recovery_writes_through_a_config_linked_from_outside_the_repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The link stays and its target gets the snapshot back, by a temp file
-    beside the target: the repo's ``data/`` may be another filesystem, and a
-    rename cannot cross one."""
+    """The link stays and its target gets the snapshot back, by way of a temp
+    file beside the target, never one on another filesystem."""
     repo = tmp_path / "repo"
     repo.mkdir()
     (tmp_path / "dotfiles").mkdir()
@@ -672,14 +673,13 @@ def test_recovery_writes_through_a_config_linked_from_outside_the_repo(
     assert good is not None
     target.write_text("bad\n")
     marker(repo, committed=False, config_snapshot=str(good))
-    moves = renames(monkeypatch)
+    made = temp_files(monkeypatch)
 
     rollback_if_marked(repo)
 
     assert config.is_symlink()
     assert target.read_text() == "good\n"
-    [config_tmp] = [src for src, dst in moves if dst == target]
-    assert config_tmp.parent == target.parent
+    assert config_temp(made).parent == target.parent
 
 
 def test_the_history_only_holds_configs_that_booted(tmp_path: Path) -> None:
