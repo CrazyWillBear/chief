@@ -86,6 +86,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `typesafe.screen_tools` | `typesafe_screen_tools` | `tuple[str]` (fnmatch globs) | `[shell, spawn_agent, "mcp_*"]` | — |
 | `gate.never` | `gate_never` | `tuple` | `()` | — |
 | `gate.approved` | `gate_approved` | `tuple` | `()` | — |
+| `gate.always_ask` | `gate_always_ask` | `tuple` | `()` | — |
 | `gate.announce` | `gate_announce` | `bool` | `True` | — |
 | `budget.cap_usd` | `budget_cap_usd` | `float` | `0.0` (unlimited) | — |
 | `budget.warn_ratio` | `budget_warn_ratio` | `float` | `0.8` | — |
@@ -178,6 +179,8 @@ Notes on specific keys:
   id cut out first, so an invalid-model 400 for `microsoft/phi-4-reasoning` is
   no refusal. Any other 400 reaches the owner with a hint to set those by hand.
 - **`gate.approved` accepts `"*"`** to approve every tool; `gate.never` still wins.
+- **`gate.always_ask` tools card every call**, over `"*"` and saved rules; a yes
+  or "always" runs that one call. Packages add their own tools here at install.
 - **`imessage.enabled` also requires `sys.platform == "darwin"`.**
 - **`imessage.mode` picks which Apple ID chief speaks as** — `self` (default,
   today's install: the owner's own, chief texted through the self-chat) or

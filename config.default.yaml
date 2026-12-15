@@ -77,6 +77,8 @@ max_concurrent_sessions: 10
 gate:
   never: []
   approved: []
+  # Tools that card every time, even when approved; "always" counts as once.
+  always_ask: []
   announce: true
 
 # OpenRouter dollars per calendar month. cap_usd 0 = unlimited (bootstrap

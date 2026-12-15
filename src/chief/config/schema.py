@@ -109,6 +109,7 @@ class Config:
     provider_aliases: dict[str, "AliasSpec"] = field(default_factory=dict)
     gate_never: tuple[str, ...] = ()
     gate_approved: tuple[str, ...] = ()
+    gate_always_ask: tuple[str, ...] = ()
     # Announce every non-card tool call on the session's own surface, so an
     # approved / "always allow"ed tool stays visible instead of silent.
     gate_announce: bool = True
