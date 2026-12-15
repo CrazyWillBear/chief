@@ -68,7 +68,7 @@ async def test_floor_cards_and_offline_shell_is_not_judged(
 
     async def say(text: str) -> str:
         send_frame(streams, text)
-        return (await read_finals(streams, 1))[0]["text"]
+        return str((await read_finals(streams, 1))[0]["text"])
 
     try:
         assert "auto" in await say("/auto-mode on")

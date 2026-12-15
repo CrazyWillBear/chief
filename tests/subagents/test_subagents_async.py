@@ -372,7 +372,9 @@ async def test_subagent_tool_calls_are_gated_carded_on_the_parent_and_audited(
     )
     provider.route("from subagent", [text_turn("ok")])
     provider.route("GATE-FLOW", [spawn(), text_turn("spawned")])
-    async with daemon(tmp_path, sock_path, provider) as (app, cli, ticks):
+    # ``schedule`` is allowed outright; listing it makes a call that cards.
+    carding = {"gate_always_ask": ("schedule",)}
+    async with daemon(tmp_path, sock_path, provider, **carding) as (app, cli, ticks):
         await app.dispatcher.handle(owner("cli", "cli:a", "GATE-FLOW"))
         go.set()
         await until(lambda: any("approve tool call schedule" in t for _, t in cli.sent))
@@ -386,7 +388,7 @@ async def test_subagent_tool_calls_are_gated_carded_on_the_parent_and_audited(
             for line in (tmp_path / "audit.jsonl").read_text().splitlines()
         ]
         [gated] = [e for e in entries if e.get("tool") == "schedule"]
-        assert gated["subagent"] == SUB and gated["outcome"] == "card:deny"
+        assert gated["subagent"] == SUB and gated["outcome"] == "always_ask+card:deny"
         assert gated["thread"] == "cli:a"
         # No per-call announcements for subagent calls.
         assert not any(t.startswith("⚙ schedule") for _, t in cli.sent)
