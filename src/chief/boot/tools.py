@@ -29,6 +29,7 @@ from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
 from chief.gate_store import APPROVED_NAME, save_approved
 from chief.home import code_dir
+from chief.instance_git import git_walls
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
@@ -56,7 +57,8 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
 
     Returns:
         The code dir, config.yaml, the classifiers, the package dirs, the
-        "always allow" file, and the config history's dir, each one existing.
+        "always allow" file, the config history's dir and the instance's git
+        config, hooks and info, each one existing.
     """
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
@@ -72,7 +74,7 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     approved = root / config.db_path.parent / APPROVED_NAME
     if not approved.exists():
         save_approved(set(), approved)
-    paths = [code_dir(), *directories, approved]
+    paths = [code_dir(), *directories, approved, *git_walls(root)]
     if (packages := root / config.packages_dir).exists():
         paths.append(packages)
     config_path = root / "config.yaml"

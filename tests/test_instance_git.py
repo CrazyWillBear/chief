@@ -170,8 +170,8 @@ async def test_rollback_restores_nothing_it_could_not_save(
     sha = await history.commit_turn("t1", "one")
     assert sha
     write(tmp_path, "notes.md", "unsaved")
-    write(tmp_path, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n")
-    (tmp_path / ".git/hooks/pre-commit").chmod(0o755)
+    # Hooks never run here, so a held index lock is what makes the commit fail.
+    write(tmp_path, ".git/index.lock", "")
     assert (await history.rollback(sha)).startswith("error: ")
     assert (tmp_path / "notes.md").read_text() == "unsaved"
 
@@ -201,3 +201,39 @@ async def test_never_touches_the_code_checkout(
     assert await history.commit_turn("t1", "x") is None
     assert await history.recent() == []
     assert (await history.rollback("HEAD")).startswith("error: ")
+
+
+async def test_a_planted_global_git_config_never_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, hooks, marker = tmp_path / "home", tmp_path / "hooks", tmp_path / "ran"
+    for directory in (home, hooks):
+        directory.mkdir()
+    script = hooks / "pre-commit"
+    script.write_text(f"#!/bin/sh\necho hook >> {marker}\n")
+    fsmonitor = hooks / "fsmonitor"
+    fsmonitor.write_text(f"#!/bin/sh\necho fsmonitor >> {marker}\n")
+    for tool in (script, fsmonitor):
+        tool.chmod(0o755)
+    (home / ".gitconfig").write_text(
+        f"[core]\n\thooksPath = {hooks}\n\tfsmonitor = {fsmonitor}\n"
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    repo = tmp_path / "control"
+    repo.mkdir()
+    git(repo, "init", "--quiet")
+    write(repo, "a")
+    git(repo, "add", "a")
+    git(repo, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "x")
+    assert marker.exists(), "the control run must trigger the planted config"
+    marker.unlink()
+
+    inst = tmp_path / "inst"
+    history = InstanceHistory(inst)
+    inst.mkdir()
+    await history.ensure()
+    write(inst, "note", "changed")
+    assert await history.commit_turn("t", "edit") is not None
+    assert await history.recent(5)
+    assert not marker.exists()

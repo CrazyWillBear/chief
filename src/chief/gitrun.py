@@ -6,7 +6,11 @@ from pathlib import Path
 
 
 def run_git(
-    repo_dir: Path | None, *args: str, timeout: float, no_prompt: bool = True
+    repo_dir: Path | None,
+    *args: str,
+    timeout: float,
+    no_prompt: bool = True,
+    isolated: bool = False,
 ) -> "subprocess.CompletedProcess[str]":
     """Run git and capture its output as text.
 
@@ -17,6 +21,9 @@ def run_git(
         no_prompt: Set ``GIT_TERMINAL_PROMPT=0`` so an auth-required remote
             call fails fast instead of hanging on a credential prompt. When
             false, git inherits the environment unchanged.
+        isolated: Ignore the user's and system git config and run no hooks or
+            fsmonitor, so nothing writable by the user's own programs can make
+            this git run code. Only the repository's own config still applies.
 
     Returns:
         The completed process; a non-zero exit is the caller's to handle.
@@ -25,10 +32,18 @@ def run_git(
         subprocess.TimeoutExpired: Git ran past ``timeout``.
     """
     where = ["-C", str(repo_dir)] if repo_dir is not None else []
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"} if no_prompt else None
+    if isolated:
+        env = {
+            **(env if env is not None else os.environ),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        where += ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"]
     return subprocess.run(
         ["git", *where, *args],
         capture_output=True,
         text=True,
         timeout=timeout,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"} if no_prompt else None,
+        env=env,
     )

@@ -563,9 +563,15 @@ does not keep the model out, so two mechanisms do:
 - The daemon runs unsandboxed with the writable instance as its working
   directory, so it **never imports from there**: it re-execs with `python -P`
   (the directory is not on the import path). It does run git there, for the
-  instance history (`instance_git.py`), and the instance's `.git` is not walled
-  off, so a shell that writes hooks or `core.fsmonitor` into it gets a program
-  run outside the sandbox at the next commit. That gap is open.
+  instance history (`instance_git.py`), so what makes git run code is closed
+  two ways. The instance's `.git/config`, `.git/hooks/` and `.git/info/` are
+  read-only to the shell (`git_walls`, created before the first shell), which
+  covers filter, diff and fsmonitor drivers, `hooksPath`, `sshCommand`, the
+  pager and `info/attributes`; objects, refs and the index stay writable, so
+  the shell can still `git commit`. And the daemon's git ignores any global or
+  system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`) and
+  runs with `core.hooksPath=/dev/null` and `core.fsmonitor=false`, so a
+  `~/.gitconfig` the shell wrote does nothing.
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through

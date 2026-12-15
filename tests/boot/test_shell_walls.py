@@ -29,6 +29,8 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
         *directories,
         data / "gate_approved.json",
         code_dir() / "packages",
+        # What makes the instance's git run code.
+        *(tmp_path / ".git" / name for name in ("config", "hooks", "info")),
     }
     assert all(d.is_dir() for d in directories)
     assert (data / "gate_approved.json").read_text() == "[]"

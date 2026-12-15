@@ -42,6 +42,29 @@ _AS_CHIEF = (
 _SUMMARY_CHARS = 72
 
 
+def git_walls(root: Path) -> tuple[Path, ...]:
+    """List, creating them, the instance's git files the shell may not change.
+
+    Everything that makes git run code lives in these: filter, diff and
+    fsmonitor drivers, ``hooksPath``, ``sshCommand`` and the pager in the
+    config, the hooks, and ``info/attributes``. Objects, refs and the index
+    stay out of the list, so the shell can still commit.
+
+    Args:
+        root: The instance. Inside the code checkout, history is off: no paths.
+
+    Returns:
+        ``.git/config``, ``.git/hooks`` and ``.git/info``, each one existing.
+    """
+    if root.resolve().is_relative_to(code_dir()):
+        return ()
+    git_dir = root / ".git"
+    (git_dir / "hooks").mkdir(parents=True, exist_ok=True)
+    (git_dir / "info").mkdir(exist_ok=True)
+    (git_dir / "config").touch()
+    return git_dir / "config", git_dir / "hooks", git_dir / "info"
+
+
 class InstanceHistory:
     """The git history of the instance directory. No method ever raises."""
 
@@ -151,7 +174,8 @@ class InstanceHistory:
 
     def _ensure(self) -> None:
         try:
-            if not (self._root / ".git").exists():
+            # The walls pre-create .git/config, hooks and info, so check HEAD.
+            if not (self._root / ".git" / "HEAD").exists():
                 self._git("init", "--quiet")
             # Untracked, so no turn or rollback can change it.
             exclude = self._root / ".git" / "info" / "exclude"
@@ -209,7 +233,8 @@ class InstanceHistory:
             The completed process, or None when git could not run.
         """
         try:
-            done = run_git(self._root, *args, timeout=GIT_TIMEOUT)
+            # The shell writes this directory, so it can't steer what git runs.
+            done = run_git(self._root, *args, timeout=GIT_TIMEOUT, isolated=True)
         except (OSError, subprocess.SubprocessError):
             logger.exception("git %s failed in %s", args, self._root)
             return None
