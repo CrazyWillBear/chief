@@ -1,0 +1,55 @@
+"""Which shell commands and failures count as needing the network."""
+
+from typing import Any
+
+import pytest
+
+from chief.tools.shell.network import CORE_NETWORK_COMMANDS, NetworkRules
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("curl x", True),
+        ("/usr/bin/curl x", True),
+        ("FOO=1 curl x", True),
+        ("git push origin x", True),
+        ("ls; curl x", True),
+        ("a && b | wget y", True),
+        ("cat $(curl x)", True),
+        ("`curl x`", True),
+        ("ls\ncurl x", True),
+        # A comment must not swallow the lines after it.
+        ("# don't cache\ncurl x", True),
+        ("ls  # list them\ncurl x", True),
+        ("git status", False),
+        ("uv run x", False),
+        ("pip list", False),
+        ("echo 'curl x'", False),
+        ("echo 'a # b'", False),
+        ("ls # curl x", False),
+        ('echo "unterminated', False),
+        ("", False),
+    ],
+)
+def test_known(command: str, expected: bool) -> None:
+    assert NetworkRules().known(command) is expected
+
+
+def test_known_takes_extra_commands() -> None:
+    rules = NetworkRules(commands=(*CORE_NETWORK_COMMANDS, "mytool fetch"))
+    assert rules.known("mytool fetch a")
+
+
+def _result(exit_code: int, stderr: str = "", stdout: str = "") -> dict[str, Any]:
+    return {"exit_code": exit_code, "stderr": stderr, "stdout": stdout}
+
+
+def test_failed() -> None:
+    rules = NetworkRules()
+    unresolved = "curl: (6) Could not resolve host: x"
+    assert rules.failed(_result(6, unresolved))
+    assert rules.failed(_result(1, stdout=unresolved))
+    assert not rules.failed(_result(0, unresolved))
+    assert not rules.failed(_result(1, "No such file"))
+    assert NetworkRules(errors=("boom",)).failed(_result(1, "BOOM"))
