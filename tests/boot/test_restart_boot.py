@@ -92,7 +92,11 @@ async def test_restart_reboots_without_committing_or_checking(
         await asyncio.wait_for(daemon, 10)
 
     assert execs == [True]
-    assert not [a for a in spawned if {"pytest", "mypy", "commit"} & set(a)]
+    # The instance repo commits on restart (slice 360); the code checkout never does.
+    in_instance = ["git", "-C", str(home.resolve())]
+    code = [a for a in spawned if a[:3] != in_instance]
+    assert not [a for a in code if {"pytest", "mypy", "commit"} & set(a)]
+    assert any("commit" in a for a in spawned if a[:3] == in_instance)
     notice = json.loads((home / "data/restart_notice.json").read_text())
     assert notice["reason"] == "e2e"
     assert _checkout_state() == before
