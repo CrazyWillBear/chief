@@ -3,7 +3,7 @@
 # Screening is prompt policy, not code — there is nothing else to do here.
 # Interactive steps (read the skill once after install) stay in INSTALL.md.
 #
-# The done-check gates the restart, but config.yaml is gitignored — a bad
+# The done-check gates the restart, but config.yaml is outside git — a bad
 # config write is NOT rolled back (the pre-restart config gate is the only
 # protection).
 #

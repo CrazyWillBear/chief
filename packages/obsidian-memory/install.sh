@@ -14,7 +14,7 @@
 #                   fast/cheap OpenRouter model). Only applied on first install,
 #                   when the classifier def is seeded — never overwrites edits.
 #
-# The done-check gates the restart, but config.yaml is gitignored — a bad
+# The done-check gates the restart, but config.yaml is outside git — a bad
 # config write is NOT rolled back (the pre-restart config gate is the only
 # protection).
 #

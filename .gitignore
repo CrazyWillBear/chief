@@ -13,6 +13,7 @@ dist/
 .claude/review-history.jsonl
 .claude/settings.local.json
 .env
+# Instance files live in ~/.chief; these guard against a stray copy in the checkout.
 # Runtime data (host-native): sqlite, audit log, memory, workspace, screenshots
 /data/
 # Self-edit rollback marker — runtime state, survives restart, never committed.

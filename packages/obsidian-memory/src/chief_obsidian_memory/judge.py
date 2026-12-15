@@ -296,7 +296,7 @@ def _assemble(
     if weak:
         # Absolute path, not the vault-relative one: the agent opens a pointer
         # with its file tools, and a bare `contacts/family.md` does not resolve
-        # from the repo root it runs in.
+        # from the instance dir it runs in.
         lines = "\n".join(
             f"- {vault / h.note_path} :: {clip_chars(h.heading, _HEADING_CHARS)}"
             for h in weak

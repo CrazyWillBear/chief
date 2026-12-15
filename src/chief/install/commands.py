@@ -48,9 +48,7 @@ def ensure_config(
     Returns:
         ``True`` when a fresh copy was made.
     """
-    # config.yaml is gitignored: the wizard edits it in place, and were it
-    # tracked that would leave the tree permanently dirty, which the self-edit
-    # pipeline refuses to run against.
+    # config.yaml lives in the instance dir, so wizard edits never touch the checkout.
     if config_path.exists() or not template.exists():
         return False
     config_path.write_text(template.read_text())

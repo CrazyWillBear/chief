@@ -7,9 +7,9 @@ where the value parses as YAML, so bools, numbers, and lists work::
     python -m chief.config_apply imessage.enabled=true \
         'imessage.owner_handles=["+15551234567"]'
 
-Note: ``config.yaml`` is gitignored, so the self-edit seatbelt can NOT roll a
-bad write back — the pre-restart config gate (loading the live file) is the
-only protection. All the more reason to write through this merge instead of
+Note: ``config.yaml`` lives outside the checkout, so git can NOT roll a bad
+write back — the pre-restart config gate (loading the live file) is the only
+protection. All the more reason to write through this merge instead of
 hand-editing.
 """
 

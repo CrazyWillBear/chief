@@ -11,7 +11,7 @@
 #                     (the self-chat id for self-DM mode, or the owner's phone
 #                     for a dedicated Apple ID) — see INSTALL.md step 1.
 #
-# The done-check gates the restart, but config.yaml is gitignored — a bad
+# The done-check gates the restart, but config.yaml is outside git — a bad
 # config write is NOT rolled back (the pre-restart config gate is the only
 # protection).
 #
