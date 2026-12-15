@@ -23,7 +23,12 @@ from chief.approvals import PENDING_NOTE
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
-from chief.boot.tools import build_shell, network_rules, register_native_tools
+from chief.boot.tools import (
+    build_shell,
+    network_rules,
+    prepare_read_only,
+    register_native_tools,
+)
 from chief.boot.wiring import (
     Core,
     Gate,
@@ -217,11 +222,12 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     gate = build_gate(config)
     skills = SkillLibrary(config.skills_dir)
     # Built before the core: cron runs command schedules on these shells.
-    blocked, sandbox, shell_service = await build_shell(config, Path.cwd())
+    read_only = prepare_read_only(config, Path.cwd())
+    blocked, sandbox, shell_service = await build_shell(config, Path.cwd(), read_only)
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)
     # chief_home, not the cwd: history must never land in a code checkout.
-    history = InstanceHistory(chief_home())
+    history = InstanceHistory(chief_home(), read_only)
     await history.ensure()
     core = await _build_agent_core(
         config,
@@ -311,5 +317,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service=shell_service,
         peers=peers,
         inflight=core.inflight,
-        boot_checks=(lambda: sandbox_notice.check(sandbox.problem),),
+        boot_checks=(
+            lambda: sandbox_notice.check(sandbox.problem),
+            lambda: history.notify(tell_owner),
+        ),
     )

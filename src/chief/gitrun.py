@@ -11,6 +11,7 @@ def run_git(
     timeout: float,
     no_prompt: bool = True,
     isolated: bool = False,
+    index: Path | None = None,
 ) -> "subprocess.CompletedProcess[str]":
     """Run git and capture its output as text.
 
@@ -27,7 +28,9 @@ def run_git(
             With ``repo_dir``, the repository is pinned to ``repo_dir/.git``:
             no walking up to a parent repo when it is broken, and no
             ``commondir`` file sending git to another repo's config. A linked
-            worktree's ``.git`` file still names its common dir.
+            worktree's ``.git`` file still names its common dir. Submodules
+            are never looked into and signatures never checked.
+        index: The index file to use instead of the repository's own.
 
     Returns:
         The completed process; a non-zero exit is the caller's to handle.
@@ -43,13 +46,24 @@ def run_git(
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
         }
-        where += ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"]
+        settings = (
+            f"core.hooksPath={os.devnull}",
+            "core.fsmonitor=false",
+            # A nested repo's own config would run when git checks its status.
+            "diff.ignoreSubmodules=all",
+            "status.submoduleSummary=false",
+            "submodule.recurse=false",
+            "log.showSignature=false",
+        )
+        where += [arg for setting in settings for arg in ("-c", setting)]
         if repo_dir is not None:
             git_dir = repo_dir.absolute() / ".git"
             env["GIT_DIR"] = str(git_dir)
             env["GIT_WORK_TREE"] = str(repo_dir.absolute())
             if not git_dir.is_file():
                 env["GIT_COMMON_DIR"] = str(git_dir)
+    if index is not None:
+        env = {**(env if env is not None else os.environ), "GIT_INDEX_FILE": str(index)}
     return subprocess.run(
         ["git", *where, *args],
         capture_output=True,

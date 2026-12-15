@@ -171,7 +171,7 @@ async def test_rollback_restores_nothing_it_could_not_save(
     assert sha
     write(tmp_path, "notes.md", "unsaved")
     # Hooks never run here, so a held index lock is what makes the commit fail.
-    write(tmp_path, ".git/index.lock", "")
+    write(tmp_path, ".git/chief-index.lock", "")
     assert (await history.rollback(sha)).startswith("error: ")
     assert (tmp_path / "notes.md").read_text() == "unsaved"
 
@@ -239,10 +239,44 @@ async def test_a_planted_global_git_config_never_runs(
     assert not marker.exists()
 
 
-async def test_boot_warns_about_config_beyond_core(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("plant", ["config", "gitfile"])
+async def test_boot_turns_history_off_and_tells_the_owner(
+    tmp_path: Path, plant: str
 ) -> None:
-    git(tmp_path, "init", "-q")
-    git(tmp_path, "config", "filter.x.clean", "cat")
-    await InstanceHistory(tmp_path).ensure()
-    assert "filter.x.clean" in caplog.text
+    if plant == "config":
+        git(tmp_path, "init", "-q")
+        git(tmp_path, "config", "filter.x.clean", "cat")
+    else:
+        write(tmp_path, ".git", "gitdir: /elsewhere\n")
+    history = InstanceHistory(tmp_path)
+    await history.ensure()
+    write(tmp_path, "notes.md")
+    assert await history.commit_turn("t1", "x") is None
+    assert (await history.rollback("HEAD")).startswith("error: ")
+    told: list[str] = []
+
+    async def send(text: str) -> None:
+        told.append(text)
+
+    await history.notify(send)
+    assert len(told) == 1
+    assert ("filter.x.clean" if plant == "config" else ".git is a file") in told[0]
+
+
+async def test_a_healthy_history_tells_the_owner_nothing(
+    history: InstanceHistory,
+) -> None:
+    async def send(text: str) -> None:
+        raise AssertionError(text)
+
+    await history.notify(send)
+
+
+async def test_the_daemon_never_reads_the_shells_index(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, ".git/index", "garbage")
+    write(tmp_path, "notes.md")
+    assert await history.commit_turn("t1", "note")
+    # The shell's git status still sees the daemon's view.
+    assert git(tmp_path, "status", "--porcelain") == ""

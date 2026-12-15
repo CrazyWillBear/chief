@@ -76,8 +76,9 @@ below) is the one place arguments can decide, and it sees approved tools too.
    hand the owner a login link or take back what the owner pasted (see "MCP
    OAuth" below), `withdraw_approval`, which only cancels chief's own
    pending request, `rollback`, which restores instance files from their
-   history without a card (#360) — so it can also undo a later tightening of
-   `config.yaml` — and `update`, which only switches core to a release tag of
+   history without a card (#360) but never the read-only files below
+   (`config.yaml`, the classifiers, the packages, the gate lists; #372) — and
+   `update`, which only switches core to a release tag of
    `update.source` (#363; that key is ordinary config until #365 makes it
    owner-only)
 3. **`pre_tool` hooks** (`hooks/pretool.py`) — for every call not already NEVER,
@@ -583,24 +584,30 @@ does not keep the model out, so two mechanisms do:
 - The daemon runs unsandboxed with the writable instance as its working
   directory, so it **never imports from there**: it re-execs with `python -P`
   (the directory is not on the import path). It does run git there, for the
-  instance history (`instance_git.py`), so what makes git run code is closed
-  two ways. The instance's `.git/config`, `.git/hooks/` and `.git/info/` are
-  read-only to the shell (`git_walls`, created before the first shell), which
-  covers filter, diff and fsmonitor drivers, `hooksPath`, `sshCommand`, the
-  pager and `info/attributes`; objects, refs and the index stay writable, so
-  the shell can still `git commit`. And the daemon's git ignores any global or
-  system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`) and
-  runs with `core.hooksPath=/dev/null` and `core.fsmonitor=false`, so a
-  `~/.gitconfig` the shell wrote does nothing. It is also pinned to the
-  instance's own repo (`GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` all set
-  to `<instance>/.git`), so a `.git/commondir` the shell wrote can't send it to
-  another repo's config, and a broken `HEAD` or `refs/` makes it fail instead
-  of walking up to a parent repo the shell made. A broken repo stays broken
-  (history stops, logged) until the owner fixes it. Boot warns when the
-  instance's `.git/config` sets anything outside `core.*`: the shell can't
-  write it, so such a key predates the walls or is the owner's. The seeding
-  check in `home.py` (`_shipped_before`) runs git in the code checkout with
-  the same isolation.
+  instance history (`instance_git.py`), so the shell must not be able to make
+  that git run code or rewrite its history. The instance's **whole `.git` is
+  read-only to the shell** (`prepare_read_only` makes it before the first
+  shell): config, hooks, info, objects, refs, `HEAD`, the index and
+  `commondir`. The shell can read it (`git log`, `git diff`, `git show`) but
+  can't commit there; only the daemon writes it. The daemon's git also ignores
+  any global or system config (`GIT_CONFIG_GLOBAL=/dev/null`,
+  `GIT_CONFIG_NOSYSTEM=1`), runs with `core.hooksPath=/dev/null`,
+  `core.fsmonitor=false` and `log.showSignature=false`, and never looks into a
+  nested repo (`diff.ignoreSubmodules=all`, `status.submoduleSummary=false`,
+  `submodule.recurse=false`). It is pinned to the instance's own repo
+  (`GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` all set to
+  `<instance>/.git`), so it never walks up to a parent repo. It stages through
+  its own index (`.git/chief-index`, copied to `.git/index` after each commit
+  for the shell's `git status`), so no index the shell ever wrote is trusted,
+  and it never commits a nested repo: the shell can make one in the worktree
+  with its own filter driver, and once tracked, git checking its status would
+  run that driver outside the sandbox, so its gitlink is unstaged before every
+  commit. Boot **fails closed** when the instance's `.git/config` sets
+  anything outside `core.*`, can't be read, or `.git` is a file (its real repo
+  may sit where the shell writes): history is off and the owner is told, until
+  the owner fixes it and restarts. `rollback` never restores a path behind the
+  walls, even from a forged commit. The seeding check in `home.py`
+  (`_shipped_before`) runs git in the code checkout with the same isolation.
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through

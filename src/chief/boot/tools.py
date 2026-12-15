@@ -30,7 +30,6 @@ from chief.gate import AskApproval
 from chief.gate_store import APPROVED_NAME, save_approved
 from chief.home import code_dir
 from chief.install.update_tool import register_update_tool
-from chief.instance_git import git_walls
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
@@ -64,7 +63,7 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     Returns:
         The code dir, config.yaml, the classifiers, the package dirs, the
         "always allow" file, the config history's dir and the instance's git
-        config, hooks and info, each one existing.
+        repo (only the daemon writes it), each one existing.
     """
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
@@ -80,7 +79,12 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     approved = root / config.db_path.parent / APPROVED_NAME
     if not approved.exists():
         save_approved(set(), approved)
-    paths = [code_dir(), *directories, approved, *git_walls(root)]
+    paths = [code_dir(), *directories, approved]
+    # A .git file is walled as it is (instance history stays off then).
+    git_dir = root / ".git"
+    if not git_dir.exists() and not root.resolve().is_relative_to(code_dir()):
+        git_dir.mkdir()
+    paths += [git_dir] if git_dir.exists() else []
     if (packages := root / config.packages_dir).exists():
         paths.append(packages)
     config_path = root / "config.yaml"
@@ -92,13 +96,14 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
 
 
 async def build_shell(
-    config: Config, root: Path
+    config: Config, root: Path, read_only: Sequence[Path]
 ) -> tuple[tuple[Path, ...], Sandbox, ShellService]:
     """Probe the shell sandbox and build the shell service on it.
 
     Args:
         config: Supplies the shell settings and the owner socket path.
         root: The instance dir; its ``secrets/`` is always hidden.
+        read_only: What the shell may not change (:func:`prepare_read_only`).
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and
@@ -111,7 +116,7 @@ async def build_shell(
         sockets=(config.socket_path,),
         strip_env=SECRET_ENV_NAMES,
         enabled=config.shell_sandbox,
-        read_only=prepare_read_only(config, root),
+        read_only=read_only,
     )
     service = ShellService(
         workspace_dir=str(root),

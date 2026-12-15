@@ -29,8 +29,8 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
         *directories,
         data / "gate_approved.json",
         code_dir() / "packages",
-        # What makes the instance's git run code.
-        *(tmp_path / ".git" / name for name in ("config", "hooks", "info")),
+        # The instance's whole git repo: only the daemon writes it.
+        tmp_path / ".git",
     }
     assert all(d.is_dir() for d in directories)
     assert (data / "gate_approved.json").read_text() == "[]"
@@ -53,3 +53,9 @@ def test_prepare_read_only_keeps_what_is_there(
     assert tmp_path / "gone" not in paths
     assert (tmp_path / "data" / "gate_approved.json").read_text() == '["shell"]'
     assert not caplog.records
+
+
+def test_prepare_read_only_walls_a_git_file_as_it_is(tmp_path: Path) -> None:
+    (tmp_path / ".git").write_text("gitdir: /elsewhere\n")
+    assert tmp_path / ".git" in prepare_read_only(Config(), tmp_path)
+    assert (tmp_path / ".git").read_text() == "gitdir: /elsewhere\n"
