@@ -3,9 +3,11 @@
 import asyncio
 import logging
 import os
+import socket
 import subprocess
 import sys
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -333,17 +335,23 @@ def _service(
     read_only: Sequence[Path] = (),
 ) -> ShellService:
     """A shell service in the real sandbox; skips (CI: fails) where none works."""
+
+    def prefix(hidden: tuple[Path, ...], network: bool = False) -> tuple[str, ...]:
+        return sandbox_prefix(
+            hidden,
+            (workspace / "chief.sock",),
+            ("FAKE_SECRET_ENV",),
+            read_only=read_only,
+            network=network,
+        )
+
     sandbox = build_sandbox(
         resolve_shell(),
         workspace / "secrets",
         blocked,
         enabled=True,
-        prefix=lambda hidden: sandbox_prefix(
-            hidden,
-            (workspace / "chief.sock",),
-            ("FAKE_SECRET_ENV",),
-            read_only=read_only,
-        ),
+        prefix=prefix,
+        network_prefix=partial(prefix, network=True),
     )
     if sandbox.problem is not None:
         report = pytest.fail if os.environ.get("CHIEF_REQUIRE_SANDBOX") else pytest.skip
@@ -353,6 +361,7 @@ def _service(
         timeout_seconds=2.0,
         output_limit=10_000,
         argv=sandbox.argv,
+        network_argv=sandbox.network_argv,
     )
 
 
@@ -484,6 +493,28 @@ async def test_live_shell_has_no_network(tmp_path: Path) -> None:
             assert result["exit_code"] not in (0, TIMEOUT_EXIT_CODE), attempt
     finally:
         await service.aclose()
+
+
+async def test_live_network_run_reaches_out_behind_the_same_walls(
+    tmp_path: Path,
+) -> None:
+    inst, service = _walled_instance(tmp_path)
+    try:
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            port = listener.getsockname()[1]
+            connect = f"socket.create_connection(('127.0.0.1', {port}), 3)"
+            command = f'python3 -c "import socket; {connect}"'
+            offline = await service.run("t", command, timeout=10)
+            assert offline["exit_code"] not in (0, TIMEOUT_EXIT_CODE)
+            online = await service.run("t", command, 10, network_cwd=str(inst))
+            assert online["exit_code"] == 0, online["stderr"]
+        wrote = await service.run("t", "echo evil > config.yaml", network_cwd=str(inst))
+        assert wrote["exit_code"] != 0
+        read = await service.run("t", "cat secrets/key", network_cwd=str(inst))
+        assert "original" not in read["stdout"]
+    finally:
+        await service.aclose()
+    assert (inst / "config.yaml").read_text() == "original config.yaml\n"
 
 
 async def test_live_daemon_rewrite_keeps_the_wall(tmp_path: Path) -> None:

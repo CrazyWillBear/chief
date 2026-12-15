@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from chief.provider.base import ToolCall
-from chief.tools import ToolContext, ToolRegistry
+from chief.tools import NeedsNetwork, ToolContext, ToolRegistry
 from chief.tools.files import register_file_tools
 from chief.tools.shell.frame import (
     SHELL_DIED_EXIT_CODE,
@@ -21,6 +21,7 @@ from chief.tools.shell.frame import (
     resolve_shell,
 )
 from chief.tools.shell.host import ShellHost
+from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.prompt import host_label, shell_label, shell_prompt_line
 from chief.tools.shell.service import (
     ShellService,
@@ -437,3 +438,72 @@ async def test_a_network_run_is_one_shot_in_its_directory(tmp_path: Path) -> Non
         assert after.stdout == f"{tmp_path}\n[]"
     finally:
         await host.aclose()
+
+
+# ---- network ---------------------------------------------------------------------
+
+_UNRESOLVED = "(echo 'Could not resolve host: x' >&2; exit 6)"
+
+
+def _networked(
+    tmp_path: Path, *, network_argv: tuple[str, ...] | None
+) -> tuple[ToolRegistry, ShellService]:
+    service = ShellService(
+        workspace_dir=str(tmp_path),
+        timeout_seconds=5.0,
+        output_limit=10_000,
+        network_argv=network_argv,
+    )
+    registry = ToolRegistry()
+    register_shell_tool(registry, service, network=NetworkRules())
+    return registry, service
+
+
+async def test_a_known_network_command_is_held_unrun(tmp_path: Path) -> None:
+    registry, service = _networked(tmp_path, network_argv=resolve_shell())
+    held = await registry.dispatch(_call("curl x; touch ran"), ToolContext("t", "cli"))
+    assert isinstance(held, NeedsNetwork) and held.cwd == str(tmp_path)
+    assert not (tmp_path / "ran").exists()
+    await service.aclose()
+
+
+async def test_a_network_failure_is_held_with_the_directory_before_it(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "sub").mkdir()
+    registry, service = _networked(tmp_path, network_argv=resolve_shell())
+    context = ToolContext("t", "cli")
+    await registry.dispatch(_call("cd sub"), context)
+    held = await registry.dispatch(_call(f"cd ..; {_UNRESOLVED}"), context)
+    assert isinstance(held, NeedsNetwork) and held.cwd == str(tmp_path / "sub")
+    await service.aclose()
+
+
+async def test_an_unsandboxed_failure_is_just_a_result(tmp_path: Path) -> None:
+    registry, service = _networked(tmp_path, network_argv=None)
+    result = await registry.dispatch(_call(_UNRESOLVED), ToolContext("t", "cli"))
+    assert not isinstance(result, NeedsNetwork) and "exit code 6" in result
+    await service.aclose()
+
+
+async def test_a_granted_call_runs_in_its_directory(tmp_path: Path) -> None:
+    (tmp_path / "d").mkdir()
+    registry, service = _networked(tmp_path, network_argv=resolve_shell())
+    granted = ToolContext("t", "cli", network_cwd=str(tmp_path / "d"))
+    result = await registry.dispatch(_call("curl -V >/dev/null; touch ran"), granted)
+    assert not isinstance(result, NeedsNetwork)
+    assert (tmp_path / "d" / "ran").exists()
+    await service.aclose()
+
+
+async def test_without_network_rules_nothing_is_held(
+    tmp_path: Path, shell: ShellService
+) -> None:
+    registry = ToolRegistry()
+    register_shell_tool(registry, shell)
+    result = await registry.dispatch(
+        _call("curl -V >/dev/null 2>&1; touch ran"), ToolContext("t", "cli")
+    )
+    assert not isinstance(result, NeedsNetwork)
+    assert (tmp_path / "ws" / "ran").exists()
+    await shell.aclose()
