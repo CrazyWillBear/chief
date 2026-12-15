@@ -2082,6 +2082,42 @@ def _remove_account(
     return code, said, steps
 
 
+@pytest.mark.parametrize(
+    ("overrides", "left"),
+    [
+        ({}, False),
+        ({"execute": RecordingRunner(fail="userdel")}, True),
+        ({"keep_account": True}, True),
+    ],
+    ids=["removed", "removal-failed", "account-kept"],
+)
+def test_removing_the_account_drops_the_link_to_its_instance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    overrides: dict[str, Any],
+    left: bool,
+) -> None:
+    """A dangling ~/.chief makes the next install.sh die on `mkdir -p`. The
+    launcher names the moved instance, so the link is not `instance` itself."""
+    _account_report(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    moved = tmp_path / "chief-home" / ".chief"
+    (tmp_path / ".chief").symlink_to(moved)
+    _remove_account(tmp_path, instance=moved, **overrides)
+    assert (tmp_path / ".chief").is_symlink() is left
+
+
+def test_removing_the_account_keeps_a_real_instance_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _account_report(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".chief").mkdir()
+    code, _, _ = _remove_account(tmp_path, instance=tmp_path / ".chief")
+    assert code == 0
+    assert (tmp_path / ".chief").is_dir()
+
+
 @pytest.mark.parametrize("mode", [0o664, 0o646])
 def test_a_report_others_can_write_never_drives_userdel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int

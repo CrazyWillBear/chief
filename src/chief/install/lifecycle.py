@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 
 from chief.config import load_config
+from chief.home import chief_home
 from chief.install.account import DEFAULT_GROUP, DEFAULT_USER
 from chief.install.account_steps import Step, record_path, remove_steps
 from chief.install.dedicated import StepRunner, _run, default_step_runner
@@ -152,7 +153,19 @@ def uninstall(
         say(f"system account {user} not removed: {exc}.")
         return 1
     say(f"system account {user} removed.")
+    _drop_dangling_links(instance, say)
     return 0
+
+
+def _drop_dangling_links(instance: Path, say: Callable[[str], None]) -> None:
+    """Delete the links to the instance that left with the account's home."""
+    # The launcher names the moved instance, so the link the move left at the
+    # default path has to be looked for too. A link left there makes the next
+    # install.sh fail on `mkdir -p`.
+    for link in {instance, chief_home({})}:
+        if link.is_symlink() and not link.exists():
+            link.unlink()
+            say(f"removed the dangling link {link}.")
 
 
 def _recorded(record: Path, legacy: Path) -> tuple[tuple[str, int] | None, str | None]:
