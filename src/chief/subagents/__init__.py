@@ -98,15 +98,15 @@ def _parse(path: Path) -> AgentDef | None:
     )
 
 
-SUBAGENT_NEVER = frozenset({"spawn_agent", "restart"})
+SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update"})
 
 
 class FilteredTools(FilteredDispatcher):
     """A ToolDispatcher restricted to an allowlist (spawn always excluded).
 
     For a detached subagent, ``send_msg`` is always allowed (else an
-    allowlisted agent could never reach its parent) and ``restart``
-    never is: no turn boundary would fire the exec.
+    allowlisted agent could never reach its parent) and ``restart`` and
+    ``update`` never are: no turn boundary would fire the exec.
     """
 
     refusal = "error: tool '{name}' not allowed for this agent"

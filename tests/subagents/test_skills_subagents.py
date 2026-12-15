@@ -215,15 +215,16 @@ async def test_a_subagent_can_never_restart_or_revert_the_daemon() -> None:
     # A detached run has no turn boundary to fire the restart at: request()
     # would close turn admission and nothing would ever exec — a wedge.
     registry = echo_registry()
-    for name in ("restart",):
+    for name in ("restart", "update"):
         registry.register(
             Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
         )
     filtered = FilteredTools(registry, None, subagent=True)
     assert [s.name for s in filtered.specs()] == ["echo", "hidden"]
-    refused = await filtered.dispatch(ToolCall(id="1", name="restart", arguments={}))
-    assert refused == "error: tool 'restart' not allowed for this agent"
-    allowlisted = FilteredTools(registry, ("restart",), subagent=True)
+    for name in ("restart", "update"):
+        refused = await filtered.dispatch(ToolCall(id="1", name=name, arguments={}))
+        assert refused == f"error: tool '{name}' not allowed for this agent"
+    allowlisted = FilteredTools(registry, ("restart", "update"), subagent=True)
     assert allowlisted.specs() == []
 
 

@@ -4,7 +4,7 @@ One place wires every in-process tool the agent gets at boot: the
 self-management tools (``session``/``switch_model``/``end_turn_silent``/
 ``monitor``/``schedule``), the
 file tools (``read_file``/``write_file``/``edit_file``), the host
-``shell``, ``restart``, skills, and subagent spawn. Package discovery
+``shell``, ``restart``, ``update``, skills, and subagent spawn. Package discovery
 is the ``chief-pkg`` CLI run through ``shell`` and install is document-driven, so
 neither is its own native tool. Channel- and capability-specific tools arrive later
 as package-registered tools; this is only the always-on core set.
@@ -25,6 +25,9 @@ from chief.config.load import SECRET_ENV_NAMES
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
+from chief.home import chief_home, code_dir
+from chief.install.update_guard import PENDING_PATH
+from chief.install.update_tool import register_update_tool
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
@@ -99,7 +102,8 @@ def register_native_tools(
         manager: Session manager the session and model tools drive.
         monitor_service: Backs the ``monitor`` tool.
         cron_service: Backs the ``schedule`` tool.
-        restart_request: Asks for the deferred restart the ``restart`` tool wants.
+        restart_request: Asks for the deferred restart ``restart`` and ``update``
+            want.
         audit: Where ``restart`` records itself.
         skills: Library the skill tools load from.
         shell_service: Owns the host shells the ``shell`` tool drives.
@@ -135,6 +139,12 @@ def register_native_tools(
     register_file_tools(registry, root, blocked)
     register_shell_tool(registry, shell_service, guards=shell_guards)
     register_restart_tool(registry, restart_request, audit)
+    register_update_tool(
+        registry,
+        repo_dir=code_dir(),
+        pending_path=chief_home() / PENDING_PATH,
+        request=restart_request,
+    )
     register_skill_tools(registry, skills)
     if approvals is not None:
         register_withdraw_tool(registry, approvals)
