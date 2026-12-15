@@ -940,7 +940,8 @@ async def test_floor_call_cards_with_star_and_hook_allow(tmp_path: Path) -> None
     )
     assert await gated.dispatch(FLOOR_CALL) == pending_text(1)
     assert seen == []
-    assert questions == [card_question(FLOOR_CALL, 1, once_only=True)]
+    pinned = _box(tmp_path).pin(FLOOR_CALL)
+    assert questions == [card_question(pinned, 1, once_only=True)]
     assert ONCE_ONLY_NOTE in questions[0]
 
 

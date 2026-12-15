@@ -1,0 +1,43 @@
+"""Open an already-resolved path, following no symlink on the way.
+
+A path check and the open after it are two moments, and the agent's shell runs
+between them. Resolve once, check that path, then open it here: a symlink
+swapped into any part of it since fails the open instead of redirecting it.
+"""
+
+import os
+from pathlib import Path
+
+# O_PATH (Linux) needs no read permission on the directories walked through.
+_DIR_FLAGS = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def open_resolved(path: Path, flags: int, *, make_parents: bool = False) -> int:
+    """``os.open`` for an absolute path holding no symlinks.
+
+    Args:
+        path: A resolved, absolute path.
+        flags: ``os.open`` flags for the file itself.
+        make_parents: Create missing directories on the way.
+
+    Returns:
+        The file descriptor.
+
+    Raises:
+        OSError: A part of the path is a symlink, or the open failed.
+    """
+    folder = os.open(path.anchor, _DIR_FLAGS)
+    try:
+        for part in path.parts[1:-1]:
+            try:
+                inner = os.open(part, _DIR_FLAGS, dir_fd=folder)
+            except FileNotFoundError:
+                if not make_parents:
+                    raise
+                os.mkdir(part, dir_fd=folder)
+                inner = os.open(part, _DIR_FLAGS, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        return os.open(path.name, flags | os.O_NOFOLLOW, 0o666, dir_fd=folder)
+    finally:
+        os.close(folder)

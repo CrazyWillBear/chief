@@ -97,10 +97,10 @@ async def test_edit_file_write_failure_is_error(
 ) -> None:
     (tmp_path / "f.py").write_text("a = old\n")
 
-    def refuse(self: Path, *args: object, **kwargs: object) -> int:
+    def refuse(target: Path, content: str) -> None:
         raise PermissionError("read-only")
 
-    monkeypatch.setattr(Path, "write_text", refuse)
+    monkeypatch.setattr(files, "_write", refuse)
     result = await call(tmp_path, "edit_file", path="f.py", old="old", new="new")
     assert result.startswith("error: cannot write f.py")
 

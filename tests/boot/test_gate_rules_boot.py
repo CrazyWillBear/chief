@@ -88,7 +88,8 @@ async def test_floor_cards_and_offline_shell_is_not_judged(
     audit = (tmp_path / "audit.jsonl").read_text().splitlines()
     calls = [e for e in map(json.loads, audit) if "tool" in e]
     outcomes = [(e["tool"], e["arguments"].get("path"), e["outcome"]) for e in calls]
-    floor = [o for _, path, o in outcomes if path == "config.yaml"]
+    config_path = str(chief_home().resolve() / "config.yaml")  # as pinned
+    floor = [o for _, path, o in outcomes if path == config_path]
     assert floor == ["floor+card:always"] * 2
     assert [o for tool, _, o in outcomes if tool == "shell"] == ["core:allow"]
     assert [o for _, path, o in outcomes if path == str(outside)] == [

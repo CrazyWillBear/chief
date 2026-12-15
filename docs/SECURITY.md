@@ -61,6 +61,14 @@ few arguments** — a file tool's `path` and `send_msg`'s `to`. A tool approved
 once with "always" is approved for every argument it will ever receive, short of
 the safety floor below, and no `pre_tool` hook sees it again.
 
+A `write_file` / `edit_file` path is resolved **once**, before any of this
+(`CoreRules.pin`): the card shows, the audit records and the tool writes that
+resolved path, and the tool follows no symlink when it opens it
+(`tools/nofollow.py`). The offline shell runs ungated, so it could otherwise
+swap a link in between the check and the write. `read_file` and `edit_file`
+open the same way after their `secrets/` check. Any new code that checks a
+path the shell can write and then opens it must do the same.
+
 `GatedTools.dispatch` decides in strict order:
 
 1. **Unknown tool name** → record `unknown_tool`, pass through to the registry for
@@ -82,8 +90,10 @@ the safety floor below, and no `pre_tool` hook sees it again.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `schedule` / `session` /
    `monitor`, exa search (`mcp_exa_*`), `send_msg` to an owner handle, and
-   `write_file` / `edit_file` inside the instance outside `secrets/`,
-   `shell.blocked_paths` and `.git`. An unsandboxed shell is gated like any tool.
+   `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
+   `agents/`, `data/system.md` and `data/contacts.yaml`, never `secrets/`,
+   `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
+   gray. An unsandboxed shell is gated like any tool.
 5. **Approved** (`list:approved`, no hook) — `"*"`, an exact name in `approved`
    or the saved set, or `CORE_APPROVED`: a hard-coded set, approved by core
    rather than by config: the MCP OAuth tools `server_login` and

@@ -14,6 +14,10 @@ the same paths the shell sandbox hides. The check is by file identity
 (device + inode), not path text, so symlinks, ``..``, a different letter case
 on macOS, firmlinks, and hardlinks all land on the refusal. write_file may
 still store a new secret there.
+
+The tools follow no symlink when they open a file (``nofollow``): the gate
+(``CoreRules.pin``) and ``read_file`` resolve the path first, so the file that
+was checked is the one opened, even with the shell swapping links meanwhile.
 """
 
 import os
@@ -24,6 +28,7 @@ from pathlib import Path
 from chief.home import chief_home
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolRegistry
+from chief.tools.nofollow import open_resolved
 
 _READ_SPEC = ToolSpec(
     name="read_file",
@@ -124,6 +129,17 @@ def _is_hidden(path: Path, hidden: Sequence[Path]) -> bool:
     )
 
 
+def _read(target: Path) -> str:
+    with os.fdopen(open_resolved(target, os.O_RDONLY)) as handle:
+        return handle.read()
+
+
+def _write(target: Path, content: str) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    with os.fdopen(open_resolved(target, flags, make_parents=True), "w") as handle:
+        handle.write(content)
+
+
 def register_file_tools(
     registry: ToolRegistry, root: Path, blocked: Sequence[Path] = ()
 ) -> None:
@@ -146,21 +162,20 @@ def register_file_tools(
         return f"error: {path} is in secrets/ or a blocked path; you may not read it"
 
     async def read_file(path: str) -> str:
-        target = resolve(path)
+        target = resolve(path).resolve()
         if _is_hidden(target, hidden):
             return refused(path)
         if not target.is_file():
             return f"error: no such file: {path}"
         try:
-            return target.read_text()
+            return _read(target)
         except (OSError, UnicodeDecodeError) as exc:
             return f"error: cannot read {path}: {exc}"
 
     async def write_file(path: str, content: str) -> str:
         target = resolve(path)
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content)
+            _write(target, content)
         except OSError as exc:
             return f"error: cannot write {path}: {exc}"
         return f"wrote {path} ({len(content)} bytes)"
@@ -172,14 +187,14 @@ def register_file_tools(
         if not target.is_file():
             return f"error: no such file: {path}"
         try:
-            text = target.read_text()
+            text = _read(target)
         except (OSError, UnicodeDecodeError) as exc:
             return f"error: cannot read {path}: {exc}"
         count = text.count(old)
         if count == 0:
             return f"error: `old` not found in {path}"
         try:
-            target.write_text(text.replace(old, new))
+            _write(target, text.replace(old, new))
         except OSError as exc:
             return f"error: cannot write {path}: {exc}"
         return f"edited {path} ({count} replacement(s))"

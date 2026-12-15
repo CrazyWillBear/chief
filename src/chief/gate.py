@@ -169,10 +169,9 @@ class GatedTools:
             the pending notice for a parked one.
         """
         if call.name not in {spec.name for spec in self._registry.specs()}:
-            # A hallucinated tool name must never interrupt the owner with an
-            # approval card (or worse, persist an "always" for a name that
-            # doesn't exist) — fail straight back to the model so it can
-            # self-correct. Nothing runs, so nothing is announced either.
+            # A hallucinated tool name must never card the owner (or persist
+            # an "always" for a name that doesn't exist): fail straight back to
+            # the model to self-correct. Nothing runs, so nothing is announced.
             self._record(call, "unknown_tool")
             return await self._registry.dispatch(call, self._context)
         decision = self._policy.decide(call.name)
@@ -181,6 +180,7 @@ class GatedTools:
             await self._announce_call(call, denied=True)
             return never_denied(call.name)
         rules = self._policy.rules
+        call = rules.pin(call)  # judged, carded and recorded as what gets written
         if rule := rules.owner_only(call):
             return await self._card(call, rule=rule)
         if rules.allowed_outright(call):

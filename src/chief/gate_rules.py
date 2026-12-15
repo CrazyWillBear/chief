@@ -6,7 +6,7 @@ outright (the offline shell, housekeeping, a message to the owner).
 ``gate.py`` enforces the answers.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from chief.policy import normalize_handle
@@ -43,6 +43,24 @@ class CoreRules:
     always_ask: frozenset[str] = frozenset()
     owner_handles: frozenset[str] = frozenset()
     shell_offline: bool = False
+
+    def pin(self, call: ToolCall) -> ToolCall:
+        """Resolve a file write's path, so what is judged is what gets written.
+
+        The tool then refuses any symlink in it (``tools/nofollow.py``), so a
+        link swapped in after the check can't send the write elsewhere.
+
+        Args:
+            call: The tool call.
+
+        Returns:
+            ``call`` with its path resolved; any other call unchanged.
+        """
+        target = self._target(call)
+        if target is None:
+            return call
+        path = str(target.resolve())
+        return replace(call, arguments={**call.arguments, "path": path})
 
     def owner_only(self, call: ToolCall) -> str | None:
         """Say why only the owner may approve a call.
