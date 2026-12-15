@@ -279,6 +279,7 @@ _FOR = re.compile(r"^\s*for\s+(\w+)\s+in\b", re.M)
 _READ = re.compile(r"\bread\s+((?:-\w+\s+)*)([\w\s]+)")
 # Set by the shell itself, never assigned by the script.
 _SHELL_PROVIDED = {
+    "0",
     "BASH_SOURCE",
     "HOME",
     "IFS",
