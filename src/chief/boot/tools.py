@@ -10,13 +10,11 @@ neither is its own native tool. Channel- and capability-specific tools arrive la
 as package-registered tools; this is only the always-on core set.
 """
 
-import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
-from chief.agent.prompt import INSTRUCTIONS_PATH, SYSTEM_PROMPT_PATH
 from chief.agent.session_tools import register_session_tools
 from chief.agent.silent_tool import register_end_turn_silent_tool
 from chief.approval_tools import register_withdraw_tool
@@ -24,21 +22,13 @@ from chief.approvals import ApprovalBroker
 from chief.audit import AuditLog
 from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
-from chief.config_history import HISTORY_DIR
-from chief.contacts import CONTACTS_NAME
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
-from chief.gate_rules import CoreRules
-from chief.gate_store import APPROVED_NAME, save_approved
-from chief.home import code_dir
-from chief.instance_git import git_walls
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.pkg import CLONED_PACKAGES_DIR
-from chief.policy import normalize_handle
 from chief.restart.notice import RestartNotice
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
@@ -49,45 +39,6 @@ from chief.tools.files import register_file_tools
 from chief.tools.shell.sandbox import Sandbox, blocked_dirs, probe_sandbox
 from chief.tools.shell.service import ShellGuard, ShellService, register_shell_tool
 
-logger = logging.getLogger("chief.boot.tools")
-
-
-def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
-    """List what the sandboxed shell may not change, creating what is missing.
-
-    Args:
-        config: Supplies the classifiers, packages and data dirs.
-        root: The instance dir.
-
-    Returns:
-        The code dir, config.yaml, the classifiers, the package dirs, the
-        "always allow" file, the config history's dir and the instance's git
-        config, hooks and info, each one existing.
-    """
-    # A path that doesn't exist can't be walled off, and the shell could then
-    # create it itself, so these are made before the first shell starts.
-    directories = (
-        root / config.classifiers_dir,
-        root / CLONED_PACKAGES_DIR,
-        root / "packages",
-        # The owner copies config.yaml back from what this holds.
-        root / config.db_path.parent / HISTORY_DIR,
-    )
-    for directory in directories:
-        directory.mkdir(parents=True, exist_ok=True)
-    approved = root / config.db_path.parent / APPROVED_NAME
-    if not approved.exists():
-        save_approved(set(), approved)
-    paths = [code_dir(), *directories, approved, *git_walls(root)]
-    if (packages := root / config.packages_dir).exists():
-        paths.append(packages)
-    config_path = root / "config.yaml"
-    if config_path.exists():
-        paths.append(config_path)
-    else:
-        logger.warning("%s is missing; the shell can create it", config_path)
-    return tuple(paths)
-
 
 async def build_shell(
     config: Config, root: Path, read_only: tuple[Path, ...]
@@ -97,7 +48,7 @@ async def build_shell(
     Args:
         config: Supplies the shell settings and the owner socket path.
         root: The instance dir; its ``secrets/`` is always hidden.
-        read_only: What the shell may not change (:func:`prepare_read_only`).
+        read_only: What the shell may not change (``boot/walls.py``).
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and
@@ -119,48 +70,6 @@ async def build_shell(
         argv=sandbox.argv,
     )
     return blocked, sandbox, service
-
-
-def core_rules(
-    config: Config,
-    root: Path,
-    read_only: tuple[Path, ...],
-    blocked: Sequence[Path],
-    *,
-    shell_offline: bool,
-) -> CoreRules:
-    """Build the gate's core rules for this box.
-
-    Args:
-        config: Supplies ``gate.always_ask``, the owner handles and packages dir.
-        root: The instance dir.
-        read_only: The shell's read-only paths; writing one is owner-only too.
-        blocked: ``shell.blocked_paths`` dirs.
-        shell_offline: Whether the shell is sandboxed off the network.
-
-    Returns:
-        The rules.
-    """
-    return CoreRules(
-        instance=root,
-        # config.yaml and packages_dir even when missing at boot.
-        floor_paths=(*read_only, root / "config.yaml", root / config.packages_dir),
-        # Memory, skills, prompts and contacts; schedules, sessions and
-        # monitors have their own tools. Anything else in the instance is judged.
-        housekeeping=(
-            root / config.skills_dir,
-            root / config.agents_dir,
-            root / INSTRUCTIONS_PATH.parent,
-            root / SYSTEM_PROMPT_PATH,
-            root / config.db_path.parent / CONTACTS_NAME,
-        ),
-        private=(root / "secrets", *blocked, root / ".git"),
-        always_ask=frozenset(config.gate_always_ask),
-        owner_handles=frozenset(
-            normalize_handle(h) for h in config.imessage_owner_handles if h.strip()
-        ),
-        shell_offline=shell_offline,
-    )
 
 
 def register_native_tools(

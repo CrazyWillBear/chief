@@ -23,12 +23,8 @@ from chief.approvals import PENDING_NOTE
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
-from chief.boot.tools import (
-    build_shell,
-    core_rules,
-    prepare_read_only,
-    register_native_tools,
-)
+from chief.boot.tools import build_shell, register_native_tools
+from chief.boot.walls import core_rules, prepare_read_only
 from chief.boot.wiring import (
     Core,
     Gate,

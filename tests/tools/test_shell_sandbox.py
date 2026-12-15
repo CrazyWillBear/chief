@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from chief.boot.tools import prepare_read_only
+from chief.boot.walls import prepare_read_only
 from chief.config import Config
 from chief.config_history import write_private
 from chief.home import code_dir

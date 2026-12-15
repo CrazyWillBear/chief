@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from chief.boot.tools import prepare_read_only
+from chief.boot.walls import prepare_read_only
 from chief.config import Config
 from chief.gitrun import run_git
 from chief.instance_git import InstanceHistory

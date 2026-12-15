@@ -83,8 +83,10 @@ path the shell can write and then opens it must do the same.
      the code checkout, `config.yaml` (all of it: gate rules, sandbox, blocked
      paths, `command:`, MCP servers and their `include_tools` / `exclude_tools`),
      the classifiers, the package dirs, `packages_dir`, the "always" file, the
-     config history and the instance's git config, hooks and info. The paths are
-     the shell's read-only list, compared by identity as well as by text.
+     config history, the audit log, `data/installed.yaml`, auto mode's state,
+     the instance's git config, hooks and info, and the code the daemon runs
+     from the instance. The paths are the shell's read-only list
+     (`boot/walls.py`), compared by identity as well as by text.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
@@ -157,9 +159,9 @@ cannot loosen the safety floor. Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
 included. **The floor covers `write_file` / `edit_file` and the sandboxed
 shell, not every route**: an MCP or package tool that writes files is not
-path-checked, and `data/` (the installed-package list `installed.yaml`, a
-package's own state such as auto mode's `modes.json`) stays writable with no
-card. An unsandboxed shell is carded or judged by command, not by path. Put
+path-checked, and the rest of `data/` stays writable by the shell (see "What
+the walls leave open"). An unsandboxed shell is carded or judged by command,
+not by path. Put
 anything that must never run unasked in `gate.never`, or in `gate.always_ask`
 to be asked every time. TypeSafe, when configured, receives the owner's recent
 messages, the call's arguments, and the session name (an iMessage one can be a
@@ -580,13 +582,19 @@ does not keep the model out, so two mechanisms do:
 - The same sandbox has **no network**: `bwrap --unshare-net`, with the sockets
   of the host's resolvers (systemd-resolved, the system D-Bus, nscd) masked;
   on macOS `network-outbound` and the DNS lookup service are denied.
-- It keeps the **code and safety files read-only** (`boot/tools.py`,
+- It keeps the **code and safety files read-only** (`boot/walls.py`,
   `prepare_read_only`): the code checkout (its `.git/config` included), both
   instance package dirs (`packages/`, `data/packages/`), the configured
   `packages_dir`, `classifiers/`, `config.yaml` (gate rules, sandbox settings,
-  blocked paths, update source), `data/gate_approved.json`, and
-  `data/config-history/` (the snapshots the owner restores config from).
-  Hard links to any of them are denied (macOS) or fail across the mounts
+  blocked paths, update source), `data/gate_approved.json`,
+  `data/config-history/` (the snapshots the owner restores config from),
+  `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load) and
+  `data/hooks/auto-tool-approval/` (auto mode's on/off). It also covers the
+  **code the daemon runs from the instance**: each installed package's
+  `data/<name>/` (where a server is cloned or npm-installed), and whatever
+  inside the instance an MCP server's `command` or `cwd` names, a script's own
+  directory included. The list is built at boot, so a new package or server is
+  covered from the restart that loads it. Hard links to any of them are denied (macOS) or fail across the mounts
   (Linux). The directories above them can't be renamed, so they can't be
   swapped for a copy. The rest of the instance (memory, skills, prompts, new
   files) stays writable. The daemon rewrites `config.yaml` in place, because a
@@ -611,8 +619,9 @@ secret gets it daemon-side (a `${secret:name}` header, or its own MCP server),
 never by reading `secrets/` from the shell.
 
 Limits:
-- **What the walls leave open.** `data/installed.yaml` is writable, so a shell
-  can enable the hooks of a package already on disk (it cannot add new code).
+- **What the walls leave open.** The rest of `data/` is writable, including
+  the database (transcripts and schedules) and the in-flight message record,
+  so a shell can plant what a later turn reads as the owner's or the system's.
   Another local socket that reaches the network (`docker.sock`, say) is an exit
   unless its folder is in `blocked_paths`. On macOS, XPC services other than
   DNS are not covered. A git worktree's config lives outside the code dir, so
@@ -620,8 +629,11 @@ Limits:
 - **Code outside the walls that runs unsandboxed.** The shell can edit what
   lives outside the code dir and the listed files: the `chief` launcher, the
   autostart service file, shell rc files, `uv` and the Python it installed.
-  It can also edit a server a package installed under `data/<package>/`, which
-  runs on the next MCP connect.
+  Inside the instance, a server that loads code from a path neither under its
+  package's `data/<name>/` nor named in its `command` is not covered.
+- **A sandboxed shell cannot install a package**: `config.yaml`,
+  `installed.yaml` and the package dirs are read-only to it, so
+  `config_apply`, `registry_apply` and an `install.sh` that writes them fail.
 - With `shell.sandbox: false`, or a sandbox tool missing, unusable or not
   hiding the canary, the shell runs **unsandboxed**, by the owner's choice.
   Boot then logs `shell is NOT sandboxed`, the web statusbar shows it in red,

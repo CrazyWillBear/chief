@@ -20,7 +20,7 @@ from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.windows import WindowResolver
 from chief.approvals import ApprovalBroker
-from chief.audit import AuditLog
+from chief.audit import AUDIT_NAME, AuditLog
 from chief.budget import Budget
 from chief.bus import EventBus
 from chief.commands import CommandSet
@@ -167,7 +167,7 @@ def build_gate(config: Config, rules: CoreRules | None = None) -> Gate:
     Returns:
         The gate layer.
     """
-    audit = AuditLog(config.db_path.parent / "audit.jsonl")
+    audit = AuditLog(config.db_path.parent / AUDIT_NAME)
     config_approved = set(config.gate_approved)
     approved_path = config.db_path.parent / APPROVED_NAME
     policy = GatePolicy(

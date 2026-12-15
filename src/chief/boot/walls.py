@@ -1,0 +1,173 @@
+"""What only the owner may change on this box: the shell's walls and the floor.
+
+The sandboxed shell runs ungated, so whatever could widen what runs unasked
+(safety settings, the audit trail, code the daemon runs outside the sandbox) is
+read-only to it (:func:`prepare_read_only`), and a file-tool write to the same
+paths is on the gate's floor (:func:`core_rules`).
+"""
+
+import logging
+import os
+from collections.abc import Sequence
+from pathlib import Path
+
+from chief.agent.prompt import INSTRUCTIONS_PATH, SYSTEM_PROMPT_PATH
+from chief.audit import AUDIT_NAME
+from chief.config import Config
+from chief.config_history import HISTORY_DIR
+from chief.contacts import CONTACTS_NAME
+from chief.gate_rules import CoreRules
+from chief.gate_store import APPROVED_NAME, save_approved
+from chief.home import code_dir
+from chief.instance_git import git_walls
+from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
+from chief.policy import normalize_handle
+from chief.registry_apply import INSTALLED_REGISTRY, load_installed
+from chief.tools.files import is_within
+
+logger = logging.getLogger(__name__)
+
+#: auto-tool-approval's data dir: its modes file turns auto mode on.
+_AUTO_MODE_STATE = Path("data/hooks/auto-tool-approval")
+
+
+def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
+    """List what the sandboxed shell may not change, creating what is missing.
+
+    Args:
+        config: Supplies the classifiers, packages, data and skills dirs and
+            the MCP servers.
+        root: The instance dir.
+
+    Returns:
+        The code dir, config.yaml, the classifiers, the package dirs, the
+        "always allow" file, the config history's dir, the audit log, the
+        install registry, auto mode's state, the instance's git config, hooks
+        and info, and the code the daemon runs unsandboxed, each one existing.
+    """
+    # A path that doesn't exist can't be walled off, and the shell could then
+    # create it itself, so these are made before the first shell starts.
+    directories = (
+        root / config.classifiers_dir,
+        root / CLONED_PACKAGES_DIR,
+        root / "packages",
+        # The owner copies config.yaml back from what this holds.
+        root / config.db_path.parent / HISTORY_DIR,
+        root / _AUTO_MODE_STATE,
+    )
+    for directory in directories:
+        directory.mkdir(parents=True, exist_ok=True)
+    approved = root / config.db_path.parent / APPROVED_NAME
+    if not approved.exists():
+        save_approved(set(), approved)
+    audit = root / config.db_path.parent / AUDIT_NAME
+    audit.touch()
+    registry = root / INSTALLED_REGISTRY
+    if not registry.exists():
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        registry.write_text("{}\n")
+    paths = [code_dir(), *directories, approved, audit, registry, *git_walls(root)]
+    paths += _unsandboxed_code(config, root)
+    if (packages := root / config.packages_dir).exists():
+        paths.append(packages)
+    config_path = root / "config.yaml"
+    if config_path.exists():
+        paths.append(config_path)
+    else:
+        logger.warning("%s is missing; the shell can create it", config_path)
+    return tuple(paths)
+
+
+def _unsandboxed_code(config: Config, root: Path) -> list[Path]:
+    """The instance paths holding code the daemon runs outside the sandbox."""
+    # The memory store stays writable, and secrets/ is already hidden whole.
+    spared = (root / INSTRUCTIONS_PATH.parent, root / "secrets")
+    found = [*_package_data(root), *_server_paths(config, root)]
+    return [path for path in found if not is_within(path, spared)]
+
+
+def _package_data(root: Path) -> list[Path]:
+    """Each installed package's ``data/<name>``, where it keeps what it runs."""
+    found = []
+    for name in map(str, load_installed(root / INSTALLED_REGISTRY)):
+        if not is_safe_package_name(name):
+            continue
+        folder = root / "data" / name
+        try:
+            folder.mkdir(exist_ok=True)  # made now so the shell can't make it
+        except OSError:
+            # A file or a dangling link is in the way; boot goes on without it.
+            logger.warning("cannot wall off %s", folder, exc_info=True)
+            continue
+        found.append(folder)
+    return found
+
+
+def _server_paths(config: Config, root: Path) -> list[Path]:
+    """What inside the instance an MCP server's ``command`` or ``cwd`` names."""
+    home = root.resolve()
+    # Walling one of these whole would take housekeeping or the data dir along.
+    shared = {
+        home,
+        home / "data",
+        (home / config.skills_dir).resolve(),
+        (home / config.agents_dir).resolve(),
+    }
+    found: list[Path] = []
+    for entry in config.mcp_servers.values():
+        command, cwd = entry.get("command"), entry.get("cwd")
+        base = home / cwd if isinstance(cwd, str) else home
+        arguments = command if isinstance(command, list) else []
+        for named in [base, *(base / a for a in arguments if isinstance(a, str))]:
+            if not os.path.exists(named):  # False, not an error, on a junk arg
+                continue
+            path = named.resolve()
+            if path in shared or not path.is_relative_to(home):
+                continue
+            found.append(path)
+            # A script imports from its own directory.
+            if path.is_file() and path.parent not in shared:
+                found.append(path.parent)
+    return found
+
+
+def core_rules(
+    config: Config,
+    root: Path,
+    read_only: tuple[Path, ...],
+    blocked: Sequence[Path],
+    *,
+    shell_offline: bool,
+) -> CoreRules:
+    """Build the gate's core rules for this box.
+
+    Args:
+        config: Supplies ``gate.always_ask``, the owner handles and the dirs.
+        root: The instance dir.
+        read_only: The shell's read-only paths; writing one is owner-only too.
+        blocked: ``shell.blocked_paths`` dirs.
+        shell_offline: Whether the shell is sandboxed off the network.
+
+    Returns:
+        The rules.
+    """
+    return CoreRules(
+        instance=root,
+        # config.yaml and packages_dir even when missing at boot.
+        floor_paths=(*read_only, root / "config.yaml", root / config.packages_dir),
+        # Memory, skills, prompts and contacts; schedules, sessions and
+        # monitors have their own tools. Anything else is judged.
+        housekeeping=(
+            root / config.skills_dir,
+            root / config.agents_dir,
+            root / INSTRUCTIONS_PATH.parent,
+            root / SYSTEM_PROMPT_PATH,
+            root / config.db_path.parent / CONTACTS_NAME,
+        ),
+        private=(root / "secrets", *blocked, root / ".git"),
+        always_ask=frozenset(config.gate_always_ask),
+        owner_handles=frozenset(
+            normalize_handle(h) for h in config.imessage_owner_handles if h.strip()
+        ),
+        shell_offline=shell_offline,
+    )
