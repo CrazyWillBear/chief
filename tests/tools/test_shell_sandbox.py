@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -12,11 +13,20 @@ from pathlib import Path
 
 import pytest
 
+from chief.approvals import Approval
+from chief.audit import AuditLog
 from chief.boot.tools import prepare_read_only
 from chief.config import Config
 from chief.config_history import write_private
+from chief.gate import GatedTools
+from chief.gate_policy import GatePolicy
+from chief.gate_text import hook_denied
 from chief.home import code_dir
+from chief.hooks.pretool import PreTool, Verdict
+from chief.provider.base import ToolCall
+from chief.tools import ToolContext, ToolRegistry
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
+from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.sandbox import (
     SANDBOXED_ENV,
     Sandbox,
@@ -25,7 +35,7 @@ from chief.tools.shell.sandbox import (
     build_sandbox,
     sandbox_prefix,
 )
-from chief.tools.shell.service import ShellService
+from chief.tools.shell.service import ShellService, register_shell_tool
 from chief.tools.shell.walls import renamable_ancestors
 
 
@@ -329,6 +339,14 @@ async def test_notice_that_fails_to_send_stays_due(tmp_path: Path) -> None:
     assert len(sent) == 1
 
 
+def require_sandbox(sandbox: Sandbox) -> None:
+    """Skip (CI: fail) a test that needs a working sandbox where there is none."""
+    if sandbox.problem is None:
+        return
+    report = pytest.fail if os.environ.get("CHIEF_REQUIRE_SANDBOX") else pytest.skip
+    report(f"no working sandbox here: {sandbox.problem}")
+
+
 def _service(
     workspace: Path,
     blocked: Sequence[Path] = (),
@@ -353,9 +371,7 @@ def _service(
         prefix=prefix,
         network_prefix=partial(prefix, network=True),
     )
-    if sandbox.problem is not None:
-        report = pytest.fail if os.environ.get("CHIEF_REQUIRE_SANDBOX") else pytest.skip
-        report(f"no working sandbox here: {sandbox.problem}")
+    require_sandbox(sandbox)
     return ShellService(
         workspace_dir=str(workspace),
         timeout_seconds=2.0,
@@ -585,3 +601,72 @@ async def test_live_timeout_kills_a_command_that_ignores_ctrl_c(
         assert left.stdout == b"", "an orphaned command outlived its timeout"
     finally:
         await service.aclose()
+
+
+#: Connects to the port it is given; fails the way an offline resolver would.
+PROBE = """\
+import socket, sys
+try:
+    socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3)
+except OSError:
+    sys.exit("probe: Network is unreachable")
+print("connected")
+"""
+
+
+def probe_command(workspace: Path, port: int) -> str:
+    """A shell command, not known to need network, that connects to ``port``."""
+    (workspace / "probe.py").write_text(PROBE)
+    return f"{shlex.quote(sys.executable)} probe.py {port}"
+
+
+def _judge(*verdicts: Verdict | None) -> PreTool:
+    answers = iter(verdicts)
+
+    async def decide(
+        call: ToolCall, context: ToolContext
+    ) -> tuple[str, Verdict] | None:
+        verdict = next(answers)
+        return None if verdict is None else ("judge", verdict)
+
+    return decide
+
+
+async def _no_card(context: ToolContext, question: str) -> Approval:
+    raise AssertionError("the judge decides; no card")
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "expected", "outcome"),
+    [
+        ((Verdict.ALLOW, Verdict.ALLOW), "connected", "network:hook:judge:allow"),
+        ((None, Verdict.DENY), hook_denied("shell", "judge"), None),
+    ],
+)
+async def test_live_gate_reruns_a_failed_call_with_network_only_when_allowed(
+    tmp_path: Path,
+    verdicts: tuple[Verdict | None, ...],
+    expected: str,
+    outcome: str | None,
+) -> None:
+    service = _service(tmp_path)
+    registry = ToolRegistry()
+    register_shell_tool(registry, service, network=NetworkRules())
+    audit = tmp_path / "audit.jsonl"
+    gate = GatedTools(
+        registry=registry,
+        policy=GatePolicy(approved={"shell"}),
+        audit=AuditLog(audit),
+        context=ToolContext("t", "cli"),
+        ask=_no_card,
+        pre_tool=_judge(*verdicts),
+    )
+    try:
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            command = probe_command(tmp_path, listener.getsockname()[1])
+            call = ToolCall(id="1", name="shell", arguments={"command": command})
+            result = await gate.dispatch(call)
+    finally:
+        await service.aclose()
+    assert result == expected
+    assert (outcome or "network:hook:judge:deny") in audit.read_text()

@@ -633,14 +633,14 @@ async def next_reply(
 
 @contextlib.asynccontextmanager
 async def web_cockpit(
-    tmp_path: Path, sock_path: Path, provider: FakeProvider
+    tmp_path: Path, sock_path: Path, provider: FakeProvider, **overrides: Any
 ) -> AsyncIterator[tuple[App, httpx.AsyncClient, asyncio.Queue[dict[str, Any]]]]:
     """A booted daemon, a logged-in web client and the frames of thread WEB."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         free_port = probe.getsockname()[1]
     config = make_config(
-        tmp_path, sock_path, web_password="hunter2", web_port=free_port
+        tmp_path, sock_path, web_password="hunter2", web_port=free_port, **overrides
     )
     app, streams = await boot(config, provider)
     assert app.web_server is not None
