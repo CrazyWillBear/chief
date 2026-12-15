@@ -5,6 +5,10 @@ it imports the app, so a release too broken to build is still caught, and
 :func:`mark_healthy` once the app is up. A boot that hangs past the timeout, or
 a second boot of a release that never got healthy, goes back to the previous
 commit.
+
+The marker names where core is reset to, so it lives in the checkout's git
+directory, behind the same wall as the code: whoever can write it can already
+rewrite core. It is never read from the instance, which chief writes freely.
 """
 
 import contextlib
@@ -21,8 +25,8 @@ from chief.restart.notice import take_restart_notice, write_restart_notice
 
 logger = logging.getLogger(__name__)
 
-#: Relative to the instance dir.
-PENDING_PATH = Path("data") / "update_pending.json"
+#: The marker's name within the checkout's git directory.
+MARKER_NAME = "chief-update-pending.json"
 
 # Below the restart notice's TTL, so the notice outlives the revert and can say
 # what happened.
@@ -54,8 +58,8 @@ class PendingUpdate:
     def __post_init__(self) -> None:
         """Refuse a field of the wrong shape.
 
-        The marker is a file in ``data/`` that anything may have written, and
-        these values steer a boot and name where core is reset to.
+        These values steer a boot and name where core is reset to, so a damaged
+        marker must be dropped, never acted on or allowed to crash a boot.
 
         Raises:
             ValueError: A field has the wrong type, or a commit is not a full hash.
@@ -68,6 +72,21 @@ class PendingUpdate:
             and type(self.boots) is int
         ):
             raise ValueError("malformed update marker field")
+
+
+def marker_path(repo_dir: Path) -> Path:
+    """Locate the pending-update marker.
+
+    Args:
+        repo_dir: The box's git checkout.
+
+    Returns:
+        The marker file's path.
+
+    Raises:
+        checkout.GitError: Git failed.
+    """
+    return checkout.git_path(repo_dir, MARKER_NAME)
 
 
 def read_pending(path: Path) -> PendingUpdate | None:
@@ -96,10 +115,9 @@ def write_pending(path: Path, pending: PendingUpdate) -> None:
     """Write the marker.
 
     Args:
-        path: The marker file; its directory is created if missing.
+        path: The marker file.
         pending: The switch on trial.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(asdict(pending)))
 
 
@@ -114,14 +132,16 @@ def check_pending(
     """Put this boot of a new release on trial, or back out one that failed.
 
     Args:
-        instance_dir: The instance, holding the marker.
+        instance_dir: The instance, holding the restart notice.
         repo_dir: The box's git checkout.
         sync: Installs the dependencies; returns an error message or ``None``.
         restart: Replaces this process, after a revert.
         timeout: Seconds this boot has to call :func:`mark_healthy`.
     """
     global _timer
-    path = instance_dir / PENDING_PATH
+    path = _find_marker(repo_dir)
+    if path is None:
+        return
     pending = read_pending(path)
     if pending is None:
         return
@@ -133,6 +153,16 @@ def check_pending(
     if head != pending.target_commit:
         logger.warning(
             "checkout is no longer on %s; dropping its update marker", pending.target
+        )
+        path.unlink()
+        return
+    # Every switch is a fast-forward, so anything else was not written by one.
+    if pending.previous == pending.target_commit or not checkout.is_ancestor(
+        repo_dir, pending.previous, pending.target_commit
+    ):
+        logger.warning(
+            "update marker for %s does not revert to an earlier commit; dropping it",
+            pending.target,
         )
         path.unlink()
         return
@@ -149,19 +179,31 @@ def check_pending(
     _timer.start()
 
 
-def mark_healthy(instance_dir: Path) -> None:
+def mark_healthy(instance_dir: Path, repo_dir: Path) -> None:
     """Accept the running release: stop the clock and drop the marker.
 
     Args:
-        instance_dir: The instance, holding the marker.
+        instance_dir: The instance that came up.
+        repo_dir: The box's git checkout, holding the marker.
     """
     if _timer is not None:
         _timer.cancel()
-    path = instance_dir / PENDING_PATH
+    path = _find_marker(repo_dir)
+    if path is None:
+        return
     pending = read_pending(path)
     if pending is not None:
         path.unlink()
         logger.info("update to %s is healthy", pending.target)
+
+
+def _find_marker(repo_dir: Path) -> Path | None:
+    """Locate the marker for a boot, which a failing git must never stop."""
+    try:
+        return marker_path(repo_dir)
+    except (checkout.GitError, OSError):
+        logger.exception("cannot look for a pending update in %s", repo_dir)
+        return None
 
 
 def _on_timeout(
@@ -171,7 +213,8 @@ def _on_timeout(
     restart: Callable[[], None],
 ) -> None:
     """Revert a boot that did not get healthy in time."""
-    pending = read_pending(instance_dir / PENDING_PATH)
+    path = _find_marker(repo_dir)
+    pending = read_pending(path) if path is not None else None
     if pending is not None and _revert(instance_dir, repo_dir, pending, sync):
         restart()
 
@@ -183,7 +226,7 @@ def _revert(
     sync: Callable[[Path], str | None],
 ) -> bool:
     """Return to the previous commit; False leaves this release running."""
-    path = instance_dir / PENDING_PATH
+    path = marker_path(repo_dir)
     stuck = checkout.reset_to(repo_dir, pending.previous)
     if stuck is not None:
         logger.error(

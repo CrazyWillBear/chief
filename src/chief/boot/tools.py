@@ -25,8 +25,7 @@ from chief.config.load import SECRET_ENV_NAMES
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
-from chief.home import chief_home, code_dir
-from chief.install.update_guard import PENDING_PATH
+from chief.home import code_dir
 from chief.install.update_tool import register_update_tool
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
@@ -142,7 +141,6 @@ def register_native_tools(
     register_update_tool(
         registry,
         repo_dir=code_dir(),
-        pending_path=chief_home() / PENDING_PATH,
         request=restart_request,
     )
     register_skill_tools(registry, skills)

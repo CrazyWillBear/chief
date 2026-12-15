@@ -55,6 +55,23 @@ def head(repo_dir: Path) -> str:
     return git(repo_dir, "rev-parse", "HEAD").strip()
 
 
+def git_path(repo_dir: Path, name: str) -> Path:
+    """Locate a file of this checkout's git directory, linked worktrees included.
+
+    Args:
+        repo_dir: The git checkout.
+        name: The file's name within the git directory.
+
+    Returns:
+        Its path; the file need not exist.
+
+    Raises:
+        GitError: Git failed.
+    """
+    # Git prints it relative to the checkout or absolute; ``/`` takes either.
+    return repo_dir / git(repo_dir, "rev-parse", "--git-path", name).strip()
+
+
 def dirty_tracked(repo_dir: Path) -> str:
     """List modified tracked files; untracked instance data never counts.
 
@@ -157,7 +174,21 @@ def contains(repo_dir: Path, commit: str) -> bool:
     Returns:
         True when ``commit`` is HEAD or one of its ancestors.
     """
-    args = ("merge-base", "--is-ancestor", commit, "HEAD")
+    return is_ancestor(repo_dir, commit, "HEAD")
+
+
+def is_ancestor(repo_dir: Path, ancestor: str, descendant: str) -> bool:
+    """Tell whether one commit is in another's history.
+
+    Args:
+        repo_dir: The git checkout.
+        ancestor: The commit to look for.
+        descendant: The commit whose history is searched.
+
+    Returns:
+        True when ``ancestor`` is ``descendant`` or one of its ancestors.
+    """
+    args = ("merge-base", "--is-ancestor", "--end-of-options", ancestor, descendant)
     return _run(repo_dir, args, GIT_TIMEOUT_SECONDS)[0] == 0
 
 

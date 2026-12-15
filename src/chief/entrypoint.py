@@ -125,7 +125,7 @@ async def amain() -> None:
         logger.error("another chief instance is already running — refusing to start")
         raise SystemExit(1) from None
     record_config(instance_dir / "config.yaml", config.db_path.parent)
-    mark_healthy(instance_dir)
+    mark_healthy(instance_dir, code_dir())
     await report_restart(app, instance_dir)
     await deliver_subagent_notices(app, config.db_path.parent)
     # Held on to until shutdown; each releases its thread when done.

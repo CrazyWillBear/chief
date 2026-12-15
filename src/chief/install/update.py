@@ -18,7 +18,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from chief.install import checkout, releases
-from chief.install.update_guard import PendingUpdate, read_pending, write_pending
+from chief.install.update_guard import (
+    PendingUpdate,
+    marker_path,
+    read_pending,
+    write_pending,
+)
 
 #: A cold sync downloads wheels, so it gets minutes.
 SYNC_TIMEOUT_SECONDS = 600.0
@@ -50,7 +55,6 @@ def update(
     *,
     repo_dir: Path,
     source: str,
-    pending_path: Path,
     say: Callable[[str], None] = print,
     sync: Callable[[Path], str | None] = sync_deps,
     on_switched: Callable[[str], None] | None = None,
@@ -60,7 +64,6 @@ def update(
     Args:
         repo_dir: The box's git checkout.
         source: Repo whose ``vX.Y.Z`` tags are the releases.
-        pending_path: Where the revert marker is written.
         say: Sink for progress and error lines.
         sync: Installs the dependencies; returns an error message or ``None``.
         on_switched: Called with the tag once the checkout has moved to it.
@@ -75,7 +78,7 @@ def update(
         if checkout.contains(repo_dir, release.commit):
             say(f"already up to date ({release.tag}).")
             return 0
-        if not _switch(repo_dir, release, pending_path, say, sync):
+        if not _switch(repo_dir, release, say, sync):
             return 1
     except checkout.GitError as exc:
         say(f"error: {exc}")
@@ -111,7 +114,6 @@ def _fetch_newest(
 def _switch(
     repo_dir: Path,
     release: releases.Release,
-    pending_path: Path,
     say: Callable[[str], None],
     sync: Callable[[Path], str | None],
 ) -> bool:
@@ -124,7 +126,8 @@ def _switch(
     previous = checkout.head(repo_dir)
     label = releases.tag_at(repo_dir, previous) or previous[:12]
     # An earlier switch that never booted is not somewhere to revert to.
-    earlier = read_pending(pending_path)
+    marker = marker_path(repo_dir)
+    earlier = read_pending(marker)
     if earlier is not None and earlier.boots == 0:
         previous, label = earlier.previous, earlier.previous_label
     failure = checkout.fast_forward(repo_dir, release.commit)
@@ -139,10 +142,7 @@ def _switch(
     if failure is not None:
         _back_out(repo_dir, release.tag, previous, label, failure, say, sync)
         return False
-    write_pending(
-        pending_path,
-        PendingUpdate(previous, label, release.tag, release.commit),
-    )
+    write_pending(marker, PendingUpdate(previous, label, release.tag, release.commit))
     return True
 
 

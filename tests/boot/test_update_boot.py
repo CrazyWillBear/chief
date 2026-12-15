@@ -15,7 +15,6 @@ from chief.boot import app as boot_app
 from chief.install import update_guard
 from chief.install.update import update
 from tests.boot.test_chief_home_boot import _connect, _free_port, _notice, _write
-from tests.boot.test_restart_boot import _checkout_state
 from tests.fakes import FakeProvider
 from tests.install.test_update import SyncSpy, _head, _release, box, upstream
 
@@ -37,21 +36,34 @@ def home(tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     return home
 
 
-async def test_a_boot_that_comes_up_clears_the_marker_and_keeps_the_code(
-    home: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    marker = home / update_guard.PENDING_PATH
-    before = _checkout_state()
-    update_guard.write_pending(
-        marker,
-        update_guard.PendingUpdate("0" * 40, "v0.0.1", "v0.0.2", before[0].strip()),
+def _switch_to_new_release(box: Path, upstream: Path) -> tuple[str, str]:
+    """Move the box from v0.3.0 to v0.4.0; return both commits."""
+    previous = _head(box)
+    release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    assert (
+        update(repo_dir=box, source=str(upstream), say=lambda _: None, sync=SyncSpy())
+        == 0
     )
+    return previous, release
+
+
+async def test_a_boot_that_comes_up_clears_the_marker_and_keeps_the_code(
+    home: Path,
+    sock_path: Path,
+    box: Path,
+    upstream: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, release = _switch_to_new_release(box, upstream)
+    marker = update_guard.marker_path(box)
     build = boot_app.build_app
 
     async def build_with_fake(config: Any) -> boot_app.App:
         return await build(config, provider=FakeProvider([]))
 
     monkeypatch.setattr(boot_app, "build_app", build_with_fake)
+    monkeypatch.setattr(entrypoint, "code_dir", lambda: box)
+    monkeypatch.setattr(entrypoint, "restart_daemon", lambda: pytest.fail("restarted"))
     # No background call to the real release source.
     monkeypatch.setattr(
         "chief.boot.hooks.session_start_notice",
@@ -74,7 +86,7 @@ async def test_a_boot_that_comes_up_clears_the_marker_and_keeps_the_code(
         await asyncio.wait_for(daemon, 10)
 
     assert not marker.exists()
-    assert _checkout_state() == before
+    assert _head(box) == release
 
 
 class _Exec(Exception):
@@ -87,19 +99,8 @@ async def test_a_release_that_cannot_boot_is_reverted_on_the_next_boot(
     upstream: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    previous = _head(box)
-    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    marker = home / update_guard.PENDING_PATH
-    assert (
-        update(
-            repo_dir=box,
-            source=str(upstream),
-            pending_path=marker,
-            say=lambda _: None,
-            sync=SyncSpy(),
-        )
-        == 0
-    )
+    previous, _ = _switch_to_new_release(box, upstream)
+    marker = update_guard.marker_path(box)
 
     async def broken_build(config: Any) -> boot_app.App:
         raise RuntimeError("the release is broken")
@@ -120,4 +121,4 @@ async def test_a_release_that_cannot_boot_is_reverted_on_the_next_boot(
 
     assert _head(box) == previous
     assert not marker.exists()
-    update_guard.mark_healthy(home)  # cancels the first boot's timer
+    update_guard.mark_healthy(home, box)  # cancels the first boot's timer

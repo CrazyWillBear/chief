@@ -148,10 +148,6 @@ def _head(repo: Path) -> str:
     return git(repo, "rev-parse", "HEAD").strip()
 
 
-def _pending_path(box: Path) -> Path:
-    return box.parent / "pending.json"
-
-
 def _update(
     box: Path, upstream: Path, sync: SyncSpy, say: list[str] | None = None
 ) -> int:
@@ -159,7 +155,6 @@ def _update(
     return update(
         repo_dir=box,
         source=str(upstream),
-        pending_path=_pending_path(box),
         say=said.append,
         sync=sync,
     )
@@ -223,7 +218,7 @@ def test_a_failed_sync_reverts_to_the_previous_commit(
     assert _update(box, upstream, sync, said) == 1
     assert _head(box) == before
     assert sync.calls == [box, box]
-    assert not _pending_path(box).exists()
+    assert not update_guard.marker_path(box).exists()
     assert any("reverted to v0.3.0" in line and "no network" in line for line in said)
 
 
@@ -301,7 +296,6 @@ def test_update_records_the_previous_tag_for_revert(box: Path, upstream: Path) -
         update(
             repo_dir=box,
             source=str(upstream),
-            pending_path=_pending_path(box),
             say=lambda _: None,
             sync=SyncSpy(),
             on_switched=switched.append,
@@ -309,7 +303,8 @@ def test_update_records_the_previous_tag_for_revert(box: Path, upstream: Path) -
         == 0
     )
     assert switched == ["v0.4.0"]
-    assert update_guard.read_pending(_pending_path(box)) == update_guard.PendingUpdate(
+    marker = update_guard.marker_path(box)
+    assert update_guard.read_pending(marker) == update_guard.PendingUpdate(
         previous=before,
         previous_label="v0.3.0",
         target="v0.4.0",
@@ -325,7 +320,7 @@ def test_a_second_update_before_boot_keeps_the_original_previous(
     assert _update(box, upstream, SyncSpy()) == 0
     _release(upstream, "0.5.0", upstream / "README.md", "five\n")
     assert _update(box, upstream, SyncSpy()) == 0
-    pending = update_guard.read_pending(_pending_path(box))
+    pending = update_guard.read_pending(update_guard.marker_path(box))
     assert pending is not None
     assert (pending.previous, pending.target) == (before, "v0.5.0")
 
@@ -538,7 +533,7 @@ def test_update_command_switches_to_the_configured_sources_tag(
     monkeypatch.setitem(update.__kwdefaults__, "sync", lambda repo_dir: None)
     assert main(["update", "--repo", str(box)]) == 0
     assert _head(box) == release
-    pending = update_guard.read_pending(chief_home() / update_guard.PENDING_PATH)
+    pending = update_guard.read_pending(update_guard.marker_path(box))
     assert pending is not None and pending.target == "v0.4.0"
     assert "chief stop && chief start" in capsys.readouterr().out
 

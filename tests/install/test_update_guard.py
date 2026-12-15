@@ -21,6 +21,7 @@ from tests.install.test_update import (
     _local_commit,
     _release,
     box,
+    git,
     upstream,
 )
 
@@ -40,7 +41,7 @@ class Switched:
 
     @property
     def marker(self) -> Path:
-        return self.instance / update_guard.PENDING_PATH
+        return update_guard.marker_path(self.box)
 
     def boot(self, timeout: float = 60.0) -> None:
         update_guard.check_pending(
@@ -61,7 +62,6 @@ def switched(box: Path, upstream: Path, tmp_path: Path) -> Switched:
         update(
             repo_dir=box,
             source=str(upstream),
-            pending_path=state.marker,
             say=lambda _: None,
             sync=SyncSpy(),
         )
@@ -75,7 +75,7 @@ def test_a_boot_without_a_marker_does_nothing(box: Path, tmp_path: Path) -> None
     update_guard.check_pending(
         tmp_path, box, sync=SyncSpy(), restart=lambda: pytest.fail("restarted")
     )
-    update_guard.mark_healthy(tmp_path)
+    update_guard.mark_healthy(tmp_path, box)
     assert _head(box) == before
 
 
@@ -83,7 +83,7 @@ def test_a_healthy_boot_keeps_the_new_tag_and_clears_the_marker(
     switched: Switched,
 ) -> None:
     switched.boot(timeout=0.05)
-    update_guard.mark_healthy(switched.instance)
+    update_guard.mark_healthy(switched.instance, switched.box)
     time.sleep(0.2)  # past the timeout: a cancelled timer must not fire
     assert _head(switched.box) == switched.target
     assert not switched.marker.exists()
@@ -101,7 +101,8 @@ def test_a_boot_that_never_got_healthy_reverts_to_the_previous_tag(
     assert switched.sync.calls == [switched.box]
     assert switched.restarts == [True]
     assert not switched.marker.exists()
-    update_guard.mark_healthy(switched.instance)  # cancels the first boot's timer
+    # Cancels the first boot's timer.
+    update_guard.mark_healthy(switched.instance, switched.box)
 
 
 def test_a_hung_boot_reverts_after_the_timeout(switched: Switched) -> None:
@@ -128,7 +129,7 @@ def test_a_revert_rewrites_the_pending_restart_notice(switched: Switched) -> Non
     assert notice.reason == (
         "update to v0.4.0 — v0.4.0 failed its health check; reverted to v0.3.0"
     )
-    update_guard.mark_healthy(switched.instance)
+    update_guard.mark_healthy(switched.instance, switched.box)
 
 
 def test_a_moved_checkout_drops_the_marker_without_reverting(
@@ -150,7 +151,7 @@ def test_a_revert_that_cannot_reset_gives_up_without_restarting(
     assert _head(switched.box) == switched.target
     assert switched.restarts == []
     assert not switched.marker.exists()
-    update_guard.mark_healthy(switched.instance)
+    update_guard.mark_healthy(switched.instance, switched.box)
 
 
 def _marker(**overrides: object) -> str:
@@ -196,16 +197,15 @@ def _marker(**overrides: object) -> str:
 def test_a_malformed_marker_is_removed_and_never_blocks_a_boot(
     tmp_path: Path, text: str
 ) -> None:
-    marker = tmp_path / update_guard.PENDING_PATH
-    marker.parent.mkdir(parents=True)
+    marker = tmp_path / "marker.json"
     marker.write_text(text)
     assert update_guard.read_pending(marker) is None
     assert not marker.exists()
 
 
 def test_a_directory_where_the_marker_goes_never_blocks_a_boot(tmp_path: Path) -> None:
-    (tmp_path / update_guard.PENDING_PATH).mkdir(parents=True)
-    assert update_guard.read_pending(tmp_path / update_guard.PENDING_PATH) is None
+    (tmp_path / "marker.json").mkdir()
+    assert update_guard.read_pending(tmp_path / "marker.json") is None
 
 
 def test_a_forged_revert_target_moves_nothing(switched: Switched) -> None:
@@ -214,6 +214,46 @@ def test_a_forged_revert_target_moves_nothing(switched: Switched) -> None:
     switched.boot()
     assert _head(switched.box) == switched.target
     assert switched.restarts == [] and not switched.marker.exists()
+
+
+def test_the_marker_lives_in_the_git_dir(switched: Switched) -> None:
+    assert switched.marker == switched.box / ".git" / update_guard.MARKER_NAME
+    assert switched.marker.exists()
+    assert not switched.instance.exists()
+
+
+def test_a_marker_in_the_instance_is_ignored(switched: Switched) -> None:
+    switched.marker.unlink()
+    planted = switched.instance / "data" / "update_pending.json"
+    planted.parent.mkdir(parents=True)
+    planted.write_text(
+        _marker(previous=switched.previous, target_commit=switched.target, boots=1)
+    )
+    switched.boot()
+    assert _head(switched.box) == switched.target
+    assert switched.restarts == []
+
+
+@pytest.mark.parametrize("previous", ["off-history", "the-target-itself"])
+def test_a_marker_whose_previous_is_not_an_ancestor_is_dropped(
+    switched: Switched, previous: str
+) -> None:
+    orphan = git(switched.box, "commit-tree", "HEAD^{tree}", "-m", "unrelated")
+    commit = orphan.strip() if previous == "off-history" else switched.target
+    switched.marker.write_text(
+        _marker(previous=commit, target_commit=switched.target, boots=1)
+    )
+    switched.boot()
+    assert _head(switched.box) == switched.target
+    assert switched.restarts == [] and switched.sync.calls == []
+    assert not switched.marker.exists()
+
+
+def test_a_checkout_git_cannot_read_never_blocks_a_boot(tmp_path: Path) -> None:
+    update_guard.check_pending(
+        tmp_path, tmp_path, sync=SyncSpy(), restart=lambda: pytest.fail("restarted")
+    )
+    update_guard.mark_healthy(tmp_path, tmp_path)
 
 
 def test_reset_to_never_reads_its_target_as_an_option(switched: Switched) -> None:

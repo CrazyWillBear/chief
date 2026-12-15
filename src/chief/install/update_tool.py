@@ -30,7 +30,6 @@ def register_update_tool(
     registry: ToolRegistry,
     *,
     repo_dir: Path,
-    pending_path: Path,
     request: Callable[[RestartNotice | None], None],
     load_source: Callable[[], str] = _configured_source,
     sync: Callable[[Path], str | None] = sync_deps,
@@ -40,7 +39,6 @@ def register_update_tool(
     Args:
         registry: The tool registry to add it to.
         repo_dir: The box's git checkout.
-        pending_path: Where the revert marker is written.
         request: Asks for the deferred restart, reporting back per the notice.
         load_source: Reads the release source; may raise on a bad config.
         sync: Installs the dependencies; returns an error message or ``None``.
@@ -60,7 +58,6 @@ def register_update_tool(
             update,
             repo_dir=repo_dir,
             source=source,
-            pending_path=pending_path,
             say=said.append,
             sync=sync,
             on_switched=switched.append,

@@ -255,8 +255,8 @@ taken only from `update.source` (the official repo by default).
    fast-forward: nothing moves, return 1.
 6. `uv sync --frozen`. On failure, `git reset --keep` to the previous commit,
    sync again, return 1.
-7. Write `data/update_pending.json` (the commit to go back to) and print
-   `updated to vX.Y.Z`. Exit `0` updated or nothing to do, `1` refused or failed.
+7. Write the marker (the commit to go back to) and print `updated to vX.Y.Z`.
+   Exit `0` updated or nothing to do, `1` refused or failed.
 
 Chief does this with the `update` tool (no approval card), which then restarts;
 the **`self-update` skill** drives it. The owner's `chief update` restarts
@@ -266,9 +266,15 @@ nothing: run `chief stop && chief start`.
 and clears it once the app is up. A release that is not up within 180 seconds,
 or that is booted a second time without ever having been up, is reverted: reset
 to the previous commit, `uv sync --frozen`, re-exec. The restart notice then
-says it reverted. The marker is a file anything may have written, so one that is
-unreadable or malformed (both commits must be full hashes) is dropped and the
-boot goes on. It does not cover:
+says it reverted.
+
+The marker names where core is reset to, so it lives in the checkout's git
+directory (`git rev-parse --git-path chief-update-pending.json`), behind the
+same wall as the code, and never in the instance's `data/`, which chief writes:
+a forged marker there could put an old release back with no approval card. One
+that is unreadable or malformed, or whose previous commit is not a strict
+ancestor of its target, is dropped and the boot goes on. The guard does not
+cover:
 
 - a release that breaks `entrypoint.py`, `update_guard.py` or their imports,
   since the guard runs from the new code;

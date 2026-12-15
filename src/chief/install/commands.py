@@ -27,7 +27,6 @@ from chief.install.posture import chief_account, read_posture
 from chief.install.release import cut_release
 from chief.install.service import ServiceManager
 from chief.install.update import update
-from chief.install.update_guard import PENDING_PATH
 from chief.install.updatecheck import STATUS_PATH, refresh
 from chief.install.wizard import WizardIO, run_wizard
 from chief.socket_client import send_once
@@ -62,7 +61,6 @@ def _update(repo_dir: Path) -> int:
     code = update(
         repo_dir=repo_dir,
         source=load_config().update_source,
-        pending_path=chief_home() / PENDING_PATH,
         on_switched=switched.append,
     )
     if switched:
