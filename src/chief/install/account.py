@@ -63,29 +63,32 @@ def default_home(platform: str, user: str) -> Path:
     return Path("/Users" if platform == "darwin" else "/home") / user
 
 
-def _permission_steps(tree: Path, user: str, group: str) -> tuple[Step, ...]:
+def _permission_steps(path: Path, user: str, group: str) -> tuple[Step, ...]:
     return (
         Step(
-            "give the tree to chief, shared with the group",
-            ("chown", "-R", f"{user}:{group}", str(tree)),
+            f"give {path} to chief, shared with the group",
+            ("chown", "-R", f"{user}:{group}", str(path)),
             run_as="root",
         ),
         Step(
-            "let the group read and edit the tree",
-            ("chmod", "-R", "g+rwX", str(tree)),
+            f"let the group read and edit {path}",
+            ("chmod", "-R", "g+rwX", str(path)),
             run_as="root",
         ),
         Step(
-            "make new files inherit the shared group",
-            ("find", str(tree), "-type", "d", "-exec", "chmod", "g+s", "{}", "+"),
+            f"make new files under {path} inherit the shared group",
+            ("find", str(path), "-type", "d", "-exec", "chmod", "g+s", "{}", "+"),
             run_as="root",
         ),
-        Step(
-            # After the sweep above, or it would re-open what it just closed.
-            "carve out secrets — readable by chief only",
-            ("chmod", "-R", "go-rwx", str(tree / SECRETS_DIRNAME)),
-            run_as="root",
-        ),
+    )
+
+
+def _secrets_step(instance: Path) -> Step:
+    # After the sweep above, or it would re-open what it just closed.
+    return Step(
+        "carve out secrets — readable by chief only",
+        ("chmod", "-R", "go-rwx", str(instance / SECRETS_DIRNAME)),
+        run_as="root",
     )
 
 
@@ -193,6 +196,8 @@ def account_plan(
     home: Path | None = None,
     email: str = DEFAULT_EMAIL,
     take_tree: bool = True,
+    instance: Path | None = None,
+    take_instance: bool = True,
 ) -> AccountPlan:
     """Plan every step to stand chief up as its own user.
 
@@ -210,6 +215,8 @@ def account_plan(
             ``False`` when chief already owns it: there is nothing to hand
             over, and chief could have planted a hard link or symlink for the
             recursive pass to follow (#323).
+        instance: The instance directory the account takes over too.
+        take_instance: As ``take_tree``, for the instance.
 
     Returns:
         The plan, with its steps in order.
@@ -230,6 +237,11 @@ def account_plan(
         ),
         *group_steps(platform, user, group, owner),
         *(_permission_steps(tree, user, group) if take_tree else ()),
+        *(
+            (*_permission_steps(instance, user, group), _secrets_step(instance))
+            if instance is not None and take_instance
+            else ()
+        ),
         *_git_steps(tree, user, email),
         *(
             (

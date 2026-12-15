@@ -144,6 +144,7 @@ def setup_account(
     io: WizardIO,
     interactive: bool,
     tree: Path = DEFAULT_TREE,
+    instance: Path | None = None,
     config_path: Path = Path("config.yaml"),
     report: Path | None = None,
     encrypted: bool | None = None,
@@ -158,6 +159,7 @@ def setup_account(
         io: The wizard's terminal surface.
         interactive: Whether a human is at the terminal; if not, nothing is made.
         tree: The chief checkout the account is granted access to.
+        instance: The instance directory the account takes over, if any.
         config_path: The config file that gets ``imessage.mode`` set.
         report: Where to write the ``key=value`` facts for install.sh, if anywhere.
         encrypted: Overrides the disk-encryption probe (tests, and a caller
@@ -180,7 +182,8 @@ def setup_account(
     # Resolved once: the overlap check and the account plan must name the same
     # directory, and a symlinked checkout would hide its real ancestors.
     tree = tree.resolve()
-    answers = ask(io, home=home, tree=tree)
+    instance = instance.resolve() if instance is not None else None
+    answers = ask(io, home=home, tree=tree, instance=instance)
     if answers.choice == DECLINED:
         return Setup(DECLINED, owner, NO_SESSION, ())
     if encrypted is None:
@@ -200,6 +203,8 @@ def setup_account(
         tree=tree,
         home=existing_home(answers.user) if answers.choice == EXISTING else None,
         take_tree=not tree_belongs_to(tree, answers.user),
+        instance=instance,
+        take_instance=instance is None or not tree_belongs_to(instance, answers.user),
     )
     steps = (
         *plan.steps,

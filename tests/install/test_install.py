@@ -622,7 +622,6 @@ def test_darwin_account_plan_is_pinned() -> None:
             "{}",
             "+",
         ],
-        ["sudo", "chmod", "-R", "go-rwx", "/opt/chief/secrets"],
         ["sudo", "-u", "chief", "git", "config", "--global", "user.name", "chief"],
         ["sudo", "-u", "chief", "git", "config", "--global", "user.email", "c@l"],
         ["git", "config", "--global", "--add", "safe.directory", "/opt/chief"],
@@ -663,7 +662,6 @@ def test_linux_account_plan_is_pinned() -> None:
             "{}",
             "+",
         ],
-        ["sudo", "chmod", "-R", "go-rwx", "/opt/chief/secrets"],
         ["sudo", "-u", "chief", "git", "config", "--global", "user.name", "chief"],
         ["sudo", "-u", "chief", "git", "config", "--global", "user.email", "c@l"],
         ["git", "config", "--global", "--add", "safe.directory", "/opt/chief"],
@@ -685,17 +683,38 @@ def test_using_an_existing_account_skips_creation_but_keeps_the_rest() -> None:
     joined = [" ".join(s.command()) for s in plan.steps]
     assert not any("useradd" in c or "chpasswd" in c for c in joined)
     assert "sudo usermod -aG chief owner" in joined
-    assert "sudo chmod -R go-rwx /opt/chief/secrets" in joined
     assert "sudo loginctl enable-linger chief" in joined
 
 
-def test_secrets_are_carved_out_after_the_group_sweep() -> None:
+def test_the_instance_is_handed_over_with_secrets_carved_out() -> None:
     """Ordering is the whole point: a later g+rwX sweep would re-open them."""
-    plan = account_plan(platform="linux", owner="owner", create=False)
-    joined = [" ".join(s.command()) for s in plan.steps]
-    assert joined.index("sudo chmod -R g+rwX /opt/chief") < joined.index(
-        "sudo chmod -R go-rwx /opt/chief/secrets"
+    plan = account_plan(
+        platform="linux",
+        owner="owner",
+        create=False,
+        take_tree=False,
+        instance=Path("/home/owner/.chief"),
     )
+    home = "/home/owner/.chief"
+    assert [list(step.command()) for step in plan.steps][3:7] == [
+        ["sudo", "chown", "-R", "chief:chief", home],
+        ["sudo", "chmod", "-R", "g+rwX", home],
+        ["sudo", "find", home, "-type", "d", "-exec", "chmod", "g+s", "{}", "+"],
+        ["sudo", "chmod", "-R", "go-rwx", f"{home}/secrets"],
+    ]
+
+
+def test_an_instance_chief_already_owns_gets_no_recursive_root_pass() -> None:
+    plan = account_plan(
+        platform="linux",
+        owner="owner",
+        create=False,
+        take_tree=False,
+        instance=Path("/home/owner/.chief"),
+        take_instance=False,
+    )
+    joined = [" ".join(s.command()) for s in plan.steps]
+    assert not any("-R" in c or " -exec " in c for c in joined)
 
 
 def test_a_tree_chief_already_owns_gets_no_recursive_root_pass() -> None:
@@ -946,6 +965,7 @@ def test_creating_the_account_runs_the_plan_and_reports_what_is_left(
         io=io,
         interactive=True,
         tree=tmp_path / "tree",
+        instance=tmp_path / ".chief",
         config_path=config,
         encrypted=True,
         execute=runner,
@@ -1591,6 +1611,38 @@ def test_the_tree_writes_all_land_before_the_chown_takes_it_away(
     )
     assert seen_at_chown == [(True, True)]
     assert "mode=create" in report.read_text()
+
+
+def test_setup_hands_the_instance_to_chief(tmp_path: Path) -> None:
+    instance = tmp_path / ".chief"
+    instance.mkdir()
+    io, _, runner = _answers("c", "", "", "", "y")
+    setup_account(
+        platform="linux",
+        owner="owner",
+        home=tmp_path,
+        io=io,
+        interactive=True,
+        tree=tmp_path / "tree",
+        instance=instance,
+        config_path=tmp_path / "config.yaml",
+        encrypted=None,
+        execute=runner,
+    )
+    ran = [" ".join(s.command()) for s in runner.steps]
+    assert f"sudo chown -R chief:chief {instance}" in ran
+    assert f"sudo chmod -R go-rwx {instance / 'secrets'}" in ran
+
+
+def test_a_grant_overlapping_the_instance_is_refused(home: Path) -> None:
+    """The instance holds the secrets, and chief owns it after the account steps."""
+    instance = home / ".chief"
+    (instance / "data").mkdir(parents=True)
+    said: list[str] = []
+    io = _grant_io(str(instance / "data"), "", said=said)
+    answers = ask(io, home=home, instance=instance)
+    assert answers.read == ()
+    assert any("chief's instance directory" in line for line in said)
 
 
 def test_the_mode_flip_finds_the_imessage_block_not_the_first_mode_key(

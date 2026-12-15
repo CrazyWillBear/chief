@@ -81,6 +81,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
             io=WizardIO(),
             interactive=not args.non_interactive,
             report=args.report,
+            instance=chief_home(),
             **({"tree": args.tree} if args.tree else {}),
         )
         print(f"account: {setup.mode} ({setup.user}), session {setup.session}")

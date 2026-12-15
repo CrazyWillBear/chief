@@ -81,14 +81,14 @@ def _dirs(
     verb: str,
     home: Path,
     taken: tuple[Path, ...] = (),
-    tree: Path | None = None,
+    owned: tuple[tuple[Path | None, str], ...] = (),
 ) -> tuple[Path, ...]:
     raw = io.prompt(f"  directories chief may {verb}, space-separated (empty = none): ")
     chosen: list[Path] = []
     for token in raw.split():
         # Resolved once: this exact path is checked and planned.
         path = Path(token).expanduser().resolve()
-        reason = _overlap(path, (*taken, *chosen), tree) or grant_reason(path, home)
+        reason = _overlap(path, (*taken, *chosen), owned) or grant_reason(path, home)
         if reason:
             io.say(f"  skipped — {reason}")
             continue
@@ -96,17 +96,22 @@ def _dirs(
     return tuple(chosen)
 
 
-def _overlap(path: Path, granted: tuple[Path, ...], tree: Path | None) -> str | None:
-    """Say which granted path, or the install tree, this one is, sits in, or holds."""
+def _overlap(
+    path: Path, granted: tuple[Path, ...], owned: tuple[tuple[Path | None, str], ...]
+) -> str | None:
+    """Say which granted or chief-owned path this one is, sits in, or holds."""
     # Each grant's step order only holds inside its own tree: another grant's
-    # g+w pass, or the account steps opening chief's install tree, would open
+    # g+w pass, or the account steps opening chief's own directories, would open
     # those directories to chief before this grant's chgrp and setgid walk them.
     # Compared by inode, not spelling: macOS's disk is case-insensitive, and
     # resolve() leaves `Projects` and `projects` as two names for one tree.
     granted_advice = "already granted — grant only the outer one, in one mode"
     others = [(g, granted_advice) for g in granted]
-    if tree is not None:
-        others.append((tree, "chief's install tree — grant something outside it"))
+    others += [
+        (mine, f"{what} — grant something outside it")
+        for mine, what in owned
+        if mine is not None
+    ]
     up = _identities(path)
     for other, advice in others:
         if _identity(other) in up or _identity(path) in _identities(other):
@@ -128,13 +133,20 @@ def _identities(path: Path) -> set[tuple[int, int] | None]:
     return {_identity(p) for p in (path, *path.parents)} - {None}
 
 
-def ask(io: WizardIO, *, home: Path, tree: Path | None = None) -> Answers:
+def ask(
+    io: WizardIO,
+    *,
+    home: Path,
+    tree: Path | None = None,
+    instance: Path | None = None,
+) -> Answers:
     """Walk the three account cases, then the two file-grant questions.
 
     Args:
         io: The wizard's terminal surface.
         home: The owner's home directory, used to vet granted directories.
         tree: Chief's install tree, which no grant may contain or sit in.
+        instance: Chief's instance directory, held to the same rule.
 
     Returns:
         The owner's answers.
@@ -157,11 +169,12 @@ def ask(io: WizardIO, *, home: Path, tree: Path | None = None) -> Answers:
     choice = EXISTING if answer in ("e", "existing") else CREATE
     password = _password(io, user) if choice == CREATE else ""
     io.say("Which of your directories may chief reach? Default is none.")
-    read = _dirs(io, "read", home, tree=tree)
+    owned = ((tree, "chief's install tree"), (instance, "chief's instance directory"))
+    read = _dirs(io, "read", home, owned=owned)
     return Answers(
         choice=choice,
         user=user,
         password=password,
         read=read,
-        write=_dirs(io, "read and write", home, taken=read, tree=tree),
+        write=_dirs(io, "read and write", home, taken=read, owned=owned),
     )
