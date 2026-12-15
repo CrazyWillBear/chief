@@ -103,7 +103,7 @@ async def amain() -> None:
         from chief.boot.app import build_app
         from chief.config import load_config
 
-        # Core's own skills and classifiers, where the instance lacks them.
+        # Core's own skills and classifiers: missing ones, and stale unedited ones.
         for seeded in seed_instance(code_dir(), instance_dir):
             logger.info("seeded %s", seeded)
         config = load_config()

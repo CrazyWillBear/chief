@@ -36,7 +36,8 @@ checkout holds only code: the instance (config, secrets, data, skills, agents, c
 lives in `~/.chief` (or `CHIEF_HOME`), which every chief process moves into as it
 starts (`chief/home.py`), so instance paths stay relative and code-owned files
 are anchored with `code_dir()`. Boot seeds the instance from `core-skills/` and
-`core-classifiers/`. Attach the
+`core-classifiers/`, and replaces a copy only while it is still an unedited older
+version, so a change there reaches existing boxes. Attach the
 plain-REPL socket client with `uv run chief-cli`
 (`--socket` overrides `socket_path`); it is only a client, so quitting it leaves
 the daemon running. The web UI serves in-process at `http://127.0.0.1:8130`

@@ -118,7 +118,8 @@ through the adapter named on the `Message` that started it.
   Loader/validator: `src/chief/skills.py`. The prompt carries only one-liners;
   `load_skill` pulls a full body. `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
-  seeded on boot when missing) and `packages/*/skills/`.
+  seeded on boot when missing or an unedited older version) and
+  `packages/*/skills/`.
 - **Native tools** — registry and dispatch in `src/chief/tools/registry.py`
   (re-exported from `src/chief/tools/`). The default set is assembled by
   `register_native_tools` in `src/chief/boot/tools.py` and wired at boot in

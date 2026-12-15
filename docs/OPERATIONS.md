@@ -256,9 +256,9 @@ uv sync --frozen
 chief stop && chief start
 ```
 
-Boot seeds a core skill only when it is missing, so an instance from before core
-became read-only still holds the old `self-edit` and `self-update` skills: copy
-both from `core-skills/` over the ones in `skills/`.
+A `self-edit` or `self-update` skill this box had edited is kept, and may still
+describe the old behaviour: delete it from `skills/` before the start to take
+core's.
 
 ### Installed skills are instance data
 
@@ -266,7 +266,9 @@ both from `core-skills/` over the ones in `skills/`.
 `data/`, outside the checkout: chief edits its own installed skills, and
 tracking them made every release collide with that. Tracked *sources* live in
 `core-skills/` (core's own) and `packages/*/skills/` (packages'); boot seeds a
-core skill into `skills/` only when it is missing, never over an existing copy.
+core skill into `skills/` when it is missing, and replaces a copy that is still
+byte for byte an older version core shipped (read from the checkout's git
+history). An edited copy is never overwritten; delete it to take core's again.
 Classifiers are seeded from `core-classifiers/` the same way.
 
 ### Autonomy and the schedule

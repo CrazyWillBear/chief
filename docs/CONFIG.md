@@ -345,8 +345,8 @@ it. Only the code-owned defaults (`packages_dir`, `compaction.prompt_file`)
 point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 `CHIEF_CODE`; the instance dir is not a uv project, so commands run there name
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
-`skills/` and `classifiers/` from `core-skills/` and `core-classifiers/`, only
-where a file is missing.
+`skills/` and `classifiers/` from `core-skills/` and `core-classifiers/`: where
+a file is missing, or is still an unedited older version of core's.
 
 ### `data/` — all daemon-written
 
