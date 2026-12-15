@@ -85,7 +85,9 @@ async def test_the_daemon_boots_from_chief_home(
     checked: list[tuple[Path, Path]] = []
     monkeypatch.setattr(
         "chief.boot.hooks.session_start_notice",
-        lambda repo_dir, *, status_path: _notice(checked, repo_dir, status_path),
+        lambda repo_dir, *, source, status_path: _notice(
+            checked, repo_dir, status_path
+        ),
     )
     # The SIGTERM below latches this process-wide flag, which would end every
     # later SSE response; monkeypatch puts it back.

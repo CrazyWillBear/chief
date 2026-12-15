@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from chief.gitrun import run_git
-from chief.install import releases, updatecheck
+from chief.home import chief_home
+from chief.install import releases, update_guard, updatecheck
 from chief.install.commands import main
 from chief.install.release import cut_release
 from chief.install.update import update
@@ -140,29 +141,48 @@ def test_project_version_round_trips(upstream: Path) -> None:
     assert 'name = "chief"' in pyproject.read_text()
 
 
-# --- updating: a plain fast-forward -----------------------------------------
+# --- updating: switching to a release tag -----------------------------------
 
 
 def _head(repo: Path) -> str:
     return git(repo, "rev-parse", "HEAD").strip()
 
 
+def _pending_path(box: Path) -> Path:
+    return box.parent / "pending.json"
+
+
+def _update(
+    box: Path, upstream: Path, sync: SyncSpy, say: list[str] | None = None
+) -> int:
+    said = [] if say is None else say
+    return update(
+        repo_dir=box,
+        source=str(upstream),
+        pending_path=_pending_path(box),
+        say=said.append,
+        sync=sync,
+    )
+
+
 def test_update_fast_forwards_a_clean_box_and_syncs(box: Path, upstream: Path) -> None:
     release = _release(upstream, "0.4.0", upstream / "README.md", "chief v0.4.0\n")
     said: list[str] = []
     sync = SyncSpy()
-    assert update(repo_dir=box, say=said.append, sync=sync) == 0
+    assert _update(box, upstream, sync, said) == 0
     assert _head(box) == release
     assert (box / "README.md").read_text() == "chief v0.4.0\n"
     assert sync.calls == [box]
     assert any("updated to v0.4.0" in line for line in said)
 
 
-def test_update_is_a_no_op_when_head_contains_the_newest_release(box: Path) -> None:
+def test_update_is_a_no_op_when_head_contains_the_newest_release(
+    box: Path, upstream: Path
+) -> None:
     ahead = _local_commit(box, box / "src/chief/local.py", "x\n")
     said: list[str] = []
     sync = SyncSpy()
-    assert update(repo_dir=box, say=said.append, sync=sync) == 0
+    assert _update(box, upstream, sync, said) == 0
     assert _head(box) == ahead
     assert sync.calls == []
     assert any("up to date" in line for line in said)
@@ -175,7 +195,7 @@ def test_update_refuses_local_commits_and_moves_nothing(
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     said: list[str] = []
     sync = SyncSpy()
-    assert update(repo_dir=box, say=said.append, sync=sync) == 1
+    assert _update(box, upstream, sync, said) == 1
     assert _head(box) == mine
     assert (box / "README.md").read_text() == "chief\n"
     assert sync.calls == []
@@ -187,18 +207,24 @@ def test_update_refuses_a_dirty_tracked_tree(box: Path, upstream: Path) -> None:
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     (box / "src/chief/boot/app.py").write_text("half-finished edit\n")
     said: list[str] = []
-    assert update(repo_dir=box, say=said.append, sync=SyncSpy()) == 1
+    assert _update(box, upstream, SyncSpy(), said) == 1
     assert _head(box) == before
     assert (box / "src/chief/boot/app.py").read_text() == "half-finished edit\n"
     assert any("uncommitted" in line for line in said)
 
 
-def test_update_reports_a_failed_dependency_sync(box: Path, upstream: Path) -> None:
+def test_a_failed_sync_reverts_to_the_previous_commit(
+    box: Path, upstream: Path
+) -> None:
+    before = _head(box)
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     said: list[str] = []
     sync = SyncSpy(error="no network")
-    assert update(repo_dir=box, say=said.append, sync=sync) == 1
-    assert any("uv sync --frozen" in line and "no network" in line for line in said)
+    assert _update(box, upstream, sync, said) == 1
+    assert _head(box) == before
+    assert sync.calls == [box, box]
+    assert not _pending_path(box).exists()
+    assert any("reverted to v0.3.0" in line and "no network" in line for line in said)
 
 
 def test_update_leaves_untracked_instance_data_alone(box: Path, upstream: Path) -> None:
@@ -206,7 +232,7 @@ def test_update_leaves_untracked_instance_data_alone(box: Path, upstream: Path) 
     _write(box / "skills/self-edit/SKILL.md", "chief's own edit\n")
     _write(box / "config.yaml", "models: {}\n")
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    assert update(repo_dir=box, say=lambda _: None, sync=SyncSpy()) == 0
+    assert _update(box, upstream, SyncSpy()) == 0
     assert (box / "skills/self-edit/SKILL.md").read_text() == "chief's own edit\n"
     assert (box / "config.yaml").read_text() == "models: {}\n"
 
@@ -220,9 +246,88 @@ def test_an_uncommitted_lock_rewrite_never_blocks_an_update(
     git(box, "pull", "-q", "origin", "main")
     release = _release(upstream, "0.4.0", upstream / "README.md", "new\n")
     (box / "uv.lock").write_text('name = "chief"\nversion = "0.3.0"\n# churn\n')
-    assert update(repo_dir=box, say=lambda _: None, sync=SyncSpy()) == 0
+    assert _update(box, upstream, SyncSpy()) == 0
     assert _head(box) == release
     assert "churn" not in (box / "uv.lock").read_text()
+
+
+def test_update_lands_on_the_tag_not_a_newer_untagged_branch_commit(
+    box: Path, upstream: Path
+) -> None:
+    release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    _local_commit(upstream, upstream / "README.md", "untagged\n")
+    assert _update(box, upstream, SyncSpy()) == 0
+    assert _head(box) == release
+
+
+def test_update_ignores_tags_that_did_not_come_from_the_source(
+    box: Path, upstream: Path, tmp_path: Path
+) -> None:
+    release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    elsewhere = tmp_path / "elsewhere"
+    git(tmp_path, "clone", "-q", str(upstream), str(elsewhere))
+    git(elsewhere, "config", "user.email", "other@test")
+    git(elsewhere, "config", "user.name", "other")
+    _release(elsewhere, "0.5.0", elsewhere / "README.md", "five\n")
+    git(box, "fetch", "-q", str(elsewhere), "+refs/tags/*:refs/tags/*")
+    assert _update(box, upstream, SyncSpy()) == 0
+    assert _head(box) == release
+
+
+def test_update_refuses_a_tag_that_moved_between_listing_and_fetching(
+    box: Path, upstream: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = _head(box)
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    listed = [releases.Release(releases.Version(0, 4, 0), "0" * 40)]
+    monkeypatch.setattr(releases, "remote_releases", lambda source: listed)
+    said: list[str] = []
+    assert _update(box, upstream, SyncSpy(), said) == 1
+    assert _head(box) == before
+    assert any("tag moved" in line for line in said)
+
+
+def test_update_reports_an_unreachable_source(box: Path, tmp_path: Path) -> None:
+    said: list[str] = []
+    assert _update(box, tmp_path / "nowhere", SyncSpy(), said) == 1
+    assert any("could not list releases" in line for line in said)
+
+
+def test_update_records_the_previous_tag_for_revert(box: Path, upstream: Path) -> None:
+    before = _head(box)
+    release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    switched: list[str] = []
+    assert (
+        update(
+            repo_dir=box,
+            source=str(upstream),
+            pending_path=_pending_path(box),
+            say=lambda _: None,
+            sync=SyncSpy(),
+            on_switched=switched.append,
+        )
+        == 0
+    )
+    assert switched == ["v0.4.0"]
+    assert update_guard.read_pending(_pending_path(box)) == update_guard.PendingUpdate(
+        previous=before,
+        previous_label="v0.3.0",
+        target="v0.4.0",
+        target_commit=release,
+    )
+
+
+def test_a_second_update_before_boot_keeps_the_original_previous(
+    box: Path, upstream: Path
+) -> None:
+    before = _head(box)
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    assert _update(box, upstream, SyncSpy()) == 0
+    _release(upstream, "0.5.0", upstream / "README.md", "five\n")
+    assert _update(box, upstream, SyncSpy()) == 0
+    pending = update_guard.read_pending(_pending_path(box))
+    assert pending is not None
+    assert (pending.previous, pending.target) == (before, "v0.5.0")
 
 
 # --- cutting a release ------------------------------------------------------
@@ -363,25 +468,29 @@ def test_check_reports_the_running_tag_and_the_newest_one(
     box: Path, upstream: Path
 ) -> None:
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    status = updatecheck.refresh(box, status_path=box / "data/update_status.json")
+    status = updatecheck.refresh(
+        box, source=str(upstream), status_path=box / "data/update_status.json"
+    )
     assert status is not None
     assert (status.current, status.latest) == ("v0.3.0", "v0.4.0")
     assert status.behind
 
 
 def test_check_writes_under_the_repo_whatever_the_cwd(
-    box: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    box: Path, upstream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    assert updatecheck.refresh(box) is not None
+    assert updatecheck.refresh(box, source=str(upstream)) is not None
     assert (box / "data/update_status.json").is_file()
     assert not (elsewhere / "data").exists()
 
 
-def test_check_is_not_behind_at_the_newest_release(box: Path) -> None:
-    status = updatecheck.refresh(box, status_path=box / "data/update_status.json")
+def test_check_is_not_behind_at_the_newest_release(box: Path, upstream: Path) -> None:
+    status = updatecheck.refresh(
+        box, source=str(upstream), status_path=box / "data/update_status.json"
+    )
     assert status is not None
     assert (status.current, status.latest) == ("v0.3.0", "v0.3.0")
     assert not status.behind
@@ -392,7 +501,9 @@ def test_check_reports_no_running_tag_on_an_untagged_commit(
 ) -> None:
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     _local_commit(box, box / "src/chief/local.py", "x\n")
-    status = updatecheck.refresh(box, status_path=box / "data/update_status.json")
+    status = updatecheck.refresh(
+        box, source=str(upstream), status_path=box / "data/update_status.json"
+    )
     assert status is not None and status.current == ""
     assert status.behind
     assert "on an untagged commit" in (updatecheck.notice(status) or "")
@@ -403,10 +514,33 @@ def test_check_updates_command_reports_without_changing_anything(
 ) -> None:
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     before = git(box, "rev-parse", "HEAD").strip()
+    _configure_source(upstream)
     assert main(["check-updates", "--repo", str(box)]) == 0
     assert "v0.4.0" in capsys.readouterr().out
     assert git(box, "rev-parse", "HEAD").strip() == before
     assert not git(box, "status", "--porcelain", "--untracked-files=no").strip()
+
+
+def _configure_source(upstream: Path) -> None:
+    _write(chief_home() / "config.yaml", f"update:\n  source: {upstream}\n")
+
+
+def test_update_command_switches_to_the_configured_sources_tag(
+    box: Path,
+    upstream: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: "pytest.CaptureFixture[str]",
+) -> None:
+    release = _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    _configure_source(upstream)
+    # The one stand-in: the box has no real lockfile to sync.
+    assert update.__kwdefaults__ is not None
+    monkeypatch.setitem(update.__kwdefaults__, "sync", lambda repo_dir: None)
+    assert main(["update", "--repo", str(box)]) == 0
+    assert _head(box) == release
+    pending = update_guard.read_pending(chief_home() / update_guard.PENDING_PATH)
+    assert pending is not None and pending.target == "v0.4.0"
+    assert "chief stop && chief start" in capsys.readouterr().out
 
 
 def test_run_git_runs_in_the_repo_without_prompting(

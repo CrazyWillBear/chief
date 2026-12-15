@@ -1,11 +1,14 @@
-"""``chief update``: fast-forward this box to the newest release.
+"""``chief update``: switch this box to the source's newest release tag.
 
-Deterministic git and ``uv`` only. It fetches, works out the newest release,
-moves the checkout forward to it and syncs the dependencies. It restarts
-nothing: the daemon keeps running the old code until ``restart``.
+Deterministic git and ``uv`` only. It lists the tags the configured source
+publishes, fetches the newest, moves the checkout forward to it and syncs the
+dependencies. A failed sync puts the checkout back. It restarts nothing; it
+leaves the marker :mod:`.update_guard` reads, which reverts a release that does
+not boot.
 
-It only ever fast-forwards, so a checkout carrying its own commits, or with
-uncommitted changes to tracked files, is refused and left as it is.
+It only ever fast-forwards onto a release, so a checkout carrying its own
+commits, or with uncommitted changes to tracked files, is refused and left as
+it is.
 
 Exit codes: ``0`` updated or nothing to do, ``1`` refused or failed.
 """
@@ -15,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from chief.install import checkout, releases
+from chief.install.update_guard import PendingUpdate, read_pending, write_pending
 
 #: A cold sync downloads wheels, so it gets minutes.
 SYNC_TIMEOUT_SECONDS = 600.0
@@ -45,62 +49,121 @@ def sync_deps(repo_dir: Path) -> str | None:
 def update(
     *,
     repo_dir: Path,
+    source: str,
+    pending_path: Path,
     say: Callable[[str], None] = print,
     sync: Callable[[Path], str | None] = sync_deps,
+    on_switched: Callable[[str], None] | None = None,
 ) -> int:
-    """Fast-forward the checkout to the newest release and sync its deps.
+    """Switch the checkout to the source's newest release and sync its deps.
 
     Args:
         repo_dir: The box's git checkout.
+        source: Repo whose ``vX.Y.Z`` tags are the releases.
+        pending_path: Where the revert marker is written.
         say: Sink for progress and error lines.
         sync: Installs the dependencies; returns an error message or ``None``.
+        on_switched: Called with the tag once the checkout has moved to it.
 
     Returns:
         ``0`` updated or nothing to do, ``1`` refused or failed.
     """
     try:
-        return _update(repo_dir=repo_dir, say=say, sync=sync)
+        release = _fetch_newest(repo_dir, source, say)
+        if release is None:
+            return 1
+        if checkout.contains(repo_dir, release.commit):
+            say(f"already up to date ({release.tag}).")
+            return 0
+        if not _switch(repo_dir, release, pending_path, say, sync):
+            return 1
     except checkout.GitError as exc:
         say(f"error: {exc}")
         return 1
+    say(f"updated to {release.tag}.")
+    if on_switched is not None:
+        on_switched(release.tag)
+    return 0
 
 
-def _update(
-    *,
-    repo_dir: Path,
-    say: Callable[[str], None],
-    sync: Callable[[Path], str | None],
-) -> int:
-    failure = checkout.fetch(repo_dir)
+def _fetch_newest(
+    repo_dir: Path, source: str, say: Callable[[str], None]
+) -> releases.Release | None:
+    """Fetch the source's newest release; say why and return ``None`` if unable."""
+    found = releases.remote_releases(source)
+    if found is None:
+        say(f"could not list releases at {source} (offline? auth?)")
+        return None
+    if not found:
+        say(f"no releases found at {source} — nothing to update to.")
+        return None
+    release = found[-1]
+    failure = checkout.fetch_tag(repo_dir, source, release.tag)
     if failure is not None:
         say(f"git fetch failed: {failure}")
-        return 1
-    release = releases.newest_release(repo_dir)
-    if release is None:
-        say("no releases found upstream — nothing to update to.")
-        return 1
-    if checkout.contains(repo_dir, release.commit):
-        say(f"already up to date ({release.tag}).")
-        return 0
+        return None
+    if checkout.tag_commit(repo_dir, release.tag) != release.commit:
+        say(f"refused: the {release.tag} tag moved while it was being fetched.")
+        return None
+    return release
+
+
+def _switch(
+    repo_dir: Path,
+    release: releases.Release,
+    pending_path: Path,
+    say: Callable[[str], None],
+    sync: Callable[[Path], str | None],
+) -> bool:
+    """Move onto the release, leaving the revert marker; False if nothing moved."""
     checkout.discard_lock_drift(repo_dir)
     dirty = checkout.dirty_tracked(repo_dir)
     if dirty:
         say(f"uncommitted changes to tracked files — discard them first:\n{dirty}")
-        return 1
-    failure = checkout.fast_forward(repo_dir, release.tag)
+        return False
+    previous = checkout.head(repo_dir)
+    label = releases.tag_at(repo_dir, previous) or previous[:12]
+    # An earlier switch that never booted is not somewhere to revert to.
+    earlier = read_pending(pending_path)
+    if earlier is not None and earlier.boots == 0:
+        previous, label = earlier.previous, earlier.previous_label
+    failure = checkout.fast_forward(repo_dir, release.commit)
     if failure is not None:
         say(
             f"this checkout carries local commits not in {release.tag}; code is "
             "read-only now — move them out by hand (docs/OPERATIONS.md)\n"
             f"{failure}"
         )
-        return 1
+        return False
     failure = sync(repo_dir)
     if failure is not None:
+        _back_out(repo_dir, release.tag, previous, label, failure, say, sync)
+        return False
+    write_pending(
+        pending_path,
+        PendingUpdate(previous, label, release.tag, release.commit),
+    )
+    return True
+
+
+def _back_out(
+    repo_dir: Path,
+    tag: str,
+    previous: str,
+    label: str,
+    failure: str,
+    say: Callable[[str], None],
+    sync: Callable[[Path], str | None],
+) -> None:
+    """Return to the previous commit after a failed sync, and say how it went."""
+    stuck = checkout.reset_to(repo_dir, previous)
+    if stuck is not None:
         say(
-            f"moved to {release.tag}, but the dependency sync failed: run "
-            f"`uv sync --frozen` before restarting.\n{failure}"
+            f"dependency sync for {tag} failed and the revert did too — fix the "
+            f"checkout by hand before restarting.\n{failure}\n{stuck}"
         )
-        return 1
-    say(f"updated to {release.tag}. Restart to run it (chief: the restart tool).")
-    return 0
+        return
+    resync = sync(repo_dir)
+    say(f"dependency sync for {tag} failed; reverted to {label}.\n{failure}")
+    if resync is not None:
+        say(f"run `uv sync --frozen` before restarting.\n{resync}")

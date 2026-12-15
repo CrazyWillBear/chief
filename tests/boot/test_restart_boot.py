@@ -58,7 +58,7 @@ async def test_restart_reboots_without_committing_or_checking(
     # No background ``git fetch`` against the real checkout's origin.
     monkeypatch.setattr(
         "chief.boot.hooks.session_start_notice",
-        lambda repo_dir, *, status_path: _notice([], repo_dir, status_path),
+        lambda repo_dir, *, source, status_path: _notice([], repo_dir, status_path),
     )
     execs: list[bool] = []
     monkeypatch.setattr(controller, "restart_daemon", lambda: execs.append(True))
@@ -92,7 +92,12 @@ async def test_restart_reboots_without_committing_or_checking(
         await asyncio.wait_for(daemon, 10)
 
     assert execs == [True]
-    assert not [a for a in spawned if {"pytest", "mypy", "commit"} & set(a)]
+    # The instance's own history commits after every turn; that is not this.
+    assert not [
+        a
+        for a in spawned
+        if {"pytest", "mypy", "commit"} & set(a) and str(home) not in a
+    ]
     notice = json.loads((home / "data/restart_notice.json").read_text())
     assert notice["reason"] == "e2e"
     assert _checkout_state() == before

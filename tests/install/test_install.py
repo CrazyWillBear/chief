@@ -536,7 +536,10 @@ def test_refresh_returns_none_when_git_times_out(
         raise subprocess.TimeoutExpired(cmd, 20)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    assert updatecheck.refresh(tmp_path, status_path=tmp_path / "s.json") is None
+    assert (
+        updatecheck.refresh(tmp_path, source="/s", status_path=tmp_path / "s.json")
+        is None
+    )
 
 
 def test_refresh_returns_none_when_fetch_fails(
@@ -548,7 +551,7 @@ def test_refresh_returns_none_when_fetch_fails(
         return subprocess.CompletedProcess(cmd, 1, "", "boom")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    assert updatecheck.refresh(tmp_path, status_path=path) is None
+    assert updatecheck.refresh(tmp_path, source="/s", status_path=path) is None
     assert not path.exists()
 
 
@@ -563,7 +566,9 @@ async def test_session_start_answers_from_cache_without_touching_git(
 
     monkeypatch.setattr(subprocess, "run", record)
     hook = updatecheck.session_start_notice(
-        tmp_path, status_path=_cache(tmp_path, current="v0.3.0", latest="v0.4.0")
+        tmp_path,
+        source="/s",
+        status_path=_cache(tmp_path, current="v0.3.0", latest="v0.4.0"),
     )
     line = await hook(_turn())
     assert line is not None and "v0.4.0" in line
@@ -577,13 +582,15 @@ async def test_concurrent_sessions_do_not_stampede_the_refresh(
     monkeypatch.setattr(updatecheck, "_refreshing", False)
     refreshes: list[Path] = []
 
-    def counting_refresh(repo_dir: Path, *, status_path: Path) -> UpdateStatus | None:
+    def counting_refresh(
+        repo_dir: Path, *, source: str, status_path: Path
+    ) -> UpdateStatus | None:
         refreshes.append(repo_dir)
         return None
 
     monkeypatch.setattr(updatecheck, "refresh", counting_refresh)
     hook = updatecheck.session_start_notice(
-        tmp_path, status_path=tmp_path / "missing.json"
+        tmp_path, source="/s", status_path=tmp_path / "missing.json"
     )
     assert await hook(_turn()) is None
     assert await hook(_turn()) is None
@@ -599,7 +606,9 @@ async def test_default_status_path_is_anchored_to_the_repo_not_the_cwd(
     monkeypatch.setattr(updatecheck, "_refreshing", False)
     refreshed: list[Path] = []
 
-    def recording_refresh(repo_dir: Path, *, status_path: Path) -> UpdateStatus | None:
+    def recording_refresh(
+        repo_dir: Path, *, source: str, status_path: Path
+    ) -> UpdateStatus | None:
         refreshed.append(status_path)
         return None
 
@@ -608,7 +617,7 @@ async def test_default_status_path_is_anchored_to_the_repo_not_the_cwd(
     (box / "data").mkdir(parents=True)
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    hook = updatecheck.session_start_notice(box)
+    hook = updatecheck.session_start_notice(box, source="/s")
     assert await hook(_turn()) is None  # no cache under the box yet
     await _drain()
     assert refreshed == [box / "data" / "update_status.json"]
