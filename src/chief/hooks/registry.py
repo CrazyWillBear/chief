@@ -8,7 +8,7 @@ Five kinds, each an async callable a package registers under its name:
 - ``post_tool`` ``(call, result) -> Annotate | Veto | None`` — screens a tool
   result before the model sees it (:mod:`chief.hooks.posttool`)
 - ``pre_tool`` ``(call, context, turn) -> Verdict | None`` — decides a
-  gray-zone call before the approved list and the card (:mod:`chief.hooks.pretool`)
+  gray-zone call before the card (:mod:`chief.hooks.pretool`)
 
 A package can also register owner slash ``command``s; boot hands them to the
 :class:`chief.commands.CommandSet` (a built-in name is never replaced).

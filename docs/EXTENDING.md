@@ -364,12 +364,12 @@ Rules that matter:
   attribution are trusted structure neither can forge: a fetched page cannot
   ship its own `<hook source="screener">` and impersonate the screener. Apart
   from those delimiters, an annotated payload reaches the model byte-for-byte.
-- A `pre_tool` hook decides a call the gate would otherwise card, **and** one
-  on the approved list ("always" / `"*"`) — never a `never`, `read_only`, or
-  `CORE_APPROVED` one. Return `Verdict.ALLOW` (run, no card), `DENY` (refuse,
-  no card), `ASK` (card, even for an approved tool), or None (no opinion: the
-  lists decide). The strictest verdict across packages wins; a raise, timeout,
-  or any other return counts as `ASK`. `turn.messages` is the live transcript
+- A `pre_tool` hook decides a call the gate would otherwise card — never one on
+  `never`, the safety floor or `gate.always_ask`, one core allows outright, an
+  approved one ("always" / `"*"`) or a `read_only` one. Return `Verdict.ALLOW`
+  (run, no card), `DENY` (refuse, no card), `ASK` (card), or None (no opinion:
+  the call is carded). The strictest verdict across packages wins; a raise,
+  timeout, or any other return counts as `ASK`. `turn.messages` is the live transcript
   and `turn.start` the index of the message that began the turn (messages
   injected mid-turn come after it); a user message's
   `sender` key (`owner`, `system`, `agent`; absent on old rows) is set by code
@@ -405,6 +405,7 @@ persist across commands. Notable behavior:
   It is a fast-fail heuristic, **not** a security boundary — the gate is.
 - The sentinel is randomized per process so command output can't spoof the
   boundary.
-- `shell` is not `read_only`, so it raises an approval card until "always allow".
+- `shell` runs with no card while sandboxed (no network); unsandboxed, it raises
+  an approval card until "always allow".
   It also carries `owner_send_guard`, blocking `imsg`/`osascript` commands that
   reference an owner handle (the iMessage echo-loop guard).

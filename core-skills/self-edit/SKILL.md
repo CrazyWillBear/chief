@@ -61,5 +61,7 @@ the restart it is parked until the owner logs in — when they ask to use it, ca
 
 The approval gate is config too (`gate.never` / `gate.approved` in
 `config.yaml`). If the owner asks for "full permissions", add `"*"` to
-`gate.approved` and `restart` — thereafter every tool auto-approves. Reverse it
-by removing `"*"` and restarting. Keep gates on unless the owner says otherwise.
+`gate.approved` and `restart` — thereafter every tool auto-approves, except
+that `gate.always_ask` tools and writes to safety files (config, classifiers,
+packages) still ask the owner every time. Reverse it by removing `"*"` and
+restarting. Keep gates on unless the owner says otherwise.

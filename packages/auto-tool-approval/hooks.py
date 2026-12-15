@@ -1,7 +1,7 @@
 """auto-tool-approval: a classifier answers tool calls instead of the owner.
 
 While auto mode is on for a thread, the ``pre_tool`` hook sends each gray-zone
-call (and each "always"-approved one) to the ``tool-approval`` classifier with
+call to the ``tool-approval`` classifier with
 the recent conversation, and returns ALLOW or DENY. A classifier failure asks
 the owner (a card), as does every call while the mode is off — the hook then
 abstains and the gate behaves exactly as without this package.

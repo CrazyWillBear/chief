@@ -24,8 +24,9 @@ The core stays small on purpose:
 - **Event bus, monitors, and schedules**: a monitor on a channel (a regex, a
   yes/no judgment, or a classifier) wakes the agent on matching events; cron and
   interval schedules cover recurring work.
-- **Tool gate**: code, not prompt. Never/approve lists, with an approval card for
-  anything in between. Fails closed.
+- **Tool gate**: code, not prompt. Never/approve lists, a few calls core allows
+  outright (the sandboxed shell among them), an approval card for anything in
+  between, and always one for changes to safety files. Fails closed.
 - **Budget**: an optional monthly spend cap with a warning threshold; at the
   cap it refuses turns, or drops to a `downgrade` model if you configure one.
 - **Audit log**: append-only, every tool call and approval.
