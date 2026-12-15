@@ -410,3 +410,30 @@ async def test_shell_guard_blocks_before_execution(tmp_path: Path) -> None:
     )
     assert "fine" in allowed
     await shell.aclose()
+
+
+async def test_cwd_follows_the_threads_shell(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    host = ShellHost(workdir=str(tmp_path), timeout=5.0, output_limit=10)
+    try:
+        assert await host.cwd("t") == str(tmp_path)  # no shell yet
+        await host.execute("t", "cd sub")
+        assert await host.cwd("t") == str(tmp_path / "sub")
+    finally:
+        await host.aclose()
+
+
+async def test_a_network_run_is_one_shot_in_its_directory(tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    host = ShellHost(workdir=str(tmp_path), timeout=5.0, output_limit=10_000)
+    try:
+        await host.execute("t", "export KEEP=1")
+        ran = await host.execute(
+            "t", 'export X=1; pwd; echo "[$KEEP]"', network_cwd=str(other)
+        )
+        assert ran.stdout == f"{other}\n[]"
+        after = await host.execute("t", 'pwd; echo "[$X]"')
+        assert after.stdout == f"{tmp_path}\n[]"
+    finally:
+        await host.aclose()
