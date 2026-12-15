@@ -882,6 +882,7 @@ def _box(tmp_path: Path, **overrides: object) -> CoreRules:
     defaults: dict[str, object] = {
         "instance": tmp_path,
         "floor_paths": (tmp_path / "config.yaml",),
+        "housekeeping": (tmp_path / "notes.md",),
         "always_ask": frozenset({"vault_rotate"}),
         "owner_handles": frozenset({"15551234567"}),
         "shell_offline": True,

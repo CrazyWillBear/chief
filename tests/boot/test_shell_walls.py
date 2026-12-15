@@ -74,6 +74,13 @@ def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
         code_dir() / "packages",
     } <= set(rules.floor_paths)
     assert set(rules.private) == {tmp_path / "secrets", *blocked, tmp_path / ".git"}
+    assert set(rules.housekeeping) == {
+        tmp_path / "skills",
+        tmp_path / "agents",
+        tmp_path / "data" / "memory",
+        tmp_path / "data" / "system.md",
+        tmp_path / "data" / "contacts.yaml",
+    }
     assert rules.owner_handles == {"15551234567"}
     assert rules.always_ask == {"vault_rotate"}
     assert rules.shell_offline

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
+from chief.agent.prompt import INSTRUCTIONS_PATH, SYSTEM_PROMPT_PATH
 from chief.agent.session_tools import register_session_tools
 from chief.agent.silent_tool import register_end_turn_silent_tool
 from chief.approval_tools import register_withdraw_tool
@@ -24,6 +25,7 @@ from chief.audit import AuditLog
 from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
 from chief.config_history import HISTORY_DIR
+from chief.contacts import CONTACTS_NAME
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
@@ -143,6 +145,15 @@ def core_rules(
         instance=root,
         # config.yaml and packages_dir even when missing at boot.
         floor_paths=(*read_only, root / "config.yaml", root / config.packages_dir),
+        # Memory, skills, prompts and contacts; schedules, sessions and
+        # monitors have their own tools. Anything else in the instance is judged.
+        housekeeping=(
+            root / config.skills_dir,
+            root / config.agents_dir,
+            root / INSTRUCTIONS_PATH.parent,
+            root / SYSTEM_PROMPT_PATH,
+            root / config.db_path.parent / CONTACTS_NAME,
+        ),
         private=(root / "secrets", *blocked, root / ".git"),
         always_ask=frozenset(config.gate_always_ask),
         owner_handles=frozenset(

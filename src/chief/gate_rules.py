@@ -29,7 +29,8 @@ class CoreRules:
     Attributes:
         instance: Directory the file tools resolve relative paths against.
         floor_paths: Safety files and dirs; writing one is owner-only.
-        private: Parts of the instance that are not housekeeping.
+        housekeeping: Where a file write is allowed outright.
+        private: Parts of ``housekeeping`` that are not.
         always_ask: Tools config marks owner-only (``gate.always_ask``).
         owner_handles: The owner's handles, normalized.
         shell_offline: Whether the shell is sandboxed off the network.
@@ -37,6 +38,7 @@ class CoreRules:
 
     instance: Path | None = None
     floor_paths: tuple[Path, ...] = ()
+    housekeeping: tuple[Path, ...] = ()
     private: tuple[Path, ...] = ()
     always_ask: frozenset[str] = frozenset()
     owner_handles: frozenset[str] = frozenset()
@@ -64,8 +66,8 @@ class CoreRules:
             call: The tool call; :meth:`owner_only` must have passed it first.
 
         Returns:
-            True for the offline shell, housekeeping, exa search, a message to
-            the owner, and a file write inside the instance outside ``private``.
+            True for the offline shell, the housekeeping tools, exa search, a
+            message to the owner, and a file write in ``housekeeping``.
         """
         if call.name == "shell":
             return self.shell_offline
@@ -75,9 +77,9 @@ class CoreRules:
             to = call.arguments.get("to")
             return isinstance(to, str) and normalize_handle(to) in self.owner_handles
         target = self._target(call)
-        if target is None or self.instance is None:
+        if target is None:
             return False
-        return is_within(target, (self.instance,)) and not is_within(
+        return is_within(target, self.housekeeping) and not is_within(
             target, self.private
         )
 

@@ -22,6 +22,7 @@ def _rules(tmp_path: Path, **overrides: object) -> CoreRules:
             instance / "classifiers",
             instance / "packages",
         ),
+        "housekeeping": (instance / "data" / "memory", instance / "skills"),
         "private": (instance / "secrets", instance / ".git"),
         "owner_handles": frozenset({"15551234567"}),
         "always_ask": frozenset({"vault_rotate"}),
@@ -49,13 +50,31 @@ def test_send_msg_to_owner_handle_only(tmp_path: Path) -> None:
         assert not rules.allowed_outright(_call("send_msg", **arguments)), arguments
 
 
-def test_instance_file_writes_outright_except_private(tmp_path: Path) -> None:
+def test_only_housekeeping_file_writes_are_outright(tmp_path: Path) -> None:
     rules = _rules(tmp_path)
-    assert rules.allowed_outright(_call("write_file", path="notes.md", content=""))
-    for path in ("secrets/k", ".git/hooks/post-commit", str(tmp_path / "out.txt")):
+    for path in ("data/memory/facts/x.md", "skills/x/SKILL.md"):
+        assert rules.allowed_outright(_call("write_file", path=path)), path
+    others = (
+        "notes.md",
+        "data/installed.yaml",
+        "data/audit.jsonl",
+        "data/hooks/auto-tool-approval/modes.json",
+        "data/google-workspace/server/main.py",
+        "data/memory/../installed.yaml",
+        "secrets/k",
+        ".git/hooks/post-commit",
+        str(tmp_path / "out.txt"),
+    )
+    for path in others:
         assert not rules.allowed_outright(_call("write_file", path=path)), path
     assert not rules.allowed_outright(_call("write_file"))
     assert not CoreRules().allowed_outright(_call("write_file", path="notes.md"))
+
+
+def test_private_dirs_inside_housekeeping_are_not_outright(tmp_path: Path) -> None:
+    keys = tmp_path / "instance" / "skills" / "keys"
+    rules = _rules(tmp_path, private=(keys,))
+    assert not rules.allowed_outright(_call("write_file", path="skills/keys/k"))
 
 
 def test_safety_writes_are_floor(tmp_path: Path) -> None:

@@ -1,11 +1,12 @@
 """File tools: full-filesystem read/grep (read-only) and write/edit (gated)."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
 from chief.provider.base import ToolCall
-from chief.tools import ToolRegistry
+from chief.tools import ToolRegistry, files
 from chief.tools.files import is_within, register_file_tools
 
 
@@ -208,3 +209,26 @@ def test_is_within_outside_is_false(tmp_path: Path) -> None:
     (tmp_path / "root").mkdir()
     assert not is_within(tmp_path / "other" / "x", (tmp_path / "root",))
     assert not is_within(tmp_path / "root" / ".." / "x", (tmp_path / "root",))
+
+
+async def test_read_file_refuses_a_link_swapped_in_after_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = tmp_path / "secrets" / "key"
+    secret.parent.mkdir()
+    secret.write_text("sk-hidden")
+    plain = tmp_path / "plain.txt"
+    plain.write_text("harmless")
+    check = files._is_hidden
+
+    def check_then_swap(path: Path, hidden: Sequence[Path]) -> bool:
+        answer = check(path, hidden)
+        plain.unlink()
+        plain.symlink_to(secret)
+        return answer
+
+    monkeypatch.setattr(files, "_is_hidden", check_then_swap)
+
+    result = await call(tmp_path, "read_file", path="plain.txt")
+
+    assert result.startswith("error: cannot read")

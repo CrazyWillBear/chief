@@ -16,6 +16,9 @@ from chief.policy import normalize_handle
 
 logger = logging.getLogger(__name__)
 
+#: The roster's file name in the data dir.
+CONTACTS_NAME = "contacts.yaml"
+
 
 class Roster:
     """Looks up display names for handles in the contacts file."""
