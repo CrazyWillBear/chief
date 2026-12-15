@@ -4,9 +4,9 @@
 **full filesystem** the OS user can see, not just the repo. There is no grep
 tool: searching goes through the gated ``shell``. ``write_file`` and
 ``edit_file`` mutate any path the user can write — no repo confinement
-(``.git``/``data``/off-repo all included). Edits are inert until ``restart``
-runs the done-check and reboots; the approval gate is the only guard on where
-writes land (guardrails: #197).
+(``.git``/``data``/off-repo all included). Edits to config, packages and
+prompts are inert until a ``restart`` loads them; the approval gate is the only
+guard on where writes land (guardrails: #197).
 
 The one hard carve-out is on *reading*: nothing under the instance's ``secrets/``
 or a ``shell.blocked_paths`` dir comes back through read_file or edit_file —
@@ -44,8 +44,8 @@ _WRITE_SPEC = ToolSpec(
     name="write_file",
     description=(
         "Write `content` to `path`, replacing it whole and creating parent "
-        "dirs. Writes anywhere you have permission. The change is inert until "
-        "you `restart` (which runs the done-check and reboots into it)."
+        "dirs. Writes anywhere you have permission. Config, package and prompt "
+        "changes are inert until you `restart`."
     ),
     parameters={
         "type": "object",
@@ -59,7 +59,7 @@ _EDIT_SPEC = ToolSpec(
     description=(
         "Replace every occurrence of `old` with `new` in `path` — a targeted "
         "edit that leaves the rest of the file untouched. Errors if `old` is "
-        "absent. Inert until you `restart`."
+        "absent. Config, package and prompt changes are inert until you `restart`."
     ),
     parameters={
         "type": "object",

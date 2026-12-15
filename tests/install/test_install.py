@@ -511,9 +511,9 @@ def test_notice_names_both_releases_and_tells_chief_it_updates_itself() -> None:
     assert "never update yourself" not in line
 
 
-def test_notice_handles_a_box_with_no_recorded_release() -> None:
+def test_notice_handles_a_box_on_an_untagged_commit() -> None:
     line = updatecheck.notice(UpdateStatus("", "v0.4.0", time.time()))
-    assert line is not None and "unrecorded" in line
+    assert line is not None and "untagged commit" in line
 
 
 def test_read_status_treats_corrupt_or_missing_cache_as_no_news(

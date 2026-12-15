@@ -76,7 +76,7 @@ class IMessageAdapter(Adapter):
             owner_handles: The owner's handles.
             poll_seconds: Delay between polls.
             run_jxa: Runs a JXA script for sending.
-            restart: Boundary fired after each turn, if a self-edit asked for one.
+            restart: Boundary fired after each turn, if a restart was asked for.
             resolve_approval: Returns True when a message answers a pending
                 approval card, consuming it.
             inject: Offers a message to its thread's running turn.
@@ -177,7 +177,7 @@ class IMessageAdapter(Adapter):
         """
         # The cursor is persisted at READ, before the turn runs: a crash drops
         # that row rather than answering it twice (at-most-once); graceful
-        # self-edit restarts drain instead. Dedicated mode polls with an EMPTY
+        # restarts drain instead. Dedicated mode polls with an EMPTY
         # scope, so the self-chat clause matches nothing and only real inbound
         # rows qualify.
         scope = frozenset() if self._dedicated else self._owner_handles

@@ -11,6 +11,6 @@ Screening is prompt policy, not code — one skill file, nothing to configure.
 2. The script records the install in `data/installed.yaml` (via
    `chief.registry_apply`); if you copied by hand instead, run
    `uv run --project "$CHIEF_CODE" python -m chief.registry_apply screening` yourself.
-3. `restart` — the done-check runs and the skill goes live.
+3. `restart` — the skill goes live.
 4. Read the installed `skills/screening/SKILL.md` once so its rules are fresh
    this session. That's all.

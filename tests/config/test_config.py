@@ -201,7 +201,7 @@ def test_openai_backend_without_base_url_fails_boot(tmp_path: Path) -> None:
 def test_legacy_backend_sampling_keys_are_ignored_with_one_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A box's config still carries these from an old self-edit; sampling now
+    # A box's config still carries these from an old on-box edit; sampling now
     # lives on each alias, and an unknown key must never fail the boot.
     (tmp_path / "config.yaml").write_text(
         "provider_backends:\n"

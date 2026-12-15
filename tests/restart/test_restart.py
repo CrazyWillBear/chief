@@ -1,0 +1,165 @@
+"""The plain restart: drain turns, exec, report back on the requesting thread."""
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+from chief.audit import AuditLog
+from chief.config import ConfigError
+from chief.provider.base import ToolCall
+from chief.restart.controller import RestartController
+from chief.restart.notice import (
+    NOTICE_PATH,
+    NOTICE_TTL_SECONDS,
+    RestartNotice,
+    take_restart_notice,
+    write_restart_notice,
+)
+from chief.restart.tool import register_restart_tool
+from chief.tools import ToolContext, ToolRegistry
+
+
+class RestartSpy:
+    """Stands in for RestartController.request (which takes the notice)."""
+
+    def __init__(self) -> None:
+        self.called = False
+        self.notice: RestartNotice | None = None
+
+    def __call__(self, notice: RestartNotice | None = None) -> None:
+        self.called = True
+        self.notice = notice
+
+
+# --- the restart tool -------------------------------------------------------
+
+
+async def test_restart_tool_requests_a_restart_for_the_calling_thread(
+    tmp_path: Path,
+) -> None:
+    registry, spy = ToolRegistry(), RestartSpy()
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    register_restart_tool(registry, spy, audit, validate_config=lambda: None)
+    result = await registry.dispatch(
+        ToolCall(id="1", name="restart", arguments={"reason": "load config"}),
+        ToolContext(thread_key="web:main", channel="web"),
+    )
+    assert result.startswith("restarting")
+    assert spy.notice == RestartNotice("web", "web:main", "load config")
+    entries = [
+        json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()
+    ]
+    assert [e["kind"] for e in entries] == ["restart"]
+
+
+async def test_restart_tool_refuses_when_the_live_config_fails_to_load(
+    tmp_path: Path,
+) -> None:
+    # A bad config.yaml would crash-loop the boot, and nothing rolls it back.
+    def bad_config() -> object:
+        raise ConfigError("owner_handles must be a quoted handle")
+
+    registry, spy = ToolRegistry(), RestartSpy()
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    register_restart_tool(registry, spy, audit, validate_config=bad_config)
+    result = await registry.dispatch(
+        ToolCall(id="1", name="restart", arguments={}),
+        ToolContext(thread_key="web:main", channel="web"),
+    )
+    assert result.startswith("error: config.yaml")
+    assert "quoted handle" in result
+    assert not spy.called
+
+
+# --- restart notice and controller ------------------------------------------
+
+
+async def test_controller_writes_the_notice_only_at_reboot_time(
+    tmp_path: Path,
+) -> None:
+    """The disk write and the re-exec must be adjacent, not a drain apart."""
+    at_reboot: list[bool] = []
+    controller = RestartController(
+        lambda: at_reboot.append((tmp_path / NOTICE_PATH).exists()),
+        instance_dir=tmp_path,
+    )
+    controller.request(RestartNotice("cli", "cli:t", "reload"))
+    # Requested, turn still running: nothing on disk for a stray reboot yet.
+    assert not (tmp_path / NOTICE_PATH).exists()
+    await controller.fire_if_requested()
+    assert at_reboot == [True]
+    notice = take_restart_notice(tmp_path)
+    assert notice is not None
+    assert notice.thread_key == "cli:t"
+    assert notice.text() == "✅ restart success — back up (reload)"
+
+
+async def test_controller_without_a_notice_writes_nothing(tmp_path: Path) -> None:
+    controller = RestartController(lambda: None, instance_dir=tmp_path)
+    controller.request()
+    await controller.fire_if_requested()
+    assert take_restart_notice(tmp_path) is None
+
+
+def test_stale_notice_is_dropped_unread(tmp_path: Path) -> None:
+    """A reboot that never happened must not congratulate a later one."""
+    write_restart_notice(tmp_path, RestartNotice("imessage", "+1555", "old news"))
+    path = tmp_path / NOTICE_PATH
+    data = json.loads(path.read_text())
+    data["written_at"] = time.time() - (NOTICE_TTL_SECONDS + 1)
+    path.write_text(json.dumps(data))
+    assert take_restart_notice(tmp_path) is None
+    # Dropped, not left to be claimed by the boot after this one either.
+    assert not path.exists()
+
+
+def test_fresh_notice_survives_the_ttl_check(tmp_path: Path) -> None:
+    write_restart_notice(tmp_path, RestartNotice("cli", "cli:t", "just now"))
+    assert take_restart_notice(tmp_path) is not None
+
+
+def test_unreadable_notice_is_consumed_not_raised(tmp_path: Path) -> None:
+    path = tmp_path / NOTICE_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json")
+    assert take_restart_notice(tmp_path) is None
+    assert not path.exists()
+
+
+async def test_restart_controller_drains_active_turns_before_firing() -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    await controller.enter_turn()
+    controller.request()
+    fire = asyncio.create_task(controller.fire_if_requested())
+    await asyncio.sleep(0.01)
+    assert not fired
+    controller.leave_turn()
+    await asyncio.wait_for(fire, 1)
+    assert fired == [True]
+
+
+async def test_restart_controller_holds_new_turns_once_requested() -> None:
+    controller = RestartController(lambda: None)
+    controller.request()
+    entering = asyncio.create_task(controller.enter_turn())
+    await asyncio.sleep(0.01)
+    assert not entering.done()
+    entering.cancel()
+
+
+async def test_restart_controller_times_out_a_stuck_turn() -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True), drain_timeout=0.02)
+    await controller.enter_turn()
+    controller.request()
+    await asyncio.wait_for(controller.fire_if_requested(), 1)
+    assert fired == [True]
+
+
+async def test_restart_controller_noop_without_request() -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    await controller.fire_if_requested()
+    assert fired == []

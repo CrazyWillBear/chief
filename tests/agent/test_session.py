@@ -18,7 +18,7 @@ from chief.provider.base import (
     ToolSpec,
 )
 from chief.provider.sampling import SamplingPolicy
-from chief.selfedit.recovery import RestartController
+from chief.restart.controller import RestartController
 from chief.tools import Tool, ToolRegistry
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.provider.test_sampling import Backend, refuse_effort_except

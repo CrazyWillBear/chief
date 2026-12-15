@@ -1,9 +1,9 @@
 """The done-check's mypy scope leaves untracked instance data alone.
 
-The self-edit seatbelt runs ``uv run mypy .`` on a box. ``skills/`` there is
-untracked instance data seeded from ``core-skills/`` plus whatever packages
-installed (their scripts are type-checked in their own repo); if mypy walks
-it, one package's script can turn every self-edit restart red.
+A dev clone run as its own instance holds ``skills/``: untracked instance data
+seeded from ``core-skills/`` plus whatever packages installed (their scripts are
+type-checked in their own repo). If mypy walks it, one package's script can turn
+the done-check red.
 """
 
 import tomllib

@@ -3,7 +3,7 @@
 A hook is handed exactly this — its provider, the model roster, its own sliced
 config, a private data dir, a package-scoped logger, the budget, and the
 classifier primitive. There is deliberately no access to sessions, the gate, or
-the self-edit pipeline: hooks contribute per-turn context and observe finished
+the restart: hooks contribute per-turn context and observe finished
 turns, they do not steer the daemon.
 """
 

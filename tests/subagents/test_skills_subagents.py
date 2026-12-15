@@ -215,7 +215,7 @@ async def test_a_subagent_can_never_restart_or_revert_the_daemon() -> None:
     # A detached run has no turn boundary to fire the restart at: request()
     # would close turn admission and nothing would ever exec — a wedge.
     registry = echo_registry()
-    for name in ("restart", "revert_edits"):
+    for name in ("restart",):
         registry.register(
             Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
         )

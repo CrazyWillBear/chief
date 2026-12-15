@@ -1,8 +1,7 @@
 # Non-secret core configuration TEMPLATE (committed). The first-run wizard copies
 # this to config.yaml, which is install-local state (gitignored) — the wizard and
 # the agent (via edit_file + restart) write config.yaml in place. It stays out of
-# the tracked tree, so restarts never commit it. Edit the live install's
-# config.yaml, not this file. Secrets live in secrets/ or env — never here. Core
+# the tracked tree. Edit the live install's config.yaml, not this file. Secrets live in secrets/ or env — never here. Core
 # ships a deliberately small set of keys; packages bring their own.
 #
 # Env overrides: CHIEF_DB_PATH, CHIEF_SOCKET_PATH, CHIEF_MAX_CONCURRENT_SESSIONS,
@@ -222,14 +221,12 @@ compaction:
   windows: {}
   #   opus: 200000
 
-# Keeping yourself current. Chief applies a new core release *onto* its own
-# self-edits as an ordinary turn (the `self-update` skill), then restarts under
-# the usual done-check seatbelt — so an update is never a checkout and never
-# discards what chief has changed about itself.
+# Keeping yourself current. Chief fast-forwards to a new core release as an
+# ordinary turn (the `self-update` skill), then restarts into it.
 #   autonomy: what a SCHEDULED update may do with nobody present.
 #     off        — manual only; a schedule fires and does nothing but say so.
-#     clean-only — apply clean updates; ask the owner on a collision (default).
-#     full       — resolve collisions unattended and report afterwards.
+#     clean-only — update unattended (default).
+#     full       — the same as clean-only.
 #     Asking chief directly always works, whatever this is set to.
 #   schedule: cron spec (UTC) for chief's own update check; "" = none. This key
 #     is the source of truth — chief re-creates the schedule from it — so turn

@@ -7,7 +7,7 @@ A restart doesn't wait for subagents and they aren't resumable, so just before
 the exec the pool's live runs are written here; the fresh daemon takes the file
 once it serves and wakes each parent with its notice, so the parent can decide
 whether to respawn. Stamped and dropped past :data:`NOTICES_TTL_SECONDS` like
-the restart notice (``chief.selfedit.notice``), so a file an exec never
+the restart notice (``chief.restart.notice``), so a file an exec never
 followed can't be claimed by some later, unrelated boot.
 """
 

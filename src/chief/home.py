@@ -8,12 +8,18 @@ checkout.
 
 import os
 import shutil
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
+
+from chief.gitrun import run_git
 
 HOME_ENV = "CHIEF_HOME"
 #: The instance directory's name under the home of the account chief runs as.
 INSTANCE_DIRNAME = ".chief"
+
+#: Bound on the local git reads seeding makes.
+_GIT_TIMEOUT_SECONDS = 60.0
 
 #: Tracked source dir in the checkout -> the instance dir it is copied into.
 _SEEDS = (("core-skills", "skills"), ("core-classifiers", "classifiers"))
@@ -59,7 +65,9 @@ def enter_home() -> Path:
 def seed_instance(code: Path, home: Path) -> list[str]:
     """Lay out the instance and copy in core's skills and classifiers.
 
-    An existing file is never overwritten: it may be chief's own edit.
+    An existing file may be chief's own edit, so it is overwritten only when it
+    is byte for byte an older version core shipped: nobody edited that, and it
+    goes on describing what core no longer does.
 
     Args:
         code: The checkout holding the source copies.
@@ -80,9 +88,44 @@ def seed_instance(code: Path, home: Path) -> list[str]:
             if not original.is_file() or relative == Path("README.md"):
                 continue
             target = home / target_name / relative
-            if target.exists():
+            if target.exists() and (
+                target.read_bytes() == original.read_bytes()
+                # The second path is where these were tracked before the move.
+                or not _shipped_before(
+                    code,
+                    target,
+                    f"{source_name}/{relative.as_posix()}",
+                    f"{target_name}/{relative.as_posix()}",
+                )
+            ):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(original, target)
             seeded.append(f"{target_name}/{relative.as_posix()}")
     return seeded
+
+
+def _shipped_before(code: Path, copy: Path, *paths: str) -> bool:
+    """Tell whether a file is a version the checkout once tracked at ``paths``.
+
+    False when git cannot say, so the copy is kept.
+    """
+    log = ("log", "--full-history", "-m", "--raw", "--no-abbrev", "--no-renames")
+    try:
+        blob, history = (
+            run_git(code, *args, timeout=_GIT_TIMEOUT_SECONDS)
+            for args in (
+                ("hash-object", "--no-filters", str(copy.absolute())),
+                (*log, "--format=", "--", *paths),
+            )
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if blob.returncode or history.returncode:
+        return False
+    # ``:<mode> <mode> <old blob> <new blob> <status>\t<path>``
+    return any(
+        line.split()[3] == blob.stdout.strip()
+        for line in history.stdout.splitlines()
+        if line
+    )

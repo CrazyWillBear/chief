@@ -128,7 +128,7 @@ the `tool-approval` classifier answers ALLOW/DENY. What keeps it honest:
 - A classifier failure is ASK (a card), never an allow.
 
 Accepted by the owner, not defended: there is **no hard floor** — in auto mode
-the judge alone decides self-edit, restart, config edits, sends to other
+the judge alone decides file edits, restart, config edits, sends to other
 people, and edits to its own prompt (`classifiers/tool-approval.md`) or mode
 file. Put anything that must never run unasked in `gate.never`. TypeSafe, when
 configured, receives the owner's recent messages, the call's arguments, and
@@ -177,7 +177,7 @@ outcome into the thread as a `system` message that starts a turn
 - **`withdraw_approval(card_id)`**, only for a card of the calling thread —
   nothing runs and nothing is delivered.
 
-An approved `restart` or self-edit fires its restart from that wake, so its
+An approved `restart` fires from that wake, so its
 result is delivered after the reboot.
 
 **Every other card blocks** (`ApprovalBroker.ask`): a gate card on a `cli` or
@@ -387,7 +387,7 @@ message only its parent. Every `send_msg` writes a `peer_message` audit line
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its definition's
-allowlist; `spawn_agent`, `restart` and `revert_edits` never are. `finish` never reaches the gate (it only ends
+allowlist; `spawn_agent` and `restart` never are. `finish` never reaches the gate (it only ends
 the run).
 
 ## Audit — `audit.py`
@@ -452,7 +452,7 @@ Advisory non-blocking `flock` on `<data_dir>/chief.lock`. Prevents two daemons o
 one data dir double-polling `chat.db` and answering every iMessage twice.
 
 `flock` was chosen over a PID file because the OS releases it when the holder
-exits — SIGKILL, crash, or the self-edit `execv` that replaces the image — so a
+exits — SIGKILL, crash, or the restart `execv` that replaces the image — so a
 dead daemon can never wedge the next boot. No stale-PID liveness dance.
 
 **The easiest way to break this module:** the returned handle must stay alive for
@@ -463,9 +463,8 @@ it, which silently disables the entire guard.
 
 Ordering: acquired after `load_config()` (needed for the path) but before
 `build_app` and `app.start()`. Nothing that touches the DB or polls a channel may
-run before it. `AlreadyRunning` is caught *before* the generic handler, so a lock
-collision does not trigger the self-edit rollback path — a second instance is not
-evidence of a bad self-edit.
+run before it. `AlreadyRunning` exits with a plain message rather than a
+traceback.
 
 ## Web auth — `web/auth.py`
 
@@ -610,10 +609,10 @@ that raises anyway (written by hand, or predating this check) is logged and
 skipped per schedule, so it cannot starve the schedules after it.
 
 **Both shell paths carry the same guards.** `shell_guards` (today: the iMessage
-`owner_send_guard` echo-loop seatbelt) are wired into the `shell` tool *and*, via
+`owner_send_guard` echo-loop guard) are wired into the `shell` tool *and*, via
 `guarded_runner`, into the unattended runner cron fires. A refused command never
 reaches the shell; it returns exit code 126 and is logged. Reaching
-`ShellService.run` directly bypasses the seatbelts — always wrap it.
+`ShellService.run` directly bypasses the guards — always wrap it.
 
 ## The account boundary — chief as its own system user (#286)
 
@@ -624,8 +623,8 @@ is where several of the trust claims above actually get teeth.
 
 What the boundary buys:
 
-- **Chief's shell tool, self-edit and file access carry chief's authority, not
-  the owner's.** Before, "chief made a mistake" and "the owner's home directory
+- **Chief's shell tool and file access carry chief's authority, not the
+  owner's.** Before, "chief made a mistake" and "the owner's home directory
   is gone" were the same event.
 - **The owner cannot read chief's credentials without escalating.** The tree
   and the instance dir (chief's `~/.chief`) are owned by chief and shared with
@@ -688,7 +687,7 @@ cannot reach the owner" is not, and this document does not claim it. Closing
 that would mean re-execing the launcher under `sudo -u chief`, which is not what
 ships today.
 
-The corollary: **treat the tree as chief's code, not yours.** Read a self-edit
+The corollary: **treat the tree as chief's code, not yours.** Read any local
 diff before running anything in that directory, the same way you would a pull
 request from a stranger.
 

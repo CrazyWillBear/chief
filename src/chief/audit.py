@@ -1,6 +1,6 @@
 """Append-only audit log: every tool call and gate decision, as JSONL.
 
-Non-negotiable for debugging a self-editing agent — if it did something,
+Non-negotiable for debugging an agent that changes itself — if it did something,
 the line is here.
 """
 

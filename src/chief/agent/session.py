@@ -102,7 +102,7 @@ class Session:
             downgrade_model: Model used once the budget is exhausted; without
                 it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
-            restart_gate: Brackets turns for self-edit restarts.
+            restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from, noted in the prompt.
             soul_reader: Returns the soul text, read fresh each turn.
             hooks: Hook registry run around turns, if any.

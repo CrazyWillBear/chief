@@ -28,7 +28,7 @@ tool-result frames. Via the public ``tapped()``, it also gets an out-of-turn
 approval card ``gate_surface`` raises (#267); what becomes of a parked call
 arrives through ``wake``.
 
-Every owner/system message is recorded in flight (``chief.selfedit.inflight``)
+Every owner/system message is recorded in flight (``chief.restart.inflight``)
 from ``handle`` (or the caller's enqueue) until it is answered, so a process
 death can't lose it; ``replay`` and ``hold`` serve the next boot's resume.
 
@@ -65,7 +65,7 @@ from chief.strangers import StrangerLog
 
 
 class Tracker(Protocol):
-    """The in-flight record (``chief.selfedit.inflight.InflightLog``)."""
+    """The in-flight record (``chief.restart.inflight.InflightLog``)."""
 
     def track(
         self,
@@ -194,7 +194,7 @@ class Dispatcher:
         """Record a message the moment chief holds it.
 
         A death before it is answered then can't lose it (see
-        ``chief.selfedit.inflight``). Only owner and system messages are
+        ``chief.restart.inflight``). Only owner and system messages are
         recorded: a stranger's never runs a turn, so it is never replayed as one.
 
         Args:
@@ -217,7 +217,7 @@ class Dispatcher:
     def hold(self, threads: list[str]) -> None:
         """Queue new messages on these threads behind their boot resume.
 
-        Held until ``release`` (see ``chief.selfedit.resume``).
+        Held until ``release`` (see ``chief.restart.resume``).
 
         Args:
             threads: Thread keys being resumed.
@@ -313,7 +313,7 @@ class Dispatcher:
     ) -> None:
         """Run one turn for an inbound message and send the reply back.
 
-        A self-edit turn requests a restart mid-turn; the execv fires here,
+        A ``restart`` call asks for the exec mid-turn; the execv fires here,
         after the reply is sent, so it's never lost. Every outcome but a cancel
         (the daemon going down) ends the message's in-flight record.
 
@@ -344,7 +344,7 @@ class Dispatcher:
             message: The message to run.
         """
         # A parked call settles outside any turn and may have requested a restart
-        # (``restart``, a self-edit). The next turn's admission would block on it,
+        # (``restart``). The next turn's admission would block on it,
         # and only a finished turn fires it, so it has to fire here.
         ticket = self.track(message)
         if self._restart is not None:
@@ -352,7 +352,7 @@ class Dispatcher:
         await self.handle(message, ticket=ticket)
 
     async def replay(self, message: Message, ticket: TurnTicket) -> None:
-        """Run a message a death killed (see ``chief.selfedit.resume``).
+        """Run a message a death killed (see ``chief.restart.resume``).
 
         It was approval-checked and published before it was recorded, so
         neither runs again; the command stage does (a queued ``/clear`` is

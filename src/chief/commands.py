@@ -26,7 +26,7 @@ CommandHandler = Callable[[str, Message], Awaitable[str]]
 
 
 class CommandSet:
-    """The built-in owner commands; packages/self-edit can register more."""
+    """The built-in owner commands; packages can register more."""
 
     def __init__(
         self,

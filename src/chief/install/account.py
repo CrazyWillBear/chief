@@ -119,7 +119,7 @@ def _vacant_step(moved: Path) -> Step:
 def _git_steps(tree: Path, user: str, email: str) -> tuple[Step, ...]:
     return (
         Step(
-            "give chief a git identity (self-edit commits fail without one)",
+            "give chief a git identity (git commits fail without one)",
             ("git", "config", "--global", "user.name", user),
             run_as=user,
         ),

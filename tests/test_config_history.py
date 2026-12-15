@@ -1,8 +1,7 @@
 """Snapshots of every config.yaml that booted healthy.
 
-The seatbelt is git, and git only restores what it tracks — ``config.yaml`` is
-gitignored, so a bad config write has no undo. These tests pin the recovery
-path that replaces it.
+``config.yaml`` is untracked, so git gives a bad config write no undo. These
+tests pin the recovery path that replaces it.
 """
 
 from datetime import UTC, datetime
@@ -159,8 +158,7 @@ def test_snapshot_compares_bytes_not_text(tmp_path: Path) -> None:
 
 def test_record_config_survives_an_unwritable_history_dir(tmp_path: Path) -> None:
     """The boot calls this once it is already proven healthy, so a filesystem
-    problem here must be logged and dropped — never turned into a crash that
-    the rollback path would then read as a bad self-edit."""
+    problem here must be logged and dropped — never turned into a crash."""
     from chief.entrypoint import record_config
 
     config = write_config(tmp_path, "models:\n  default: qwen\n")

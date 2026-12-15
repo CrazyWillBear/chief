@@ -3,9 +3,8 @@
 # Screening is prompt policy, not code — there is nothing else to do here.
 # Interactive steps (read the skill once after install) stay in INSTALL.md.
 #
-# The done-check gates the restart, but config.yaml is outside git — a bad
-# config write is NOT rolled back (the pre-restart config gate is the only
-# protection).
+# config.yaml is outside git and nothing rolls a write back: `restart` refusing
+# a config that fails to load is the only protection.
 #
 # Sources come from this script's own dir; everything is written under the
 # cwd, the instance dir (~/.chief).

@@ -61,7 +61,7 @@ def validate_mcp_servers(manifest: Path, mcp_servers: object) -> list[str]:
 
     It must map names to mappings, each setting exactly one of ``url`` or
     ``command`` in the shape ``McpServerSpec`` expects (``ServerConfig``'s own
-    rule). A malformed block fails the done-check and is rolled back.
+    rule). A malformed block fails the done-check.
 
     Args:
         manifest: Manifest path, used to label each problem.

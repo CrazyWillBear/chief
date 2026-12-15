@@ -18,7 +18,7 @@ import httpx
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.entrypoint import report_restart
-from chief.selfedit.notice import RestartNotice, write_restart_notice
+from chief.restart.notice import RestartNotice, write_restart_notice
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 

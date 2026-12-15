@@ -11,7 +11,7 @@ skill covers that.
 1. Run `bash <pkg>/install.sh` with the `shell` tool. It copies
    the skill + scripts to `skills/watchers/`, creates `data/watcher-state/`,
    and records the install in the registry (`chief.registry_apply`).
-2. `restart` — the guarded commit brings the skill live.
+2. `restart` — the skill goes live.
 3. Verify: run the RSS watcher twice against any feed, e.g.
    `uv run --project "$CHIEF_CODE" python skills/watchers/scripts/watch_rss.py --name install-test
    --url https://hnrss.org/frontpage`. First run prints nothing (baseline);

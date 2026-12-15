@@ -17,7 +17,7 @@ from chief.adapters.imessage import BOT_PREFIX, IMessageAdapter
 from chief.adapters.imessage_send import owner_send_guard
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
-from chief.selfedit.recovery import RestartController
+from chief.restart.controller import RestartController
 
 OWNER = "+15550001111"
 CHIEF = "chief@example.com"  # chief's own Apple ID handle (dedicated mode)
@@ -138,7 +138,7 @@ class Harness:
         self.jxa_calls: list[tuple[str, tuple[str, ...]]] = []
         self.cursor_path = tmp_path / "cursor"
         self.restart: RestartBoundary | None = None
-        # Optional hook run inside on_message — a self-edit turn requesting a
+        # Optional hook run inside on_message — a turn requesting a
         # restart is modelled by having it call ``controller.request()``.
         self.on_deliver: Callable[[Message], Awaitable[None]] | None = None
         # Optional poll-stage approval resolver (dispatcher.resolve_approval).
@@ -585,10 +585,10 @@ async def test_cursor_persists_across_restarts(tmp_path: Path) -> None:
     assert [m.text for m in harness.delivered] == ["first", "second"]
 
 
-async def test_selfedit_row_saves_cursor_before_restart_no_double_send(
+async def test_restart_row_saves_cursor_before_restart_no_double_send(
     tmp_path: Path,
 ) -> None:
-    """A self-edit row execs a restart. The cursor must be persisted BEFORE the
+    """A row whose turn execs a restart. The cursor must be persisted BEFORE the
     execv, so re-polling after the (fake) restart does NOT re-deliver the row —
     otherwise chief answers the same message a second time (the double-send)."""
     harness = Harness(tmp_path)
@@ -602,14 +602,14 @@ async def test_selfedit_row_saves_cursor_before_restart_no_double_send(
         controller.request()
 
     harness.on_deliver = request_restart
-    harness.store.add_message(OWNER, "self-edit please", from_me=1, chat=OWNER)
+    harness.store.add_message(OWNER, "restart please", from_me=1, chat=OWNER)
 
     adapter = harness.adapter()
     await adapter.poll_once()
     await adapter.drain()
 
     # Delivered once; the cursor was already durable when the restart fired.
-    assert [m.text for m in harness.delivered] == ["self-edit please"]
+    assert [m.text for m in harness.delivered] == ["restart please"]
     assert cursor_at_restart == [harness.cursor_path.read_text()]
     assert harness.cursor_path.read_text() != "0"
 
@@ -621,7 +621,7 @@ async def test_selfedit_row_saves_cursor_before_restart_no_double_send(
     await reborn.stop()
     await reborn.poll_once()
     await reborn.drain()
-    assert [m.text for m in harness.delivered] == ["self-edit please"]
+    assert [m.text for m in harness.delivered] == ["restart please"]
 
 
 async def test_slow_thread_does_not_block_other_thread(tmp_path: Path) -> None:

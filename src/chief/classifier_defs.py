@@ -142,7 +142,7 @@ def validate(root: Path) -> list[str]:
         One message per problem; empty means each file has YAML frontmatter with
         a non-empty name, description and labels list, plus a non-empty body.
     """
-    # The self-edit done-check calls this, so a bogus write is rolled back.
+    # The done-check calls this, so a bogus definition fails it.
     problems: list[str] = []
     for path in sorted(root.glob("*.md")):
         if path.name == "README.md":

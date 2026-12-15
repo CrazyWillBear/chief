@@ -2,7 +2,7 @@
 # Deterministic install for obsidian-memory: copy the skill verbatim and write
 # the obsidian_memory config block. The interactive/customizable parts (vault
 # mode, sync choice, layout, index scope, read-only vs writable paths) and the
-# Python-dependency self-edit that pulls in the vector stack are NOT here — the
+# Python-dependency step that pulls in the vector stack are NOT here — the
 # agent does them from INSTALL.md.
 #
 # Parameters (env):
@@ -14,9 +14,8 @@
 #                   fast/cheap OpenRouter model). Only applied on first install,
 #                   when the classifier def is seeded — never overwrites edits.
 #
-# The done-check gates the restart, but config.yaml is outside git — a bad
-# config write is NOT rolled back (the pre-restart config gate is the only
-# protection).
+# config.yaml is outside git and nothing rolls a write back: `restart` refusing
+# a config that fails to load is the only protection.
 #
 # Sources come from this script's own dir; everything is written under the
 # cwd, the instance dir (~/.chief).

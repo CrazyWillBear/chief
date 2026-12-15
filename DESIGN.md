@@ -27,15 +27,16 @@ comes as packages. Linux gets the same core, just without the macOS defaults.
 3. **Behavior is policy, safety is code.** The tool gate (never/approve lists,
    approval cards) is code-enforced. Everything behavioral — how to treat strangers,
    group etiquette, when to escalate — is prompt/policy the agent applies.
-4. **The agent edits itself.** Config, prompts, skills, and its own source — through a
-   guarded pipeline (done-check green → commit → restart → healthcheck → rollback on a failed boot).
+4. **The agent configures and extends itself.** Through its instance (`~/.chief`):
+   config, prompts, skills, subagents, classifiers, monitors, hooks, packages, MCP
+   servers. Core code is read-only; `restart` loads changes.
 
 ## Language & stack
 
-- **Python** (≥3.12, uv). The daemon is IO-bound; self-editing + agent-written plugins
+- **Python** (≥3.12, uv). The daemon is IO-bound; agent-written plugins
   demand a dynamic language, and LLMs write Python best. Compiled alternatives (Go,
   Nim, Rust) were rejected: the edit→recompile→restart cycle and weak LLM fluency
-  fight the self-edit vision.
+  fight an agent that extends itself.
 - Same repo, replaces `src/chief` immediately. Name stays **chief**. Keep the
   installer story, STYLEGUIDE, and toolchain (`uv run pytest`, `ruff`, `mypy`).
 - Fresh SQLite schema (no Alembic baggage carried over). Old tasks/contacts/watches
@@ -93,7 +94,7 @@ its first call.
   agent pulls a skill's full body via tool call when relevant.
 - **Subagents: full registry.** Named agent definitions (custom system prompt, tool
   allowlist, optional model) live in the harness dir; packages can ship agents; the
-  agent can author its own (self-edit pipeline applies). A spawn runs a detached
+  agent can author its own in its instance. A spawn runs a detached
   sub-session (async by default; `wait=true` blocks) that is just another peer: it
   can `send_msg` its parent a question and only its parent, and the parent answers
   it the same way. It auto-finishes when a turn ends if it never messaged; once it
@@ -102,8 +103,8 @@ its first call.
   parent's thread. Ephemeral: no thread row, not resumable across a restart.
 - **Classifiers: internal categorical-label primitive.** Named definitions
   (frontmatter: name, description, labels, optional model; body: the classification
-  prompt) live in the classifiers dir; the agent self-authors them via the self-edit
-  pipeline exactly like subagents. A `classify` call maps text to exactly one declared
+  prompt) live in the classifiers dir; the agent authors them in its instance
+  exactly like subagents. A `classify` call maps text to exactly one declared
   label — case/whitespace tolerant, retrying twice more before raising. The model
   resolves frontmatter → the `default_classifier` role → the default model. There is
   **no** agent-facing tool: it is an internal seam core services (e.g. monitors) call.
@@ -116,8 +117,8 @@ its first call.
   session is wedged or burning money. /skill-name invokes a skill directly; natural
   language works everywhere too.
 - **MCP servers are config.** There is no add-server tool: the agent wires in a new
-  server (url or command) by self-editing the `mcp_servers` config key, and the manager
-  connects it on the next boot — the same seatbelt and audit trail as any self-edit.
+  server (url or command) by editing the `mcp_servers` config key, and the manager
+  connects it on the next boot, with the same gate and audit trail as any config edit.
   A url server may carry static headers (secrets by `${secret:}` reference only) or sit
   behind OAuth: it parks until the owner logs in from chat, never blocking boot.
 
@@ -142,7 +143,7 @@ its first call.
 - **Budget:** OpenRouter dollars per cycle; warn/exhaust thresholds; downgrade-model
   behavior on exhaustion.
 - **Audit:** append-only JSONL of every tool call and gate decision. Non-negotiable
-  for debugging a self-editing agent.
+  for debugging an agent that changes itself.
 
 ### Strangers
 
@@ -181,7 +182,7 @@ pointer plus a few bundled defaults.
 1. **Install packages** — wire up existing capability (Google MCP servers, browser,
    push notifications, injection screening, memory systems).
 2. **BUILD-\* skills** — guide the agent to *write real code* (e.g. a new channel
-   adapter) into the harness dir, loaded only after the guarded pipeline passes.
+   adapter) as a package in the instance, loaded by a `restart`.
 
 **Dependency trees:** manifests declare dependencies; the **screening package**
 (cheap-model injection screen on untrusted content) is a dependency of every
@@ -207,22 +208,23 @@ stays isolated from the owner's self-chat.
 
 ### Agent-built code trust
 
-Built plugins must pass tests the skill also had the agent write; the daemon loads
-them (or restarts into them) only after the done-check passes; a failed healthcheck
-auto-rolls back. Same seatbelt as source self-edit.
+Code the agent builds ships as a package in the instance, with its own tests, and
+never lands in `src/`. The daemon loads it on a `restart`; the gate and the audit
+log apply to it like anything else.
 
-## Self-edit
+## Configuring and extending itself
 
-The agent edits its own config, system prompt, skills, and source code. It reads
-first with the read-only `read_file` / `grep` tools (package discovery is the
-`chief-pkg` CLI run through the `shell` tool), then writes with `write_file` /
-`edit_file`. Writes to source are inert until a `restart`: the change goes
-done-check green → commit → restart into new code → healthcheck → auto-rollback
-if it fails to boot (`revert_edits` backs a bad edit out before it ships). No human review
-required; the audit log records everything.
+The agent shapes its instance: config, system prompt, skills, subagents,
+classifiers, monitors, hooks, packages and MCP servers. Core code is read-only —
+a change to core is the owner's, and reaches a box as a release. The agent reads
+first with `read_file` and `grep` in the `shell` (package discovery is the
+`chief-pkg` CLI run there too), then writes with `write_file` / `edit_file`. A
+`restart` loads what needs a boot; it commits nothing, runs no checks, and is
+refused if `config.yaml` fails to load. No human review required; the audit log
+records everything.
 
 The default native tool set is deliberately small — `read_file`, `grep`,
-`write_file`, `edit_file`, `shell`, `restart`, `revert_edits`, `load_skill`, `session`,
+`write_file`, `edit_file`, `shell`, `restart`, `load_skill`, `session`,
 `switch_model`, `end_turn_silent`, `monitor`, `schedule`, `spawn_agent`,
 `send_msg` — with the
 create/list/delete verbs folded into one action argument on
