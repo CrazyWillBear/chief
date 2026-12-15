@@ -552,11 +552,18 @@ does not keep the model out, so two mechanisms do:
   `prepare_read_only`): the code checkout (its `.git/config` included), both
   instance package dirs (`packages/`, `data/packages/`), the configured
   `packages_dir`, `classifiers/`, `config.yaml` (gate rules, sandbox settings,
-  blocked paths, update source) and `data/gate_approved.json`. The directories
-  above them can't be renamed, so they can't be swapped for a copy. The rest of
-  the instance (memory, skills, prompts, new files) stays writable. The daemon
-  rewrites `config.yaml` in place, because a rename would drop the running
-  shell's read-only bind.
+  blocked paths, update source), `data/gate_approved.json`, and what a boot
+  rollback trusts: its marker (`data/selfedit/`) and `data/config-history/`.
+  Hard links to any of them are denied (macOS) or fail across the mounts
+  (Linux). The directories above them can't be renamed, so they can't be
+  swapped for a copy. The rest of the instance (memory, skills, prompts, new
+  files) stays writable. The daemon rewrites `config.yaml` in place, because a
+  rename would drop the running shell's read-only bind.
+- The daemon runs unsandboxed with the writable instance as its working
+  directory, so it **never imports or runs git there**: it re-execs with `python -P`
+  (the directory is not on the import path), and runs git and the done-check in
+  the code dir, since a repo the shell made would run programs from its hooks
+  or `core.fsmonitor`.
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through
@@ -571,6 +578,11 @@ Limits:
   unless its folder is in `blocked_paths`. On macOS, XPC services other than
   DNS are not covered. A git worktree's config lives outside the code dir, so
   only a plain clone's `.git/config` is protected.
+- **Code outside the walls that runs unsandboxed.** The shell can edit what
+  lives outside the code dir and the listed files: the `chief` launcher, the
+  autostart service file, shell rc files, `uv` and the Python it installed.
+  It can also edit a server a package installed under `data/<package>/`, which
+  runs on the next MCP connect.
 - With `shell.sandbox: false`, or a sandbox tool missing, unusable or not
   hiding the canary, the shell runs **unsandboxed**, by the owner's choice.
   Boot then logs `shell is NOT sandboxed`, the web statusbar shows it in red,
