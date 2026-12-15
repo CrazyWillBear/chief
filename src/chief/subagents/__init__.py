@@ -150,7 +150,8 @@ class SubagentScope:
     The gate uses the run's context (parent + run id) for cards and audit; only
     ``send_msg`` and MCP tools (an opted-in server must see the parent's
     session) receive it. Native tools run context-free: a subagent must not
-    move its parent's shell cwd, switch its model, or schedule as it.
+    move its parent's shell cwd, switch its model, or schedule as it. Only a
+    network grant crosses to them, as the directory alone.
     """
 
     def __init__(self, inner: ToolDispatcher) -> None:
@@ -174,13 +175,15 @@ class SubagentScope:
 
         Args:
             call: The tool call the model made.
-            context: The run's context; dropped for every other tool.
+            context: The run's context; for every other tool dropped, or cut
+                down to its network grant.
 
         Returns:
             The tool's result.
         """
         if call.name != "send_msg" and not call.name.startswith("mcp_"):
-            context = None
+            cwd = None if context is None else context.network_cwd
+            context = None if cwd is None else ToolContext("", "", network_cwd=cwd)
         return await self._inner.dispatch(call, context)
 
 
