@@ -152,7 +152,7 @@ def build_web_app(
             Route("/login", login, methods=["POST"]),
             *auth.guard(
                 [
-                    build_send_route(store, adapter.name, handle, inject, approvals),
+                    build_send_route(store, adapter.name, handle, inject),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),
                     Route("/history", history),

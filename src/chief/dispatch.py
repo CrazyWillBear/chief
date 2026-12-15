@@ -25,7 +25,8 @@ also gets that turn's final and — as the
 thread's :class:`~chief.policy.StreamPolicy` allows (resolved once per turn from
 the row override or channel default) — its delta / tool-tick / inline
 tool-result frames. Via the public ``tapped()``, it also gets an out-of-turn
-approval card the gate's ``approval_asker`` raises (#267).
+approval card ``gate_surface`` raises (#267); what becomes of a parked call
+arrives through ``wake``.
 
 Every owner/system message is recorded in flight (``chief.selfedit.inflight``)
 from ``handle`` (or the caller's enqueue) until it is answered, so a process
@@ -237,7 +238,9 @@ class Dispatcher:
         """Consume a message as an approval answer if a card is pending.
 
         Only the owner answers: a stranger's "yes" on a thread with a pending
-        card (theirs, or a group's) is never consumed as an approval.
+        card (theirs, or a group's) is never consumed as an approval. Text typed
+        in the web cockpit never answers either, whatever the thread's channel;
+        the cockpit has buttons.
 
         Args:
             message: The inbound message.
@@ -249,7 +252,7 @@ class Dispatcher:
         # calls this in its poll/route stage, before enqueuing the row, so the
         # owner's answer bypasses the head-of-line-blocked turn it must unblock
         # (queuing behind it is the approval deadlock).
-        if self._approvals is None or message.sender != OWNER:
+        if self._approvals is None or message.sender != OWNER or message.from_cockpit:
             return False
         return self._approvals.resolve(message.thread_key, message.text)
 
@@ -330,6 +333,23 @@ class Dispatcher:
             raise
         if fire_restart and self._restart is not None:
             await self._restart.fire_if_requested()
+
+    async def wake(self, message: Message) -> None:
+        """Run a turn for a message produced outside any turn.
+
+        Fires a pending restart first, with the message already on record so the
+        next boot replays it.
+
+        Args:
+            message: The message to run.
+        """
+        # A parked call settles outside any turn and may have requested a restart
+        # (``restart``, a self-edit). The next turn's admission would block on it,
+        # and only a finished turn fires it, so it has to fire here.
+        ticket = self.track(message)
+        if self._restart is not None:
+            await self._restart.fire_if_requested()
+        await self.handle(message, ticket=ticket)
 
     async def replay(self, message: Message, ticket: TurnTicket) -> None:
         """Run a message a death killed (see ``chief.selfedit.resume``).

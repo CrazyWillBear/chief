@@ -203,9 +203,7 @@ async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
         ) as client:
             resp = await client.post("/login", data={"password": "hunter2"})
             client.cookies.update(resp.cookies)
-            resp = await client.post(
-                "/approve", json={"thread": STRANGER, "answer": "yes"}
-            )
+            resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
             assert resp.status_code == 200  # still pending: the "yes" didn't count
         await next_frame(ticks, "tick", STRANGER)
         await turn

@@ -1,7 +1,7 @@
 """The strings the gate emits.
 
-These are the announce line to the owner and the denial back to the model;
-``gate.py`` decides and enforces.
+These are the announce line and card to the owner, and the pending, result and
+denial texts back to the model; ``gate.py`` decides and enforces.
 
 The old denial ("denied by the gate") said only that something refused, which
 reliably produced the wrong next move — denied ``write_file``, the model
@@ -49,8 +49,35 @@ def announce_text(
     return f"⚙ {call.name} {arguments}{suffix}"
 
 
+def pending_text(card_id: int) -> str:
+    """Build the immediate result of a carded call.
+
+    Args:
+        card_id: The card's number.
+
+    Returns:
+        The text for the model.
+    """
+    return f"waiting for owner approval (#{card_id}); you'll be told the result."
+
+
+def card_question(call: ToolCall, card_id: int | None = None) -> str:
+    """Build the text of the gate's approval card.
+
+    Args:
+        call: The call awaiting approval.
+        card_id: The number of a parked card; None for a blocking one, which is
+            answered in place.
+
+    Returns:
+        The question for the owner.
+    """
+    number = "" if card_id is None else f" (#{card_id})"
+    return f"approve tool call {call.name}({call.arguments}){number}? yes / always / no"
+
+
 def card_denied(tool_name: str) -> str:
-    """Build the denial for a tool whose approval card did not come back a yes.
+    """Build the denial for a blocking card that did not come back a yes.
 
     Args:
         tool_name: The tool that was refused.
@@ -58,15 +85,68 @@ def card_denied(tool_name: str) -> str:
     Returns:
         The error text for the model.
     """
-    # ``Approval.DENY`` also covers the timeout, an unparseable answer, and a
-    # card refused because one was already pending, so this must not claim the
-    # owner typed "no", only that no approval arrived.
+    # ``Approval.DENY`` also covers the timeout and an unparseable answer, so
+    # this must not claim the owner typed "no", only that no approval arrived.
     return (
         f"error: the owner did not approve tool {tool_name!r} — they declined, "
         "or the card went unanswered. Treat this as a no. Do not retry it on "
         "your own and do not reach the same effect another way (a shell "
         "equivalent, a different tool). Stop and tell the owner what you were "
         "about to do and why; if they then tell you to go ahead, you may."
+    )
+
+
+def pending_approved(card_id: int, tool_name: str, result: str) -> str:
+    """Build the message delivering an approved call's result.
+
+    Args:
+        card_id: The card's number.
+        tool_name: The tool that ran.
+        result: What it returned.
+
+    Returns:
+        The message for the model.
+    """
+    return (
+        f"[approval #{card_id}] the owner approved {tool_name!r}; it ran with the "
+        f"original arguments and returned:\n{result}"
+    )
+
+
+def pending_denied(card_id: int, tool_name: str, reason: str) -> str:
+    """Build the message for a card that did not come back a yes.
+
+    Args:
+        card_id: The card's number.
+        tool_name: The tool that was refused.
+        reason: The owner's reason; may be empty.
+
+    Returns:
+        The message for the model.
+    """
+    why = f": {reason}\n" if reason else ". "
+    return (
+        f"[approval #{card_id}] {tool_name!r} was denied by the owner{why}"
+        "It did not run. Treat this as a no. Do not retry it on your own and do "
+        "not reach the same effect another way (a shell equivalent, a different "
+        "tool). Stop and tell the owner what you were about to do and why; if "
+        "they then tell you to go ahead, you may."
+    )
+
+
+def pending_expired(card_id: int, tool_name: str) -> str:
+    """Build the message for a card the owner never answered.
+
+    Args:
+        card_id: The card's number.
+        tool_name: The tool that did not run.
+
+    Returns:
+        The message for the model.
+    """
+    return (
+        f"[approval #{card_id}] {tool_name!r} expired: the owner did not answer "
+        "within 48h, so it did not run."
     )
 
 
