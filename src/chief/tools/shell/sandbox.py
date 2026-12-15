@@ -6,7 +6,8 @@ inherits, whatever the gate has been told to allow. The walls:
 
 - ``secrets/`` and the blocked paths can't be read, written or moved out
   (macOS keeps names listable; Linux shows an empty read-only dir);
-- no network, DNS included;
+- no network, DNS included (a call the gate grants one runs in a second argv
+  that drops only this wall);
 - the code, installed packages and safety files are read-only, and the
   directories above them can't be renamed;
 - the core secret env vars are stripped and chief's owner socket is blocked;
