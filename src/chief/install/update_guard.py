@@ -7,8 +7,10 @@ a second boot of a release that never got healthy, goes back to the previous
 commit.
 """
 
+import contextlib
 import json
 import logging
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
@@ -25,6 +27,8 @@ PENDING_PATH = Path("data") / "update_pending.json"
 # Below the restart notice's TTL, so the notice outlives the revert and can say
 # what happened.
 HEALTH_TIMEOUT_SECONDS = 180.0
+
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 _timer: threading.Timer | None = None
 
@@ -47,6 +51,24 @@ class PendingUpdate:
     target_commit: str
     boots: int = 0
 
+    def __post_init__(self) -> None:
+        """Refuse a field of the wrong shape.
+
+        The marker is a file in ``data/`` that anything may have written, and
+        these values steer a boot and name where core is reset to.
+
+        Raises:
+            ValueError: A field has the wrong type, or a commit is not a full hash.
+        """
+        commits = (self.previous, self.target_commit)
+        if not (
+            all(isinstance(c, str) and _COMMIT.fullmatch(c) for c in commits)
+            and isinstance(self.previous_label, str)
+            and isinstance(self.target, str)
+            and type(self.boots) is int
+        ):
+            raise ValueError("malformed update marker field")
+
 
 def read_pending(path: Path) -> PendingUpdate | None:
     """Read the marker.
@@ -55,16 +77,18 @@ def read_pending(path: Path) -> PendingUpdate | None:
         path: The marker file.
 
     Returns:
-        The pending update, or ``None`` when there is none. A corrupt marker is
-        removed, so it can never block a boot.
+        The pending update, or ``None`` when there is none. A corrupt or
+        malformed marker is removed, so it can never block a boot.
     """
     try:
         return PendingUpdate(**json.loads(path.read_text()))
     except FileNotFoundError:
         return None
-    except (ValueError, TypeError):
+    except Exception:
+        # Dropped, not raised, whatever is wrong with it.
         logger.exception("unreadable update marker at %s", path)
-        path.unlink()
+        with contextlib.suppress(OSError):
+            path.unlink()
         return None
 
 

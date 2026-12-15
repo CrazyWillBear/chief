@@ -266,7 +266,9 @@ nothing: run `chief stop && chief start`.
 and clears it once the app is up. A release that is not up within 180 seconds,
 or that is booted a second time without ever having been up, is reverted: reset
 to the previous commit, `uv sync --frozen`, re-exec. The restart notice then
-says it reverted. It does not cover:
+says it reverted. The marker is a file anything may have written, so one that is
+unreadable or malformed (both commits must be full hashes) is dropped and the
+boot goes on. It does not cover:
 
 - a release that breaks `entrypoint.py`, `update_guard.py` or their imports,
   since the guard runs from the new code;

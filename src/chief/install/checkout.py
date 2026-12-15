@@ -136,7 +136,14 @@ def reset_to(repo_dir: Path, commit: str) -> str | None:
     Returns:
         An error message, or ``None`` on success. On error nothing has moved.
     """
-    code, out, err = _run(repo_dir, ("reset", "--keep", commit), GIT_TIMEOUT_SECONDS)
+    # Resolved first, so an option-shaped value never reaches ``reset``.
+    spec = f"{commit}^{{commit}}"
+    lookup = ("rev-parse", "--verify", "--quiet", "--end-of-options", spec)
+    code, found, _ = _run(repo_dir, lookup, GIT_TIMEOUT_SECONDS)
+    if code != 0:
+        return f"unknown commit {commit!r}"
+    args = ("reset", "--keep", found.strip())
+    code, out, err = _run(repo_dir, args, GIT_TIMEOUT_SECONDS)
     return None if code == 0 else (err or out).strip()
 
 

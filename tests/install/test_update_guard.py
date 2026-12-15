@@ -1,12 +1,13 @@
 """The boot guard: a release that never gets healthy is backed out, for real."""
 
+import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
-from chief.install import update_guard
+from chief.install import checkout, update_guard
 from chief.install.update import update
 from chief.restart.notice import (
     NOTICE_TTL_SECONDS,
@@ -152,12 +153,73 @@ def test_a_revert_that_cannot_reset_gives_up_without_restarting(
     update_guard.mark_healthy(switched.instance)
 
 
-def test_a_corrupt_marker_is_removed_and_never_blocks_a_boot(tmp_path: Path) -> None:
+def _marker(**overrides: object) -> str:
+    fields: dict[str, object] = {
+        "previous": "a" * 40,
+        "previous_label": "v0.3.0",
+        "target": "v0.4.0",
+        "target_commit": "b" * 40,
+        "boots": 0,
+    }
+    return json.dumps(fields | overrides)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        "[]",
+        "[" * 100_000,
+        _marker(boots="1"),
+        _marker(boots=True),
+        _marker(previous="--hard"),
+        _marker(previous="main"),
+        _marker(previous=None),
+        _marker(target_commit="b" * 7),
+        _marker(previous_label=3),
+        _marker(target=[]),
+    ],
+    ids=[
+        "not-json",
+        "not-an-object",
+        "too-deeply-nested",
+        "boots-a-string",
+        "boots-a-bool",
+        "previous-an-option",
+        "previous-a-ref",
+        "previous-null",
+        "target-commit-short",
+        "label-a-number",
+        "target-a-list",
+    ],
+)
+def test_a_malformed_marker_is_removed_and_never_blocks_a_boot(
+    tmp_path: Path, text: str
+) -> None:
     marker = tmp_path / update_guard.PENDING_PATH
     marker.parent.mkdir(parents=True)
-    marker.write_text("{not json")
+    marker.write_text(text)
     assert update_guard.read_pending(marker) is None
     assert not marker.exists()
+
+
+def test_a_directory_where_the_marker_goes_never_blocks_a_boot(tmp_path: Path) -> None:
+    (tmp_path / update_guard.PENDING_PATH).mkdir(parents=True)
+    assert update_guard.read_pending(tmp_path / update_guard.PENDING_PATH) is None
+
+
+def test_a_forged_revert_target_moves_nothing(switched: Switched) -> None:
+    forged = _marker(previous="HEAD~1", target_commit=switched.target, boots=1)
+    switched.marker.write_text(forged)
+    switched.boot()
+    assert _head(switched.box) == switched.target
+    assert switched.restarts == [] and not switched.marker.exists()
+
+
+def test_reset_to_never_reads_its_target_as_an_option(switched: Switched) -> None:
+    (switched.box / "README.md").write_text("edited\n")
+    assert checkout.reset_to(switched.box, "--hard") is not None
+    assert (switched.box / "README.md").read_text() == "edited\n"
 
 
 def test_health_timeout_is_below_the_restart_notice_ttl() -> None:
