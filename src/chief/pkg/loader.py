@@ -10,6 +10,7 @@ roots — bundled ``packages/`` and the local clone of the chief-packages repo.
 
 import importlib.util
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +22,37 @@ from chief.mcp_manifest import parse_mcp_servers, validate_mcp_servers
 logger = logging.getLogger(__name__)
 
 CLONED_PACKAGES_DIR = Path("data/packages")
+_UNSAFE_NAME_CHAR = re.compile(r"[^a-zA-Z0-9._-]")
+
+
+def sanitize_package_name(name: str) -> str:
+    """Reduce a package name to the slug charset ``[a-zA-Z0-9._-]``.
+
+    A crafted name can then neither break a quoted attribute nor carry a path
+    separator.
+
+    Args:
+        name: The package name.
+
+    Returns:
+        ``name`` with every other character dropped.
+    """
+    return _UNSAFE_NAME_CHAR.sub("", name)
+
+
+def is_safe_package_name(name: str) -> bool:
+    """Check that a package name is already a clean, non-traversal slug.
+
+    Args:
+        name: The package name.
+
+    Returns:
+        True when ``name`` is non-empty, unchanged by sanitizing, and not
+        ``.`` or ``..``.
+    """
+    return (
+        bool(name) and name == sanitize_package_name(name) and name not in (".", "..")
+    )
 
 
 def dep_importable(dep: str) -> bool:
