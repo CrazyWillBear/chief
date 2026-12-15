@@ -93,8 +93,9 @@ below) is the one place arguments can decide, and it sees approved tools too.
    continues and the model sees the denial.
 7. **Network for `shell`** (#364). The shell has no network. The tool returns
    `NeedsNetwork` (a `str` subclass model output can't forge) in two cases: the
-   command starts, in any segment, with a known network command (never run
-   offline), or it fails offline with a network-error signature
+   command starts, in any segment and past any assignments and shell keywords
+   (`if`, `do`, `!`, …), with a known network command (never run offline), or
+   it fails offline with a network-error signature
    (`tools/shell/network.py`; `shell.network_commands` / `network_errors` add to
    both lists). The gate then asks the `pre_tool` hooks
    (`network:hook:<pkg>:<verdict>`), else raises a network card

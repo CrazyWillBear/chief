@@ -54,6 +54,10 @@ CORE_NETWORK_ERRORS = (
 _COMMENT = re.compile(r"(?m)^[ \t]*#.*$|[ \t]#[^'\"\n]*$")
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _SEPARATORS = frozenset("();&|")
+# Shell keywords that can stand between a separator and the program it runs.
+_KEYWORDS = frozenset(
+    ("!", "{", "if", "then", "elif", "else", "while", "until", "do", "time", "coproc")
+)
 
 
 @dataclass(frozen=True)
@@ -90,8 +94,8 @@ class NetworkRules:
         return False
 
     def _matches(self, words: list[str]) -> bool:
-        while words and _ASSIGNMENT.match(words[0]):
-            words = words[1:]
+        while words and (words[0] in _KEYWORDS or _ASSIGNMENT.match(words[0])):
+            words = words[2:] if words[:2] == ["time", "-p"] else words[1:]
         if not words:
             return False
         words = [os.path.basename(words[0].lstrip("`")), *words[1:]]
