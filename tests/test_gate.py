@@ -21,6 +21,7 @@ from chief.gate import (
     ParkApproval,
     Settle,
 )
+from chief.gate_rules import CoreRules
 from chief.gate_store import load_approved, save_approved
 from chief.gate_surface import approval_asker, approval_parker, channel_announcer
 from chief.gate_text import (
@@ -112,11 +113,13 @@ def make_gated(
     park: ParkApproval | None = None,
     ask: AskApproval | None = None,
     parks: bool = True,
+    rules: CoreRules | None = None,
+    approved: set[str] | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
 
-    async def echo(text: str = "") -> str:
+    async def echo(text: str = "", **_: object) -> str:
         return f"ran:{text}"
 
     specs = [
@@ -125,6 +128,17 @@ def make_gated(
         ToolSpec(name="gray", description=".", parameters={}),
         ToolSpec(name="peek", description=".", parameters={}, read_only=True),
         ToolSpec(name="server_login", description=".", parameters={}),
+        *(
+            ToolSpec(name=name, description=".", parameters={})
+            for name in (
+                "shell",
+                "write_file",
+                "schedule",
+                "send_msg",
+                "mcp_exa_search",
+                "vault_rotate",
+            )
+        ),
     ]
     for spec in specs:
         registry.register(Tool(spec=spec, handler=echo))
@@ -146,7 +160,11 @@ def make_gated(
 
     gated = GatedTools(
         registry=registry,
-        policy=make_policy(),
+        policy=GatePolicy(
+            never=frozenset({"rm_rf"}),
+            approved={"echo"} if approved is None else approved,
+            rules=rules or CoreRules(),
+        ),
         audit=AuditLog(tmp_path / "audit.jsonl"),
         context=CONTEXT,
         ask=ask or _no_blocking_card,
@@ -816,20 +834,20 @@ async def test_pre_tool_deny_refuses_without_a_card(tmp_path: Path) -> None:
         announced=announced,
         pre_tool=fixed_decider(Verdict.DENY),
     )
-    result = await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
-    assert result.startswith("error: the auto package refused tool 'echo'")
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    assert result.startswith("error: the auto package refused tool 'gray'")
     assert questions == []
     # Not the gate's refusal suffix, so iMessage (which keeps only those) stays quiet.
-    assert announced == ["⚙ echo {} — denied by auto"]
+    assert announced == ["⚙ gray {} — denied by auto"]
     line = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
     assert line["outcome"] == "hook:auto:deny"
 
 
-async def test_pre_tool_ask_cards_even_an_always_approved_tool(tmp_path: Path) -> None:
+async def test_pre_tool_ask_cards_a_gray_call(tmp_path: Path) -> None:
     gated, questions = make_gated(
         tmp_path, Approval.ONCE, pre_tool=fixed_decider(Verdict.ASK)
     )
-    result = await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert result == pending_text(1)
     assert len(questions) == 1
     line = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
@@ -849,10 +867,155 @@ async def test_pre_tool_is_never_asked_about_settled_calls(tmp_path: Path) -> No
     gated, _ = make_gated(
         tmp_path, Approval.ONCE, pre_tool=fixed_decider(Verdict.ALLOW, seen)
     )
-    for name in ("rm_rf", "peek", "server_login", "nope"):
+    for name in ("rm_rf", "peek", "server_login", "nope", "echo"):
         await gated.dispatch(ToolCall(id="1", name=name, arguments={}))
-    # never, read_only, CORE_APPROVED and unknown names are decided by core alone.
+    # never, read_only, approved and unknown names are decided by core alone.
     assert seen == []
+
+
+def _outcomes(tmp_path: Path) -> list[str]:
+    lines = (tmp_path / "audit.jsonl").read_text().splitlines()
+    return [json.loads(line)["outcome"] for line in lines]
+
+
+def _box(tmp_path: Path, **overrides: object) -> CoreRules:
+    defaults: dict[str, object] = {
+        "instance": tmp_path,
+        "floor_paths": (tmp_path / "config.yaml",),
+        "always_ask": frozenset({"vault_rotate"}),
+        "owner_handles": frozenset({"15551234567"}),
+        "shell_offline": True,
+    }
+    return CoreRules(**{**defaults, **overrides})  # type: ignore[arg-type]
+
+
+FLOOR_CALL = ToolCall(id="1", name="write_file", arguments={"path": "config.yaml"})
+
+
+async def test_offline_shell_runs_without_card_or_hook(tmp_path: Path) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        rules=_box(tmp_path),
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="shell", arguments={}))
+    assert result == "ran:"
+    assert questions == [] and seen == []
+    assert _outcomes(tmp_path) == ["core:allow"]
+
+
+async def test_owner_send_exa_and_housekeeping_run_without_card(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        rules=_box(tmp_path),
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    for name, arguments in (
+        ("send_msg", {"to": "+15551234567"}),
+        ("mcp_exa_search", {}),
+        ("schedule", {}),
+        ("write_file", {"path": "notes.md"}),
+    ):
+        call = ToolCall(id="1", name=name, arguments=arguments)
+        assert await gated.dispatch(call) == "ran:"
+    assert questions == [] and seen == []
+    assert _outcomes(tmp_path) == ["core:allow"] * 4
+
+
+async def test_floor_call_cards_with_star_and_hook_allow(tmp_path: Path) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        rules=_box(tmp_path),
+        approved={"*"},
+        pre_tool=fixed_decider(Verdict.ALLOW, seen),
+    )
+    assert await gated.dispatch(FLOOR_CALL) == pending_text(1)
+    assert seen == []
+    assert questions == [card_question(FLOOR_CALL, 1, once_only=True)]
+    assert ONCE_ONLY_NOTE in questions[0]
+
+
+@pytest.mark.parametrize("parks", [True, False])
+async def test_floor_always_counts_once(tmp_path: Path, parks: bool) -> None:
+    promoted: list[str] = []
+    asked: list[str] = []
+
+    async def ask(context: ToolContext, question: str) -> Approval:
+        asked.append(question)
+        return Approval.ALWAYS
+
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ALWAYS,
+        rules=_box(tmp_path),
+        on_always=promoted.append,
+        ask=ask,
+        parks=parks,
+    )
+    await gated.dispatch(FLOOR_CALL)
+    await gated.dispatch(FLOOR_CALL)
+    assert len(questions if parks else asked) == 2
+    assert promoted == []
+    assert _outcomes(tmp_path)[-1] == "floor+card:always"
+
+
+async def test_always_ask_cards_with_star_and_hook_allow_and_always_counts_once(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+    promoted: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ALWAYS,
+        rules=_box(tmp_path),
+        approved={"*"},
+        on_always=promoted.append,
+        pre_tool=fixed_decider(Verdict.ALLOW, seen),
+    )
+    call = ToolCall(id="1", name="vault_rotate", arguments={})
+    await gated.dispatch(call)
+    await gated.dispatch(call)
+    assert len(questions) == 2 and ONCE_ONLY_NOTE in questions[1]
+    assert seen == [] and promoted == []
+    assert _outcomes(tmp_path)[-1] == "always_ask+card:always"
+
+
+async def test_never_beats_a_package_allow(tmp_path: Path) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved={"*"},
+        pre_tool=fixed_decider(Verdict.ALLOW, seen),
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="rm_rf", arguments={}))
+    assert "never list" in result
+    assert questions == [] and seen == []
+
+
+@pytest.mark.parametrize("approved", [{"echo"}, {"*"}])
+async def test_approved_calls_never_reach_the_pre_tool_hook(
+    tmp_path: Path, approved: set[str]
+) -> None:
+    seen: list[str] = []
+    gated, _ = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=approved,
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert result == "ran:"
+    assert seen == []
+    assert _outcomes(tmp_path) == ["list:approved"]
 
 
 async def test_run_pre_tool_takes_the_strictest_and_a_crash_asks() -> None:
