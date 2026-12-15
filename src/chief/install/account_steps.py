@@ -16,6 +16,7 @@ __all__ = [
     "Step",
     "create_steps",
     "group_steps",
+    "move_steps",
     "record_path",
     "record_steps",
     "remove_steps",
@@ -51,6 +52,47 @@ class Step:
         if self.run_as == "root":
             return ("sudo", *self.argv)
         return ("sudo", "-u", self.run_as, *self.argv)
+
+
+def move_steps(
+    platform: str, instance: Path, moved: Path, group: str
+) -> tuple[Step, ...]:
+    """Plan moving the instance into chief's home.
+
+    Args:
+        platform: ``sys.platform`` value: ``"darwin"`` or ``"linux"``.
+        instance: Where the wizard wrote it, under the owner.
+        moved: Its new path, directly inside chief's home.
+        group: The shared group, which has to reach it there.
+
+    Returns:
+        The steps, in order.
+    """
+    home = str(moved.parent)
+    # Never follow a link at the destination: GNU and BSD mv spell it apart.
+    no_follow = "-h" if platform == "darwin" else "-T"
+    return (
+        Step(
+            f"let the group into {home}",
+            ("chgrp", group, home),
+            run_as="root",
+        ),
+        Step(
+            f"let the group pass through {home}",
+            ("chmod", "g+x", home),
+            run_as="root",
+        ),
+        Step(
+            f"move the instance to {moved}",
+            ("mv", no_follow, str(instance), str(moved)),
+            run_as="root",
+        ),
+        Step(
+            # An old CHIEF_HOME, in a launcher or a shell, still finds it.
+            f"leave a link at {instance}",
+            ("ln", "-s", str(moved), str(instance)),
+        ),
+    )
 
 
 def create_steps(

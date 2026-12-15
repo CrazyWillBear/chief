@@ -11,9 +11,10 @@ by the daemon at shutdown; the prompt-side labels live in
 """
 
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from chief.home import chief_home
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.tools.shell.host import ShellHost
@@ -103,7 +104,7 @@ _SHELL_SPEC = ToolSpec(
         "Run a shell command on the host and return its stdout/stderr and exit code. "
         "Shell state — environment variables, the current directory, background jobs — "
         "persists across calls within a thread (but not across a restart). The working "
-        f"directory starts at the instance dir (`~/.chief`). {HOST_SHELL_CONTRACT}"
+        f"directory starts at the instance dir (`{{home}}`). {HOST_SHELL_CONTRACT}"
     ),
     parameters={
         "type": "object",
@@ -216,4 +217,8 @@ def register_shell_tool(
             return f"error: shell unavailable: {exc}"
         return format_shell_result(result)
 
-    registry.register(Tool(_SHELL_SPEC, shell, wants_context=True))
+    home = str(chief_home())
+    spec = replace(
+        _SHELL_SPEC, description=_SHELL_SPEC.description.replace("{home}", home)
+    )
+    registry.register(Tool(spec, shell, wants_context=True))

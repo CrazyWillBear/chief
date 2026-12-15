@@ -13,6 +13,7 @@ import pytest
 
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
+from chief.tools.files import register_file_tools
 from chief.tools.shell.frame import (
     SHELL_DIED_EXIT_CODE,
     SYNTAX_ERROR_EXIT_CODE,
@@ -238,6 +239,23 @@ def test_shell_spec_exposes_optional_timeout() -> None:
     props = _SHELL_SPEC.parameters["properties"]
     assert "timeout" in props
     assert "timeout" not in _SHELL_SPEC.parameters["required"]
+
+
+def test_tool_descriptions_name_the_real_instance_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instance = tmp_path / "elsewhere"
+    monkeypatch.setenv("CHIEF_HOME", str(instance))
+    registry = ToolRegistry()
+    service = ShellService(
+        workspace_dir=str(tmp_path), timeout_seconds=5.0, output_limit=100
+    )
+    register_shell_tool(registry, service)
+    register_file_tools(registry, tmp_path)
+    described = {spec.name: spec.description for spec in registry.specs()}
+    for name in ("shell", "read_file"):
+        assert f"`{instance}`" in described[name]
+        assert "~/.chief" not in described[name]
 
 
 async def test_registered_tool_passes_timeout_through(tmp_path: Path) -> None:

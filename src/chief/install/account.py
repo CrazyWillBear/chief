@@ -13,7 +13,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from chief.install.account_steps import Step, create_steps, group_steps
+from chief.home import INSTANCE_DIRNAME
+from chief.install.account_steps import Step, create_steps, group_steps, move_steps
 
 DEFAULT_USER = "chief"
 DEFAULT_GROUP = "chief"
@@ -40,6 +41,7 @@ class AccountPlan:
 
     Attributes:
         tree: The chief checkout the permission steps cover.
+        instance: Where the instance is once the steps have run, if any.
         steps: Every command to run, in order.
     """
 
@@ -47,6 +49,7 @@ class AccountPlan:
     group: str
     home: Path
     tree: Path
+    instance: Path | None
     steps: tuple[Step, ...]
 
 
@@ -88,6 +91,27 @@ def _secrets_step(instance: Path) -> Step:
     return Step(
         "carve out secrets — readable by chief only",
         ("chmod", "-R", "go-rwx", str(instance / SECRETS_DIRNAME)),
+        run_as="root",
+    )
+
+
+def _handover_steps(
+    platform: str, instance: Path, moved: Path, user: str, group: str
+) -> tuple[Step, ...]:
+    # The recursive passes run while the instance is still under the owner:
+    # nothing of chief's can have planted a link in it (#323).
+    return (
+        *_permission_steps(instance, user, group),
+        _secrets_step(instance),
+        *move_steps(platform, instance, moved, group),
+    )
+
+
+def _vacant_step(moved: Path) -> Step:
+    return Step(
+        f"check chief has no instance at {moved} yet (if it does, set CHIEF_HOME "
+        "to it and re-run)",
+        ("test", "!", "-e", str(moved)),
         run_as="root",
     )
 
@@ -215,8 +239,9 @@ def account_plan(
             ``False`` when chief already owns it: there is nothing to hand
             over, and chief could have planted a hard link or symlink for the
             recursive pass to follow (#323).
-        instance: The instance directory the account takes over too.
-        take_instance: As ``take_tree``, for the instance.
+        instance: The instance directory, moved into the account's home.
+        take_instance: Hand it over and move it. ``False`` when chief already
+            owns it; it then stays where it is.
 
     Returns:
         The plan, with its steps in order.
@@ -229,6 +254,13 @@ def account_plan(
     if create and not password:
         raise ValueError("creating an account needs a password")
     resolved_home = home or default_home(platform, user)
+    handover: tuple[Step, ...] = ()
+    vacant: tuple[Step, ...] = ()
+    if instance is not None and take_instance:
+        moved = resolved_home / INSTANCE_DIRNAME
+        vacant = (_vacant_step(moved),)
+        handover = _handover_steps(platform, instance, moved, user, group)
+        instance = moved
     steps = (
         *(
             create_steps(platform, user, resolved_home, password or "")
@@ -236,12 +268,10 @@ def account_plan(
             else ()
         ),
         *group_steps(platform, user, group, owner),
+        # Before anything changes hands: chief's own instance is never clobbered.
+        *vacant,
         *(_permission_steps(tree, user, group) if take_tree else ()),
-        *(
-            (*_permission_steps(instance, user, group), _secrets_step(instance))
-            if instance is not None and take_instance
-            else ()
-        ),
+        *handover,
         *_git_steps(tree, user, email),
         *(
             (
@@ -256,5 +286,10 @@ def account_plan(
         ),
     )
     return AccountPlan(
-        user=user, group=group, home=resolved_home, tree=tree, steps=steps
+        user=user,
+        group=group,
+        home=resolved_home,
+        tree=tree,
+        instance=instance,
+        steps=steps,
     )

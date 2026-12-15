@@ -52,8 +52,8 @@ Re-run any time with `chief wizard`.
 
 Default on, both platforms, **interactive only** — a scripted run refuses rather
 than adding a system user unattended. Runs *after* the wizard on purpose: the
-plan chowns the tree and the instance dir and locks down `secrets/`, and the
-wizard is what writes the files in there.
+plan chowns the tree and what the wizard wrote, locks down `secrets/`, and
+moves the instance into chief's home.
 
 Three cases, asked once: **create** the account (default, name overridable),
 install into an account that **already exists**, or **decline** and get exactly
@@ -68,15 +68,17 @@ they go in on stdin. The whole plan is pure data in `install/account.py` +
 
 What the plan covers: the account (non-admin — chief must log in graphically,
 and an admin chief would be root-equivalent via its shell tool), a shared group
-with both users in it, the tree and the instance dir (still the installing
-owner's `~/.chief`, which the service and launcher name through `CHIEF_HOME`)
-chowned to chief and group-writable with setgid inheritance, the instance's
-`secrets/` carved back out chief-only, chief's git identity
+with both users in it, the tree and the instance dir chowned to chief and
+group-writable with setgid inheritance, the instance's `secrets/` carved back
+out chief-only, the instance moved to chief's `~/.chief` (chief's home gets
+group traversal, and a link is left at the old path), chief's git identity
 (self-edit commits fail outright without one), `safe.directory` in the owner's
 git config (git refuses to work on a tree owned by another user), lingering on
-Linux, and the file grants the wizard asked about. Chief has to be able to
-reach both directories, so `install.sh` checks and stops if a `0700` parent
-is in the way.
+Linux, and the file grants the wizard asked about. `install.sh` points the
+launcher and the service at the moved instance. Chief has to be able to reach
+the tree under your home, so `install.sh` checks and stops if a `0700` parent
+is in the way. An account that already has a `~/.chief` of its own is never
+overwritten: the plan stops before anything changes hands.
 
 Taking the account also sets `imessage.mode: dedicated` in `config.yaml`.
 

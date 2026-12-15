@@ -100,6 +100,7 @@ class Setup:
         session: How chief gets a graphical login session.
         manual: Steps the human must still do by hand.
         home: The account's home directory, when known.
+        instance: Where chief's instance ends up, when there is one.
     """
 
     mode: str
@@ -108,6 +109,7 @@ class Setup:
     manual: tuple[str, ...]
 
     home: Path | None = None
+    instance: Path | None = None
 
     @property
     def dedicated(self) -> bool:
@@ -123,6 +125,7 @@ class Setup:
         return (
             f"mode={self.mode}\nuser={self.user}\n"
             f"home={self.home or ''}\nsession={self.session}\n"
+            f"instance={self.instance or ''}\n"
         )
 
 
@@ -159,7 +162,7 @@ def setup_account(
         io: The wizard's terminal surface.
         interactive: Whether a human is at the terminal; if not, nothing is made.
         tree: The chief checkout the account is granted access to.
-        instance: The instance directory the account takes over, if any.
+        instance: The instance directory the account moves into its home, if any.
         config_path: The config file that gets ``imessage.mode`` set.
         report: Where to write the ``key=value`` facts for install.sh, if anywhere.
         encrypted: Overrides the disk-encryption probe (tests, and a caller
@@ -222,6 +225,7 @@ def setup_account(
                 session.mechanism,
                 _manual(answers, session),
                 home=plan.home,
+                instance=plan.instance,
             ),
             steps,
             record_steps(platform, source),
@@ -257,9 +261,10 @@ def _build(
     if io.prompt("  run them? [y/N]: ").strip().lower() not in ("y", "yes"):
         io.say("account: declined — chief runs as you, exactly as before.")
         return Setup(DECLINED, owner, NO_SESSION, ())
-    # Both writes land in the tree, so both must happen BEFORE the permission
-    # steps chown it to chief: group membership does not reach this already-
-    # running process, so afterwards the owner cannot write its own tree.
+    # Both writes must happen BEFORE the permission steps chown the tree and
+    # the instance to chief: group membership does not reach this already-
+    # running process, so afterwards the owner cannot write them. The config
+    # travels with the instance.
     # A failed step aborts the installer, which never reads either file.
     if not set_dedicated_mode(config_path):
         io.say("  note: could not set imessage.mode — set it to `dedicated`.")

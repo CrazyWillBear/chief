@@ -102,8 +102,8 @@ def uninstall(
         ``0`` on success, ``1`` if the owner declined the data purge, or asked
         for the account's removal and it was refused or a step failed.
     """
-    # The account is removed only on request: its home holds chief's own
-    # message store.
+    # The account is removed only on request: its home holds chief's instance
+    # and its own message store.
     if purge_data and not assume_yes:
         answer = confirm(
             f"Delete {instance / 'data'} and {instance / 'secrets'} too? [y/N] "
@@ -187,8 +187,8 @@ def _account_wanted(
         if assume_yes:
             return False
         answer = confirm(
-            f"Type {user} to delete that system account, its home and its "
-            "message store (anything else keeps it): "
+            f"Type {user} to delete that system account and its home, chief's "
+            "instance and message store included (anything else keeps it): "
         )
         return answer.strip() == user
     if remove_account:
@@ -196,6 +196,7 @@ def _account_wanted(
     if assume_yes:
         return False
     answer = confirm(
-        f"Delete the {user} system account, its home and its message store too? [y/N] "
+        f"Delete the {user} system account and its home (instance and message "
+        "store) too? [y/N] "
     )
     return answer.strip().lower() in ("y", "yes")

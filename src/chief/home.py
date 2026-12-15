@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 HOME_ENV = "CHIEF_HOME"
+#: The instance directory's name under the home of the account chief runs as.
+INSTANCE_DIRNAME = ".chief"
 
 #: Tracked source dir in the checkout -> the instance dir it is copied into.
 _SEEDS = (("core-skills", "skills"), ("core-classifiers", "classifiers"))
@@ -26,7 +28,9 @@ def chief_home(environ: Mapping[str, str] = os.environ) -> Path:
     Returns:
         ``CHIEF_HOME`` when set, else ``~/.chief``, as an absolute path.
     """
-    return Path(environ.get(HOME_ENV) or "~/.chief").expanduser().absolute()
+    return (
+        Path(environ.get(HOME_ENV) or f"~/{INSTANCE_DIRNAME}").expanduser().absolute()
+    )
 
 
 def code_dir() -> Path:

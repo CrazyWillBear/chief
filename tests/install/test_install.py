@@ -14,6 +14,7 @@ import pwd
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -718,21 +719,35 @@ def test_using_an_existing_account_skips_creation_but_keeps_the_rest() -> None:
     assert "sudo loginctl enable-linger chief" in joined
 
 
-def test_the_instance_is_handed_over_with_secrets_carved_out() -> None:
-    """Ordering is the whole point: a later g+rwX sweep would re-open them."""
+@pytest.mark.parametrize(
+    ("platform", "chief_home_dir", "no_follow"),
+    [("linux", "/home/chief", "-T"), ("darwin", "/Users/chief", "-h")],
+)
+def test_the_instance_moves_into_chiefs_home_with_secrets_carved_out(
+    platform: str, chief_home_dir: str, no_follow: str
+) -> None:
+    """Ordering is the whole point: the recursive passes run while the tree is
+    still the owner's (chief cannot plant links in it), and a later g+rwX
+    sweep would re-open secrets/."""
     plan = account_plan(
-        platform="linux",
+        platform=platform,
         owner="owner",
         create=False,
         take_tree=False,
         instance=Path("/home/owner/.chief"),
     )
-    home = "/home/owner/.chief"
-    assert [list(step.command()) for step in plan.steps][3:7] == [
-        ["sudo", "chown", "-R", "chief:chief", home],
-        ["sudo", "chmod", "-R", "g+rwX", home],
-        ["sudo", "find", home, "-type", "d", "-exec", "chmod", "g+s", "{}", "+"],
-        ["sudo", "chmod", "-R", "go-rwx", f"{home}/secrets"],
+    source, moved = "/home/owner/.chief", f"{chief_home_dir}/.chief"
+    steps = [list(step.command()) for step in plan.steps]
+    start = steps.index(["sudo", "test", "!", "-e", moved])
+    assert steps[start + 1 : start + 9] == [
+        ["sudo", "chown", "-R", "chief:chief", source],
+        ["sudo", "chmod", "-R", "g+rwX", source],
+        ["sudo", "find", source, "-type", "d", "-exec", "chmod", "g+s", "{}", "+"],
+        ["sudo", "chmod", "-R", "go-rwx", f"{source}/secrets"],
+        ["sudo", "chgrp", "chief", chief_home_dir],
+        ["sudo", "chmod", "g+x", chief_home_dir],
+        ["sudo", "mv", no_follow, source, moved],
+        ["ln", "-s", moved, source],
     ]
 
 
@@ -747,6 +762,7 @@ def test_an_instance_chief_already_owns_gets_no_recursive_root_pass() -> None:
     )
     joined = [" ".join(s.command()) for s in plan.steps]
     assert not any("-R" in c or " -exec " in c for c in joined)
+    assert not any(" mv " in c for c in joined)
 
 
 def test_a_tree_chief_already_owns_gets_no_recursive_root_pass() -> None:
@@ -1018,22 +1034,27 @@ def test_a_rerun_onto_a_tree_chief_owns_skips_roots_recursive_pass(
     tmp_path: Path,
 ) -> None:
     """The account already owns the tree, so root has nothing to hand over (#323)."""
-    tree = tmp_path / "tree"
+    tree, instance = tmp_path / "tree", tmp_path / ".chief"
     tree.mkdir()
+    instance.mkdir()
     io, _, runner = _answers("e", getpass.getuser(), "", "", "y")
-    setup_account(
+    setup = setup_account(
         platform="linux",
         owner="owner",
         home=tmp_path,
         io=io,
         interactive=True,
         tree=tree,
+        instance=instance,
         config_path=tmp_path / "config.yaml",
         encrypted=False,
         execute=runner,
     )
     ran = [" ".join(s.command()) for s in runner.steps]
     assert ran and not any(" -R " in c or " -exec " in c for c in ran)
+    # It stays where it is, and install.sh is told so.
+    assert not any(" mv " in c for c in ran)
+    assert f"instance={instance}\n" in setup.report()
 
 
 def test_a_failed_step_stops_the_run_rather_than_half_building(
@@ -1646,7 +1667,7 @@ def test_the_tree_writes_all_land_before_the_chown_takes_it_away(
 
 
 def test_setup_hands_the_instance_to_chief(tmp_path: Path) -> None:
-    instance = tmp_path / ".chief"
+    instance, report = tmp_path / ".chief", tmp_path / "report"
     instance.mkdir()
     io, _, runner = _answers("c", "", "", "", "y")
     setup_account(
@@ -1658,12 +1679,15 @@ def test_setup_hands_the_instance_to_chief(tmp_path: Path) -> None:
         tree=tmp_path / "tree",
         instance=instance,
         config_path=tmp_path / "config.yaml",
+        report=report,
         encrypted=None,
         execute=runner,
     )
     ran = [" ".join(s.command()) for s in runner.steps]
     assert f"sudo chown -R chief:chief {instance}" in ran
     assert f"sudo chmod -R go-rwx {instance / 'secrets'}" in ran
+    assert f"sudo mv -T {instance} /home/chief/.chief" in ran
+    assert "instance=/home/chief/.chief\n" in report.read_text()
 
 
 def test_a_grant_overlapping_the_instance_is_refused(home: Path) -> None:
@@ -2252,3 +2276,49 @@ def test_install_sh_scaffolds_the_instance_outside_the_checkout(
     assert [p.name for p in checkout.iterdir()] == ["install.sh"]
     launcher = (user_home / ".local/bin/chief").read_text()
     assert f'export CHIEF_HOME="${{CHIEF_HOME:-{instance}}}"' in launcher
+
+
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="needs a terminal")
+def test_a_dedicated_install_points_launcher_and_service_at_chiefs_instance(
+    tmp_path: Path,
+) -> None:
+    """The real script on a real pty, with `uv` and `sudo` stubbed out."""
+    checkout, user_home, bin_dir = (
+        tmp_path / "checkout",
+        tmp_path / "user",
+        tmp_path / "bin",
+    )
+    for made in (checkout, user_home, bin_dir):
+        made.mkdir()
+    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    calls = tmp_path / "sudo-calls"
+    stubs = {
+        "sudo": f'#!/bin/sh\necho "$@" >> {calls}\n',
+        "uv": """#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = --report ]; then
+    printf 'mode=create\\nuser=root\\nhome=/h/chief\\n' > "$2"
+    printf 'instance=/h/chief/.chief\\n' >> "$2"
+  fi
+  shift
+done
+""",
+    }
+    for name, body in stubs.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    spawn = (
+        "import os, pty, sys; "
+        "sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"
+    )
+    subprocess.run(
+        [sys.executable, "-c", spawn, "bash", str(checkout / "install.sh")],
+        env={"HOME": str(user_home), "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        stdin=subprocess.DEVNULL,
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    launcher = (user_home / ".local/bin/chief").read_text()
+    assert 'export CHIEF_HOME="${CHIEF_HOME:-/h/chief/.chief}"' in launcher
+    assert "env CHIEF_HOME=/h/chief/.chief " in calls.read_text()

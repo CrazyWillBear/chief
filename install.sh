@@ -94,8 +94,8 @@ fi
 
 # ---- dedicated account -----------------------------------------------------------
 # After the wizard on purpose: on a first run the account plan chowns the tree
-# and the instance and locks down secrets/, and the wizard is what writes the
-# files in there. A re-run onto ones chief already owns skips that sweep (#323).
+# and what the wizard wrote, locks down secrets/, and moves the instance into
+# chief's ~/.chief. A re-run onto ones chief already owns skips that (#323).
 CHIEF_USER=""
 CHIEF_USER_HOME=""
 if [ "$SINGLE_USER" = 1 ]; then
@@ -118,6 +118,8 @@ else
   if grep -qE '^mode=(create|existing)$' "$FRESH_REPORT" 2>/dev/null; then
     CHIEF_USER=$(sed -n 's/^user=//p' "$FRESH_REPORT")
     CHIEF_USER_HOME=$(sed -n 's/^home=//p' "$FRESH_REPORT")
+    # Where the instance is now; the launcher and service below point there.
+    CHIEF_HOME=$(sed -n 's/^instance=//p' "$FRESH_REPORT")
   fi
   rm -f "$FRESH_REPORT"
 fi

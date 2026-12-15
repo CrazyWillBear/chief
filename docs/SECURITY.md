@@ -602,8 +602,8 @@ What the boundary buys:
   the owner's.** Before, "chief made a mistake" and "the owner's home directory
   is gone" were the same event.
 - **The owner cannot read chief's credentials without escalating.** The tree
-  and the instance dir are owned by chief and shared with the group so the owner
-  can still *edit the code* and the config; the instance's `secrets/` is carved
+  and the instance dir (chief's `~/.chief`) are owned by chief and shared with
+  the group so the owner can still *edit the code* and the config; the instance's `secrets/` is carved
   back out (`chmod -R go-rwx`) and is chief-only. The carve-out runs **after**
   the group sweep — reversed, it re-opens what it just closed
   (`install/account.py`). Each sweep runs only while its directory is still the

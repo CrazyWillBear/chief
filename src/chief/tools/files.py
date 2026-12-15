@@ -18,8 +18,10 @@ still store a new secret there.
 
 import os
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
+from chief.home import chief_home
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolRegistry
 
@@ -28,7 +30,7 @@ _READ_SPEC = ToolSpec(
     description=(
         "Read any file the OS user can — your own source, a package manifest, "
         "anything on the machine except the instance's secrets/ and the owner's "
-        "blocked paths. Path is absolute or relative to the instance dir (`~/.chief`)."
+        "blocked paths. Path is absolute or relative to the instance dir (`{home}`)."
     ),
     parameters={
         "type": "object",
@@ -169,6 +171,8 @@ def register_file_tools(
             return f"error: cannot write {path}: {exc}"
         return f"edited {path} ({count} replacement(s))"
 
-    registry.register(Tool(_READ_SPEC, read_file))
+    home = str(chief_home())
+    described = _READ_SPEC.description.replace("{home}", home)
+    registry.register(Tool(replace(_READ_SPEC, description=described), read_file))
     registry.register(Tool(_WRITE_SPEC, write_file))
     registry.register(Tool(_EDIT_SPEC, edit_file))
