@@ -20,14 +20,17 @@ curl -fsSL https://raw.githubusercontent.com/Wilcus-Industries/chief/main/bootst
    destroys local state.
 4. `exec bash ./install.sh`.
 
-`install.sh` is idempotent and does prereq checks → `mkdir data secrets` →
+`install.sh` is idempotent and does prereq checks → scaffold the instance dir
+(`~/.chief`, or `CHIEF_HOME`, mode 0700, with `data/` and `secrets/`) →
 `uv sync` → wizard → **dedicated account** → launcher → service → launch. From a
 clone, run it directly to skip the bootstrap. `--single-user` skips the account
 offer; `--non-interactive` never offers it at all.
 
-The launcher written to `~/.local/bin/chief` bakes in the repo dir and uv path,
-`cd`s to the repo, and dispatches: `run` execs the entrypoint directly, everything
-else execs `python -m chief.install <cmd>`.
+The launcher written to `~/.local/bin/chief` bakes in the repo dir, instance dir
+and uv path, exports `CHIEF_HOME` (one already set wins), `cd`s to the repo, and
+dispatches: `run` execs the entrypoint directly, everything else execs
+`python -m chief.install <cmd>`. Both then move into the instance dir, so the
+relative paths below are under it ([CONFIG.md](./CONFIG.md#on-disk-layout)).
 
 ### The wizard
 
@@ -49,8 +52,8 @@ Re-run any time with `chief wizard`.
 
 Default on, both platforms, **interactive only** — a scripted run refuses rather
 than adding a system user unattended. Runs *after* the wizard on purpose: the
-plan chowns the tree and locks down `secrets/`, and the wizard is what writes
-the files in there.
+plan chowns the tree and the instance dir and locks down `secrets/`, and the
+wizard is what writes the files in there.
 
 Three cases, asked once: **create** the account (default, name overridable),
 install into an account that **already exists**, or **decline** and get exactly
@@ -65,11 +68,15 @@ they go in on stdin. The whole plan is pure data in `install/account.py` +
 
 What the plan covers: the account (non-admin — chief must log in graphically,
 and an admin chief would be root-equivalent via its shell tool), a shared group
-with both users in it, the tree chowned to chief and group-writable with setgid
-inheritance, `secrets/` carved back out chief-only, chief's git identity
+with both users in it, the tree and the instance dir (still the installing
+owner's `~/.chief`, which the service and launcher name through `CHIEF_HOME`)
+chowned to chief and group-writable with setgid inheritance, the instance's
+`secrets/` carved back out chief-only, chief's git identity
 (self-edit commits fail outright without one), `safe.directory` in the owner's
 git config (git refuses to work on a tree owned by another user), lingering on
-Linux, and the file grants the wizard asked about.
+Linux, and the file grants the wizard asked about. Chief has to be able to
+reach both directories, so `install.sh` checks and stops if a `0700` parent
+is in the way.
 
 Taking the account also sets `imessage.mode: dedicated` in `config.yaml`.
 
@@ -127,8 +134,8 @@ chief uninstall  # remove service + launcher; --purge-data removes data too
 the boot check: encryption, automatic login, session presence, and a one-line
 posture verdict.
 
-`uninstall` with `--purge-data` and no `--yes` prompts before deleting `data/`
-and `secrets/`; without `--purge-data` it explicitly says both were kept. It then
+`uninstall` with `--purge-data` and no `--yes` prompts before deleting the
+instance's `data/` and `secrets/`; without `--purge-data` it explicitly says both were kept. It then
 asks about the **system account** separately — `--remove-account` /
 `--keep-account` are the non-interactive answers, and keeping is the default,
 because chief's home holds its own message store and the dedicated Apple ID's
@@ -168,6 +175,8 @@ displays it.
 
 macOS uses a launchd agent (`com.chief.daemon`, plist in `~/Library/LaunchAgents`);
 Linux uses a systemd user unit (`chief.service` in `~/.config/systemd/user`).
+Either one runs in the instance dir and sets `CHIEF_HOME` to it; the launchd
+agent logs to `data/chief.log` there.
 Both set an explicit `PATH` so the service can reach `uv`.
 
 On macOS the plist runs the launcher as `/bin/bash <launcher> run`, not via its
@@ -218,8 +227,8 @@ upstream's structure.
    history rewrite and keeps the base commit alive against gc. No pin returns 1
    with instructions rather than guessing.
 4. Pin equals the newest release → "already up to date", return 0.
-5. **Dirty guard** on tracked files only; untracked instance data (`skills/`,
-   `config.yaml`, `secrets/`, `data/`) never counts. An uncommitted rewrite of
+5. **Dirty guard** on tracked files only; untracked files never count, and the
+   instance data is outside the checkout altogether. An uncommitted rewrite of
    `uv.lock` is discarded first: it is `uv run` churn, not an edit.
 6. `git merge-tree --write-tree --merge-base=<pin> HEAD <tag>` — a real
    three-way merge with the pin supplied *explicitly*, so git is never asked for
@@ -262,13 +271,12 @@ behaviourally the rebase, mechanically not one. Don't "simplify" it back.
 
 ### Installed skills are instance data
 
-`skills/` is untracked, like `config.yaml`, `secrets/`, and `data/`. Chief edits
-its own installed skills, and tracking them made every release collide with that
-— the old handling gave up and printed "reconcile by hand". Tracked *sources*
-live in `core-skills/` (core's own) and `packages/*/skills/` (packages'); boot
-seeds a core skill into `skills/` only when it is missing, never over an existing
-copy. A skill genuinely changed on both sides is now just another conflicted file
-for chief to reconcile.
+`skills/` lives in the instance dir, like `config.yaml`, `secrets/`, and
+`data/`, outside the checkout: chief edits its own installed skills, and
+tracking them made every release collide with that. Tracked *sources* live in
+`core-skills/` (core's own) and `packages/*/skills/` (packages'); boot seeds a
+core skill into `skills/` only when it is missing, never over an existing copy.
+Classifiers are seeded from `core-classifiers/` the same way.
 
 ### Autonomy and the schedule
 
@@ -322,9 +330,9 @@ down **before** starting; it is the last section here.
 
 **Before you touch anything**
 
-1. Take a full backup of the tree (`data/`, `secrets/`, `config.yaml`, and the
-   git history — this box's lineage carries its own self-edit commits and is not
-   recoverable from upstream).
+1. Take a full backup of the instance dir (`data/`, `secrets/`, `config.yaml`,
+   `skills/`) and of the tree (the git history — this box's lineage carries its
+   own self-edit commits and is not recoverable from upstream).
 2. Note the current service definition's path and contents, and where the tree
    lives now. That pair is what the abort path restores.
 3. `chief status` and record it. This is the "known good" you are comparing to.
@@ -356,11 +364,12 @@ down **before** starting; it is the last section here.
    follows a link it meets. A tree of over 100,000 entries is refused rather
    than walked; grant a smaller one. Grants may not overlap: a path equal to,
    inside or above one already granted, in either list, or chief's install
-   tree, is refused — grant only the outer one, in one mode. Overlap is judged
+   tree or instance dir, is refused — grant only the outer one, in one mode. Overlap is judged
    on the directories themselves, not their spelling, since macOS's disk is
    case-insensitive. macOS ACLs are not visible to the check
    (`ls -le` shows them), so remove any on a tree before granting it.
-8. Confirm `secrets/` is chief-only and the tree is group-editable by you.
+8. Confirm the instance's `secrets/` is chief-only, and that the tree and the
+   rest of the instance dir are group-editable by you.
 9. Set `imessage.owner_handles` to your handle, `imessage.self_handles` to
    chief's new one, and `imessage.owner_db_path` to your own `chat.db` if you
    want your existing monitors to keep working. `imessage.mode` is already

@@ -32,8 +32,12 @@ Run in the foreground with `chief run` or
 own self-edits (never a checkout — self-edit means every install carries local
 commits) and leaves the result uncommitted, then chief resolves any collision and
 calls the ordinary `restart` seatbelt to commit and reboot. Judgment lives in the
-`self-update` skill; `docs/OPERATIONS.md` has the mechanics. Installed `skills/`
-are untracked instance data seeded from tracked `core-skills/`. Attach the
+`self-update` skill; `docs/OPERATIONS.md` has the mechanics. The checkout holds
+only code: the instance (config, secrets, data, skills, agents, classifiers)
+lives in `~/.chief` (or `CHIEF_HOME`), which every chief process moves into as it
+starts (`chief/home.py`), so instance paths stay relative and code-owned files
+are anchored with `code_dir()`. Boot seeds the instance from `core-skills/` and
+`core-classifiers/`. Attach the
 plain-REPL socket client with `uv run chief-cli`
 (`--socket` overrides `socket_path`); it is only a client, so quitting it leaves
 the daemon running. The web UI serves in-process at `http://127.0.0.1:8130`

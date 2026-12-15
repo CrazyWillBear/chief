@@ -2,7 +2,8 @@
 
 ## How config resolves
 
-`config.yaml` (install-local, gitignored) is seeded from `config.default.yaml`
+`config.yaml` (install-local, in the instance dir `~/.chief` — see
+[On-disk layout](#on-disk-layout)) is seeded from `config.default.yaml`
 (tracked template) on first install. `load_raw` returns `{}` when the file is
 absent; `load_config` then collects **only the keys that are set** and has
 pydantic validate them against the `Config` dataclass's annotations. A value of
@@ -96,7 +97,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `agents_dir` | `agents_dir` | `Path` | `agents` | `CHIEF_AGENTS_DIR` |
 | `classifiers_dir` | `classifiers_dir` | `Path` | `classifiers` | `CHIEF_CLASSIFIERS_DIR` |
 | `mcp_servers.<n>` | `mcp_servers` | `dict[str,dict]` | `{}` | — |
-| `packages_dir` | `packages_dir` | `Path` | `packages` | `CHIEF_PACKAGES_DIR` |
+| `packages_dir` | `packages_dir` | `Path` | `packages/` in the code dir | `CHIEF_PACKAGES_DIR` |
 | `packages_repo` | `packages_repo` | `str` | chief-packages repo | `CHIEF_PACKAGES_REPO` |
 | `shell.timeout_seconds` | `shell_timeout_seconds` | `float` | `20.0` | — |
 | `shell.output_limit` | `shell_output_limit` | `int` | `30000` (characters per stream) | — |
@@ -115,7 +116,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `compaction.keep_chat` | `compaction_keep_chat` | positive `int` | `10` | — |
 | `compaction.keep_recent` | `compaction_keep_recent` | positive `int` | `20` | — |
 | `compaction.trim_tool_tokens` | `compaction_trim_tool_tokens` | positive `int` | `1000` | — |
-| `compaction.prompt_file` | `compaction_prompt_file` | `Path` | `prompts/compaction.md` | — |
+| `compaction.prompt_file` | `compaction_prompt_file` | `Path` | `prompts/compaction.md` in the code dir | — |
 | `compaction.note_max_tokens` | `compaction_note_max_tokens` | positive `int` | `7500` | — |
 | `compaction.idle_default_s` | `compaction_idle_default_s` | `int` ≥ 0 | `3600` | — |
 | `compaction.idle_global_s` | `compaction_idle_global_s` | `int` ≥ 0 | `0` | — |
@@ -127,6 +128,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `subagents.idle_timeout_s` | `subagents_idle_timeout_s` | positive `int` | `1800` | — |
 | `peers.loop_warn_count` | `peers_loop_warn_count` | positive `int` | `8` | — |
 | `peers.loop_window_s` | `peers_loop_window_s` | positive `int` | `600` | — |
+
+A relative path, default or set, is under the instance dir.
 
 `Config.default_model` is a derived property: `self.models["default"]`.
 
@@ -293,9 +296,9 @@ matters because a bare `owner_handles: +15551234567` parses as the integer
   so `install.sh` scripts set keys byte-exactly instead of the model retyping
   YAML (#185).
 
-**`config.yaml` is gitignored, so git is not what rolls back a bad config
-write** — git only restores what it tracks, and tracking this file would push
-`owner_handles` to a published repo. `data/config-history/` is the seatbelt
+**`config.yaml` lives outside the checkout, so git is not what rolls back a bad
+config write** — git only restores what it tracks, and tracking this file would
+push `owner_handles` to a published repo. `data/config-history/` is the seatbelt
 instead: on a boot that fails after a restart, the snapshot the daemon last
 booted on is put back automatically (see below). The pre-restart config gate still stops a config
 that will not *load*. Never hand-edit config from a package install; use
@@ -310,6 +313,7 @@ rather than a git repo: `ls` is the history, `diff` is the diff, `cp` is the
 restore.
 
 ```
+cd ~/.chief                                   # or $CHIEF_HOME
 ls data/config-history/                       # what changed, and when
 diff data/config-history/<prev>.yaml config.yaml   # what this change did
 cp data/config-history/<prev>.yaml config.yaml     # put it back, then restart
@@ -345,7 +349,24 @@ until `config.yaml` (or git) is fixed by hand.
 
 ## On-disk layout
 
-### `data/` — gitignored wholesale, all daemon-written
+chief is two directories:
+
+- **The code dir** — the git checkout (`~/.local/share/chief` from the
+  one-liner). It holds only code: `src/`, the bundled `packages/`, `prompts/`,
+  `core-skills/`, `core-classifiers/`, `config.default.yaml` and these docs.
+- **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
+  0700). It holds everything that makes this install itself: `config.yaml`,
+  `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`.
+
+Every `chief` process moves into the instance dir as it starts
+(`src/chief/home.py`), so every relative path here and in `config.yaml` is under
+it. Only the code-owned defaults (`packages_dir`, `compaction.prompt_file`)
+point into the code dir. What chief spawns inherits `CHIEF_HOME`, plus
+`UV_PROJECT` so `uv run python -m chief.…` finds the code from there. Boot seeds
+`skills/` and `classifiers/` from `core-skills/` and `core-classifiers/`, only
+where a file is missing.
+
+### `data/` — all daemon-written
 
 | Path | Contents |
 |---|---|
@@ -364,42 +385,59 @@ until `config.yaml` (or git) is fixed by hand.
 | `restart_notice.json` | the thread that asked for a restart |
 | `chief.log` | daemon stdout/stderr on macOS / `--no-service` (systemd uses journald). The daemon's own lines are JSON, one object per line: `ts`, `level`, `logger`, `msg`, and `exc` on an exception |
 
-Also gitignored at repo root: `.selfedit-pending.json` — the rollback marker,
-written before every restart. Runtime state that must survive restart and must
-never be committed.
+Also at the instance root: `.selfedit-pending.json` — the rollback marker,
+written before every restart. Runtime state that must survive restart.
 
-### `secrets/` — `secrets/*` ignored, `README.md` tracked
+### `secrets/`
 
-One file per secret, no extension, `chmod 0600` by the wizard. Core files:
-`openrouter_api_key`, `web_password`, optional `typesafe_api_key`. Package
-secrets land here too.
-`provider_backends[*].api_key_secret` resolves relative to this directory.
-`mcp-oauth/<server>.json` is the one daemon-written exception: the OAuth tokens,
-client registration and discovered endpoints (where the provider's token endpoint
-is) of an `auth: oauth` MCP server (mode 0600, directory 0700). It is bound to the
-server url and redirect URI — change either and it reads as absent, so the next
-login registers afresh. Delete it, or `/logout`, to forget a login.
+One file per secret, no extension, `chmod 0600` by the wizard. An env var of the
+same purpose wins. **Never commit one**, and never paste a value into chat.
 
-### Tracked directories
+| File | Value |
+|---|---|
+| `openrouter_api_key` | OpenRouter API key (<https://openrouter.ai/settings/keys>) — the model auth; without it chief cannot chat. Env: `OPENROUTER_API_KEY` |
+| `web_password` | The web UI owner password; without it the web UI stays locked (fail closed). Env: `CHIEF_WEB_PASSWORD` |
+| `typesafe_api_key` | Optional, for the injection screen. Env: `TYPESAFE_API_KEY` |
+
+The wizard sets these; re-run it any time with `chief wizard`.
+
+- **MCP server secrets.** A static header for an `mcp_servers` entry reads its
+  secret from a file here (or the upper-cased env var) by reference —
+  `${secret:example_token}` reads `secrets/example_token`; never put the value
+  in `config.yaml`.
+- **Package secrets** are declared in the package's manifest (e.g. Google OAuth
+  files); the agent asks you to place each file here during the install.
+- `provider_backends[*].api_key_secret` resolves relative to this directory.
+- `mcp-oauth/<server>.json` is the one daemon-written exception: the OAuth
+  tokens, client registration and discovered endpoints (where the provider's
+  token endpoint is) of an `auth: oauth` MCP server (mode 0600, directory 0700).
+  It is bound to the server url and redirect URI — change either and it reads as
+  absent, so the next login registers afresh. Delete it, or `/logout`, to forget
+  a login.
+
+### Skills, agents, classifiers
 
 - **`skills/`** — one dir per skill with `SKILL.md`. Installed skills are
-  **copies** of `packages/*/skills/*/SKILL.md`, re-synced by `chief update`.
-- **`packages/`** — bundled packages, in core's git repo. Adding one here needs
-  the owner's explicit approval; the default home is the chief-packages repo.
-- **`agents/`** — one `<name>.md` per subagent.
-- **`classifiers/`** — one `<name>.md` per classifier.
+  **copies** of `core-skills/` and `packages/*/skills/` that chief may edit.
+- **`agents/`** — one `<name>.md` per subagent (frontmatter: `name`,
+  `description`, optional `tools` allowlist and `model`; body: its system
+  prompt).
+- **`classifiers/`** — one `<name>.md` per classifier (format in
+  `core-classifiers/README.md`).
 
-### `backups/` — gitignored
+### The code dir
 
-Memory tar dumps and credential backups. Not written by the daemon.
+`packages/` holds the bundled packages; adding one needs the owner's explicit
+approval, and the default home is the chief-packages repo. `backups/`
+(gitignored) holds memory tar dumps and credential backups; the daemon never
+writes it.
 
 ### `config.yaml` vs `config.default.yaml`
 
 `config.default.yaml` is the tracked, heavily commented template, never read at
-runtime except as the seed. `config.yaml` is gitignored specifically so wizard and
-agent edits don't leave the tree permanently dirty — the self-edit pipeline
-refuses to run against a dirty tree. The tradeoff is that the seatbelt can't roll
-a bad config write back.
+runtime except as the seed. `config.yaml` lives in the instance dir, so wizard
+and agent edits never dirty the checkout. The tradeoff is that git can't roll a
+bad config write back.
 
 ## The package registry — `registry_apply.py`
 

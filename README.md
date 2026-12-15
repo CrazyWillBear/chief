@@ -74,7 +74,9 @@ a web password, a monthly spend cap, and an optional TypeSafe key for the
 prompt-injection screen.
 
 The one-liner installs prerequisites (Homebrew on macOS, apt on Linux), clones
-Chief to `~/.local/share/chief` at the latest tagged release, runs the wizard,
+Chief's code to `~/.local/share/chief` at the latest tagged release, sets up your
+instance in `~/.chief` (config, secrets, data, skills; `CHIEF_HOME` moves it),
+runs the wizard,
 offers Chief its **own system account**, installs the `chief` command and an
 autostart service (launchd or systemd user unit, skip with `--no-service`),
 starts the daemon, and opens the web UI. Running it again updates an existing
@@ -86,7 +88,7 @@ install before the daemon starts, with the remaining steps printed; details are
 in [docs/OPERATIONS.md](./docs/OPERATIONS.md).
 
 On Linux the prerequisites include `bubblewrap` (`bwrap`), which sandboxes
-chief's shell away from `secrets/` and `~/.ssh` (macOS has `sandbox-exec`
+chief's shell away from `~/.chief/secrets/` and `~/.ssh` (macOS has `sandbox-exec`
 built in). On a non-Debian distro install git, uv and bubblewrap yourself first
 (Arch: `pacman -S git uv bubblewrap`). Without it chief still runs, its shell
 unsandboxed, and tells you so.
@@ -107,6 +109,10 @@ chief uninstall  # remove service + launcher; --purge-data removes data too
 
 The first conversation is the setup: Chief introduces itself and offers
 packages. There's also a local socket client: `uv run chief-cli`.
+
+The code checkout holds only code. Everything that is yours is in `~/.chief`, or
+wherever `CHIEF_HOME` points; back that up
+(layout in [docs/CONFIG.md](./docs/CONFIG.md#on-disk-layout)).
 
 ## How a message flows
 
@@ -145,8 +151,8 @@ Chief holds your keys and reads whatever you connect it to.
   message store, so monitors on your own conversations keep working.
 - Single-owner. Unknown senders are logged (metadata only) and never wake the
   agent or get a reply.
-- Secrets live in `secrets/` (one per file, `chmod 0600`) or env vars, never in
-  tracked files.
+- Secrets live in `~/.chief/secrets/` (one per file, `chmod 0600`) or env vars,
+  never in tracked files.
 - How Chief behaves is prompt and policy; what it's allowed to run is the tool
   gate, which is code. Approval cards appear on the surface you're chatting from.
 - The bundled screening package runs a cheap-model check for prompt injection on
