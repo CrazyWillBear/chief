@@ -38,7 +38,11 @@ def renamable_ancestors(read_only: Sequence[Path]) -> list[Path]:
 
 
 def macos_args(
-    hidden: Sequence[Path], sockets: Sequence[Path], read_only: Sequence[Path]
+    hidden: Sequence[Path],
+    sockets: Sequence[Path],
+    read_only: Sequence[Path],
+    *,
+    network: bool = False,
 ) -> list[str]:
     """sandbox-exec params and profile.
 
@@ -46,6 +50,7 @@ def macos_args(
         hidden: Directories to make unreadable.
         sockets: Unix sockets to deny connecting to.
         read_only: Paths to make unwritable.
+        network: Leave the network open; the sockets stay denied.
 
     Returns:
         The arguments following ``sandbox-exec``.
@@ -74,10 +79,11 @@ def macos_args(
     for i in range(len(ancestors)):
         profile += f'(deny file-write* (literal (param "A{i}")))'
     # DNS is answered by a system service, so denying sockets isn't enough.
-    profile += (
-        "(deny network-outbound)"
-        '(deny mach-lookup (global-name "com.apple.dnssd.service"))'
-    )
+    if not network:
+        profile += (
+            "(deny network-outbound)"
+            '(deny mach-lookup (global-name "com.apple.dnssd.service"))'
+        )
     for i in range(len(sockets)):
         profile += (
             "(deny network-outbound "
@@ -87,7 +93,11 @@ def macos_args(
 
 
 def linux_args(
-    hidden: Sequence[Path], sockets: Sequence[Path], read_only: Sequence[Path]
+    hidden: Sequence[Path],
+    sockets: Sequence[Path],
+    read_only: Sequence[Path],
+    *,
+    network: bool = False,
 ) -> list[str]:
     """Bwrap args: own pid and net space, read-only binds, hidden dirs masked.
 
@@ -95,13 +105,15 @@ def linux_args(
         hidden: Directories to mask with an empty read-only tmpfs.
         sockets: Unix sockets to mask.
         read_only: Existing paths to bind read-only.
+        network: Share the host's network and name resolvers.
 
     Returns:
         The arguments following ``bwrap``.
     """
     # --unshare-pid: the shell can't signal (or see) the daemon. --die-with-
     # parent: a timeout that kills bwrap takes everything inside with it.
-    args = ["--dev-bind", "/", "/", "--unshare-pid", "--unshare-net"]
+    args = ["--dev-bind", "/", "/", "--unshare-pid"]
+    args += [] if network else ["--unshare-net"]
     args += ["--die-with-parent", "--proc", "/proc"]
     # A directory bound onto itself is a mount point, so renaming it fails
     # (EBUSY) and the read-only path under it can't be swapped out. These come
@@ -111,9 +123,12 @@ def linux_args(
     for path in read_only:
         args += ["--ro-bind", str(path), str(path)]
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    dirs = [*hidden, *(p for p in SYSTEM_RESOLVERS if p.is_dir())]
+    # /etc/resolv.conf often points into a resolver dir, so a shell with a
+    # network needs them left in place.
+    resolvers = () if network else SYSTEM_RESOLVERS
+    dirs = [*hidden, *(p for p in resolvers if p.is_dir())]
     files = [p for p in sockets if p.exists()]
-    files += [p for p in SYSTEM_RESOLVERS if p.exists() and not p.is_dir()]
+    files += [p for p in resolvers if p.exists() and not p.is_dir()]
     if runtime:
         dirs += [d for d in (Path(runtime) / "systemd",) if d.is_dir()]
         files += [f for f in (Path(runtime) / "bus",) if f.exists()]

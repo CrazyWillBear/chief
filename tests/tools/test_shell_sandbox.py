@@ -17,6 +17,7 @@ from chief.home import code_dir
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import (
     SANDBOXED_ENV,
+    Sandbox,
     SandboxNotice,
     blocked_dirs,
     build_sandbox,
@@ -139,6 +140,42 @@ def test_linux_masks_system_resolvers(
     assert str(tmp_path / "absent") not in prefix
 
 
+def test_linux_network_prefix_keeps_every_other_wall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    resolver, sock = tmp_path / "resolve", tmp_path / "chief.sock"
+    resolver.mkdir()
+    sock.write_text("")
+    _resolvers(monkeypatch, resolver)
+    code = tmp_path / "code"
+    code.mkdir()
+    prefix = sandbox_prefix(
+        (), (sock,), platform="linux", which=_which, read_only=(code,), network=True
+    )
+    assert "--unshare-net" not in prefix and "--unshare-pid" in prefix
+    assert str(resolver) not in prefix
+    assert str(code) in _pairs(prefix, "--ro-bind")
+    assert str(sock) in _pairs(prefix, "--ro-bind")
+
+
+def test_macos_network_prefix_keeps_the_socket_deny(tmp_path: Path) -> None:
+    prefix = sandbox_prefix(
+        (tmp_path / "secrets",),
+        (tmp_path / "chief.sock",),
+        platform="darwin",
+        which=_which,
+        network=True,
+    )
+    profile = prefix[prefix.index("-p") + 1]
+    assert "(deny network-outbound)" not in profile
+    assert "com.apple.dnssd.service" not in profile
+    assert (
+        '(deny network-outbound (remote unix-socket (path-literal (param "S0"))))'
+    ) in profile
+    assert "(deny file-read-data" in profile
+
+
 def test_macos_prefix_walls(tmp_path: Path) -> None:
     (tmp_path / "code").mkdir()
     (tmp_path / "config.yaml").write_text("")
@@ -208,6 +245,22 @@ def test_build_sandbox_creates_secrets(tmp_path: Path) -> None:
         ("/bin/sh",), tmp_path / "secrets", (), enabled=True, prefix=lambda h: ()
     )
     assert (tmp_path / "secrets").is_dir()
+
+
+def test_build_sandbox_wraps_a_network_argv(tmp_path: Path) -> None:
+    def build(enabled: bool) -> Sandbox:
+        # `true` reads nothing, so the canary probe passes without a sandbox tool.
+        return build_sandbox(
+            ("/bin/sh",),
+            tmp_path / "secrets",
+            (),
+            enabled=enabled,
+            prefix=lambda hidden: ("/usr/bin/true",),
+            network_prefix=lambda hidden: ("net",),
+        )
+
+    assert build(True).network_argv == ("net", "/bin/sh")
+    assert build(False).network_argv is None
 
 
 def test_a_sandbox_that_does_not_hide_is_a_problem(tmp_path: Path) -> None:

@@ -27,6 +27,7 @@ import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from chief.tools.shell.frame import resolve_shell
@@ -78,6 +79,7 @@ def sandbox_prefix(
     which: Callable[[str], str | None] = shutil.which,
     *,
     read_only: Sequence[Path] = (),
+    network: bool = False,
 ) -> tuple[str, ...]:
     """The argv prefix that runs a command inside the sandbox's walls.
 
@@ -90,6 +92,7 @@ def sandbox_prefix(
         platform: ``sys.platform`` value to pick the tool for.
         which: Looks a tool up on PATH.
         read_only: Existing paths the shell may read but not change.
+        network: Drop the network walls, keeping every other one.
 
     Returns:
         The prefix, or ``()`` when this platform has no sandbox tool installed.
@@ -105,18 +108,24 @@ def sandbox_prefix(
     walls = [p.resolve() for p in read_only]
     if platform == "darwin" and (tool := which("sandbox-exec")):
         owned = [p.resolve() for p in sockets]
-        return (*mark, tool, *macos_args(real, owned, walls))
+        return (*mark, tool, *macos_args(real, owned, walls, network=network))
     if platform.startswith("linux") and (tool := which("bwrap")):
-        return (*mark, tool, *linux_args(real, sockets, walls), "--")
+        args = linux_args(real, sockets, walls, network=network)
+        return (*mark, tool, *args, "--")
     return ()
 
 
 @dataclass(frozen=True)
 class Sandbox:
-    """The shell argv to spawn, and why it is unsandboxed (None = sandboxed)."""
+    """The shell argv to spawn, and why it is unsandboxed (None = sandboxed).
+
+    ``network_argv`` is the same sandbox with a network, for a call the gate
+    granted one; None when unsandboxed.
+    """
 
     argv: tuple[str, ...]
     problem: str | None
+    network_argv: tuple[str, ...] | None = None
 
 
 def build_sandbox(
@@ -126,6 +135,7 @@ def build_sandbox(
     *,
     enabled: bool,
     prefix: Callable[[tuple[Path, ...]], tuple[str, ...]] = sandbox_prefix,
+    network_prefix: Callable[[tuple[Path, ...]], tuple[str, ...]] | None = None,
 ) -> Sandbox:
     """Wrap a shell argv in the sandbox, after proving it hides ``secrets/``.
 
@@ -139,6 +149,7 @@ def build_sandbox(
         blocked: More directories to hide (see :func:`blocked_dirs`).
         enabled: ``shell.sandbox``; False runs bare, reported as a problem.
         prefix: Builds the wrapper for the hidden dirs (tests override it).
+        network_prefix: Builds the wrapper with a network; None for none.
 
     Returns:
         The sandboxed argv, or the bare argv plus the reason.
@@ -168,7 +179,8 @@ def build_sandbox(
         return Sandbox(argv, f"sandbox failed to start: {reason}")
     if token in probe.stdout.decode(errors="replace"):
         return Sandbox(argv, "sandbox starts but does not hide secrets/")
-    return Sandbox((*wrapper, *argv), None)
+    online = network_prefix((secrets_dir, *blocked)) if network_prefix else ()
+    return Sandbox((*wrapper, *argv), None, (*online, *argv) if online else None)
 
 
 async def probe_sandbox(
@@ -193,8 +205,10 @@ async def probe_sandbox(
         The shell argv to spawn and why it is unsandboxed, if it is.
     """
 
-    def prefix(hidden: tuple[Path, ...]) -> tuple[str, ...]:
-        return sandbox_prefix(hidden, sockets, strip_env, read_only=read_only)
+    def prefix(hidden: tuple[Path, ...], network: bool = False) -> tuple[str, ...]:
+        return sandbox_prefix(
+            hidden, sockets, strip_env, read_only=read_only, network=network
+        )
 
     return await asyncio.to_thread(
         build_sandbox,
@@ -203,6 +217,7 @@ async def probe_sandbox(
         blocked,
         enabled=enabled,
         prefix=prefix,
+        network_prefix=partial(prefix, network=True),
     )
 
 
