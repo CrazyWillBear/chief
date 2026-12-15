@@ -39,6 +39,7 @@ from tests.test_config_history import MOMENT, at, write_config
 
 
 def marker(repo: Path, **fields: object) -> None:
+    (repo / MARKER_NAME).parent.mkdir(parents=True, exist_ok=True)
     (repo / MARKER_NAME).write_text(json.dumps(fields))
 
 
@@ -61,7 +62,7 @@ def make_repo(root: Path) -> Path:
     git(root, "config", "user.email", "test@test")
     git(root, "config", "user.name", "test")
     (root / "notes.txt").write_text("committed\n")
-    (root / ".gitignore").write_text("/config.yaml\n")
+    (root / ".gitignore").write_text("/config.yaml\n/data/\n")
     git(root, "add", "-A")
     git(root, "commit", "-m", "initial")
     return root
@@ -552,6 +553,7 @@ def test_a_marker_that_cannot_be_rewritten_stays_whole(
 def test_an_unreadable_marker_undoes_nothing_and_does_not_raise(
     tmp_path: Path,
 ) -> None:
+    (tmp_path / MARKER_NAME).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / MARKER_NAME).write_text("")
 
     assert rollback_if_marked(tmp_path) == ""

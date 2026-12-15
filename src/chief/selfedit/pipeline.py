@@ -233,7 +233,9 @@ class SelfEditPipeline:
             if self._pending.get("config_snapshot") is not None:
                 marker["config_snapshot"] = self._pending["config_snapshot"]
         self._pending = marker
-        (self._root / MARKER_NAME).write_text(json.dumps(marker))
+        path = self._root / MARKER_NAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(marker))
 
     async def revert_edits(self) -> str:
         """Discard uncommitted changes to tracked repo files (back to HEAD).

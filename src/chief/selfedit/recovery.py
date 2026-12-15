@@ -17,7 +17,9 @@ from chief.selfedit.notice import RestartNotice, write_restart_notice
 
 logger = logging.getLogger(__name__)
 
-MARKER_NAME = ".selfedit-pending.json"
+#: In a directory of its own, which the sandboxed shell gets read-only: a shell
+#: that could write the marker could steer what the boot rollback restores.
+MARKER_NAME = "data/selfedit/pending.json"
 
 # How long to let in-flight turns commit before restarting anyway. A stuck
 # turn must not wedge the restart forever; a self-edit already merged.

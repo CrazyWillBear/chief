@@ -22,6 +22,7 @@ from chief.approval_tools import register_withdraw_tool
 from chief.approvals import ApprovalBroker
 from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
+from chief.config_history import HISTORY_DIR
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
@@ -33,6 +34,7 @@ from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
 from chief.pkg import CLONED_PACKAGES_DIR
 from chief.selfedit.pipeline import SelfEditPipeline
+from chief.selfedit.recovery import MARKER_NAME
 from chief.selfedit.tools import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
@@ -53,8 +55,9 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         root: The instance dir.
 
     Returns:
-        The code dir, config.yaml, the classifiers, the package dirs and the
-        "always allow" file, each one existing.
+        The code dir, config.yaml, the classifiers, the package dirs, the
+        "always allow" file, and the rollback marker's and config history's
+        dirs, each one existing.
     """
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
@@ -62,6 +65,9 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         root / config.classifiers_dir,
         root / CLONED_PACKAGES_DIR,
         root / "packages",
+        # The boot rollback writes over config.yaml with what these hold.
+        root / Path(MARKER_NAME).parent,
+        root / config.db_path.parent / HISTORY_DIR,
     )
     for directory in directories:
         directory.mkdir(parents=True, exist_ok=True)

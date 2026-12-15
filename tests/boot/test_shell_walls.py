@@ -7,7 +7,9 @@ import pytest
 
 from chief.boot.tools import prepare_read_only
 from chief.config import Config
+from chief.config_history import HISTORY_DIR
 from chief.home import code_dir
+from chief.selfedit.recovery import MARKER_NAME
 
 
 def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -20,6 +22,9 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
         tmp_path / config.classifiers_dir,
         tmp_path / "data" / "packages",
         tmp_path / "packages",
+        # What a boot rollback trusts: its marker and the config snapshots.
+        tmp_path / Path(MARKER_NAME).parent,
+        data / HISTORY_DIR,
     )
     assert set(paths) == {
         code_dir(),

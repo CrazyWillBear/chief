@@ -10,8 +10,11 @@ from pathlib import Path
 
 import pytest
 
+from chief.boot.tools import prepare_read_only
+from chief.config import Config
 from chief.config_history import write_private
 from chief.home import code_dir
+from chief.selfedit.recovery import MARKER_NAME
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import (
     SANDBOXED_ENV,
@@ -372,6 +375,31 @@ async def test_live_shell_cannot_write_code_packages_or_safety(
     assert not (tmp_path / "code" / "new.py").exists()
     assert not (inst / "classifiers" / "new.md").exists()
     assert not (inst / "data" / "packages" / "q" / "new.py").exists()
+
+
+async def test_live_shell_cannot_steer_the_boot_rollback(tmp_path: Path) -> None:
+    # A failed boot writes a config snapshot over config.yaml, as the daemon.
+    inst = tmp_path / "inst"
+    history = inst / "data" / "config-history"
+    snapshot = history / "2026-01-01T00-00-00Z.yaml"
+    history.mkdir(parents=True)
+    snapshot.write_text("good\n")
+    service = _service(inst, read_only=prepare_read_only(Config(), inst))
+    try:
+        for attempt in (
+            f"echo '{{}}' > {MARKER_NAME}",
+            "mv data/selfedit data/s2",
+            f"echo evil > {snapshot.relative_to(inst)}",
+            "echo evil > data/config-history/2099-01-01T00-00-00Z.yaml",
+            "mv data/config-history data/h2",
+        ):
+            result = await service.run("t", attempt)
+            assert result["exit_code"] != 0, attempt
+    finally:
+        await service.aclose()
+    assert not (inst / MARKER_NAME).exists()
+    assert list(history.iterdir()) == [snapshot]
+    assert snapshot.read_text() == "good\n"
 
 
 async def test_live_shapeable_files_stay_writable(tmp_path: Path) -> None:

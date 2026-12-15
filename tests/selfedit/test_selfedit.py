@@ -51,9 +51,15 @@ def repo(tmp_path: Path) -> Path:
     git(root, "config", "user.email", "test@test")
     git(root, "config", "user.name", "test")
     (root / "greeting.txt").write_text("hello\n")
+    (root / ".gitignore").write_text("/data/\n")
     git(root, "add", "-A")
     git(root, "commit", "-m", "initial")
     return root
+
+
+def write_marker(repo: Path, **fields: object) -> None:
+    (repo / MARKER_NAME).parent.mkdir(parents=True, exist_ok=True)
+    (repo / MARKER_NAME).write_text(json.dumps(fields))
 
 
 class RestartSpy:
@@ -170,7 +176,7 @@ async def test_real_bad_config_yaml_aborts_restart(
 async def test_lingering_marker_is_not_a_change(repo: Path, tmp_path: Path) -> None:
     # The pipeline's own untracked marker must not read as a repo change and
     # get committed as an empty edit — the state that stranded the mini.
-    (repo / MARKER_NAME).write_text('{"rollback_to": "x"}')
+    write_marker(repo, rollback_to="x")
     pipeline, restart = make_pipeline(repo, tmp_path, "true")
     result = await pipeline.restart("reload")
     assert "no repo changes" in result
@@ -480,7 +486,7 @@ def test_rollback_if_marked_resets_and_reexecs(repo: Path) -> None:
     (repo / "greeting.txt").write_text("bad code\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "self-edit: bad")
-    (repo / MARKER_NAME).write_text(json.dumps({"rollback_to": base}))
+    write_marker(repo, rollback_to=base)
     assert base in rollback_if_marked(repo)
     assert (repo / "greeting.txt").read_text() == "hello\n"
     assert not (repo / MARKER_NAME).exists()
@@ -498,7 +504,7 @@ async def test_boot_failure_after_selfedit_rolls_back(
     (repo / "greeting.txt").write_text("bad code\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-m", "self-edit: bad")
-    (repo / MARKER_NAME).write_text(json.dumps({"rollback_to": base}))
+    write_marker(repo, rollback_to=base)
 
     async def boom(*args: object, **kwargs: object) -> object:
         raise RuntimeError("boot exploded")
@@ -543,7 +549,7 @@ def test_restart_never_imports_from_the_working_directory(
 
 
 def test_clear_marker_declares_health(repo: Path) -> None:
-    (repo / MARKER_NAME).write_text(json.dumps({"rollback_to": "x"}))
+    write_marker(repo, rollback_to="x")
     clear_marker(repo)
     assert not (repo / MARKER_NAME).exists()
     clear_marker(repo)  # idempotent when absent

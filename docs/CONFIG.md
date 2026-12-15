@@ -388,8 +388,8 @@ where a file is missing.
 | `restart_notice.json` | the thread that asked for a restart |
 | `chief.log` | daemon stdout/stderr on macOS / `--no-service` (systemd uses journald). The daemon's own lines are JSON, one object per line: `ts`, `level`, `logger`, `msg`, and `exc` on an exception |
 
-Also at the instance root: `.selfedit-pending.json` — the rollback marker,
-written before every restart. Runtime state that must survive restart.
+`data/selfedit/pending.json` is the rollback marker, written before every
+restart. Runtime state that must survive restart; the shell can't write it.
 
 ### `secrets/`
 

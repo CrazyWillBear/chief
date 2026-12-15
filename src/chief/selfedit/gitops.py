@@ -10,8 +10,6 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from chief.selfedit.recovery import MARKER_NAME
-
 # One hung check (network test, stdin prompt) must not hold the restart lock
 # forever — the same wedge class as the fixed chief-pkg clone hang (0931964).
 CHECK_TIMEOUT_SECONDS = 600.0
@@ -85,7 +83,7 @@ async def run_git(root: Path, *args: str) -> str:
 
 
 async def dirty_files(root: Path) -> list[str]:
-    """List changed working-tree paths, excluding the pipeline's own marker.
+    """List changed working-tree paths.
 
     Args:
         root: The git checkout.
@@ -96,13 +94,8 @@ async def dirty_files(root: Path) -> list[str]:
     Raises:
         RuntimeError: Git failed.
     """
-    # The rollback marker is runtime state, normally cleared on the next healthy
-    # boot. If it lingers (recovery skipped, crash) it must not count as a change
-    # and commit a marker-only edit. ``.gitignore`` lists it too; this is
-    # belt-and-suspenders.
     lines = (await run_git(root, "status", "--porcelain")).splitlines()
-    paths = [_porcelain_path(line) for line in lines if line.strip()]
-    return [path for path in paths if path != MARKER_NAME]
+    return [_porcelain_path(line) for line in lines if line.strip()]
 
 
 def _porcelain_path(line: str) -> str:
