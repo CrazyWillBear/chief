@@ -34,9 +34,7 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text)
 
 
-def _notice(
-    checked: list[tuple[Path, Path]], repo_dir: Path, status_path: Path
-) -> Any:
+def _notice(checked: list[tuple[Path, Path]], repo_dir: Path, status_path: Path) -> Any:
     checked.append((repo_dir, status_path))
 
     async def hook(turn: object) -> None:

@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from chief.config import load_config
+from chief.home import chief_home
 from chief.install.account_steps import record_path
 from chief.install.cli import build_parser
 from chief.install.dedicated import setup_account
@@ -91,7 +92,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         if args.home:
             service = replace(service, home=args.home, uid=args.uid or service.uid)
         service.install(
-            repo_dir=args.repo, launcher=args.launcher, start=not args.no_start
+            instance=chief_home(), launcher=args.launcher, start=not args.no_start
         )
         print(
             f"autostart service written to {service.definition_path}"
@@ -155,7 +156,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         return uninstall(
             service=ServiceManager.detect(),
             launcher=args.launcher,
-            repo_dir=args.repo,
+            instance=chief_home(),
             purge_data=args.purge_data,
             assume_yes=args.yes,
             remove_account=args.remove_account,

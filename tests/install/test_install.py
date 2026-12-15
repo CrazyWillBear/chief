@@ -336,11 +336,21 @@ def test_service_definitions_wrap_the_launcher(tmp_path: Path) -> None:
     launcher = tmp_path / "bin" / "chief"
     path_env = default_path_env(launcher)
     assert path_env.startswith(str(launcher.parent))
-    unit = systemd_unit(launcher=launcher, repo_dir=tmp_path, path_env=path_env)
+    instance = tmp_path / ".chief"
+    unit = systemd_unit(launcher=launcher, instance=instance, path_env=path_env)
     assert f"ExecStart={launcher} run" in unit
-    assert f"WorkingDirectory={tmp_path}" in unit
-    plist = launchd_plist(launcher=launcher, repo_dir=tmp_path, path_env=path_env)
+    assert f"WorkingDirectory={instance}\n" in unit
+    assert f'Environment="CHIEF_HOME={instance}"' in unit
+    plist = launchd_plist(launcher=launcher, instance=instance, path_env=path_env)
     assert "com.chief.daemon" in plist
+    job = plistlib.loads(plist.encode())
+    assert job["WorkingDirectory"] == str(instance)
+    assert job["EnvironmentVariables"] == {
+        "PATH": path_env,
+        "CHIEF_HOME": str(instance),
+    }
+    assert job["StandardOutPath"] == str(instance / "data/chief.log")
+    assert job["StandardErrorPath"] == str(instance / "data/chief.log")
     # Apple's bash runs the launcher: its Full Disk Access grant survives a
     # Homebrew upgrade, which renames the Cellar path of brew's bash or uv.
     args = plistlib.loads(plist.encode())["ProgramArguments"]
@@ -374,7 +384,7 @@ class FakeRunner:
 def test_linux_service_install_writes_unit_and_enables(tmp_path: Path) -> None:
     runner = FakeRunner()
     manager = ServiceManager(platform="linux", home=tmp_path, runner=runner, uid=1000)
-    manager.install(repo_dir=tmp_path, launcher=tmp_path / "chief")
+    manager.install(instance=tmp_path, launcher=tmp_path / "chief")
     assert manager.unit_path.is_file()
     joined = [" ".join(c) for c in runner.calls]
     assert "systemctl --user daemon-reload" in joined
@@ -411,7 +421,7 @@ def test_uninstall_purge_needs_confirmation(tmp_path: Path) -> None:
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=True,
         assume_yes=False,
         confirm=lambda _: "n",
@@ -1661,7 +1671,7 @@ def test_darwin_reinstall_waits_for_bootout_before_bootstrapping(
     """`bootout` returns while the old job drains; bootstrapping in that window
     fails with 5: Input/output error and leaves chief down (seen for real)."""
     runner = ScriptedRunner({"launchctl print": [0, 0, 113]})
-    darwin(tmp_path, runner).install(repo_dir=tmp_path, launcher=tmp_path / "c")
+    darwin(tmp_path, runner).install(instance=tmp_path, launcher=tmp_path / "c")
     prints = [i for i, c in enumerate(runner.calls) if "launchctl print" in c]
     boot = next(i for i, c in enumerate(runner.calls) if "bootstrap" in c)
     assert len(prints) == 3 and boot > prints[-1]
@@ -1672,7 +1682,7 @@ def test_darwin_reinstall_retries_a_transient_bootstrap_failure(
     tmp_path: Path,
 ) -> None:
     runner = ScriptedRunner({"launchctl print": [113], "bootstrap": [5, 5, 0]})
-    darwin(tmp_path, runner).install(repo_dir=tmp_path, launcher=tmp_path / "c")
+    darwin(tmp_path, runner).install(instance=tmp_path, launcher=tmp_path / "c")
     assert sum("bootstrap" in c for c in runner.calls) == 3
     assert "kickstart" in runner.calls[-1]
 
@@ -1682,7 +1692,7 @@ def test_darwin_reinstall_still_fails_loud_when_bootstrap_never_works(
 ) -> None:
     runner = ScriptedRunner({"launchctl print": [113], "bootstrap": [5]})
     with pytest.raises(RuntimeError, match="bootstrap"):
-        darwin(tmp_path, runner).install(repo_dir=tmp_path, launcher=tmp_path / "c")
+        darwin(tmp_path, runner).install(instance=tmp_path, launcher=tmp_path / "c")
 
 
 def test_the_service_definition_can_be_written_without_starting_it(
@@ -1692,7 +1702,7 @@ def test_the_service_definition_can_be_written_without_starting_it(
     dedicated install writes the plist and lets chief's first login load it."""
     runner = FakeRunner()
     manager = ServiceManager(platform="darwin", home=tmp_path, runner=runner, uid=502)
-    manager.install(repo_dir=tmp_path, launcher=tmp_path / "chief", start=False)
+    manager.install(instance=tmp_path, launcher=tmp_path / "chief", start=False)
     assert manager.plist_path.is_file()
     assert runner.calls == []
 
@@ -1762,7 +1772,7 @@ def test_uninstall_keeps_the_system_account_unless_asked(
     uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=True,
         confirm=lambda _: pytest.fail("must not ask with --yes"),
@@ -1783,7 +1793,7 @@ def test_uninstall_removes_the_account_when_asked(
     uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=True,
         remove_account=True,
@@ -1812,7 +1822,7 @@ def test_keep_account_skips_the_question_and_the_steps(
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=False,
         keep_account=True,
@@ -1836,7 +1846,7 @@ def test_purging_data_leaves_the_sealed_record(
     uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=True,
         assume_yes=True,
         say=lambda _: None,
@@ -1858,7 +1868,7 @@ def test_uninstall_never_touches_an_account_this_install_did_not_create(
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,  # no data/account-setup: nothing was ever created
+        instance=tmp_path,  # no data/account-setup: nothing was ever created
         purge_data=False,
         assume_yes=False,
         confirm=lambda _: pytest.fail("must not ask about an absent account"),
@@ -1884,7 +1894,7 @@ def test_purging_data_does_not_hide_the_account_from_the_same_run(
     uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=True,
         assume_yes=True,
         remove_account=True,
@@ -1908,7 +1918,7 @@ def test_uninstall_stops_and_fails_when_a_removal_step_fails(
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=True,
         remove_account=True,
@@ -1930,7 +1940,7 @@ def test_uninstall_reports_a_failed_account_removal_step(
     code = uninstall(
         service=manager,
         launcher=tmp_path / "chief",
-        repo_dir=tmp_path,
+        instance=tmp_path,
         purge_data=False,
         assume_yes=True,
         remove_account=True,
@@ -1953,7 +1963,7 @@ def _remove_account(
             platform="linux", home=tmp_path, runner=FakeRunner(), uid=1000
         ),
         "launcher": tmp_path / "chief",
-        "repo_dir": tmp_path,
+        "instance": tmp_path,
         "purge_data": False,
         "assume_yes": True,
         "remove_account": True,

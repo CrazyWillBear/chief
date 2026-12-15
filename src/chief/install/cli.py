@@ -34,7 +34,6 @@ def build_parser() -> argparse.ArgumentParser:
     service_install = sub.add_parser(
         "service-install", help="install + start the autostart service"
     )
-    service_install.add_argument("--repo", type=Path, default=Path.cwd())
     service_install.add_argument("--launcher", type=Path, default=DEFAULT_LAUNCHER)
     service_install.add_argument(
         "--home", type=Path, default=None, help="whose home the definition goes in"
@@ -65,7 +64,6 @@ def build_parser() -> argparse.ArgumentParser:
     release_cmd.add_argument("part", choices=("major", "minor", "patch"))
     release_cmd.add_argument("--repo", type=Path, default=Path.cwd())
     uninstall_cmd = sub.add_parser("uninstall", help="remove service + launcher")
-    uninstall_cmd.add_argument("--repo", type=Path, default=Path.cwd())
     uninstall_cmd.add_argument("--launcher", type=Path, default=DEFAULT_LAUNCHER)
     uninstall_cmd.add_argument("--purge-data", action="store_true")
     uninstall_cmd.add_argument("--yes", action="store_true")

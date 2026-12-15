@@ -67,7 +67,7 @@ def uninstall(
     *,
     service: ServiceManager,
     launcher: Path,
-    repo_dir: Path,
+    instance: Path,
     purge_data: bool,
     assume_yes: bool,
     remove_account: bool = False,
@@ -87,7 +87,7 @@ def uninstall(
     Args:
         service: The autostart service to remove.
         launcher: The launcher script to delete.
-        repo_dir: The checkout whose ``data/`` and ``secrets/`` may be purged.
+        instance: The instance whose ``data/`` and ``secrets/`` may be purged.
         purge_data: Also delete ``data/`` and ``secrets/``.
         assume_yes: Skip confirmation; the account is then kept unless
             ``remove_account`` is set.
@@ -106,19 +106,19 @@ def uninstall(
     # message store.
     if purge_data and not assume_yes:
         answer = confirm(
-            f"Delete {repo_dir / 'data'} and {repo_dir / 'secrets'} too? [y/N] "
+            f"Delete {instance / 'data'} and {instance / 'secrets'} too? [y/N] "
         )
         if answer.strip().lower() not in ("y", "yes"):
             say("aborted — nothing removed.")
             return 1
     record = record_path(service.platform)
-    account, refusal = _recorded(record, repo_dir / ACCOUNT_REPORT)
+    account, refusal = _recorded(record, instance / ACCOUNT_REPORT)
     service.uninstall()
     launcher.unlink(missing_ok=True)
     say("service + launcher removed.")
     if purge_data:
-        shutil.rmtree(repo_dir / "data", ignore_errors=True)
-        shutil.rmtree(repo_dir / "secrets", ignore_errors=True)
+        shutil.rmtree(instance / "data", ignore_errors=True)
+        shutil.rmtree(instance / "secrets", ignore_errors=True)
         say("data + secrets removed.")
     else:
         say("data + secrets kept (pass --purge-data to remove them).")

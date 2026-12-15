@@ -57,12 +57,12 @@ def default_path_env(launcher: Path) -> str:
     return ":".join(seen)
 
 
-def systemd_unit(*, launcher: Path, repo_dir: Path, path_env: str) -> str:
+def systemd_unit(*, launcher: Path, instance: Path, path_env: str) -> str:
     """Render the systemd unit that runs the daemon.
 
     Args:
         launcher: The launcher script the unit executes.
-        repo_dir: Working directory for the daemon.
+        instance: The instance directory, the daemon's working directory.
         path_env: The ``PATH`` the service runs with.
 
     Returns:
@@ -74,8 +74,9 @@ def systemd_unit(*, launcher: Path, repo_dir: Path, path_env: str) -> str:
         "After=network-online.target\n\n"
         "[Service]\n"
         f"ExecStart={launcher} run\n"
-        f"WorkingDirectory={repo_dir}\n"
+        f"WorkingDirectory={instance}\n"
         f'Environment="PATH={path_env}"\n'
+        f'Environment="CHIEF_HOME={instance}"\n'
         "Restart=on-failure\n"
         "RestartSec=5\n\n"
         "[Install]\n"
@@ -91,12 +92,12 @@ def systemd_unit(*, launcher: Path, repo_dir: Path, path_env: str) -> str:
 LAUNCHD_SHELL = "/bin/bash"
 
 
-def launchd_plist(*, launcher: Path, repo_dir: Path, path_env: str) -> str:
+def launchd_plist(*, launcher: Path, instance: Path, path_env: str) -> str:
     """Render the launchd plist that runs the daemon.
 
     Args:
         launcher: The launcher script the job executes.
-        repo_dir: Working directory for the daemon, and home of its log.
+        instance: The instance directory: working directory, and home of the log.
         path_env: The ``PATH`` the service runs with.
 
     Returns:
@@ -105,12 +106,12 @@ def launchd_plist(*, launcher: Path, repo_dir: Path, path_env: str) -> str:
     payload = {
         "Label": LAUNCHD_LABEL,
         "ProgramArguments": [LAUNCHD_SHELL, str(launcher), "run"],
-        "WorkingDirectory": str(repo_dir),
-        "EnvironmentVariables": {"PATH": path_env},
+        "WorkingDirectory": str(instance),
+        "EnvironmentVariables": {"PATH": path_env, "CHIEF_HOME": str(instance)},
         "RunAtLoad": True,
         # Restart crashes, but let `chief stop` (bootout) actually stop it.
         "KeepAlive": {"SuccessfulExit": False},
-        "StandardOutPath": str(repo_dir / "data" / "chief.log"),
-        "StandardErrorPath": str(repo_dir / "data" / "chief.log"),
+        "StandardOutPath": str(instance / "data" / "chief.log"),
+        "StandardErrorPath": str(instance / "data" / "chief.log"),
     }
     return plistlib.dumps(payload, sort_keys=False).decode()
