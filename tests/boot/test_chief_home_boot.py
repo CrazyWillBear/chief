@@ -34,6 +34,17 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text)
 
 
+def _notice(
+    checked: list[tuple[Path, Path]], repo_dir: Path, status_path: Path
+) -> Any:
+    checked.append((repo_dir, status_path))
+
+    async def hook(turn: object) -> None:
+        return None
+
+    return hook
+
+
 async def _connect(path: Path, daemon: "asyncio.Task[None]") -> Streams:
     for _ in range(500):
         if daemon.done():
@@ -73,6 +84,11 @@ async def test_the_daemon_boots_from_chief_home(
         return booted[-1]
 
     monkeypatch.setattr(boot_app, "build_app", build_with_fake)
+    checked: list[tuple[Path, Path]] = []
+    monkeypatch.setattr(
+        "chief.boot.hooks.session_start_notice",
+        lambda repo_dir, *, status_path: _notice(checked, repo_dir, status_path),
+    )
     # The SIGTERM below latches this process-wide flag, which would end every
     # later SSE response; monkeypatch puts it back.
     monkeypatch.setattr(AppStatus, "should_exit", False)
@@ -98,3 +114,5 @@ async def test_the_daemon_boots_from_chief_home(
     assert "e2e-probe" in json.dumps(provider.calls[0])
     assert sorted(code_dir().iterdir()) == code_before
     assert not list(elsewhere.iterdir())
+    # Git runs in the checkout; its cached verdict belongs to the instance.
+    assert checked == [(code_dir(), home / "data/update_status.json")]

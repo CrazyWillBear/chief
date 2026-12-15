@@ -12,8 +12,9 @@ from chief.budget import Budget
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import Config, load_raw
 from chief.hooks.loader import load_hooks
+from chief.home import chief_home, code_dir
 from chief.hooks.registry import HookRegistry
-from chief.install.updatecheck import session_start_notice
+from chief.install.updatecheck import STATUS_PATH, session_start_notice
 from chief.pkg import CLONED_PACKAGES_DIR, PackageLibrary
 from chief.provider.base import Provider
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
@@ -87,7 +88,9 @@ def build_hooks(
         classifier=classifier,
     )
     # Core registers under a package name like anyone else; accessors sort by it.
-    hooks.register_session_start("core", session_start_notice(Path.cwd()))
+    # Git runs in the checkout; the cached verdict is instance data.
+    notice = session_start_notice(code_dir(), status_path=chief_home() / STATUS_PATH)
+    hooks.register_session_start("core", notice)
     hooks.register_post_tool(
         "core", tool_screen_hook(screen, screen_budget, config.typesafe_screen_tools)
     )
