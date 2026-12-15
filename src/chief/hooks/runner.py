@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from chief.hooks.context import TurnContext, TurnResult
+from chief.pkg import sanitize_package_name
 
 if TYPE_CHECKING:
     from chief.hooks.registry import HookRegistry
@@ -83,7 +84,6 @@ async def run_post_turn(
 # so a ``<hook``/``</hook`` in them is neutralized and a name is reduced to a
 # slug.
 _HOOK_TAG = re.compile(r"<(/?hook)", re.IGNORECASE)
-_UNSAFE_NAME_CHAR = re.compile(r"[^a-zA-Z0-9._-]")
 
 
 def neutralize_hook_tags(text: str) -> str:
@@ -99,38 +99,6 @@ def neutralize_hook_tags(text: str) -> str:
     return _HOOK_TAG.sub(r"&lt;\1", text)
 
 
-def _sanitize_package_name(name: str) -> str:
-    """Reduce a package name to the slug charset ``[a-zA-Z0-9._-]``.
-
-    A crafted name can then neither break the ``source="..."`` attribute nor
-    carry a path separator.
-
-    Args:
-        name: The package name.
-
-    Returns:
-        ``name`` with every other character dropped.
-    """
-    return _UNSAFE_NAME_CHAR.sub("", name)
-
-
-def is_safe_package_name(name: str) -> bool:
-    """Check that a package name is already a clean, non-traversal slug.
-
-    The loader skips packages that fail this before any mkdir.
-
-    Args:
-        name: The package name.
-
-    Returns:
-        True when ``name`` is non-empty, unchanged by sanitizing, and not
-        ``.`` or ``..``.
-    """
-    return (
-        bool(name) and name == _sanitize_package_name(name) and name not in (".", "..")
-    )
-
-
 def render_block(package: str, text: str) -> str:
     """Render a context contribution as a delimited, name-attributed block.
 
@@ -144,7 +112,7 @@ def render_block(package: str, text: str) -> str:
     Returns:
         The ``<hook source="...">`` block, with leading blank lines.
     """
-    source = _sanitize_package_name(package)
+    source = sanitize_package_name(package)
     body = neutralize_hook_tags(text)
     return f'\n\n<hook source="{source}">\n{body}\n</hook>'
 

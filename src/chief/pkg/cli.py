@@ -27,6 +27,7 @@ from pathlib import Path
 from chief.config import Config, load_config, load_raw
 from chief.home import code_dir, enter_home
 from chief.pkg import CLONED_PACKAGES_DIR, Package, PackageLibrary, dep_importable
+from chief.pkg.env import PACKAGE_ENVS_DIR, env_missing
 from chief.pkg.sync import clone_if_missing, pull_clone
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.tools.shell.sandbox import SANDBOXED_ENV
@@ -106,6 +107,7 @@ def verify_install(
     config_raw: Mapping[str, object],
     skills_root: Path = Path("skills"),
     secrets_root: Path = Path("secrets"),
+    envs_root: Path = PACKAGE_ENVS_DIR,
 ) -> list[str]:
     """Check that everything a package declares actually landed.
 
@@ -115,6 +117,7 @@ def verify_install(
         config_raw: The raw, nested ``config.yaml`` contents.
         skills_root: Directory installed skills land in.
         secrets_root: Directory secret files land in.
+        envs_root: Directory holding the per-package Python environments.
 
     Returns:
         One message per missing piece; empty means fully installed.
@@ -147,13 +150,16 @@ def verify_install(
             )
         else:
             problems.append(f"secret file '{secret}' absent from {secrets_root}/")
-    for dep in package.python_deps:
-        if not dep_importable(dep):
-            problems.append(
-                f"python dependency '{dep}' not importable (python_deps "
-                "lists import names) — add its distribution and "
-                f"`uv sync --project {code_dir()}`"
-            )
+    missing = env_missing(package.name, package.python_deps, envs_root)
+    if missing is None:  # no environment of its own: core's must have them
+        missing = [d for d in package.python_deps if not dep_importable(d)]
+    for dep in missing:
+        problems.append(
+            f"python dependency '{dep}' not importable (python_deps lists "
+            "import names) — create the package's environment: uv run --project "
+            f"{code_dir()} python -m chief.pkg.env sync {package.name} "
+            f"{package.path}"
+        )
     for server in package.mcp_servers:  # same dotted lookup as config_keys
         if not _config_has(config_raw, f"mcp_servers.{server.name}"):
             problems.append(f"mcp server '{server.name}' absent from config.yaml")

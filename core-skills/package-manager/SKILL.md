@@ -49,7 +49,10 @@ daemon. A bundled package edit therefore needs `chief update`, not this.
    doc gives without one. **Run the package's `install.sh`** when it has one, as
    `UV_PROJECT="$CHIEF_CODE" bash <package>/install.sh` — it is the
    deterministic path (skills, config keys, and the `data/installed.yaml`
-   registry entry all land correctly); do not re-create its steps by hand. For `secrets`, ask the owner to place each file under
+   registry entry all land correctly); do not re-create its steps by hand. A
+   package's Python dependencies go in its own environment (its `install.sh`
+   builds it): never add them to core's `pyproject.toml`, and run its scripts
+   with `uv run --project packages/<name> …`. For `secrets`, ask the owner to place each file under
    `secrets/` themselves — never have them paste secret values into chat.
 4. Config keys are ALWAYS set with
    `uv run --project "$CHIEF_CODE" python -m chief.config_apply dotted.key=<value>` (shell tool) — a
@@ -67,7 +70,10 @@ daemon. A bundled package edit therefore needs `chief update`, not this.
 
 1. `chief-pkg search <name>` to find its path.
 2. `read_file` its `UNINSTALL.md` and do its steps with your file tools — remove
-   the installed skill dir, unset the config keys, and deregister with
+   the installed skill dir, unset the config keys, delete its environment (if
+   it has one) with
+   `uv run --project "$CHIEF_CODE" python -m chief.pkg.env remove <name>`,
+   and deregister with
    `uv run --project "$CHIEF_CODE" python -m chief.registry_apply <name> --remove`. Its **final step
    deletes the `UNINSTALL.md` itself**; the vanished file is the completion
    signal.

@@ -430,6 +430,7 @@ def test_verify_install_checks_python_deps_importable(tmp_path: Path) -> None:
     text = "\n".join(problems)
     assert "definitely_missing_dep_xyz" in text
     assert "import names" in text  # the fix hint names the semantics
+    assert "chief.pkg.env sync depdemo" in text  # never "add it to core"
     assert not any("'yaml'" in p for p in problems)  # importable dep passes
 
 
