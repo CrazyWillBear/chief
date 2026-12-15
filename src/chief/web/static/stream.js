@@ -17,7 +17,7 @@ function toBottom(){
 const working = (on) => { el("working").hidden = !on; };
 
 const storedRows = () => [...log.children].filter(
-  (n) => !n.classList.contains("eph") && !n.classList.contains("empty"));
+  (n) => !["eph", "empty", "approval"].some((c) => n.classList.contains(c)));
 
 /* a row the server never stores: shown now, re-placed after each re-render */
 function addEph(role, text){
@@ -59,6 +59,9 @@ async function reloadHistory(tk, keepScroll){
   const rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
   if (seq !== reloadSeq || tk !== state.current) return;
   const top = log.scrollTop;
+  /* an open card outlives turns and is not in history: carry it over */
+  const cards = [...log.querySelectorAll(".approval")]
+    .filter((c) => c.dataset.thread === tk);
   live = null; liveThink = null; log.replaceChildren(); working(false);
   (rows || []).forEach((r) => {
     if (r.role === "tool") addTool(r.call_id, r.name);
@@ -66,6 +69,7 @@ async function reloadHistory(tk, keepScroll){
     else addMsg(r.role, r.text);
   });
   placeEphemeral(tk);
+  log.append(...cards);
   if (!log.children.length)
     log.appendChild(span("empty", "no messages yet \u2014 type below to start."));
   reconcilePending(pending[tk] || [],
@@ -105,8 +109,8 @@ function onFrame(e){
     live = null; if (!liveThink) liveThink = addThinking("");
     liveThink.textContent += f.text;
   }
-  else if (f.type === "approval") addApproval(f.thread, f.question);
-  else if (f.type === "approval_resolved") resolveApproval(f.thread);
+  else if (f.type === "approval") addApproval(f.thread, f.id, f.question);
+  else if (f.type === "approval_resolved") resolveApproval(f.id);
   else if (f.type === "delta"){
     if (!live){ live = addMsg("chief", ""); liveText = ""; }
     liveText += f.text; setMarkdown(live, liveText);  /* re-parse: marks span deltas */

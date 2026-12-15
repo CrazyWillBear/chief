@@ -54,7 +54,7 @@ work.
 splits the work, spawns subagents or dedicated sessions for each piece, and they
 coordinate over `send_msg`. Monitors and schedules keep it running without you.
 The tool gate bounds what it can run; approve the tools it needs up front, since
-an approval card nobody answers denies itself. A budget cap bounds spend if you
+a call whose approval card nobody answers never runs. A budget cap bounds spend if you
 set one and configure no `downgrade` model (with one, it switches models and
 keeps going).
 

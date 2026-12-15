@@ -106,17 +106,17 @@ session reload.
 
 ### Approvals surface
 
-Cards mirror to the dashboard (#267). `gate.approval_asker`'s `ask` closure
-sends the question on the origin channel *and* calls `dispatcher.tapped()` with
-an `approval` frame, so a client tapped into that thread renders it as a card
-with yes/always/no buttons — not as ordinary chat text. A button `POST`s
-`/approve` (`{thread, answer}`), which calls `ApprovalBroker.resolve` directly:
-the identical broker a typed origin-channel reply resolves, so first answer
-wins from either surface and the loser gets a no-op (409). Once answered, `ask`
-emits an `approval_resolved` frame so the dashboard clears the card. A client
-that taps into a thread *after* the card was raised still sees it — `/events`
-replays `ApprovalBroker.pending_question(thread)` as an `approval` frame on
-connect, so a blocked, watched thread never stalls silently.
+Cards mirror to the dashboard (#267). `gate_surface` sends the question on the
+origin channel *and* calls `dispatcher.tapped()` with an `approval` frame (with
+the card's `id`), so a client tapped into that thread renders it as a card with
+approve/always/deny buttons and a reason field — not as ordinary chat text. A
+button `POST`s `/approve` (`{id, answer, reason}`), which calls
+`ApprovalBroker.answer`: first answer wins and the loser gets a no-op (409).
+`approval_resolved` clears the card. A client that taps into a thread *after* a
+card was raised still sees it — `/events` replays
+`ApprovalBroker.pending(thread)` on connect — and an open card survives the
+transcript's re-renders. A web thread's gate card blocks no turn; see
+[SECURITY.md](./SECURITY.md#approvals--approvalspy).
 
 ### Serving
 

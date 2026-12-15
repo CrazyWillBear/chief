@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import socket
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -14,11 +15,13 @@ import pytest
 
 from chief.adapters.base import Message
 from chief.agent.windows import WindowResolver
+from chief.approvals import PENDING_NOTE
 from chief.boot.app import App, build_app
 from chief.boot.mcp import build_mcp_configs
 from chief.boot.wiring import build_compactor, build_provider
 from chief.bus import Event
 from chief.config import AliasSpec, BackendSpec, Config, load_config
+from chief.gate_text import pending_text
 from chief.home import code_dir
 from chief.mcpclient.manager import ServerConfig
 from chief.policy import RICH, StreamPolicy
@@ -28,7 +31,7 @@ from chief.provider.openrouter import OpenRouterProvider
 from chief.provider.router import RouterProvider
 from chief.provider.sampling import SamplingPolicy
 from chief.tools.shell.service import GUARD_REFUSED_EXIT_CODE
-from tests.fakes import CapturingAdapter, FakeProvider, text_turn
+from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.provider.test_sampling import Backend, refuse_effort_except
 
 Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
@@ -608,6 +611,115 @@ async def test_denied_card_blocks_the_tool(tmp_path: Path, sock_path: Path) -> N
         assert "did not approve" in denied["content"]
     finally:
         await shutdown(app, streams)
+
+
+WEB = "web:t1"
+
+
+async def web_send(client: httpx.AsyncClient, text: str) -> None:
+    resp = await client.post("/send", json={"thread": WEB, "text": text})
+    assert resp.status_code == 202
+
+
+async def next_reply(
+    frames: asyncio.Queue[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Collect frames until the next turn on the watched thread ends."""
+    seen = [await asyncio.wait_for(frames.get(), 5)]
+    while seen[-1]["type"] != "tick":
+        seen.append(await asyncio.wait_for(frames.get(), 5))
+    return seen
+
+
+@contextlib.asynccontextmanager
+async def web_cockpit(
+    tmp_path: Path, sock_path: Path, provider: FakeProvider
+) -> AsyncIterator[tuple[App, httpx.AsyncClient, asyncio.Queue[dict[str, Any]]]]:
+    """A booted daemon, a logged-in web client and the frames of thread WEB."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        free_port = probe.getsockname()[1]
+    config = make_config(
+        tmp_path, sock_path, web_password="hunter2", web_port=free_port
+    )
+    app, streams = await boot(config, provider)
+    assert app.web_server is not None
+    client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app.web_server.app),
+        base_url="http://web",
+    )
+    try:
+        resp = await client.post("/login", data={"password": "hunter2"})
+        client.cookies.update(resp.cookies)
+        frames = app.hub.listen(WEB)
+        yield app, client, frames
+    finally:
+        await client.aclose()
+        await shutdown(app, streams)
+
+
+DAILY_CHECKIN = {
+    "action": "create",
+    "description": "daily checkin",
+    "spec": "0 9 * * *",
+    "prompt": "say hi",
+}
+
+
+async def test_carded_call_parks_and_its_result_arrives_as_a_new_turn(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked"), text_turn("done")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await web_send(client, "remind me daily")
+        seen = await next_reply(frames)  # the turn went on without the answer
+        [card] = [f for f in seen if f["type"] == "approval"]
+        assert "(#1)" in card["question"]
+        # Tool messages are time-stamped, so the notice ends the content.
+        assert provider.calls[1][-1]["content"].endswith(pending_text(1))
+        assert await app.cron_service.list_enabled() == []
+
+        resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
+        assert resp.status_code == 200
+        await next_reply(frames)
+
+        [schedule] = await app.cron_service.list_enabled()
+        assert schedule.spec == "0 9 * * *"
+        assert "[approval #1]" in provider.calls[2][-1]["content"]
+
+
+async def test_denied_parked_card_delivers_denied_and_reason_via_web(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked"), text_turn("ok")]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await web_send(client, "remind me daily")
+        await next_reply(frames)
+        resp = await client.post(
+            "/approve", json={"id": 1, "answer": "no", "reason": "too early"}
+        )
+        assert resp.status_code == 200
+        await next_reply(frames)
+        delivered = provider.calls[2][-1]["content"]
+        assert "denied by the owner: too early" in delivered
+        assert await app.cron_service.list_enabled() == []
+
+
+async def test_system_prompt_carries_the_pending_note(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("hi")])
+    app, streams = await boot(make_config(tmp_path, sock_path), provider)
+    try:
+        send_frame(streams, "hello", thread="t1")
+        await read_finals(streams, 1)
+    finally:
+        await shutdown(app, streams)
+    assert PENDING_NOTE.strip() in provider.calls[0][0]["content"]
 
 
 def command_create(command: str) -> ToolCall:

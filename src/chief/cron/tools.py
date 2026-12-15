@@ -138,7 +138,7 @@ async def _create(
         return f"error: {exc}"
     if command and not await _approve_command(ask, context, spec, command):
         # Not "the owner declined" — DENY also covers an unanswered card
-        # and an unparseable answer (see gate_text.card_denied).
+        # and an unparseable answer (see ``ApprovalBroker.ask`` DENY).
         return "schedule not created: the command was not approved"
     resolved = await service.store.resolve_wake_target(
         target_session, context.channel, context.thread_key
