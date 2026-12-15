@@ -64,7 +64,7 @@ scoped to that one chat then (see the build-imessage skill).
      config write it performs — it emits a proper quoted list every time:
 
      ```
-     uv run python -m chief.config_apply imessage.enabled=true \
+     uv run --project "$CHIEF_CODE" python -m chief.config_apply imessage.enabled=true \
        'imessage.owner_handles=["+15551234567"]'
      ```
 

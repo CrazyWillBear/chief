@@ -6,6 +6,8 @@
 # cwd, the instance dir (~/.chief).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# The cwd is not a uv project: point every uv call below at chief's checkout.
+export UV_PROJECT="$here/../.."
 
 # The judge is a core classifier, so its definition lives in classifiers/.
 # Never overwrite: the owner tunes this prompt in place, and a re-install must

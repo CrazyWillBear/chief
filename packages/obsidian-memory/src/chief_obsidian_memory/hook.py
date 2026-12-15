@@ -42,8 +42,9 @@ logger = logging.getLogger(__name__)
 
 STANDING_REMINDER = (
     "You keep an Obsidian memory vault. To recall, call the `shell` tool with "
-    '`uv run chief-memory search "<query>"` — it is a shell command, NOT a '
-    "native tool; there is no `obsidian-memory`/`memory_search` tool to call. "
+    '`uv run --project "$CHIEF_CODE" chief-memory search "<query>"` — it is a '
+    "shell command, NOT a native tool; there is no `obsidian-memory`/`memory_search` "
+    "tool to call. "
     "See the obsidian-memory skill. Save durable facts the owner shares as vault "
     "notes when your writable paths allow it."
 )

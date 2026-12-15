@@ -37,8 +37,9 @@ def code_dir() -> Path:
 def enter_home() -> Path:
     """Make the instance directory this process's working directory.
 
-    Child processes inherit ``CHIEF_HOME``, and ``UV_PROJECT`` so that
-    ``uv run python -m chief.…`` finds the code from there.
+    Child processes inherit ``CHIEF_HOME``, and ``CHIEF_CODE`` to name the
+    checkout in ``uv run --project "$CHIEF_CODE" …``. Not ``UV_PROJECT``: that
+    would repoint ``uv`` in every other project chief works in.
 
     Returns:
         The instance directory, created if missing.
@@ -47,7 +48,7 @@ def enter_home() -> Path:
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chdir(home)
     os.environ[HOME_ENV] = str(home)
-    os.environ["UV_PROJECT"] = str(code_dir())
+    os.environ["CHIEF_CODE"] = str(code_dir())
     return home
 
 

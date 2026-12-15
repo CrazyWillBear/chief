@@ -84,7 +84,7 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
      depends on `chief-obsidian-memory` (it ships as an
      editable path source under `[tool.uv.sources]`). If it is only in the dev
      group, add it to `[project.dependencies]` so production runs load it.
-   - Run `uv sync` with the `shell` tool to install the index stack.
+   - Run `uv sync --project "$CHIEF_CODE"` with the `shell` tool to install the index stack.
 8. **Write the config, deterministically.** Run
    `VAULT_PATH="<abs vault path>" WRITABLE_PATHS="<comma-sep dirs or empty>"
    GATE_MODEL="<model from step 6, or omit for the default>"
@@ -100,7 +100,7 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
    matches, so keep it even and at least 4),
    `.window` (transcript messages the gate sees; at most 50, `0` means 50),
    `.include`/`.exclude`, and `.injection_cap_tokens`, and the tiered-recall knobs below with
-   `uv run python -m chief.config_apply obsidian_memory.<key>=<value>` if the
+   `uv run --project "$CHIEF_CODE" python -m chief.config_apply obsidian_memory.<key>=<value>` if the
    owner wants non-defaults — never append blocks to config.yaml by hand.
    Tiered recall: the gate scores each candidate 0-1. `.inject_threshold`
    (default 0.8) and up injects a capped excerpt of the matched chunk
@@ -126,20 +126,20 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
    step entirely if no such package exists.
 10. **Build and verify.** `restart` to bring the config, deps, and hook live.
    Then build the first index and confirm recall:
-   - `uv run chief-memory reindex --vault "<abs vault path>"` — seeds the index
+   - `uv run --project "$CHIEF_CODE" chief-memory reindex --vault "<abs vault path>"` — seeds the index
      and reports the chunk count. (The first run downloads the embedding model.)
      A one-time step: from here on every search sweeps first, so new, edited,
      and deleted notes are picked up automatically — `reindex` is recovery-only.
-   - `uv run chief-memory search "<something in a note>" --vault "<path>"` —
+   - `uv run --project "$CHIEF_CODE" chief-memory search "<something in a note>" --vault "<path>"` —
      confirm the right note path comes back, tagged `[sem]`/`[kw]`/`[both]`.
-   - `uv run chief-memory grep "<a rare proper noun in the vault>" --vault
+   - `uv run --project "$CHIEF_CODE" chief-memory grep "<a rare proper noun in the vault>" --vault
      "<path>"` — confirm the literal half. This is the case semantic-only
      recall used to miss, so it is worth checking explicitly. In a very
      small vault, `search` and ambient recall ignore a literal match on a
      word found in half or more of the indexed sections (it scores as
      ordinary vocabulary); `grep` still shows it. That is expected.
-   - `uv run chief-memory related "<topic>" --vault "<path>"` and
-     `uv run chief-memory links "<note>" --vault "<path>"` — confirm the
+   - `uv run --project "$CHIEF_CODE" chief-memory related "<topic>" --vault "<path>"` and
+     `uv run --project "$CHIEF_CODE" chief-memory links "<note>" --vault "<path>"` — confirm the
      wikilink neighbourhood.
    - Text chief a few times as the owner; on the cadence turn it should surface
      a relevant note in its context. Nothing surfaces on a non-owner turn.
@@ -210,7 +210,7 @@ lands (run from the instance dir, `~/.chief`). The update re-syncs dependencies 
    ```
 
 3. **Build the new index** so the first ambient firing does not pay for it:
-   `uv run chief-memory reindex`. (Skipping this is safe: the first search
+   `uv run --project "$CHIEF_CODE" chief-memory reindex`. (Skipping this is safe: the first search
    builds it.)
 
 4. **Optionally delete the old chromadb files.** The new store is its own

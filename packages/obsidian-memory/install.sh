@@ -22,6 +22,8 @@
 # cwd, the instance dir (~/.chief).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# The cwd is not a uv project: point every uv call below at chief's checkout.
+export UV_PROJECT="$here/../.."
 
 # Fail loud, first, if this Python cannot run the vector half of the index.
 # Recall is one SQLite file holding both halves, and the vector half is a

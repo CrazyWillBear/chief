@@ -15,6 +15,7 @@ from typing import Any
 
 from chief.budget import Budget
 from chief.classifiers import Classifier
+from chief.home import code_dir
 from chief.hooks.context import HookContext
 from chief.hooks.registry import HookRegistry, PackageHookRegistrar
 from chief.hooks.runner import is_safe_package_name
@@ -68,8 +69,9 @@ def load_hooks(
                 logger.warning(
                     "package %s has installed skills but no data/installed.yaml "
                     "entry — its hooks are NOT loaded. Finish the install: "
-                    "uv run python -m chief.registry_apply %s",
+                    "uv run --project %s python -m chief.registry_apply %s",
                     pkg.name,
+                    code_dir(),
                     pkg.name,
                 )
             continue

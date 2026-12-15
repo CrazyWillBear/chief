@@ -1,6 +1,7 @@
 """Where the instance lives, and what is seeded into it."""
 
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -38,11 +39,29 @@ def test_enter_home_creates_and_enters_the_instance(
 ) -> None:
     home = tmp_path / "instance"
     monkeypatch.setenv("CHIEF_HOME", str(home))
+    monkeypatch.delenv("UV_PROJECT", raising=False)
+    monkeypatch.delenv("CHIEF_CODE", raising=False)
     assert enter_home() == home
     assert stat.S_IMODE(home.stat().st_mode) == 0o700
     assert Path.cwd() == home.resolve()
     assert os.environ["CHIEF_HOME"] == str(home)
-    assert os.environ["UV_PROJECT"] == str(code_dir())
+    assert os.environ["CHIEF_CODE"] == str(code_dir())
+    # Process-wide, it would point `uv add` in any other project at chief's.
+    assert "UV_PROJECT" not in os.environ
+
+
+def test_agent_facing_uv_commands_name_the_project() -> None:
+    """The shell's cwd is the instance, which holds no uv project."""
+    bare = re.compile(r"uv\s+(?:run|sync)\b(?!\s+--(?:project|directory)\b)")
+    # Installers are covered by running them: they export UV_PROJECT instead.
+    offenders = [
+        f"{path.relative_to(code_dir())}: {match.group()}"
+        for root in ("packages", "core-skills")
+        for path in sorted((code_dir() / root).rglob("*"))
+        if path.suffix in (".md", ".py") and "tests" not in path.parts
+        for match in bare.finditer(path.read_text())
+    ]
+    assert offenders == []
 
 
 def test_seeding_fills_what_is_missing_and_keeps_edits(tmp_path: Path) -> None:

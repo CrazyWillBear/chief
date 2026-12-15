@@ -13,7 +13,7 @@ skill covers that.
    and records the install in the registry (`chief.registry_apply`).
 2. `restart` — the guarded commit brings the skill live.
 3. Verify: run the RSS watcher twice against any feed, e.g.
-   `uv run python skills/watchers/scripts/watch_rss.py --name install-test
+   `uv run --project "$CHIEF_CODE" python skills/watchers/scripts/watch_rss.py --name install-test
    --url https://hnrss.org/frontpage`. First run prints nothing (baseline);
    second run prints nothing or only genuinely-new items. Then clean up:
    `rm data/watcher-state/install-test.json`.

@@ -27,7 +27,7 @@ guarded `restart`:
   check every file belongs to your rationale, then call again with
   `confirm=true`. It then runs the full done-check (`pytest`, `ruff format
   --check`, `ruff check`, `mypy`) against your working tree — run
-  `uv run ruff format .` first, and give every public function a Google-style
+  `uv run --directory "$CHIEF_CODE" ruff format .` first, and give every public function a Google-style
   docstring (STYLEGUIDE.md), or the check comes back red. **On green** it commits your edits and reboots
   into the new code (a failed boot auto-rolls-back to the last good commit).
   **On red** it *keeps your edits in place* and returns the failure so you fix
@@ -48,7 +48,7 @@ Recipe:
    stop: show the owner the diff, or `revert_edits` and rethink.
 
 Setting config values: use
-`uv run python -m chief.config_apply dotted.key=<value>` (shell tool) — it
+`uv run --project "$CHIEF_CODE" python -m chief.config_apply dotted.key=<value>` (shell tool) — it
 deep-merges deterministically. Never append blocks to `config.yaml` with the
 shell (a duplicate key now fails the restart gate), and remember config.yaml
 is gitignored: if a restart's boot fails, the config the daemon last booted on

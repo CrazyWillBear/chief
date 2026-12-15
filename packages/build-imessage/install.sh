@@ -19,6 +19,8 @@
 # cwd, the instance dir (~/.chief).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# The cwd is not a uv project: point every uv call below at chief's checkout.
+export UV_PROJECT="$here/../.."
 
 # imsg — the CLI chief drives (via the shell tool) to send outbound iMessages
 # to any recipient and read/search conversations on demand; the core adapter

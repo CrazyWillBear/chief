@@ -361,8 +361,9 @@ chief is two directories:
 Every `chief` process moves into the instance dir as it starts
 (`src/chief/home.py`), so every relative path here and in `config.yaml` is under
 it. Only the code-owned defaults (`packages_dir`, `compaction.prompt_file`)
-point into the code dir. What chief spawns inherits `CHIEF_HOME`, plus
-`UV_PROJECT` so `uv run python -m chief.…` finds the code from there. Boot seeds
+point into the code dir. What chief spawns inherits `CHIEF_HOME` and
+`CHIEF_CODE`; the instance dir is not a uv project, so commands run there name
+the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 `skills/` and `classifiers/` from `core-skills/` and `core-classifiers/`, only
 where a file is missing.
 
