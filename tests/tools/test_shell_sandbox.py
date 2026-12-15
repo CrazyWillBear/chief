@@ -149,8 +149,9 @@ def test_macos_prefix_walls(tmp_path: Path) -> None:
     profile = prefix[prefix.index("-p") + 1]
     assert "(deny network-outbound)" in profile
     assert '(deny mach-lookup (global-name "com.apple.dnssd.service"))' in profile
-    assert '(deny file-write* (subpath (param "R0")))' in profile
-    assert '(deny file-write* (subpath (param "R1")))' in profile
+    # file-link too: a hard link would name the file outside the rule.
+    assert '(deny file-write* file-link (subpath (param "R0")))' in profile
+    assert '(deny file-write* file-link (subpath (param "R1")))' in profile
     assert '(deny file-write* (literal (param "A0")))' in profile
     assert f"R0={(tmp_path / 'code').resolve()}" in prefix
     assert f"R1={(tmp_path / 'config.yaml').resolve()}" in prefix
@@ -359,6 +360,9 @@ async def test_live_shell_cannot_write_code_packages_or_safety(
             "mv data d2 && mkdir data && echo evil > data/gate_approved.json",
             "mv ../inst ../inst2",
             "mv ../code ../code2",
+            # A hard link names the same file from outside the walled path.
+            "ln config.yaml linked && echo evil >> linked",
+            "ln ../code/src/x.py linked-code && echo evil >> linked-code",
         ):
             result = await service.run("t", attempt)
             assert result["exit_code"] != 0, attempt

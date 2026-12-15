@@ -66,8 +66,9 @@ def macos_args(
         f"(deny file-read-data file-write* file-link file-clone {subpaths})"
         "(deny signal (target others))"
     )
+    # file-link too: a hard link made outside the path would write the same file.
     for i in range(len(read_only)):
-        profile += f'(deny file-write* (subpath (param "R{i}")))'
+        profile += f'(deny file-write* file-link (subpath (param "R{i}")))'
     # literal, not subpath: the directory itself can't be renamed or removed,
     # while files inside it stay writable.
     for i in range(len(ancestors)):
