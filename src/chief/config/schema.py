@@ -128,6 +128,8 @@ class Config:
     shell_output_limit: int = 30_000
     shell_sandbox: bool = True
     shell_blocked_paths: tuple[str, ...] = ("~/.ssh",)
+    shell_network_commands: tuple[str, ...] = ()
+    shell_network_errors: tuple[str, ...] = ()
     hooks_timeout_seconds: float = 10.0
     hooks_disabled: tuple[str, ...] = ()
     imessage_enabled: bool = False

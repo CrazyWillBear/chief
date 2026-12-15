@@ -23,7 +23,7 @@ from chief.approvals import PENDING_NOTE
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
-from chief.boot.tools import build_shell, register_native_tools
+from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.wiring import (
     Core,
     Gate,
@@ -262,6 +262,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         pool=peers.pool,
         owner_handles=config.imessage_owner_handles,
         primary=primary,
+        network=network_rules(config),
     )
     register_rollback_tool(core.registry, history)
     await ensure_update_schedule(core.cron, config)

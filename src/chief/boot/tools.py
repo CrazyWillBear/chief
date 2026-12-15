@@ -42,6 +42,11 @@ from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolRegistry
 from chief.tools.files import register_file_tools
+from chief.tools.shell.network import (
+    CORE_NETWORK_COMMANDS,
+    CORE_NETWORK_ERRORS,
+    NetworkRules,
+)
 from chief.tools.shell.sandbox import Sandbox, blocked_dirs, probe_sandbox
 from chief.tools.shell.service import ShellGuard, ShellService, register_shell_tool
 
@@ -112,8 +117,24 @@ async def build_shell(
         timeout_seconds=config.shell_timeout_seconds,
         output_limit=config.shell_output_limit,
         argv=sandbox.argv,
+        network_argv=sandbox.network_argv,
     )
     return blocked, sandbox, service
+
+
+def network_rules(config: Config) -> NetworkRules:
+    """What marks a shell call as needing network: the core lists plus config's.
+
+    Args:
+        config: Supplies ``shell.network_commands`` and ``shell.network_errors``.
+
+    Returns:
+        The rules.
+    """
+    return NetworkRules(
+        commands=(*CORE_NETWORK_COMMANDS, *config.shell_network_commands),
+        errors=(*CORE_NETWORK_ERRORS, *config.shell_network_errors),
+    )
 
 
 def register_native_tools(
@@ -137,6 +158,7 @@ def register_native_tools(
     pool: SubagentPool | None = None,
     owner_handles: tuple[str, ...] = (),
     primary: tuple[str, str] | None = None,
+    network: NetworkRules | None = None,
 ) -> None:
     """Register the always-on native tool set onto a registry at boot.
 
@@ -165,6 +187,8 @@ def register_native_tools(
         owner_handles: Lets ``session list`` mark the owner's threads.
         primary: The thread a forward to the owner goes to, for
             ``session list``.
+        network: Which ``shell`` calls to hold for a network grant; None holds
+            none.
     """
     register_session_tools(
         registry,
@@ -179,7 +203,7 @@ def register_native_tools(
     register_monitor_tools(registry, monitor_service)
     register_cron_tools(registry, cron_service, ask=ask)
     register_file_tools(registry, root, blocked)
-    register_shell_tool(registry, shell_service, guards=shell_guards)
+    register_shell_tool(registry, shell_service, guards=shell_guards, network=network)
     register_restart_tool(registry, restart_request, audit)
     register_skill_tools(registry, skills)
     if approvals is not None:

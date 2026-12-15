@@ -147,6 +147,11 @@ shell:
   # only (a single file can't be hidden reliably); a missing path is skipped.
   # An empty list [] blocks nothing extra.
   blocked_paths: [~/.ssh]
+  # Known network commands go to the gate first (the core list is in
+  # chief/tools/shell/network.py; entries here add to it). Any other command runs
+  # offline, and is gated and rerun if it fails with a network error.
+  network_commands: []  # leading words, e.g. "rsync", "cargo build"
+  network_errors: []  # text in a failed command's output
 
 # Agent-loop hooks: packages that contribute per-turn context (pre_turn),
 # once-per-thread context (session_start), or observe finished turns
