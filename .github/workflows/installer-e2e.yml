@@ -41,7 +41,9 @@ jobs:
                 | bash -s -- --no-service --non-interactive
               export PATH="$HOME/.local/bin:$PATH"
               chief status
-              cd "$HOME/.local/share/chief"
+              echo "--- the instance is outside the checkout ---"
+              test -f "$HOME/.chief/config.yaml"
+              test ! -e "$HOME/.local/share/chief/config.yaml"
 
               echo "--- web UI serves the login page at / ---"
               code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8130/)

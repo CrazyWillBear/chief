@@ -8,6 +8,7 @@ import asyncio
 import json
 import sys
 
+from chief.home import chief_home
 from chief.socket_client import encode
 
 
@@ -15,7 +16,9 @@ def main() -> None:
     """Entry point for the ``chief-cli`` script."""
     parser = argparse.ArgumentParser(description="Chat with the chief daemon.")
     parser.add_argument(
-        "--socket", default="data/chief.sock", help="daemon socket path"
+        "--socket",
+        default=str(chief_home() / "data" / "chief.sock"),
+        help="daemon socket path",
     )
     parser.add_argument("--thread", default="main", help="conversation thread name")
     args = parser.parse_args()

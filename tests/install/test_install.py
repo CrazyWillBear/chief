@@ -2221,3 +2221,34 @@ def test_the_launcher_never_rewrites_the_lockfile() -> None:
     launcher = (Path(__file__).parents[2] / "install.sh").read_text()
     runs = re.findall(r'"\\\$UV_BIN" run( --frozen)?', launcher)
     assert runs and all(runs), "every launcher `uv run` must pass --frozen"
+
+
+def test_install_sh_scaffolds_the_instance_outside_the_checkout(
+    tmp_path: Path,
+) -> None:
+    """The real script, with `uv` stubbed out: nothing lands in the checkout."""
+    checkout, user_home, bin_dir = (
+        tmp_path / "checkout",
+        tmp_path / "user",
+        tmp_path / "bin",
+    )
+    for made in (checkout, user_home, bin_dir):
+        made.mkdir()
+    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    uv = bin_dir / "uv"
+    uv.write_text("#!/bin/sh\nexit 0\n")
+    uv.chmod(0o755)
+    env = {"HOME": str(user_home), "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    subprocess.run(
+        ["bash", str(checkout / "install.sh")]
+        + ["--non-interactive", "--no-service", "--no-launch"],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    instance = user_home / ".chief"
+    assert (instance / "data").is_dir() and (instance / "secrets").is_dir()
+    assert instance.stat().st_mode & 0o777 == 0o700
+    assert [p.name for p in checkout.iterdir()] == ["install.sh"]
+    launcher = (user_home / ".local/bin/chief").read_text()
+    assert f'export CHIEF_HOME="${{CHIEF_HOME:-{instance}}}"' in launcher
