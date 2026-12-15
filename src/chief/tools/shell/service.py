@@ -5,7 +5,9 @@ The persistent shell itself is :mod:`chief.tools.shell.host`.
 registered tool routes each call to its own thread's persistent shell by ``thread_key``.
 ``shell`` mutates the host and so is not read-only — the gate (:mod:`chief.gate`) raises
 an approval card on every command until the owner "always allow"s it, exactly like
-``write_file``/``edit_file``/``restart``. ``ShellService`` owns the shells and is closed
+``write_file``/``edit_file``/``restart``. The sandboxed shell has no network: a call
+that needs it comes back as :class:`~chief.tools.NeedsNetwork` for the gate to grant
+(:mod:`chief.tools.shell.network`). ``ShellService`` owns the shells and is closed
 by the daemon at shutdown; the prompt-side labels live in
 :mod:`chief.tools.shell.prompt`.
 """
@@ -16,8 +18,9 @@ from typing import Any
 
 from chief.home import chief_home
 from chief.provider.base import ToolSpec
-from chief.tools import Tool, ToolContext, ToolRegistry
+from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
 from chief.tools.shell.host import ShellHost
+from chief.tools.shell.network import NetworkRules, network_needed
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
 
 
@@ -62,6 +65,8 @@ class ShellService:
     output_limit: int
     #: Shell argv to spawn (the sandboxed one from boot); None = bare shell.
     argv: tuple[str, ...] | None = None
+    #: The same with a network, for a granted call; None = ``argv`` cuts nothing off.
+    network_argv: tuple[str, ...] | None = None
     _host: ShellHost | None = field(default=None, init=False, repr=False)
 
     def _ensure_host(self) -> ShellHost:
@@ -71,11 +76,32 @@ class ShellService:
                 timeout=self.timeout_seconds,
                 output_limit=self.output_limit,
                 argv=self.argv,
+                network_argv=self.network_argv,
             )
         return self._host
 
+    @property
+    def offline(self) -> bool:
+        """Whether the thread shells are cut off from the network."""
+        return self.network_argv is not None
+
+    async def cwd(self, thread_key: str) -> str:
+        """Where a thread's next command would run.
+
+        Args:
+            thread_key: The thread whose shell is asked.
+
+        Returns:
+            The directory.
+        """
+        return await self._ensure_host().cwd(thread_key)
+
     async def run(
-        self, thread_key: str, command: str, timeout: float | None = None
+        self,
+        thread_key: str,
+        command: str,
+        timeout: float | None = None,
+        network_cwd: str | None = None,
     ) -> dict[str, Any]:
         """Run one command on a thread's persistent shell.
 
@@ -84,12 +110,15 @@ class ShellService:
             command: The command line.
             timeout: Overrides :attr:`timeout_seconds` for this call; None uses
                 the configured default.
+            network_cwd: Run instead with a network, one-shot, in this directory.
 
         Returns:
             The result as a dict (``stdout``, ``stderr``, ``exit_code``,
             ``truncated``).
         """
-        result = await self._ensure_host().execute(thread_key, command, timeout=timeout)
+        result = await self._ensure_host().execute(
+            thread_key, command, timeout=timeout, network_cwd=network_cwd
+        )
         return result.as_dict()
 
     async def aclose(self) -> None:
@@ -104,7 +133,10 @@ _SHELL_SPEC = ToolSpec(
         "Run a shell command on the host and return its stdout/stderr and exit code. "
         "Shell state — environment variables, the current directory, background jobs — "
         "persists across calls within a thread (but not across a restart). The working "
-        f"directory starts at the instance dir (`{{home}}`). {HOST_SHELL_CONTRACT}"
+        f"directory starts at the instance dir (`{{home}}`). {HOST_SHELL_CONTRACT} "
+        "There is no network by default. A command that needs it is held for "
+        "approval and then runs in a fresh shell in the same directory, so set any "
+        "variables it needs in the same command."
     ),
     parameters={
         "type": "object",
@@ -185,10 +217,31 @@ def guarded_runner(
     return run
 
 
+async def _run_offline(
+    service: ShellService,
+    network: NetworkRules,
+    thread_key: str,
+    command: str,
+    timeout: float | None,
+) -> str:
+    """Run a call that was granted no network, or hold it for one."""
+    if network.known(command):
+        held = network_needed(command)
+        return NeedsNetwork(held, cwd=await service.cwd(thread_key))
+    # Read before the command runs, so its own ``cd`` can't move a rerun.
+    cwd = await service.cwd(thread_key) if service.offline else None
+    result = await service.run(thread_key, command, timeout=timeout)
+    formatted = format_shell_result(result)
+    if cwd is not None and network.failed(result):
+        return NeedsNetwork(formatted, cwd=cwd)
+    return formatted
+
+
 def register_shell_tool(
     registry: ToolRegistry,
     service: ShellService,
     guards: Sequence[ShellGuard] = (),
+    network: NetworkRules | None = None,
 ) -> None:
     """Register the single ``shell`` tool, routing each call to its thread's shell.
 
@@ -198,6 +251,7 @@ def register_shell_tool(
         registry: The registry to add the tool to.
         service: Owns the persistent shells.
         guards: Guards a command must pass before it runs.
+        network: Which calls to hold for a network grant; None holds none.
     """
 
     # wants_context delivers the calling ToolContext so one registered tool
@@ -211,8 +265,15 @@ def register_shell_tool(
         if refusal is not None:
             return refusal
         thread_key = context.thread_key if context is not None else "default"
+        granted = None if context is None else context.network_cwd
         try:
-            result = await service.run(thread_key, command, timeout=timeout)
+            if network is not None and granted is None:
+                return await _run_offline(
+                    service, network, thread_key, command, timeout
+                )
+            result = await service.run(
+                thread_key, command, timeout=timeout, network_cwd=granted
+            )
         except Exception as exc:  # shell spawn failed — surface, don't crash the loop
             return f"error: shell unavailable: {exc}"
         return format_shell_result(result)

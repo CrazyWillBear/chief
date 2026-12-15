@@ -1,6 +1,7 @@
 """Skills (SKILL.md, progressive disclosure, /skill invocation) and subagents."""
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 from chief.adapters.base import Message
@@ -229,7 +230,10 @@ async def test_a_subagent_can_never_restart_or_revert_the_daemon() -> None:
 
 
 async def test_subagent_scope_hands_the_run_context_to_mcp_and_send_msg_only() -> None:
+    contexts: list[ToolContext | None] = []
+
     async def whoami(context: ToolContext | None = None) -> str:
+        contexts.append(context)
         return context.thread_key if context is not None else "none"
 
     registry = ToolRegistry()
@@ -248,6 +252,11 @@ async def test_subagent_scope_hands_the_run_context_to_mcp_and_send_msg_only() -
         for n in ("mcp_srv_whoami", "send_msg", "native_whoami")
     ]
     assert seen == ["+15551234567", "+15551234567", "none"]
+    # A network grant reaches a native tool without the parent's thread.
+    granted = replace(run, network_cwd="/w")
+    for name in ("native_whoami", "send_msg"):
+        await scope.dispatch(ToolCall(id="1", name=name, arguments={}), granted)
+    assert contexts[-2:] == [ToolContext("", "", network_cwd="/w"), granted]
 
 
 async def test_spawn_agent_screens_sub_session_tool_results(tmp_path: Path) -> None:

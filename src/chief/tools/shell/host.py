@@ -32,6 +32,9 @@ from chief.tools.shell.frame import (
     resolve_shell,
 )
 
+#: Bound on the ``pwd`` asking a live shell where it is.
+_CWD_TIMEOUT_SECONDS = 5.0
+
 
 class _Shell:
     """One thread's persistent shell subprocess, driven over its stdin pipe."""
@@ -66,6 +69,21 @@ class _Shell:
             # Reject up front without touching the shell — writing it would swallow the
             # sentinel and hang until the timeout, losing the session over a typo.
             return CommandResult("", syntax_error, SYNTAX_ERROR_EXIT_CODE, False)
+        return await self._locked(command, timeout, output_limit)
+
+    async def cwd(self) -> str:
+        """Where the next command would run: the start dir with no live shell."""
+        if self._proc is None or self._proc.returncode is not None:
+            return self._workdir
+        result = await self._locked("pwd", _CWD_TIMEOUT_SECONDS, STREAM_LIMIT)
+        if result.exit_code != 0 or not result.stdout:
+            return self._workdir
+        return result.stdout
+
+    async def _locked(
+        self, command: str, timeout: float, output_limit: int
+    ) -> CommandResult:
+        """Exchange one command with the shell, alone on it."""
         async with self._lock:  # one command at a time per shell
             try:
                 return await self._exchange(command, timeout, output_limit)
@@ -168,6 +186,7 @@ class ShellHost:
         output_limit: int,
         argv: tuple[str, ...] | None = None,
         sentinel: str | None = None,
+        network_argv: tuple[str, ...] | None = None,
     ) -> None:
         """Configure the host; no shell is spawned until a command runs.
 
@@ -177,17 +196,37 @@ class ShellHost:
             output_limit: Per-stream cap on captured output.
             argv: Shell argv to spawn; defaults to :func:`resolve_shell`.
             sentinel: Output-boundary marker; random per process by default.
+            network_argv: Shell argv for a run granted network; defaults to
+                ``argv``.
         """
         self._workdir = workdir
         self._timeout = timeout
         self._output_limit = output_limit
         self._argv = argv or resolve_shell()
+        self._network_argv = network_argv
         #: Random per-process marker so a command's output can't spoof the boundary.
         self._sentinel = sentinel or f"__CHIEF_SENTINEL_{secrets.token_hex(12)}__"
         self._shells: dict[str, _Shell] = {}
 
+    async def cwd(self, thread_key: str) -> str:
+        """Where a thread's next command would run.
+
+        Args:
+            thread_key: The thread whose shell is asked.
+
+        Returns:
+            Its shell's current directory, or the start dir if it has none.
+        """
+        shell = self._shells.get(thread_key)
+        return self._workdir if shell is None else await shell.cwd()
+
     async def execute(
-        self, thread_key: str, command: str, *, timeout: float | None = None
+        self,
+        thread_key: str,
+        command: str,
+        *,
+        timeout: float | None = None,
+        network_cwd: str | None = None,
     ) -> CommandResult:
         """Run a command on a thread's persistent shell, spawning it if needed.
 
@@ -195,20 +234,31 @@ class ShellHost:
             thread_key: The thread whose shell runs the command.
             command: The command line.
             timeout: Seconds before the command is killed; None uses the default.
+            network_cwd: Run instead in a one-shot shell with a network, starting
+                in this directory; the thread's shell is left alone.
 
         Returns:
             The captured output and exit code.
         """
         Path(self._workdir).mkdir(parents=True, exist_ok=True)
-        shell = self._shells.get(thread_key)
-        if shell is None:
+        if network_cwd is not None:
+            shell = _Shell(
+                self._network_argv or self._argv, self._sentinel, network_cwd
+            )
+        elif thread_key in self._shells:
+            shell = self._shells[thread_key]
+        else:
             shell = _Shell(self._argv, self._sentinel, self._workdir)
             self._shells[thread_key] = shell
-        return await shell.run(
-            command,
-            timeout=self._timeout if timeout is None else timeout,
-            output_limit=self._output_limit,
-        )
+        try:
+            return await shell.run(
+                command,
+                timeout=self._timeout if timeout is None else timeout,
+                output_limit=self._output_limit,
+            )
+        finally:
+            if network_cwd is not None:
+                await shell.close()
 
     async def aclose(self) -> None:
         """Terminate every live shell."""

@@ -104,6 +104,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `shell.output_limit` | `shell_output_limit` | `int` | `30000` (characters per stream) | — |
 | `shell.sandbox` | `shell_sandbox` | `bool` | `True` | — |
 | `shell.blocked_paths` | `shell_blocked_paths` | `tuple` | `("~/.ssh",)` | — |
+| `shell.network_commands` | `shell_network_commands` | `tuple` | `()` (added to the core list) | — |
+| `shell.network_errors` | `shell_network_errors` | `tuple` | `()` (added to the core list) | — |
 | `hooks.timeout_seconds` | `hooks_timeout_seconds` | `float` | `10.0` | — |
 | `hooks.disabled` | `hooks_disabled` | `tuple` | `()` | — |
 | `imessage.enabled` | `imessage_enabled` | `bool` | `False` | — |

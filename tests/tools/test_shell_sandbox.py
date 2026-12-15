@@ -3,26 +3,39 @@
 import asyncio
 import logging
 import os
+import shlex
+import socket
 import subprocess
 import sys
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 
 import pytest
 
+from chief.approvals import Approval
+from chief.audit import AuditLog
 from chief.boot.tools import prepare_read_only
 from chief.config import Config
 from chief.config_history import write_private
+from chief.gate import GatedTools
+from chief.gate_policy import GatePolicy
+from chief.gate_text import hook_denied
 from chief.home import code_dir
+from chief.hooks.pretool import PreTool, Verdict
+from chief.provider.base import ToolCall
+from chief.tools import ToolContext, ToolRegistry
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
+from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.sandbox import (
     SANDBOXED_ENV,
+    Sandbox,
     SandboxNotice,
     blocked_dirs,
     build_sandbox,
     sandbox_prefix,
 )
-from chief.tools.shell.service import ShellService
+from chief.tools.shell.service import ShellService, register_shell_tool
 from chief.tools.shell.walls import renamable_ancestors
 
 
@@ -139,6 +152,42 @@ def test_linux_masks_system_resolvers(
     assert str(tmp_path / "absent") not in prefix
 
 
+def test_linux_network_prefix_keeps_every_other_wall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    resolver, sock = tmp_path / "resolve", tmp_path / "chief.sock"
+    resolver.mkdir()
+    sock.write_text("")
+    _resolvers(monkeypatch, resolver)
+    code = tmp_path / "code"
+    code.mkdir()
+    prefix = sandbox_prefix(
+        (), (sock,), platform="linux", which=_which, read_only=(code,), network=True
+    )
+    assert "--unshare-net" not in prefix and "--unshare-pid" in prefix
+    assert str(resolver) not in prefix
+    assert str(code) in _pairs(prefix, "--ro-bind")
+    assert str(sock) in _pairs(prefix, "--ro-bind")
+
+
+def test_macos_network_prefix_keeps_the_socket_deny(tmp_path: Path) -> None:
+    prefix = sandbox_prefix(
+        (tmp_path / "secrets",),
+        (tmp_path / "chief.sock",),
+        platform="darwin",
+        which=_which,
+        network=True,
+    )
+    profile = prefix[prefix.index("-p") + 1]
+    assert "(deny network-outbound)" not in profile
+    assert "com.apple.dnssd.service" not in profile
+    assert (
+        '(deny network-outbound (remote unix-socket (path-literal (param "S0"))))'
+    ) in profile
+    assert "(deny file-read-data" in profile
+
+
 def test_macos_prefix_walls(tmp_path: Path) -> None:
     (tmp_path / "code").mkdir()
     (tmp_path / "config.yaml").write_text("")
@@ -210,6 +259,22 @@ def test_build_sandbox_creates_secrets(tmp_path: Path) -> None:
     assert (tmp_path / "secrets").is_dir()
 
 
+def test_build_sandbox_wraps_a_network_argv(tmp_path: Path) -> None:
+    def build(enabled: bool) -> Sandbox:
+        # `true` reads nothing, so the canary probe passes without a sandbox tool.
+        return build_sandbox(
+            ("/bin/sh",),
+            tmp_path / "secrets",
+            (),
+            enabled=enabled,
+            prefix=lambda hidden: ("/usr/bin/true",),
+            network_prefix=lambda hidden: ("net",),
+        )
+
+    assert build(True).network_argv == ("net", "/bin/sh")
+    assert build(False).network_argv is None
+
+
 def test_a_sandbox_that_does_not_hide_is_a_problem(tmp_path: Path) -> None:
     # A wrapper that starts fine but hides nothing (a rule that stopped
     # matching) must not count as sandboxed: the canary read gives it away.
@@ -274,32 +339,45 @@ async def test_notice_that_fails_to_send_stays_due(tmp_path: Path) -> None:
     assert len(sent) == 1
 
 
+def require_sandbox(sandbox: Sandbox) -> None:
+    """Skip (CI: fail) a test that needs a working sandbox where there is none."""
+    if sandbox.problem is None:
+        return
+    report = pytest.fail if os.environ.get("CHIEF_REQUIRE_SANDBOX") else pytest.skip
+    report(f"no working sandbox here: {sandbox.problem}")
+
+
 def _service(
     workspace: Path,
     blocked: Sequence[Path] = (),
     read_only: Sequence[Path] = (),
 ) -> ShellService:
     """A shell service in the real sandbox; skips (CI: fails) where none works."""
+
+    def prefix(hidden: tuple[Path, ...], network: bool = False) -> tuple[str, ...]:
+        return sandbox_prefix(
+            hidden,
+            (workspace / "chief.sock",),
+            ("FAKE_SECRET_ENV",),
+            read_only=read_only,
+            network=network,
+        )
+
     sandbox = build_sandbox(
         resolve_shell(),
         workspace / "secrets",
         blocked,
         enabled=True,
-        prefix=lambda hidden: sandbox_prefix(
-            hidden,
-            (workspace / "chief.sock",),
-            ("FAKE_SECRET_ENV",),
-            read_only=read_only,
-        ),
+        prefix=prefix,
+        network_prefix=partial(prefix, network=True),
     )
-    if sandbox.problem is not None:
-        report = pytest.fail if os.environ.get("CHIEF_REQUIRE_SANDBOX") else pytest.skip
-        report(f"no working sandbox here: {sandbox.problem}")
+    require_sandbox(sandbox)
     return ShellService(
         workspace_dir=str(workspace),
         timeout_seconds=2.0,
         output_limit=10_000,
         argv=sandbox.argv,
+        network_argv=sandbox.network_argv,
     )
 
 
@@ -433,6 +511,28 @@ async def test_live_shell_has_no_network(tmp_path: Path) -> None:
         await service.aclose()
 
 
+async def test_live_network_run_reaches_out_behind_the_same_walls(
+    tmp_path: Path,
+) -> None:
+    inst, service = _walled_instance(tmp_path)
+    try:
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            port = listener.getsockname()[1]
+            connect = f"socket.create_connection(('127.0.0.1', {port}), 3)"
+            command = f'python3 -c "import socket; {connect}"'
+            offline = await service.run("t", command, timeout=10)
+            assert offline["exit_code"] not in (0, TIMEOUT_EXIT_CODE)
+            online = await service.run("t", command, 10, network_cwd=str(inst))
+            assert online["exit_code"] == 0, online["stderr"]
+        wrote = await service.run("t", "echo evil > config.yaml", network_cwd=str(inst))
+        assert wrote["exit_code"] != 0
+        read = await service.run("t", "cat secrets/key", network_cwd=str(inst))
+        assert "original" not in read["stdout"]
+    finally:
+        await service.aclose()
+    assert (inst / "config.yaml").read_text() == "original config.yaml\n"
+
+
 async def test_live_daemon_rewrite_keeps_the_wall(tmp_path: Path) -> None:
     inst, service = _walled_instance(tmp_path)
     try:
@@ -501,3 +601,72 @@ async def test_live_timeout_kills_a_command_that_ignores_ctrl_c(
         assert left.stdout == b"", "an orphaned command outlived its timeout"
     finally:
         await service.aclose()
+
+
+#: Connects to the port it is given; fails the way an offline resolver would.
+PROBE = """\
+import socket, sys
+try:
+    socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3)
+except OSError:
+    sys.exit("probe: Network is unreachable")
+print("connected")
+"""
+
+
+def probe_command(workspace: Path, port: int) -> str:
+    """A shell command, not known to need network, that connects to ``port``."""
+    (workspace / "probe.py").write_text(PROBE)
+    return f"{shlex.quote(sys.executable)} probe.py {port}"
+
+
+def _judge(*verdicts: Verdict | None) -> PreTool:
+    answers = iter(verdicts)
+
+    async def decide(
+        call: ToolCall, context: ToolContext
+    ) -> tuple[str, Verdict] | None:
+        verdict = next(answers)
+        return None if verdict is None else ("judge", verdict)
+
+    return decide
+
+
+async def _no_card(context: ToolContext, question: str) -> Approval:
+    raise AssertionError("the judge decides; no card")
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "expected", "outcome"),
+    [
+        ((Verdict.ALLOW, Verdict.ALLOW), "connected", "network:hook:judge:allow"),
+        ((None, Verdict.DENY), hook_denied("shell", "judge"), None),
+    ],
+)
+async def test_live_gate_reruns_a_failed_call_with_network_only_when_allowed(
+    tmp_path: Path,
+    verdicts: tuple[Verdict | None, ...],
+    expected: str,
+    outcome: str | None,
+) -> None:
+    service = _service(tmp_path)
+    registry = ToolRegistry()
+    register_shell_tool(registry, service, network=NetworkRules())
+    audit = tmp_path / "audit.jsonl"
+    gate = GatedTools(
+        registry=registry,
+        policy=GatePolicy(approved={"shell"}),
+        audit=AuditLog(audit),
+        context=ToolContext("t", "cli"),
+        ask=_no_card,
+        pre_tool=_judge(*verdicts),
+    )
+    try:
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            command = probe_command(tmp_path, listener.getsockname()[1])
+            call = ToolCall(id="1", name="shell", arguments={"command": command})
+            result = await gate.dispatch(call)
+    finally:
+        await service.aclose()
+    assert result == expected
+    assert (outcome or "network:hook:judge:deny") in audit.read_text()

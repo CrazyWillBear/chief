@@ -45,6 +45,16 @@ def test_shell_timeout_yaml_override(tmp_path: Path) -> None:
     assert load_config(path).shell_timeout_seconds == 45.0
 
 
+def test_shell_network_lists(tmp_path: Path) -> None:
+    missing = load_config(tmp_path / "missing.yaml")
+    assert missing.shell_network_commands == missing.shell_network_errors == ()
+    path = tmp_path / "config.yaml"
+    path.write_text("shell:\n  network_commands: [rsync]\n  network_errors: [boom]\n")
+    config = load_config(path)
+    assert config.shell_network_commands == ("rsync",)
+    assert config.shell_network_errors == ("boom",)
+
+
 def test_yaml_values_override_defaults(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text(

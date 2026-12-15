@@ -12,24 +12,24 @@ from chief.agent.manager import SessionManager
 from chief.approvals import Answer, Approval, ApprovalBroker, Settled
 from chief.audit import AuditLog
 from chief.dispatch import Dispatcher
-from chief.gate import (
-    CORE_APPROVED,
-    AskApproval,
-    Decision,
-    GatedTools,
-    GatePolicy,
-    ParkApproval,
-    Settle,
-)
+from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
+from chief.gate_policy import CORE_APPROVED, Decision, GatePolicy
 from chief.gate_store import load_approved, save_approved
 from chief.gate_surface import approval_asker, approval_parker, channel_announcer
-from chief.gate_text import announce_text, card_denied, pending_text
+from chief.gate_text import (
+    announce_text,
+    card_denied,
+    hook_denied,
+    network_card_question,
+    never_denied,
+    pending_text,
+)
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Turn, Verdict, run_pre_tool
 from chief.hub import ObserverHub
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall, ToolSpec
-from chief.tools import Tool, ToolContext, ToolRegistry
+from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider
 
 CONTEXT = ToolContext(thread_key="cli:t", channel="cli")
@@ -878,3 +878,158 @@ async def test_run_pre_tool_takes_the_strictest_and_a_crash_asks() -> None:
         "a",
         Verdict.ASK,
     )
+
+
+# ---- network grants ---------------------------------------------------------------
+
+_SHELL = ToolCall(id="1", name="shell", arguments={"command": "curl x"})
+
+
+def test_network_card_question_names_the_command_and_directory() -> None:
+    question = network_card_question(_SHELL, "/w", 3)
+    assert question == (
+        "approve network access for shell command 'curl x' in /w (#3)? yes / no"
+    )
+
+
+def sequence_decider(*verdicts: Verdict | None) -> PreTool:
+    """A judge that answers each ask with the next verdict."""
+    answers = iter(verdicts)
+
+    async def decide(
+        call: ToolCall, context: ToolContext
+    ) -> tuple[str, Verdict] | None:
+        verdict = next(answers)
+        return None if verdict is None else ("auto", verdict)
+
+    return decide
+
+
+class _Net:
+    """A gate over a ``shell`` that needs the network until granted it."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        answer: Approval = Approval.ONCE,
+        *,
+        approved: frozenset[str] = frozenset({"shell"}),
+        never: frozenset[str] = frozenset(),
+        pre_tool: PreTool | None = None,
+        parks: bool = True,
+    ) -> None:
+        self.runs: list[str | None] = []
+        self.questions: list[str] = []
+        self.promoted: list[str] = []
+        self.settled: list[str | None] = []
+        self._audit = tmp_path / "audit.jsonl"
+        registry = ToolRegistry()
+
+        async def shell(command: str, context: ToolContext) -> str:
+            self.runs.append(context.network_cwd)
+            if context.network_cwd is None:
+                return NeedsNetwork("off", cwd="/w")
+            return f"net:{context.network_cwd}"
+
+        spec = ToolSpec(name="shell", description=".", parameters={})
+        registry.register(Tool(spec, shell, wants_context=True))
+
+        async def ask(context: ToolContext, question: str) -> Approval:
+            self.questions.append(question)
+            return answer
+
+        async def park(
+            context: ToolContext, question: Callable[[int], str], settle: Settle
+        ) -> int:
+            self.questions.append(question(1))
+            self.settled.append(await settle(1, Answer(answer)))
+            return 1
+
+        self.gate = GatedTools(
+            registry=registry,
+            policy=GatePolicy(never=never, approved=set(approved)),
+            audit=AuditLog(self._audit),
+            context=CONTEXT,
+            ask=ask,
+            park=park if parks else None,
+            on_always=self.promoted.append,
+            pre_tool=pre_tool,
+        )
+
+    def outcomes(self) -> list[str]:
+        lines = self._audit.read_text().splitlines()
+        return [json.loads(line)["outcome"] for line in lines]
+
+
+async def test_an_approved_shell_still_cards_for_network(tmp_path: Path) -> None:
+    net = _Net(tmp_path)
+    assert await net.gate.dispatch(_SHELL) == pending_text(1)
+    assert net.questions == [network_card_question(_SHELL, "/w", 1)]
+    assert "network access" in net.questions[0] and "/w" in net.questions[0]
+    assert str(net.settled[0]).endswith("returned:\nnet:/w")
+    assert net.outcomes() == [
+        "list:approved",
+        "network:card:pending",
+        "network:card:once",
+    ]
+
+
+@pytest.mark.parametrize("parks", [True, False])
+async def test_always_on_a_network_card_counts_as_once(
+    tmp_path: Path, parks: bool
+) -> None:
+    net = _Net(tmp_path, Approval.ALWAYS, parks=parks)
+    result = await net.gate.dispatch(_SHELL)
+    assert "net:/w" in str(net.settled[0] if parks else result)
+    assert net.promoted == []
+
+
+async def test_a_blocking_network_card_declined_runs_nothing_more(
+    tmp_path: Path,
+) -> None:
+    net = _Net(tmp_path, Approval.DENY, parks=False)
+    assert await net.gate.dispatch(_SHELL) == card_denied("shell")
+    assert net.runs == [None]
+
+
+async def test_the_judge_can_grant_network_without_a_card(tmp_path: Path) -> None:
+    net = _Net(tmp_path, pre_tool=fixed_decider(Verdict.ALLOW))
+    assert await net.gate.dispatch(_SHELL) == "net:/w"
+    assert net.questions == []
+    assert net.outcomes() == ["hook:auto:allow", "network:hook:auto:allow"]
+
+
+async def test_the_judge_can_refuse_network(tmp_path: Path) -> None:
+    net = _Net(tmp_path, pre_tool=sequence_decider(None, Verdict.DENY))
+    assert await net.gate.dispatch(_SHELL) == hook_denied("shell", "auto")
+    assert net.runs == [None]
+    assert net.outcomes()[-1] == "network:hook:auto:deny"
+
+
+async def test_the_judge_asking_for_network_raises_a_card(tmp_path: Path) -> None:
+    net = _Net(tmp_path, pre_tool=sequence_decider(None, Verdict.ASK))
+    assert await net.gate.dispatch(_SHELL) == pending_text(1)
+    assert net.outcomes()[-1] == "network:hook:auto:ask+card:once"
+
+
+async def test_star_approval_still_cards_for_network(tmp_path: Path) -> None:
+    net = _Net(tmp_path, approved=frozenset({"*"}))
+    assert await net.gate.dispatch(_SHELL) == pending_text(1)
+    assert len(net.questions) == 1
+
+
+@pytest.mark.parametrize("parks", [True, False])
+async def test_an_owner_approved_shell_card_covers_network(
+    tmp_path: Path, parks: bool
+) -> None:
+    net = _Net(tmp_path, approved=frozenset(), parks=parks)
+    result = await net.gate.dispatch(_SHELL)
+    assert "net:/w" in str(net.settled[0] if parks else result)
+    assert len(net.questions) == 1
+    assert net.outcomes()[-1] == "network:owner-card"
+
+
+async def test_never_shell_is_not_run_at_all(tmp_path: Path) -> None:
+    net = _Net(tmp_path, never=frozenset({"shell"}))
+    assert await net.gate.dispatch(_SHELL) == never_denied("shell")
+    assert net.runs == []

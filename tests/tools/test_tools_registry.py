@@ -3,7 +3,7 @@
 import pytest
 
 from chief.provider.base import ToolCall, ToolSpec
-from chief.tools import Tool, ToolRegistry
+from chief.tools import NeedsNetwork, Tool, ToolRegistry
 
 ECHO_SPEC = ToolSpec(
     name="echo",
@@ -69,3 +69,16 @@ def test_duplicate_registration_raises() -> None:
 def test_specs_lists_registered_tools() -> None:
     registry = make_registry()
     assert registry.specs() == [ECHO_SPEC]
+
+
+async def test_dispatch_keeps_a_needs_network_result() -> None:
+    async def held(text: str) -> str:
+        return NeedsNetwork(text, cwd="/w")
+
+    registry = ToolRegistry()
+    registry.register(Tool(spec=ECHO_SPEC, handler=held))
+    result = await registry.dispatch(
+        ToolCall(id="1", name="echo", arguments={"text": "t"})
+    )
+    assert isinstance(result, NeedsNetwork)
+    assert result == "t" and result.cwd == "/w"

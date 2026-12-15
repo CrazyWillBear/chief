@@ -130,7 +130,8 @@ through the adapter named on the `Message` that started it.
   `src/chief/subagents/` (`pool.py`,
   `run.py`, `drive.py`), wired by `src/chief/boot/peers.py`. The host `shell` tool
   is `src/chief/tools/shell/service.py` over `src/chief/tools/shell/host.py` +
-  `src/chief/tools/shell/frame.py`.
+  `src/chief/tools/shell/frame.py`; which calls need network is
+  `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model`, `/effort`, `/compact`, `/idle-compact`,
   `/context`, `/tasks`, `/cancel <id>`, `/rollback`, …). These run *before* a turn.

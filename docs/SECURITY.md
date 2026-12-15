@@ -54,10 +54,11 @@ its text carries a model-authored rationale. An MCP login link
 (`mcpclient/auth_tools.build_broker`) is held to the same rule: asked for in a
 non-owner thread, it goes to the primary surface, naming the thread.
 
-## The gate — `gate.py` (decides), `gate_text.py` (what it says)
+## The gate — `gate.py` (decides), `gate_policy.py` (the lists), `gate_text.py` (what it says)
 
-**Core gates by tool name only.** Its lists never inspect arguments; they are
-only rendered into announcement and card text. Without a `pre_tool` hook, a tool
+**Core gates by tool name only** (the one addition is a network grant, step 7).
+Its lists never inspect arguments; they are only rendered into announcement and
+card text. Without a `pre_tool` hook, a tool
 approved once with "always" is approved for every argument it will ever receive
 — an approved `shell` is an approved *anything*. A `pre_tool` hook (step 3
 below) is the one place arguments can decide, and it sees approved tools too.
@@ -92,6 +93,21 @@ below) is the one place arguments can decide, and it sees approved tools too.
    and a second line would double it.
 6. **NEVER** → returns an error *string* to the model, not an exception. The turn
    continues and the model sees the denial.
+7. **Network for `shell`** (#364). The shell has no network. The tool returns
+   `NeedsNetwork` (a `str` subclass model output can't forge) in two cases: the
+   command starts, in any segment and past any assignments and shell keywords
+   (`if`, `do`, `!`, …), with a known network command (never run offline), or
+   it fails offline with a network-error signature
+   (`tools/shell/network.py`; `shell.network_commands` / `network_errors` add to
+   both lists). The gate then asks the `pre_tool` hooks
+   (`network:hook:<pkg>:<verdict>`), else raises a network card
+   (`network:card:<answer>`). **`approved`, `"*"` included, never covers
+   network**, and ❤️ on that card counts as once. An owner who already approved
+   the call on its own card has seen the command, so that approval covers it
+   (`network:owner-card`). A granted run is one-shot: a fresh shell in the
+   directory captured when the call was made, without the thread's exports.
+   A command caught after failing runs twice, and what its offline run did
+   stays done even if the network is then refused.
 
 `ASK` never runs anything by itself: a carded call runs only on the owner's yes.
 
@@ -550,7 +566,9 @@ does not keep the model out, so two mechanisms do:
   sandboxed; they read keys directly.
 - The same sandbox has **no network**: `bwrap --unshare-net`, with the sockets
   of the host's resolvers (systemd-resolved, the system D-Bus, nscd) masked;
-  on macOS `network-outbound` and the DNS lookup service are denied.
+  on macOS `network-outbound` and the DNS lookup service are denied. A granted
+  network run (step 7) drops only these walls, so it also reaches what listens
+  on the host itself (the password-gated web UI included).
 - It keeps the **code and safety files read-only** (`boot/tools.py`,
   `prepare_read_only`): the code checkout (its `.git/config` included), both
   instance package dirs (`packages/`, `data/packages/`), the configured
@@ -650,6 +668,9 @@ refuses an unparsable one *before* the card — so a forged spec never renders, 
 never persists a row that would raise on every tick of the schedule loop. A row
 that raises anyway (written by hand, or predating this check) is logged and
 skipped per schedule, so it cannot starve the schedules after it.
+
+**A command schedule has no network** and is never rerun with it: it calls the
+shell service directly, past the gate.
 
 **Both shell paths carry the same guards.** `shell_guards` (today: the iMessage
 `owner_send_guard` echo-loop guard) are wired into the `shell` tool *and*, via
@@ -764,7 +785,8 @@ own reply for input.
    `pre_tool` hook ALLOWs** — and a hook can never touch `never`, `read_only`,
    or `CORE_APPROVED`, and fails toward a card.
 5. **A hallucinated tool name never raises a card and never persists an "always".**
-6. **Every executed or denied call produces exactly one audit line.**
+6. **Every executed or denied call produces an audit line**, and a network
+   grant or refusal (step 7) adds its own `network:` one.
 7. **Announcement failure must never break a tool call.** Budget notices and the
    restart report are likewise best-effort.
 8. **`system` senders run turns but are never published to the bus** — otherwise

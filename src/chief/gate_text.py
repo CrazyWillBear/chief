@@ -76,6 +76,25 @@ def card_question(call: ToolCall, card_id: int | None = None) -> str:
     return f"approve tool call {call.name}({call.arguments}){number}? yes / always / no"
 
 
+def network_card_question(call: ToolCall, cwd: str, card_id: int | None = None) -> str:
+    """Build the text of the card asking to give a shell command the network.
+
+    Args:
+        call: The shell call awaiting approval.
+        cwd: The directory it would run in.
+        card_id: The number of a parked card; None for a blocking one.
+
+    Returns:
+        The question for the owner.
+    """
+    command = call.arguments.get("command", "")
+    number = "" if card_id is None else f" (#{card_id})"
+    return (
+        f"approve network access for shell command {command!r} in {cwd}{number}? "
+        "yes / no"
+    )
+
+
 def card_denied(tool_name: str) -> str:
     """Build the denial for a blocking card that did not come back a yes.
 

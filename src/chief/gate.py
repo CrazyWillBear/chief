@@ -10,23 +10,29 @@ card the owner can approve once or "always allow" a tool, which persists it to
 the approved set (#187). Every call that does *not* raise a card is instead
 announced on the session's surface as it starts (on an iMessage thread only a refusal:
 ``gate_surface``), so an approved or "always" tool stays visible to the owner
-instead of running silently. Everything
-behavioral lives in prompts — this file only enforces.
+instead of running silently.
+
+The ``shell`` tool's calls have no network. One that needs it comes back as
+``NeedsNetwork`` and is gated again, by the hooks and then a card, whatever the
+approved list says; a card the owner already approved for that call covers it.
+
+Everything behavioral lives in prompts — this file only enforces.
 """
 
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
-from enum import Enum
+from dataclasses import replace
 from functools import partial
 
 from chief.approvals import Approval, Resolution, Settled
 from chief.audit import AuditLog
+from chief.gate_policy import CORE_APPROVED, Decision, GatePolicy
 from chief.gate_text import (
     announce_text,
     card_denied,
     card_question,
     hook_denied,
+    network_card_question,
     never_denied,
     pending_approved,
     pending_denied,
@@ -36,74 +42,9 @@ from chief.gate_text import (
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Verdict
 from chief.provider.base import ToolCall, ToolSpec
-from chief.tools import ToolContext, ToolDispatcher
+from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
 
 logger = logging.getLogger(__name__)
-
-
-class Decision(Enum):
-    """What the gate does with a tool call."""
-
-    NEVER = "never"
-    APPROVED = "approved"
-    ASK = "ask"
-
-
-# Approved by core itself, not by config: the login tools only ever hand the owner
-# a link or take back what the owner pasted, so a card would put a prompt in front
-# of a flow the owner has already started; a withdrawal only cancels chief's own
-# request; the owner asked for ``rollback`` without a card (#360); ``update``
-# takes no argument and only switches to the configured source's tags (#363).
-# ``never`` still wins.
-CORE_APPROVED: frozenset[str] = frozenset(
-    {
-        "server_login",
-        "server_login_complete",
-        "withdraw_approval",
-        "rollback",
-        "update",
-    }
-)
-
-
-@dataclass
-class GatePolicy:
-    """The code-enforced lists; anything on neither list asks.
-
-    ``approved`` is a live set — an "always allow" answer adds to it so the
-    tool stops asking for the rest of the process (and is persisted so it
-    survives a restart). A ``"*"`` entry in ``approved`` matches every tool
-    name (the config-driven "all tools" switch); ``never`` still takes
-    precedence over it.
-    """
-
-    never: frozenset[str] = frozenset()
-    approved: set[str] = field(default_factory=set)
-
-    def decide(self, tool_name: str) -> Decision:
-        """Classify a tool by the lists; ``never`` wins over every approval.
-
-        Args:
-            tool_name: Name of the tool being called.
-
-        Returns:
-            ``NEVER``, ``APPROVED``, or ``ASK`` when on neither list.
-        """
-        if tool_name in self.never:
-            return Decision.NEVER
-        if tool_name in CORE_APPROVED:
-            return Decision.APPROVED
-        if "*" in self.approved or tool_name in self.approved:
-            return Decision.APPROVED
-        return Decision.ASK
-
-    def allow_always(self, tool_name: str) -> None:
-        """Add a tool to the approved set for the rest of the process.
-
-        Args:
-            tool_name: Tool the owner chose to stop being asked about.
-        """
-        self.approved.add(tool_name)
 
 
 AskApproval = Callable[[ToolContext, str], Awaitable[Approval]]
@@ -198,7 +139,7 @@ class GatedTools:
             await self._announce_call(call, denied=denied, by=package)
             if denied:
                 return hook_denied(call.name, package)
-            return await self._registry.dispatch(call, self._context)
+            return await self._run(call)
         if hooked is not None:  # a hook asked: card, even for an approved tool
             return await self._card(call, via=hooked[0])
         if decision is Decision.ASK and read_only:
@@ -212,7 +153,39 @@ class GatedTools:
             await self._announce_call(call, denied=decision is Decision.NEVER)
             if decision is Decision.NEVER:
                 return never_denied(call.name)
-        return await self._registry.dispatch(call, self._context)
+        return await self._run(call)
+
+    async def _run(self, call: ToolCall, *, owner: bool = False) -> str:
+        """Run a cleared call; one that turns out to need network is gated for it.
+
+        ``owner`` says the owner approved this very call on its card, which
+        covers the network too.
+        """
+        result = await self._registry.dispatch(call, self._context)
+        if not isinstance(result, NeedsNetwork):
+            return result
+        if owner:
+            self._record(call, "network:owner-card")
+            return await self._run_networked(call, result.cwd)
+        return await self._gate_network(call, result.cwd)
+
+    async def _run_networked(self, call: ToolCall, cwd: str) -> str:
+        """Run a call with network, in the directory it was made in."""
+        context = replace(self._context, network_cwd=cwd)
+        return await self._registry.dispatch(call, context)
+
+    async def _gate_network(self, call: ToolCall, cwd: str) -> str:
+        """Decide a network grant: the hooks, else a card; never the lists."""
+        hooked = await self._ask_hooks(call)
+        if hooked is not None and hooked[1] is not Verdict.ASK:
+            package, verdict = hooked
+            self._record(call, f"network:hook:{package}:{verdict.value}")
+            denied = verdict is Verdict.DENY
+            await self._announce_call(call, denied=denied, by=package)
+            if denied:
+                return hook_denied(call.name, package)
+            return await self._run_networked(call, cwd)
+        return await self._card(call, via=hooked[0] if hooked else None, network=cwd)
 
     async def _ask_hooks(self, call: ToolCall) -> tuple[str, Verdict] | None:
         """Ask the pre_tool hooks; None when there are none or all abstain."""
@@ -234,47 +207,69 @@ class GatedTools:
         except Exception:
             logger.exception("failed to announce tool call %s", call.name)
 
-    async def _card(self, call: ToolCall, via: str | None = None) -> str:
-        """Card the call: park it (``_settle`` finishes it), or block on it."""
+    async def _card(
+        self, call: ToolCall, via: str | None = None, network: str | None = None
+    ) -> str:
+        """Card the call: park it (``_settle`` finishes it), or block on it.
+
+        ``network`` is the directory of a call carded for a network grant; an
+        "always" answer to that card counts as once.
+        """
+        question = (
+            partial(card_question, call)
+            if network is None
+            else partial(network_card_question, call, network)
+        )
         if self._park is None:
-            answer = await self._ask(self._context, card_question(call))
-            self._record_card(call, via, answer.value)
+            answer = await self._ask(self._context, question())
+            self._record_card(call, via, answer.value, network)
             if answer is Approval.DENY:
                 return card_denied(call.name)
+            # Unscreened here: the turn loop screens what a call returns.
+            if network is not None:
+                return await self._run_networked(call, network)
             if answer is Approval.ALWAYS:
                 self._on_always(call.name)
-            # Unscreened here: the turn loop screens what a call returns.
-            return await self._registry.dispatch(call, self._context)
-        self._record_card(call, via, "pending")
+            return await self._run(call, owner=True)
+        self._record_card(call, via, "pending", network)
         card_id = await self._park(
-            self._context,
-            partial(card_question, call),
-            partial(self._settle, call, via),
+            self._context, question, partial(self._settle, call, via, network)
         )
         return pending_text(card_id)
 
     async def _settle(
-        self, call: ToolCall, via: str | None, card_id: int, resolution: Resolution
+        self,
+        call: ToolCall,
+        via: str | None,
+        network: str | None,
+        card_id: int,
+        resolution: Resolution,
     ) -> str | None:
         """Finish a parked call: the message to wake its thread with, if any."""
         if isinstance(resolution, Settled):
-            self._record_card(call, via, resolution.value)
+            self._record_card(call, via, resolution.value, network)
             if resolution is Settled.WITHDRAWN:
                 return None  # chief withdrew it itself; nothing to tell
             return pending_expired(card_id, call.name)
-        self._record_card(call, via, resolution.verdict.value)
+        self._record_card(call, via, resolution.verdict.value, network)
         if resolution.verdict is Approval.DENY:
             return pending_denied(card_id, call.name, resolution.reason)
-        if resolution.verdict is Approval.ALWAYS:
-            self._on_always(call.name)
-        result = await self._registry.dispatch(call, self._context)
+        if network is not None:
+            result = await self._run_networked(call, network)
+        else:
+            if resolution.verdict is Approval.ALWAYS:
+                self._on_always(call.name)
+            result = await self._run(call, owner=True)
         if self._post_tool is not None:
             result = await self._post_tool(call, result)
         return pending_approved(card_id, call.name, result)
 
-    def _record_card(self, call: ToolCall, via: str | None, state: str) -> None:
-        prefix = f"hook:{via}:ask+" if via else ""
-        self._record(call, f"{prefix}card:{state}")
+    def _record_card(
+        self, call: ToolCall, via: str | None, state: str, network: str | None
+    ) -> None:
+        scope = "" if network is None else "network:"
+        hook = f"hook:{via}:ask+" if via else ""
+        self._record(call, f"{scope}{hook}card:{state}")
 
     def _read_only(self) -> set[str]:
         return {spec.name for spec in self._registry.specs() if spec.read_only}
