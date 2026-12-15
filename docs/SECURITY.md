@@ -571,7 +571,16 @@ does not keep the model out, so two mechanisms do:
   the shell can still `git commit`. And the daemon's git ignores any global or
   system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`) and
   runs with `core.hooksPath=/dev/null` and `core.fsmonitor=false`, so a
-  `~/.gitconfig` the shell wrote does nothing.
+  `~/.gitconfig` the shell wrote does nothing. It is also pinned to the
+  instance's own repo (`GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` all set
+  to `<instance>/.git`), so a `.git/commondir` the shell wrote can't send it to
+  another repo's config, and a broken `HEAD` or `refs/` makes it fail instead
+  of walking up to a parent repo the shell made. A broken repo stays broken
+  (history stops, logged) until the owner fixes it. Boot warns when the
+  instance's `.git/config` sets anything outside `core.*`: the shell can't
+  write it, so such a key predates the walls or is the owner's. The seeding
+  check in `home.py` (`_shipped_before`) runs git in the code checkout with
+  the same isolation.
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through
@@ -585,7 +594,8 @@ Limits:
   Another local socket that reaches the network (`docker.sock`, say) is an exit
   unless its folder is in `blocked_paths`. On macOS, XPC services other than
   DNS are not covered. A git worktree's config lives outside the code dir, so
-  only a plain clone's `.git/config` is protected.
+  only a plain clone's `.git/config` is protected (the daemon's isolated git
+  follows such a worktree's `.git` file to its common dir).
 - **Code outside the walls that runs unsandboxed.** The shell can edit what
   lives outside the code dir and the listed files: the `chief` launcher, the
   autostart service file, shell rc files, `uv` and the Python it installed.

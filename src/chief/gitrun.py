@@ -24,6 +24,10 @@ def run_git(
         isolated: Ignore the user's and system git config and run no hooks or
             fsmonitor, so nothing writable by the user's own programs can make
             this git run code. Only the repository's own config still applies.
+            With ``repo_dir``, the repository is pinned to ``repo_dir/.git``:
+            no walking up to a parent repo when it is broken, and no
+            ``commondir`` file sending git to another repo's config. A linked
+            worktree's ``.git`` file still names its common dir.
 
     Returns:
         The completed process; a non-zero exit is the caller's to handle.
@@ -40,6 +44,12 @@ def run_git(
             "GIT_CONFIG_NOSYSTEM": "1",
         }
         where += ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"]
+        if repo_dir is not None:
+            git_dir = repo_dir.absolute() / ".git"
+            env["GIT_DIR"] = str(git_dir)
+            env["GIT_WORK_TREE"] = str(repo_dir.absolute())
+            if not git_dir.is_file():
+                env["GIT_COMMON_DIR"] = str(git_dir)
     return subprocess.run(
         ["git", *where, *args],
         capture_output=True,

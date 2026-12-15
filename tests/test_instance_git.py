@@ -237,3 +237,12 @@ async def test_a_planted_global_git_config_never_runs(
     assert await history.commit_turn("t", "edit") is not None
     assert await history.recent(5)
     assert not marker.exists()
+
+
+async def test_boot_warns_about_config_beyond_core(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "filter.x.clean", "cat")
+    await InstanceHistory(tmp_path).ensure()
+    assert "filter.x.clean" in caplog.text

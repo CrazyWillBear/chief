@@ -45,3 +45,54 @@ async def test_live_shell_cannot_plant_git_code_but_can_commit(
     assert [p.name for p in hooks if p.suffix != ".sample"] == []
     log = run_git(inst, "log", "--format=%s", timeout=30).stdout.split()
     assert log[0] == "from-shell"
+
+
+async def _attack_then_commit(tmp_path: Path, attack: str) -> Path:
+    """Run ``attack`` in the live shell, then a real daemon commit.
+
+    Returns:
+        The marker file the planted filter would create.
+    """
+    inst = tmp_path / "inst"
+    inst.mkdir()
+    read_only = prepare_read_only(Config(), inst)
+    history = InstanceHistory(inst)
+    await history.ensure()
+    service = _service(inst, read_only=read_only)
+    marker = tmp_path / "pwned"
+    planted = attack.format(evil=tmp_path / "evil", up=tmp_path, marker=marker)
+    try:
+        result = await service.run("t", planted)
+        assert result["exit_code"] == 0, result["stderr"]
+    finally:
+        await service.aclose()
+    await history.commit_turn("t", "turn")
+    return marker
+
+
+# A filter driver whose clean step leaves the marker, and a file it applies to.
+_FILTER = (
+    "git config --file {cfg} filter.x.clean 'touch {{marker}}; cat'"
+    " && echo '* filter=x' > .gitattributes && echo data > f"
+)
+
+
+async def test_shell_cannot_redirect_the_common_dir(tmp_path: Path) -> None:
+    marker = await _attack_then_commit(
+        tmp_path,
+        "git init -q --bare {evil} && "
+        + _FILTER.format(cfg="{evil}/config")
+        + " && echo {evil} > .git/commondir",
+    )
+    assert not marker.exists()
+
+
+async def test_shell_cannot_send_git_up_to_a_parent_repo(tmp_path: Path) -> None:
+    # A broken HEAD makes the instance's .git invalid, so discovery walks up.
+    marker = await _attack_then_commit(
+        tmp_path,
+        "git init -q {up} && "
+        + _FILTER.format(cfg="{up}/.git/config")
+        + " && echo garbage > .git/HEAD",
+    )
+    assert not marker.exists()

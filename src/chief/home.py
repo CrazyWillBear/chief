@@ -113,7 +113,7 @@ def _shipped_before(code: Path, copy: Path, *paths: str) -> bool:
     log = ("log", "--full-history", "-m", "--raw", "--no-abbrev", "--no-renames")
     try:
         blob, history = (
-            run_git(code, *args, timeout=_GIT_TIMEOUT_SECONDS)
+            run_git(code, *args, timeout=_GIT_TIMEOUT_SECONDS, isolated=True)
             for args in (
                 ("hash-object", "--no-filters", str(copy.absolute())),
                 (*log, "--format=", "--", *paths),

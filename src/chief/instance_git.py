@@ -190,6 +190,11 @@ class InstanceHistory:
             logger.exception("could not set up instance history in %s", self._root)
             self._enabled = False
             return
+        # The shell can't write the config, so anything past core.* predates the
+        # walls or is the owner's; a filter or diff driver there would run here.
+        keys = self._git("config", "--file", ".git/config", "--name-only", "--list")
+        if keys and (odd := [k for k in keys.stdout.split() if k[:5] != "core."]):
+            logger.warning("instance .git/config sets more than core.*: %s", odd)
         head = self._git("rev-parse", "--verify", "--quiet", "HEAD", quiet=(1,))
         self._commit_all("boot: instance baseline")
         if head is not None and head.returncode == 1 and not self._log(1):
