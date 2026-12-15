@@ -213,8 +213,8 @@ body is the classification prompt.
 coerces them to booleans. The loader handles it, but don't swap it for a stock
 `SafeLoader`.
 
-`validate()` runs as part of the self-edit done-check, so a malformed classifier
-is rolled back rather than restarted into. There is no agent-facing tool;
+`validate()` checks a definition's shape; the done-check runs it over core's own
+classifiers. There is no agent-facing tool;
 core services call classifiers by name.
 
 ## Add a subagent
@@ -222,10 +222,10 @@ core services call classifiers by name.
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
 `tools` allowlist and `model`; the body is its system prompt.
 
-Omitting `tools` grants every tool **minus `spawn_agent`, `restart` and
-`revert_edits`** — hardcoded ahead of the allowlist, so a subagent can never spawn
-another one, and never restart or roll back the daemon (a detached run has no turn
-boundary for the restart to fire at).
+Omitting `tools` grants every tool **minus `spawn_agent` and `restart`** —
+hardcoded ahead of the allowlist, so a subagent can never spawn another one, and
+never restart the daemon (a detached run has no turn boundary for the restart to
+fire at).
 
 A spawn is async by default: the run works detached and its result arrives at the
 parent as a message (`wait=true` keeps the blocking form). The core `PREAMBLE` is
@@ -241,11 +241,12 @@ One directory per skill under `skills/`, containing `SKILL.md` — YAML frontmat
 (`name`, `description`) plus a body. The prompt carries only the one-liner
 descriptions; `load_skill` pulls the full body on demand.
 
-`validate()` runs in the self-edit done-check, so a placeholder body is rolled back.
+`validate()` rejects a placeholder body; the done-check runs it over core's own
+skills.
 
 Note that installed skills are **copies** of `packages/*/skills/*/SKILL.md`.
-`chief update` re-syncs them, but only for skills already installed, and it
-refuses to overwrite a locally edited copy (see [OPERATIONS.md](./OPERATIONS.md)).
+`chief update` does not touch installed copies; re-copy one by hand to pick up a
+shipped change.
 
 ## Add a package
 
@@ -310,8 +311,7 @@ owner — strangers never get past the dispatcher.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
-`budget`, and `classifier`. Deliberately **no** sessions, gate, or self-edit
-pipeline.
+`budget`, and `classifier`. Deliberately **no** sessions, gate, or restart.
 
 Reach for `classifier` before `provider` for any categorical judgement: it is
 the same primitive monitors use, so you get label validation and retries, and —
@@ -370,8 +370,8 @@ Rules that matter:
 `edit_file` (replaces **every** occurrence of `old`) are not.
 
 **Writes have no repo confinement and no carve-outs** — `secrets/`, `.git/`,
-`data/`, and off-repo paths are all reachable. Edits are inert until `restart`
-runs the done-check. The approval gate is the only guard on where writes land.
+`data/`, and off-repo paths are all reachable. Config, package and prompt edits
+are inert until a `restart`. The approval gate is the only guard on where writes land.
 
 The shell is one long-lived subprocess **per thread**, so `export`/`cd`/jobs
 persist across commands. Notable behavior:
@@ -389,4 +389,4 @@ persist across commands. Notable behavior:
   boundary.
 - `shell` is not `read_only`, so it raises an approval card until "always allow".
   It also carries `owner_send_guard`, blocking `imsg`/`osascript` commands that
-  reference an owner handle (the iMessage echo-loop seatbelt).
+  reference an owner handle (the iMessage echo-loop guard).

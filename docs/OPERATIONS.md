@@ -72,7 +72,7 @@ with both users in it, the tree and the instance dir chowned to chief and
 group-writable with setgid inheritance, the instance's `secrets/` carved back
 out chief-only, the instance moved to chief's `~/.chief` (chief's home gets
 group traversal, and a link is left at the old path), chief's git identity
-(self-edit commits fail outright without one), `safe.directory` in the owner's
+(git commits fail without one), `safe.directory` in the owner's
 git config (git refuses to work on a tree owned by another user), lingering on
 Linux, and the file grants the wizard asked about. `install.sh` points the
 launcher and the service at the moved instance. Chief has to be able to reach
@@ -122,7 +122,7 @@ red when not `ok`).
 
 ```
 chief status     # service + web UI state
-chief update     # apply the newest release onto this box's own edits
+chief update     # fast-forward to the newest release
 chief check-updates  # is a newer core release out? (changes nothing)
 chief release <part>  # cut a release — upstream repo only, never a box
 chief start      # / stop
@@ -220,59 +220,45 @@ rewrite the lock), commits, tags
 the subject lines since the previous tag. Boxes consume releases; never run this
 on one.
 
-A box runs *a release plus everything it has since edited about itself*. So an
-update never checks anything out — it applies the box's **local layer onto** the
-release, keeping chief's edits as the side that wins and adapting them to
-upstream's structure.
+Core code is **read-only** on a box: what chief shapes about itself lives in the
+instance dir, outside the checkout. So an update is a plain fast-forward.
 
 1. `git fetch --force --tags origin`; failure returns 1.
 2. Resolve the newest `vX.Y.Z` tag — **numerically**, so `v0.10.0` beats `v0.9.0`.
-3. Read the **base pin**, `refs/chief/base`: the release commit this box last
-   synced to. It is a *local* ref, which is what makes update survive an upstream
-   history rewrite and keeps the base commit alive against gc. No pin returns 1
-   with instructions rather than guessing.
-4. Pin equals the newest release → "already up to date", return 0.
-5. **Dirty guard** on tracked files only; untracked files never count, and the
-   instance data is outside the checkout altogether. An uncommitted rewrite of
-   `uv.lock` is discarded first: it is `uv run` churn, not an edit.
-6. `git merge-tree --write-tree --merge-base=<pin> HEAD <tag>` — a real
-   three-way merge with the pin supplied *explicitly*, so git is never asked for
-   a common ancestor and unrelated histories still merge.
-7. `git read-tree -u --reset <merged tree>` — index and working tree get the
-   result, **HEAD stays on the pre-update commit**. That is what leaves the
-   update as ordinary uncommitted changes, so the self-edit seatbelt applies
-   verbatim and needs no new knobs.
-   A conflicted `uv.lock` takes the release's side; the done-check's plain
-   `uv run` re-locks any dependency the box added. **One-time, for a box on
-   v0.13.1 or older:** its update code and launcher predate this (the launcher
-   re-dirties the lock on every call), so run that first update as
-   `git checkout -- uv.lock && UV_FROZEN=1 chief update`.
-8. Write `data/update_pending.json` (target commit, version, pre-update HEAD).
-9. Print `clean:` or `conflicts:` with the file list, and stop. Exit `0` clean,
-   `2` conflicted, `1` could not run.
+3. HEAD already contains it → "already up to date", return 0.
+4. **Dirty guard** on tracked files only; untracked files never count. An
+   uncommitted rewrite of `uv.lock` is discarded first: it is `uv run` churn,
+   not an edit.
+5. `git merge --ff-only vX.Y.Z`. A checkout carrying local commits cannot
+   fast-forward: nothing moves, return 1.
+6. `uv sync --frozen`. On failure the code has moved but its dependencies have
+   not: run that by hand before restarting.
+7. Print `updated to vX.Y.Z`. Exit `0` updated or nothing to do, `1` refused or
+   failed.
 
-Chief takes it from there via the **`self-update` skill**: resolve any conflict
-markers, then `restart` — full done-check, one `update to vX.Y.Z` commit, reboot,
-and the existing boot-failure rollback. Three consecutive red checks trip the
-existing circuit breaker; the correct give-up is **`chief update --abort`**,
-which undoes the applied update and forgets the pending record, putting the box
-back exactly on the version it was already running.
+The running daemon keeps the old code until it restarts; chief follows the
+**`self-update` skill** and calls `restart`. Nothing reverts a release that fails
+to boot — the service manager keeps relaunching it until someone fixes the box.
+Switching tags with an automatic revert is
+[#363](https://github.com/Wilcus-Industries/chief/issues/363).
 
-**The base pin advances only after a healthy boot**, and only if HEAD actually
-moved — proof the update was committed. A rollback or a red check leaves HEAD
-where it was, so the pending record is discarded and the pin does not move. The
-give-up must use `--abort`, not a bare `revert_edits`: the latter reverts the
-tree but leaves the pending record and HEAD unmoved, and a *later* unrelated
-commit's healthy boot would then be misread as this update landing. The next
-update retries from the same place.
+### A checkout with its own commits
 
-### Local layer = tree diff, not a commit range
+`chief update` refuses it. Keep the commits on a branch, move whatever is still
+wanted into the instance (skills, packages, config), then put the current branch
+on the release:
 
-Deliberate, and load-bearing. An update commits as a *single squashed* commit, so
-HEAD's parent is the previous box commit rather than the release it came from.
-After one update, `rebase --onto` or any commit range can no longer tell the
-local layer from all of history. Tracking a pinned base and merging trees is
-behaviourally the rebase, mechanically not one. Don't "simplify" it back.
+```
+cd <code dir>
+git branch local-changes
+git reset --keep vX.Y.Z    # refuses to overwrite uncommitted changes
+uv sync --frozen
+chief stop && chief start
+```
+
+Boot seeds a core skill only when it is missing, so an instance from before core
+became read-only still holds the old `self-edit` and `self-update` skills: copy
+both from `core-skills/` over the ones in `skills/`.
 
 ### Installed skills are instance data
 
@@ -285,10 +271,9 @@ Classifiers are seeded from `core-classifiers/` the same way.
 
 ### Autonomy and the schedule
 
-`update.autonomy` — `off` (manual only), `clean-only` (default: apply clean
-updates, ask the owner on a collision), `full` (resolve unattended and report
-afterwards). It governs *scheduled* runs; the owner asking chief directly always
-works.
+`update.autonomy` — `off` (manual only), `clean-only` (default) and `full`, which
+both update unattended. It governs *scheduled* runs; the owner asking chief
+directly always works.
 
 `update.schedule` is a cron spec (UTC) the installer offers to set. Boot creates
 a matching **prompt** schedule — chief woken as a normal turn, so quiet hours and
@@ -336,8 +321,8 @@ down **before** starting; it is the last section here.
 **Before you touch anything**
 
 1. Take a full backup of the instance dir (`data/`, `secrets/`, `config.yaml`,
-   `skills/`) and of the tree (the git history — this box's lineage carries its
-   own self-edit commits and is not recoverable from upstream).
+   `skills/`) and of the tree (the git history — any local commits it carries
+   are not recoverable from upstream).
 2. Note the current service definition's path and contents, and where the tree
    lives now. That pair is what the abort path restores.
 3. `chief status` and record it. This is the "known good" you are comparing to.
@@ -402,7 +387,7 @@ down **before** starting; it is the last section here.
     (loopback is machine-wide).
 13. A text from your phone to chief's **new** address arrives.
 14. Chief's reply comes back, and does **not** poll back in as input.
-15. A self-edit commit lands under chief's git identity.
+15. A `restart` asked in chat comes back with "restart success".
 16. A scheduled task fires.
 17. All of the above still true after one full reboot — including whatever the
     session mechanism requires of you.
@@ -424,8 +409,8 @@ conversation starts fresh, by design.
 
 ### Two traps this box has already hit
 
-- **Never `checkout` on a box.** Self-edit means every install carries local
-  commits; merge only.
+- **Don't `checkout` over local commits.** A box from before core became
+  read-only may still carry them; see "A checkout with its own commits" above.
 - **macOS 26 `chat.db` has schema drift** — no `account` table, `chat.service`
   is now `service_name`. `POLL_QUERY` touches neither, but anything you write by
   hand against that store during migration should be checked against the real

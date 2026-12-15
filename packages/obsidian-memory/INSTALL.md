@@ -77,14 +77,12 @@ and config (steps 7–8), then build the first index and verify (steps 9–10).
    gate off the agent's big `default_classifier` model (which can route over a
    serializing proxy and blow the hook timeout). Record the owner's choice and
    pass it as `GATE_MODEL` in the next step.
-7. **Add the Python dependencies (guarded self-edit).** With your file tools,
-   add the subpackage to the project's runtime dependencies so the running
-   daemon can import the hook, then sync:
-   - Ensure the code checkout's `pyproject.toml` (two levels above `<pkg>`)
-     depends on `chief-obsidian-memory` (it ships as an
-     editable path source under `[tool.uv.sources]`). If it is only in the dev
-     group, add it to `[project.dependencies]` so production runs load it.
-   - Run `uv sync --project "$CHIEF_CODE"` with the `shell` tool to install the index stack.
+7. **Install the Python dependencies.** The running daemon imports the hook from
+   the `chief-obsidian-memory` subpackage, which the code checkout already
+   declares (an editable path source in the dev group, which a sync installs by
+   default) — so nothing there needs editing. Run
+   `uv sync --project "$CHIEF_CODE"` with the `shell` tool to install the index
+   stack.
 8. **Write the config, deterministically.** Run
    `VAULT_PATH="<abs vault path>" WRITABLE_PATHS="<comma-sep dirs or empty>"
    GATE_MODEL="<model from step 6, or omit for the default>"

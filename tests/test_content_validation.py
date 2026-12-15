@@ -1,8 +1,7 @@
 """Content validation: skill/package files must be well-formed.
 
-This runs inside the self-edit done-check, so a bogus write (e.g. a
-``SKILL.md`` written as the literal ``...``) fails pytest and is rolled
-back instead of merged (issue #186).
+This runs inside the done-check, so a bogus write (e.g. a ``SKILL.md`` written
+as the literal ``...``) fails pytest instead of shipping (issue #186).
 """
 
 from pathlib import Path

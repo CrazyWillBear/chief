@@ -38,7 +38,7 @@ def _isolate_installed_packages(
     fire during a turn and consume the ``FakeProvider`` script. It bit for real
     — the obsidian-memory relevance gate went from one model call per firing to
     one per candidate, and eight `test_app` tests went red on the deployed box
-    only, blocking self-edit (whose gate is the done-check).
+    only, on a check that was green everywhere else.
 
     Tests that want a package loaded build the library explicitly with their
     own roots, so nothing legitimately depends on these constants.

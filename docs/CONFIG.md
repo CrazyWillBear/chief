@@ -283,7 +283,7 @@ matters because a bare `owner_handles: +15551234567` parses as the integer
   atomic rename (its mode kept) only once the result loads through
   `load_config`; otherwise it raises `ConfigError` and the file is untouched.
   A symlinked `config.yaml` stays a link: its target is what gets replaced, by
-  this write and by the boot-failure restore alike.
+  this write.
 - **`turn_off(path, alias, setting, …)`** is the same write, used when a
   provider rejects `effort` or `temperature`: it sets `<setting>: off` on that
   alias (creating `{backend: default, model: <id>}` for an unaliased model)
@@ -296,13 +296,11 @@ matters because a bare `owner_handles: +15551234567` parses as the integer
   so `install.sh` scripts set keys byte-exactly instead of the model retyping
   YAML (#185).
 
-**`config.yaml` lives outside the checkout, so git is not what rolls back a bad
-config write** — git only restores what it tracks, and tracking this file would
-push `owner_handles` to a published repo. `data/config-history/` is the seatbelt
-instead: on a boot that fails after a restart, the snapshot the daemon last
-booted on is put back automatically (see below). The pre-restart config gate still stops a config
-that will not *load*. Never hand-edit config from a package install; use
-`config_apply`.
+**`config.yaml` lives outside the checkout, so git offers no undo for a bad
+config write** — tracking this file would push `owner_handles` to a published
+repo. `data/config-history/` is the undo, restored by hand (see below). The
+`restart` tool refuses a config that will not *load*. Never hand-edit config
+from a package install; use `config_apply`.
 
 ### Recovering a bad config
 
@@ -326,26 +324,9 @@ which is not the same as one that was right: the config you most often need to
 restore *from* is a bad one that came up fine (`gate: {approved: ["*"]}` parses
 and boots).
 
-**Automatic restore.** Every restart records, in its rollback marker, the
-exact snapshot the running daemon booted on — matched by content, from the
-running daemon's own data dir, so a new config that moves `db_path` or a
-future-stamped entry cannot redirect it. If the booted config is not in the
-history yet, the restart records it then; if even that fails, the `restart`
-tool says the restart has no config undo. When the restart's boot fails, the
-recovery puts that snapshot back on its own. The config it replaces is kept as
-a new file under `data/config-failed/` (one per rollback, never overwritten,
-never looser permissions than `config.yaml`), so a hand edit is never silently
-discarded, and the restart notice on the requesting thread names both. Only
-files named by the timestamp format, inside `config-history/`, count as
-snapshots, so a hand-copied `known-good.yaml` in the directory is ignored.
-
-If an undo fails (a stale `.git/index.lock`, a full disk), the marker keeps
-just the part still owed and the next boot retries it. A retried code reset
-runs only while HEAD is still the commit being undone, and never overwrites a
-local edit (`git reset --keep`); a retry that fails stays owed, and it is
-dropped only once HEAD moves, since the owner is then fixing the box by hand. With nothing undone,
-chief does not re-exec itself; the service manager's relaunches keep failing
-until `config.yaml` (or git) is fixed by hand.
+**Nothing restores automatically.** A config that loads but breaks the boot
+leaves the service manager relaunching a daemon that keeps failing until
+`config.yaml` is fixed by hand.
 
 ## On-disk layout
 
@@ -378,16 +359,12 @@ where a file is missing.
 | `gate_approved.json` | persisted "always allow" set, minus config-approved |
 | `installed.yaml` | package install registry |
 | `config-history/` | a copy of every `config.yaml` that booted healthy (see above) |
-| `config-failed/` | each config a failed boot was rolled back *from* (see above) |
 | `packages/` | clone of `packages_repo`, pulled by `chief-pkg update` |
 | `hooks/<package>/` | per-package hook scratch state |
-| `system.md` | self-edited system prompt override |
+| `system.md` | system prompt override |
 | `memory/` | soul + memory vault (its own git repo when the package is installed) |
 | `restart_notice.json` | the thread that asked for a restart |
 | `chief.log` | daemon stdout/stderr on macOS / `--no-service` (systemd uses journald). The daemon's own lines are JSON, one object per line: `ts`, `level`, `logger`, `msg`, and `exc` on an exception |
-
-Also at the instance root: `.selfedit-pending.json` — the rollback marker,
-written before every restart. Runtime state that must survive restart.
 
 ### `secrets/`
 

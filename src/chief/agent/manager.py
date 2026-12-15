@@ -53,7 +53,7 @@ class SessionManager:
             budget: Spend budget, if any.
             downgrade_model: Cheaper model used when the budget runs low.
             compactor: Compacts long transcripts, if any.
-            restart_gate: Gates self-edit restarts, if any.
+            restart_gate: Gates restarts, if any.
             soul_reader: Returns the soul text for the prompt, if any.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.

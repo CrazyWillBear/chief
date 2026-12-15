@@ -314,7 +314,7 @@ follow the same rule — return error strings, don't raise.
 A gate card on a web thread does not block: the call returns the pending notice, and once the card
 is answered, expired (48h) or withdrawn, `gate_surface.approval_parker` settles
 it outside the turn and delivers any outcome through `Dispatcher.wake`. An
-approved `restart` or self-edit therefore fires its restart from the wake, and
+approved `restart` therefore fires from the wake, and
 its result is delivered after the reboot. Every other card (a gate card off the
 web, a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel (owner threads
 only — a non-owner thread's card goes to the cockpit plus a pointer on the
@@ -344,15 +344,15 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    iMessage worker after the cursor is durable — never inside `Session.run_turn`
    where the reply is still unsent. `enter_turn` holds new turns while
    `fire_if_requested` waits on idle, bounded by `DRAIN_TIMEOUT_SECONDS`, then
-   `os.execv`. See [ARCHITECTURE.md](./ARCHITECTURE.md#self-edit-the-restart-pipeline).
+   `os.execv`. See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
-   recorded in `data/inflight_turns.json` (`selfedit/inflight.py`) by whoever
+   recorded in `data/inflight_turns.json` (`restart/inflight.py`) by whoever
    first holds them: the iMessage FIFO at enqueue (the cursor is already
    saved), `Dispatcher.handle` at entry, `try_inject` while a message waits in
    a running turn's inbox (an inbox leftover hands its record to the requeue
    path). A record is flagged `started` once its user message is stored and
    ends once the reply is sent, or on failure; a cancel keeps it. The next
-   boot (`selfedit/resume.py`) holds each affected thread on the dispatcher
+   boot (`restart/resume.py`) holds each affected thread on the dispatcher
    before any adapter starts (a held thread takes no injections either),
    replays each never-started message verbatim
    through `Dispatcher.replay` (owner/system only, commands run, no second
@@ -383,7 +383,7 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    published for monitors, never answered. A group `sender` must **never** map to
    the owner — it would let anyone in the group present as the owner, and would
    reply to a thread the one-to-one send path can't address.
-7. **Echo-loop seatbelt:** `owner_send_guard` blocks any `imsg`/`osascript` shell
+7. **Echo-loop guard:** `owner_send_guard` blocks any `imsg`/`osascript` shell
    command referencing an owner handle. Handles are lowercased and `+`-stripped,
    since Apple-ID emails are case-insensitive.
 8. **Web SSE is a broadcast, not a route.**

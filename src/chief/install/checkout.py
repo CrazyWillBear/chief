@@ -1,7 +1,7 @@
 """The git operations ``chief update`` performs on the code checkout.
 
 Core code is read-only on a box, so an update is a plain fast-forward to the
-release tag: no merge, no local layer, nothing to resolve. A checkout carrying
+release tag: no merge, nothing to resolve. A checkout carrying
 its own commits cannot fast-forward, and is left exactly as it is.
 """
 

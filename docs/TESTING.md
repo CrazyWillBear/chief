@@ -126,6 +126,6 @@ correctness rather than for observing an async write, fix the code instead.
 
 ## Scale
 
-Dozens of test files, hundreds of test functions; the heaviest cover self-edit,
-the shell tool, config, and iMessage. Count them live (`uv run pytest
+Dozens of test files, hundreds of test functions; the heaviest cover the shell
+tool, config, and iMessage. Count them live (`uv run pytest
 --collect-only -q`) rather than trusting any number written here.

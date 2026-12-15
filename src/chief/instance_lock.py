@@ -4,7 +4,7 @@ A second ``chief run`` / launchd job pointing at the same data dir fails to
 acquire and refuses to start, instead of quietly double-polling ``chat.db`` and
 answering every iMessage twice (the double-send). The lock is an advisory
 ``flock`` on ``<data_dir>/chief.lock``; the OS drops it when the holding process
-exits — SIGKILL, crash, or the self-edit execv that replaces the image — so a
+exits — SIGKILL, crash, or the restart execv that replaces the image — so a
 dead daemon never wedges the next boot (no stale-PID liveness dance).
 """
 

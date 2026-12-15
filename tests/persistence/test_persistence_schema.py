@@ -1,7 +1,7 @@
 """Schema-init reconciles additive columns on an existing database.
 
-``create_all`` only creates absent tables; it never alters an existing one. A
-self-edit / in-place update that adds a column to a model would then be missing
+``create_all`` only creates absent tables; it never alters an existing one. An
+in-place update that adds a column to a model would then be missing
 from a database created before the change and crash every query against it
 (the mini's ``schedules.command`` crash, 2026-07-20). ``init_schema`` must add
 back the safe (nullable) columns so an additive change survives without a reset.

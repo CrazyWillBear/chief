@@ -4,7 +4,7 @@ Definitions live in ``classifier_defs`` (markdown with YAML frontmatter).
 ``classify`` asks TypeSafe for a typed Choice when a key is configured, else
 (or on its failure) runs a small model turn, matching one declared label
 tolerant of case and whitespace, retrying twice more before raising
-``ClassifierError``. It is internal + self-edit only: there is no agent-facing
+``ClassifierError``. It is internal only: there is no agent-facing
 tool. Monitors and other core services call it directly.
 
 ``score`` is the graded sibling: a 0-1 number from a TypeSafe Noul question, so

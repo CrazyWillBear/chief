@@ -3,7 +3,7 @@
 > **Read first:** [`STYLEGUIDE.md`](./STYLEGUIDE.md) — code conventions, follow on every change.
 >
 > **Plan / roadmap:** [`DESIGN.md`](./DESIGN.md) — target architecture for the greenfield
-> rewrite (minimal core, packages, self-edit). Read it before starting work.
+> rewrite (minimal core, packages, an agent that extends itself). Read it before starting work.
 
 Project-specific rules only. The universal working rules — boundaries, when-stuck,
 secrets, done-honesty — live in the global `~/.claude/CLAUDE.md` and apply underneath
@@ -28,12 +28,11 @@ disk), the boot check, and the **migration checklist with its abort path**.
 Run in the foreground with `chief run` or
 `uv run python -m chief.entrypoint`; lifecycle via
 `chief start|stop|status|update|uninstall`. Upstream cuts tagged releases with
-`chief release [major|minor|patch]`; a box **applies** the newest release onto its
-own self-edits (never a checkout — self-edit means every install carries local
-commits) and leaves the result uncommitted, then chief resolves any collision and
-calls the ordinary `restart` seatbelt to commit and reboot. Judgment lives in the
-`self-update` skill; `docs/OPERATIONS.md` has the mechanics. The checkout holds
-only code: the instance (config, secrets, data, skills, agents, classifiers)
+`chief release [major|minor|patch]`; core code is **read-only** on a box, so
+`chief update` only fast-forwards the checkout to the newest release and syncs
+deps, and the plain `restart` tool (no commit, no checks) loads it. The
+`self-update` skill drives that; `docs/OPERATIONS.md` has the mechanics. The
+checkout holds only code: the instance (config, secrets, data, skills, agents, classifiers)
 lives in `~/.chief` (or `CHIEF_HOME`), which every chief process moves into as it
 starts (`chief/home.py`), so instance paths stay relative and code-owned files
 are anchored with `code_dir()`. Boot seeds the instance from `core-skills/` and

@@ -2,15 +2,15 @@
 
 Two pieces with different lifecycles:
 
-- The **base prompt** lives in an editable file (a self-edit target for the
-  agent); the built-in default only covers a box where that file doesn't exist
-  yet. It is boot-static — changing it goes through the self-edit pipeline,
-  which restarts the daemon. The host's own notes (how to read a stamp, the
+- The **base prompt** lives in an editable file (the agent may rewrite
+  it); the built-in default only covers a box where that file doesn't exist
+  yet. It is boot-static — changing it takes a
+  ``restart``. The host's own notes (how to read a stamp, the
   skill and shell lines) are appended after it at boot, so replacing the base
   never leaves them out.
 - The **soul** (``data/memory/Soul.md``, seeded by the soul package) is the
-  agent's character. It is edited with the ordinary file/git tools, *not* the
-  self-edit pipeline, so it must be read fresh — ``read_soul`` is called by the
+  agent's character. It is edited with the ordinary file/git tools and needs no
+  restart, so it must be read fresh — ``read_soul`` is called by the
   session per turn and inlined at the top of the prompt, so evolving the soul
   takes effect on the next turn without a restart.
 """

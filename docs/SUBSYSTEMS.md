@@ -15,7 +15,7 @@ Three subsystems share one shape, and learning it once covers all of them:
 | `classifiers/` | `ClassifierRegistry` | `classifiers.py` | **no** | **yes** |
 
 Each is a directory of frontmatter-markdown files, each has a `*_dir` config key,
-and each **rescans on every call** — no caching, so a self-edit applies without a
+and each **rescans on every call** — no caching, so an edit applies without a
 restart.
 
 ## Web UI — `src/chief/web/`
@@ -363,8 +363,8 @@ rather than raising — this file is the reference pattern for new tools.
 
 ## Classifiers — `src/chief/classifiers.py` + `classifiers/` (seeded from `core-classifiers/`)
 
-An internal categorical-label operation over the model seam. **Internal and
-self-edit only — there is no agent-facing tool.** Core services call one by name.
+An internal categorical-label operation over the model seam. **Internal only —
+there is no agent-facing tool.** Core services call one by name.
 Monitors are the canonical consumer.
 
 `ClassifierDef` is a frozen dataclass: `name`, `description`, `labels`, `prompt`,
@@ -401,8 +401,7 @@ label can't shadow a longer one that starts with it. `None` drives the retry.
 ### validate() is part of the done-check
 
 `validate(root)` returns a list of well-formedness problems, skipping
-`README.md`. **The self-edit done-check calls it, so a bogus classifier write is
-rolled back rather than merged.** Checks: leading `---`, closing `---`, parseable
+`README.md`. The done-check runs it over core's own classifiers. Checks: leading `---`, closing `---`, parseable
 YAML, mapping frontmatter, non-empty `name` / `description`, `labels` a non-empty
 list of non-empty strings, non-empty body. The first three early-return; the rest
 accumulate.
@@ -471,9 +470,9 @@ run_id), allow, subagent=True))`: the parent's **gated** tools (cards on the
 parent's thread, audit `subagent` field, no announcements), filtered, plus
 `finish`, which `RunTools` intercepts before the gate.
 
-**`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `revert_edits`)
+**`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`)
 before consulting the allowlist**, so a subagent can never spawn further subagents,
-nor restart or roll back the daemon, even if its frontmatter names them. A restart
+nor restart the daemon, even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
 For a subagent `send_msg` is always allowed, or an allowlisted agent could never

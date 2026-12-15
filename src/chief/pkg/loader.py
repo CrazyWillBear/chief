@@ -135,8 +135,7 @@ def validate(roots: tuple[Path, ...]) -> list[str]:
         One message per problem; empty means each ``manifest.yaml`` parses to a
         mapping with a non-empty name and description.
     """
-    # Runs in the done-check so a broken manifest write fails and is rolled back
-    # rather than restarted into.
+    # Runs in the done-check so a broken manifest fails it rather than shipping.
     problems: list[str] = []
     for root in roots:
         for manifest in sorted(root.glob("*/manifest.yaml")):
