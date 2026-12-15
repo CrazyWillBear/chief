@@ -19,6 +19,7 @@ from typing import Any
 import yaml
 
 from chief.config import merge_config
+from chief.home import enter_home
 
 
 def main(argv: list[str]) -> None:
@@ -47,4 +48,5 @@ def main(argv: list[str]) -> None:
 
 
 if __name__ == "__main__":  # pragma: no cover
+    enter_home()
     main(sys.argv[1:])

@@ -3,11 +3,13 @@
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from chief.home import chief_home, code_dir, enter_home, seed_instance
+from chief.pkg import cli as pkg_cli
 
 
 def _write(path: Path, text: str) -> None:
@@ -75,3 +77,28 @@ def test_the_checkout_ships_no_instance_dirs() -> None:
         check=True,
     )
     assert tracked.stdout == ""
+
+
+def test_the_apply_clis_write_to_the_instance(tmp_path: Path) -> None:
+    for command in (
+        ["chief.registry_apply", "probe"],
+        ["chief.config_apply", "web_port=9001"],
+    ):
+        subprocess.run([sys.executable, "-m", *command], cwd=tmp_path, check=True)
+
+    assert "probe" in (chief_home() / "data/installed.yaml").read_text()
+    assert "9001" in (chief_home() / "config.yaml").read_text()
+    assert not list(tmp_path.iterdir())
+
+
+def test_chief_pkg_clones_into_the_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloned: list[Path] = []
+    monkeypatch.setattr(
+        "chief.pkg.cli.clone_if_missing", lambda _, at: cloned.append(at.resolve())
+    )
+    monkeypatch.setattr("chief.pkg.cli.pull_clone", lambda _: "current")
+    monkeypatch.chdir(tmp_path)
+    pkg_cli.main(["update"])
+    assert cloned == [chief_home().resolve() / "data/packages"]

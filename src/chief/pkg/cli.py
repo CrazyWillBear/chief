@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from chief.config import Config, load_config, load_raw
+from chief.home import enter_home
 from chief.pkg import CLONED_PACKAGES_DIR, Package, PackageLibrary, dep_importable
 from chief.pkg.sync import clone_if_missing, pull_clone
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
@@ -226,6 +227,7 @@ def main(argv: list[str] | None = None) -> None:
             install found by ``verify``.
     """
     args = sys.argv[1:] if argv is None else argv
+    enter_home()
     config = load_config()
     clone_if_missing(config.packages_repo, CLONED_PACKAGES_DIR)
     # Every invocation refreshes the clone: the agent reads packages straight

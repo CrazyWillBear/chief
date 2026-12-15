@@ -19,6 +19,8 @@ from pathlib import Path
 
 import yaml
 
+from chief.home import enter_home
+
 logger = logging.getLogger(__name__)
 
 INSTALLED_REGISTRY = Path("data/installed.yaml")
@@ -104,4 +106,5 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":  # pragma: no cover
+    enter_home()
     main()
