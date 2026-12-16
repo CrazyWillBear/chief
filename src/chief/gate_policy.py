@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from enum import Enum
 
+from chief.gate_rules import CoreRules
+
 
 class Decision(Enum):
     """What the gate does with a tool call."""
@@ -31,7 +33,7 @@ CORE_APPROVED: frozenset[str] = frozenset(
 
 @dataclass
 class GatePolicy:
-    """The code-enforced lists; anything on neither list asks.
+    """The code-enforced lists and core rules; anything they don't settle asks.
 
     ``approved`` is a live set — an "always allow" answer adds to it so the
     tool stops asking for the rest of the process (and is persisted so it
@@ -42,6 +44,7 @@ class GatePolicy:
 
     never: frozenset[str] = frozenset()
     approved: set[str] = field(default_factory=set)
+    rules: CoreRules = field(default_factory=CoreRules)
 
     def decide(self, tool_name: str) -> Decision:
         """Classify a tool by the lists; ``never`` wins over every approval.

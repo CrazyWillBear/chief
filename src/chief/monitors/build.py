@@ -11,7 +11,7 @@ from chief.adapters.imessage_attachments import ImageStash
 from chief.bus import EventBus
 from chief.classifiers import Classifier
 from chief.config import Config
-from chief.contacts import Roster
+from chief.contacts import CONTACTS_NAME, Roster
 from chief.monitors.history import HistorySource, SeenCursors
 from chief.monitors.imessage_history import HistoryStore, IMessageHistory
 from chief.monitors.service import MonitorService
@@ -65,7 +65,7 @@ def build_monitors(
         classifier,
         screen,
         config.imessage_owner_handles,
-        Roster(data / "contacts.yaml"),
+        Roster(data / CONTACTS_NAME),
         histories(config),
         SeenCursors(data / CURSORS_FILE),
     )

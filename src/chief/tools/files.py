@@ -14,6 +14,10 @@ the same paths the shell sandbox hides. The check is by file identity
 (device + inode), not path text, so symlinks, ``..``, a different letter case
 on macOS, firmlinks, and hardlinks all land on the refusal. write_file may
 still store a new secret there.
+
+The tools follow no symlink when they open a file (``nofollow``): the gate
+(``CoreRules.pin``) and ``read_file`` resolve the path first, so the file that
+was checked is the one opened, even with the shell swapping links meanwhile.
 """
 
 import os
@@ -24,6 +28,7 @@ from pathlib import Path
 from chief.home import chief_home
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolRegistry
+from chief.tools.nofollow import open_resolved, real_path
 
 _READ_SPEC = ToolSpec(
     name="read_file",
@@ -73,33 +78,46 @@ _EDIT_SPEC = ToolSpec(
 )
 
 
-def _is_hidden(path: Path, hidden: Sequence[Path]) -> bool:
-    """True when ``path`` is, or is inside, any ``hidden`` directory.
+def is_within(path: Path, roots: Sequence[Path]) -> bool:
+    """Whether ``path`` is, or is inside, any of ``roots``.
 
-    Compared by identity, not by path text: a string check misses a differently
-    cased spelling on a case-insensitive disk (macOS) and firmlinks. A hardlink
-    to a hidden file elsewhere is caught by comparing against every inode in it.
+    Args:
+        path: The file or directory in question; it need not exist.
+        roots: Directories (or files); they need not exist either.
+
+    Returns:
+        True when the resolved path is under a resolved root, or it or one of
+        its parents is the same file as a root (device + inode).
     """
-    dirs = []
-    for folder in hidden:
+    # Identity too, not just text: a string check misses a differently cased
+    # spelling on a case-insensitive disk (macOS) and firmlinks.
+    target = real_path(path)
+    if any(target.is_relative_to(real_path(root)) for root in roots):
+        return True
+    stats = []
+    for root in roots:
         try:
-            dirs.append(folder.stat())
+            stats.append(root.stat())
         except OSError:
-            continue  # absent: nothing to protect
-    if not dirs:
-        return False
-    target = path.resolve()
+            continue  # absent: only the path test above can match it
     for candidate in (target, *target.parents):
         try:
             stat = candidate.stat()
         except OSError:
             continue  # this part doesn't exist (yet); keep walking up
-        if any(os.path.samestat(stat, d) for d in dirs):
+        if any(os.path.samestat(stat, d) for d in stats):
             return True
+    return False
+
+
+def _is_hidden(path: Path, hidden: Sequence[Path]) -> bool:
+    """Also true for a hardlink elsewhere to a file in a ``hidden`` directory."""
+    if is_within(path, hidden):
+        return True
     # ponytail: rescans the hidden dirs per call; fine for a handful of keys,
     # cache the inode set if one of them ever gets large.
     try:
-        here = target.stat()
+        here = real_path(path).stat()
     except OSError:
         return False
     return any(
@@ -109,6 +127,17 @@ def _is_hidden(path: Path, hidden: Sequence[Path]) -> bool:
         for inner in folder.rglob("*")
         if inner.is_file()
     )
+
+
+def _read(target: Path) -> str:
+    with os.fdopen(open_resolved(target, os.O_RDONLY)) as handle:
+        return handle.read()
+
+
+def _write(target: Path, content: str) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    with os.fdopen(open_resolved(target, flags, make_parents=True), "w") as handle:
+        handle.write(content)
 
 
 def register_file_tools(
@@ -133,21 +162,20 @@ def register_file_tools(
         return f"error: {path} is in secrets/ or a blocked path; you may not read it"
 
     async def read_file(path: str) -> str:
-        target = resolve(path)
+        target = real_path(resolve(path))
         if _is_hidden(target, hidden):
             return refused(path)
         if not target.is_file():
             return f"error: no such file: {path}"
         try:
-            return target.read_text()
+            return _read(target)
         except (OSError, UnicodeDecodeError) as exc:
             return f"error: cannot read {path}: {exc}"
 
     async def write_file(path: str, content: str) -> str:
         target = resolve(path)
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content)
+            _write(target, content)
         except OSError as exc:
             return f"error: cannot write {path}: {exc}"
         return f"wrote {path} ({len(content)} bytes)"
@@ -159,14 +187,14 @@ def register_file_tools(
         if not target.is_file():
             return f"error: no such file: {path}"
         try:
-            text = target.read_text()
+            text = _read(target)
         except (OSError, UnicodeDecodeError) as exc:
             return f"error: cannot read {path}: {exc}"
         count = text.count(old)
         if count == 0:
             return f"error: `old` not found in {path}"
         try:
-            target.write_text(text.replace(old, new))
+            _write(target, text.replace(old, new))
         except OSError as exc:
             return f"error: cannot write {path}: {exc}"
         return f"edited {path} ({count} replacement(s))"

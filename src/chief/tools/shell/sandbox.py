@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from chief.tools.nofollow import real_path
 from chief.tools.shell.frame import resolve_shell
 from chief.tools.shell.walls import linux_args, macos_args
 
@@ -105,10 +106,10 @@ def sandbox_prefix(
     # UV_NO_SYNC: uv rewrites a project's .venv before running in it, which
     # fails on the read-only code dir.
     mark = (env, *unset, f"{SANDBOXED_ENV}=1", "UV_NO_SYNC=1")
-    real = [p.resolve() for p in hidden]
-    walls = [p.resolve() for p in read_only]
+    real = [real_path(p) for p in hidden]
+    walls = [real_path(p) for p in read_only]
     if platform == "darwin" and (tool := which("sandbox-exec")):
-        owned = [p.resolve() for p in sockets]
+        owned = [real_path(p) for p in sockets]
         return (*mark, tool, *macos_args(real, owned, walls, network=network))
     if platform.startswith("linux") and (tool := which("bwrap")):
         args = linux_args(real, sockets, walls, network=network)

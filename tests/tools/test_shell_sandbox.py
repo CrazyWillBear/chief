@@ -15,7 +15,7 @@ import pytest
 
 from chief.approvals import Approval
 from chief.audit import AuditLog
-from chief.boot.tools import prepare_read_only
+from chief.boot.walls import prepare_read_only
 from chief.config import Config
 from chief.config_history import write_private
 from chief.gate import GatedTools
@@ -639,8 +639,8 @@ async def _no_card(context: ToolContext, question: str) -> Approval:
 @pytest.mark.parametrize(
     ("verdicts", "expected", "outcome"),
     [
-        ((Verdict.ALLOW, Verdict.ALLOW), "connected", "network:hook:judge:allow"),
-        ((None, Verdict.DENY), hook_denied("shell", "judge"), None),
+        ((Verdict.ALLOW,), "connected", "network:hook:judge:allow"),
+        ((Verdict.DENY,), hook_denied("shell", "judge"), None),
     ],
 )
 async def test_live_gate_reruns_a_failed_call_with_network_only_when_allowed(

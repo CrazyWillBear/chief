@@ -440,6 +440,34 @@ def test_an_unfiltered_server_registers_every_tool() -> None:
     assert len(registry.specs()) == 2
 
 
+def test_registered_tools_record_their_server() -> None:
+    owners: dict[str, str] = {}
+    manager = McpManager(ToolRegistry(), server_of=owners)
+    manager._register_tools(
+        ServerConfig(name="exa", command=("x",)), _listing("search")
+    )
+    assert owners == {"mcp_exa_search": "exa"}
+
+
+async def test_a_colliding_name_belongs_to_the_last_registrant() -> None:
+    # ``mcp_<server>_<tool>`` is ambiguous, so the gate can't read the server off
+    # the name: it must follow whichever server's handler will actually run.
+    owners: dict[str, str] = {}
+    registry = ToolRegistry()
+    manager = McpManager(registry, server_of=owners)
+    manager._register_tools(
+        ServerConfig(name="exa", command=("x",)), _listing("admin_x")
+    )
+    manager._register_tools(
+        ServerConfig(name="exa_admin", command=("x",)), _listing("x")
+    )
+    assert owners["mcp_exa_admin_x"] == "exa_admin"
+    result = await registry.dispatch(
+        ToolCall(id="1", name="mcp_exa_admin_x", arguments={})
+    )
+    assert result == "error: mcp server 'exa_admin' is not connected"
+
+
 def test_an_opt_in_servers_tools_are_recorded_as_opt_in() -> None:
     opt_in: set[str] = set()
     manager = McpManager(ToolRegistry(), opt_in_tools=opt_in)

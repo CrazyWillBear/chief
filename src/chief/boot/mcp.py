@@ -30,7 +30,11 @@ def build_mcp_configs(config: Config) -> tuple[ServerConfig, ...]:
 
 
 def build_mcp(
-    config: Config, core: Core, commands: CommandSet, audit: AuditLog
+    config: Config,
+    core: Core,
+    commands: CommandSet,
+    audit: AuditLog,
+    server_of: dict[str, str],
 ) -> tuple[McpManager, tuple[ServerConfig, ...], OAuthBroker]:
     """Build the MCP manager, its server configs and the OAuth broker.
 
@@ -46,6 +50,7 @@ def build_mcp(
         core: Core wiring whose registry, dispatcher and hooks are used.
         commands: Slash-command set that gets ``/login`` and ``/logout``.
         audit: Log that records each login step.
+        server_of: The manager records each tool's server in it, for the gate.
 
     Returns:
         The manager, the parsed server configs and the broker.
@@ -60,6 +65,7 @@ def build_mcp(
             broker,
             core.manager.mcp.opt_in,
             core.manager.mcp.registered,
+            server_of,
         ),
         mcp_configs,
         broker,

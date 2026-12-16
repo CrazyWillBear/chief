@@ -141,8 +141,8 @@ through the adapter named on the `Message` that started it.
 - **Packages** — bundled under `packages/`, cloned under `data/packages/`; loader
   is `src/chief/pkg/loader.py`. Discover with `chief-pkg` (`src/chief/pkg/cli.py`).
   Install/uninstall are **document-driven** — follow the package's `INSTALL.md`
-  with your file tools, record installs via `chief.registry_apply`, then
-  `restart`.
+  with your file tools, record installs in `data/installed.yaml` (a sandboxed
+  shell can't run `chief.registry_apply`), then `restart`.
 - **Standing chief up as its own user** — `src/chief/install/`: `account.py` +
   `account_steps.py` (the pure, pinned plan), `session.py` (disk encryption →
   auto-login or the documented screen-share reconnect), `dedicated.py` +

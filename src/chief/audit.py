@@ -8,6 +8,9 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+#: The log's file name in the data dir.
+AUDIT_NAME = "audit.jsonl"
+
 
 class AuditLog:
     """Appends one JSON line per recorded action."""

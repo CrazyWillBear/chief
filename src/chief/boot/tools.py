@@ -10,7 +10,6 @@ neither is its own native tool. Channel- and capability-specific tools arrive la
 as package-registered tools; this is only the always-on core set.
 """
 
-import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -23,18 +22,15 @@ from chief.approvals import ApprovalBroker
 from chief.audit import AuditLog
 from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
-from chief.config_history import HISTORY_DIR
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
-from chief.gate_store import APPROVED_NAME, save_approved
 from chief.home import code_dir
 from chief.install.update_tool import register_update_tool
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.pkg import CLONED_PACKAGES_DIR
 from chief.restart.notice import RestartNotice
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
@@ -50,50 +46,6 @@ from chief.tools.shell.network import (
 from chief.tools.shell.sandbox import Sandbox, blocked_dirs, probe_sandbox
 from chief.tools.shell.service import ShellGuard, ShellService, register_shell_tool
 
-logger = logging.getLogger("chief.boot.tools")
-
-
-def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
-    """List what the sandboxed shell may not change, creating what is missing.
-
-    Args:
-        config: Supplies the classifiers, packages and data dirs.
-        root: The instance dir.
-
-    Returns:
-        The code dir, config.yaml, the classifiers, the package dirs, the
-        "always allow" file, the config history's dir and the instance's git
-        repo (only the daemon writes it), each one existing.
-    """
-    # A path that doesn't exist can't be walled off, and the shell could then
-    # create it itself, so these are made before the first shell starts.
-    directories = (
-        root / config.classifiers_dir,
-        root / CLONED_PACKAGES_DIR,
-        root / "packages",
-        # The owner copies config.yaml back from what this holds.
-        root / config.db_path.parent / HISTORY_DIR,
-    )
-    for directory in directories:
-        directory.mkdir(parents=True, exist_ok=True)
-    approved = root / config.db_path.parent / APPROVED_NAME
-    if not approved.exists():
-        save_approved(set(), approved)
-    paths = [code_dir(), *directories, approved]
-    # A .git file is walled as it is (instance history stays off then).
-    git_dir = root / ".git"
-    if not git_dir.exists() and not root.resolve().is_relative_to(code_dir()):
-        git_dir.mkdir()
-    paths += [git_dir] if git_dir.exists() else []
-    if (packages := root / config.packages_dir).exists():
-        paths.append(packages)
-    config_path = root / "config.yaml"
-    if config_path.exists():
-        paths.append(config_path)
-    else:
-        logger.warning("%s is missing; the shell can create it", config_path)
-    return tuple(paths)
-
 
 async def build_shell(
     config: Config, root: Path, read_only: Sequence[Path]
@@ -103,7 +55,7 @@ async def build_shell(
     Args:
         config: Supplies the shell settings and the owner socket path.
         root: The instance dir; its ``secrets/`` is always hidden.
-        read_only: What the shell may not change (:func:`prepare_read_only`).
+        read_only: What the shell may not change (``boot/walls.py``).
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and

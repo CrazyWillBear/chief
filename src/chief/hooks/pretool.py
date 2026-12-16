@@ -2,10 +2,10 @@
 
 A ``pre_tool`` hook gets the :class:`ToolCall`, the session's
 :class:`ToolContext`, and the :class:`Turn` so far, and answers one
-:class:`Verdict` or None ("no opinion"). The gate consults the hooks only for
-calls neither ``never``, ``CORE_APPROVED``, nor ``read_only`` already decided,
-and *before* the approved list, so a hook can also send an "always"-approved
-call back to a card (``chief.gate.GatedTools.dispatch``).
+:class:`Verdict` or None ("no opinion"). The gate consults the hooks last, only for
+calls that ``never``, the owner-only rules, core's allow-outright rules, the
+approved list and ``read_only`` all left undecided
+(``chief.gate.GatedTools.dispatch``).
 
 Verdicts combine strictest-first: any DENY wins, else any ASK, else any ALLOW.
 A hook that raises, times out, or returns anything but a Verdict or None

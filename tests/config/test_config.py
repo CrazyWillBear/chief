@@ -32,6 +32,12 @@ def test_defaults_when_no_file(tmp_path: Path) -> None:
     assert config.max_concurrent_sessions == 10
 
 
+def test_gate_always_ask_loads(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("gate: {always_ask: [vault_rotate]}\n")
+    assert load_config(path).gate_always_ask == ("vault_rotate",)
+
+
 def test_shell_timeout_defaults_to_20s(tmp_path: Path) -> None:
     # A short default keeps a hung command from stalling the daemon for minutes; the
     # agent can still pass a larger per-call `timeout` for genuinely slow work.

@@ -3,10 +3,10 @@
 The persistent shell itself is :mod:`chief.tools.shell.host`.
 ``register_shell_tool`` wires a single ``shell`` tool with ``wants_context=True`` so one
 registered tool routes each call to its own thread's persistent shell by ``thread_key``.
-``shell`` mutates the host and so is not read-only — the gate (:mod:`chief.gate`) raises
-an approval card on every command until the owner "always allow"s it, exactly like
-``write_file``/``edit_file``/``restart``. The sandboxed shell has no network: a call
-that needs it comes back as :class:`~chief.tools.NeedsNetwork` for the gate to grant
+``shell`` mutates the host and so is not read-only. The gate (:mod:`chief.gate`) runs it
+outright while the shell is sandboxed; unsandboxed it is gated like any other tool.
+The sandboxed shell has no network: a call that needs it comes back as
+:class:`~chief.tools.NeedsNetwork` for the gate to grant
 (:mod:`chief.tools.shell.network`). ``ShellService`` owns the shells and is closed
 by the daemon at shutdown; the prompt-side labels live in
 :mod:`chief.tools.shell.prompt`.

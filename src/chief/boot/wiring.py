@@ -20,7 +20,7 @@ from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.windows import WindowResolver
 from chief.approvals import ApprovalBroker
-from chief.audit import AuditLog
+from chief.audit import AUDIT_NAME, AuditLog
 from chief.budget import Budget
 from chief.bus import EventBus
 from chief.commands import CommandSet
@@ -29,6 +29,7 @@ from chief.cron.service import CronService
 from chief.dispatch import Dispatcher
 from chief.gate import AskApproval
 from chief.gate_policy import GatePolicy
+from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, load_approved, save_approved
 from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
@@ -157,21 +158,23 @@ def build_compactor(config: Config, provider: Provider) -> Compactor:
     )
 
 
-def build_gate(config: Config) -> Gate:
+def build_gate(config: Config, rules: CoreRules | None = None) -> Gate:
     """Build the audit log, gate policy, always-allow persister, and broker.
 
     Args:
         config: Supplies the gate lists and the data directory.
+        rules: Core's own rules for this box; None allows and floors nothing.
 
     Returns:
         The gate layer.
     """
-    audit = AuditLog(config.db_path.parent / "audit.jsonl")
+    audit = AuditLog(config.db_path.parent / AUDIT_NAME)
     config_approved = set(config.gate_approved)
     approved_path = config.db_path.parent / APPROVED_NAME
     policy = GatePolicy(
         never=frozenset(config.gate_never),
         approved=config_approved | load_approved(approved_path),
+        rules=rules or CoreRules(),
     )
 
     def allow_always(tool_name: str) -> None:
