@@ -237,7 +237,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)
     # chief_home, not the cwd: history must never land in a code checkout.
-    history = InstanceHistory(chief_home(), read_only)
+    history = InstanceHistory(chief_home(), read_only, box=sandbox.git)
     await history.ensure()
     core = await _build_agent_core(
         config,
