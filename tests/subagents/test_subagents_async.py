@@ -380,7 +380,7 @@ async def test_subagent_tool_calls_are_gated_carded_on_the_parent_and_audited(
         await until(lambda: any("approve tool call schedule" in t for _, t in cli.sent))
         card_thread = next(t for t, x in cli.sent if "approve tool call" in x)
         assert card_thread == "cli:a"
-        await app.dispatcher.handle(owner("cli", "cli:a", "no"))
+        await app.dispatcher.handle(owner("cli", "cli:a", "no 1"))
         await ticks.wait("cli:a", 2)
         assert await app.cron_service.list_enabled() == []
         entries = [
@@ -488,7 +488,7 @@ async def test_a_subagent_cannot_act_as_its_parent_through_native_tools(
         await until(
             lambda: any("approve tool call switch_model" in t for _, t in cli.sent)
         )
-        await app.dispatcher.handle(owner("cli", "cli:a", "yes"))
+        await app.dispatcher.handle(owner("cli", "cli:a", "yes 1"))
         await until(lambda: len(sub_calls(provider)) >= 2)
         result = tool_results(sub_calls(provider)[1])[-1]
         assert result == "error: switch_model needs a session context"

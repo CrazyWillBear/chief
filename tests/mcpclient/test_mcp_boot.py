@@ -286,7 +286,7 @@ async def test_a_hidden_plain_servers_tools_vanish_after_an_approved_card(
         send_frame(streams, "hide exa")
         card = (await read_finals(streams, 1))[0]
         assert "approve hiding MCP tools" in card["text"]
-        send_frame(streams, "yes")
+        send_frame(streams, "yes 1")
         assert (await read_finals(streams, 1))[0]["text"] == "hidden"
         send_frame(streams, "hi", thread="t2")
         await read_finals(streams, 1)

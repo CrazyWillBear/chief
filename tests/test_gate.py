@@ -542,9 +542,9 @@ async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None
         "type": "approval",
         "thread": "cli:t",
         "id": 1,
-        "question": "approve tool call gray({})? yes",
+        "question": "approve tool call gray({})? yes (#1)",
     }
-    assert approvals.resolve("cli:t", "yes") is True
+    assert approvals.resolve("cli:t", "yes 1") is True
     assert await task is Approval.ONCE
     assert queue.get_nowait() == {
         "type": "approval_resolved",
@@ -568,11 +568,11 @@ async def test_approval_asker_answer_from_the_broker_unblocks_the_card(
 
     task = asyncio.ensure_future(ask(CONTEXT, "approve tool call gray({})? yes"))
     await asyncio.sleep(0.01)
-    assert approvals.resolve("cli:t", "always") is True
+    assert approvals.resolve("cli:t", "always 1") is True
     assert await task is Approval.ALWAYS
     # A second answer to the same, now-resolved card is a no-op — never a
     # second resolution (#267 AC3).
-    assert approvals.resolve("cli:t", "yes") is False
+    assert approvals.resolve("cli:t", "yes 1") is False
 
 
 async def test_approval_asker_cli_thread_also_sends_plain_text(
@@ -589,8 +589,8 @@ async def test_approval_asker_cli_thread_also_sends_plain_text(
 
     task = asyncio.ensure_future(ask(CONTEXT, "approve tool call gray({})? yes"))
     await asyncio.sleep(0.01)
-    assert adapter.sent == [("cli:t", "approve tool call gray({})? yes")]
-    assert approvals.resolve("cli:t", "yes") is True
+    assert adapter.sent == [("cli:t", "approve tool call gray({})? yes (#1)")]
+    assert approvals.resolve("cli:t", "yes 1") is True
     assert await task is Approval.ONCE
 
 
@@ -617,10 +617,10 @@ async def test_approval_asker_web_thread_skips_the_duplicate_final(
         "type": "approval",
         "thread": "web:t",
         "id": 1,
-        "question": "approve tool call gray({})? yes",
+        "question": "approve tool call gray({})? yes (#1)",
     }
     assert web_adapter.sent == []
-    assert approvals.resolve("web:t", "yes") is True
+    assert approvals.resolve("web:t", "yes 1") is True
     assert await task is Approval.ONCE
 
 
@@ -636,7 +636,7 @@ async def test_approval_asker_untapped_thread_gets_no_frames(
 
     task = asyncio.ensure_future(ask(CONTEXT, "ok?"))
     await asyncio.sleep(0.01)
-    assert approvals.resolve("cli:t", "yes") is True
+    assert approvals.resolve("cli:t", "yes 1") is True
     assert await task is Approval.ONCE
     assert queue.empty()
 
@@ -958,6 +958,7 @@ async def test_floor_call_cards_with_star_and_hook_allow(tmp_path: Path) -> None
     pinned = _box(tmp_path).pin(FLOOR_CALL)
     assert questions == [card_question(pinned, 1, once_only=True)]
     assert ONCE_ONLY_NOTE in questions[0]
+    assert "❤️" in questions[0]
 
 
 @pytest.mark.parametrize("parks", [True, False])

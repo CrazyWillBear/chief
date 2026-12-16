@@ -143,7 +143,9 @@ def approval_asker(
             card_id = card.id
             await send(card)
 
-        answer = await approvals.ask(ctx.thread_key, question, send_and_note)
+        answer = await approvals.ask(
+            ctx.thread_key, lambda n: f"{question} (#{n})", send_and_note
+        )
         _tap_resolved(dispatcher, ctx.thread_key, card_id, answer.value)
         return answer
 

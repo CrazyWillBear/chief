@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,7 @@ from chief.adapters.base import SYSTEM, Adapter, Message
 from chief.agent.compaction import Compactor
 from chief.agent.manager import SessionManager
 from chief.agent.silent_tool import register_end_turn_silent_tool
-from chief.approvals import Approval, ApprovalBroker, Card
+from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import Event, EventBus
 from chief.dispatch import COMPACT_NOTICE, Dispatcher
 from chief.hub import ObserverHub
@@ -67,6 +68,10 @@ def owner_message(text: str, sender: str = "owner") -> Message:
     return Message(channel="cli", sender=sender, thread_key="cli:t", text=text)
 
 
+async def _no_card_send(card: Card) -> None:
+    pass
+
+
 async def test_approval_answer_is_consumed_not_dispatched(
     store: MessageStore,
 ) -> None:
@@ -79,7 +84,7 @@ async def test_approval_answer_is_consumed_not_dispatched(
         approvals.ask("cli:t", "ok?", lambda card: adapter.send("cli:t", card.question))
     )
     await asyncio.sleep(0.01)
-    await dispatcher.handle(owner_message("yes"))
+    await dispatcher.handle(owner_message("yes 1"))
     assert await card is Approval.ONCE
     assert provider.calls == []  # the yes never became a turn
 
@@ -100,9 +105,35 @@ async def test_resolve_approval_answers_pending_card_without_a_turn(
         approvals.ask("cli:t", "ok?", lambda card: adapter.send("cli:t", card.question))
     )
     await asyncio.sleep(0.01)
-    assert dispatcher.resolve_approval(owner_message("yes")) is True
+    assert dispatcher.resolve_approval(owner_message("yes 1")) is True
     assert await card is Approval.ONCE
     assert provider.calls == []
+
+
+async def test_plain_yes_runs_a_turn_and_leaves_the_card_open(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("hello")])
+    approvals = ApprovalBroker()
+    dispatcher = Dispatcher(make_manager(provider, store), approvals=approvals)
+    adapter = RecordingAdapter()
+    dispatcher.register(adapter)
+    card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
+
+    await dispatcher.handle(owner_message("yes"))
+
+    assert adapter.sent == [("cli:t", "hello")]
+    assert approvals.pending("cli:t") == [card]
+
+
+async def test_reply_to_card_resolves_it(store: MessageStore) -> None:
+    approvals = ApprovalBroker()
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store), approvals=approvals)
+    card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
+    reply = replace(owner_message("not yet"), replying_to="ok?")
+
+    assert dispatcher.resolve_approval(reply) is True
+    assert await card.future == Answer(Approval.DENY, "not yet")
 
 
 async def test_stranger_is_logged_and_never_answered(
@@ -715,11 +746,8 @@ async def test_text_typed_in_the_cockpit_never_answers_a_card(
     approvals = ApprovalBroker()
     dispatcher = Dispatcher(make_manager(FakeProvider([]), store), approvals=approvals)
 
-    async def send(card: Card) -> None:
-        pass
-
-    card = await approvals.park("cli:t", lambda n: "ok?", send)
-    typed = Message("cli", "owner", "cli:t", "yes", from_cockpit=True)
+    card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
+    typed = Message("cli", "owner", "cli:t", "yes 1", from_cockpit=True)
     assert dispatcher.resolve_approval(typed) is False
     assert approvals.pending("cli:t") == [card]
-    assert dispatcher.resolve_approval(owner_message("yes")) is True
+    assert dispatcher.resolve_approval(owner_message("yes 1")) is True

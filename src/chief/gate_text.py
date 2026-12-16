@@ -26,7 +26,7 @@ ANNOUNCE_ARG_LIMIT = 160
 # Marks a refusal; the announcer keeps these lines on channels that mute the rest.
 DENIED_SUFFIX = " — denied by the gate"
 
-ONCE_ONLY_NOTE = 'owner-only: "always" counts as once and saves no rule'
+ONCE_ONLY_NOTE = 'owner-only: "always" (❤️) counts as once and saves no rule'
 NO_SCOPE_NOTE = '"always" counts as once: the scope hook gave no value'
 
 
