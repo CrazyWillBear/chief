@@ -82,6 +82,7 @@ def sandbox_prefix(
     *,
     read_only: Sequence[Path] = (),
     network: bool = False,
+    writable: Sequence[Path] = (),
 ) -> tuple[str, ...]:
     """The argv prefix that runs a command inside the sandbox's walls.
 
@@ -96,6 +97,7 @@ def sandbox_prefix(
             could have planted, since the wrapper itself runs unsandboxed.
         read_only: Existing paths the shell may read but not change.
         network: Drop the network walls, keeping every other one.
+        writable: Existing paths inside ``read_only`` to leave writable.
 
     Returns:
         The prefix, or ``()`` when this platform has no sandbox tool installed.
@@ -109,11 +111,13 @@ def sandbox_prefix(
     mark = (env, *unset, f"{SANDBOXED_ENV}=1", "UV_NO_SYNC=1")
     real = [real_path(p) for p in hidden]
     walls = [real_path(p) for p in read_only]
+    reopened = [real_path(p) for p in writable]
     if platform == "darwin" and (tool := which("sandbox-exec")):
         owned = [real_path(p) for p in sockets]
-        return (*mark, tool, *macos_args(real, owned, walls, network=network))
+        args = macos_args(real, owned, walls, network=network, writable=reopened)
+        return (*mark, tool, *args)
     if platform.startswith("linux") and (tool := which("bwrap")):
-        args = linux_args(real, sockets, walls, network=network)
+        args = linux_args(real, sockets, walls, network=network, writable=reopened)
         return (*mark, tool, *args, "--")
     return ()
 
