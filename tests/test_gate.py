@@ -525,6 +525,12 @@ def _dispatcher(
     return Dispatcher(manager, hub=hub, approvals=approvals)
 
 
+# What the blocking asker sends for card 1: the typed answers that work.
+NUMBERED_CARD = (
+    'approve tool call gray({})? yes (#1) — answer with the number: "yes 1" or "no 1"'
+)
+
+
 async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None:
     """The card mirrors to the dashboard: a client tapped into the calling
     thread gets an ``approval`` frame carrying the question — the real hub,
@@ -542,7 +548,7 @@ async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None
         "type": "approval",
         "thread": "cli:t",
         "id": 1,
-        "question": "approve tool call gray({})? yes (#1)",
+        "question": NUMBERED_CARD,
     }
     assert approvals.resolve("cli:t", "yes 1") is True
     assert await task is Approval.ONCE
@@ -589,7 +595,7 @@ async def test_approval_asker_cli_thread_also_sends_plain_text(
 
     task = asyncio.ensure_future(ask(CONTEXT, "approve tool call gray({})? yes"))
     await asyncio.sleep(0.01)
-    assert adapter.sent == [("cli:t", "approve tool call gray({})? yes (#1)")]
+    assert adapter.sent == [("cli:t", NUMBERED_CARD)]
     assert approvals.resolve("cli:t", "yes 1") is True
     assert await task is Approval.ONCE
 
@@ -617,7 +623,7 @@ async def test_approval_asker_web_thread_skips_the_duplicate_final(
         "type": "approval",
         "thread": "web:t",
         "id": 1,
-        "question": "approve tool call gray({})? yes (#1)",
+        "question": NUMBERED_CARD,
     }
     assert web_adapter.sent == []
     assert approvals.resolve("web:t", "yes 1") is True

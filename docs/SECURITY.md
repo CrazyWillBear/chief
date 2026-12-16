@@ -280,7 +280,7 @@ reason}`, which answers that card. Elsewhere, **ordinary text never answers a
 card** — not even a bare "yes"; it runs a turn. What does answer:
 
 - **`yes N` / `no N` / `always N`** (`#N` too), on the card's own thread. Every
-  card shows its number.
+  card shows its number, and a blocking card spells out the numbered answer.
 - **A tapback** on the card (iMessage): 👍 once, ❤️ always, 👎 deny. ❤️ on a floor
   card counts as once, and the card says so.
 - **A threaded reply** to the card (iMessage): `yes`/`always` approve; any other
