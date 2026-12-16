@@ -1,9 +1,11 @@
 """Helpers for the session tool's MCP glob actions (mcp / mcp_hide)."""
 
 import json
+from functools import partial
 
 from chief.approvals import Approval
 from chief.gate import AskApproval
+from chief.gate_text import NO, YES, numbered_answers
 from chief.tools import ToolContext, matches
 
 GLOBS_ERROR = "error: mcp must be a list of non-empty glob strings"
@@ -49,20 +51,22 @@ def unmatched_note(globs: tuple[str, ...], names: set[str], kind: str) -> str:
     )
 
 
-def hide_question(target: str, globs: tuple[str, ...]) -> str:
+def hide_question(target: str, globs: tuple[str, ...], card_id: int) -> str:
     """The approval-card text for a thread's new hide list.
 
     Args:
         target: The thread whose list changes.
         globs: Its new hide globs.
+        card_id: The card's number.
 
     Returns:
         The card question.
     """
     # json.dumps escapes newlines, so no glob can forge its own answer line.
     return (
-        f"approve hiding MCP tools in session {json.dumps(target)}? new hide "
-        f"list: {json.dumps(list(globs))}\nyes / no"
+        f"approve hiding MCP tools in session {json.dumps(target)} (#{card_id})? "
+        f"new hide list: {json.dumps(list(globs))}\n"
+        f"{numbered_answers(card_id, (YES, NO))}"
     )
 
 
@@ -85,4 +89,6 @@ async def approve_hide(
     if ask is None:
         return False
     # ALWAYS has nothing to persist here — treat it as this one yes.
-    return await ask(context, hide_question(target, globs)) is not Approval.DENY
+    return (
+        await ask(context, partial(hide_question, target, globs)) is not Approval.DENY
+    )

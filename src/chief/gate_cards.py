@@ -25,7 +25,8 @@ from chief.hooks.posttool import PostTool
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
-AskApproval = Callable[[ToolContext, str], Awaitable[Approval]]
+# Raises a card (context, question by card number) and blocks for the answer.
+AskApproval = Callable[[ToolContext, Callable[[int], str]], Awaitable[Approval]]
 # Finishes a parked call once its card closes; the text to wake the thread with.
 Settle = Callable[[int, Resolution], Awaitable[str | None]]
 # Parks a card (context, question by card number, settle); returns its number.
@@ -91,7 +92,7 @@ class CardFlow:
         """
         question = self._question(carded)
         if self.park is None:
-            answer = await self.ask(self.context, question())
+            answer = await self.ask(self.context, question)
             self._record(carded, answer.value)
             if answer is Approval.DENY:
                 return card_denied(carded.call.name)

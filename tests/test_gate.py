@@ -74,7 +74,7 @@ def test_star_wildcard_approves_every_tool() -> None:
 def test_once_only_card_says_always_counts_once() -> None:
     call = ToolCall(id="1", name="gray", arguments={})
     assert card_question(call, 2, once_only=True) == (
-        f"approve tool call gray({{}}) (#2)? yes / no ({ONCE_ONLY_NOTE})"
+        f"approve tool call gray({{}}) (#2)? yes 2 / no 2 ({ONCE_ONLY_NOTE})"
     )
 
 
@@ -100,7 +100,9 @@ def test_never_still_beats_core_approved() -> None:
     assert policy.decide("server_login_complete") is Decision.APPROVED
 
 
-async def _no_blocking_card(context: ToolContext, question: str) -> Approval:
+async def _no_blocking_card(
+    context: ToolContext, question: Callable[[int], str]
+) -> Approval:
     raise AssertionError("a parking gate never blocks on a card")
 
 
@@ -224,7 +226,7 @@ async def test_gray_tool_asks_and_runs_on_yes(tmp_path: Path) -> None:
     gated, questions = make_gated(tmp_path, Approval.ONCE, settled=settled)
     result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert result == pending_text(1)
-    assert questions == ["approve tool call gray({}) (#1)? yes / always / no"]
+    assert questions == ["approve tool call gray({}) (#1)? yes 1 / always 1 / no 1"]
     assert settled == [
         "[approval #1] the owner approved 'gray'; it ran with the original "
         "arguments and returned:\nran:"
@@ -365,8 +367,8 @@ async def test_without_a_parker_a_carded_call_blocks_for_the_answer(
     always: list[str] = []
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: str) -> Approval:
-        asked.append(question)
+    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        asked.append(question(1))
         return answer
 
     gated, _ = make_gated(
@@ -375,7 +377,9 @@ async def test_without_a_parker_a_carded_call_blocks_for_the_answer(
     call = ToolCall(id="1", name="gray", arguments={"text": "hi"})
 
     assert await gated.dispatch(call) == result
-    assert asked == ["approve tool call gray({'text': 'hi'})? yes / always / no"]
+    assert asked == [
+        "approve tool call gray({'text': 'hi'}) (#1)? yes 1 / always 1 / no 1"
+    ]
     assert always == kept
     [entry] = (tmp_path / "audit.jsonl").read_text().splitlines()
     assert json.loads(entry)["outcome"] == f"card:{answer.value}"
@@ -525,6 +529,14 @@ def _dispatcher(
     return Dispatcher(manager, hub=hub, approvals=approvals)
 
 
+def _gray_card(card_id: int) -> str:
+    """The gate's own card for a ``gray({})`` call."""
+    return card_question(ToolCall(id="1", name="gray", arguments={}), card_id)
+
+
+NUMBERED_CARD = "approve tool call gray({}) (#1)? yes 1 / always 1 / no 1"
+
+
 async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None:
     """The card mirrors to the dashboard: a client tapped into the calling
     thread gets an ``approval`` frame carrying the question — the real hub,
@@ -536,15 +548,15 @@ async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None
     queue = hub.listen("cli:t")
     ask = approval_asker(dispatcher, approvals)
 
-    task = asyncio.ensure_future(ask(CONTEXT, "approve tool call gray({})? yes"))
+    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
     await asyncio.sleep(0.01)
     assert queue.get_nowait() == {
         "type": "approval",
         "thread": "cli:t",
         "id": 1,
-        "question": "approve tool call gray({})? yes",
+        "question": NUMBERED_CARD,
     }
-    assert approvals.resolve("cli:t", "yes") is True
+    assert approvals.resolve("cli:t", "yes 1") is True
     assert await task is Approval.ONCE
     assert queue.get_nowait() == {
         "type": "approval_resolved",
@@ -566,13 +578,13 @@ async def test_approval_asker_answer_from_the_broker_unblocks_the_card(
     dispatcher.register(_RecordingAdapter())
     ask = approval_asker(dispatcher, approvals)
 
-    task = asyncio.ensure_future(ask(CONTEXT, "approve tool call gray({})? yes"))
+    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
     await asyncio.sleep(0.01)
-    assert approvals.resolve("cli:t", "always") is True
+    assert approvals.resolve("cli:t", "always 1") is True
     assert await task is Approval.ALWAYS
     # A second answer to the same, now-resolved card is a no-op — never a
     # second resolution (#267 AC3).
-    assert approvals.resolve("cli:t", "yes") is False
+    assert approvals.resolve("cli:t", "yes 1") is False
 
 
 async def test_approval_asker_cli_thread_also_sends_plain_text(
@@ -587,10 +599,10 @@ async def test_approval_asker_cli_thread_also_sends_plain_text(
     dispatcher.register(adapter)
     ask = approval_asker(dispatcher, approvals)
 
-    task = asyncio.ensure_future(ask(CONTEXT, "approve tool call gray({})? yes"))
+    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
     await asyncio.sleep(0.01)
-    assert adapter.sent == [("cli:t", "approve tool call gray({})? yes")]
-    assert approvals.resolve("cli:t", "yes") is True
+    assert adapter.sent == [("cli:t", NUMBERED_CARD)]
+    assert approvals.resolve("cli:t", "yes 1") is True
     assert await task is Approval.ONCE
 
 
@@ -611,16 +623,16 @@ async def test_approval_asker_web_thread_skips_the_duplicate_final(
     queue = hub.listen("web:t")
     ask = approval_asker(dispatcher, approvals)
 
-    task = asyncio.ensure_future(ask(web_context, "approve tool call gray({})? yes"))
+    task = asyncio.ensure_future(ask(web_context, _gray_card))
     await asyncio.sleep(0.01)
     assert queue.get_nowait() == {
         "type": "approval",
         "thread": "web:t",
         "id": 1,
-        "question": "approve tool call gray({})? yes",
+        "question": NUMBERED_CARD,
     }
     assert web_adapter.sent == []
-    assert approvals.resolve("web:t", "yes") is True
+    assert approvals.resolve("web:t", "yes 1") is True
     assert await task is Approval.ONCE
 
 
@@ -634,9 +646,9 @@ async def test_approval_asker_untapped_thread_gets_no_frames(
     queue = hub.listen()  # watches no thread
     ask = approval_asker(dispatcher, approvals)
 
-    task = asyncio.ensure_future(ask(CONTEXT, "ok?"))
+    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
     await asyncio.sleep(0.01)
-    assert approvals.resolve("cli:t", "yes") is True
+    assert approvals.resolve("cli:t", "yes 1") is True
     assert await task is Approval.ONCE
     assert queue.empty()
 
@@ -712,7 +724,9 @@ async def test_approved_parked_card_runs_original_args_and_wakes_the_thread(
         "type": "approval",
         "thread": "cli:t",
         "id": 1,
-        "question": "approve tool call gray({'text': 'hi'}) (#1)? yes / always / no",
+        "question": (
+            "approve tool call gray({'text': 'hi'}) (#1)? yes 1 / always 1 / no 1"
+        ),
     }
     assert parked.frames.get_nowait() == {
         "type": "approval_resolved",
@@ -958,6 +972,7 @@ async def test_floor_call_cards_with_star_and_hook_allow(tmp_path: Path) -> None
     pinned = _box(tmp_path).pin(FLOOR_CALL)
     assert questions == [card_question(pinned, 1, once_only=True)]
     assert ONCE_ONLY_NOTE in questions[0]
+    assert "❤️" in questions[0]
 
 
 @pytest.mark.parametrize("parks", [True, False])
@@ -965,8 +980,8 @@ async def test_floor_always_counts_once(tmp_path: Path, parks: bool) -> None:
     promoted: list[str] = []
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: str) -> Approval:
-        asked.append(question)
+    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        asked.append(question(1))
         return Approval.ALWAYS
 
     gated, questions = make_gated(
@@ -1080,7 +1095,7 @@ _SHELL = ToolCall(id="1", name="shell", arguments={"command": "curl x"})
 def test_network_card_question_names_the_command_and_directory() -> None:
     question = network_card_question(_SHELL, "/w", 3)
     assert question == (
-        "approve network access for shell command 'curl x' in /w (#3)? yes / no"
+        "approve network access for shell command 'curl x' in /w (#3)? yes 3 / no 3"
     )
 
 
@@ -1127,8 +1142,8 @@ class _Net:
         spec = ToolSpec(name="shell", description=".", parameters={})
         registry.register(Tool(spec, shell, wants_context=True))
 
-        async def ask(context: ToolContext, question: str) -> Approval:
-            self.questions.append(question)
+        async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+            self.questions.append(question(1))
             return answer
 
         async def park(
@@ -1311,6 +1326,33 @@ def test_network_card_question_shows_the_rules_always_would_save() -> None:
     ).endswith("in /w? yes / always (saves 'shell: cd r', 'shell: git push') / no")
 
 
+def test_every_card_lists_its_answers_in_the_typed_numbered_form() -> None:
+    call = _call("t", item="A")
+    full = card_question(call, 3)
+    assert full.endswith("? yes 3 / always 3 / no 3")
+    once = card_question(call, 3, once_only=True)
+    assert "yes 3 / no 3" in once and "always 3" not in once and "❤️" in once
+    saved = card_question(call, 3, saves='t(item="A")')
+    assert saved.endswith("? yes 3 / always 3 (saves 't(item=\"A\")') / no 3")
+    assert "always" not in network_card_question(_SHELL, "/w", 3, saves=())
+    scoped = network_card_question(_SHELL, "/w", 3, saves=("shell: git push",))
+    assert scoped.endswith("yes 3 / always 3 (saves 'shell: git push') / no 3")
+
+
+async def test_the_answers_a_gate_card_shows_resolve_it(store: MessageStore) -> None:
+    approvals = ApprovalBroker()
+    dispatcher = _dispatcher(ObserverHub(), approvals, store)
+    adapter = _RecordingAdapter()
+    dispatcher.register(adapter)
+    ask = approval_asker(dispatcher, approvals)
+
+    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
+    await asyncio.sleep(0.01)
+    assert "always 1" in adapter.sent[0][1]
+    assert approvals.resolve("cli:t", "always 1") is True
+    assert await task is Approval.ALWAYS
+
+
 def test_scope_changed_says_the_call_did_not_run() -> None:
     assert scope_changed(1, "p", pending_text(2)) == (
         "[approval #1] 'p' did not run: what it applies to changed since that "
@@ -1355,8 +1397,8 @@ class _Scoped:
             self.promoted.append(rule)
             policy.allow_always(rule)
 
-        async def ask(context: ToolContext, question: str) -> Approval:
-            self.questions.append(question)
+        async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+            self.questions.append(question(1))
             if moves_to is not None:
                 self.site[0] = moves_to
             return answer
@@ -1409,7 +1451,7 @@ async def test_always_on_an_arg_scoped_tool_covers_only_those_values(
     await box.gate.dispatch(_call("t", item="A"))
     await box.settle()
     assert box.promoted == ['t(item="A")']
-    assert "always (saves 't(item=\"A\")')" in box.questions[0]
+    assert "always 1 (saves 't(item=\"A\")')" in box.questions[0]
     assert await box.gate.dispatch(_call("t", item="A")) == "ok"
     assert box.outcomes()[-1] == 'rule:t(item="A")'
     assert await box.gate.dispatch(_call("t", item="B")) == pending_text(2)
@@ -1484,7 +1526,7 @@ async def test_always_on_a_network_card_saves_a_rule_per_part(
     net = _network_net(tmp_path, "git push origin x")
     await net.gate.dispatch(net.command)
     assert net.promoted == ["shell: git push"]
-    assert "always (saves 'shell: git push')" in net.questions[0]
+    assert "always 1 (saves 'shell: git push')" in net.questions[0]
     again = _call("shell", command="git push origin y")
     assert await net.gate.dispatch(again) == "net:/w"
     assert len(net.questions) == 1

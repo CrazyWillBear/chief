@@ -27,7 +27,9 @@ class Message:
     ``is_group`` is whether the channel knows the chat is a group (True), a
     one-to-one chat (False), or cannot tell (None, the default).
     ``from_cockpit`` marks text typed in the web cockpit, which never answers an
-    approval card (the cockpit has buttons).
+    approval card (the cockpit has buttons). ``replying_to`` is the text of
+    chief's own message (a card) that this one reacts or threaded-replies to;
+    only iMessage sets it.
     """
 
     channel: str
@@ -40,6 +42,7 @@ class Message:
     rowid: int = field(default=0, compare=False)
     is_group: bool | None = field(default=None, compare=False)
     from_cockpit: bool = field(default=False, compare=False)
+    replying_to: str = field(default="", compare=False)
 
 
 # The two senders that run a turn: the owner, and chief's own wakes (monitor,

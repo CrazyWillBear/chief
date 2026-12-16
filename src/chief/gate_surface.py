@@ -159,11 +159,11 @@ def approval_asker(
         pointer: Notifies the owner of a card raised in a non-owner thread.
 
     Returns:
-        An async callable taking the tool context and question, returning the
-        owner's verdict.
+        An async callable taking the tool context and the question by card
+        number, returning the owner's verdict.
     """
 
-    async def ask(ctx: ToolContext, question: str) -> Approval:
+    async def ask(ctx: ToolContext, question: Callable[[int], str]) -> Approval:
         send = _card_sender(dispatcher, ctx, audience, pointer)
         card_id = 0
 

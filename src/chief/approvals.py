@@ -3,16 +3,18 @@
 A card is either parked (:meth:`ApprovalBroker.park`: the caller carries on and
 awaits ``card.future`` later; it expires after 48h and can be withdrawn) or
 asked (:meth:`ApprovalBroker.ask`: the caller blocks and a timeout denies).
-Cards live in memory only. Never park a card on a thread typed text answers: it
-would consume every owner message there until it closed.
+Cards live in memory only.
 
-The dispatcher offers an inbound message here before starting a turn, so an
-answer is consumed even while the thread's session is mid-turn (a turn blocked
-on an asked card would otherwise deadlock the reply behind the session lock).
+Typed text answers a card only when it is numbered (``yes 2``) or is a reply to
+the card itself; ordinary text never does. The dispatcher offers an inbound
+message here before starting a turn, so an answer is consumed even while the
+thread's session is mid-turn (a turn blocked on an asked card would otherwise
+deadlock the reply behind the session lock).
 """
 
 import asyncio
 import itertools
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -29,6 +31,9 @@ class Approval(Enum):
 # "always" must be checked before the plain yes-set so it wins.
 ALWAYS_ANSWERS = frozenset({"always", "always allow", "a", "aa"})
 YES_ANSWERS = frozenset({"yes", "y", "approve", "approved", "ok"})
+DENY_ANSWERS = frozenset({"no", "n", "deny"})
+
+_NUMBERED = re.compile(r"^\s*([a-z]+)\s+#?(\d+)\s*$", re.IGNORECASE)
 
 # Fail closed: an unanswered asked card denies after this long.
 APPROVAL_TIMEOUT_SECONDS = 600.0
@@ -64,6 +69,24 @@ def parse_answer(text: str) -> Approval:
     if answer in YES_ANSWERS:
         return Approval.ONCE
     return Approval.DENY
+
+
+def parse_numbered(text: str) -> tuple[Approval, int] | None:
+    """Read ``yes N`` / ``no N`` / ``always N`` (``#N`` too) as a card answer.
+
+    Args:
+        text: An inbound message.
+
+    Returns:
+        The verdict and card number, or None when the text is anything else.
+    """
+    match = _NUMBERED.match(text)
+    if match is None:
+        return None
+    word = match[1].lower()
+    if word not in ALWAYS_ANSWERS | YES_ANSWERS | DENY_ANSWERS:
+        return None
+    return parse_answer(word), int(match[2])
 
 
 @dataclass(frozen=True)
@@ -145,18 +168,22 @@ class ApprovalBroker:
             raise
         return card
 
-    async def ask(self, thread_key: str, question: str, send: SendCard) -> Approval:
+    async def ask(
+        self, thread_key: str, question: str | Callable[[int], str], send: SendCard
+    ) -> Approval:
         """Open a card and block until it is answered (or time out to deny).
 
         Args:
             thread_key: Thread the card belongs to.
-            question: Card text shown to the owner.
+            question: Card text shown to the owner, or a builder of it from the
+                card's number.
             send: Delivers the card to the owner's surface.
 
         Returns:
             The owner's verdict; ``DENY`` when the card closes unanswered.
         """
-        card = await self.park(thread_key, lambda _card_id: question, send)
+        text = question if callable(question) else lambda _card_id: question
+        card = await self.park(thread_key, text, send)
         try:
             resolution = await asyncio.wait_for(
                 asyncio.shield(card.future), self._timeout
@@ -182,18 +209,45 @@ class ApprovalBroker:
         return self._settle(card_id, Answer(parse_answer(text), reason))
 
     def resolve(self, thread_key: str, text: str) -> bool:
-        """Try to consume an inbound message as an answer to the newest card.
+        """Consume an inbound message that answers a card by its number.
 
         Args:
-            thread_key: Thread whose newest open card the message may answer.
+            thread_key: Thread the message arrived on; the card must be its own.
             text: The inbound message text.
 
         Returns:
-            True when the message answered a card (and so must not start a
-            turn); False when the thread has none open.
+            True when the message answered a card (and so must not start a turn).
         """
-        cards = self.pending(thread_key)
-        return bool(cards) and self.answer(cards[-1].id, text)
+        numbered = parse_numbered(text)
+        if numbered is None:
+            return False
+        verdict, card_id = numbered
+        card = self._cards.get(card_id)
+        if card is None or card.thread_key != thread_key:
+            return False
+        return self._settle(card_id, Answer(verdict))
+
+    def answer_card(self, thread_key: str, question: str, text: str) -> bool:
+        """Answer the card a message reacted or replied to, found by its text.
+
+        Args:
+            thread_key: Thread the message arrived on.
+            question: Text of the message reacted or replied to.
+            text: The answer; anything but a clear yes denies.
+
+        Returns:
+            True when this answer closed a card open on the thread.
+        """
+        for card in self.pending(thread_key):
+            if card.question.strip() == question.strip():
+                break
+        else:
+            return False
+        verdict = parse_answer(text)
+        reason = text.strip()
+        if verdict is not Approval.DENY or reason.lower() in DENY_ANSWERS:
+            reason = ""
+        return self._settle(card.id, Answer(verdict, reason))
 
     def withdraw(self, card_id: int, thread_key: str) -> bool:
         """Close a card its own thread no longer wants.

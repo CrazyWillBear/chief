@@ -80,11 +80,11 @@ async def test_floor_cards_and_offline_shell_is_not_judged(
     try:
         assert "auto" in await say("/auto-mode on")
         assert await say("run it") == "a"
-        for reply in ("b", "b again"):
+        for number, reply in enumerate(("b", "b again"), start=1):
             card = await say("write the config")
             assert "approve tool call write_file" in card
             assert "counts as once" in card
-            assert await say("always") == reply
+            assert await say(f"always {number}") == reply
         assert await say("write outside") == "c"
     finally:
         await shutdown(app, streams)

@@ -53,8 +53,10 @@ class _Box:
     async def _announce(self, context: ToolContext, text: str) -> None:
         self.between()
 
-    async def _ask(self, context: ToolContext, question: str) -> Approval:
-        self.cards.append(question)
+    async def _ask(
+        self, context: ToolContext, question: Callable[[int], str]
+    ) -> Approval:
+        self.cards.append(question(1))
         self.between()
         return Approval.ONCE
 
