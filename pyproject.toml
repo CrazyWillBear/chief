@@ -1,6 +1,6 @@
 [project]
 name = "chief"
-version = "0.21.0"
+version = "0.22.0"
 description = "Self-configuring agent harness with package-based capabilities."
 readme = "README.md"
 license = { file = "LICENSE" }
