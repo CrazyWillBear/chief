@@ -380,6 +380,12 @@ Rules that matter:
   `sender` key (`owner`, `system`, `agent`; absent on old rows) is set by code
   and is the only trustworthy authorship signal. `auto-tool-approval` is the
   worked example.
+- A `scope` hook, `(call, context) -> str | None`, says what "always" covers for
+  a tool that `gate.always_scope` maps to `{hook: <your package>}`: a browser
+  package answers `site=<host>` for its click tool. One per package. A raise,
+  timeout, empty or non-string answer counts as None, which matches no rule and
+  saves none. The gate calls it again after an approval and cards again if the
+  answer changed, so keep it a cheap read with no side effects.
 - Keep the hook module import-light. It is imported at boot; do expensive imports
   lazily inside the hook body. `packages/obsidian-memory/hooks.py` is the
   reference shim.

@@ -54,13 +54,14 @@ its text carries a model-authored rationale. An MCP login link
 (`mcpclient/auth_tools.build_broker`) is held to the same rule: asked for in a
 non-owner thread, it goes to the primary surface, naming the thread.
 
-## The gate — `gate.py` (decides), `gate_policy.py` (the lists), `gate_text.py` (what it says)
+## The gate — `gate.py` (decides), `gate_cards.py` (cards), `gate_policy.py` (the lists), `gate_text.py` (what it says)
 
-**The lists gate by tool name; the core rules (`gate_rules.py`) also read a
-few arguments** — a file tool's `path` and `send_msg`'s `to`. A tool approved
-once with "always" is approved for every argument it will ever receive, short of
-the safety floor below, and no `pre_tool` hook sees it again — except a `shell`
-call that needs the network, which is gated again (step 9).
+**The lists gate by tool name unless a tool has a scope; the core rules
+(`gate_rules.py`) also read a few arguments** — a file tool's `path` and
+`send_msg`'s `to`. A tool approved once with "always" and no
+`gate.always_scope` entry is approved for every argument it will ever receive,
+short of the safety floor below, and no `pre_tool` hook sees it again — except a
+`shell` call that needs the network, which is gated again (step 9).
 
 A `write_file` / `edit_file` path is resolved **once**, before any of this
 (`CoreRules.pin`): the card shows, the audit records and the tool writes that
@@ -100,8 +101,8 @@ path the shell can write and then opens it must do the same, resolving with
    `agents/`, `data/system.md` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
    gray. An unsandboxed shell is gated like any tool.
-5. **Approved** (`list:approved`, no hook) — `"*"`, an exact name in `approved`
-   or the saved set, or `CORE_APPROVED`: a hard-coded set, approved by core
+5. **Approved** (`list:approved`, no hook) — `"*"` or an exact name in
+   `approved` (neither covers a tool in `gate.always_scope`), or `CORE_APPROVED`: a hard-coded set, approved by core
    rather than by config: the MCP OAuth tools `server_login` and
    `server_login_complete`, which only hand the owner a login link or take back
    what the owner pasted (see "MCP OAuth" below), `withdraw_approval`, which
@@ -111,7 +112,9 @@ path the shell can write and then opens it must do the same, resolving with
    lists; #372), and `update`, which only switches core to a release tag of
    `update.source` (#363; that key lives in `config.yaml`, so only the owner sets
    it)
-6. **`read_only`** → runs (`read_only`).
+6. **`read_only`** → runs (`read_only`). Then a **scoped rule** (`rule:<rule>`):
+   a tool in `gate.always_scope` runs when the rule rendered from this call is
+   in `approved`.
 7. **`pre_tool` hooks** (`hooks/pretool.py`) — only what is left. ALLOW runs it
    (`hook:<pkg>:allow`), DENY refuses it with `hook_denied` (`hook:<pkg>:deny`;
    its announce suffix is not the gate's, so iMessage stays silent), ASK cards it
@@ -124,11 +127,12 @@ path the shell can write and then opens it must do the same, resolving with
    (`if`, `do`, `!`, …), with a known network command (never run offline), or
    it fails offline with a network-error signature
    (`tools/shell/network.py`; `shell.network_commands` / `network_errors` add to
-   both lists). That holds for a shell allowed outright (step 4) too. The gate
-   then asks the `pre_tool` hooks
+   both lists). That holds for a shell allowed outright (step 4) too. Saved
+   `shell:` rules for **every** part of the command grant it (`network:rule`).
+   Otherwise the gate asks the `pre_tool` hooks
    (`network:hook:<pkg>:<verdict>`), else raises a network card
-   (`network:card:<answer>`). **`approved`, `"*"` included, never covers
-   network**, and ❤️ on that card counts as once. An owner who already approved
+   (`network:card:<answer>`). **Tool names in `approved`, `"*"` included, never
+   cover network**; ❤️ on that card saves one `shell:` rule per part. An owner who already approved
    the call on its own card has seen the command, so that approval covers it
    (`network:owner-card`). A granted run is one-shot: a fresh shell in the
    directory captured when the call was made, without the thread's exports.
@@ -201,11 +205,28 @@ Setting `read_only=True` on a tool is a security change. Treat it as one.
 
 ### Persisting "always"
 
-The live set is a mutable `set` on `GatePolicy`. Config-sourced and file-sourced
-approvals are unioned at boot, and **only the delta is written back**:
-`save_approved(policy.approved - config_approved, path)`. If you drop that
-subtraction, config entries get baked into `data/gate_approved.json` and removing
-them from config silently stops working.
+A ❤️ adds rules to the live set on `GatePolicy` and to `gate.approved` in
+`config.yaml` (grammar: docs/CONFIG.md). Rules are global, readable and on the
+floor: chief changing them is a floor card. They exist for convenience, not as a
+security boundary.
+
+- **Networked shell** saves `shell: <program> <subcommand>` per part, split on
+  `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise
+  an approved `git push` would carry `python3 x.py` onto the network with it.
+- **A command that can't be read** (`$(…)`, backticks, `<(…)`, unbalanced
+  quotes, a redirect or variable where the program goes) matches no rule and
+  saves none; it goes to the `pre_tool` hooks, else a card.
+- **Accepted gap:** a wrapper is its own program. A `shell: sh` or `shell: env`
+  rule permits whatever the wrapper is given.
+- **Owner-only calls save nothing** (floor, `gate.always_ask`).
+- **Scoped tools** (`gate.always_scope`) save the named arguments' values, or
+  what a package's `scope` hook answers. A hook that fails, times out or gives
+  no value matches nothing and saves nothing. The hook is read again after the
+  card: if the value moved (the page navigated), the call does not run, a new
+  card is raised, and the audit records `scope:changed`.
+
+`data/gate_approved.json` is where answers used to be saved. It is still read,
+so old bare-name approvals stand for unscoped tools, and never written.
 
 ### Scope gotcha
 
@@ -839,7 +860,8 @@ own reply for input.
    persisted**. **Nothing is auto-sent to a non-owner audience** — whoever
    triggered the turn — and **only the owner answers an approval card**.
 4. **Without a card, only these run**: what core allows outright, approved
-   tools, `read_only` tools, and calls a package's `pre_tool` hook ALLOWs — and
+   tools, calls a saved rule matches, `read_only` tools, and calls a package's
+   `pre_tool` hook ALLOWs — and
    a hook never sees the first three (short of a network grant) or an
    owner-only call, and fails toward a card.
 5. **A hallucinated tool name never raises a card and never persists an "always".**

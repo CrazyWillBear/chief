@@ -110,6 +110,7 @@ through the adapter named on the `Message` that started it.
   boot importer), `posttool.py` (the post_tool screen: annotate or veto a tool
   result before the model reads it), `pretool.py` (the pre_tool seam: a
   package decides a gated call before its card; `GatedTools` calls it),
+  `scope.py` (a package reads what an "always" rule is for),
   `../boot/hooks.py` (the registry assembly `build_app` calls). A package opts
   in with a `hooks:` block in its manifest. **Only `Session._one_turn` fires the
   turn hooks — subagents never do;** `post_tool` and `pre_tool` run on subagent
