@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from chief.hooks.context import TurnContext, TurnResult
-from chief.hooks.posttool import PostToolHook
+from chief.hooks.posttool import FailClosed, PostToolHook
 from chief.hooks.pretool import PreToolHook
 from chief.hooks.scope import ScopeHook
 
@@ -49,6 +49,7 @@ class HookRegistry:
         self._post_turn: list[tuple[str, PostTurnHook]] = []
         self._post_tool: list[tuple[str, PostToolHook]] = []
         self._pre_tool: list[tuple[str, PreToolHook]] = []
+        self._fail_closed: FailClosed | None = None
         self._scope: dict[str, ScopeHook] = {}
         self._commands: list[tuple[str, str, CommandHook]] = []
 
@@ -87,6 +88,20 @@ class HookRegistry:
             fn: The hook callable.
         """
         self._post_tool.append((package, fn))
+
+    def set_post_tool_fail_closed(self, rule: FailClosed) -> None:
+        """Set the one ``post_tool`` entry whose failure withholds the result.
+
+        Core's alone: :class:`PackageHookRegistrar` does not offer it.
+
+        Args:
+            rule: The entry and how it fails.
+        """
+        self._fail_closed = rule
+
+    def post_tool_fail_closed(self) -> FailClosed | None:
+        """Return the fail-closed rule, or None."""
+        return self._fail_closed
 
     def register_pre_tool(self, package: str, fn: PreToolHook) -> None:
         """Register a ``pre_tool`` hook.

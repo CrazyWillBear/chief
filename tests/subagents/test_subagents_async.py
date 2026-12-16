@@ -82,12 +82,15 @@ def parent_calls(provider: FakeProvider, marker: str) -> list[list[dict[str, Any
 
 
 def tool_results(call: list[dict[str, Any]]) -> list[str]:
-    """Tool results minus the core screen's wrapper: ``spawn_agent`` stays a
-    screened tool, and with no screen backend in tests it tags results
-    UNSCREENED rather than passing them bare."""
+    """Tool results minus any <hook> block above them."""
     return [
         str(m["content"]).split("</hook>\n\n")[-1] for m in call if m["role"] == "tool"
     ]
+
+
+#: ``spawn_agent`` left unscreened: with no screen backend in tests its results
+#: would be withheld.
+SPAWN_PASSES: dict[str, Any] = {"typesafe_screen_tools": ("shell", "mcp_*")}
 
 
 async def until(predicate: Any) -> None:
@@ -112,7 +115,11 @@ async def test_spawn_returns_at_once_and_the_result_arrives_as_a_message(
     provider.route("from subagent", [text_turn("the answer is 42")])
     provider.route("WHILE-WAITING", [text_turn("still here")])
     provider.route("SPAWN-IT", [spawn(), text_turn("spawned it")])
-    async with daemon(tmp_path, sock_path, provider) as (app, cli, ticks):
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        cli,
+        ticks,
+    ):
         await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
         spawned = tool_results(parent_calls(provider, "SPAWN-IT")[1])[0]
         assert spawned.startswith(f"spawned {SUB} (researcher)")
@@ -190,7 +197,11 @@ async def test_wait_mode_returns_early_on_a_question(
             text_turn("answered it"),
         ],
     )
-    async with daemon(tmp_path, sock_path, provider) as (app, cli, ticks):
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        cli,
+        ticks,
+    ):
         await app.dispatcher.handle(owner("cli", "cli:a", "WAIT-FLOW"))
         resume.set()
         await ticks.wait("cli:a", 2)
@@ -274,7 +285,11 @@ async def test_parent_lists_and_cancels_its_own_subagents(
             text_turn("cancelled it"),
         ],
     )
-    async with daemon(tmp_path, sock_path, provider) as (app, cli, _ticks):
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        cli,
+        _ticks,
+    ):
         await app.dispatcher.handle(owner("cli", "cli:a", "TOOL-FLOW"))
         last = parent_calls(provider, "TOOL-FLOW")[-1]
         results = tool_results(last)
@@ -302,7 +317,11 @@ async def test_a_session_cannot_cancel_or_message_another_sessions_subagent(
         ],
     )
     provider.route("A-FLOW", [spawn(), text_turn("spawned")])
-    async with daemon(tmp_path, sock_path, provider) as (app, _cli, _ticks):
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        _cli,
+        _ticks,
+    ):
         await app.dispatcher.handle(owner("cli", "cli:a", "A-FLOW"))
         await app.dispatcher.handle(owner("cli", "cli:b", "B-FLOW"))
         results = tool_results(parent_calls(provider, "B-FLOW")[-1])

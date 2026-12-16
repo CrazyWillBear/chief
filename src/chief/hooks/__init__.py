@@ -14,6 +14,7 @@ resilient (:mod:`chief.hooks.runner`).
 from chief.hooks.context import HookContext, TurnContext
 from chief.hooks.posttool import (
     Annotate,
+    FailClosed,
     PostToolHook,
     PostToolVerdict,
     Veto,
@@ -38,6 +39,7 @@ from chief.hooks.scope import ScopeHook, ScopeReader, scope_reader
 
 __all__ = [
     "Annotate",
+    "FailClosed",
     "HookContext",
     "HookRegistry",
     "PackageHookRegistrar",

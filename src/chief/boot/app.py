@@ -49,6 +49,7 @@ from chief.gate_surface import (
     approval_parker,
     card_pointer,
     channel_announcer,
+    owner_notifier,
 )
 from chief.home import chief_home
 from chief.hooks.posttool import tool_screener
@@ -166,6 +167,7 @@ async def _build_agent_core(
         inflight=inflight,
     )
     pointer = card_pointer(dispatcher, primary_target(config))
+    screen.outage.attach(owner_notifier(dispatcher, primary_target(config)))
     ask = approval_asker(dispatcher, gate.approvals, audience, pointer)
     park = approval_parker(
         dispatcher, gate.approvals, dispatcher.wake, audience, pointer

@@ -5,8 +5,9 @@ real daemon round-trip with only the model call swapped out.
 """
 
 import asyncio
+import inspect
 import json
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -143,22 +144,29 @@ class CapturingAdapter(Adapter):
         self.deltas.append((thread_key, text))
 
 
-TypeSafeReply = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any] | int]
+TypeSafeReply = Callable[
+    [dict[str, Any], dict[str, Any]],
+    dict[str, Any] | int | Awaitable[dict[str, Any] | int],
+]
 
 
 def typesafe_stub(
     reply: TypeSafeReply,
+    delay_s: float = 0.0,
 ) -> tuple[TypeSafeClient, list[dict[str, Any]]]:
     """A real :class:`TypeSafeClient` over ``httpx.MockTransport`` — not a
     second fake. ``reply(state, questions)`` returns the raw ``answers`` JSON,
     or an int HTTP status to fail with. Returns the client and the request
-    bodies it sent."""
+    bodies it sent. Each request waits ``delay_s``; ``reply`` may be async."""
     bodies: list[dict[str, Any]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    async def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         bodies.append(body)
+        await asyncio.sleep(delay_s)
         answers = reply(body["state"], body["questions"])
+        if inspect.isawaitable(answers):
+            answers = await answers
         if isinstance(answers, int):
             return httpx.Response(answers, text="stub failure")
         return httpx.Response(
