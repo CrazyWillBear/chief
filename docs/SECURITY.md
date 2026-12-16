@@ -216,6 +216,10 @@ security boundary.
 - **A command that can't be read** (`$(…)`, backticks, `<(…)`, unbalanced
   quotes, a redirect or variable where the program goes) matches no rule and
   saves none; it goes to the `pre_tool` hooks, else a card.
+- **So is one whose words don't settle the program**: a path (`./git` can be a
+  file chief wrote), an assignment anywhere before a program (`PATH=. curl`,
+  `GIT_SSH_COMMAND=… git push`), or a builtin that sets variables or rebinds
+  names (`export`, `for`, `read`, `source`, `eval`, `hash`, …).
 - **Accepted gap:** a wrapper is its own program. A `shell: sh` or `shell: env`
   rule permits whatever the wrapper is given.
 - **Owner-only calls save nothing** (floor, `gate.always_ask`).

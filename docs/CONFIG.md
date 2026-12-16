@@ -189,7 +189,8 @@ Notes on specific keys:
   - `shell: git push`: one part of a networked command, the program plus its
     second word when that reads as a subcommand (`shell: curl` for a URL,
     `shell: cd repo` for a plain word). It grants network only, and every part
-    of a compound command needs its own rule.
+    of a compound command needs its own rule. A command with a program path or
+    a variable assignment matches none (docs/SECURITY.md).
   - `t(item="A", command="x")`: a tool with an argument scope, the arguments in
     the scope's order, each JSON-encoded; a missing one is `null`.
   - `t(site=github.com)`: a tool with a hook scope, whatever its hook answered.

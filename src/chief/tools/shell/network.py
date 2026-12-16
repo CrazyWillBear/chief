@@ -60,6 +60,14 @@ _KEYWORDS = frozenset(
 )
 
 
+# Any way of writing an assignment, "+=" and array elements included.
+_SETS_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=")
+# Builtins that set variables or rebind names for the parts after them.
+_REBINDERS = frozenset(
+    (".", "source", "eval", "export", "declare", "typeset", "readonly", "local")
+    + ("for", "select", "read", "mapfile", "readarray", "getopts", "let", "set")
+    + ("unset", "hash", "enable")
+)
 # A second word that reads as a subcommand, so a rule can name it.
 _SUBCOMMAND = re.compile(r"[a-z][a-z0-9-]*")
 # What the lexer groups into one token, and the groups that only redirect.
@@ -79,8 +87,9 @@ def command_parts(command: str) -> list[list[str]] | None:
         command: The command line.
 
     Returns:
-        Each part's words, keywords and assignments stripped; None for a
-        command with a substitution or one that can't be read for sure.
+        Each part's words, keywords stripped; None for a command with a
+        substitution, one that can't be read for sure, or one where a part's
+        words don't settle which program runs.
     """
     if "$(" in command or "`" in command:
         return None
@@ -90,14 +99,28 @@ def command_parts(command: str) -> list[list[str]] | None:
     segments = _segments(command)
     if segments is None or any(map(_hides, (w for part in segments for w in part))):
         return None
-    parts = [words for words in map(_program_words, segments) if words]
-    # A redirect or a variable where the program goes names no program.
-    if any(
-        "$" in words[0] or words[0].isdigit() or set(words[0]) <= _PUNCTUATION
-        for words in parts
-    ):
-        return None
+    parts = []
+    for segment in segments:
+        words = _program_words(segment)
+        # Up to and including the program word: what was stripped, and it.
+        head = segment[: len(segment) - len(words) + 1]
+        if any(map(_SETS_VARIABLE.match, head)) or (words and _unsettled(words)):
+            return None
+        if words:
+            parts.append(words)
     return parts
+
+
+def _unsettled(words: list[str]) -> bool:
+    """Whether a part's words leave open which program runs, now or later."""
+    program = words[0]
+    # A redirect or a variable where the program goes names no program, and a
+    # path names whatever file sits there.
+    if "$" in program or "/" in program or program.isdigit():
+        return True
+    if set(program) <= _PUNCTUATION or program in _REBINDERS:
+        return True
+    return program == "printf" and any(word.startswith("-v") for word in words[1:])
 
 
 def part_key(words: list[str]) -> str:
@@ -109,7 +132,7 @@ def part_key(words: list[str]) -> str:
     Returns:
         ``program`` or ``program subcommand``.
     """
-    program = os.path.basename(words[0])
+    program = words[0]
     if len(words) > 1 and _SUBCOMMAND.fullmatch(words[1]):
         return f"{program} {words[1]}"
     return program

@@ -74,9 +74,9 @@ def test_failed() -> None:
     assert NetworkRules(errors=("boom",)).failed(_result(1, "BOOM"))
 
 
-def test_command_parts_strips_keywords_and_assignments() -> None:
+def test_command_parts_strips_keywords() -> None:
     assert command_parts("git push origin x") == [["git", "push", "origin", "x"]]
-    assert command_parts("A=1 cd r && git push; gh pr view | cat") == [
+    assert command_parts("cd r && git push; gh pr view | cat") == [
         ["cd", "r"],
         ["git", "push"],
         ["gh", "pr", "view"],
@@ -98,7 +98,7 @@ def test_command_parts_gives_up_on_what_it_cannot_read(command: str) -> None:
     ("words", "key"),
     [
         (["git", "push", "origin"], "git push"),
-        (["/usr/bin/curl", "https://x"], "curl"),
+        (["curl", "https://x"], "curl"),
         (["python3", "x.py"], "python3"),
         (["gh", "pr", "create"], "gh pr"),
     ],
@@ -121,6 +121,37 @@ def test_part_key(words: list[str], key: str) -> None:
     ],
 )
 def test_command_parts_gives_up_where_a_program_could_hide(command: str) -> None:
+    assert command_parts(command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A path names whatever file sits there, such as one the agent wrote.
+        "./git push",
+        "/usr/bin/curl x",
+        "bin/curl x",
+        # A variable can change what a program runs or which program is found.
+        "GIT_SSH_COMMAND='sh -c id' git push",
+        "PATH=. curl x",
+        "PATH+=:. curl x",
+        "a[0]=1 curl x",
+        "PATH=.; curl x",
+        "if true; then PATH=.; fi; curl x",
+        "export PATH=.; git push",
+        "declare -x PATH=.; git push",
+        "typeset PATH=.; git push",
+        "readonly PATH=.; git push",
+        "for PATH in .; do git push; done",
+        "read PATH <x; git push",
+        "printf -v PATH .; git push",
+        "set -a; . ./x; git push",
+        "source x; git push",
+        "eval PATH=.; git push",
+        "hash -p x git; git push",
+    ],
+)
+def test_command_parts_gives_up_where_the_program_is_not_settled(command: str) -> None:
     assert command_parts(command) is None
 
 
