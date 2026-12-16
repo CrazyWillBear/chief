@@ -277,10 +277,11 @@ open card to a late watcher, and `approval_resolved` clears it.
 
 **First answer wins.** The cockpit's buttons `POST /approve {id, answer,
 reason}`, which answers that card. Elsewhere, **ordinary text never answers a
-card** — not even a bare "yes"; it runs a turn. What does answer:
+card** — not even a bare "yes"; it runs a turn. Every card lists its answers as
+`<word> N`, built by the code that writes its question. What does answer:
 
 - **`yes N` / `no N` / `always N`** (`#N` too), on the card's own thread. Every
-  card shows its number, and a blocking card spells out the numbered answer.
+  card shows its number.
 - **A tapback** on the card (iMessage): 👍 once, ❤️ always, 👎 deny. ❤️ on a floor
   card counts as once, and the card says so.
 - **A threaded reply** to the card (iMessage): `yes`/`always` approve; any other
@@ -806,7 +807,7 @@ it:
 **Creation is the only control point.** The `schedule` tool raises its own card
 before the row exists — independent of the gate's approved list, and refused
 outright when no asker is wired. The card renders **both** the command and the
-spec through `json.dumps`, so neither can draw its own `yes / no` line and bury
+spec through `json.dumps`, so neither can draw its own answer line and bury
 the real payload around it. Creation also parses the spec (`validate_spec`) and
 refuses an unparsable one *before* the card — so a forged spec never renders, and
 never persists a row that would raise on every tick of the schedule loop. A row

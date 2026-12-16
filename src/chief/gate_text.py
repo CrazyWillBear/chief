@@ -16,6 +16,7 @@ config itself, which the self-edit skill otherwise teaches it to do.
 """
 
 import json
+from collections.abc import Sequence
 
 from chief.provider.base import ToolCall
 
@@ -28,6 +29,28 @@ DENIED_SUFFIX = " — denied by the gate"
 
 ONCE_ONLY_NOTE = 'owner-only: "always" (❤️) counts as once and saves no rule'
 NO_SCOPE_NOTE = '"always" counts as once: the scope hook gave no value'
+
+# A card's answers, each as (word to type, note shown after its number).
+YES = ("yes", "")
+ALWAYS = ("always", "")
+NO = ("no", "")
+
+
+def numbered_answers(card_id: int | None, choices: Sequence[tuple[str, str]]) -> str:
+    """List a card's answers in the typed form that reaches it.
+
+    Only ``<word> N`` answers a card (a bare "yes" runs a turn), so every card
+    builds its answer list here.
+
+    Args:
+        card_id: The card's number; None leaves the words bare.
+        choices: The answers on offer, each a word and a note about it.
+
+    Returns:
+        The answers, such as ``yes 3 / no 3``.
+    """
+    number = "" if card_id is None else f" {card_id}"
+    return " / ".join(f"{word}{number}{note}" for word, note in choices)
 
 
 def announce_text(
@@ -76,8 +99,7 @@ def card_question(
 
     Args:
         call: The call awaiting approval.
-        card_id: The number of a parked card; None for a blocking one, which is
-            answered in place.
+        card_id: The card's number; None leaves it and the answers unnumbered.
         once_only: Whether the call is owner-only, so no answer saves a rule.
         saves: The rule "always" records; shown when narrower than the tool.
         no_scope: Whether the call is scoped by a hook that gave no value, so
@@ -88,13 +110,13 @@ def card_question(
     """
     number = "" if card_id is None else f" (#{card_id})"
     if once_only:
-        answers = f"yes / no ({ONCE_ONLY_NOTE})"
+        answers = f"{numbered_answers(card_id, (YES, NO))} ({ONCE_ONLY_NOTE})"
     elif no_scope:
-        answers = f"yes / no ({NO_SCOPE_NOTE})"
-    elif saves is None or saves == call.name:
-        answers = "yes / always / no"
+        answers = f"{numbered_answers(card_id, (YES, NO))} ({NO_SCOPE_NOTE})"
     else:
-        answers = f"yes / always (saves {saves!r}) / no"
+        narrower = saves is not None and saves != call.name
+        always = ("always", f" (saves {saves!r})") if narrower else ALWAYS
+        answers = numbered_answers(card_id, (YES, always, NO))
     return f"approve tool call {call.name}({call.arguments}){number}? {answers}"
 
 
@@ -110,7 +132,7 @@ def network_card_question(
     Args:
         call: The shell call awaiting approval.
         cwd: The directory it would run in.
-        card_id: The number of a parked card; None for a blocking one.
+        card_id: The card's number; None leaves it and the answers unnumbered.
         saves: The rules "always" records; none leaves it off the answers.
 
     Returns:
@@ -119,10 +141,10 @@ def network_card_question(
     command = call.arguments.get("command", "")
     number = "" if card_id is None else f" (#{card_id})"
     rules = ", ".join(repr(rule) for rule in saves)
-    always = f" always (saves {rules}) /" if saves else ""
+    always = [("always", f" (saves {rules})")] if saves else []
     return (
         f"approve network access for shell command {command!r} in {cwd}{number}? "
-        f"yes /{always} no"
+        f"{numbered_answers(card_id, [YES, *always, NO])}"
     )
 
 

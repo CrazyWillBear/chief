@@ -7,7 +7,7 @@ import shlex
 import socket
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -632,7 +632,7 @@ def _judge(*verdicts: Verdict | None) -> PreTool:
     return decide
 
 
-async def _no_card(context: ToolContext, question: str) -> Approval:
+async def _no_card(context: ToolContext, question: Callable[[int], str]) -> Approval:
     raise AssertionError("the judge decides; no card")
 
 

@@ -65,24 +65,6 @@ def card_pointer(dispatcher: Dispatcher, target: tuple[str, str]) -> Pointer:
     return point
 
 
-def _numbered(question: str, card_id: int) -> str:
-    """Add a blocking card's number and the typed answers that reach it.
-
-    A bare "yes" runs a turn, so the card has to spell the numbered form out.
-
-    Args:
-        question: The card's text, which lists the answers on offer.
-        card_id: The card's number.
-
-    Returns:
-        The text to send.
-    """
-    return (
-        f"{question} (#{card_id}) — answer with the number: "
-        f'"yes {card_id}" or "no {card_id}"'
-    )
-
-
 def _card_sender(
     dispatcher: Dispatcher,
     ctx: ToolContext,
@@ -148,11 +130,11 @@ def approval_asker(
         pointer: Notifies the owner of a card raised in a non-owner thread.
 
     Returns:
-        An async callable taking the tool context and question, returning the
-        owner's verdict.
+        An async callable taking the tool context and the question by card
+        number, returning the owner's verdict.
     """
 
-    async def ask(ctx: ToolContext, question: str) -> Approval:
+    async def ask(ctx: ToolContext, question: Callable[[int], str]) -> Approval:
         send = _card_sender(dispatcher, ctx, audience, pointer)
         card_id = 0
 
@@ -161,9 +143,7 @@ def approval_asker(
             card_id = card.id
             await send(card)
 
-        answer = await approvals.ask(
-            ctx.thread_key, lambda n: _numbered(question, n), send_and_note
-        )
+        answer = await approvals.ask(ctx.thread_key, question, send_and_note)
         _tap_resolved(dispatcher, ctx.thread_key, card_id, answer.value)
         return answer
 

