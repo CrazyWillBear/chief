@@ -65,6 +65,35 @@ def card_pointer(dispatcher: Dispatcher, target: tuple[str, str]) -> Pointer:
     return point
 
 
+def owner_notifier(
+    dispatcher: Dispatcher, target: tuple[str, str]
+) -> Callable[[str], Awaitable[None]]:
+    """Build a sender of one core notice to the owner's surfaces.
+
+    It goes to the primary surface and, when that is not the web, to the web
+    cockpit too. Best effort: a send failure is logged, not raised.
+
+    Args:
+        dispatcher: Resolves the channels' adapters.
+        target: The ``(channel, thread)`` of the owner's primary surface.
+
+    Returns:
+        An async callable taking the notice text.
+    """
+    targets = [target]
+    if target[0] != WEB_CHANNEL:
+        targets.append((WEB_CHANNEL, "web:main"))
+
+    async def notify(text: str) -> None:
+        for channel, thread in targets:
+            try:
+                await dispatcher.adapter(channel).send(thread, text)
+            except Exception:
+                logger.exception("failed to send an owner notice on %s", channel)
+
+    return notify
+
+
 def _card_sender(
     dispatcher: Dispatcher,
     ctx: ToolContext,

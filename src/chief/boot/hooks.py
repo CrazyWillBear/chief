@@ -13,17 +13,23 @@ from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import Config, load_raw
 from chief.home import chief_home, code_dir
 from chief.hooks.loader import load_hooks
+from chief.hooks.posttool import FailClosed
 from chief.hooks.registry import HookRegistry
 from chief.install.updatecheck import STATUS_PATH, session_start_notice
 from chief.pkg import CLONED_PACKAGES_DIR, PackageLibrary
 from chief.provider.base import Provider
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
-from chief.screen import Screen, tool_screen_hook
+from chief.screen import (
+    SCREEN_MAX_WAVES,
+    SCREEN_WITHHELD,
+    Screen,
+    tool_screen_hook,
+)
 from chief.typesafe import TypeSafeClient
 
-# The core tool screen bounds itself to this share of the hook runner's
-# timeout: a runner timeout passes the result silently, the screen's own
-# timeout earns the UNSCREENED banner.
+# The core tool screen's base budget, as a share of the hook runner's timeout.
+# Its budget grows with the result's size, and the runner's bound on it sits
+# above the largest one, so the screen's own timeout is what normally fires.
 SCREEN_TIMEOUT_SHARE = 0.8
 
 
@@ -47,7 +53,7 @@ def build_hooks(
         classifier, and the screen.
     """
     hooks = HookRegistry()
-    screen_budget = config.hooks_timeout_seconds * SCREEN_TIMEOUT_SHARE
+    base_s = config.hooks_timeout_seconds * SCREEN_TIMEOUT_SHARE
     # A stalled TypeSafe must fail inside the tool screen's budget, leaving
     # the fallback time to run, rather than eat the whole budget itself.
     typesafe = (
@@ -57,7 +63,7 @@ def build_hooks(
             base_url=config.typesafe_base_url,
             model=config.typesafe_model,
             usd_per_mtok=config.typesafe_usd_per_mtok,
-            timeout_s=min(config.typesafe_timeout_s, screen_budget / 2),
+            timeout_s=min(config.typesafe_timeout_s, base_s / 2),
         )
         if config.typesafe_api_key
         else None
@@ -96,6 +102,14 @@ def build_hooks(
     )
     hooks.register_session_start("core", notice)
     hooks.register_post_tool(
-        "core", tool_screen_hook(screen, screen_budget, config.typesafe_screen_tools)
+        "core", tool_screen_hook(screen, base_s, config.typesafe_screen_tools)
+    )
+    hooks.set_post_tool_fail_closed(
+        FailClosed(
+            "core",
+            base_s * SCREEN_MAX_WAVES / SCREEN_TIMEOUT_SHARE,
+            SCREEN_WITHHELD,
+            lambda call: screen.outage.withheld(call.name, "runner"),
+        )
     )
     return hooks, classifier, screen

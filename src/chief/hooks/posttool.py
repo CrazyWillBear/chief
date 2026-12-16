@@ -82,7 +82,8 @@ async def run_post_tool(
 
     Hooks run in the registry's (package-name-sorted) order under ``timeout``.
     A raise, a timeout, or any non-verdict return value leaves the result
-    untouched, unless the hook is the ``fail_closed`` one. The first :class:`Veto` returns immediately.
+    untouched, unless the hook is the ``fail_closed`` one. The first :class:`Veto`
+    returns immediately.
 
     Args:
         entries: The ``(package, hook)`` pairs to run.
