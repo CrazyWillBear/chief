@@ -663,8 +663,9 @@ does not keep the model out, so two mechanisms do:
   `GIT_CONFIG_NOSYSTEM=1`), runs with `core.hooksPath=/dev/null`,
   `core.fsmonitor=false`, `log.showSignature=false`, `gc.auto=0` and
   `maintenance.auto=false` (so no detached gc keeps writing after it returns;
-  boot instead runs a foreground `gc --auto`, with `gc.autoDetach=false` and a
-  300s timeout, under the history lock), and never looks into a
+  instead, once a boot is marked healthy, the daemon runs a foreground
+  `gc --auto` in the background, with `gc.autoDetach=false` and a 300s
+  timeout, under the history lock), and never looks into a
   nested repo (`diff.ignoreSubmodules=all`, `status.submoduleSummary=false`,
   `submodule.recurse=false`). It is pinned to the instance's own repo
   (`GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` all set to

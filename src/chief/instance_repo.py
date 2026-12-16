@@ -24,6 +24,20 @@ IGNORED = (
     "node_modules/",
 )
 
+GC_TIMEOUT = 300.0
+#: Git's own ``gc.auto`` default, which the isolated git otherwise zeroes.
+GC_AUTO = 6700
+#: The isolated git never auto-gcs. Foreground, so none outlives the history lock.
+GC_ARGS = (
+    "-c",
+    "gc.autoDetach=false",
+    "-c",
+    f"gc.auto={GC_AUTO}",
+    "gc",
+    "--auto",
+    "--quiet",
+)
+
 
 def untrusted(git_dir: Path) -> str | None:
     """Say why ``git_dir`` may not be the instance's own repo, if it may not be.

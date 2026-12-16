@@ -328,6 +328,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         imessage_adapter=adapters.imessage,
         shell_service=shell_service,
         peers=peers,
+        history=history,
         inflight=core.inflight,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),

@@ -14,6 +14,8 @@ from pathlib import Path
 from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_repo import (
+    GC_ARGS,
+    GC_TIMEOUT,
     IGNORED,
     clear_locks,
     untrusted,
@@ -24,9 +26,6 @@ from chief.instance_repo import (
 logger = logging.getLogger(__name__)
 
 GIT_TIMEOUT = 30.0
-GC_TIMEOUT = 300.0
-#: Git's own ``gc.auto`` default, which the isolated git otherwise zeroes.
-_GC_AUTO = 6700
 # No dependence on the box's global git identity or signing setup.
 _AS_CHIEF = (
     "-c",
@@ -66,6 +65,17 @@ class InstanceHistory:
             return
         async with self._lock:
             await asyncio.to_thread(self._ensure)
+
+    async def pack(self) -> None:
+        """Gc the history if git thinks it is due; call after a healthy boot.
+
+        It can run for ``GC_TIMEOUT``, longer than an updated release has to
+        boot, so it is never part of :meth:`ensure`.
+        """
+        if not self._enabled:
+            return
+        async with self._lock:
+            await asyncio.to_thread(self._git, *GC_ARGS, timeout=GC_TIMEOUT)
 
     async def notify(self, send: Callable[[str], Awaitable[None]]) -> None:
         """Tell the owner why history turned itself off, if it did.
@@ -205,17 +215,6 @@ class InstanceHistory:
         if head is not None and head.returncode == 1 and not self._log(1):
             # An empty instance still needs a commit the first turn can restore to.
             self._commit("boot: instance baseline", "--allow-empty")
-        # The isolated git never auto-gcs, so pack here, under ensure()'s lock.
-        self._git(
-            "-c",
-            "gc.autoDetach=false",
-            "-c",
-            f"gc.auto={_GC_AUTO}",
-            "gc",
-            "--auto",
-            "--quiet",
-            timeout=GC_TIMEOUT,
-        )
 
     def _commit_all(self, message: str) -> str | None:
         # One unaddable entry (a nested repo with no commit) must not stop the rest.
