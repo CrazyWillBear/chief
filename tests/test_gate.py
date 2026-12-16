@@ -1276,7 +1276,7 @@ def test_shell_rules_need_every_part() -> None:
     assert policy.shell_rules("git push $(x)") is None
     assert policy.shell_rules("") is None
     assert policy.shell_allowed("git push origin x")
-    assert not policy.shell_allowed("git push x; curl y")
+    assert not policy.shell_allowed("git push x; curl https://y")
     assert not policy.shell_allowed("git push `x`")
     policy.allow_always("shell: curl")
-    assert policy.shell_allowed("git push x; curl y")
+    assert policy.shell_allowed("git push x; curl https://y")
