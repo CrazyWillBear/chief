@@ -19,6 +19,7 @@ from chief.adapters.imessage_send import owner_send_guard
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
+from chief.agent.silent_tool import IMESSAGE_CHANNEL
 from chief.approvals import PENDING_NOTE
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
@@ -49,6 +50,7 @@ from chief.gate_surface import (
     approval_parker,
     card_pointer,
     channel_announcer,
+    owner_notifier,
 )
 from chief.home import chief_home
 from chief.hooks.posttool import tool_screener
@@ -71,8 +73,8 @@ from chief.skills import SkillLibrary
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
+from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
-from chief.tools.shell.sandbox import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.service import ShellGuard, ShellService, guarded_runner
 
 logger = logging.getLogger(__name__)
@@ -118,7 +120,8 @@ async def _build_agent_core(
             audit=gate.audit,
             context=context,
             ask=ask,
-            park=park if channel == WEB_CHANNEL else None,
+            # cli cards still block: cli has no tapback or reply.
+            park=park if channel in (WEB_CHANNEL, IMESSAGE_CHANNEL) else None,
             on_always=gate.allow_always,
             announce=announce if config.gate_announce and not subagent else None,
             pre_tool=pre_tool,
@@ -166,6 +169,7 @@ async def _build_agent_core(
         inflight=inflight,
     )
     pointer = card_pointer(dispatcher, primary_target(config))
+    screen.outage.attach(owner_notifier(dispatcher, primary_target(config)))
     ask = approval_asker(dispatcher, gate.approvals, audience, pointer)
     park = approval_parker(
         dispatcher, gate.approvals, dispatcher.wake, audience, pointer
@@ -237,7 +241,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)
     # chief_home, not the cwd: history must never land in a code checkout.
-    history = InstanceHistory(chief_home(), read_only)
+    history = InstanceHistory(chief_home(), read_only, box=sandbox.git)
     await history.ensure()
     core = await _build_agent_core(
         config,
@@ -328,6 +332,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         imessage_adapter=adapters.imessage,
         shell_service=shell_service,
         peers=peers,
+        history=history,
         inflight=core.inflight,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),

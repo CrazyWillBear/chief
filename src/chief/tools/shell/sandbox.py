@@ -16,8 +16,9 @@ inherits, whatever the gate has been told to allow. The walls:
   since bwrap sets no_new_privs).
 
 With the sandbox off (``shell.sandbox: false``) or no working tool, the shell
-still runs unsandboxed — the owner's call — and :class:`SandboxNotice` tells the
-owner whenever that status changes.
+still runs unsandboxed — the owner's call — and ``notice.SandboxNotice`` tells
+the owner whenever that status changes. The daemon's instance git runs inside
+these walls too (:func:`git_box`).
 """
 
 import asyncio
@@ -25,8 +26,8 @@ import logging
 import secrets
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 
@@ -37,14 +38,12 @@ from chief.tools.shell.walls import linux_args, macos_args
 
 logger = logging.getLogger("chief.tools.shell.sandbox")
 
-#: File (next to the database) holding the last sandbox status the owner was told.
-SANDBOX_STATUS = "shell-sandbox-status"
 #: Set to ``1`` in every sandboxed shell, so tools can tell a hidden file from a
 #: missing one (bwrap hides even the names under ``secrets/``).
 SANDBOXED_ENV = "CHIEF_SANDBOXED"
 _PROBE_TIMEOUT_SECONDS = 5.0
-#: How long the status notice may take to send; a hung channel can't stall boot.
-_NOTICE_TIMEOUT_SECONDS = 10.0
+#: The one directory under ``.git`` a restore may write: its throwaway index.
+RESTORE_DIR = "chief-restore"
 
 
 def blocked_dirs(raw_paths: Sequence[str]) -> tuple[Path, ...]:
@@ -82,6 +81,7 @@ def sandbox_prefix(
     *,
     read_only: Sequence[Path] = (),
     network: bool = False,
+    writable: Sequence[Path] = (),
 ) -> tuple[str, ...]:
     """The argv prefix that runs a command inside the sandbox's walls.
 
@@ -96,6 +96,7 @@ def sandbox_prefix(
             could have planted, since the wrapper itself runs unsandboxed.
         read_only: Existing paths the shell may read but not change.
         network: Drop the network walls, keeping every other one.
+        writable: Existing paths inside ``read_only`` to leave writable.
 
     Returns:
         The prefix, or ``()`` when this platform has no sandbox tool installed.
@@ -109,13 +110,60 @@ def sandbox_prefix(
     mark = (env, *unset, f"{SANDBOXED_ENV}=1", "UV_NO_SYNC=1")
     real = [real_path(p) for p in hidden]
     walls = [real_path(p) for p in read_only]
+    reopened = [real_path(p) for p in writable]
     if platform == "darwin" and (tool := which("sandbox-exec")):
         owned = [real_path(p) for p in sockets]
-        return (*mark, tool, *macos_args(real, owned, walls, network=network))
+        args = macos_args(real, owned, walls, network=network, writable=reopened)
+        return (*mark, tool, *args)
     if platform.startswith("linux") and (tool := which("bwrap")):
-        args = linux_args(real, sockets, walls, network=network)
+        args = linux_args(real, sockets, walls, network=network, writable=reopened)
         return (*mark, tool, *args, "--")
     return ()
+
+
+@dataclass(frozen=True)
+class GitBox:
+    """The argv prefixes the daemon's instance git runs in; ``()`` runs it bare.
+
+    ``commit`` is for every call but a restore: the instance is read-only except
+    ``.git``. ``restore`` leaves the worktree writable, outside the walls, and
+    of ``.git`` only :data:`RESTORE_DIR`.
+    """
+
+    commit: tuple[str, ...] = ()
+    restore: tuple[str, ...] = ()
+
+
+def git_box(
+    root: Path,
+    hidden: Sequence[Path],
+    sockets: Sequence[Path],
+    strip_env: Sequence[str],
+    read_only: Sequence[Path],
+) -> GitBox:
+    """Wall the daemon's git off the way the shell is.
+
+    Args:
+        root: The instance dir.
+        hidden: Directories to hide.
+        sockets: Unix sockets git must not connect to.
+        strip_env: Secret-bearing environment variables to drop.
+        read_only: The shell's read-only paths, the instance's ``.git`` included.
+
+    Returns:
+        The two prefixes; bare when ``root`` has no ``.git`` directory of its
+        own (instance history stays off then).
+    """
+    git_dir = root / ".git"
+    if git_dir.is_symlink() or not git_dir.is_dir():
+        return GitBox()
+    walls = tuple(p for p in read_only if real_path(p) != real_path(git_dir))
+    prefix = partial(sandbox_prefix, hidden, sockets, strip_env)
+    return GitBox(
+        commit=prefix(read_only=(*walls, root), writable=(git_dir,)),
+        # A restore writes where a swapped link leads, and the daemon trusts .git.
+        restore=prefix(read_only=(*walls, git_dir), writable=(git_dir / RESTORE_DIR,)),
+    )
 
 
 @dataclass(frozen=True)
@@ -123,12 +171,13 @@ class Sandbox:
     """The shell argv to spawn, and why it is unsandboxed (None = sandboxed).
 
     ``network_argv`` is the same sandbox with a network, for a call the gate
-    granted one; None when unsandboxed.
+    granted one; None when unsandboxed. ``git`` is bare then too.
     """
 
     argv: tuple[str, ...]
     problem: str | None
     network_argv: tuple[str, ...] | None = None
+    git: GitBox = GitBox()
 
 
 def build_sandbox(
@@ -193,6 +242,7 @@ async def probe_sandbox(
     strip_env: Sequence[str],
     enabled: bool,
     read_only: Sequence[Path] = (),
+    instance: Path | None = None,
 ) -> Sandbox:
     """Build the sandbox for this host's shell at boot, off the event loop.
 
@@ -203,6 +253,7 @@ async def probe_sandbox(
         strip_env: Secret-bearing environment variables to drop.
         enabled: ``shell.sandbox``.
         read_only: Paths the shell may not change.
+        instance: The instance dir, to box its git in the same walls.
 
     Returns:
         The shell argv to spawn and why it is unsandboxed, if it is.
@@ -213,7 +264,7 @@ async def probe_sandbox(
             hidden, sockets, strip_env, read_only=read_only, network=network
         )
 
-    return await asyncio.to_thread(
+    sandbox = await asyncio.to_thread(
         build_sandbox,
         resolve_shell(),
         secrets_dir,
@@ -222,58 +273,8 @@ async def probe_sandbox(
         prefix=prefix,
         network_prefix=partial(prefix, network=True),
     )
-
-
-class SandboxNotice:
-    """Message the owner when the sandbox status changes between boots.
-
-    The last status is kept in a small file (``ok`` or the problem). A first
-    boot with a healthy sandbox is quiet; a notice that fails to send leaves the
-    file alone, so the next boot tries again.
-    """
-
-    def __init__(self, path: Path, send: Callable[[str], Awaitable[None]]) -> None:
-        """Remember where the status lives and how to reach the owner.
-
-        Args:
-            path: File holding the last status the owner was told.
-            send: Delivers one message to the owner.
-        """
-        self._path = path
-        self._send = send
-
-    async def check(self, problem: str | None) -> None:
-        """Compare ``problem`` to the last status; on a change, tell the owner.
-
-        Args:
-            problem: Why the shell is unsandboxed, or None when it is sandboxed.
-        """
-        if problem is not None:
-            logger.warning("shell is NOT sandboxed: %s", problem)
-        status = problem or "ok"
-        try:
-            last = self._path.read_text().strip()
-        except OSError:
-            last = "ok"
-        if status == last:
-            return
-        if problem is None:
-            text = (
-                "Shell sandbox is back on: commands can't read secrets/, reach "
-                "the network, or change chief's code and safety files again."
-            )
-        else:
-            text = (
-                f"⚠ Shell is NOT sandboxed ({problem}). Commands can read "
-                "secrets/ and shell.blocked_paths, reach the network, and change "
-                "chief's code and safety files until this is fixed."
-            )
-        try:
-            await asyncio.wait_for(self._send(text), _NOTICE_TIMEOUT_SECONDS)
-        except Exception:
-            logger.exception("could not tell the owner the shell sandbox status")
-            return
-        try:
-            self._path.write_text(status)
-        except OSError:
-            logger.warning("could not save %s; may repeat the notice", self._path)
+    if instance is None or sandbox.problem is not None:
+        return sandbox
+    hidden = (secrets_dir, *blocked)
+    box = git_box(instance, hidden, sockets, strip_env, read_only)
+    return replace(sandbox, git=box)

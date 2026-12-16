@@ -102,7 +102,7 @@ async def test_always_on_a_network_card_saves_a_rule_for_the_next_push(
         await web_send(client, "push it")
         seen = await next_reply(frames)
         [card] = [f for f in seen if f["type"] == "approval"]
-        assert "always (saves 'shell: git push')" in card["question"]
+        assert "always 1 (saves 'shell: git push')" in card["question"]
         resp = await client.post("/approve", json={"id": 1, "answer": "always"})
         assert resp.status_code == 200
         await next_reply(frames)

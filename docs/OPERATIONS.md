@@ -182,7 +182,9 @@ The instance dir is its own git repo, created at boot. Every turn that changes
 it gets one commit, `<thread>: <first line of the message>`; a boot commits
 anything left outstanding as `boot: instance baseline`. Never tracked (listed in
 its `.git/info/exclude`, which no turn or rollback restores): `secrets/`, databases, sockets, logs, `data/audit.jsonl`,
-the lock and caches. Nested git repos are skipped too. The code checkout is
+the lock, caches and the iMessage read cursor. Rollback never restores the
+cursor, even from an older commit that tracked it: that would replay messages
+already handled. Nested git repos are skipped too. The code checkout is
 never committed to this way. Only the daemon writes the instance's `.git`: the
 shell can read its history but not commit there.
 
@@ -261,6 +263,17 @@ taken only from `update.source` (the official repo by default).
 7. Write the marker (the commit to go back to) and print `updated to vX.Y.Z`.
    Exit `0` updated or nothing to do, `1` refused or failed.
 
+The daemon runs only a `uv` the shell cannot change (`docs/SECURITY.md`); with
+none, its `update` tool refuses before step 4, and the remedy is to install `uv`
+in a root-owned directory or run `chief update` from a terminal.
+
+Every update git (ls-remote, fetch, fast-forward) ignores `~/.gitconfig` and the
+system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`). On macOS
+this also drops the system `osxkeychain` credential helper, so a private https
+`update.source` needs its helper in the checkout's own `.git/config`, e.g.
+`git -C <checkout> config credential.helper osxkeychain`. See
+[SECURITY.md](SECURITY.md) for why.
+
 Chief does this with the `update` tool (no approval card), which then restarts;
 the **`self-update` skill** drives it. The owner's `chief update` restarts
 nothing: run `chief stop && chief start`.
@@ -269,7 +282,9 @@ nothing: run `chief stop && chief start`.
 and clears it once the app is up. A release that is not up within 180 seconds,
 or that is booted a second time without ever having been up, is reverted: reset
 to the previous commit, `uv sync --frozen`, re-exec. The restart notice then
-says it reverted.
+says it reverted. If that sync fails (no safe `uv`, say), the notice and log say
+so: run `uv sync --frozen` in the code dir from a terminal and restart, or
+install `uv` in a root-owned directory beforehand.
 
 The marker names where core is reset to, so it lives in the checkout's git
 directory (`git rev-parse --git-path chief-update-pending.json`), behind the

@@ -43,6 +43,7 @@ def macos_args(
     read_only: Sequence[Path],
     *,
     network: bool = False,
+    writable: Sequence[Path] = (),
 ) -> list[str]:
     """sandbox-exec params and profile.
 
@@ -51,12 +52,19 @@ def macos_args(
         sockets: Unix sockets to deny connecting to.
         read_only: Paths to make unwritable.
         network: Leave the network open; the sockets stay denied.
+        writable: Paths inside ``read_only`` to make writable again.
 
     Returns:
         The arguments following ``sandbox-exec``.
     """
     ancestors = renamable_ancestors(read_only)
-    named = (("P", hidden), ("S", sockets), ("R", read_only), ("A", ancestors))
+    named = (
+        ("P", hidden),
+        ("S", sockets),
+        ("R", read_only),
+        ("A", ancestors),
+        ("W", writable),
+    )
     params = [
         arg
         for prefix, paths in named
@@ -74,6 +82,9 @@ def macos_args(
     # file-link too: a hard link made outside the path would write the same file.
     for i in range(len(read_only)):
         profile += f'(deny file-write* file-link (subpath (param "R{i}")))'
+    # The last matching rule wins, so these reopen what the ones above deny.
+    for i in range(len(writable)):
+        profile += f'(allow file-write* file-link (subpath (param "W{i}")))'
     # literal, not subpath: the directory itself can't be renamed or removed,
     # while files inside it stay writable.
     for i in range(len(ancestors)):
@@ -98,6 +109,7 @@ def linux_args(
     read_only: Sequence[Path],
     *,
     network: bool = False,
+    writable: Sequence[Path] = (),
 ) -> list[str]:
     """Bwrap args: own pid and net space, read-only binds, hidden dirs masked.
 
@@ -106,6 +118,7 @@ def linux_args(
         sockets: Unix sockets to mask.
         read_only: Existing paths to bind read-only.
         network: Share the host's network and name resolvers.
+        writable: Existing paths inside ``read_only`` to make writable again.
 
     Returns:
         The arguments following ``bwrap``.
@@ -122,6 +135,8 @@ def linux_args(
         args += ["--bind", str(ancestor), str(ancestor)]
     for path in read_only:
         args += ["--ro-bind", str(path), str(path)]
+    for path in writable:
+        args += ["--bind", str(path), str(path)]
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     # /etc/resolv.conf often points into a resolver dir, so a shell with a
     # network needs them left in place.

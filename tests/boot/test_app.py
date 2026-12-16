@@ -422,7 +422,7 @@ async def test_switch_model_is_gated_and_persists_the_override(
         send_frame(streams, "use opus please", thread="t1")
         card = (await read_finals(streams, 1))[0]
         assert "approve tool call switch_model" in card["text"]
-        send_frame(streams, "yes", thread="t1")
+        send_frame(streams, "yes 1", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "switched"
         assert await app.store.model_override("cli:t1") == "opus"
@@ -578,7 +578,7 @@ async def test_gray_tool_raises_an_approval_card_first_answer_wins(
         send_frame(streams, "remind me daily", thread="t1")
         card = (await read_finals(streams, 1))[0]
         assert "approve tool call schedule" in card["text"]
-        send_frame(streams, "yes", thread="t1")
+        send_frame(streams, "yes 1", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "scheduled"
         schedules = await app.cron_service.list_enabled()
@@ -606,7 +606,7 @@ async def test_denied_card_blocks_the_tool(tmp_path: Path, sock_path: Path) -> N
     try:
         send_frame(streams, "remind me", thread="t1")
         await read_finals(streams, 1)  # the card
-        send_frame(streams, "no", thread="t1")
+        send_frame(streams, "no 1", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "understood, denied"
         assert await app.cron_service.list_enabled() == []
@@ -758,7 +758,7 @@ async def test_scheduled_command_creation_raises_a_card(
         send_frame(streams, "prune the cache nightly", thread="t1")
         card = (await read_finals(streams, 1))[0]
         assert command in card["text"]
-        send_frame(streams, "yes", thread="t1")
+        send_frame(streams, "yes 1", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "scheduled"
         schedules = await app.cron_service.list_enabled()
@@ -782,7 +782,7 @@ async def test_declined_scheduled_command_creates_no_row(
     try:
         send_frame(streams, "prune the cache nightly", thread="t1")
         await read_finals(streams, 1)  # the tool's card
-        send_frame(streams, "no", thread="t1")
+        send_frame(streams, "no 1", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "understood"
         assert await app.cron_service.list_enabled() == []

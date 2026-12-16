@@ -4,7 +4,9 @@ The concerns living here:
 
 * the SQL that selects candidate rows past the cursor, and the read-only
   sqlite executors that run it (:func:`open_ro`, :func:`fetch_rows`,
-  :func:`head_rowid`);
+  :func:`head_rowid`), plus the tapback and threaded-reply columns that answer
+  approval cards (:data:`TAPBACK_ANSWERS`, :func:`target_guid`,
+  :func:`own_text`);
 * where chief is in each store — :mod:`.imessage_cursor`;
 * reading a row's ``date`` as when it was sent (:func:`sent_at`);
 * extracting a row's text — which on modern macOS is NOT always in
@@ -27,7 +29,8 @@ from pathlib import Path
 # conversations, since owner->friend sends carry the friend's chat, not the
 # owner's. It also means chief's own group sends (is_from_me = 1, outside the
 # self-chat) never poll back, so a group needs no BOT_PREFIX echo guard.
-# associated_message_type = 0 drops tapbacks/edits. ``group_chat`` carries a
+# associated_message_type 0 is a message and 2000-2002 the tapbacks that answer
+# a card (everything else is dropped); a tapback needs no body. ``group_chat`` carries a
 # group's chat_identifier and is NULL for one-to-one chats — one column for
 # both "is this a group" and "which group", so a group message can thread on
 # the conversation instead of on whoever spoke. A body counts when text is
@@ -40,20 +43,29 @@ POLL_QUERY = (
     "OR chat.room_name IS NOT NULL THEN chat.chat_identifier END) AS group_chat, "
     "MAX(CASE WHEN self_chat.mid IS NOT NULL THEN 1 ELSE 0 END) AS in_self, "
     "message.attributedBody AS body, message.date AS date, "
-    "message.guid AS guid "
+    "message.guid AS guid, message.associated_message_type AS kind, "
+    "message.associated_message_guid AS target, "
+    "message.thread_originator_guid AS origin "
     "FROM message JOIN handle ON message.handle_id = handle.ROWID "
     "LEFT JOIN chat_message_join ON chat_message_join.message_id = message.ROWID "
     "LEFT JOIN chat ON chat.ROWID = chat_message_join.chat_id "
     "LEFT JOIN (SELECT j.message_id AS mid FROM chat_message_join j "
     "JOIN chat c ON c.ROWID = j.chat_id WHERE c.chat_identifier IN ({scope})) "
     "self_chat ON self_chat.mid = message.ROWID "
-    "WHERE message.ROWID > ? AND message.associated_message_type = 0 "
-    "AND ((message.text IS NOT NULL AND message.text != '') "
+    "WHERE message.ROWID > ? "
+    "AND message.associated_message_type IN (0, 2000, 2001, 2002) "
+    "AND (message.associated_message_type != 0 "
+    "OR (message.text IS NOT NULL AND message.text != '') "
     "OR message.attributedBody IS NOT NULL) "
     "AND (message.is_from_me = 0 OR self_chat.mid IS NOT NULL) "
     "GROUP BY message.ROWID ORDER BY message.ROWID ASC LIMIT ?"
 )
 HEAD_QUERY = "SELECT COALESCE(MAX(ROWID), 0) FROM message"
+OWN_TEXT_QUERY = (
+    "SELECT text, attributedBody FROM message WHERE guid = ? AND is_from_me = 1"
+)
+# What each tapback answers a card with: 👍 like, ❤️ love, 👎 dislike.
+TAPBACK_ANSWERS = {2001: "yes", 2000: "always", 2002: "no"}
 POLL_BATCH_LIMIT = 200
 
 # ``message.date`` counts from 2001-01-01 UTC, not 1970. Nothing chief polls
@@ -149,8 +161,11 @@ def open_ro(db_path: Path) -> closing[sqlite3.Connection]:
 
 
 #: One polled row: (rowid, sender, text, from_me, group_chat, in_self, date,
-#: guid); ``date`` is the raw ``message.date``, 0 when the store has none.
-PolledRow = tuple[int, str, str, int, str | None, int, int, str]
+#: guid, kind, target, origin); ``date`` is the raw ``message.date``, 0 when the
+#: store has none. ``kind`` is ``associated_message_type`` (0 is a message),
+#: ``target`` the guid a tapback reacts to, ``origin`` the guid a threaded reply
+#: answers.
+PolledRow = tuple[int, str, str, int, str | None, int, int, str, int, str, str]
 
 
 def fetch_rows(
@@ -185,6 +200,9 @@ def fetch_rows(
                 int(r[5]),
                 int(r[7] or 0),
                 str(r[8] or ""),
+                int(r[9]),
+                str(r[10] or ""),
+                str(r[11] or ""),
             )
             for r in cur.fetchall()
         ]
@@ -201,3 +219,34 @@ def head_rowid(db_path: Path) -> int:
     """
     with open_ro(db_path) as conn:
         return int(conn.execute(HEAD_QUERY).fetchone()[0])
+
+
+def target_guid(associated: str) -> str:
+    """Strip a tapback's ``associated_message_guid`` down to the message's guid.
+
+    Args:
+        associated: ``p:<part>/<GUID>``, ``bp:<GUID>`` or a bare guid.
+
+    Returns:
+        The guid of the message reacted to.
+    """
+    if associated.startswith("bp:"):
+        return associated[3:]
+    if associated.startswith("p:"):
+        return associated.partition("/")[2]
+    return associated
+
+
+def own_text(db_path: Path, guid: str) -> str | None:
+    """Read the text of a message chief sent.
+
+    Args:
+        db_path: The ``chat.db`` to read.
+        guid: The message's guid.
+
+    Returns:
+        Its text, or None when no sent message has that guid.
+    """
+    with open_ro(db_path) as conn:
+        row = conn.execute(OWN_TEXT_QUERY, (guid,)).fetchone()
+    return None if row is None else text_of(row[0], row[1])

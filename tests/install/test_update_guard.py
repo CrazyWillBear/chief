@@ -132,6 +132,24 @@ def test_a_revert_rewrites_the_pending_restart_notice(switched: Switched) -> Non
     update_guard.mark_healthy(switched.instance, switched.box)
 
 
+def test_a_revert_that_cannot_sync_says_so(switched: Switched) -> None:
+    switched.sync = SyncSpy(error="no safe uv on PATH")
+    switched.boot()
+    write_restart_notice(
+        switched.instance, RestartNotice("web", "web:1", "update to v0.4.0")
+    )
+    switched.boot()
+    assert _head(switched.box) == switched.previous
+    assert switched.restarts == [True]
+    assert not switched.marker.exists()
+    notice = take_restart_notice(switched.instance)
+    assert notice is not None
+    assert "reverted to v0.3.0" in notice.reason
+    assert "no safe uv on PATH" in notice.reason
+    assert "uv sync --frozen" in notice.reason
+    update_guard.mark_healthy(switched.instance, switched.box)
+
+
 def test_a_moved_checkout_drops_the_marker_without_reverting(
     switched: Switched,
 ) -> None:

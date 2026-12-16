@@ -136,7 +136,7 @@ its first call.
 ### Gate, budget, audit
 
 - **Gate:** thin, code-enforced. NEVER/APPROVED lists, approval cards for the gray
-  zone. On a web thread a carded call returns at once and its outcome arrives later
+  zone. On a web or iMessage thread a carded call returns at once and its outcome arrives later
   as a new turn; elsewhere it blocks for the answer.
   Cards render on the surface the session came from (web buttons, iMessage
   plain-text yes/no, CLI frames); first answer wins.

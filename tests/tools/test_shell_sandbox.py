@@ -7,7 +7,7 @@ import shlex
 import socket
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -27,10 +27,10 @@ from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.network import NetworkRules
+from chief.tools.shell.notice import SandboxNotice
 from chief.tools.shell.sandbox import (
     SANDBOXED_ENV,
     Sandbox,
-    SandboxNotice,
     blocked_dirs,
     build_sandbox,
     sandbox_prefix,
@@ -186,6 +186,45 @@ def test_macos_network_prefix_keeps_the_socket_deny(tmp_path: Path) -> None:
         '(deny network-outbound (remote unix-socket (path-literal (param "S0"))))'
     ) in profile
     assert "(deny file-read-data" in profile
+
+
+def test_linux_prefix_reopens_writable_inside_read_only(tmp_path: Path) -> None:
+    root = tmp_path / "inst"
+    (root / ".git").mkdir(parents=True)
+    prefix = sandbox_prefix(
+        (tmp_path / "secrets",),
+        platform="linux",
+        which=_which,
+        read_only=(root,),
+        writable=(root / ".git",),
+    )
+    git_dir = str(root / ".git")
+    assert git_dir in _pairs(prefix, "--bind")
+    reopened = next(
+        i
+        for i, arg in enumerate(prefix)
+        if arg == "--bind" and prefix[i + 1] == git_dir
+    )
+    walled = prefix.index("--ro-bind")
+    assert prefix[walled + 1] == str(root)
+    # After the wall it opens, before the masks a later bind would cover.
+    assert walled < reopened < prefix.index("--tmpfs")
+
+
+def test_macos_prefix_reopens_writable_inside_read_only(tmp_path: Path) -> None:
+    root = tmp_path / "inst"
+    prefix = sandbox_prefix(
+        (),
+        platform="darwin",
+        which=_which,
+        read_only=(root,),
+        writable=(root / ".git",),
+    )
+    assert f"W0={(root / '.git').resolve()}" in prefix
+    profile = prefix[prefix.index("-p") + 1]
+    deny = profile.index('(deny file-write* file-link (subpath (param "R0")))')
+    allow = profile.index('(allow file-write* file-link (subpath (param "W0")))')
+    assert deny < allow
 
 
 def test_macos_prefix_walls(tmp_path: Path) -> None:
@@ -632,7 +671,7 @@ def _judge(*verdicts: Verdict | None) -> PreTool:
     return decide
 
 
-async def _no_card(context: ToolContext, question: str) -> Approval:
+async def _no_card(context: ToolContext, question: Callable[[int], str]) -> Approval:
     raise AssertionError("the judge decides; no card")
 
 

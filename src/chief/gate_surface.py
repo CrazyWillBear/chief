@@ -18,7 +18,6 @@ from chief.agent.silent_tool import IMESSAGE_CHANNEL
 from chief.approvals import Answer, Approval, ApprovalBroker, Card, SendCard
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import Announce, AskApproval, ParkApproval, Settle
-from chief.gate_text import DENIED_SUFFIX
 from chief.policy import Audience
 from chief.tools import ToolContext
 
@@ -63,6 +62,35 @@ def card_pointer(dispatcher: Dispatcher, target: tuple[str, str]) -> Pointer:
             logger.exception("failed to send the card pointer for %s", thread_key)
 
     return point
+
+
+def owner_notifier(
+    dispatcher: Dispatcher, target: tuple[str, str]
+) -> Callable[[str], Awaitable[None]]:
+    """Build a sender of one core notice to the owner's surfaces.
+
+    It goes to the primary surface and, when that is not the web, to the web
+    cockpit too. Best effort: a send failure is logged, not raised.
+
+    Args:
+        dispatcher: Resolves the channels' adapters.
+        target: The ``(channel, thread)`` of the owner's primary surface.
+
+    Returns:
+        An async callable taking the notice text.
+    """
+    targets = [target]
+    if target[0] != WEB_CHANNEL:
+        targets.append((WEB_CHANNEL, "web:main"))
+
+    async def notify(text: str) -> None:
+        for channel, thread in targets:
+            try:
+                await dispatcher.adapter(channel).send(thread, text)
+            except Exception:
+                logger.exception("failed to send an owner notice on %s", channel)
+
+    return notify
 
 
 def _card_sender(
@@ -119,8 +147,8 @@ def approval_asker(
 
     The card is mirrored to any dashboard client tapped into the calling thread
     (#267), and sent on the thread's own surface only when that surface is the
-    owner's; a non-owner thread gets ``pointer`` instead. Used by the gate off the
-    web, and by ``schedule``'s command creation and ``session``'s hide list.
+    owner's; a non-owner thread gets ``pointer`` instead. Used by the gate on cli
+    threads, and by ``schedule``'s command creation and ``session``'s hide list.
 
     Args:
         dispatcher: Taps web clients and resolves channel adapters.
@@ -130,11 +158,11 @@ def approval_asker(
         pointer: Notifies the owner of a card raised in a non-owner thread.
 
     Returns:
-        An async callable taking the tool context and question, returning the
-        owner's verdict.
+        An async callable taking the tool context and the question by card
+        number, returning the owner's verdict.
     """
 
-    async def ask(ctx: ToolContext, question: str) -> Approval:
+    async def ask(ctx: ToolContext, question: Callable[[int], str]) -> Approval:
         send = _card_sender(dispatcher, ctx, audience, pointer)
         card_id = 0
 
@@ -157,7 +185,7 @@ def approval_parker(
     audience: Audience | None = None,
     pointer: Pointer | None = None,
 ) -> ParkApproval:
-    """Build the non-blocking card path the gate takes on web threads.
+    """Build the non-blocking card path the gate takes on web and iMessage threads.
 
     The card reaches the owner as :func:`approval_asker`'s does. When it closes,
     the call is settled and any outcome is delivered into the card's thread (a
@@ -217,9 +245,9 @@ def channel_announcer(dispatcher: Dispatcher, audience: Audience) -> Announce:
 
     async def announce(ctx: ToolContext, text: str) -> None:
         # An iMessage thread is a phone's text thread: a "⚙ tool args" text per
-        # call is noise there. The cockpit's tool ticks still show the work. A
-        # refusal still goes out: the owner wants to know chief tried.
-        if ctx.channel == IMESSAGE_CHANNEL and not text.endswith(DENIED_SUFFIX):
+        # call is noise there. It shows only approval cards (#367), refusals
+        # included; the cockpit's tool ticks still show the work.
+        if ctx.channel == IMESSAGE_CHANNEL:
             return
         # Never on a non-owner surface: it would leak the agent's work to a stranger.
         if audience(ctx.channel, ctx.thread_key):

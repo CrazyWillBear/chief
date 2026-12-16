@@ -13,7 +13,8 @@ tool returned, and answers with one of exactly two powers:
 There is deliberately no third power. A hook returning a replacement string is
 ignored: a buggy screener must not be able to silently corrupt a tool result.
 The first veto wins and short-circuits the remaining hooks, so no later hook
-can undo it. Failures are logged and dropped like every other hook kind.
+can undo it. Failures are logged and dropped like every other hook kind, except
+for the one :class:`FailClosed` entry (core's screen), whose failure withholds.
 """
 
 import asyncio
@@ -54,18 +55,35 @@ PostToolHook = Callable[[ToolCall, str], Awaitable[PostToolVerdict]]
 PostToolEntry = tuple[str, PostToolHook]
 
 
+@dataclass(frozen=True)
+class FailClosed:
+    """The one hook whose failure withholds the result instead of passing it.
+
+    ``package`` names the entry, which runs under its own ``timeout``; on any
+    failure ``on_withhold`` is awaited and the model sees ``reason``.
+    """
+
+    package: str
+    timeout: float
+    reason: str
+    on_withhold: Callable[[ToolCall], Awaitable[None]]
+
+
 async def run_post_tool(
     entries: list[PostToolEntry],
     call: ToolCall,
     result: str,
     timeout: float,
     logger: logging.Logger,
+    *,
+    fail_closed: FailClosed | None = None,
 ) -> str:
     """Screen a tool result through the post_tool hooks.
 
     Hooks run in the registry's (package-name-sorted) order under ``timeout``.
     A raise, a timeout, or any non-verdict return value leaves the result
-    untouched. The first :class:`Veto` returns immediately.
+    untouched, unless the hook is the ``fail_closed`` one. The first :class:`Veto`
+    returns immediately.
 
     Args:
         entries: The ``(package, hook)`` pairs to run.
@@ -73,6 +91,7 @@ async def run_post_tool(
         result: The tool's output.
         timeout: Seconds each hook may take.
         logger: Where failed hooks are logged.
+        fail_closed: The entry whose failure withholds the result, if any.
 
     Returns:
         The text that reaches the model: annotation blocks above the result,
@@ -80,11 +99,21 @@ async def run_post_tool(
     """
     notes: list[tuple[str, str]] = []
     for name, fn in entries:
+        closed = fail_closed if fail_closed and name == fail_closed.package else None
         try:
-            verdict = await asyncio.wait_for(fn(call, result), timeout)
+            verdict = await asyncio.wait_for(
+                fn(call, result), closed.timeout if closed else timeout
+            )
         except Exception:
-            logger.error("post_tool hook %r failed; dropping", name, exc_info=True)
-            continue
+            if closed is None:
+                logger.error("post_tool hook %r failed; dropping", name, exc_info=True)
+                continue
+            logger.error("post_tool hook %r failed; withholding", name, exc_info=True)
+            try:
+                await closed.on_withhold(call)
+            except Exception:
+                logger.error("post_tool hook %r: on_withhold failed", name)
+            verdict = Veto(closed.reason)
         if isinstance(verdict, Veto):
             return render_block(name, f"{VETO_NOTICE}: {verdict.reason}").lstrip()
         if isinstance(verdict, Annotate):
@@ -114,6 +143,13 @@ def tool_screener(
         return None
 
     async def screen(call: ToolCall, result: str) -> str:
-        return await run_post_tool(hooks.post_tool(), call, result, timeout, logger)
+        return await run_post_tool(
+            hooks.post_tool(),
+            call,
+            result,
+            timeout,
+            logger,
+            fail_closed=hooks.post_tool_fail_closed(),
+        )
 
     return screen

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from chief.classifiers import Classifier, ClassifierRegistry
 from chief.dispatch import Dispatcher
 from chief.hooks import (
     Annotate,
+    FailClosed,
     HookRegistry,
     TurnContext,
     Veto,
@@ -30,6 +32,7 @@ from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
 from chief.pkg import PackageLibrary, validate
 from chief.provider.base import ToolCall
+from chief.screen import SCREEN_WITHHELD
 from chief.tools import ToolRegistry
 from tests.agent.test_loop import echo_registry
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -814,7 +817,7 @@ async def test_pre_tool_hook_sees_the_live_transcript_with_senders(
 
     hooks.register_pre_tool("auto", decide)
 
-    async def no_card(context: ToolContext, question: str) -> Approval:
+    async def no_card(context: ToolContext, question: Callable[[int], str]) -> Approval:
         raise AssertionError("the hook allowed it; no card")
 
     def gated(thread: str, channel: str) -> GatedTools:
@@ -872,3 +875,42 @@ def test_registrar_tags_commands_and_pre_tool_hooks() -> None:
     registrar.pre_tool(decide)
     assert registry.commands() == [("pkg", "go", go)]
     assert registry.pre_tool() == [("pkg", decide)]
+
+
+async def _sleeps(tool_call: ToolCall, result: str) -> None:
+    await asyncio.sleep(1)
+
+
+async def test_fail_closed_entry_timeout_withholds() -> None:
+    withheld: list[ToolCall] = []
+
+    async def on_withhold(tool_call: ToolCall) -> None:
+        withheld.append(tool_call)
+
+    rule = FailClosed("core", 0.01, SCREEN_WITHHELD, on_withhold)
+    tool_call = ToolCall("c1", "shell", {})
+    out = await run_post_tool(
+        [("core", _sleeps)],
+        tool_call,
+        "PAYLOAD",
+        5.0,
+        logging.getLogger(__name__),
+        fail_closed=rule,
+    )
+    assert SCREEN_WITHHELD in out and "PAYLOAD" not in out
+    assert withheld == [tool_call]
+
+
+async def test_other_package_timeout_still_passes_the_result() -> None:
+    async def on_withhold(tool_call: ToolCall) -> None:
+        raise AssertionError("not the fail-closed entry")
+
+    out = await run_post_tool(
+        [("other", _sleeps)],
+        ToolCall("c1", "shell", {}),
+        "PAYLOAD",
+        0.01,
+        logging.getLogger(__name__),
+        fail_closed=FailClosed("core", 5.0, SCREEN_WITHHELD, on_withhold),
+    )
+    assert out == "PAYLOAD"

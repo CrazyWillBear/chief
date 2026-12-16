@@ -235,7 +235,10 @@ class Dispatcher:
             resumed.set()
 
     def resolve_approval(self, message: Message) -> bool:
-        """Consume a message as an approval answer if a card is pending.
+        """Consume a message as an approval answer if it answers a pending card.
+
+        It answers by replying to the card or by numbering it (``yes 2``);
+        ordinary text runs a turn.
 
         Only the owner answers: a stranger's "yes" on a thread with a pending
         card (theirs, or a group's) is never consumed as an approval. Text typed
@@ -254,7 +257,12 @@ class Dispatcher:
         # (queuing behind it is the approval deadlock).
         if self._approvals is None or message.sender != OWNER or message.from_cockpit:
             return False
-        return self._approvals.resolve(message.thread_key, message.text)
+        # Numbered first: "yes 2" replied to a card must not read as a reason.
+        if self._approvals.resolve(message.thread_key, message.text):
+            return True
+        return bool(message.replying_to) and self._approvals.answer_card(
+            message.thread_key, message.replying_to, message.text
+        )
 
     def try_inject(self, message: Message, requeue: Requeue) -> bool:
         """Offer an owner message to its thread's in-flight turn.

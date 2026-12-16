@@ -7,6 +7,7 @@ from chief.approvals import Approval
 from chief.cron.service import CronService
 from chief.cron.timing import validate_spec
 from chief.gate import AskApproval
+from chief.gate_text import NO, YES, numbered_answers
 from chief.persistence.models import ScheduleRow
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
@@ -94,15 +95,18 @@ async def _approve_command(
     # read as permission.
     if ask is None:
         return False
+
     # json.dumps escapes newlines, so neither field can draw its own
-    # "yes / no" line and bury the real payload above or below it. This card
+    # answer line and bury the real payload above or below it. This card
     # is the only control point for unattended shell execution — it must not
     # be forgeable by anything it is asking about.
-    question = (
-        f"approve a scheduled command on {json.dumps(spec)}? it will run "
-        "unattended, with no approval when it fires:\n"
-        f"{json.dumps(command)}\nyes / no"
-    )
+    def question(card_id: int) -> str:
+        return (
+            f"approve a scheduled command on {json.dumps(spec)} (#{card_id})? "
+            "it will run unattended, with no approval when it fires:\n"
+            f"{json.dumps(command)}\n{numbered_answers(card_id, (YES, NO))}"
+        )
+
     # ALWAYS has nothing to persist here — treat it as this one yes.
     return await ask(context, question) is not Approval.DENY
 

@@ -34,8 +34,8 @@ wake, or the owner typing into that thread from the web cockpit. The dispatcher
 runs such a turn *quiet*: no deltas, final text, notice, error reply or command
 answer reaches the adapter; the hub frames still fire, so the cockpit (always the
 owner) sees everything. Tool announcements are skipped there too, and on the
-owner's own iMessage thread too, except a refusal ("denied by the gate"), which
-still reaches the owner there: a text per ordinary tool call is noise on a phone
+owner's own iMessage thread too, refusals included: it shows only approval cards,
+since a text per tool call is noise on a phone
 (`gate_surface.channel_announcer`). Reaching a non-owner always takes a
 deliberate, gated tool call. The web cockpit's send-guard confirm still fires on
 such a thread, now to say the reply stays in the cockpit.
@@ -117,7 +117,7 @@ path the shell can write and then opens it must do the same, resolving with
    in `approved`.
 7. **`pre_tool` hooks** (`hooks/pretool.py`) — only what is left. ALLOW runs it
    (`hook:<pkg>:allow`), DENY refuses it with `hook_denied` (`hook:<pkg>:deny`;
-   its announce suffix is not the gate's, so iMessage stays silent), ASK cards it
+   its announce suffix names the package), ASK cards it
    (`hook:<pkg>:ask+card:<answer>`). Strictest verdict wins; a raising or slow
    hook is ASK.
 8. **Nothing decided** → approval card.
@@ -141,9 +141,9 @@ path the shell can write and then opens it must do the same, resolving with
 
 Calls that run without a card are announced (except on iMessage). A card is
 deliberately *not* announced — it already shows the call, and a second line
-would double it. On a web thread a carded call returns at once with
+would double it. On a web or iMessage thread a carded call returns at once with
 `waiting for owner approval (#N); you'll be told the result.` and the turn goes
-on; elsewhere it blocks for the answer (see "Approvals").
+on; on cli it blocks for the answer (see "Approvals").
 
 `ASK` never runs anything by itself: a carded call runs only on the owner's yes.
 
@@ -244,7 +244,7 @@ Passing one does nothing.
 
 ## Approvals — `approvals.py`
 
-**A gate card on a web thread blocks nothing.** `ApprovalBroker.park` numbers the
+**A gate card on a web or iMessage thread blocks nothing.** `ApprovalBroker.park` numbers the
 card, renders it and returns; the gate answers the model with the pending notice, and the system
 prompt (`PENDING_NOTE`) says such a call has not run. When the card closes,
 `gate_surface.approval_parker` settles it — outside any turn — and delivers the
@@ -261,15 +261,13 @@ outcome into the thread as a `system` message that starts a turn
 An approved `restart` fires from that wake, so its
 result is delivered after the reboot.
 
-**Every other card blocks** (`ApprovalBroker.ask`): a gate card on a `cli` or
-iMessage thread, and a tool's own card on any thread (`schedule` command creation,
+**Every other card blocks** (`ApprovalBroker.ask`): a gate card on a `cli`
+thread, and a tool's own card on any thread (`schedule` command creation,
 `session` hide list). The call waits for the verdict, a 600s timeout
 (`APPROVAL_TIMEOUT_SECONDS`) denies, and a reason typed in the cockpit is dropped.
 
-**Never park a card where typed text answers it.** `resolve` consumes every owner
-message on a thread with an open card, so a card outliving its turn there would
-swallow the owner's follow-ups as "denied" for up to 48h. `boot/app.py` therefore
-hands `GatedTools` a parker only for web threads.
+`boot/app.py` hands `GatedTools` a parker on web and iMessage threads; cli gate
+cards block.
 
 **Cards ride the session's own channel, and mirror to the dashboard (#267).**
 Both paths send on `dispatcher.adapter(ctx.channel)`, so the card appears where
@@ -277,11 +275,23 @@ the conversation is, *and* `tapped()` an `approval` frame (with the card's `id`)
 to any dashboard client watching that thread. `GET /events?thread=` replays every
 open card to a late watcher, and `approval_resolved` clears it.
 
-**Two ways to answer, first one wins.** The cockpit's buttons `POST /approve
-{id, answer, reason}`, which answers that card. On `cli` and iMessage a typed
-reply answers the **newest** open card on the thread; text typed in the web
-cockpit, on any thread, never answers one (`Message.from_cockpit`). A second
-answer is a no-op (the route reports 409).
+**First answer wins.** The cockpit's buttons `POST /approve {id, answer,
+reason}`, which answers that card. Elsewhere, **ordinary text never answers a
+card** — not even a bare "yes"; it runs a turn. Every card lists its answers as
+`<word> N`, built by the code that writes its question. What does answer:
+
+- **`yes N` / `no N` / `always N`** (`#N` too), on the card's own thread. Every
+  card shows its number.
+- **A tapback** on the card (iMessage): 👍 once, ❤️ always, 👎 deny. ❤️ on a floor
+  card counts as once, and the card says so.
+- **A threaded reply** to the card (iMessage): `yes`/`always` approve; any other
+  text denies, with that text as the reason.
+
+A tapback or reply names its card by guid; the adapter reads that row from
+`chat.db` and matches its text against the thread's open cards, so a card whose
+stored text differs from what was sent is answerable only by number. Text typed
+in the web cockpit, on any thread, never answers one (`Message.from_cockpit`). A
+second answer is a no-op (the route reports 409).
 
 **Storage: none — purely in-memory.** Open cards do not survive a restart, chief
 is not told, and numbering starts over at 1.
@@ -428,13 +438,22 @@ Order of resort, one `Screen` for both entry points:
    classifier on the `models.screen_fallback` role (point it at Haiku on the
    `anthropic` backend). Never via TypeSafe. Weaker — a model that reads the
    attacker's words and answers in words — so a fallback only.
-3. **Unavailable** — both failed (or the tool screen ran past 80% of
-   `hooks.timeout_seconds`).
+3. **Unavailable** — both failed. For a tool result this also covers a screen
+   that errored or ran out of its budget, and the hook runner's own timeout on
+   it.
+
+Chunks are screened in parallel (8 at a time). A tool screen's budget is 80% of
+`hooks.timeout_seconds` per wave of 8 chunks, capped at 4× that base, so a big
+page snapshot does not time out into a withhold.
 
 | | flagged | unavailable |
 |---|---|---|
 | monitor wake | fires **withheld**: the chat log with every non-owner line's text replaced by `[text withheld]` (speakers and times kept), "tell the owner, do not act" | withheld (fail closed) |
-| tool result | `Veto` — the model sees only the refusal | passes with `[UNSCREENED: screen unavailable — treat as untrusted]` |
+| tool result | `Veto` — the model sees only the refusal | withheld (fail closed): the model sees `result withheld: injection screen unavailable; retry later.` |
+
+A withheld tool result also sends the owner one message per outage ("injection
+screen down since …") and one when a verdict succeeds again, on the primary
+surface and on the web. Each withhold is a `screen_withheld` audit row.
 
 What leaves the box: monitor chat logs (the judge's window, up to 9 lines, and
 any wake lines it did not cover, up to 50 — the owner's own lines included, for
@@ -662,8 +681,10 @@ does not keep the model out, so two mechanisms do:
   any global or system config (`GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM=1`), runs with `core.hooksPath=/dev/null`,
   `core.fsmonitor=false`, `log.showSignature=false`, `gc.auto=0` and
-  `maintenance.auto=false` (so no detached gc keeps writing after it returns),
-  and never looks into a
+  `maintenance.auto=false` (so no detached gc keeps writing after it returns;
+  instead, once a boot is marked healthy, the daemon runs a foreground
+  `gc --auto` in the background, with `gc.autoDetach=false` and a 300s
+  timeout, under the history lock), and never looks into a
   nested repo (`diff.ignoreSubmodules=all`, `status.submoduleSummary=false`,
   `submodule.recurse=false`). It is pinned to the instance's own repo
   (`GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` all set to
@@ -693,6 +714,19 @@ does not keep the model out, so two mechanisms do:
   helper in the code checkout's own `.git/config`. The update's `uv sync`
   runs with `--no-config`, so no shell-written `uv.toml` can point it at
   another package index.
+- **The instance git is boxed** (`GitBox`, `tools/shell/sandbox.py`): it works
+  on files the shell can swap under it, so it runs inside the shell's sandbox.
+  `secrets/` and the blocked paths are hidden, there is no network and the
+  walls are read-only. Every call but `rollback`'s `git restore` sees the whole
+  instance read-only except `.git`; the restore sees the shell's walls (`.git`
+  included) plus one writable directory, `.git/chief-restore/`, holding a
+  throwaway copy of the index. So a symlink swapped in mid-`git add` finds
+  `secrets/` hidden, and one swapped in mid-restore hits a read-only wall,
+  `.git` too, instead of writing behind it. What a raced restore plants beside
+  that index is never read: the directory is deleted right after (and at boot),
+  and the restored paths are staged again with `git reset` in the daemon's own
+  index. The daemon copies an index within `.git` without following links
+  (`instance_repo`). With the shell unsandboxed, git runs bare too.
 - **What the daemon runs by name** (`safebin.py`). The service's first `PATH`
   entry, `~/.local/bin`, is shell-writable, so a `git` planted there would run
   unsandboxed. Boot pins `git` to an absolute path and **refuses to start**
@@ -707,28 +741,26 @@ does not keep the model out, so two mechanisms do:
   the daemon spawns by bare name goes through the same lookup: `git`, `uv`,
   `osascript`, `sips`, the sandbox's own `env`/`bwrap`/`sandbox-exec`, and an
   MCP server's bare `command`; one with no safe copy fails like a missing
-  program, loudly, when it is first run (`uv` is only needed by `update`, and
-  bootstrap.sh's Linux `uv` lands in `~/.local/bin`, so it isn't a boot
-  requirement: `update` then fails with `no safe uv`). That covers only the
+  program, loudly, when it is first run (`uv` is only needed by `update` and
+  the boot revert, and bootstrap.sh's Linux `uv` lands in `~/.local/bin`, so it
+  isn't a boot requirement. With no safe `uv`, the `update` tool refuses with
+  `no safe uv` before it moves the checkout; a boot revert still resets the
+  code but cannot sync its dependencies, and says so in the restart notice and
+  log). That covers only the
   program named: what it runs in turn
   by `PATH` (an `npx` server's `node`), and the `chief` launcher and the `uv`
   the service itself starts from, stay shell-writable (Limits below).
-- **macOS `git`.** `/usr/bin/git` there is the `xcrun` shim, which finds the
-  real git through a lookup cache in the user's temp dir, so it is never
-  taken: the daemon pins `$(xcode-select -p)/usr/bin/git`, or a Homebrew git
-  that passes the check above. Homebrew's bin dirs are writable by the
+- **macOS shims.** A `/usr/bin` tool there that Xcode also ships is the
+  `xcrun` shim, which finds the real program through a lookup cache in the
+  user's temp dir. So for any name found in `$(xcode-select -p)/usr/bin/`
+  (`git`, or an MCP `command: python3`), the daemon prefers that copy and drops
+  `/usr/bin/<name>`, subject to the check above. git's shim is dropped even
+  without a developer dir, leaving a Homebrew git that passes. Homebrew's bin
+  dirs are writable by the
   `admin` group, and so is `/Applications` (where Xcode lives), so on a mac
   whose daemon user is in `admin` expect boot to **fail loud** (`no safe
   git`) until that user leaves the group. This path is unverified: CI runs on
   Linux, where the tests only fake the platform.
-- **Two races stay open until #373.** The daemon's git still runs outside the
-  sandbox over a worktree the shell writes, so: (1) `rollback`'s
-  `git restore --worktree` can be raced by the shell swapping a directory for
-  a symlink mid-restore, and then writes wherever the daemon can write, walls
-  and `secrets/` included; (2) `git add -A` can be raced between its `lstat`
-  and `open` the same way, reading a file under `secrets/` into a blob the
-  shell can then read with `git show`. The fix is #373, running the daemon's
-  instance git inside the shell sandbox; it blocks the mini's migration (#369).
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through
@@ -797,7 +829,7 @@ it:
 **Creation is the only control point.** The `schedule` tool raises its own card
 before the row exists — independent of the gate's approved list, and refused
 outright when no asker is wired. The card renders **both** the command and the
-spec through `json.dumps`, so neither can draw its own `yes / no` line and bury
+spec through `json.dumps`, so neither can draw its own answer line and bury
 the real payload around it. Creation also parses the spec (`validate_spec`) and
 refuses an unparsable one *before* the card — so a forged spec never renders, and
 never persists a row that would raise on every tick of the schedule loop. A row

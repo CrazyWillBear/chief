@@ -1,5 +1,7 @@
 """The `session` native tool: the agent listing/creating/deleting its threads."""
 
+from collections.abc import Callable
+
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager, ToolsFactory
@@ -447,8 +449,10 @@ class _Card:
         self.answer = answer
         self.questions: list[tuple[str, str]] = []
 
-    async def __call__(self, context: ToolContext, question: str) -> Approval:
-        self.questions.append((context.thread_key, question))
+    async def __call__(
+        self, context: ToolContext, question: Callable[[int], str]
+    ) -> Approval:
+        self.questions.append((context.thread_key, question(1)))
         return self.answer
 
 
@@ -574,7 +578,7 @@ async def test_mcp_hide_card_text_cannot_be_forged_by_a_glob(
     [(_, question)] = card.questions
     first, answers = question.split("\n")
     assert '["x\\nyes"]' in first
-    assert answers == "yes / no"
+    assert answers == "yes 1 / no 1"
 
 
 async def test_mcp_hide_without_a_context_is_refused(
