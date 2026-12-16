@@ -15,8 +15,9 @@ def untrusted(git_dir: Path) -> str | None:
         git_dir: The instance's ``.git``.
 
     Returns:
-        The reason (a symlink, or a ``.git`` file, either of which can lead
-        where the shell writes), or None.
+        The reason, or None: a ``.git`` file, a symlink anywhere in it, or a
+        hard link outside ``objects/`` (each can lead where the shell writes,
+        or give it a second name for a file the daemon trusts).
     """
     if git_dir.is_symlink():
         return ".git is a symlink"
@@ -24,9 +25,16 @@ def untrusted(git_dir: Path) -> str | None:
         return None
     if not git_dir.is_dir():
         return ".git is a file, not the instance's own repo"
-    for entry in os.scandir(git_dir):
-        if entry.is_symlink():
-            return f".git/{entry.name} is a symlink"
+    for folder, dirs, files in os.walk(git_dir):
+        for name in (*dirs, *files):
+            path = Path(folder, name)
+            shown = path.relative_to(git_dir.parent)
+            if path.is_symlink():
+                return f"{shown} is a symlink"
+            # A local clone hard-links its objects; they're content-addressed.
+            if name in files and shown.parts[1] != "objects":
+                if path.lstat().st_nlink > 1:
+                    return f"{shown} is hard-linked"
     return None
 
 

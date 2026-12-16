@@ -57,6 +57,9 @@ def run_git(
             "status.submoduleSummary=false",
             "submodule.recurse=false",
             "log.showSignature=false",
+            # No detached gc or maintenance left writing after git returns.
+            "gc.auto=0",
+            "maintenance.auto=false",
         )
         where += [arg for setting in settings for arg in ("-c", setting)]
         if repo_dir is not None:

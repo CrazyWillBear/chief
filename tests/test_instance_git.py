@@ -287,7 +287,9 @@ async def test_the_daemon_never_reads_the_shells_index(
     assert git(tmp_path, "status", "--porcelain") == ""
 
 
-@pytest.mark.parametrize("link", [".git", ".git/config", "dangling"])
+@pytest.mark.parametrize(
+    "link", [".git", ".git/config", "dangling", ".git/info/exclude", "hardlink"]
+)
 async def test_a_symlinked_git_or_git_entry_turns_history_off(
     tmp_path: Path, link: str
 ) -> None:
@@ -303,6 +305,14 @@ async def test_a_symlinked_git_or_git_entry_turns_history_off(
         (elsewhere / "config").write_text("[core]\n")
         (inst / ".git" / "config").unlink()
         (inst / ".git" / "config").symlink_to(elsewhere / "config")
+    elif link == ".git/info/exclude":
+        git(inst, "init", "-q")
+        (inst / ".git" / "info" / "exclude").unlink(missing_ok=True)
+        (inst / ".git" / "info" / "exclude").symlink_to(tmp_path / "nowhere")
+    elif link == "hardlink":
+        git(inst, "init", "-q")
+        # A second name the shell can write, for the file the daemon trusts.
+        (tmp_path / "config").hardlink_to(inst / ".git" / "config")
     else:
         (inst / ".git").symlink_to(tmp_path / "nowhere")
         # Boot walls .git before the history: a dangling link must not crash it.
@@ -310,7 +320,8 @@ async def test_a_symlinked_git_or_git_entry_turns_history_off(
         assert not (tmp_path / "nowhere").exists()
     history = InstanceHistory(inst)
     await history.ensure()
-    assert history.problem is not None and "symlink" in history.problem
+    expected = "hard-linked" if link == "hardlink" else "symlink"
+    assert history.problem is not None and expected in history.problem
     write(inst, "notes.md")
     assert await history.commit_turn("t1", "x") is None
     assert not (tmp_path / "nowhere").exists()

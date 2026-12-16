@@ -210,7 +210,8 @@ def fast_forward(repo_dir: Path, commit: str) -> str | None:
 def _run(repo_dir: Path, args: tuple[str, ...], timeout: float) -> tuple[int, str, str]:
     """Run git and return its exit code, stdout and stderr."""
     try:
-        result = run_git(repo_dir, *args, timeout=timeout)
+        # Isolated: ~/.gitconfig is the shell's to write (an ext:: or sshCommand).
+        result = run_git(repo_dir, *args, timeout=timeout, isolated=True)
     except subprocess.TimeoutExpired:
         return 1, "", f"git {args[0]} timed out after {timeout:.0f}s"
     return result.returncode, result.stdout, result.stderr

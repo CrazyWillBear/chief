@@ -661,7 +661,9 @@ does not keep the model out, so two mechanisms do:
   can't commit there; only the daemon writes it. The daemon's git also ignores
   any global or system config (`GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM=1`), runs with `core.hooksPath=/dev/null`,
-  `core.fsmonitor=false` and `log.showSignature=false`, and never looks into a
+  `core.fsmonitor=false`, `log.showSignature=false`, `gc.auto=0` and
+  `maintenance.auto=false` (so no detached gc keeps writing after it returns),
+  and never looks into a
   nested repo (`diff.ignoreSubmodules=all`, `status.submoduleSummary=false`,
   `submodule.recurse=false`). It is pinned to the instance's own repo
   (`GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` all set to
@@ -673,29 +675,52 @@ does not keep the model out, so two mechanisms do:
   run that driver outside the sandbox, so its gitlink is unstaged before every
   commit. Boot **fails closed** when the instance's `.git/config` sets
   anything outside `core.*`, can't be read, or `.git` is a file or a symlink,
-  or any entry directly inside it is a symlink (`instance_repo.untrusted`; any
-  of these can lead where the shell writes): history is off and the owner is
+  or anything anywhere inside it is a symlink, or a file outside `objects/` is
+  hard-linked (`instance_repo.untrusted`; a link can lead where the shell
+  writes, and a hard link gives the shell a second, writable name for a file
+  the daemon trusts, such as `.git/config`): history is off and the owner is
   told, until the owner fixes it and restarts. Boot also clears every `*.lock`
   a git killed at its 30s timeout left under `.git` (the single-instance lock
   makes the daemon the only writer), and so does the timeout itself.
   `rollback` never restores a path behind the walls, even from a forged
   commit; a wall is matched both as written and resolved, so a symlinked one
   still counts. The seeding check in `home.py` (`_shipped_before`) runs git in
-  the code checkout with the same isolation.
+  the code checkout with the same isolation, and so does every git `update`
+  and the update check run (`ls-remote`, `fetch`, the fast-forward), since a
+  `~/.gitconfig` the shell wrote could otherwise allow an `ext::` source or
+  set `core.sshCommand`. The flip side: an update source that needs a
+  credential helper from `~/.gitconfig` no longer authenticates; put the
+  helper in the code checkout's own `.git/config`. The update's `uv sync`
+  runs with `--no-config`, so no shell-written `uv.toml` can point it at
+  another package index.
 - **What the daemon runs by name** (`safebin.py`). The service's first `PATH`
   entry, `~/.local/bin`, is shell-writable, so a `git` planted there would run
   unsandboxed. Boot pins `git` to an absolute path and **refuses to start**
-  (`no safe git`) when no copy sits where this user can't write: the resolved
-  file and every directory above it unwritable, e.g. a root-owned `/usr/bin`,
-  never `~/.local/bin` or a user-owned Homebrew. From then on every program
+  (`no safe git`) when no copy sits where the shell can't change it: every
+  directory read on the way to the file (each symlink hop's included) and the
+  file itself neither owned by the daemon's user (the shell runs as that uid,
+  so it could `chmod` a `0555` chain back) nor writable by it (a
+  group-writable dir counts). So a root-owned `/usr/bin`, never
+  `~/.local/bin` or a user-owned Homebrew. The path run is the one found on
+  `PATH`, not its resolved target, so a multi-call binary (busybox's `env`)
+  keeps its name. From then on every program
   the daemon spawns by bare name goes through the same lookup: `git`, `uv`,
   `osascript`, `sips`, the sandbox's own `env`/`bwrap`/`sandbox-exec`, and an
   MCP server's bare `command`; one with no safe copy fails like a missing
   program, loudly, when it is first run (`uv` is only needed by `update`, and
   bootstrap.sh's Linux `uv` lands in `~/.local/bin`, so it isn't a boot
-  requirement: `update` then fails with `no safe uv`). That covers only the program named: what it runs in turn
+  requirement: `update` then fails with `no safe uv`). That covers only the
+  program named: what it runs in turn
   by `PATH` (an `npx` server's `node`), and the `chief` launcher and the `uv`
   the service itself starts from, stay shell-writable (Limits below).
+- **macOS `git`.** `/usr/bin/git` there is the `xcrun` shim, which finds the
+  real git through a lookup cache in the user's temp dir, so it is never
+  taken: the daemon pins `$(xcode-select -p)/usr/bin/git`, or a Homebrew git
+  that passes the check above. Homebrew's bin dirs are writable by the
+  `admin` group, and so is `/Applications` (where Xcode lives), so on a mac
+  whose daemon user is in `admin` expect boot to **fail loud** (`no safe
+  git`) until that user leaves the group. This path is unverified: CI runs on
+  Linux, where the tests only fake the platform.
 - **Two races stay open until #373.** The daemon's git still runs outside the
   sandbox over a worktree the shell writes, so: (1) `rollback`'s
   `git restore --worktree` can be raced by the shell swapping a directory for

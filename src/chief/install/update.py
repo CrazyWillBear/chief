@@ -41,7 +41,8 @@ def sync_deps(repo_dir: Path) -> str | None:
     """
     try:
         result = subprocess.run(
-            [exe("uv"), "sync", "--frozen"],
+            # uv's user config is the shell's to write (an index to install from).
+            [exe("uv"), "sync", "--frozen", "--no-config"],
             cwd=repo_dir,
             timeout=SYNC_TIMEOUT_SECONDS,
             capture_output=True,

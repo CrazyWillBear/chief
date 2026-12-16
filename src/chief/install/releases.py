@@ -227,8 +227,13 @@ def write_lock_version(lock: Path, version: Version) -> None:
 
 def _git(repo_dir: Path | None, *args: str, no_prompt: bool = False) -> str | None:
     try:
+        # Isolated: ~/.gitconfig is the shell's to write (an ext:: or sshCommand).
         result = run_git(
-            repo_dir, *args, timeout=GIT_TIMEOUT_SECONDS, no_prompt=no_prompt
+            repo_dir,
+            *args,
+            timeout=GIT_TIMEOUT_SECONDS,
+            no_prompt=no_prompt,
+            isolated=True,
         )
     except subprocess.TimeoutExpired:
         return None
