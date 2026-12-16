@@ -71,8 +71,8 @@ from chief.skills import SkillLibrary
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
+from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
-from chief.tools.shell.sandbox import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.service import ShellGuard, ShellService, guarded_runner
 
 logger = logging.getLogger(__name__)

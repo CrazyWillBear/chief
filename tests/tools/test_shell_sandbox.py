@@ -27,10 +27,10 @@ from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.network import NetworkRules
+from chief.tools.shell.notice import SandboxNotice
 from chief.tools.shell.sandbox import (
     SANDBOXED_ENV,
     Sandbox,
-    SandboxNotice,
     blocked_dirs,
     build_sandbox,
     sandbox_prefix,
