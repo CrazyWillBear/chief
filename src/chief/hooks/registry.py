@@ -1,6 +1,6 @@
 """HookRegistry: package-tagged agent-loop hook registrations.
 
-Five kinds, each an async callable a package registers under its name:
+Six kinds, each an async callable a package registers under its name:
 
 - ``pre_turn`` ``(turn) -> str | None`` — context added to every turn
 - ``session_start`` ``(turn) -> str | None`` — context on a thread's first turn
@@ -9,6 +9,8 @@ Five kinds, each an async callable a package registers under its name:
   result before the model sees it (:mod:`chief.hooks.posttool`)
 - ``pre_tool`` ``(call, context, turn) -> Verdict | None`` — decides a
   gray-zone call before the card (:mod:`chief.hooks.pretool`)
+- ``scope`` ``(call, context) -> str | None`` — the value an "always" rule for
+  one of the package's tools is for (:mod:`chief.hooks.scope`)
 
 A package can also register owner slash ``command``s; boot hands them to the
 :class:`chief.commands.CommandSet` (a built-in name is never replaced).
@@ -28,6 +30,7 @@ from typing import Any
 from chief.hooks.context import TurnContext, TurnResult
 from chief.hooks.posttool import PostToolHook
 from chief.hooks.pretool import PreToolHook
+from chief.hooks.scope import ScopeHook
 
 PreTurnHook = Callable[[TurnContext], Awaitable[str | None]]
 SessionStartHook = Callable[[TurnContext], Awaitable[str | None]]
@@ -46,6 +49,7 @@ class HookRegistry:
         self._post_turn: list[tuple[str, PostTurnHook]] = []
         self._post_tool: list[tuple[str, PostToolHook]] = []
         self._pre_tool: list[tuple[str, PreToolHook]] = []
+        self._scope: dict[str, ScopeHook] = {}
         self._commands: list[tuple[str, str, CommandHook]] = []
 
     def register_pre_turn(self, package: str, fn: PreTurnHook) -> None:
@@ -93,6 +97,15 @@ class HookRegistry:
         """
         self._pre_tool.append((package, fn))
 
+    def register_scope(self, package: str, fn: ScopeHook) -> None:
+        """Register a package's one ``scope`` hook; the last one wins.
+
+        Args:
+            package: Name of the contributing package.
+            fn: The hook callable.
+        """
+        self._scope[package] = fn
+
     def register_command(self, package: str, name: str, fn: CommandHook) -> None:
         """Register an owner slash command.
 
@@ -122,6 +135,10 @@ class HookRegistry:
     def pre_tool(self) -> list[tuple[str, PreToolHook]]:
         """Return the ``pre_tool`` hooks as ``(package, hook)``, by package name."""
         return sorted(self._pre_tool, key=lambda entry: entry[0])
+
+    def scope(self, package: str) -> ScopeHook | None:
+        """Return a package's ``scope`` hook, or None."""
+        return self._scope.get(package)
 
     def commands(self) -> list[tuple[str, str, CommandHook]]:
         """Return the commands as ``(package, name, handler)``, by package name."""
@@ -204,6 +221,18 @@ class PackageHookRegistrar:
             ``fn`` unchanged, so this works as a decorator.
         """
         self._registry.register_pre_tool(self._package, fn)
+        return fn
+
+    def scope(self, fn: ScopeHook) -> ScopeHook:
+        """Register this package's ``scope`` hook.
+
+        Args:
+            fn: The hook callable.
+
+        Returns:
+            ``fn`` unchanged, so this works as a decorator.
+        """
+        self._registry.register_scope(self._package, fn)
         return fn
 
     def command(self, name: str) -> Callable[[CommandHook], CommandHook]:

@@ -82,7 +82,11 @@ def test_command_parts_strips_keywords_and_assignments() -> None:
         ["gh", "pr", "view"],
         ["cat"],
     ]
-    assert command_parts("if true; then curl x; fi") == [["true"], ["curl", "x"], ["fi"]]
+    assert command_parts("if true; then curl x; fi") == [
+        ["true"],
+        ["curl", "x"],
+        ["fi"],
+    ]
 
 
 @pytest.mark.parametrize("command", ["echo $(curl x)", "echo `curl x`", "echo 'oops"])
@@ -113,7 +117,7 @@ def test_part_key(words: list[str], key: str) -> None:
         ">x curl y",
         "2>x curl y",
         "$PROG y",
-        'git push ${A:- #}; curl y',
+        "git push ${A:- #}; curl y",
     ],
 )
 def test_command_parts_gives_up_where_a_program_could_hide(command: str) -> None:
