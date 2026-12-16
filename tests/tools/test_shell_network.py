@@ -4,7 +4,12 @@ from typing import Any
 
 import pytest
 
-from chief.tools.shell.network import CORE_NETWORK_COMMANDS, NetworkRules
+from chief.tools.shell.network import (
+    CORE_NETWORK_COMMANDS,
+    NetworkRules,
+    command_parts,
+    part_key,
+)
 
 
 @pytest.mark.parametrize(
@@ -67,3 +72,55 @@ def test_failed() -> None:
     assert not rules.failed(_result(0, unresolved))
     assert not rules.failed(_result(1, "No such file"))
     assert NetworkRules(errors=("boom",)).failed(_result(1, "BOOM"))
+
+
+def test_command_parts_strips_keywords_and_assignments() -> None:
+    assert command_parts("git push origin x") == [["git", "push", "origin", "x"]]
+    assert command_parts("A=1 cd r && git push; gh pr view | cat") == [
+        ["cd", "r"],
+        ["git", "push"],
+        ["gh", "pr", "view"],
+        ["cat"],
+    ]
+    assert command_parts("if true; then curl x; fi") == [["true"], ["curl", "x"], ["fi"]]
+
+
+@pytest.mark.parametrize("command", ["echo $(curl x)", "echo `curl x`", "echo 'oops"])
+def test_command_parts_gives_up_on_what_it_cannot_read(command: str) -> None:
+    assert command_parts(command) is None
+
+
+@pytest.mark.parametrize(
+    ("words", "key"),
+    [
+        (["git", "push", "origin"], "git push"),
+        (["/usr/bin/curl", "https://x"], "curl"),
+        (["python3", "x.py"], "python3"),
+        (["gh", "pr", "create"], "gh pr"),
+    ],
+)
+def test_part_key(words: list[str], key: str) -> None:
+    assert part_key(words) == key
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Each would run a program no part names.
+        "git push;>x curl y",
+        "cat <(curl x)",
+        "tee >(curl x)",
+        ">x curl y",
+        "2>x curl y",
+        "$PROG y",
+        'git push ${A:- #}; curl y',
+    ],
+)
+def test_command_parts_gives_up_where_a_program_could_hide(command: str) -> None:
+    assert command_parts(command) is None
+
+
+def test_command_parts_reads_plain_redirects_and_comments() -> None:
+    assert command_parts("git push 2>&1  # publish") == [
+        ["git", "push", "2", ">&", "1"]
+    ]

@@ -60,6 +60,94 @@ _KEYWORDS = frozenset(
 )
 
 
+# A second word that reads as a subcommand, so a rule can name it.
+_SUBCOMMAND = re.compile(r"[a-z][a-z0-9-]*")
+# What the lexer groups into one token, and the groups that only redirect.
+_PUNCTUATION = frozenset("();<>|&")
+_REDIRECTS = frozenset((">&", "<&", "&>", "&>>", ">|"))
+# What a cut comment must not hold: it could end a quote or start a program.
+_HIDING = _SEPARATORS | frozenset("'\"")
+
+
+def command_parts(command: str) -> list[list[str]] | None:
+    """Split a command line into the words of each program it runs.
+
+    Stricter than :meth:`NetworkRules.known`, since a rule grants the network:
+    anything that could hide a program from the split gives up.
+
+    Args:
+        command: The command line.
+
+    Returns:
+        Each part's words, keywords and assignments stripped; None for a
+        command with a substitution or one that can't be read for sure.
+    """
+    if "$(" in command or "`" in command:
+        return None
+    # A "#" the shell would not read as a comment must not cut a program off.
+    if any(set(cut) & _HIDING for cut in _COMMENT.findall(command)):
+        return None
+    segments = _segments(command)
+    if segments is None or any(map(_hides, (w for part in segments for w in part))):
+        return None
+    parts = [words for words in map(_program_words, segments) if words]
+    # A redirect or a variable where the program goes names no program.
+    if any(
+        "$" in words[0] or words[0].isdigit() or set(words[0]) <= _PUNCTUATION
+        for words in parts
+    ):
+        return None
+    return parts
+
+
+def part_key(words: list[str]) -> str:
+    """Name a command part as a rule does: the program, plus its subcommand.
+
+    Args:
+        words: One part's words, as :func:`command_parts` gives them.
+
+    Returns:
+        ``program`` or ``program subcommand``.
+    """
+    program = os.path.basename(words[0])
+    if len(words) > 1 and _SUBCOMMAND.fullmatch(words[1]):
+        return f"{program} {words[1]}"
+    return program
+
+
+def _segments(command: str) -> list[list[str]] | None:
+    """Lex a command line into the words between separators; None if unlexable."""
+    lines = _COMMENT.sub("", command).replace("\n", ";")
+    lexer = shlex.shlex(lines, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if not set(token) <= _SEPARATORS or not token:
+            segments[-1].append(token)
+        else:
+            segments.append([])
+    return segments
+
+
+def _hides(word: str) -> bool:
+    """Whether a token glues a separator to a redirect, as in ``;>`` or ``<(``."""
+    chars = set(word)
+    if not word or not chars <= _PUNCTUATION or word in _REDIRECTS:
+        return False
+    return bool(chars & _SEPARATORS and chars & frozenset("<>"))
+
+
+def _program_words(words: list[str]) -> list[str]:
+    """Drop the shell keywords and assignments ahead of the program."""
+    while words and (words[0] in _KEYWORDS or _ASSIGNMENT.match(words[0])):
+        words = words[2:] if words[:2] == ["time", "-p"] else words[1:]
+    return words
+
+
 @dataclass(frozen=True)
 class NetworkRules:
     """The commands and error texts that mark a shell call as needing network."""
@@ -76,26 +164,10 @@ class NetworkRules:
         Returns:
             True on a match; False too for a line that can't be lexed.
         """
-        lines = _COMMENT.sub("", command).replace("\n", ";")
-        lexer = shlex.shlex(lines, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        try:
-            tokens = list(lexer)
-        except ValueError:
-            return False
-        segment: list[str] = []
-        for token in (*tokens, ";"):
-            if not set(token) <= _SEPARATORS or not token:
-                segment.append(token)
-                continue
-            if self._matches(segment):
-                return True
-            segment = []
-        return False
+        return any(self._matches(words) for words in _segments(command) or ())
 
     def _matches(self, words: list[str]) -> bool:
-        while words and (words[0] in _KEYWORDS or _ASSIGNMENT.match(words[0])):
-            words = words[2:] if words[:2] == ["time", "-p"] else words[1:]
+        words = _program_words(words)
         if not words:
             return False
         words = [os.path.basename(words[0].lstrip("`")), *words[1:]]
