@@ -14,30 +14,17 @@ from pathlib import Path
 
 from chief.gitrun import run_git
 from chief.home import code_dir
-from chief.instance_repo import clear_locks, untrusted, wall_paths
+from chief.instance_repo import (
+    IGNORED,
+    NEVER_RESTORED,
+    clear_locks,
+    untrusted,
+    wall_paths,
+)
 
 logger = logging.getLogger(__name__)
 
 GIT_TIMEOUT = 30.0
-#: Read positions that only move forward: restoring one replays what was handled.
-NEVER_RESTORED = ("imessage_cursor*",)
-#: Private, noisy or rebuildable instance files that history never holds.
-IGNORED = (
-    "secrets/",
-    "*.db",
-    "*.db-*",
-    "*.sqlite*",
-    "*.sock",
-    "*.log",
-    "data/chief.lock",
-    "data/audit.jsonl",
-    "__pycache__/",
-    ".venv/",
-    ".cache/",
-    "*_cache/",
-    "node_modules/",
-    *NEVER_RESTORED,
-)
 # No dependence on the box's global git identity or signing setup.
 _AS_CHIEF = (
     "-c",

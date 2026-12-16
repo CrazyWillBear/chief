@@ -12,6 +12,7 @@ from chief.config import Config
 from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_git import InstanceHistory
+from chief.instance_repo import IGNORED, NEVER_RESTORED
 
 
 def git(root: Path, *args: str) -> str:
@@ -107,8 +108,7 @@ async def test_the_imessage_cursor_is_never_tracked(
 async def test_rollback_never_restores_a_cursor_an_older_box_tracked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    current = instance_git.IGNORED
-    older = tuple(p for p in current if p not in instance_git.NEVER_RESTORED)
+    older = tuple(p for p in IGNORED if p not in NEVER_RESTORED)
     monkeypatch.setattr(instance_git, "IGNORED", older)
     history = InstanceHistory(tmp_path)
     await history.ensure()
@@ -118,7 +118,7 @@ async def test_rollback_never_restores_a_cursor_an_older_box_tracked(
     write(tmp_path, "notes.md", "v2")
     sha = await history.commit_turn("t1", "two")
     assert sha
-    monkeypatch.setattr(instance_git, "IGNORED", current)
+    monkeypatch.setattr(instance_git, "IGNORED", IGNORED)
     history = InstanceHistory(tmp_path)
     await history.ensure()
     write(tmp_path, "data/imessage_cursor", "9")
