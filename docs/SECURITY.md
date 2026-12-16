@@ -697,13 +697,15 @@ does not keep the model out, so two mechanisms do:
   on files the shell can swap under it, so it runs inside the shell's sandbox.
   `secrets/` and the blocked paths are hidden, there is no network and the
   walls are read-only. Every call but `rollback`'s `git restore` sees the whole
-  instance read-only except `.git`; the restore sees the shell's walls with
-  `.git` writable. So a symlink swapped in mid-`git add` finds `secrets/`
-  hidden, and one swapped in mid-restore hits a read-only wall instead of
-  writing behind it. With the shell unsandboxed, git runs bare too. What is
-  left: a raced restore can still put history content inside `.git`. That
-  content is at most shell-authored, every instance git is boxed, and boot's
-  `core.*`-only config check still applies.
+  instance read-only except `.git`; the restore sees the shell's walls (`.git`
+  included) plus one writable directory, `.git/chief-restore/`, holding a
+  throwaway copy of the index. So a symlink swapped in mid-`git add` finds
+  `secrets/` hidden, and one swapped in mid-restore hits a read-only wall,
+  `.git` too, instead of writing behind it. What a raced restore plants beside
+  that index is never read: the directory is deleted right after (and at boot),
+  and the restored paths are staged again with `git reset` in the daemon's own
+  index. The daemon copies an index within `.git` without following links
+  (`instance_repo`). With the shell unsandboxed, git runs bare too.
 - **What the daemon runs by name** (`safebin.py`). The service's first `PATH`
   entry, `~/.local/bin`, is shell-writable, so a `git` planted there would run
   unsandboxed. Boot pins `git` to an absolute path and **refuses to start**

@@ -288,6 +288,37 @@ async def test_the_daemon_never_reads_the_shells_index(
     assert git(tmp_path, "status", "--porcelain") == ""
 
 
+async def test_the_index_copy_never_follows_a_link(
+    tmp_path: Path,
+) -> None:
+    inst, victim = tmp_path / "inst", tmp_path / "victim"
+    inst.mkdir()
+    victim.write_text("key")
+    history = InstanceHistory(inst)
+    await history.ensure()
+    (inst / ".git" / "chief-index.copy").symlink_to(victim)
+    write(inst, "notes.md")
+
+    assert await history.commit_turn("t1", "note")
+
+    assert victim.read_text() == "key"
+    assert not (inst / ".git" / "index").is_symlink()
+    assert git(inst, "status", "--porcelain") == ""
+
+
+async def test_a_killed_restores_leftovers_do_not_turn_history_off(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, ".git/chief-restore/index.lock")
+    (tmp_path / ".git/chief-restore/planted").symlink_to(tmp_path / "nowhere")
+    later = InstanceHistory(tmp_path)
+
+    await later.ensure()
+
+    assert later.problem is None
+    assert not (tmp_path / ".git/chief-restore").exists()
+
+
 @pytest.mark.parametrize(
     "link", [".git", ".git/config", "dangling", ".git/info/exclude", "hardlink"]
 )

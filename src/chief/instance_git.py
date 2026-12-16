@@ -5,8 +5,6 @@ Only the instance, never the code checkout — see :class:`InstanceHistory`.
 
 import asyncio
 import logging
-import os
-import shutil
 import subprocess
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
@@ -14,9 +12,12 @@ from pathlib import Path
 from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_repo import (
-    IGNORED,
     clear_locks,
+    drop_restore_index,
     exclude_ignored,
+    publish_index,
+    restore_index,
+    unstage_unsafe,
     untrusted,
     wall_paths,
 )
@@ -155,22 +156,21 @@ class InstanceHistory:
         saved = self._git("diff", "--quiet", "--ignore-submodules", "HEAD", quiet=(1,))
         if saved is None or saved.returncode != 0:
             return "error: could not save the current edits; nothing restored"
-        # --staged with --worktree also deletes what did not exist at the source.
-        restored = self._git(
-            "restore",
-            f"--source={found.stdout.strip()}^",
-            "--staged",
-            "--worktree",
-            "--",
+        source = f"{found.stdout.strip()}^"
+        paths = (
             path or ".",
             # Defense in depth: a forged commit can't write behind the walls.
             *(f":(exclude,literal,icase){wall}" for wall in self._walls),
-            restore=True,
         )
+        restored = self._restore_worktree(source, paths)
         if restored is None or restored.returncode != 0:
             reason = restored.stderr.strip() if restored else "git failed"
             return f"error: could not restore: {reason}"
-        self._unstage_unsafe()
+        # The restore's index is thrown away; stage the same paths in our own.
+        staged = self._git("reset", "--quiet", source, "--", *paths)
+        if staged is None or staged.returncode != 0:
+            return "error: restored the files but could not commit them"
+        unstage_unsafe(self._git)
         if not self._staged():
             return "nothing to restore"
         what = path or "instance"
@@ -178,8 +178,31 @@ class InstanceHistory:
             return "error: restored the files but could not commit them"
         return f"restored {path or 'the instance'} to before {commit}"
 
+    def _restore_worktree(
+        self, source: str, paths: Sequence[str]
+    ) -> "subprocess.CompletedProcess[str] | None":
+        """Write ``paths`` as of ``source`` into the worktree."""
+        git_dir = self._root / ".git"
+        try:
+            with restore_index(git_dir, git_dir / _INDEX) as index:
+                # --staged with --worktree also deletes what the source lacks.
+                return self._git(
+                    "restore",
+                    f"--source={source}",
+                    "--staged",
+                    "--worktree",
+                    "--",
+                    *paths,
+                    restore_to=index,
+                )
+        except OSError:
+            logger.exception("could not set up a restore in %s", self._root)
+            return None
+
     def _ensure(self) -> None:
         try:
+            # A killed restore's leftovers, which may hold links.
+            drop_restore_index(self._root / ".git")
             # A link may lead where the shell can write.
             if problem := untrusted(self._root / ".git"):
                 self._off(problem)
@@ -212,28 +235,13 @@ class InstanceHistory:
     def _commit_all(self, message: str) -> str | None:
         # One unaddable entry (a nested repo with no commit) must not stop the rest.
         self._git("add", "-A", "--ignore-errors")
-        self._unstage_unsafe()
+        unstage_unsafe(self._git)
         return self._commit(message) if self._staged() else None
 
     def _off(self, problem: str) -> None:
         logger.error("instance history is off in %s: %s", self._root, problem)
         self.problem = problem
         self._enabled = False
-
-    def _unstage_unsafe(self) -> None:
-        # A .gitignore negation outranks info/exclude; command-line patterns don't.
-        excludes = (f"--exclude={pattern}" for pattern in IGNORED)
-        found = self._git("ls-files", "-z", "--cached", "--ignored", *excludes)
-        paths = [p for p in found.stdout.split("\0") if p] if found else []
-        # A nested repo is a gitlink; once tracked, git checks its status, which
-        # runs that repo's own (shell-written) config.
-        staged = self._git("ls-files", "-z", "--stage")
-        for entry in staged.stdout.split("\0") if staged else ():
-            mode, _, name = entry.partition("\t")
-            if mode.startswith("160000 "):
-                paths.append(name)
-        if paths:
-            self._git("--literal-pathspecs", "rm", "--cached", "-f", "-q", "--", *paths)
 
     def _staged(self) -> bool:
         diff = self._git("diff", "--cached", "--quiet", quiet=(1,))
@@ -243,39 +251,36 @@ class InstanceHistory:
         done = self._git(*_AS_CHIEF, "commit", "--quiet", "-m", message, *flags)
         if done is None or done.returncode != 0:
             return None
-        # The shell's own git status reads .git/index; the daemon never does.
-        git_dir = self._root / ".git"
-        try:
-            shutil.copyfile(git_dir / _INDEX, git_dir / f"{_INDEX}.copy")
-            os.replace(git_dir / f"{_INDEX}.copy", git_dir / "index")
-        except OSError:
-            logger.warning("could not copy the index for the shell's git status")
+        publish_index(self._root / ".git", self._root / ".git" / _INDEX)
         sha = self._git("rev-parse", "--short", "HEAD")
         return sha.stdout.strip() if sha else None
 
     def _git(
-        self, *args: str, quiet: tuple[int, ...] = (), restore: bool = False
+        self,
+        *args: str,
+        quiet: tuple[int, ...] = (),
+        restore_to: Path | None = None,
     ) -> "subprocess.CompletedProcess[str] | None":
         """Run git in the instance, logging any failure.
 
         Args:
             *args: Arguments to ``git``.
             quiet: Non-zero exit codes that are answers, not failures.
-            restore: Run where the worktree is writable, outside the walls.
+            restore_to: A restore's index: run where the worktree is writable.
 
         Returns:
             The completed process, or None when git could not run.
         """
         try:
-            # Boxed like the shell: secrets hidden, walls read-only, only .git
-            # writable outside the restore.
+            # Boxed like the shell: secrets hidden, walls read-only.
+            own = self._root.absolute() / ".git" / _INDEX
             done = run_git(
                 self._root,
                 *args,
                 timeout=GIT_TIMEOUT,
                 isolated=True,
-                index=self._root.absolute() / ".git" / _INDEX,
-                wrap=self._box.restore if restore else self._box.commit,
+                index=restore_to.absolute() if restore_to else own,
+                wrap=self._box.restore if restore_to else self._box.commit,
             )
         except subprocess.TimeoutExpired:
             logger.exception("git %s timed out in %s", args, self._root)

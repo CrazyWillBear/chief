@@ -2,8 +2,14 @@
 
 import logging
 import os
-from collections.abc import Sequence
+import shutil
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from subprocess import CompletedProcess
+
+from chief.tools.nofollow import open_resolved, real_path
+from chief.tools.shell.sandbox import RESTORE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +98,104 @@ def exclude_ignored(git_dir: Path) -> None:
     if missing:
         gap = "\n" if text and not text.endswith("\n") else ""
         exclude.write_text(text + gap + "\n".join(missing) + "\n")
+
+
+def unstage_unsafe(git: Callable[..., "CompletedProcess[str] | None"]) -> None:
+    """Drop from the index what history must never hold.
+
+    Args:
+        git: Runs one git command in the instance; None when it could not.
+    """
+    # A .gitignore negation outranks info/exclude; command-line patterns don't.
+    excludes = (f"--exclude={pattern}" for pattern in IGNORED)
+    found = git("ls-files", "-z", "--cached", "--ignored", *excludes)
+    paths = [p for p in found.stdout.split("\0") if p] if found else []
+    # A nested repo is a gitlink; once tracked, git checks its status, which
+    # runs that repo's own (shell-written) config.
+    staged = git("ls-files", "-z", "--stage")
+    for entry in staged.stdout.split("\0") if staged else ():
+        mode, _, name = entry.partition("\t")
+        if mode.startswith("160000 "):
+            paths.append(name)
+    if paths:
+        git("--literal-pathspecs", "rm", "--cached", "-f", "-q", "--", *paths)
+
+
+def publish_index(git_dir: Path, index: Path) -> None:
+    """Show the daemon's index to the shell's own ``git status``. Never raises.
+
+    Args:
+        git_dir: The instance's ``.git``.
+        index: The daemon's index, inside it.
+    """
+    # The shell's git reads .git/index; the daemon never does.
+    copy = index.with_name(f"{index.name}.copy")
+    try:
+        _copy_index(index, copy)
+        os.replace(copy, git_dir / "index")
+    except OSError:
+        logger.warning("could not copy the index for the shell's git status")
+
+
+def _copy_index(source: Path, target: Path) -> None:
+    """Copy an index inside ``.git``, following no link at either end.
+
+    Args:
+        source: The index to copy.
+        target: Replaced by a new file; a link there is removed, not followed.
+
+    Raises:
+        OSError: ``source`` is missing or a link, or ``target`` can't be made.
+    """
+    source, target = (real_path(p.parent) / p.name for p in (source, target))
+    target.unlink(missing_ok=True)
+    create = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    with (
+        os.fdopen(open_resolved(source, os.O_RDONLY), "rb") as read,
+        os.fdopen(open_resolved(target, create), "wb") as write,
+    ):
+        shutil.copyfileobj(read, write)
+        write.flush()
+        # Git trusts a file's stat unless it is as new as the index, so keep the age.
+        stat = os.fstat(read.fileno())
+        os.utime(write.fileno(), ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
+def drop_restore_index(git_dir: Path) -> None:
+    """Delete what a restore left in its directory, following no link.
+
+    Args:
+        git_dir: The instance's ``.git``; nothing happens if it is a link.
+    """
+    if not git_dir.is_symlink():
+        shutil.rmtree(git_dir / RESTORE_DIR, ignore_errors=True)
+
+
+@contextmanager
+def restore_index(git_dir: Path, index: Path) -> Iterator[Path]:
+    """A throwaway copy of ``index`` for one restore, gone on exit.
+
+    A restore can be raced into writing anything beside its index, so nothing
+    in that directory is read again.
+
+    Args:
+        git_dir: The instance's ``.git``.
+        index: The index to start from.
+
+    Yields:
+        The copy.
+
+    Raises:
+        OSError: The copy could not be made.
+    """
+    drop_restore_index(git_dir)
+    try:
+        (git_dir / RESTORE_DIR).mkdir()
+        copy = git_dir / RESTORE_DIR / "index"
+        _copy_index(index, copy)
+        yield copy
+    finally:
+        drop_restore_index(git_dir)
 
 
 def wall_paths(root: Path, walls: Sequence[Path]) -> list[str]:

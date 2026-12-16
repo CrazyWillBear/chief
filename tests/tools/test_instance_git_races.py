@@ -10,6 +10,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import pytest
+
 from chief.boot.walls import prepare_read_only
 from chief.config import Config
 from chief.instance_git import InstanceHistory
@@ -134,6 +136,7 @@ def _runs(inst: Path, prefix: tuple[str, ...], command: str) -> tuple[bool, str]
 async def test_live_git_box_walls(tmp_path: Path) -> None:
     inst, _, read_only = await _instance(tmp_path)
     box = _box(inst, read_only)
+    (inst / ".git" / "chief-restore").mkdir()
 
     for prefix, worktree in ((box.commit, False), (box.restore, True)):
         assert prefix
@@ -141,7 +144,8 @@ async def test_live_git_box_walls(tmp_path: Path) -> None:
         assert _runs(inst, prefix, "echo x > notes.md")[0] is worktree
         assert not _runs(inst, prefix, "echo x > classifiers/x")[0]
         assert not _runs(inst, prefix, "echo x > config.yaml")[0]
-        assert _runs(inst, prefix, "echo x > .git/probe")[0]
+        assert _runs(inst, prefix, "echo x > .git/probe")[0] is not worktree
+        assert _runs(inst, prefix, "echo x > .git/chief-restore/probe")[0]
 
 
 async def test_live_probe_sandbox_builds_the_git_box(tmp_path: Path) -> None:
@@ -173,7 +177,11 @@ async def test_live_add_race_never_commits_a_secret(tmp_path: Path) -> None:
     assert KEY not in _objects(inst)
 
 
-async def test_live_restore_race_never_writes_behind_a_wall(tmp_path: Path) -> None:
+# .git too: the daemon writes there unboxed, through whatever link it finds.
+@pytest.mark.parametrize("wall", ["classifiers", ".git"])
+async def test_live_restore_race_never_writes_behind_a_wall(
+    tmp_path: Path, wall: str
+) -> None:
     inst, history, read_only = await _instance(tmp_path)
     (inst / "d").mkdir()
     commits = []
@@ -182,8 +190,8 @@ async def test_live_restore_race_never_writes_behind_a_wall(tmp_path: Path) -> N
         commits.append(await history.commit_turn("t", "turn"))
     _, second, third = commits
     assert second and third
-    behind = inst / "classifiers" / "p.md"
-    target = str(inst / "classifiers")
+    behind = inst / wall / "p.md"
+    target = str(inst / wall)
     async with _swapping(inst, read_only, _RESTORE_SWAP, target):
         deadline = time.monotonic() + RACE_SECONDS
         turn, restored = 0, False

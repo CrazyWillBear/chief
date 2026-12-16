@@ -42,6 +42,8 @@ logger = logging.getLogger("chief.tools.shell.sandbox")
 #: missing one (bwrap hides even the names under ``secrets/``).
 SANDBOXED_ENV = "CHIEF_SANDBOXED"
 _PROBE_TIMEOUT_SECONDS = 5.0
+#: The one directory under ``.git`` a restore may write: its throwaway index.
+RESTORE_DIR = "chief-restore"
 
 
 def blocked_dirs(raw_paths: Sequence[str]) -> tuple[Path, ...]:
@@ -124,7 +126,8 @@ class GitBox:
     """The argv prefixes the daemon's instance git runs in; ``()`` runs it bare.
 
     ``commit`` is for every call but a restore: the instance is read-only except
-    ``.git``. ``restore`` leaves the worktree writable, outside the walls.
+    ``.git``. ``restore`` leaves the worktree writable, outside the walls, and
+    of ``.git`` only :data:`RESTORE_DIR`.
     """
 
     commit: tuple[str, ...] = ()
@@ -138,7 +141,7 @@ def git_box(
     strip_env: Sequence[str],
     read_only: Sequence[Path],
 ) -> GitBox:
-    """Wall the daemon's git off the way the shell is, with ``.git`` writable.
+    """Wall the daemon's git off the way the shell is.
 
     Args:
         root: The instance dir.
@@ -158,7 +161,8 @@ def git_box(
     prefix = partial(sandbox_prefix, hidden, sockets, strip_env)
     return GitBox(
         commit=prefix(read_only=(*walls, root), writable=(git_dir,)),
-        restore=prefix(read_only=walls),
+        # A restore writes where a swapped link leads, and the daemon trusts .git.
+        restore=prefix(read_only=(*walls, git_dir), writable=(git_dir / RESTORE_DIR,)),
     )
 
 
