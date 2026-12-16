@@ -11,6 +11,7 @@ from chief.adapters.base import SYSTEM, Adapter, Message
 from chief.agent.manager import SessionManager
 from chief.approvals import Answer, Approval, ApprovalBroker, Settled
 from chief.audit import AuditLog
+from chief.config import AlwaysScope
 from chief.dispatch import Dispatcher
 from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
 from chief.gate_policy import CORE_APPROVED, Decision, GatePolicy
@@ -1219,3 +1220,63 @@ async def test_never_shell_is_not_run_at_all(tmp_path: Path) -> None:
     net = _Net(tmp_path, never=frozenset({"shell"}))
     assert await net.gate.dispatch(_SHELL) == never_denied("shell")
     assert net.runs == []
+
+
+# ---- scoped rules -----------------------------------------------------------------
+
+
+def _call(name: str, **arguments: object) -> ToolCall:
+    return ToolCall(id="1", name=name, arguments=arguments)
+
+
+def test_rule_for_renders_the_arguments_the_scope_names() -> None:
+    policy = GatePolicy(
+        always_scope={
+            "t": AlwaysScope(args=("item", "command")),
+            "p": AlwaysScope(hook="playwright"),
+        }
+    )
+    call = _call("t", command="x", item="A")
+    assert policy.rule_for(call, None) == 't(item="A", command="x")'
+    assert policy.rule_for(_call("t", item="A"), None) == 't(item="A", command=null)'
+    assert policy.rule_for(_call("p"), "site=a") == "p(site=a)"
+    assert policy.rule_for(_call("p"), None) is None
+    assert policy.rule_for(_call("send_email", to="a"), None) == "send_email"
+
+
+def test_saved_rule_matches_only_the_exact_values() -> None:
+    policy = GatePolicy(
+        always_scope={"t": AlwaysScope(args=("item", "command"))},
+        approved={"other"},
+    )
+    policy.allow_always('t(item="A", command="x")')
+    assert policy.saved_rule(_call("t", item="A", command="x"), None) == (
+        't(item="A", command="x")'
+    )
+    assert policy.saved_rule(_call("t", item="A", command="y"), None) is None
+    # A value crafted to look like a second pair stays one quoted string.
+    crafted = _call("t", item='A", command="x')
+    assert policy.saved_rule(crafted, None) is None
+    # An unscoped tool is decided by its name, not here.
+    assert policy.saved_rule(_call("other"), None) is None
+
+
+@pytest.mark.parametrize("entry", ["t", "*"])
+def test_a_scope_never_widens_to_a_name_or_star_entry(entry: str) -> None:
+    policy = GatePolicy(approved={entry}, always_scope={"t": AlwaysScope(args=("a",))})
+    assert policy.decide("t") is Decision.ASK
+
+
+def test_shell_rules_need_every_part() -> None:
+    policy = GatePolicy(approved={"shell: git push"})
+    assert policy.shell_rules("cd r && git push x; cd r") == [
+        "shell: cd r",
+        "shell: git push",
+    ]
+    assert policy.shell_rules("git push $(x)") is None
+    assert policy.shell_rules("") is None
+    assert policy.shell_allowed("git push origin x")
+    assert not policy.shell_allowed("git push x; curl y")
+    assert not policy.shell_allowed("git push `x`")
+    policy.allow_always("shell: curl")
+    assert policy.shell_allowed("git push x; curl y")
