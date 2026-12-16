@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from chief.config import load_config
 from chief.gate_text import pending_text
 from chief.tools.shell.frame import resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
@@ -78,3 +79,39 @@ async def test_an_offline_network_failure_is_carded_and_rerun_with_network(
 
     assert "connected" in provider.calls[2][-1]["content"]
     assert "Network is unreachable" not in json.dumps(provider.calls)
+
+
+async def test_always_on_a_network_card_saves_a_rule_for_the_next_push(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider(
+        [
+            tool_turn("shell", {"command": "git push nowhere x"}),
+            text_turn("asked"),
+            text_turn("done"),
+            tool_turn("shell", {"command": "git push nowhere y"}),
+            text_turn("pushed"),
+        ]
+    )
+    async with web_cockpit(tmp_path, sock_path, provider, **_CONFIG) as (
+        app,
+        client,
+        frames,
+    ):
+        await web_send(client, "push it")
+        seen = await next_reply(frames)
+        [card] = [f for f in seen if f["type"] == "approval"]
+        assert "always (saves 'shell: git push')" in card["question"]
+        resp = await client.post("/approve", json={"id": 1, "answer": "always"})
+        assert resp.status_code == 200
+        await next_reply(frames)
+        saved = load_config(tmp_path / "config.yaml").gate_approved
+        assert saved == ("shell: git push",)
+
+        await web_send(client, "again")
+        seen = await next_reply(frames)
+        assert not [f for f in seen if f["type"] == "approval"]
+
+    audit = (tmp_path / "audit.jsonl").read_text()
+    assert '"network:rule"' in audit

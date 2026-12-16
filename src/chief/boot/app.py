@@ -53,6 +53,7 @@ from chief.gate_surface import (
 from chief.home import chief_home
 from chief.hooks.posttool import tool_screener
 from chief.hooks.pretool import tool_decider
+from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
 from chief.idle_commands import IdleCompactCommand
 from chief.instance_git import InstanceHistory
@@ -102,6 +103,7 @@ async def _build_agent_core(
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
+    scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
 
     def tools_factory(
@@ -121,6 +123,7 @@ async def _build_agent_core(
             announce=announce if config.gate_announce and not subagent else None,
             pre_tool=pre_tool,
             post_tool=post_tool,
+            scope=scope,
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp
