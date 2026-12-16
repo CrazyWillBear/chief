@@ -76,6 +76,18 @@ class AliasSpec:
 
 
 @dataclass(frozen=True)
+class AlwaysScope:
+    """What one tool's "always" rule records besides its name.
+
+    Either the named arguments, or the value the package ``hook``'s scope hook
+    reads at call time.
+    """
+
+    args: tuple[str, ...] = ()
+    hook: str = ""
+
+
+@dataclass(frozen=True)
 class Config:
     """Runtime configuration for the daemon."""
 
@@ -112,6 +124,9 @@ class Config:
     gate_never: tuple[str, ...] = ()
     gate_approved: tuple[str, ...] = ()
     gate_always_ask: tuple[str, ...] = ()
+    # Tools whose "always" covers only the same arguments, or the same value of
+    # a package's scope hook, instead of every call.
+    gate_always_scope: dict[str, AlwaysScope] = field(default_factory=dict)
     # Announce every non-card tool call on the session's own surface, so an
     # approved / "always allow"ed tool stays visible instead of silent.
     gate_announce: bool = True

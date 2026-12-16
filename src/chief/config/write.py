@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 from ruamel.yaml import YAML
-from ruamel.yaml.comments import CommentedMap
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError as RoundTripError
 from ruamel.yaml.scalarstring import SingleQuotedScalarString
 
@@ -39,8 +39,8 @@ _STR_TAG = "tag:yaml.org,2002:str"
 def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> None:
     """Deep-merge updates into config.yaml, creating it if absent.
 
-    Nested mappings merge key-by-key; every other value is replaced. Comments
-    and layout are kept.
+    Nested mappings merge key-by-key; every other value is replaced, except a
+    list that only gains items is appended to. Comments and layout are kept.
 
     Args:
         updates: The keys to set.
@@ -116,8 +116,20 @@ def _merge(node: CommentedMap, updates: dict[str, Any], *, last: bool) -> None:
         current = node.get(key)
         if isinstance(current, CommentedMap) and isinstance(value, dict):
             _merge(current, value, last=False)
+        elif _extends(value, current):
+            # In place, so the comments on the items already there stay.
+            current.extend(_pinned(value[len(current) :]))
         else:
             _add(node, key, _pinned(value), last=last)
+
+
+def _extends(value: Any, current: Any) -> bool:
+    """Whether ``value`` is the list ``current`` with items added at its end."""
+    return (
+        isinstance(current, CommentedSeq)
+        and isinstance(value, list)
+        and value[: len(current)] == list(current)
+    )
 
 
 def _add(node: CommentedMap, key: str, value: Any, *, last: bool = False) -> None:

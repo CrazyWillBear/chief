@@ -12,6 +12,7 @@ import yaml
 
 from chief.config import (
     AliasSpec,
+    AlwaysScope,
     Config,
     ConfigError,
     load_config,
@@ -36,6 +37,28 @@ def test_gate_always_ask_loads(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("gate: {always_ask: [vault_rotate]}\n")
     assert load_config(path).gate_always_ask == ("vault_rotate",)
+
+
+def test_gate_always_scope_loads(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "gate: {always_scope: {t: [item, command], p: {hook: playwright}}}\n"
+    )
+    assert load_config(path).gate_always_scope == {
+        "t": AlwaysScope(args=("item", "command")),
+        "p": AlwaysScope(hook="playwright"),
+    }
+
+
+@pytest.mark.parametrize(
+    "scope",
+    ["[]", "{hook: ''}", "{other: x}", "3", "{hook: a, other: x}", "[1]", "item"],
+)
+def test_a_bad_always_scope_is_refused(tmp_path: Path, scope: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"gate: {{always_scope: {{t: {scope}}}}}\n")
+    with pytest.raises(ConfigError, match="gate.always_scope.t"):
+        load_config(path)
 
 
 def test_shell_timeout_defaults_to_20s(tmp_path: Path) -> None:

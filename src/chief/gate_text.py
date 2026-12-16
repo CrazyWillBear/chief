@@ -27,6 +27,7 @@ ANNOUNCE_ARG_LIMIT = 160
 DENIED_SUFFIX = " — denied by the gate"
 
 ONCE_ONLY_NOTE = 'owner-only: "always" counts as once and saves no rule'
+NO_SCOPE_NOTE = '"always" counts as once: the scope hook gave no value'
 
 
 def announce_text(
@@ -64,7 +65,12 @@ def pending_text(card_id: int) -> str:
 
 
 def card_question(
-    call: ToolCall, card_id: int | None = None, *, once_only: bool = False
+    call: ToolCall,
+    card_id: int | None = None,
+    *,
+    once_only: bool = False,
+    saves: str | None = None,
+    no_scope: bool = False,
 ) -> str:
     """Build the text of the gate's approval card.
 
@@ -73,31 +79,67 @@ def card_question(
         card_id: The number of a parked card; None for a blocking one, which is
             answered in place.
         once_only: Whether the call is owner-only, so no answer saves a rule.
+        saves: The rule "always" records; shown when narrower than the tool.
+        no_scope: Whether the call is scoped by a hook that gave no value, so
+            "always" records nothing.
 
     Returns:
         The question for the owner.
     """
     number = "" if card_id is None else f" (#{card_id})"
-    answers = f"yes / no ({ONCE_ONLY_NOTE})" if once_only else "yes / always / no"
+    if once_only:
+        answers = f"yes / no ({ONCE_ONLY_NOTE})"
+    elif no_scope:
+        answers = f"yes / no ({NO_SCOPE_NOTE})"
+    elif saves is None or saves == call.name:
+        answers = "yes / always / no"
+    else:
+        answers = f"yes / always (saves {saves!r}) / no"
     return f"approve tool call {call.name}({call.arguments}){number}? {answers}"
 
 
-def network_card_question(call: ToolCall, cwd: str, card_id: int | None = None) -> str:
+def network_card_question(
+    call: ToolCall,
+    cwd: str,
+    card_id: int | None = None,
+    *,
+    saves: tuple[str, ...] = (),
+) -> str:
     """Build the text of the card asking to give a shell command the network.
 
     Args:
         call: The shell call awaiting approval.
         cwd: The directory it would run in.
         card_id: The number of a parked card; None for a blocking one.
+        saves: The rules "always" records; none leaves it off the answers.
 
     Returns:
         The question for the owner.
     """
     command = call.arguments.get("command", "")
     number = "" if card_id is None else f" (#{card_id})"
+    rules = ", ".join(repr(rule) for rule in saves)
+    always = f" always (saves {rules}) /" if saves else ""
     return (
         f"approve network access for shell command {command!r} in {cwd}{number}? "
-        "yes / no"
+        f"yes /{always} no"
+    )
+
+
+def scope_changed(card_id: int, tool_name: str, pending: str) -> str:
+    """Build the message for an approved call whose scope moved under its card.
+
+    Args:
+        card_id: The number of the card that was approved.
+        tool_name: The tool that did not run.
+        pending: What the new card returned.
+
+    Returns:
+        The message for the model.
+    """
+    return (
+        f"[approval #{card_id}] {tool_name!r} did not run: what it applies to "
+        f"changed since that card. {pending}"
     )
 
 

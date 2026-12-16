@@ -87,6 +87,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `gate.never` | `gate_never` | `tuple` | `()` | — |
 | `gate.approved` | `gate_approved` | `tuple` | `()` | — |
 | `gate.always_ask` | `gate_always_ask` | `tuple` | `()` | — |
+| `gate.always_scope.<tool>` | `gate_always_scope` | `dict`: a list of argument names, or `{hook: <package>}` | `{}` | — |
 | `gate.announce` | `gate_announce` | `bool` | `True` | — |
 | `budget.cap_usd` | `budget_cap_usd` | `float` | `0.0` (unlimited) | — |
 | `budget.warn_ratio` | `budget_warn_ratio` | `float` | `0.8` | — |
@@ -181,7 +182,27 @@ Notes on specific keys:
   it is not JSON), never OpenRouter's `metadata.raw`, and with the model's own
   id cut out first, so an invalid-model 400 for `microsoft/phi-4-reasoning` is
   no refusal. Any other 400 reaches the owner with a hint to set those by hand.
-- **`gate.approved` accepts `"*"`** to approve every tool; `gate.never` still wins.
+- **`gate.approved` holds the "always allow" rules**, yours and the ones a ❤️ /
+  "always" answer adds. Each is one string, matched by equality (nothing is
+  parsed back):
+  - `send_email`: every call of that tool.
+  - `shell: git push`: one part of a networked command, the program plus its
+    second word when that reads as a subcommand (`shell: curl` for a URL,
+    `shell: cd repo` for a plain word). It grants network only, and every part
+    of a compound command needs its own rule. A command with a program path or
+    a variable assignment matches none (docs/SECURITY.md).
+  - `t(item="A", command="x")`: a tool with an argument scope, the arguments in
+    the scope's order, each JSON-encoded; a missing one is `null`.
+  - `t(site=github.com)`: a tool with a hook scope, whatever its hook answered.
+
+  `"*"` approves every tool; `gate.never` still wins. Neither `"*"` nor a bare
+  name covers a tool in `gate.always_scope`, and no rule covers network except
+  `shell:` ones.
+- **`gate.always_scope` narrows what "always" covers for a tool.**
+  `{mcp_vault_fill: [item]}` records the values of those arguments;
+  `{mcp_browser_click: {hook: playwright}}` records what that package's `scope`
+  hook reads at call time (docs/EXTENDING.md). An empty list, or any other
+  shape, fails boot. Packages add entries at install.
 - **`gate.always_ask` tools card every call**, over `"*"` and saved rules; a yes
   or "always" runs that one call. Packages add their own tools here at install.
 - **`imessage.enabled` also requires `sys.platform == "darwin"`.**
@@ -364,7 +385,7 @@ a file is missing, or is still an unedited older version of core's.
 | `chief.sock` | unix socket for `chief-cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
-| `gate_approved.json` | persisted "always allow" set, minus config-approved |
+| `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |
 | `installed.yaml` | package install registry |
 | `config-history/` | a copy of every `config.yaml` that booted healthy (see above) |
 | `packages/` | clone of `packages_repo`, pulled by `chief-pkg update` |

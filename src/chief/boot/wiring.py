@@ -7,10 +7,13 @@ next door in ``chief.boot.app`` and ``chief.boot.tools``; MCP boot is in
 ``chief.boot.mcp``.
 """
 
+import logging
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
+import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.imessage import IMessageAdapter
@@ -24,13 +27,13 @@ from chief.audit import AUDIT_NAME, AuditLog
 from chief.budget import Budget
 from chief.bus import EventBus
 from chief.commands import CommandSet
-from chief.config import Config
+from chief.config import Config, ConfigError, load_raw, merge_config
 from chief.cron.service import CronService
 from chief.dispatch import Dispatcher
 from chief.gate import AskApproval
 from chief.gate_policy import GatePolicy
 from chief.gate_rules import CoreRules
-from chief.gate_store import APPROVED_NAME, load_approved, save_approved
+from chief.gate_store import APPROVED_NAME, load_approved
 from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
@@ -54,6 +57,8 @@ from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
 from chief.web.server import WebServer
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -158,30 +163,51 @@ def build_compactor(config: Config, provider: Provider) -> Compactor:
     )
 
 
-def build_gate(config: Config, rules: CoreRules | None = None) -> Gate:
+def build_gate(
+    config: Config,
+    rules: CoreRules | None = None,
+    config_path: Path = Path("config.yaml"),
+) -> Gate:
     """Build the audit log, gate policy, always-allow persister, and broker.
 
     Args:
-        config: Supplies the gate lists and the data directory.
+        config: Supplies the gate lists, tool scopes and the data directory.
         rules: Core's own rules for this box; None allows and floors nothing.
+        config_path: Where an "always" rule is written, into ``gate.approved``.
 
     Returns:
         The gate layer.
     """
     audit = AuditLog(config.db_path.parent / AUDIT_NAME)
-    config_approved = set(config.gate_approved)
-    approved_path = config.db_path.parent / APPROVED_NAME
+    # Where "always" answers used to be saved; still read, never written.
+    old_approved = load_approved(config.db_path.parent / APPROVED_NAME)
     policy = GatePolicy(
         never=frozenset(config.gate_never),
-        approved=config_approved | load_approved(approved_path),
+        approved=set(config.gate_approved) | old_approved,
         rules=rules or CoreRules(),
+        always_scope=config.gate_always_scope,
     )
 
-    def allow_always(tool_name: str) -> None:
-        policy.allow_always(tool_name)
-        save_approved(policy.approved - config_approved, approved_path)
+    def allow_always(rule: str) -> None:
+        policy.allow_always(rule)
+        try:
+            _save_rule(rule, config_path)
+        except (ConfigError, yaml.YAMLError, OSError):
+            logger.error(
+                "could not save %r to %s; it lasts until restart",
+                rule,
+                config_path,
+                exc_info=True,
+            )
 
     return Gate(audit, policy, allow_always, ApprovalBroker())
+
+
+def _save_rule(rule: str, path: Path) -> None:
+    """Add one rule to config.yaml's ``gate.approved``, keeping what is there."""
+    current = list((load_raw(path).get("gate") or {}).get("approved") or [])
+    if rule not in current:
+        merge_config({"gate": {"approved": [*current, rule]}}, path)
 
 
 def build_adapters(
