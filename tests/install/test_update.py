@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from chief import safebin
 from chief.gitrun import run_git
 from chief.home import chief_home
 from chief.install import releases, update_guard, updatecheck
@@ -220,6 +221,23 @@ def test_a_failed_sync_reverts_to_the_previous_commit(
     assert sync.calls == [box, box]
     assert not update_guard.marker_path(box).exists()
     assert any("reverted to v0.3.0" in line and "no network" in line for line in said)
+
+
+def test_update_with_no_safe_uv_moves_nothing(
+    box: Path, upstream: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def raise_no_uv(name: str) -> str:
+        raise safebin.NoSafeBinary("no safe uv on PATH")
+
+    before = _head(box)
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    monkeypatch.setattr("chief.install.update.exe", raise_no_uv)
+    said: list[str] = []
+    assert _update(box, upstream, sync := SyncSpy(), said) == 1
+    assert _head(box) == before
+    assert sync.calls == []
+    assert not update_guard.marker_path(box).exists()
+    assert any("no safe uv" in line and "chief update" in line for line in said)
 
 
 def test_update_leaves_untracked_instance_data_alone(box: Path, upstream: Path) -> None:

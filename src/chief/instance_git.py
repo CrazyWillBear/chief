@@ -4,6 +4,7 @@ Only the instance, never the code checkout — see :class:`InstanceHistory`.
 """
 
 import asyncio
+import fnmatch
 import logging
 import os
 import shutil
@@ -13,27 +14,17 @@ from pathlib import Path
 
 from chief.gitrun import run_git
 from chief.home import code_dir
-from chief.instance_repo import clear_locks, untrusted, wall_paths
+from chief.instance_repo import (
+    IGNORED,
+    NEVER_RESTORED,
+    clear_locks,
+    untrusted,
+    wall_paths,
+)
 
 logger = logging.getLogger(__name__)
 
 GIT_TIMEOUT = 30.0
-#: Private, noisy or rebuildable instance files that history never holds.
-IGNORED = (
-    "secrets/",
-    "*.db",
-    "*.db-*",
-    "*.sqlite*",
-    "*.sock",
-    "*.log",
-    "data/chief.lock",
-    "data/audit.jsonl",
-    "__pycache__/",
-    ".venv/",
-    ".cache/",
-    "*_cache/",
-    "node_modules/",
-)
 # No dependence on the box's global git identity or signing setup.
 _AS_CHIEF = (
     "-c",
@@ -142,6 +133,10 @@ class InstanceHistory:
             return "error: path must be relative to the instance"
         if path and any(Path(path.casefold()).is_relative_to(w) for w in self._walls):
             return f"error: {path} is read-only to the agent"
+        if path and any(
+            fnmatch.fnmatchcase(Path(path).name, p) for p in NEVER_RESTORED
+        ):
+            return f"error: {path} is not kept in history"
         async with self._lock:
             return await asyncio.to_thread(self._rollback, commit, path)
 
@@ -170,6 +165,8 @@ class InstanceHistory:
             path or ".",
             # Defense in depth: a forged commit can't write behind the walls.
             *(f":(exclude,literal,icase){wall}" for wall in self._walls),
+            # An older commit may still hold one.
+            *(f":(exclude,glob)**/{pattern}" for pattern in NEVER_RESTORED),
         )
         if restored is None or restored.returncode != 0:
             reason = restored.stderr.strip() if restored else "git failed"

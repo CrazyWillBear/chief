@@ -1,4 +1,4 @@
-"""Checks on the instance's ``.git`` before the daemon's unsandboxed git trusts it."""
+"""What the instance's history leaves alone, and the checks on its ``.git``."""
 
 import logging
 import os
@@ -6,6 +6,26 @@ from collections.abc import Sequence
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+#: Read positions that only move forward: restoring one replays what was handled.
+NEVER_RESTORED = ("imessage_cursor*",)
+#: Private, noisy or rebuildable instance files that history never holds.
+IGNORED = (
+    "secrets/",
+    "*.db",
+    "*.db-*",
+    "*.sqlite*",
+    "*.sock",
+    "*.log",
+    "data/chief.lock",
+    "data/audit.jsonl",
+    "__pycache__/",
+    ".venv/",
+    ".cache/",
+    "*_cache/",
+    "node_modules/",
+    *NEVER_RESTORED,
+)
 
 
 def untrusted(git_dir: Path) -> str | None:

@@ -238,12 +238,15 @@ def _revert(
         path.unlink(missing_ok=True)
         return False
     failure = sync(repo_dir)
-    if failure is not None:
-        logger.error("dependency sync after reverting failed: %s", failure)
     outcome = (
         f"{pending.target} failed its health check; reverted to "
         f"{pending.previous_label}"
     )
+    if failure is not None:
+        outcome += (
+            f", but could not sync its dependencies ({failure}); "
+            f"run `uv sync --frozen` in {repo_dir}, then restart"
+        )
     logger.error(outcome)
     notice = take_restart_notice(instance_dir)
     if notice is not None:

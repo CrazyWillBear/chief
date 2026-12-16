@@ -12,6 +12,7 @@ from chief.config import Config
 from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_git import InstanceHistory
+from chief.instance_repo import IGNORED, NEVER_RESTORED
 
 
 def git(root: Path, *args: str) -> str:
@@ -85,6 +86,55 @@ async def test_private_and_noisy_files_are_never_tracked(tmp_path: Path) -> None
     write(tmp_path, "notes.md")
     await history.commit_turn("t1", "note")
     assert git(tmp_path, "ls-files").splitlines() == ["notes.md"]
+
+
+CURSORS = (
+    "data/imessage_cursor",
+    "data/imessage_cursor.base",
+    "data/imessage_cursor.owner",
+    "data/imessage_cursor.owner.base",
+)
+
+
+async def test_the_imessage_cursor_is_never_tracked(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    for name in (*CURSORS, "notes.md"):
+        write(tmp_path, name)
+    await history.commit_turn("t1", "note")
+    assert git(tmp_path, "ls-files").splitlines() == ["notes.md"]
+
+
+async def test_rollback_never_restores_a_cursor_an_older_box_tracked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    older = tuple(p for p in IGNORED if p not in NEVER_RESTORED)
+    monkeypatch.setattr(instance_git, "IGNORED", older)
+    history = InstanceHistory(tmp_path)
+    await history.ensure()
+    write(tmp_path, "data/imessage_cursor", "5")
+    write(tmp_path, "notes.md", "v1")
+    await history.commit_turn("t1", "one")
+    write(tmp_path, "notes.md", "v2")
+    sha = await history.commit_turn("t1", "two")
+    assert sha
+    monkeypatch.setattr(instance_git, "IGNORED", IGNORED)
+    history = InstanceHistory(tmp_path)
+    await history.ensure()
+    write(tmp_path, "data/imessage_cursor", "9")
+    assert await history.rollback(sha) == f"restored the instance to before {sha}"
+    assert (tmp_path / "notes.md").read_text() == "v1"
+    assert (tmp_path / "data/imessage_cursor").read_text() == "9"
+
+
+async def test_rollback_refuses_the_imessage_cursor_by_path(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, "notes.md")
+    sha = await history.commit_turn("t1", "one")
+    assert sha
+    result = await history.rollback(sha, "data/imessage_cursor")
+    assert result.startswith("error:")
 
 
 async def test_commit_turn_without_a_change_commits_nothing(
