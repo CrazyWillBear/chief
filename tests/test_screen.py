@@ -12,9 +12,11 @@ from chief.hooks.posttool import Annotate, Veto
 from chief.provider.base import ToolCall
 from chief.screen import (
     CHUNK_CHARS,
+    CHUNK_OVERLAP,
     SCREENED_TOOLS,
     UNSCREENED_NOTE,
     Screen,
+    screen_budget,
     tool_screen_hook,
 )
 from chief.typesafe import TypeSafeClient
@@ -98,10 +100,14 @@ async def test_both_down_is_unavailable_and_withholds() -> None:
 
 
 async def test_long_text_chunks_extras_on_first_and_max_wins() -> None:
-    scores = iter([0.1, 0.8, 0.2])
+    step = CHUNK_CHARS - CHUNK_OVERLAP
+    text = "a" * step + "b" * step + "c" * 5
+    # Chunks run in parallel, so score by content rather than request order.
+    scores = {"a": 0.1, "b": 0.8, "c": 0.2}
 
     def reply(state: dict[str, Any], questions: dict[str, Any]) -> dict[str, Any]:
-        out: dict[str, Any] = {"injection": {"type": "noul", "noul": next(scores)}}
+        score = scores[state["content"][0]]
+        out: dict[str, Any] = {"injection": {"type": "noul", "noul": score}}
         if "judge_1" in questions:
             out["judge_1"] = {"type": "choice", "choice": "NO"}
         return out
@@ -114,14 +120,25 @@ async def test_long_text_chunks_extras_on_first_and_max_wins() -> None:
             "criteria": {"YES": "YES", "NO": "NO"},
         }
     }
-    verdict = await make_screen(typesafe=client).check(
-        "a" * (CHUNK_CHARS * 2 + 5), spend_key="k", extra=extra
-    )
+    verdict = await make_screen(typesafe=client).check(text, spend_key="k", extra=extra)
     assert len(bodies) == 3
-    assert "judge_1" in bodies[0]["questions"]
-    assert "judge_1" not in bodies[1]["questions"]
+    asked = [b["state"]["content"] for b in bodies if "judge_1" in b["questions"]]
+    assert asked == [text[:CHUNK_CHARS]]
     assert verdict.score == 0.8 and verdict.flagged
     assert verdict.answers["judge_1"].choice == "NO"
+
+
+async def test_large_result_screens_within_budget() -> None:
+    client, bodies = typesafe_stub(scored(0.05), delay_s=0.06)
+    hook = tool_screen_hook(make_screen(typesafe=client), 0.15)
+    assert await hook(call("shell"), "a" * 500_000) is None
+    assert len(bodies) == 9
+
+
+def test_screen_budget_scales_and_caps() -> None:
+    assert screen_budget(1, 1.0) == 1.0
+    assert screen_budget(500_000, 1.0) == 2.0
+    assert screen_budget(10**8, 1.0) == 4.0
 
 
 def call(name: str) -> ToolCall:

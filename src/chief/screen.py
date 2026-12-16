@@ -20,6 +20,8 @@ The audit log records verdict, score, source, and where — never content.
 import asyncio
 import fnmatch
 import logging
+import math
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,6 +37,10 @@ SCREEN_CLASSIFIER = "injection-screen"
 CHUNK_CHARS = 60_000
 # Chunks overlap so a directive padded onto a boundary is never split in two.
 CHUNK_OVERLAP = 2_000
+# Chunks are screened this many at a time.
+MAX_PARALLEL_CHUNKS = 8
+# The tool screen's budget grows by one base per wave of chunks, up to this.
+SCREEN_MAX_WAVES = 4
 # Default screened tools (fnmatch globs over tool names; config
 # ``typesafe.screen_tools`` overrides): the external-sourcing ones, whose output
 # someone other than the owner wrote. File tools are not screened by default.
@@ -74,6 +80,43 @@ class Verdict:
 
 
 UNAVAILABLE = Verdict(False, None, "unavailable")
+
+
+def _chunks(text: str) -> list[str]:
+    """Cut text into the overlapping chunks the screen reads."""
+    step = CHUNK_CHARS - CHUNK_OVERLAP
+    return [text[i : i + CHUNK_CHARS] for i in range(0, len(text), step)]
+
+
+def screen_budget(chars: int, base_s: float) -> float:
+    """Bound one tool screen by the size of its result.
+
+    Args:
+        chars: Length of the result.
+        base_s: Seconds one wave of parallel chunks may take.
+
+    Returns:
+        ``base_s`` per wave, at most :data:`SCREEN_MAX_WAVES` times ``base_s``.
+    """
+    n_chunks = math.ceil(chars / (CHUNK_CHARS - CHUNK_OVERLAP))
+    waves = max(1, math.ceil(n_chunks / MAX_PARALLEL_CHUNKS))
+    return min(base_s * waves, base_s * SCREEN_MAX_WAVES)
+
+
+async def _in_parallel[T](
+    chunks: list[str], ask: Callable[[int, str], Awaitable[T]]
+) -> list[T | BaseException]:
+    """Run ``ask(index, chunk)`` over every chunk, a bounded number at a time."""
+    limit = asyncio.Semaphore(MAX_PARALLEL_CHUNKS)
+
+    async def one(index: int, chunk: str) -> T:
+        async with limit:
+            return await ask(index, chunk)
+
+    return await asyncio.gather(
+        *(one(index, chunk) for index, chunk in enumerate(chunks)),
+        return_exceptions=True,
+    )
 
 
 class Screen:
@@ -118,8 +161,7 @@ class Screen:
         Returns:
             The verdict; ``unavailable`` when no screen could look.
         """
-        step = CHUNK_CHARS - CHUNK_OVERLAP
-        chunks = [text[i : i + CHUNK_CHARS] for i in range(0, len(text), step)]
+        chunks = _chunks(text)
         try:
             definition = self.classifier.definition(SCREEN_CLASSIFIER)
         except Exception:
@@ -155,40 +197,40 @@ class Screen:
         client = self.classifier.typesafe
         if client is None:
             return None
+
+        async def ask(index: int, chunk: str) -> tuple[float, dict[str, Answer]]:
+            questions = {"injection": noul(instructions)}
+            if index == 0:
+                questions |= extra
+            got = await client.ask({"content": chunk}, questions, spend_key=spend_key)
+            injection = got["injection"]
+            if injection.type != "noul" or injection.noul is None:
+                raise TypeSafeError(f"injection answer not a noul: {injection}")
+            return injection.noul, {k: v for k, v in got.items() if k != "injection"}
+
         score, answers = 0.0, {}
-        try:
-            for index, chunk in enumerate(chunks):
-                questions = {"injection": noul(instructions)}
-                if index == 0:
-                    questions |= extra
-                got = await client.ask(
-                    {"content": chunk}, questions, spend_key=spend_key
-                )
-                injection = got["injection"]
-                if injection.type != "noul" or injection.noul is None:
-                    raise TypeSafeError(f"injection answer not a noul: {injection}")
-                score = max(score, injection.noul)
-                if index == 0:
-                    answers = {k: v for k, v in got.items() if k != "injection"}
-        except Exception as exc:  # any failure on this path means: fall back
-            logger.warning("screen: TypeSafe failed (%r); falling back", exc)
-            return None
+        for index, got in enumerate(await _in_parallel(chunks, ask)):
+            if isinstance(got, BaseException):  # any failure here means: fall back
+                logger.warning("screen: TypeSafe failed (%r); falling back", got)
+                return None
+            score = max(score, got[0])
+            if index == 0:
+                answers = got[1]
         return Verdict(score >= self._threshold, score, "typesafe", answers)
 
     async def _fallback(self, chunks: list[str]) -> Verdict:
-        try:
-            for chunk in chunks:
-                label = await self.classifier.classify(
-                    SCREEN_CLASSIFIER,
-                    chunk,
-                    model=self._fallback_model,
-                    typesafe=False,
-                )
-                if label == "INJECTION":
-                    return Verdict(True, None, "fallback")
-        except Exception:
-            logger.warning("screen: fallback failed; unavailable", exc_info=True)
-            return UNAVAILABLE
+        async def ask(index: int, chunk: str) -> str | None:
+            return await self.classifier.classify(
+                SCREEN_CLASSIFIER, chunk, model=self._fallback_model, typesafe=False
+            )
+
+        labels = await _in_parallel(chunks, ask)
+        if "INJECTION" in labels:
+            return Verdict(True, None, "fallback")
+        for label in labels:
+            if isinstance(label, BaseException):
+                logger.warning("screen: fallback failed; unavailable", exc_info=label)
+                return UNAVAILABLE
         return Verdict(False, None, "fallback")
 
 
