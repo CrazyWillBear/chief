@@ -704,6 +704,19 @@ does not keep the model out, so two mechanisms do:
   helper in the code checkout's own `.git/config`. The update's `uv sync`
   runs with `--no-config`, so no shell-written `uv.toml` can point it at
   another package index.
+- **The instance git is boxed** (`GitBox`, `tools/shell/sandbox.py`): it works
+  on files the shell can swap under it, so it runs inside the shell's sandbox.
+  `secrets/` and the blocked paths are hidden, there is no network and the
+  walls are read-only. Every call but `rollback`'s `git restore` sees the whole
+  instance read-only except `.git`; the restore sees the shell's walls (`.git`
+  included) plus one writable directory, `.git/chief-restore/`, holding a
+  throwaway copy of the index. So a symlink swapped in mid-`git add` finds
+  `secrets/` hidden, and one swapped in mid-restore hits a read-only wall,
+  `.git` too, instead of writing behind it. What a raced restore plants beside
+  that index is never read: the directory is deleted right after (and at boot),
+  and the restored paths are staged again with `git reset` in the daemon's own
+  index. The daemon copies an index within `.git` without following links
+  (`instance_repo`). With the shell unsandboxed, git runs bare too.
 - **What the daemon runs by name** (`safebin.py`). The service's first `PATH`
   entry, `~/.local/bin`, is shell-writable, so a `git` planted there would run
   unsandboxed. Boot pins `git` to an absolute path and **refuses to start**
@@ -738,14 +751,6 @@ does not keep the model out, so two mechanisms do:
   whose daemon user is in `admin` expect boot to **fail loud** (`no safe
   git`) until that user leaves the group. This path is unverified: CI runs on
   Linux, where the tests only fake the platform.
-- **Two races stay open until #373.** The daemon's git still runs outside the
-  sandbox over a worktree the shell writes, so: (1) `rollback`'s
-  `git restore --worktree` can be raced by the shell swapping a directory for
-  a symlink mid-restore, and then writes wherever the daemon can write, walls
-  and `secrets/` included; (2) `git add -A` can be raced between its `lstat`
-  and `open` the same way, reading a file under `secrets/` into a blob the
-  shell can then read with `git show`. The fix is #373, running the daemon's
-  instance git inside the shell sandbox; it blocks the mini's migration (#369).
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through

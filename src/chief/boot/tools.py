@@ -69,6 +69,7 @@ async def build_shell(
         strip_env=SECRET_ENV_NAMES,
         enabled=config.shell_sandbox,
         read_only=read_only,
+        instance=root,
     )
     service = ShellService(
         workspace_dir=str(root),

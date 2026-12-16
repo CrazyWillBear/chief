@@ -13,6 +13,7 @@ from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_git import InstanceHistory
 from chief.instance_repo import IGNORED, NEVER_RESTORED
+from chief.tools.shell.sandbox import GitBox
 
 
 def git(root: Path, *args: str) -> str:
@@ -109,7 +110,7 @@ async def test_rollback_never_restores_a_cursor_an_older_box_tracked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     older = tuple(p for p in IGNORED if p not in NEVER_RESTORED)
-    monkeypatch.setattr(instance_git, "IGNORED", older)
+    monkeypatch.setattr(instance_repo, "IGNORED", older)
     history = InstanceHistory(tmp_path)
     await history.ensure()
     write(tmp_path, "data/imessage_cursor", "5")
@@ -118,7 +119,7 @@ async def test_rollback_never_restores_a_cursor_an_older_box_tracked(
     write(tmp_path, "notes.md", "v2")
     sha = await history.commit_turn("t1", "two")
     assert sha
-    monkeypatch.setattr(instance_git, "IGNORED", IGNORED)
+    monkeypatch.setattr(instance_repo, "IGNORED", IGNORED)
     history = InstanceHistory(tmp_path)
     await history.ensure()
     write(tmp_path, "data/imessage_cursor", "9")
@@ -337,6 +338,37 @@ async def test_the_daemon_never_reads_the_shells_index(
     assert git(tmp_path, "status", "--porcelain") == ""
 
 
+async def test_the_index_copy_never_follows_a_link(
+    tmp_path: Path,
+) -> None:
+    inst, victim = tmp_path / "inst", tmp_path / "victim"
+    inst.mkdir()
+    victim.write_text("key")
+    history = InstanceHistory(inst)
+    await history.ensure()
+    (inst / ".git" / "chief-index.copy").symlink_to(victim)
+    write(inst, "notes.md")
+
+    assert await history.commit_turn("t1", "note")
+
+    assert victim.read_text() == "key"
+    assert not (inst / ".git" / "index").is_symlink()
+    assert git(inst, "status", "--porcelain") == ""
+
+
+async def test_a_killed_restores_leftovers_do_not_turn_history_off(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, ".git/chief-restore/index.lock")
+    (tmp_path / ".git/chief-restore/planted").symlink_to(tmp_path / "nowhere")
+    later = InstanceHistory(tmp_path)
+
+    await later.ensure()
+
+    assert later.problem is None
+    assert not (tmp_path / ".git/chief-restore").exists()
+
+
 @pytest.mark.parametrize(
     "link", [".git", ".git/config", "dangling", ".git/info/exclude", "hardlink"]
 )
@@ -459,3 +491,30 @@ async def test_a_failed_gc_leaves_history_on(
     assert history.problem is None
     write(tmp_path, "notes.md")
     assert await history.commit_turn("t", "note")
+
+
+async def test_only_the_restore_runs_in_the_restore_box(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "git.log"
+    monkeypatch.setenv("LOG", str(log))
+    script = 'echo "$0 $*" >> "$LOG"; exec "$@"'
+    box = GitBox(
+        commit=("/bin/sh", "-c", script, "commit"),
+        restore=("/bin/sh", "-c", script, "restore"),
+    )
+    inst = tmp_path / "inst"
+    inst.mkdir()
+    history = InstanceHistory(inst, box=box)
+    await history.ensure()
+    write(inst, "notes.md", "v1")
+    sha = await history.commit_turn("t", "one")
+    assert sha
+
+    assert (await history.rollback(sha)).startswith("restored")
+
+    ran = log.read_text().splitlines()
+    restores = [line for line in ran if " restore " in line]
+    others = [line for line in ran if " restore " not in line]
+    assert restores and all(line.startswith("restore ") for line in restores)
+    assert others and all(line.startswith("commit ") for line in others)
