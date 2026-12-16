@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 from chief.safebin import exe
@@ -14,6 +15,7 @@ def run_git(
     no_prompt: bool = True,
     isolated: bool = False,
     index: Path | None = None,
+    wrap: Sequence[str] = (),
 ) -> "subprocess.CompletedProcess[str]":
     """Run git and capture its output as text.
 
@@ -33,6 +35,7 @@ def run_git(
             worktree's ``.git`` file still names its common dir. Submodules
             are never looked into and signatures never checked.
         index: The index file to use instead of the repository's own.
+        wrap: Argv prefix git runs under, such as a sandbox wrapper.
 
     Returns:
         The completed process; a non-zero exit is the caller's to handle.
@@ -71,7 +74,7 @@ def run_git(
     if index is not None:
         env = {**(env if env is not None else os.environ), "GIT_INDEX_FILE": str(index)}
     return subprocess.run(
-        [exe("git"), *where, *args],
+        [*wrap, exe("git"), *where, *args],
         capture_output=True,
         text=True,
         timeout=timeout,

@@ -12,6 +12,7 @@ from chief.config import Config
 from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_git import InstanceHistory
+from chief.tools.shell.sandbox import GitBox
 
 
 def git(root: Path, *args: str) -> str:
@@ -368,3 +369,30 @@ async def test_rollback_refuses_a_symlinked_wall_by_the_path_git_sees(
         assert await history.rollback("HEAD", path) == (
             f"error: {path} is read-only to the agent"
         )
+
+
+async def test_only_the_restore_runs_in_the_restore_box(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "git.log"
+    monkeypatch.setenv("LOG", str(log))
+    script = 'echo "$0 $*" >> "$LOG"; exec "$@"'
+    box = GitBox(
+        commit=("/bin/sh", "-c", script, "commit"),
+        restore=("/bin/sh", "-c", script, "restore"),
+    )
+    inst = tmp_path / "inst"
+    inst.mkdir()
+    history = InstanceHistory(inst, box=box)
+    await history.ensure()
+    write(inst, "notes.md", "v1")
+    sha = await history.commit_turn("t", "one")
+    assert sha
+
+    assert (await history.rollback(sha)).startswith("restored")
+
+    ran = log.read_text().splitlines()
+    restores = [line for line in ran if " restore " in line]
+    others = [line for line in ran if " restore " not in line]
+    assert restores and all(line.startswith("restore ") for line in restores)
+    assert others and all(line.startswith("commit ") for line in others)

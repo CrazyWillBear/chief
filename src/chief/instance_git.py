@@ -13,27 +13,18 @@ from pathlib import Path
 
 from chief.gitrun import run_git
 from chief.home import code_dir
-from chief.instance_repo import clear_locks, untrusted, wall_paths
+from chief.instance_repo import (
+    IGNORED,
+    clear_locks,
+    exclude_ignored,
+    untrusted,
+    wall_paths,
+)
+from chief.tools.shell.sandbox import GitBox
 
 logger = logging.getLogger(__name__)
 
 GIT_TIMEOUT = 30.0
-#: Private, noisy or rebuildable instance files that history never holds.
-IGNORED = (
-    "secrets/",
-    "*.db",
-    "*.db-*",
-    "*.sqlite*",
-    "*.sock",
-    "*.log",
-    "data/chief.lock",
-    "data/audit.jsonl",
-    "__pycache__/",
-    ".venv/",
-    ".cache/",
-    "*_cache/",
-    "node_modules/",
-)
 # No dependence on the box's global git identity or signing setup.
 _AS_CHIEF = (
     "-c",
@@ -52,13 +43,16 @@ _NOTICE_TIMEOUT_SECONDS = 10.0
 class InstanceHistory:
     """The git history of the instance directory. No method ever raises."""
 
-    def __init__(self, root: Path, walls: Sequence[Path] = ()) -> None:
+    def __init__(
+        self, root: Path, walls: Sequence[Path] = (), box: GitBox | None = None
+    ) -> None:
         """Bind to an instance directory.
 
         Args:
             root: The instance. If it is the code checkout or inside it, every
                 method does nothing: the daemon must never commit into code.
             walls: What the shell may not change; rollback never restores it.
+            box: The sandbox git runs in; the default runs it bare.
         """
         self._root = root
         self._lock = asyncio.Lock()
@@ -66,6 +60,7 @@ class InstanceHistory:
         #: Why history turned itself off at boot, for the owner.
         self.problem: str | None = None
         self._walls = wall_paths(root, walls)
+        self._box = box or GitBox()
 
     async def ensure(self) -> None:
         """Create the repo and exclude list, and commit anything outstanding."""
@@ -170,6 +165,7 @@ class InstanceHistory:
             path or ".",
             # Defense in depth: a forged commit can't write behind the walls.
             *(f":(exclude,literal,icase){wall}" for wall in self._walls),
+            restore=True,
         )
         if restored is None or restored.returncode != 0:
             reason = restored.stderr.strip() if restored else "git failed"
@@ -192,14 +188,7 @@ class InstanceHistory:
             # The walls pre-create an empty .git, so check HEAD.
             if not (self._root / ".git" / "HEAD").exists():
                 self._git("init", "--quiet")
-            # Untracked, so no turn or rollback can change it.
-            exclude = self._root / ".git" / "info" / "exclude"
-            exclude.parent.mkdir(exist_ok=True)
-            text = exclude.read_text() if exclude.exists() else ""
-            missing = [line for line in IGNORED if line not in text.splitlines()]
-            if missing:
-                gap = "\n" if text and not text.endswith("\n") else ""
-                exclude.write_text(text + gap + "\n".join(missing) + "\n")
+            exclude_ignored(self._root / ".git")
         except OSError:
             # Without the ignore list a commit could take secrets.
             logger.exception("could not set up instance history in %s", self._root)
@@ -265,25 +254,28 @@ class InstanceHistory:
         return sha.stdout.strip() if sha else None
 
     def _git(
-        self, *args: str, quiet: tuple[int, ...] = ()
+        self, *args: str, quiet: tuple[int, ...] = (), restore: bool = False
     ) -> "subprocess.CompletedProcess[str] | None":
         """Run git in the instance, logging any failure.
 
         Args:
             *args: Arguments to ``git``.
             quiet: Non-zero exit codes that are answers, not failures.
+            restore: Run where the worktree is writable, outside the walls.
 
         Returns:
             The completed process, or None when git could not run.
         """
         try:
-            # The shell writes this directory, so it can't steer what git runs.
+            # Boxed like the shell: secrets hidden, walls read-only, only .git
+            # writable outside the restore.
             done = run_git(
                 self._root,
                 *args,
                 timeout=GIT_TIMEOUT,
                 isolated=True,
                 index=self._root.absolute() / ".git" / _INDEX,
+                wrap=self._box.restore if restore else self._box.commit,
             )
         except subprocess.TimeoutExpired:
             logger.exception("git %s timed out in %s", args, self._root)
