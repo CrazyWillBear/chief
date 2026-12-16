@@ -180,7 +180,8 @@ the `tool-approval` classifier answers ALLOW/DENY. What keeps it honest:
 The judge never sees an owner-only, allowed-outright or approved call, so it
 cannot loosen the safety floor. Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
-included. **The floor covers `write_file` / `edit_file` and the sandboxed
+included, and it is default-allow: it denies only a call driven by non-owner
+text or an obviously harmful one the owner didn't ask for. **The floor covers `write_file` / `edit_file` and the sandboxed
 shell, not every route**: an MCP or package tool that writes files is not
 path-checked, and the rest of `data/` stays writable by the shell (see "What
 the walls leave open"). An unsandboxed shell is carded or judged by command,
