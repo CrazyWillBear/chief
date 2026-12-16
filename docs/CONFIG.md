@@ -434,6 +434,8 @@ hooks off at once.
 
 `apply()` is an idempotent read-modify-write that preserves other entries. CLI:
 `python -m chief.registry_apply <name> [--source bundled|cloned] [--remove]`.
+The sandboxed shell can't write the file, so from chat the agent edits it with
+`edit_file`, which the owner approves.
 
 **Half-install detection:** the hook loader warns when a package's skills landed
 at `skills/<name>/SKILL.md` but no registry entry exists — the failure mode where

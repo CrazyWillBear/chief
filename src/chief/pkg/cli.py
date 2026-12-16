@@ -129,7 +129,8 @@ def verify_install(
     if package.name not in installed:
         problems.append(
             "not registered in data/installed.yaml — run: uv run --project "
-            f"{code_dir()} python -m chief.registry_apply {package.name}"
+            f"{code_dir()} python -m chief.registry_apply {package.name} "
+            "(sandboxed shell: see the package-manager skill)"
         )
     for skill in package.skills:
         # Manifests list package-relative paths (skills/<name>); the install

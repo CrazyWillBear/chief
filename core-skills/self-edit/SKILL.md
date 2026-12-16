@@ -11,10 +11,11 @@ saves you re-deriving the layout every time.
 
 You shape your **instance**: your working directory, `~/.chief`.
 
-- `config.yaml` — set values with
-  `uv run --project "$CHIEF_CODE" python -m chief.config_apply dotted.key=<value>`
-  (shell tool). It deep-merges deterministically; never append blocks to
-  `config.yaml` with the shell (a duplicate key stops it loading).
+- `config.yaml` — change it with `edit_file`, merging into the block already
+  there (a duplicate key stops it loading); the owner approves each write. The
+  sandboxed shell can't write it. An unsandboxed one can, with
+  `uv run --project "$CHIEF_CODE" python -m chief.config_apply dotted.key=<value>`,
+  which deep-merges for you.
 - `skills/`, `agents/`, `classifiers/`, and your prompts — plain files.
 - installed packages and MCP servers.
 - monitors and schedules — their own tools, live at once.
@@ -39,8 +40,8 @@ Never edit it. If something needs a change to core, tell the owner what and why.
   sent; pass a `reason`, which is posted when you're back.
 
 Nothing is versioned or rolled back for you. `data/config-history/` holds a copy
-of every `config.yaml` that booted healthy, so a bad config can be restored by
-hand with `cp`; a value that loads but breaks the boot needs exactly that. Put
+of every `config.yaml` that booted healthy, so a bad config can be restored from
+it (with `write_file`, or by the owner with `cp`); a value that loads but breaks the boot needs exactly that. Put
 secret values in files under `secrets/`, never in `config.yaml`.
 
 ## Adding an MCP server

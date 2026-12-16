@@ -295,6 +295,11 @@ Install is **document-driven** — there is no install tool. The agent reads
 5. `restart`
 6. `chief-pkg verify <name>` must print "fully installed"
 
+Steps 3 and 4 need a shell that can write `config.yaml` and
+`data/installed.yaml`. The sandboxed one can't, so the agent does them with
+`write_file` / `edit_file` (the owner approves each floor write) and hands the
+owner any step needing the network or an environment build.
+
 Uninstall mirrors it, and the **final step deletes `UNINSTALL.md` itself — the
 vanished file is the completion signal**.
 

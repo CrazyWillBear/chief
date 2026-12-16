@@ -637,6 +637,9 @@ Limits:
 - **A sandboxed shell cannot install a package**: `config.yaml`,
   `installed.yaml` and the package dirs are read-only to it, so
   `config_apply`, `registry_apply` and an `install.sh` that writes them fail.
+  An install in chat goes through `write_file` / `edit_file` instead, each floor
+  write carded; a step needing the network or an environment build is the
+  owner's to run in a terminal (`core-skills/package-manager`).
 - With `shell.sandbox: false`, or a sandbox tool missing, unusable or not
   hiding the canary, the shell runs **unsandboxed**, by the owner's choice.
   Boot then logs `shell is NOT sandboxed`, the web statusbar shows it in red,
