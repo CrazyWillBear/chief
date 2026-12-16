@@ -85,6 +85,7 @@ def test_prompt_is_narrow_default_allow_with_examples() -> None:
     body = (PACKAGE / "classifiers" / "tool-approval.md").read_text()
     assert QUESTION in body
     assert "## Examples" in body
+    assert "safety settings, approvals or code" in " ".join(body.split())
     assert "When unsure whether the owner wanted it, DENY" not in body
 
 
