@@ -267,6 +267,13 @@ The daemon runs only a `uv` the shell cannot change (`docs/SECURITY.md`); with
 none, its `update` tool refuses before step 4, and the remedy is to install `uv`
 in a root-owned directory or run `chief update` from a terminal.
 
+Every update git (ls-remote, fetch, fast-forward) ignores `~/.gitconfig` and the
+system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`). On macOS
+this also drops the system `osxkeychain` credential helper, so a private https
+`update.source` needs its helper in the checkout's own `.git/config`, e.g.
+`git -C <checkout> config credential.helper osxkeychain`. See
+[SECURITY.md](SECURITY.md) for why.
+
 Chief does this with the `update` tool (no approval card), which then restarts;
 the **`self-update` skill** drives it. The owner's `chief update` restarts
 nothing: run `chief stop && chief start`.

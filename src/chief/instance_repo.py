@@ -1,5 +1,6 @@
 """What the instance's history leaves alone, and the checks on its ``.git``."""
 
+import fnmatch
 import logging
 import os
 from collections.abc import Sequence
@@ -26,6 +27,25 @@ IGNORED = (
     "node_modules/",
     *NEVER_RESTORED,
 )
+
+GC_TIMEOUT = 300.0
+#: Git's own ``gc.auto`` default, which the isolated git otherwise zeroes.
+GC_AUTO = 6700
+#: The isolated git never auto-gcs. Foreground, so none outlives the history lock.
+GC_ARGS = (
+    "-c",
+    "gc.autoDetach=false",
+    "-c",
+    f"gc.auto={GC_AUTO}",
+    "gc",
+    "--auto",
+    "--quiet",
+)
+
+
+def never_restored(path: str) -> bool:
+    """Whether ``path`` names a :data:`NEVER_RESTORED` file, which rollback skips."""
+    return any(fnmatch.fnmatchcase(Path(path).name, p) for p in NEVER_RESTORED)
 
 
 def untrusted(git_dir: Path) -> str | None:
@@ -76,6 +96,26 @@ def clear_locks(git_dir: Path) -> None:
                     path.unlink(missing_ok=True)
                 except OSError:
                     logger.exception("could not remove %s", path)
+
+
+def write_excludes(git_dir: Path) -> None:
+    """Add any :data:`IGNORED` pattern missing from ``info/exclude``.
+
+    Untracked, so no turn or rollback can change it.
+
+    Args:
+        git_dir: The instance's ``.git``.
+
+    Raises:
+        OSError: The file could not be read or written.
+    """
+    exclude = git_dir / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    text = exclude.read_text() if exclude.exists() else ""
+    missing = [line for line in IGNORED if line not in text.splitlines()]
+    if missing:
+        gap = "\n" if text and not text.endswith("\n") else ""
+        exclude.write_text(text + gap + "\n".join(missing) + "\n")
 
 
 def wall_paths(root: Path, walls: Sequence[Path]) -> list[str]:

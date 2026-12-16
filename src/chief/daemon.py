@@ -14,6 +14,7 @@ from chief.config import Config
 from chief.cron.service import CronService
 from chief.dispatch import Dispatcher
 from chief.hub import ObserverHub
+from chief.instance_git import InstanceHistory
 from chief.mcpclient.manager import McpManager, ServerConfig
 from chief.monitors.service import MonitorService
 from chief.peers.router import PeerRouter
@@ -66,6 +67,7 @@ class App:
     imessage_adapter: IMessageAdapter | None
     shell_service: ShellService
     peers: Peers | None = None
+    history: InstanceHistory | None = None
     inflight: InflightLog | None = None
     #: Run once the adapters are up, so a check can message the owner.
     boot_checks: tuple[Callable[[], Awaitable[None]], ...] = ()

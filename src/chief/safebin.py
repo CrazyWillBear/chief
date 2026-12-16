@@ -34,7 +34,8 @@ def which(name: str) -> str | None:
         name: The bare program name.
 
     Returns:
-        Its resolved absolute path, or None when no safe copy is on ``PATH``.
+        Its absolute path as found on ``PATH`` (not resolved, so a multi-call
+        binary keeps its name), or None when no safe copy is on ``PATH``.
     """
     if _pinned is not None and name in _pinned:
         return _pinned[name]
@@ -51,12 +52,15 @@ def which(name: str) -> str | None:
 def _candidates(name: str) -> list[Path]:
     dirs = os.environ.get("PATH", os.defpath).split(os.pathsep)
     found = [Path(directory) / name for directory in dirs]
-    if sys.platform == "darwin" and name == "git":
-        # /usr/bin/git is xcrun's shim, which trusts a lookup cache in this
-        # user's temp dir; run the developer dir's git (or Homebrew's) instead.
-        found = [path for path in found if path.parent != Path("/usr/bin")]
+    if sys.platform == "darwin":
+        # A /usr/bin tool Xcode also ships is xcrun's shim, which trusts a
+        # lookup cache in this user's temp dir; run the developer dir's copy
+        # instead. git's shim is dropped even with no developer dir.
         developer = _developer_dir()
-        found[:0] = [developer / "usr/bin/git"] if developer else []
+        real = developer / "usr/bin" / name if developer else None
+        preferred = [real] if real and (name == "git" or real.exists()) else []
+        if preferred or name == "git":
+            found = preferred + [p for p in found if p.parent != Path("/usr/bin")]
     return found
 
 

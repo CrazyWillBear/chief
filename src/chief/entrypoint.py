@@ -95,6 +95,25 @@ def record_config(config_path: Path, data_dir: Path) -> None:
         logger.info("kept a copy of the changed config at %s", written)
 
 
+def accept_boot(app: "App", instance_dir: Path) -> "asyncio.Task[None]":
+    """Accept the running release, then start what must not count against it.
+
+    Args:
+        app: The running daemon.
+        instance_dir: The instance that came up.
+
+    Returns:
+        The task packing the instance history.
+    """
+    mark_healthy(instance_dir, code_dir())
+    return asyncio.create_task(_pack_history(app))
+
+
+async def _pack_history(app: "App") -> None:
+    if app.history is not None:
+        await app.history.pack()
+
+
 async def amain() -> None:
     """Run the daemon until SIGINT/SIGTERM."""
     handler = logging.StreamHandler()
@@ -136,7 +155,8 @@ async def amain() -> None:
         logger.error("another chief instance is already running — refusing to start")
         raise SystemExit(1) from None
     record_config(instance_dir / "config.yaml", config.db_path.parent)
-    mark_healthy(instance_dir, code_dir())
+    # Held on to until shutdown.
+    packing = accept_boot(app, instance_dir)  # noqa: F841
     await report_restart(app, instance_dir)
     await deliver_subagent_notices(app, config.db_path.parent)
     # Held on to until shutdown; each releases its thread when done.

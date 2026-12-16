@@ -671,8 +671,10 @@ does not keep the model out, so two mechanisms do:
   any global or system config (`GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM=1`), runs with `core.hooksPath=/dev/null`,
   `core.fsmonitor=false`, `log.showSignature=false`, `gc.auto=0` and
-  `maintenance.auto=false` (so no detached gc keeps writing after it returns),
-  and never looks into a
+  `maintenance.auto=false` (so no detached gc keeps writing after it returns;
+  instead, once a boot is marked healthy, the daemon runs a foreground
+  `gc --auto` in the background, with `gc.autoDetach=false` and a 300s
+  timeout, under the history lock), and never looks into a
   nested repo (`diff.ignoreSubmodules=all`, `status.submoduleSummary=false`,
   `submodule.recurse=false`). It is pinned to the instance's own repo
   (`GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` all set to
@@ -725,10 +727,13 @@ does not keep the model out, so two mechanisms do:
   program named: what it runs in turn
   by `PATH` (an `npx` server's `node`), and the `chief` launcher and the `uv`
   the service itself starts from, stay shell-writable (Limits below).
-- **macOS `git`.** `/usr/bin/git` there is the `xcrun` shim, which finds the
-  real git through a lookup cache in the user's temp dir, so it is never
-  taken: the daemon pins `$(xcode-select -p)/usr/bin/git`, or a Homebrew git
-  that passes the check above. Homebrew's bin dirs are writable by the
+- **macOS shims.** A `/usr/bin` tool there that Xcode also ships is the
+  `xcrun` shim, which finds the real program through a lookup cache in the
+  user's temp dir. So for any name found in `$(xcode-select -p)/usr/bin/`
+  (`git`, or an MCP `command: python3`), the daemon prefers that copy and drops
+  `/usr/bin/<name>`, subject to the check above. git's shim is dropped even
+  without a developer dir, leaving a Homebrew git that passes. Homebrew's bin
+  dirs are writable by the
   `admin` group, and so is `/Applications` (where Xcode lives), so on a mac
   whose daemon user is in `admin` expect boot to **fail loud** (`no safe
   git`) until that user leaves the group. This path is unverified: CI runs on

@@ -202,12 +202,39 @@ def test_on_macos_git_is_never_the_xcrun_shim(
     assert safebin.which("git") == expected
 
 
+def test_on_macos_a_program_the_developer_dir_has_skips_the_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = tmp_path / "dev"
+    tool = _tool(dev / "usr/bin", "python3")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(safebin, "_developer_dir", lambda: dev)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    _foreign_uid(monkeypatch)
+    _writable_only(monkeypatch)
+    assert safebin.which("python3") == str(tool)
+
+
+def test_on_macos_a_program_the_developer_dir_lacks_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not Path("/usr/bin/env").is_file():
+        pytest.skip("needs /usr/bin/env")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(safebin, "_developer_dir", lambda: tmp_path)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    _foreign_uid(monkeypatch)
+    _writable_only(monkeypatch)
+    assert safebin.which("env") == "/usr/bin/env"
+
+
 @pytest.mark.parametrize("call", ["remote_releases", "fetch_tag"])
 def test_an_update_never_honours_a_planted_global_git_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: str
 ) -> None:
     home, marker = tmp_path / "home", tmp_path / "pwned"
     home.mkdir()
+    monkeypatch.chdir(tmp_path)
     (home / ".gitconfig").write_text(
         f'[protocol "ext"]\n\tallow = always\n[core]\n\tsshCommand = touch {marker}\n'
     )

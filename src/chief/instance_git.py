@@ -4,7 +4,6 @@ Only the instance, never the code checkout — see :class:`InstanceHistory`.
 """
 
 import asyncio
-import fnmatch
 import logging
 import os
 import shutil
@@ -15,11 +14,15 @@ from pathlib import Path
 from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_repo import (
+    GC_ARGS,
+    GC_TIMEOUT,
     IGNORED,
     NEVER_RESTORED,
     clear_locks,
+    never_restored,
     untrusted,
     wall_paths,
+    write_excludes,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,6 +67,17 @@ class InstanceHistory:
             return
         async with self._lock:
             await asyncio.to_thread(self._ensure)
+
+    async def pack(self) -> None:
+        """Gc the history if git thinks it is due; call after a healthy boot.
+
+        It can run for ``GC_TIMEOUT``, longer than an updated release has to
+        boot, so it is never part of :meth:`ensure`.
+        """
+        if not self._enabled:
+            return
+        async with self._lock:
+            await asyncio.to_thread(self._git, *GC_ARGS, timeout=GC_TIMEOUT)
 
     async def notify(self, send: Callable[[str], Awaitable[None]]) -> None:
         """Tell the owner why history turned itself off, if it did.
@@ -133,9 +147,7 @@ class InstanceHistory:
             return "error: path must be relative to the instance"
         if path and any(Path(path.casefold()).is_relative_to(w) for w in self._walls):
             return f"error: {path} is read-only to the agent"
-        if path and any(
-            fnmatch.fnmatchcase(Path(path).name, p) for p in NEVER_RESTORED
-        ):
+        if path and never_restored(path):
             return f"error: {path} is not kept in history"
         async with self._lock:
             return await asyncio.to_thread(self._rollback, commit, path)
@@ -174,8 +186,7 @@ class InstanceHistory:
         self._unstage_unsafe()
         if not self._staged():
             return "nothing to restore"
-        what = path or "instance"
-        if self._commit(f"rollback: {what} to before {commit}") is None:
+        if self._commit(f"rollback: {path or 'instance'} to before {commit}") is None:
             return "error: restored the files but could not commit them"
         return f"restored {path or 'the instance'} to before {commit}"
 
@@ -189,14 +200,7 @@ class InstanceHistory:
             # The walls pre-create an empty .git, so check HEAD.
             if not (self._root / ".git" / "HEAD").exists():
                 self._git("init", "--quiet")
-            # Untracked, so no turn or rollback can change it.
-            exclude = self._root / ".git" / "info" / "exclude"
-            exclude.parent.mkdir(exist_ok=True)
-            text = exclude.read_text() if exclude.exists() else ""
-            missing = [line for line in IGNORED if line not in text.splitlines()]
-            if missing:
-                gap = "\n" if text and not text.endswith("\n") else ""
-                exclude.write_text(text + gap + "\n".join(missing) + "\n")
+            write_excludes(self._root / ".git")
         except OSError:
             # Without the ignore list a commit could take secrets.
             logger.exception("could not set up instance history in %s", self._root)
@@ -262,13 +266,14 @@ class InstanceHistory:
         return sha.stdout.strip() if sha else None
 
     def _git(
-        self, *args: str, quiet: tuple[int, ...] = ()
+        self, *args: str, quiet: tuple[int, ...] = (), timeout: float = GIT_TIMEOUT
     ) -> "subprocess.CompletedProcess[str] | None":
         """Run git in the instance, logging any failure.
 
         Args:
             *args: Arguments to ``git``.
             quiet: Non-zero exit codes that are answers, not failures.
+            timeout: Seconds before git is abandoned.
 
         Returns:
             The completed process, or None when git could not run.
@@ -278,7 +283,7 @@ class InstanceHistory:
             done = run_git(
                 self._root,
                 *args,
-                timeout=GIT_TIMEOUT,
+                timeout=timeout,
                 isolated=True,
                 index=self._root.absolute() / ".git" / _INDEX,
             )

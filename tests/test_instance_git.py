@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from chief import instance_git
+from chief import instance_git, instance_repo
 from chief.boot.walls import prepare_read_only
 from chief.config import Config
 from chief.gitrun import run_git
@@ -418,3 +418,44 @@ async def test_rollback_refuses_a_symlinked_wall_by_the_path_git_sees(
         assert await history.rollback("HEAD", path) == (
             f"error: {path} is read-only to the agent"
         )
+
+
+async def test_pack_runs_one_foreground_gc_and_boot_runs_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[tuple[str, ...], float]] = []
+
+    def record(repo_dir: Path, *args: str, **kwargs: Any) -> Any:
+        calls.append((args, kwargs["timeout"]))
+        return run_git(repo_dir, *args, **kwargs)
+
+    monkeypatch.setattr(instance_git, "run_git", record)
+    history = InstanceHistory(tmp_path)
+    await history.ensure()
+    # ensure() is inside the update health window; a slow gc there rolls back.
+    assert not [call for call in calls if "gc" in call[0]]
+    await history.pack()
+    packed = [call for call in calls if "gc" in call[0]]
+    assert packed == [calls[-1]]
+    args, timeout = packed[0]
+    assert args[-3:] == ("gc", "--auto", "--quiet")
+    assert "gc.autoDetach=false" in args
+    assert f"gc.auto={instance_repo.GC_AUTO}" in args
+    assert timeout == instance_repo.GC_TIMEOUT
+
+
+async def test_a_failed_gc_leaves_history_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def timing_out(repo_dir: Path, *args: str, **kwargs: Any) -> Any:
+        if "gc" in args:
+            raise subprocess.TimeoutExpired("git", 1)
+        return run_git(repo_dir, *args, **kwargs)
+
+    monkeypatch.setattr(instance_git, "run_git", timing_out)
+    history = InstanceHistory(tmp_path)
+    await history.ensure()
+    await history.pack()
+    assert history.problem is None
+    write(tmp_path, "notes.md")
+    assert await history.commit_turn("t", "note")
