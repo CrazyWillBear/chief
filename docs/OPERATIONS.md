@@ -182,7 +182,9 @@ The instance dir is its own git repo, created at boot. Every turn that changes
 it gets one commit, `<thread>: <first line of the message>`; a boot commits
 anything left outstanding as `boot: instance baseline`. Never tracked (listed in
 its `.git/info/exclude`, which no turn or rollback restores): `secrets/`, databases, sockets, logs, `data/audit.jsonl`,
-the lock and caches. Nested git repos are skipped too. The code checkout is
+the lock, caches and the iMessage read cursor. Rollback never restores the
+cursor, even from an older commit that tracked it: that would replay messages
+already handled. Nested git repos are skipped too. The code checkout is
 never committed to this way. Only the daemon writes the instance's `.git`: the
 shell can read its history but not commit there.
 
