@@ -137,3 +137,28 @@ async def test_pinned_cap_truncates(
     )
     out = await recall(_owner("hello"))
     assert out is not None and "word " * 20 not in out
+
+
+def test_a_link_swapped_in_after_the_check_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    note = vault / "now.md"
+    note.write_text("standing context")
+    secret = tmp_path / "key"
+    secret.write_text("sk-hidden")
+    is_file = Path.is_file
+
+    def check_then_swap(path: Path) -> bool:
+        answer = is_file(path)
+        if path == note:
+            note.unlink()
+            note.symlink_to(secret)
+        return answer
+
+    monkeypatch.setattr(Path, "is_file", check_then_swap)
+
+    settings = MemorySettings.from_config({"pinned_notes": ["now.md"]})
+
+    assert pinned_block(vault, settings) is None

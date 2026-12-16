@@ -54,40 +54,96 @@ its text carries a model-authored rationale. An MCP login link
 (`mcpclient/auth_tools.build_broker`) is held to the same rule: asked for in a
 non-owner thread, it goes to the primary surface, naming the thread.
 
-## The gate — `gate.py` (decides), `gate_text.py` (what it says)
+## The gate — `gate.py` (decides), `gate_cards.py` (cards), `gate_policy.py` (the lists), `gate_text.py` (what it says)
 
-**Core gates by tool name only.** Its lists never inspect arguments; they are
-only rendered into announcement and card text. Without a `pre_tool` hook, a tool
-approved once with "always" is approved for every argument it will ever receive
-— an approved `shell` is an approved *anything*. A `pre_tool` hook (step 3
-below) is the one place arguments can decide, and it sees approved tools too.
+**The lists gate by tool name unless a tool has a scope; the core rules
+(`gate_rules.py`) also read a few arguments** — a file tool's `path` and
+`send_msg`'s `to`. A tool approved once with "always" and no
+`gate.always_scope` entry is approved for every argument it will ever receive,
+short of the safety floor below, and no `pre_tool` hook sees it again — except a
+`shell` call that needs the network, which is gated again (step 9).
+
+A `write_file` / `edit_file` path is resolved **once**, before any of this
+(`CoreRules.pin`): the card shows, the audit records and the tool writes that
+resolved path, and the tool follows no symlink when it opens it
+(`tools/nofollow.py`). The offline shell runs ungated, so it could otherwise
+swap a link in between the check and the write. `read_file` and `edit_file`
+open the same way after their `secrets/` check. Any new code that checks a
+path the shell can write and then opens it must do the same, resolving with
+`real_path`: 3.12's `Path.resolve` raises on a symlink loop the shell planted.
 
 `GatedTools.dispatch` decides in strict order:
 
 1. **Unknown tool name** → record `unknown_tool`, pass through to the registry for
    a helpful error. **A hallucinated name must never raise a card**, and must
    never be able to persist an "always" for a tool that doesn't exist.
-2. **`policy.decide(name)`** — `never` → NEVER; a name in `CORE_APPROVED` →
-   APPROVED; `"*"` or an exact name in `approved` → APPROVED; else ASK. **`never`
-   is checked first and beats both the `"*"` wildcard and `CORE_APPROVED`.**
-   `CORE_APPROVED` is a hard-coded set, approved by core rather than by config:
-   the MCP OAuth tools `server_login` and `server_login_complete`, which only
-   hand the owner a login link or take back what the owner pasted (see "MCP
-   OAuth" below), and `withdraw_approval`, which only cancels chief's own
-   pending request
-3. **`pre_tool` hooks** (`hooks/pretool.py`) — for every call not already NEVER,
-   `CORE_APPROVED`, or `read_only`, *including* approved/"always" ones. ALLOW
-   runs it (`hook:<pkg>:allow`, announced), DENY refuses it with `hook_denied`
-   (`hook:<pkg>:deny`; its announce suffix is not the gate's, so iMessage stays
-   silent), ASK cards it even if approved (`hook:<pkg>:ask+card:<answer>`),
-   None falls through. Strictest verdict wins; a raising or slow hook is ASK.
-4. **ASK + `read_only`** → auto-approved and announced (except on iMessage).
-5. **ASK otherwise** → approval card. On a web thread the call returns at once
-   with `waiting for owner approval (#N); you'll be told the result.` and the turn
-   goes on; elsewhere it blocks for the answer (see "Approvals"). Deliberately *not* announced — the card already shows the call,
-   and a second line would double it.
-6. **NEVER** → returns an error *string* to the model, not an exception. The turn
-   continues and the model sees the denial.
+2. **`never`** → an error *string* to the model, not an exception; the turn
+   continues and the model sees the denial. It beats everything below, packages
+   included.
+3. **Owner-only** → always a card. No list or hook can skip it, and "always"
+   runs that one call and saves no rule; the card says so. Two sources:
+   - **The safety floor** (`floor+card:<answer>`): `write_file` / `edit_file` on
+     the code checkout, `config.yaml` (all of it: gate rules, sandbox, blocked
+     paths, `command:`, MCP servers and their `include_tools` / `exclude_tools`),
+     the classifiers, the package dirs, `packages_dir`, the "always" file, the
+     config history, the audit log, `data/installed.yaml`, auto mode's state,
+     the instance's whole `.git` (#372), and the code the daemon runs
+     from the instance. The paths are the shell's read-only list
+     (`boot/walls.py`), compared by identity as well as by text.
+   - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
+     over `"*"` and saved rules. Editing the list is a floor call.
+4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
+   has no network and cannot write the floor), `schedule` / `session` /
+   `monitor`, the tools of the MCP server named `exa`
+   (judged by which server registered the tool, never by its name; adding or
+   renaming a server is a floor change), `send_msg` to an owner handle, and
+   `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
+   `agents/`, `data/system.md` and `data/contacts.yaml`, never `secrets/`,
+   `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
+   gray. An unsandboxed shell is gated like any tool.
+5. **Approved** (`list:approved`, no hook) — `"*"` or an exact name in
+   `approved` (neither covers a tool in `gate.always_scope`), or `CORE_APPROVED`: a hard-coded set, approved by core
+   rather than by config: the MCP OAuth tools `server_login` and
+   `server_login_complete`, which only hand the owner a login link or take back
+   what the owner pasted (see "MCP OAuth" below), `withdraw_approval`, which
+   only cancels chief's own pending request, `rollback`, which restores
+   instance files from their history without a card (#360) but never the
+   read-only files below (`config.yaml`, the classifiers, the packages, the gate
+   lists; #372), and `update`, which only switches core to a release tag of
+   `update.source` (#363; that key lives in `config.yaml`, so only the owner sets
+   it)
+6. **`read_only`** → runs (`read_only`). Then a **scoped rule** (`rule:<rule>`):
+   a tool in `gate.always_scope` runs when the rule rendered from this call is
+   in `approved`.
+7. **`pre_tool` hooks** (`hooks/pretool.py`) — only what is left. ALLOW runs it
+   (`hook:<pkg>:allow`), DENY refuses it with `hook_denied` (`hook:<pkg>:deny`;
+   its announce suffix is not the gate's, so iMessage stays silent), ASK cards it
+   (`hook:<pkg>:ask+card:<answer>`). Strictest verdict wins; a raising or slow
+   hook is ASK.
+8. **Nothing decided** → approval card.
+9. **Network for `shell`** (#364). The shell has no network. The tool returns
+   `NeedsNetwork` (a `str` subclass model output can't forge) in two cases: the
+   command starts, in any segment and past any assignments and shell keywords
+   (`if`, `do`, `!`, …), with a known network command (never run offline), or
+   it fails offline with a network-error signature
+   (`tools/shell/network.py`; `shell.network_commands` / `network_errors` add to
+   both lists). That holds for a shell allowed outright (step 4) too. Saved
+   `shell:` rules for **every** part of the command grant it (`network:rule`).
+   Otherwise the gate asks the `pre_tool` hooks
+   (`network:hook:<pkg>:<verdict>`), else raises a network card
+   (`network:card:<answer>`). **Tool names in `approved`, `"*"` included, never
+   cover network**; ❤️ on that card saves one `shell:` rule per part. An owner who already approved
+   the call on its own card has seen the command, so that approval covers it
+   (`network:owner-card`). A granted run is one-shot: a fresh shell in the
+   directory captured when the call was made, without the thread's exports.
+   A command caught after failing runs twice, and what its offline run did
+   stays done even if the network is then refused.
+
+Calls that run without a card are announced (except on iMessage). A card is
+deliberately *not* announced — it already shows the call, and a second line
+would double it. On a web thread a carded call returns at once with
+`waiting for owner approval (#N); you'll be told the result.` and the turn goes
+on; elsewhere it blocks for the answer (see "Approvals").
 
 `ASK` never runs anything by itself: a carded call runs only on the owner's yes.
 
@@ -125,18 +181,24 @@ the `tool-approval` classifier answers ALLOW/DENY. What keeps it honest:
   for the owner's ask, since its `spawn_agent` call was itself judged.
 - A classifier failure is ASK (a card), never an allow.
 
-Accepted by the owner, not defended: there is **no hard floor** — in auto mode
-the judge alone decides self-edit, restart, config edits, sends to other
-people, and edits to its own prompt (`classifiers/tool-approval.md`) or mode
-file. Put anything that must never run unasked in `gate.never`. TypeSafe, when
-configured, receives the owner's recent messages, the call's arguments, and
-the session name (an iMessage one can be a contact's handle).
+The judge never sees an owner-only, allowed-outright or approved call, so it
+cannot loosen the safety floor. Accepted by the owner, not defended: in auto
+mode the judge alone decides what is left, restart and sends to other people
+included, and it is default-allow: it denies only a call driven by non-owner
+text or an obviously harmful one the owner didn't ask for. **The floor covers `write_file` / `edit_file` and the sandboxed
+shell, not every route**: an MCP or package tool that writes files is not
+path-checked, and the rest of `data/` stays writable by the shell (see "What
+the walls leave open"). An unsandboxed shell is carded or judged by command,
+not by path. Put
+anything that must never run unasked in `gate.never`, or in `gate.always_ask`
+to be asked every time. TypeSafe, when configured, receives the owner's recent
+messages, the call's arguments, and the session name (an iMessage one can be a
+contact's handle).
 
 ### read_only is a narrow promise
 
 `ToolSpec.read_only` means "a pure read — no filesystem write, network, state, or
-send". It is the only thing *core* auto-approves (a `pre_tool` hook can too,
-above). Exactly three tools set
+send". Core runs such a tool with no card or hook. Exactly three tools set
 it today: `load_skill`, `read_file`, `end_turn_silent`. `model_tools.py` leaves it False on
 purpose and comments why — it is gray by construction, so the gate should ask.
 
@@ -144,11 +206,32 @@ Setting `read_only=True` on a tool is a security change. Treat it as one.
 
 ### Persisting "always"
 
-The live set is a mutable `set` on `GatePolicy`. Config-sourced and file-sourced
-approvals are unioned at boot, and **only the delta is written back**:
-`save_approved(policy.approved - config_approved, path)`. If you drop that
-subtraction, config entries get baked into `data/gate_approved.json` and removing
-them from config silently stops working.
+A ❤️ adds rules to the live set on `GatePolicy` and to `gate.approved` in
+`config.yaml` (grammar: docs/CONFIG.md). Rules are global, readable and on the
+floor: chief changing them is a floor card. They exist for convenience, not as a
+security boundary.
+
+- **Networked shell** saves `shell: <program> <subcommand>` per part, split on
+  `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise
+  an approved `git push` would carry `python3 x.py` onto the network with it.
+- **A command that can't be read** (`$(…)`, backticks, `<(…)`, unbalanced
+  quotes, a redirect or variable where the program goes) matches no rule and
+  saves none; it goes to the `pre_tool` hooks, else a card.
+- **So is one whose words don't settle the program**: a path (`./git` can be a
+  file chief wrote), an assignment anywhere before a program (`PATH=. curl`,
+  `GIT_SSH_COMMAND=… git push`), or a builtin that sets variables or rebinds
+  names (`export`, `for`, `read`, `source`, `eval`, `hash`, …).
+- **Accepted gap:** a wrapper is its own program. A `shell: sh` or `shell: env`
+  rule permits whatever the wrapper is given.
+- **Owner-only calls save nothing** (floor, `gate.always_ask`).
+- **Scoped tools** (`gate.always_scope`) save the named arguments' values, or
+  what a package's `scope` hook answers. A hook that fails, times out or gives
+  no value matches nothing and saves nothing. The hook is read again after the
+  card: if the value moved (the page navigated), the call does not run, a new
+  card is raised, and the audit records `scope:changed`.
+
+`data/gate_approved.json` is where answers used to be saved. It is still read,
+so old bare-name approvals stand for unscoped tools, and never written.
 
 ### Scope gotcha
 
@@ -175,7 +258,7 @@ outcome into the thread as a `system` message that starts a turn
 - **`withdraw_approval(card_id)`**, only for a card of the calling thread —
   nothing runs and nothing is delivered.
 
-An approved `restart` or self-edit fires its restart from that wake, so its
+An approved `restart` fires from that wake, so its
 result is delivered after the reboot.
 
 **Every other card blocks** (`ApprovalBroker.ask`): a gate card on a `cli` or
@@ -385,7 +468,7 @@ message only its parent. Every `send_msg` writes a `peer_message` audit line
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its definition's
-allowlist; `spawn_agent`, `restart` and `revert_edits` never are. `finish` never reaches the gate (it only ends
+allowlist; `spawn_agent` and `restart` never are. `finish` never reaches the gate (it only ends
 the run).
 
 ## Audit — `audit.py`
@@ -395,9 +478,10 @@ timestamp and kind, serializing with `default=str` so odd values degrade instead
 of raising.
 
 The gate emits `kind="tool_call"` with `tool`, `arguments`, `outcome`, `thread`,
-`channel`. `outcome` is the security-relevant field, with five shapes:
-`unknown_tool`, `read_only`, `list:approved` / `list:never`, and
-`card:deny` / `card:once` / `card:always`.
+`channel`. `outcome` is the security-relevant field: `unknown_tool`,
+`core:allow`, `read_only`, `list:approved` / `list:never`, `hook:<pkg>:<verdict>`,
+and `card:<state>`, prefixed `floor+`, `always_ask+` or `hook:<pkg>:ask+` when
+one of those raised the card.
 
 **Every executed or denied call produces exactly one audit line.** Never add a
 gate branch that skips `_record`.
@@ -450,7 +534,7 @@ Advisory non-blocking `flock` on `<data_dir>/chief.lock`. Prevents two daemons o
 one data dir double-polling `chat.db` and answering every iMessage twice.
 
 `flock` was chosen over a PID file because the OS releases it when the holder
-exits — SIGKILL, crash, or the self-edit `execv` that replaces the image — so a
+exits — SIGKILL, crash, or the restart `execv` that replaces the image — so a
 dead daemon can never wedge the next boot. No stale-PID liveness dance.
 
 **The easiest way to break this module:** the returned handle must stay alive for
@@ -461,9 +545,8 @@ it, which silently disables the entire guard.
 
 Ordering: acquired after `load_config()` (needed for the path) but before
 `build_app` and `app.start()`. Nothing that touches the DB or polls a channel may
-run before it. `AlreadyRunning` is caught *before* the generic handler, so a lock
-collision does not trigger the self-edit rollback path — a second instance is not
-evidence of a bad self-edit.
+run before it. `AlreadyRunning` exits with a plain message rather than a
+traceback.
 
 ## Web auth — `web/auth.py`
 
@@ -535,16 +618,117 @@ does not keep the model out, so two mechanisms do:
   `~/.ssh`) (`tools/files.py`; compared by device + inode, so symlinks, `..`,
   macOS case and firmlinks, and hardlinks all fail). There is no grep tool.
 - Every agent shell runs in an OS sandbox that cannot read those folders
-  (`tools/shell/sandbox.py`), covering every child process and cron command
-  schedules. macOS: `sandbox-exec`, no reading, writing, moving, hardlinking
-  or cloning under them, no signals to other processes. Linux: `bwrap`, a
-  read-only empty tmpfs over each, its own pid space, the user's D-Bus and
-  systemd sockets hidden (so `systemd-run --user` can't run a command
+  (`tools/shell/sandbox.py`, `walls.py`), covering every child process and cron
+  command schedules. macOS: `sandbox-exec`, no reading, writing, moving,
+  hardlinking or cloning under them, no signals to other processes. Linux:
+  `bwrap`, a read-only empty tmpfs over each, its own pid space, the user's
+  D-Bus and systemd sockets hidden (so `systemd-run --user` can't run a command
   outside). Both strip the core secret env vars (`OPENROUTER_API_KEY`,
   `TYPESAFE_API_KEY`, `CHIEF_WEB_PASSWORD`) and block chief's owner socket. At
   boot a canary file in `secrets/` must be unreadable through the sandbox, or
   it counts as off. The daemon and the MCP servers it spawns are not
   sandboxed; they read keys directly.
+- The same sandbox has **no network**: `bwrap --unshare-net`, with the sockets
+  of the host's resolvers (systemd-resolved, the system D-Bus, nscd) masked;
+  on macOS `network-outbound` and the DNS lookup service are denied. A granted
+  network run (step 9) drops only these walls, so it also reaches what listens
+  on the host itself (the password-gated web UI included).
+- It keeps the **code and safety files read-only** (`boot/walls.py`,
+  `prepare_read_only`): the code checkout (its `.git/config` included), both
+  instance package dirs (`packages/`, `data/packages/`), the configured
+  `packages_dir`, `classifiers/`, `config.yaml` (gate rules, sandbox settings,
+  blocked paths, update source), `data/gate_approved.json`,
+  `data/config-history/` (the snapshots the owner restores config from),
+  `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load) and
+  `data/hooks/auto-tool-approval/` (auto mode's on/off). It also covers the
+  **code the daemon runs from the instance**: each installed package's
+  `data/<name>/` (where a server is cloned or npm-installed), and whatever
+  inside the instance an MCP server's `command` or `cwd` names, a script's own
+  directory included. The list is built at boot, so a new package or server is
+  covered from the restart that loads it. Hard links to any of them are denied (macOS) or fail across the mounts
+  (Linux). The directories above them can't be renamed, so they can't be
+  swapped for a copy. The rest of the instance (memory, skills, prompts, new
+  files) stays writable. The daemon rewrites `config.yaml` in place, because a
+  rename would drop the running shell's read-only bind.
+- The daemon runs unsandboxed with the writable instance as its working
+  directory, so it **never imports from there**: it re-execs with `python -P`
+  (the directory is not on the import path). It does run git there, for the
+  instance history (`instance_git.py`), so the shell must not be able to make
+  that git run code or rewrite its history. The instance's **whole `.git` is
+  read-only to the shell** (`prepare_read_only` makes it before the first
+  shell): config, hooks, info, objects, refs, `HEAD`, the index and
+  `commondir`. The shell can read it (`git log`, `git diff`, `git show`) but
+  can't commit there; only the daemon writes it. The daemon's git also ignores
+  any global or system config (`GIT_CONFIG_GLOBAL=/dev/null`,
+  `GIT_CONFIG_NOSYSTEM=1`), runs with `core.hooksPath=/dev/null`,
+  `core.fsmonitor=false`, `log.showSignature=false`, `gc.auto=0` and
+  `maintenance.auto=false` (so no detached gc keeps writing after it returns),
+  and never looks into a
+  nested repo (`diff.ignoreSubmodules=all`, `status.submoduleSummary=false`,
+  `submodule.recurse=false`). It is pinned to the instance's own repo
+  (`GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` all set to
+  `<instance>/.git`), so it never walks up to a parent repo. It stages through
+  its own index (`.git/chief-index`, copied to `.git/index` after each commit
+  for the shell's `git status`), so no index the shell ever wrote is trusted,
+  and it never commits a nested repo: the shell can make one in the worktree
+  with its own filter driver, and once tracked, git checking its status would
+  run that driver outside the sandbox, so its gitlink is unstaged before every
+  commit. Boot **fails closed** when the instance's `.git/config` sets
+  anything outside `core.*`, can't be read, or `.git` is a file or a symlink,
+  or anything anywhere inside it is a symlink, or a file outside `objects/` is
+  hard-linked (`instance_repo.untrusted`; a link can lead where the shell
+  writes, and a hard link gives the shell a second, writable name for a file
+  the daemon trusts, such as `.git/config`): history is off and the owner is
+  told, until the owner fixes it and restarts. Boot also clears every `*.lock`
+  a git killed at its 30s timeout left under `.git` (the single-instance lock
+  makes the daemon the only writer), and so does the timeout itself.
+  `rollback` never restores a path behind the walls, even from a forged
+  commit; a wall is matched both as written and resolved, so a symlinked one
+  still counts. The seeding check in `home.py` (`_shipped_before`) runs git in
+  the code checkout with the same isolation, and so does every git `update`
+  and the update check run (`ls-remote`, `fetch`, the fast-forward), since a
+  `~/.gitconfig` the shell wrote could otherwise allow an `ext::` source or
+  set `core.sshCommand`. The flip side: an update source that needs a
+  credential helper from `~/.gitconfig` no longer authenticates; put the
+  helper in the code checkout's own `.git/config`. The update's `uv sync`
+  runs with `--no-config`, so no shell-written `uv.toml` can point it at
+  another package index.
+- **What the daemon runs by name** (`safebin.py`). The service's first `PATH`
+  entry, `~/.local/bin`, is shell-writable, so a `git` planted there would run
+  unsandboxed. Boot pins `git` to an absolute path and **refuses to start**
+  (`no safe git`) when no copy sits where the shell can't change it: every
+  directory read on the way to the file (each symlink hop's included) and the
+  file itself neither owned by the daemon's user (the shell runs as that uid,
+  so it could `chmod` a `0555` chain back) nor writable by it (a
+  group-writable dir counts). So a root-owned `/usr/bin`, never
+  `~/.local/bin` or a user-owned Homebrew. The path run is the one found on
+  `PATH`, not its resolved target, so a multi-call binary (busybox's `env`)
+  keeps its name. From then on every program
+  the daemon spawns by bare name goes through the same lookup: `git`, `uv`,
+  `osascript`, `sips`, the sandbox's own `env`/`bwrap`/`sandbox-exec`, and an
+  MCP server's bare `command`; one with no safe copy fails like a missing
+  program, loudly, when it is first run (`uv` is only needed by `update`, and
+  bootstrap.sh's Linux `uv` lands in `~/.local/bin`, so it isn't a boot
+  requirement: `update` then fails with `no safe uv`). That covers only the
+  program named: what it runs in turn
+  by `PATH` (an `npx` server's `node`), and the `chief` launcher and the `uv`
+  the service itself starts from, stay shell-writable (Limits below).
+- **macOS `git`.** `/usr/bin/git` there is the `xcrun` shim, which finds the
+  real git through a lookup cache in the user's temp dir, so it is never
+  taken: the daemon pins `$(xcode-select -p)/usr/bin/git`, or a Homebrew git
+  that passes the check above. Homebrew's bin dirs are writable by the
+  `admin` group, and so is `/Applications` (where Xcode lives), so on a mac
+  whose daemon user is in `admin` expect boot to **fail loud** (`no safe
+  git`) until that user leaves the group. This path is unverified: CI runs on
+  Linux, where the tests only fake the platform.
+- **Two races stay open until #373.** The daemon's git still runs outside the
+  sandbox over a worktree the shell writes, so: (1) `rollback`'s
+  `git restore --worktree` can be raced by the shell swapping a directory for
+  a symlink mid-restore, and then writes wherever the daemon can write, walls
+  and `secrets/` included; (2) `git add -A` can be raced between its `lstat`
+  and `open` the same way, reading a file under `secrets/` into a blob the
+  shell can then read with `git show`. The fix is #373, running the daemon's
+  instance git inside the shell sandbox; it blocks the mini's migration (#369).
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through
@@ -553,12 +737,25 @@ secret gets it daemon-side (a `${secret:name}` header, or its own MCP server),
 never by reading `secrets/` from the shell.
 
 Limits:
-- **This hides files; it is not a jail.** A shell the owner has approved can
-  still write chief's code, `config.yaml` or `.git/config`, and the daemon will
-  run those later outside the sandbox (after a restart, a crash restart by the
-  service manager, or a background `git fetch`), with no further approval card.
-  Containing that is separate, planned work. Until then, an "always allowed"
-  shell can reach every secret through a deliberate multi-step attack.
+- **What the walls leave open.** The rest of `data/` is writable, including
+  the database (transcripts and schedules) and the in-flight message record,
+  so a shell can plant what a later turn reads as the owner's or the system's.
+  Another local socket that reaches the network (`docker.sock`, say) is an exit
+  unless its folder is in `blocked_paths`. On macOS, XPC services other than
+  DNS are not covered. A git worktree's config lives outside the code dir, so
+  only a plain clone's `.git/config` is protected (the daemon's isolated git
+  follows such a worktree's `.git` file to its common dir).
+- **Code outside the walls that runs unsandboxed.** The shell can edit what
+  lives outside the code dir and the listed files: the `chief` launcher, the
+  autostart service file, shell rc files, `uv` and the Python it installed.
+  Inside the instance, a server that loads code from a path neither under its
+  package's `data/<name>/` nor named in its `command` is not covered.
+- **A sandboxed shell cannot install a package**: `config.yaml`,
+  `installed.yaml` and the package dirs are read-only to it, so
+  `config_apply`, `registry_apply` and an `install.sh` that writes them fail.
+  An install in chat goes through `write_file` / `edit_file` instead, each floor
+  write carded; a step needing the network or an environment build is the
+  owner's to run in a terminal (`core-skills/package-manager`).
 - With `shell.sandbox: false`, or a sandbox tool missing, unusable or not
   hiding the canary, the shell runs **unsandboxed**, by the owner's choice.
   Boot then logs `shell is NOT sandboxed`, the web statusbar shows it in red,
@@ -607,11 +804,14 @@ never persists a row that would raise on every tick of the schedule loop. A row
 that raises anyway (written by hand, or predating this check) is logged and
 skipped per schedule, so it cannot starve the schedules after it.
 
+**A command schedule has no network** and is never rerun with it: it calls the
+shell service directly, past the gate.
+
 **Both shell paths carry the same guards.** `shell_guards` (today: the iMessage
-`owner_send_guard` echo-loop seatbelt) are wired into the `shell` tool *and*, via
+`owner_send_guard` echo-loop guard) are wired into the `shell` tool *and*, via
 `guarded_runner`, into the unattended runner cron fires. A refused command never
 reaches the shell; it returns exit code 126 and is logged. Reaching
-`ShellService.run` directly bypasses the seatbelts — always wrap it.
+`ShellService.run` directly bypasses the guards — always wrap it.
 
 ## The account boundary — chief as its own system user (#286)
 
@@ -622,8 +822,8 @@ is where several of the trust claims above actually get teeth.
 
 What the boundary buys:
 
-- **Chief's shell tool, self-edit and file access carry chief's authority, not
-  the owner's.** Before, "chief made a mistake" and "the owner's home directory
+- **Chief's shell tool and file access carry chief's authority, not the
+  owner's.** Before, "chief made a mistake" and "the owner's home directory
   is gone" were the same event.
 - **The owner cannot read chief's credentials without escalating.** The tree
   and the instance dir (chief's `~/.chief`) are owned by chief and shared with
@@ -686,7 +886,7 @@ cannot reach the owner" is not, and this document does not claim it. Closing
 that would mean re-execing the launcher under `sudo -u chief`, which is not what
 ships today.
 
-The corollary: **treat the tree as chief's code, not yours.** Read a self-edit
+The corollary: **treat the tree as chief's code, not yours.** Read any local
 diff before running anything in that directory, the same way you would a pull
 request from a stranger.
 
@@ -711,16 +911,19 @@ own reply for input.
 1. **Fail closed everywhere.** Unparsed approval → deny. Timed-out card → deny.
    Second concurrent card → deny. No web password → no login and no listener.
    Lock contention → refuse to boot.
-2. **`never` beats everything**, including `"*"`.
+2. **`never` beats everything**, including `"*"` and any package. The safety
+   floor and `gate.always_ask` beat every approval.
 3. **Nothing a stranger sends ever runs a turn**, and **stranger content is never
    persisted**. **Nothing is auto-sent to a non-owner audience** — whoever
    triggered the turn — and **only the owner answers an approval card**.
-4. **Nothing is auto-approved except tools explicitly marked `read_only=True`,
-   the two `CORE_APPROVED` login tools, and calls an installed package's
-   `pre_tool` hook ALLOWs** — and a hook can never touch `never`, `read_only`,
-   or `CORE_APPROVED`, and fails toward a card.
+4. **Without a card, only these run**: what core allows outright, approved
+   tools, calls a saved rule matches, `read_only` tools, and calls a package's
+   `pre_tool` hook ALLOWs — and
+   a hook never sees the first three (short of a network grant) or an
+   owner-only call, and fails toward a card.
 5. **A hallucinated tool name never raises a card and never persists an "always".**
-6. **Every executed or denied call produces exactly one audit line.**
+6. **Every executed or denied call produces an audit line**, and a network
+   grant or refusal (step 9) adds its own `network:` one.
 7. **Announcement failure must never break a tool call.** Budget notices and the
    restart report are likewise best-effort.
 8. **`system` senders run turns but are never published to the bus** — otherwise

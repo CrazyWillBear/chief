@@ -800,7 +800,8 @@ async def test_pre_tool_hook_sees_the_live_transcript_with_senders(
 ) -> None:
     from chief.approvals import Approval
     from chief.audit import AuditLog
-    from chief.gate import GatedTools, GatePolicy
+    from chief.gate import GatedTools
+    from chief.gate_policy import GatePolicy
     from chief.hooks.pretool import Turn, Verdict, tool_decider
     from chief.tools import ToolContext
 

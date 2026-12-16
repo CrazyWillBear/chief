@@ -1,6 +1,6 @@
 """Boot-side: answer the messages the previous process died holding.
 
-``chief.selfedit.inflight`` lists them. Per thread, in the order they arrived:
+``chief.restart.inflight`` lists them. Per thread, in the order they arrived:
 a turn cut off mid-way gets one system wake (its user message and any finished
 tool calls are already in history, and a dangling call is marked interrupted
 when the session loads), then each queued, injected or held message is
@@ -20,7 +20,7 @@ from typing import Protocol
 
 from chief.adapters.base import SYSTEM, Message
 from chief.agent.restart_gate import TurnTicket
-from chief.selfedit.inflight import Interrupted
+from chief.restart.inflight import Interrupted
 
 logger = logging.getLogger(__name__)
 

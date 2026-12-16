@@ -8,6 +8,8 @@ route to the owner's handle.
 import asyncio
 from collections.abc import Awaitable, Callable
 
+from chief.safebin import exe
+
 # Shell commands that can write into Messages behind the adapter's back. The
 # adapter's own ``send()`` prefixes BOT_PREFIX so chief's replies in the shared
 # self-chat are skipped on the next poll; an out-of-band sender (the ``imsg``
@@ -96,7 +98,7 @@ async def run_jxa_subprocess(script: str, argv: tuple[str, ...]) -> str:
         RuntimeError: If ``osascript`` exits non-zero.
     """
     proc = await asyncio.create_subprocess_exec(
-        "osascript",
+        exe("osascript"),
         "-l",
         "JavaScript",
         "-e",

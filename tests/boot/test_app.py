@@ -552,6 +552,11 @@ async def test_announcements_are_off_when_configured(
         await shutdown(app, streams)
 
 
+def carding_config(tmp_path: Path, sock: Path, **overrides: Any) -> Config:
+    """``schedule`` is allowed outright; listing it makes a call that cards."""
+    return make_config(tmp_path, sock, gate_always_ask=("schedule",), **overrides)
+
+
 async def test_gray_tool_raises_an_approval_card_first_answer_wins(
     tmp_path: Path, sock_path: Path
 ) -> None:
@@ -568,7 +573,7 @@ async def test_gray_tool_raises_an_approval_card_first_answer_wins(
     provider = FakeProvider(
         [[Completion(text="", tool_calls=(create,))], text_turn("scheduled")]
     )
-    app, streams = await boot(make_config(tmp_path, sock_path), provider)
+    app, streams = await boot(carding_config(tmp_path, sock_path), provider)
     try:
         send_frame(streams, "remind me daily", thread="t1")
         card = (await read_finals(streams, 1))[0]
@@ -597,7 +602,7 @@ async def test_denied_card_blocks_the_tool(tmp_path: Path, sock_path: Path) -> N
     provider = FakeProvider(
         [[Completion(text="", tool_calls=(create,))], text_turn("understood, denied")]
     )
-    app, streams = await boot(make_config(tmp_path, sock_path), provider)
+    app, streams = await boot(carding_config(tmp_path, sock_path), provider)
     try:
         send_frame(streams, "remind me", thread="t1")
         await read_finals(streams, 1)  # the card
@@ -633,14 +638,14 @@ async def next_reply(
 
 @contextlib.asynccontextmanager
 async def web_cockpit(
-    tmp_path: Path, sock_path: Path, provider: FakeProvider
+    tmp_path: Path, sock_path: Path, provider: FakeProvider, **overrides: Any
 ) -> AsyncIterator[tuple[App, httpx.AsyncClient, asyncio.Queue[dict[str, Any]]]]:
     """A booted daemon, a logged-in web client and the frames of thread WEB."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         free_port = probe.getsockname()[1]
-    config = make_config(
-        tmp_path, sock_path, web_password="hunter2", web_port=free_port
+    config = carding_config(
+        tmp_path, sock_path, web_password="hunter2", web_port=free_port, **overrides
     )
     app, streams = await boot(config, provider)
     assert app.web_server is not None

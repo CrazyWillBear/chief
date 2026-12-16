@@ -38,7 +38,7 @@ def _isolate_installed_packages(
     fire during a turn and consume the ``FakeProvider`` script. It bit for real
     — the obsidian-memory relevance gate went from one model call per firing to
     one per candidate, and eight `test_app` tests went red on the deployed box
-    only, blocking self-edit (whose gate is the done-check).
+    only, on a check that was green everywhere else.
 
     Tests that want a package loaded build the library explicitly with their
     own roots, so nothing legitimately depends on these constants.
@@ -59,6 +59,24 @@ def _isolate_chief_home(
     monkeypatch.setenv("CHIEF_HOME", str(tmp_path_factory.mktemp("chief-home")))
     # Registers the cwd, so a ``chdir`` by ``enter_home()`` is undone.
     monkeypatch.chdir(Path.cwd())
+
+
+@pytest.fixture(autouse=True)
+def _isolate_update_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test off a real pending update.
+
+    The marker lives in the checkout's git dir, so a test booting ``amain``
+    would otherwise settle, or revert, one the developer's own checkout holds.
+    """
+    monkeypatch.setattr(
+        "chief.install.update_guard.MARKER_NAME", "chief-update-pending.test.json"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _unpin_programs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the safe-program lookup a test booting ``amain`` arms process-wide."""
+    monkeypatch.setattr("chief.safebin._pinned", None)
 
 
 @pytest.fixture

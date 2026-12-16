@@ -89,7 +89,11 @@ def build_hooks(
     )
     # Core registers under a package name like anyone else; accessors sort by it.
     # Git runs in the checkout; the cached verdict is instance data.
-    notice = session_start_notice(code_dir(), status_path=chief_home() / STATUS_PATH)
+    notice = session_start_notice(
+        code_dir(),
+        source=config.update_source,
+        status_path=chief_home() / STATUS_PATH,
+    )
     hooks.register_session_start("core", notice)
     hooks.register_post_tool(
         "core", tool_screen_hook(screen, screen_budget, config.typesafe_screen_tools)

@@ -1,0 +1,115 @@
+"""The core gate rules: what runs outright and what only the owner may approve."""
+
+from pathlib import Path
+
+from chief.gate_rules import ALWAYS_ASK, FLOOR, CoreRules
+from chief.provider.base import ToolCall
+
+
+def _call(name: str, **arguments: object) -> ToolCall:
+    return ToolCall(id="1", name=name, arguments=arguments)
+
+
+def _rules(tmp_path: Path, **overrides: object) -> CoreRules:
+    instance = tmp_path / "instance"
+    for name in ("classifiers", "packages", "secrets", ".git/hooks"):
+        (instance / name).mkdir(parents=True, exist_ok=True)
+    (instance / "config.yaml").touch()
+    defaults: dict[str, object] = {
+        "instance": instance,
+        "floor_paths": (
+            instance / "config.yaml",
+            instance / "classifiers",
+            instance / "packages",
+        ),
+        "housekeeping": (instance / "data" / "memory", instance / "skills"),
+        "private": (instance / "secrets", instance / ".git"),
+        "owner_handles": frozenset({"15551234567"}),
+        "always_ask": frozenset({"vault_rotate"}),
+    }
+    return CoreRules(**{**defaults, **overrides})  # type: ignore[arg-type]
+
+
+def test_shell_is_outright_only_when_offline(tmp_path: Path) -> None:
+    call = _call("shell", command="curl x")
+    assert _rules(tmp_path, shell_offline=True).allowed_outright(call)
+    assert not _rules(tmp_path).allowed_outright(call)
+
+
+def test_housekeeping_and_exa_are_outright(tmp_path: Path) -> None:
+    rules = _rules(
+        tmp_path,
+        mcp_servers={
+            "mcp_exa_web_search_exa": "exa",
+            "mcp_exa_admin_x": "exa_admin",
+        },
+    )
+    for name in ("schedule", "session", "monitor", "mcp_exa_web_search_exa"):
+        assert rules.allowed_outright(_call(name)), name
+    # A server merely named like exa, and a name no server is on record for.
+    for name in ("restart", "mcp_exa_admin_x", "mcp_exa_foo"):
+        assert not rules.allowed_outright(_call(name)), name
+
+
+def test_send_msg_to_owner_handle_only(tmp_path: Path) -> None:
+    rules = _rules(tmp_path)
+    assert rules.allowed_outright(_call("send_msg", to="+15551234567", text="hi"))
+    for arguments in ({"to": "+15559990000"}, {}, {"to": "web:main"}, {"to": 5}):
+        assert not rules.allowed_outright(_call("send_msg", **arguments)), arguments
+
+
+def test_only_housekeeping_file_writes_are_outright(tmp_path: Path) -> None:
+    rules = _rules(tmp_path)
+    for path in ("data/memory/facts/x.md", "skills/x/SKILL.md"):
+        assert rules.allowed_outright(_call("write_file", path=path)), path
+    others = (
+        "notes.md",
+        "data/installed.yaml",
+        "data/audit.jsonl",
+        "data/hooks/auto-tool-approval/modes.json",
+        "data/google-workspace/server/main.py",
+        "data/memory/../installed.yaml",
+        "secrets/k",
+        ".git/hooks/post-commit",
+        str(tmp_path / "out.txt"),
+    )
+    for path in others:
+        assert not rules.allowed_outright(_call("write_file", path=path)), path
+    assert not rules.allowed_outright(_call("write_file"))
+    assert not CoreRules().allowed_outright(_call("write_file", path="notes.md"))
+
+
+def test_private_dirs_inside_housekeeping_are_not_outright(tmp_path: Path) -> None:
+    keys = tmp_path / "instance" / "skills" / "keys"
+    rules = _rules(tmp_path, private=(keys,))
+    assert not rules.allowed_outright(_call("write_file", path="skills/keys/k"))
+
+
+def test_safety_writes_are_floor(tmp_path: Path) -> None:
+    rules = _rules(tmp_path)
+    instance = tmp_path / "instance"
+    (instance / "link").symlink_to(instance / "classifiers")
+    paths = (
+        "config.yaml",
+        str(instance / "config.yaml"),
+        "classifiers/new.md",
+        "packages/x/manifest.yaml",
+        "link/tool-approval.md",
+    )
+    for path in paths:
+        assert rules.owner_only(_call("write_file", path=path)) == FLOOR, path
+    edit = _call("edit_file", path="config.yaml", old="exclude_tools: [x]", new="")
+    assert rules.owner_only(edit) == FLOOR
+    assert rules.owner_only(_call("write_file", path="notes.md")) is None
+
+
+def test_always_ask_is_owner_only(tmp_path: Path) -> None:
+    rules = _rules(tmp_path)
+    assert rules.owner_only(_call("vault_rotate")) == ALWAYS_ASK
+    assert rules.owner_only(_call("vault_read")) is None
+
+
+def test_non_file_tools_never_floor(tmp_path: Path) -> None:
+    rules = _rules(tmp_path)
+    assert rules.owner_only(_call("shell", command="cat config.yaml")) is None
+    assert rules.owner_only(_call("read_file", path="config.yaml")) is None

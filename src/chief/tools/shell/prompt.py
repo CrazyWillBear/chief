@@ -59,7 +59,7 @@ def shell_prompt_line() -> str:
     return (
         f"\n\nYou are running as a daemon on {host_label()}. You have a `shell` tool "
         f"that runs commands on the host via {shell_label()} — mind the OS and that "
-        f"dialect (not necessarily Linux or bash). {HOST_SHELL_CONTRACT} Discover and "
-        "install capability packages with it (`chief-pkg list`/`search`); see the "
-        "package-manager skill."
+        f"dialect (not necessarily Linux or bash). {HOST_SHELL_CONTRACT} Discover "
+        "capability packages with it (`chief-pkg list`/`search`) and install them "
+        "as the package-manager skill says."
     )

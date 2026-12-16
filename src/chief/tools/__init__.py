@@ -1,12 +1,13 @@
 """Native tool infrastructure: the registry seam plus the always-on tool set.
 
 The registry interface (`Tool`, `ToolRegistry`, `ToolContext`, `ToolDispatcher`,
-`ToolHandler`) is re-exported here so callers import from `chief.tools` rather
-than reaching into `chief.tools.registry`.
+`ToolHandler`, `NeedsNetwork`) is re-exported here so callers import from
+`chief.tools` rather than reaching into `chief.tools.registry`.
 """
 
 from chief.tools.registry import (
     FilteredDispatcher,
+    NeedsNetwork,
     Tool,
     ToolContext,
     ToolDispatcher,
@@ -17,6 +18,7 @@ from chief.tools.registry import (
 
 __all__ = [
     "FilteredDispatcher",
+    "NeedsNetwork",
     "Tool",
     "ToolContext",
     "ToolDispatcher",

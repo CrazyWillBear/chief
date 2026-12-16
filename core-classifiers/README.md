@@ -1,10 +1,11 @@
 Source copies of core's classifiers, seeded into the instance's `classifiers/`
-when missing (an installed copy is never overwritten).
+when missing. An unedited older copy is replaced; an edited one is never
+overwritten.
 
 One <name>.md per classifier (frontmatter: name, description, labels (a YAML
 list), optional model, optional `scores`; body: its classification prompt).
 
-Classifiers are an internal, self-edit-only primitive — there is no
+Classifiers are an internal primitive — there is no
 agent-facing tool. Core services (e.g. monitors) call one by name to map an
 event to exactly one declared label.
 

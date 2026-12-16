@@ -72,9 +72,9 @@ scoped to that one chat then (see the build-imessage skill).
      as a quoted YAML list — `["+15551234567"]` — never a bare scalar.)
    - Each package's `install.sh` records its own install in
      `data/installed.yaml` (via `chief.registry_apply`) — no hand-editing.
-   - `restart` — the guarded commit brings the skill live; the config lands by
-     disk reload (gitignored, not rolled back on failure) and boots
-     the adapter.
+   - `restart` — brings the skill live, loads the config and boots the
+     adapter (it refuses a config that fails to load; nothing rolls a write
+     back).
 4. Walk the owner through granting **Full Disk Access** to the daemon's host
    process (System Settings → Privacy & Security → Full Disk Access — add the
    terminal/launchd binary that runs chief), needed to read

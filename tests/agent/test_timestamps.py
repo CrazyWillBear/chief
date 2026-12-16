@@ -40,8 +40,8 @@ from chief.hooks import HookRegistry, TurnContext
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import STAMP_KEY, for_model
-from chief.selfedit.inflight import InflightLog
-from chief.selfedit.resume import resume_plan
+from chief.restart.inflight import InflightLog
+from chief.restart.resume import resume_plan
 from chief.subagents import AgentDef
 from chief.subagents.drive import RunDeps
 from chief.subagents.pool import SubagentPool
@@ -52,7 +52,7 @@ from tests.agent.test_loop import echo_registry
 from tests.agent.test_session import make_manager, noop_delta
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.hooks.test_hooks import make_manager as make_hooked_manager
-from tests.selfedit.test_inflight import make_dispatcher
+from tests.restart.test_inflight import make_dispatcher
 from tests.test_budget import make_budget
 from tests.test_budget import make_manager as make_budget_manager
 from tests.test_dispatch import RecordingAdapter

@@ -1,154 +1,171 @@
-"""``chief update``: apply the newest release onto this box's self-edits.
+"""``chief update``: switch this box to the source's newest release tag.
 
-Deterministic git only. It fetches, works out the newest release, three-way
-applies the box's local layer onto it (:mod:`.layer`), and leaves the result
-as uncommitted working-tree changes on the pre-update commit. It commits
-nothing, restarts nothing, and resolves no conflicts — chief does that, by
-reading this command's output and then calling the ``restart`` tool, whose
-done-check / single-commit / boot-rollback seatbelt this deliberately reuses
-verbatim.
+Deterministic git and ``uv`` only. It lists the tags the configured source
+publishes, fetches the newest, moves the checkout forward to it and syncs the
+dependencies. A failed sync puts the checkout back. It restarts nothing; it
+leaves the marker :mod:`.update_guard` reads, which reverts a release that does
+not boot.
 
-It never checks a release out. A running chief edits its own source, so every
-install carries local commits no release contains; a checkout would drop that
-layer on the floor. The layer is applied *onto* the release, which is also why
-a collision keeps the self-edit's side instead of discarding it.
+It only ever fast-forwards onto a release, so a checkout carrying its own
+commits, or with uncommitted changes to tracked files, is refused and left as
+it is.
 
-Exit codes: ``0`` applied cleanly (or nothing to do), :data:`layer.CONFLICTS_EXIT`
-applied with conflicts to resolve, ``1`` could not run.
+Exit codes: ``0`` updated or nothing to do, ``1`` refused or failed.
 """
 
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from chief.install import basepin, layer, releases
-
-NO_PIN_MESSAGE = (
-    "no base pin recorded, so there is nothing to measure this box's local "
-    "layer against. The migration records one at boot; if this box has never "
-    "run it, pin the release it is on by hand:\n"
-    f"  git update-ref {basepin.BASE_REF} v<X.Y.Z>"
+from chief.install import checkout, releases
+from chief.install.update_guard import (
+    PendingUpdate,
+    marker_path,
+    read_pending,
+    write_pending,
 )
+from chief.safebin import exe
+
+#: A cold sync downloads wheels, so it gets minutes.
+SYNC_TIMEOUT_SECONDS = 600.0
 
 
-def update(*, repo_dir: Path, say: Callable[[str], None] = print) -> int:
-    """Apply the newest release onto the working tree.
-
-    Args:
-        repo_dir: The box's git checkout.
-        say: Sink for progress and error lines.
-
-    Returns:
-        ``0`` applied or nothing to do, ``layer.CONFLICTS_EXIT`` applied with
-        conflicts, ``1`` could not run.
-    """
-    try:
-        return _update(repo_dir=repo_dir, say=say)
-    except layer.GitError as exc:
-        say(f"error: {exc}")
-        return 1
-
-
-def abort_update(*, repo_dir: Path, say: Callable[[str], None] = print) -> int:
-    """Undo an applied-but-unresolved update and clear its pending record.
-
-    A no-op when nothing is pending, so it can never discard real work: only an
-    update in flight is undone, and only back onto the commit it was applied on.
+def sync_deps(repo_dir: Path) -> str | None:
+    """Install the locked dependencies of the checked-out code.
 
     Args:
         repo_dir: The box's git checkout.
-        say: Sink for progress and error lines.
 
     Returns:
-        ``0`` on success or when nothing was pending, ``1`` on a git error.
+        An error message, or ``None`` on success.
     """
-    # The record must be cleared with the tree: if only the tree were reverted
-    # (as ``revert_edits`` does), a later self-edit's healthy boot would read
-    # HEAD moving as this update landing and pin a release not in the tree.
     try:
-        if basepin.read_pending(repo_dir) is None:
-            say("nothing to abort: no update is in flight.")
-            return 0
-        # Inverse of the apply: reset index + working tree to HEAD (the
-        # pre-update commit), which drops the merged tree — added files and
-        # all — while leaving untracked instance data untouched.
-        layer.checkout_tree(repo_dir, "HEAD")
-        basepin.clear_pending(repo_dir)
-        say("aborted: the update was undone; still on the pinned release.")
-        return 0
-    except layer.GitError as exc:
-        say(f"error: {exc}")
-        return 1
-
-
-def _update(*, repo_dir: Path, say: Callable[[str], None]) -> int:
-    failure = layer.fetch(repo_dir)
-    if failure is not None:
-        say(f"git fetch failed: {failure}")
-        return 1
-    release = releases.newest_release(repo_dir)
-    if release is None:
-        say("no releases found upstream — nothing to update to.")
-        return 1
-    base = basepin.read_base(repo_dir)
-    if base is None:
-        say(NO_PIN_MESSAGE)
-        return 1
-    if base == release.commit:
-        say(f"already up to date ({release.tag}).")
-        return 0
-    layer.discard_lock_drift(repo_dir)
-    dirty = layer.dirty_tracked(repo_dir)
-    if dirty:
-        say(
-            "uncommitted changes to tracked files — commit or discard them "
-            f"first, or they would be discarded by the update:\n{dirty}"
+        result = subprocess.run(
+            # uv's user config is the shell's to write (an index to install from).
+            [exe("uv"), "sync", "--frozen", "--no-config"],
+            cwd=repo_dir,
+            timeout=SYNC_TIMEOUT_SECONDS,
+            capture_output=True,
+            text=True,
         )
-        return 1
-    return _apply(repo_dir=repo_dir, release=release, base=base, say=say)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return str(exc)
+    return None if result.returncode == 0 else (result.stderr or result.stdout).strip()
 
 
-def _apply(
+def update(
     *,
     repo_dir: Path,
-    release: releases.Release,
-    base: str,
-    say: Callable[[str], None],
+    source: str,
+    say: Callable[[str], None] = print,
+    sync: Callable[[Path], str | None] = sync_deps,
+    on_switched: Callable[[str], None] | None = None,
 ) -> int:
-    before = layer.head(repo_dir)
-    tree, conflicts = layer.merge_layer(
-        repo_dir, base=base, ours="HEAD", theirs=release.tag
-    )
-    layer.checkout_tree(repo_dir, tree)
-    if layer.LOCKFILE in conflicts:
-        layer.take_release_lock(repo_dir, release.tag)
-        conflicts = [path for path in conflicts if path != layer.LOCKFILE]
-    # Written before the outcome is reported so the record exists however the
-    # caller reacts. It only advances the pin once a commit has landed AND the
-    # box has come back healthy, so recording it here cannot pin a failure.
-    basepin.record_pending(
-        repo_dir, commit=release.commit, version=release.tag, head=before
-    )
-    if not conflicts:
-        say(f"clean: {release.tag} applied onto this box's local layer.")
-        say(_NEXT_STEP)
-        return 0
-    listed = "\n".join(f"  {path}" for path in conflicts)
-    say(
-        f"conflicts: {release.tag} applied, but these files changed on both "
-        f"sides and carry conflict markers:\n{listed}"
-    )
-    say(
-        "Resolve each one — keep the local edit's intent, take the release's "
-        "structure — then run the done-check."
-    )
-    say(_NEXT_STEP)
-    return layer.CONFLICTS_EXIT
+    """Switch the checkout to the source's newest release and sync its deps.
+
+    Args:
+        repo_dir: The box's git checkout.
+        source: Repo whose ``vX.Y.Z`` tags are the releases.
+        say: Sink for progress and error lines.
+        sync: Installs the dependencies; returns an error message or ``None``.
+        on_switched: Called with the tag once the checkout has moved to it.
+
+    Returns:
+        ``0`` updated or nothing to do, ``1`` refused or failed.
+    """
+    try:
+        release = _fetch_newest(repo_dir, source, say)
+        if release is None:
+            return 1
+        if checkout.contains(repo_dir, release.commit):
+            say(f"already up to date ({release.tag}).")
+            return 0
+        if not _switch(repo_dir, release, say, sync):
+            return 1
+    except checkout.GitError as exc:
+        say(f"error: {exc}")
+        return 1
+    say(f"updated to {release.tag}.")
+    if on_switched is not None:
+        on_switched(release.tag)
+    return 0
 
 
-_NEXT_STEP = (
-    "The changes are staged on the pre-update commit and nothing is committed "
-    "yet. Restart to commit them under the done-check (chief: the restart "
-    "tool; by hand: `uv run pytest && uv run ruff format --check . && uv run "
-    "ruff check . && uv run mypy .` "
-    "then commit)."
-)
+def _fetch_newest(
+    repo_dir: Path, source: str, say: Callable[[str], None]
+) -> releases.Release | None:
+    """Fetch the source's newest release; say why and return ``None`` if unable."""
+    found = releases.remote_releases(source)
+    if found is None:
+        say(f"could not list releases at {source} (offline? auth?)")
+        return None
+    if not found:
+        say(f"no releases found at {source} — nothing to update to.")
+        return None
+    release = found[-1]
+    failure = checkout.fetch_tag(repo_dir, source, release.tag)
+    if failure is not None:
+        say(f"git fetch failed: {failure}")
+        return None
+    if checkout.tag_commit(repo_dir, release.tag) != release.commit:
+        say(f"refused: the {release.tag} tag moved while it was being fetched.")
+        return None
+    return release
+
+
+def _switch(
+    repo_dir: Path,
+    release: releases.Release,
+    say: Callable[[str], None],
+    sync: Callable[[Path], str | None],
+) -> bool:
+    """Move onto the release, leaving the revert marker; False if nothing moved."""
+    checkout.discard_lock_drift(repo_dir)
+    dirty = checkout.dirty_tracked(repo_dir)
+    if dirty:
+        say(f"uncommitted changes to tracked files — discard them first:\n{dirty}")
+        return False
+    previous = checkout.head(repo_dir)
+    label = releases.tag_at(repo_dir, previous) or previous[:12]
+    # An earlier switch that never booted is not somewhere to revert to.
+    marker = marker_path(repo_dir)
+    earlier = read_pending(marker)
+    if earlier is not None and earlier.boots == 0:
+        previous, label = earlier.previous, earlier.previous_label
+    failure = checkout.fast_forward(repo_dir, release.commit)
+    if failure is not None:
+        say(
+            f"this checkout carries local commits not in {release.tag}; code is "
+            "read-only now — move them out by hand (docs/OPERATIONS.md)\n"
+            f"{failure}"
+        )
+        return False
+    failure = sync(repo_dir)
+    if failure is not None:
+        _back_out(repo_dir, release.tag, previous, label, failure, say, sync)
+        return False
+    write_pending(marker, PendingUpdate(previous, label, release.tag, release.commit))
+    return True
+
+
+def _back_out(
+    repo_dir: Path,
+    tag: str,
+    previous: str,
+    label: str,
+    failure: str,
+    say: Callable[[str], None],
+    sync: Callable[[Path], str | None],
+) -> None:
+    """Return to the previous commit after a failed sync, and say how it went."""
+    stuck = checkout.reset_to(repo_dir, previous)
+    if stuck is not None:
+        say(
+            f"dependency sync for {tag} failed and the revert did too — fix the "
+            f"checkout by hand before restarting.\n{failure}\n{stuck}"
+        )
+        return
+    resync = sync(repo_dir)
+    say(f"dependency sync for {tag} failed; reverted to {label}.\n{failure}")
+    if resync is not None:
+        say(f"run `uv sync --frozen` before restarting.\n{resync}")

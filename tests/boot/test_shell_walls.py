@@ -1,0 +1,177 @@
+"""Which paths boot hands the shell sandbox as read-only."""
+
+import logging
+from pathlib import Path
+
+import pytest
+
+from chief.boot.walls import core_rules, prepare_read_only
+from chief.config import Config
+from chief.config_history import HISTORY_DIR
+from chief.home import code_dir
+
+
+def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    config = Config()
+    data = tmp_path / config.db_path.parent
+
+    paths = prepare_read_only(config, tmp_path)
+
+    directories = (
+        tmp_path / config.classifiers_dir,
+        tmp_path / "data" / "packages",
+        tmp_path / "packages",
+        # The config snapshots the owner restores from.
+        data / HISTORY_DIR,
+        # Turns auto mode on.
+        data / "hooks" / "auto-tool-approval",
+    )
+    assert set(paths) == {
+        code_dir(),
+        *directories,
+        data / "gate_approved.json",
+        data / "audit.jsonl",
+        data / "installed.yaml",
+        code_dir() / "packages",
+        # The instance's whole git repo: only the daemon writes it.
+        tmp_path / ".git",
+    }
+    assert all(d.is_dir() for d in directories)
+    assert (data / "gate_approved.json").read_text() == "[]"
+    assert not (tmp_path / "config.yaml").exists()
+    assert "config.yaml" in caplog.text
+
+
+def test_prepare_read_only_keeps_what_is_there(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    (tmp_path / "config.yaml").write_text("a: 1\n")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "gate_approved.json").write_text('["shell"]')
+    config = Config(packages_dir=Path("gone"))
+
+    paths = prepare_read_only(config, tmp_path)
+
+    assert tmp_path / "config.yaml" in paths
+    assert tmp_path / "gone" not in paths
+    assert (tmp_path / "data" / "gate_approved.json").read_text() == '["shell"]'
+    assert not caplog.records
+
+
+def test_prepare_read_only_walls_a_git_file_as_it_is(tmp_path: Path) -> None:
+    (tmp_path / ".git").write_text("gitdir: /elsewhere\n")
+    assert tmp_path / ".git" in prepare_read_only(Config(), tmp_path)
+    assert (tmp_path / ".git").read_text() == "gitdir: /elsewhere\n"
+
+
+def test_prepare_read_only_walls_code_the_daemon_runs(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    for name in (
+        "data/google-workspace/server/main.py",
+        "data/memory/notes.md",
+        "skills/playwright/scripts/browser_host.py",
+        "tools/own.py",
+        "srv/index.js",
+        "run.py",
+        "secrets/key",
+    ):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).touch()
+    (home / "data" / "installed.yaml").write_text(
+        "google-workspace: {source: cloned}\n"
+        "memory: {source: cloned}\n"
+        "soul: {source: cloned}\n"
+        "../escape: {source: cloned}\n"
+    )
+    commands: list[list[str]] = [
+        ["uv", "run", "--directory", "data/google-workspace/server", "mcp"],
+        ["python", str(home / "skills/playwright/scripts/browser_host.py")],
+        ["python", "tools/own.py"],
+        # Whole shared dirs, memory, secrets and other places stay as they are.
+        ["python", "run.py", ".", "data", "skills", "data/memory/notes.md"],
+        ["cat", "secrets/key", "/etc/hosts", "--flag", "x" * 300],
+    ]
+    servers: dict[str, dict[str, object]] = {
+        str(i): {"command": c} for i, c in enumerate(commands)
+    }
+    servers["cwd"] = {"command": ["node", "index.js"], "cwd": "srv"}
+    servers["remote"] = {"url": "https://example.com/mcp"}
+    plain = set(prepare_read_only(Config(), tmp_path / "plain"))
+
+    paths = prepare_read_only(Config(mcp_servers=servers), home)
+
+    standard = {
+        home / p.relative_to(tmp_path / "plain")
+        for p in plain
+        if p.is_relative_to(tmp_path / "plain")
+    }
+    outside = {p for p in plain if not p.is_relative_to(tmp_path / "plain")}
+    assert set(paths) - standard - outside == {
+        home / name
+        for name in (
+            # Each installed package's data dir, made now if it is missing.
+            "data/google-workspace",
+            "data/soul",
+            "data/google-workspace/server",
+            "skills/playwright/scripts/browser_host.py",
+            "skills/playwright/scripts",  # what that script imports from
+            "tools/own.py",
+            "tools",
+            "srv",
+            "srv/index.js",
+            "run.py",
+        )
+    }
+    assert (home / "data" / "soul").is_dir()
+    assert not (home / "escape").exists()
+
+
+def test_a_planted_link_in_data_does_not_stop_boot(tmp_path: Path) -> None:
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "installed.yaml").write_text("x: {source: cloned}\n")
+    (tmp_path / "data" / "x").symlink_to(tmp_path / "nowhere")
+
+    paths = prepare_read_only(Config(), tmp_path)
+
+    assert tmp_path / "data" / "x" not in paths
+
+
+def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
+    config = Config(
+        imessage_owner_handles=("+15551234567", " "),
+        gate_always_ask=("vault_rotate",),
+    )
+    read_only = prepare_read_only(config, tmp_path)
+    blocked = (tmp_path / "keys",)
+
+    servers: dict[str, str] = {}
+
+    rules = core_rules(
+        config, tmp_path, read_only, blocked, shell_offline=True, mcp_servers=servers
+    )
+
+    assert rules.mcp_servers is servers  # the manager fills it after boot
+
+    assert rules.instance == tmp_path
+    assert {
+        tmp_path / "config.yaml",  # floor even before it exists
+        tmp_path / "classifiers",
+        tmp_path / "data" / "gate_approved.json",
+        tmp_path / "data" / "audit.jsonl",
+        tmp_path / "data" / "installed.yaml",
+        tmp_path / "data" / "hooks" / "auto-tool-approval",
+        code_dir(),
+        code_dir() / "packages",
+    } <= set(rules.floor_paths)
+    assert set(rules.private) == {tmp_path / "secrets", *blocked, tmp_path / ".git"}
+    assert set(rules.housekeeping) == {
+        tmp_path / "skills",
+        tmp_path / "agents",
+        tmp_path / "data" / "memory",
+        tmp_path / "data" / "system.md",
+        tmp_path / "data" / "contacts.yaml",
+    }
+    assert rules.owner_handles == {"15551234567"}
+    assert rules.always_ask == {"vault_rotate"}
+    assert rules.shell_offline

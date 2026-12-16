@@ -6,6 +6,7 @@ session_start) add name-attributed blocks to the system prompt; observers
 (post_turn) watch finished turns. A ``post_tool`` hook stands between a tool
 returning and the model reading it — it may annotate or veto, never rewrite.
 A ``pre_tool`` hook decides a gray-zone call before the gate's card.
+A ``scope`` hook reads the value an "always" rule is for.
 Everything a hook may touch is the :class:`HookContext`; execution is
 resilient (:mod:`chief.hooks.runner`).
 """
@@ -33,6 +34,7 @@ from chief.hooks.runner import (
     run_context_hooks,
     run_post_turn,
 )
+from chief.hooks.scope import ScopeHook, ScopeReader, scope_reader
 
 __all__ = [
     "Annotate",
@@ -44,6 +46,8 @@ __all__ = [
     "PostTurnHook",
     "PreToolHook",
     "PreTurnHook",
+    "ScopeHook",
+    "ScopeReader",
     "SessionStartHook",
     "TurnContext",
     "Verdict",
@@ -54,6 +58,7 @@ __all__ = [
     "run_post_tool",
     "run_pre_tool",
     "run_post_turn",
+    "scope_reader",
     "tool_decider",
     "tool_screener",
 ]

@@ -34,9 +34,38 @@ without you asking. It fails soft — on a slow or offline network you get a
 warning on stderr and the previous clone, never a hang.
 
 **`chief-pkg update` is not `chief update`.** This one moves *cloned* packages
-only (data you read; nothing restarts). `chief update` moves core and the
+only (data you read; nothing restarts). The `update` tool moves core and the
 *bundled* packages — they live in core's own git repo — and restarts the
-daemon. A bundled package edit therefore needs `chief update`, not this.
+daemon. A bundled package edit therefore needs `update`, not this.
+
+## When the shell is sandboxed (the usual case)
+
+The sandboxed shell has no network, and `config.yaml`, `data/installed.yaml`,
+`classifiers/`, the package dirs and the code checkout are read-only to it.
+Check before you install or uninstall:
+`(: >> data/installed.yaml) && echo writable`. If that fails, **this section
+overrides the steps below and every package doc**: run no `install.sh`,
+`config_apply`, `registry_apply` or `chief.pkg.env` in the shell (an
+`install.sh` would stop halfway).
+
+- Read the `install.sh` and do its steps with `read_file`, `write_file` and
+  `edit_file`. The owner is asked to approve each write to `config.yaml`,
+  `data/installed.yaml` or `classifiers/`.
+- `data/installed.yaml` maps each installed package to `source: bundled` or
+  `source: cloned` (`{}` means none). Add or remove only this package's entry:
+
+  ```yaml
+  screening:
+    source: bundled
+  ```
+
+- In `config.yaml`, merge into the block that is already there; never add a
+  second one. Leave a classifier file that already exists as it is.
+- A step that needs the network (`brew`), builds or removes a Python
+  environment (`chief.pkg.env`), or changes a package dir is the owner's: ask
+  them to run it in their own terminal. Give them the whole command, with real paths
+  (`echo "$CHIEF_CODE"`), e.g.
+  `cd ~/.chief && UV_PROJECT=<code> bash <package>/install.sh`.
 
 ## Install (follow the package's `INSTALL.md`)
 
@@ -46,19 +75,22 @@ daemon. A bundled package edit therefore needs `chief update`, not this.
    tiers, secrets) from the owner first, conversationally.
 3. Do the INSTALL.md's steps. Your shell starts in the instance dir, which is
    not a uv project: add `--project "$CHIEF_CODE"` to any `uv` command a package
-   doc gives without one. **Run the package's `install.sh`** when it has one, as
+   doc gives without one. **Run the package's `install.sh`** when it has one (and
+   the shell is not sandboxed), as
    `UV_PROJECT="$CHIEF_CODE" bash <package>/install.sh` — it is the
    deterministic path (skills, config keys, and the `data/installed.yaml`
-   registry entry all land correctly); do not re-create its steps by hand. For `secrets`, ask the owner to place each file under
+   registry entry all land correctly); do not re-create its steps by hand. A
+   package's Python dependencies go in its own environment (its `install.sh`
+   builds it): never add them to core's `pyproject.toml`, and run its scripts
+   with `uv run --project packages/<name> …`. For `secrets`, ask the owner to place each file under
    `secrets/` themselves — never have them paste secret values into chat.
-4. Config keys are ALWAYS set with
+4. Set config keys with
    `uv run --project "$CHIEF_CODE" python -m chief.config_apply dotted.key=<value>` (shell tool) — a
-   deterministic deep-merge. Never hand-edit or shell-append blocks to
-   `config.yaml`: a duplicated block now fails the restart gate, and
-   a bad value that still boots is not rolled back (only a config whose
-   restart fails to boot is restored).
-5. `restart` — the guarded commit brings the skill files live; config lands by
-   disk reload.
+   deterministic deep-merge — or, sandboxed, with `edit_file` as above. Never
+   shell-append blocks to `config.yaml`: a duplicated block fails the restart
+   gate, and nothing rolls a bad value back
+   (`data/config-history/` holds every config that booted healthy).
+5. `restart` — the skill files go live; config lands by disk reload.
 6. Verify before reporting success: `chief-pkg verify <name>` must print
    "fully installed" (it checks the registry entry, skills, config keys, and
    secrets), then confirm the capability with one real call.
@@ -67,7 +99,10 @@ daemon. A bundled package edit therefore needs `chief update`, not this.
 
 1. `chief-pkg search <name>` to find its path.
 2. `read_file` its `UNINSTALL.md` and do its steps with your file tools — remove
-   the installed skill dir, unset the config keys, and deregister with
+   the installed skill dir, unset the config keys, delete its environment (if
+   it has one) with
+   `uv run --project "$CHIEF_CODE" python -m chief.pkg.env remove <name>`,
+   and deregister with
    `uv run --project "$CHIEF_CODE" python -m chief.registry_apply <name> --remove`. Its **final step
    deletes the `UNINSTALL.md` itself**; the vanished file is the completion
    signal.

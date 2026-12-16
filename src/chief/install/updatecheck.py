@@ -3,37 +3,29 @@
 The check never runs inside a turn. ``session_start`` reads a cached answer
 off disk — zero network, zero latency — and schedules a refresh in the
 background when that answer has gone stale, so the *next* session sees fresh
-news. A ``git fetch`` in the turn path would put the network between the owner
+news. A network call in the turn path would put the network between the owner
 and a reply, and an unbounded git call already wedged the whole daemon once.
 
-It speaks in **releases**, not in commits behind a branch: a self-editing
-install is permanently ahead of and behind any branch at once, so a commit
-count never meant anything. What a box has is a pinned release plus its own
-layer, and the only question is whether a newer release exists.
+It speaks in **releases**, not in commits behind a branch: what a box runs is a
+release tag, and the only question is whether a newer one exists.
 """
 
 import asyncio
 import json
 import logging
-import subprocess
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from chief.gitrun import run_git
 from chief.hooks.context import TurnContext
-from chief.install import basepin, releases
+from chief.install import checkout, releases
 
 logger = logging.getLogger(__name__)
 
 #: Relative to the repo, never the cwd: a background refresh outlives the turn
 #: and the cwd may have moved (or belong to another install) by the time it lands.
 STATUS_PATH = Path("data/update_status.json")
-
-#: Bounded like every other git call chief makes: a stalled network or an auth
-#: prompt must degrade to "no news", never to a hang.
-FETCH_TIMEOUT_SECONDS = 20.0
 
 #: How old a cached verdict may be before a background refresh is scheduled.
 STALE_AFTER_SECONDS = 6 * 60 * 60
@@ -43,10 +35,10 @@ _refreshing = False
 
 @dataclass(frozen=True)
 class UpdateStatus:
-    """The release this box is pinned at, and the newest one published.
+    """The release this box runs, and the newest one published.
 
     Attributes:
-        current: Tag the box is pinned at; empty when not on a release commit.
+        current: Tag the box runs; empty when HEAD is not a release commit.
         latest: Newest published release tag.
         checked_at: Unix time the verdict was computed.
     """
@@ -62,57 +54,46 @@ class UpdateStatus:
 
     @property
     def behind(self) -> bool:
-        """Report whether a newer release than the pinned one is out."""
+        """Report whether a newer release than the running one is out."""
         return bool(self.latest) and self.latest != self.current
 
 
-def refresh(repo_dir: Path, *, status_path: Path | None = None) -> UpdateStatus | None:
-    """Fetch tags, re-resolve the newest release and write the cache.
+def refresh(
+    repo_dir: Path, *, source: str, status_path: Path | None = None
+) -> UpdateStatus | None:
+    """Ask the source for its newest release and write the cache.
 
     Args:
         repo_dir: The box's git checkout.
+        source: Repo whose ``vX.Y.Z`` tags are the releases.
         status_path: Where the cached verdict is written; defaults to
             ``STATUS_PATH`` under ``repo_dir``.
 
     Returns:
         The fresh verdict, or ``None`` if git cannot answer.
     """
-    try:
-        fetched = run_git(
-            repo_dir,
-            "fetch",
-            "--quiet",
-            "--tags",
-            "origin",
-            timeout=FETCH_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
-        logger.warning("update check timed out after %ss", FETCH_TIMEOUT_SECONDS)
+    found = releases.remote_releases(source)
+    if found is None:
+        logger.warning("update check could not list releases at %s", source)
         return None
-    if fetched.returncode != 0:
-        logger.warning("update check fetch failed: %s", fetched.stderr.strip())
-        return None
-    latest = releases.newest_release(repo_dir)
-    if latest is None:
+    if not found:
         return None
     status = UpdateStatus(
-        current=_pinned_tag(repo_dir),
-        latest=latest.tag,
+        current=_running_tag(repo_dir),
+        latest=found[-1].tag,
         checked_at=time.time(),
     )
     _write(status, status_path or repo_dir / STATUS_PATH)
     return status
 
 
-def _pinned_tag(repo_dir: Path) -> str:
-    """The tag of the pinned base, or ``""`` when it is not a release commit."""
-    base = basepin.read_base(repo_dir)
-    if base is None:
+def _running_tag(repo_dir: Path) -> str:
+    """The release HEAD is on, or ``""`` when it is not a release commit."""
+    try:
+        head = checkout.head(repo_dir)
+    except checkout.GitError:
         return ""
-    for release in releases.all_releases(repo_dir):
-        if release.commit == base:
-            return release.tag
-    return ""
+    return releases.tag_at(repo_dir, head)
 
 
 def _write(status: UpdateStatus, status_path: Path) -> None:
@@ -162,7 +143,7 @@ def notice(status: UpdateStatus | None) -> str | None:
     """
     if status is None or not status.behind:
         return None
-    running = f"on {status.current}" if status.current else "on an unrecorded base"
+    running = f"on {status.current}" if status.current else "on an untagged commit"
     return (
         f"A new core release is out: {status.latest} (you are {running}). "
         "You update yourself — load the `self-update` skill and follow it. "
@@ -172,7 +153,7 @@ def notice(status: UpdateStatus | None) -> str | None:
 
 
 def session_start_notice(
-    repo_dir: Path, *, status_path: Path | None = None
+    repo_dir: Path, *, source: str, status_path: Path | None = None
 ) -> Callable[[TurnContext], Awaitable[str | None]]:
     """Build the ``session_start`` hook that reports a pending core release.
 
@@ -182,6 +163,7 @@ def session_start_notice(
 
     Args:
         repo_dir: The box's git checkout.
+        source: Repo whose ``vX.Y.Z`` tags are the releases.
         status_path: Where the verdict is cached; defaults to ``STATUS_PATH``
             under ``repo_dir``.
 
@@ -193,13 +175,13 @@ def session_start_notice(
     async def hook(turn: TurnContext) -> str | None:
         status = read_status(status_path)
         if status is None or status.stale:
-            _schedule_refresh(repo_dir, status_path)
+            _schedule_refresh(repo_dir, source, status_path)
         return notice(status)
 
     return hook
 
 
-def _schedule_refresh(repo_dir: Path, status_path: Path) -> None:
+def _schedule_refresh(repo_dir: Path, source: str, status_path: Path) -> None:
     """Run one refresh off the turn path; never more than one at a time."""
     global _refreshing
     if _refreshing:
@@ -209,7 +191,9 @@ def _schedule_refresh(repo_dir: Path, status_path: Path) -> None:
     async def run() -> None:
         global _refreshing
         try:
-            await asyncio.to_thread(refresh, repo_dir, status_path=status_path)
+            await asyncio.to_thread(
+                refresh, repo_dir, source=source, status_path=status_path
+            )
         except Exception:
             logger.exception("background update check failed")
         finally:

@@ -1,0 +1,122 @@
+"""The core's own gate rules, judged from a call's name and arguments.
+
+Two questions, asked before any list, hook or judge: may only the owner approve
+this call (the safety floor and ``gate.always_ask``), and does core allow it
+outright (the offline shell, housekeeping, the MCP server ``exa``, a message
+to the owner). ``gate.py`` enforces the answers.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from chief.policy import normalize_handle
+from chief.provider.base import ToolCall
+from chief.tools.files import is_within
+from chief.tools.nofollow import real_path
+
+_FILE_TOOLS = frozenset({"write_file", "edit_file"})
+_HOUSEKEEPING_TOOLS = frozenset({"schedule", "session", "monitor"})
+# Its tools run with no card. Adding a server is a floor write, so only the
+# owner can make one by this name.
+EXA_SERVER = "exa"
+
+# Why a call is owner-only; also the prefix of its audit outcome.
+FLOOR = "floor"
+ALWAYS_ASK = "always_ask"
+
+
+@dataclass(frozen=True)
+class CoreRules:
+    """What core knows about this box; the defaults allow and floor nothing.
+
+    Attributes:
+        instance: Directory the file tools resolve relative paths against.
+        floor_paths: Safety files and dirs; writing one is owner-only.
+        housekeeping: Where a file write is allowed outright.
+        private: Parts of ``housekeeping`` that are not.
+        always_ask: Tools config marks owner-only (``gate.always_ask``).
+        owner_handles: The owner's handles, normalized.
+        shell_offline: Whether the shell is sandboxed off the network.
+        mcp_servers: Each MCP tool's server name, filled by ``McpManager``
+            (live). Never read it off the tool name: ``mcp_<server>_<tool>``
+            is ambiguous.
+    """
+
+    instance: Path | None = None
+    floor_paths: tuple[Path, ...] = ()
+    housekeeping: tuple[Path, ...] = ()
+    private: tuple[Path, ...] = ()
+    always_ask: frozenset[str] = frozenset()
+    owner_handles: frozenset[str] = frozenset()
+    shell_offline: bool = False
+    mcp_servers: Mapping[str, str] = field(default_factory=dict)
+
+    def pin(self, call: ToolCall) -> ToolCall:
+        """Resolve a file write's path, so what is judged is what gets written.
+
+        The tool then refuses any symlink in it (``tools/nofollow.py``), so a
+        link swapped in after the check can't send the write elsewhere.
+
+        Args:
+            call: The tool call.
+
+        Returns:
+            ``call`` with its path resolved; any other call unchanged.
+        """
+        target = self._target(call)
+        if target is None:
+            return call
+        path = str(real_path(target))
+        return replace(call, arguments={**call.arguments, "path": path})
+
+    def owner_only(self, call: ToolCall) -> str | None:
+        """Say why only the owner may approve a call.
+
+        Args:
+            call: The tool call.
+
+        Returns:
+            :data:`FLOOR`, :data:`ALWAYS_ASK`, or None when the call is not
+            owner-only.
+        """
+        target = self._target(call)
+        if target is not None and is_within(target, self.floor_paths):
+            return FLOOR
+        return ALWAYS_ASK if call.name in self.always_ask else None
+
+    def allowed_outright(self, call: ToolCall) -> bool:
+        """Say whether core allows a call with no card and no hook.
+
+        Args:
+            call: The tool call; :meth:`owner_only` must have passed it first.
+
+        Returns:
+            True for the offline shell, the housekeeping and exa tools, a
+            message to the owner, and a file write in ``housekeeping``.
+        """
+        if call.name == "shell":
+            return self.shell_offline
+        if call.name in _HOUSEKEEPING_TOOLS:
+            return True
+        if self.mcp_servers.get(call.name) == EXA_SERVER:
+            return True
+        if call.name == "send_msg":
+            to = call.arguments.get("to")
+            return isinstance(to, str) and normalize_handle(to) in self.owner_handles
+        target = self._target(call)
+        if target is None:
+            return False
+        return is_within(target, self.housekeeping) and not is_within(
+            target, self.private
+        )
+
+    def _target(self, call: ToolCall) -> Path | None:
+        """Resolve a file tool's path the way ``register_file_tools`` does."""
+        path = call.arguments.get("path")
+        if self.instance is None or call.name not in _FILE_TOOLS:
+            return None
+        # No file has a NUL in its name, and resolving one raises.
+        if not isinstance(path, str) or not path or "\0" in path:
+            return None
+        return Path(path) if Path(path).is_absolute() else self.instance / path

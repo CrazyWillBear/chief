@@ -18,7 +18,7 @@ import httpx
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.entrypoint import report_restart
-from chief.selfedit.notice import RestartNotice, write_restart_notice
+from chief.restart.notice import RestartNotice, write_restart_notice
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 
@@ -169,7 +169,9 @@ async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
         "prompt": "say hi",
     }
     provider = FakeProvider([tool_turn("schedule", create), text_turn("scheduled")])
-    async with running(tmp_path, sock_path, provider) as (app, device, web):
+    # ``schedule`` is allowed outright; listing it makes a call that cards.
+    carding = {"gate_always_ask": ("schedule",)}
+    async with running(tmp_path, sock_path, provider, **carding) as (app, device, web):
         assert app.web_server is not None
         watcher = app.hub.listen(STRANGER)
         ticks = app.hub.listen()

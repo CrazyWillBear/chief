@@ -1,19 +1,19 @@
-"""Keep the agent's shells out of ``secrets/`` and the owner's blocked paths.
+"""Wall the agent's shells off from secrets, the network and chief's own files.
 
 The daemon reads its keys itself; the shells it spawns for the agent run inside
-an OS sandbox that cannot read those paths, so ``cat secrets/...`` fails no
-matter what the gate has been told to allow. Every child of the shell inherits
-it. macOS uses ``sandbox-exec`` (names stay listable; contents can't be read,
-and nothing under a hidden dir can be written, moved, hardlinked, or cloned out
-— the rule is by path, so a key given a new path would escape it). Linux uses
-``bwrap``: a read-only empty tmpfs over each hidden dir, in its own pid space
-(sudo stops working inside, since bwrap sets no_new_privs). Both strip the
-core secret env vars and block chief's own owner socket; macOS also denies
-signals to other processes, Linux hides the user's D-Bus and systemd sockets.
+an OS sandbox (``sandbox-exec`` on macOS, ``bwrap`` on Linux) that every child
+inherits, whatever the gate has been told to allow. The walls:
 
-This hides files; it is not a jail. A fully approved shell can still change
-chief's code or config for the daemon to run later — that containment is
-separate work.
+- ``secrets/`` and the blocked paths can't be read, written or moved out
+  (macOS keeps names listable; Linux shows an empty read-only dir);
+- no network, DNS included (a call the gate grants one runs in a second argv
+  that drops only this wall);
+- the code, installed packages and safety files are read-only, and the
+  directories above them can't be renamed;
+- the core secret env vars are stripped and chief's owner socket is blocked;
+  macOS denies signals to other processes, Linux gives the shell its own pid
+  space and hides the user's D-Bus and systemd sockets (sudo stops working,
+  since bwrap sets no_new_privs).
 
 With the sandbox off (``shell.sandbox: false``) or no working tool, the shell
 still runs unsandboxed — the owner's call — and :class:`SandboxNotice` tells the
@@ -22,16 +22,18 @@ owner whenever that status changes.
 
 import asyncio
 import logging
-import os
 import secrets
-import shutil
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
+from chief import safebin
+from chief.tools.nofollow import real_path
 from chief.tools.shell.frame import resolve_shell
+from chief.tools.shell.walls import linux_args, macos_args
 
 logger = logging.getLogger("chief.tools.shell.sandbox")
 
@@ -76,9 +78,12 @@ def sandbox_prefix(
     sockets: Sequence[Path] = (),
     strip_env: Sequence[str] = (),
     platform: str = sys.platform,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] = safebin.which,
+    *,
+    read_only: Sequence[Path] = (),
+    network: bool = False,
 ) -> tuple[str, ...]:
-    """The argv prefix that runs a command with every ``hidden`` dir unreadable.
+    """The argv prefix that runs a command inside the sandbox's walls.
 
     Args:
         hidden: Existing directories to hide.
@@ -87,7 +92,10 @@ def sandbox_prefix(
             sockets so ``systemd-run --user`` can't run a command outside.
         strip_env: Environment variables holding secrets, removed first.
         platform: ``sys.platform`` value to pick the tool for.
-        which: Looks a tool up on PATH.
+        which: Looks a tool up on PATH; the default skips any copy the shell
+            could have planted, since the wrapper itself runs unsandboxed.
+        read_only: Existing paths the shell may read but not change.
+        network: Drop the network walls, keeping every other one.
 
     Returns:
         The prefix, or ``()`` when this platform has no sandbox tool installed.
@@ -96,62 +104,31 @@ def sandbox_prefix(
     if env is None:
         return ()
     unset = [arg for name in strip_env for arg in ("-u", name)]
-    mark = (env, *unset, f"{SANDBOXED_ENV}=1")
-    real = [p.resolve() for p in hidden]
+    # UV_NO_SYNC: uv rewrites a project's .venv before running in it, which
+    # fails on the read-only code dir.
+    mark = (env, *unset, f"{SANDBOXED_ENV}=1", "UV_NO_SYNC=1")
+    real = [real_path(p) for p in hidden]
+    walls = [real_path(p) for p in read_only]
     if platform == "darwin" and (tool := which("sandbox-exec")):
-        return (*mark, tool, *_macos_args(real, [p.resolve() for p in sockets]))
+        owned = [real_path(p) for p in sockets]
+        return (*mark, tool, *macos_args(real, owned, walls, network=network))
     if platform.startswith("linux") and (tool := which("bwrap")):
-        return (*mark, tool, *_linux_args(real, sockets), "--")
+        args = linux_args(real, sockets, walls, network=network)
+        return (*mark, tool, *args, "--")
     return ()
-
-
-def _macos_args(hidden: Sequence[Path], sockets: Sequence[Path]) -> list[str]:
-    """sandbox-exec params + profile: deny the dirs, the sockets, other pids."""
-    params = [arg for i, p in enumerate(hidden) for arg in ("-D", f"P{i}={p}")]
-    params += [arg for i, p in enumerate(sockets) for arg in ("-D", f"S{i}={p}")]
-    paths = " ".join(f'(subpath (param "P{i}"))' for i in range(len(hidden)))
-    # By path, so moving, hardlinking, or cloning a key out (giving it a path
-    # outside the rule) must be denied too, not just reading it.
-    profile = (
-        "(version 1)(allow default)"
-        f"(deny file-read-data file-write* file-link file-clone {paths})"
-        "(deny signal (target others))"
-    )
-    for i in range(len(sockets)):
-        profile += (
-            "(deny network-outbound "
-            f'(remote unix-socket (path-literal (param "S{i}"))))'
-        )
-    return [*params, "-p", profile]
-
-
-def _linux_args(hidden: Sequence[Path], sockets: Sequence[Path]) -> list[str]:
-    """Bwrap args: own pid space, read-only empty dirs over hidden, no sockets."""
-    # --unshare-pid: the shell can't signal (or see) the daemon. --die-with-
-    # parent: a timeout that kills bwrap takes everything inside with it.
-    args = ["--dev-bind", "/", "/", "--unshare-pid", "--die-with-parent"]
-    args += ["--proc", "/proc"]
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    dirs = list(hidden)
-    files = [p for p in sockets if p.exists()]
-    if runtime:
-        dirs += [d for d in (Path(runtime) / "systemd",) if d.is_dir()]
-        files += [f for f in (Path(runtime) / "bus",) if f.exists()]
-    for d in dirs:
-        # Read-only, so a write fails loudly instead of landing in a scratch
-        # layer that vanishes when the shell restarts.
-        args += ["--tmpfs", str(d), "--remount-ro", str(d)]
-    for f in files:
-        args += ["--ro-bind", "/dev/null", str(f)]
-    return args
 
 
 @dataclass(frozen=True)
 class Sandbox:
-    """The shell argv to spawn, and why it is unsandboxed (None = sandboxed)."""
+    """The shell argv to spawn, and why it is unsandboxed (None = sandboxed).
+
+    ``network_argv`` is the same sandbox with a network, for a call the gate
+    granted one; None when unsandboxed.
+    """
 
     argv: tuple[str, ...]
     problem: str | None
+    network_argv: tuple[str, ...] | None = None
 
 
 def build_sandbox(
@@ -161,6 +138,7 @@ def build_sandbox(
     *,
     enabled: bool,
     prefix: Callable[[tuple[Path, ...]], tuple[str, ...]] = sandbox_prefix,
+    network_prefix: Callable[[tuple[Path, ...]], tuple[str, ...]] | None = None,
 ) -> Sandbox:
     """Wrap a shell argv in the sandbox, after proving it hides ``secrets/``.
 
@@ -174,6 +152,7 @@ def build_sandbox(
         blocked: More directories to hide (see :func:`blocked_dirs`).
         enabled: ``shell.sandbox``; False runs bare, reported as a problem.
         prefix: Builds the wrapper for the hidden dirs (tests override it).
+        network_prefix: Builds the wrapper with a network; None for none.
 
     Returns:
         The sandboxed argv, or the bare argv plus the reason.
@@ -203,7 +182,8 @@ def build_sandbox(
         return Sandbox(argv, f"sandbox failed to start: {reason}")
     if token in probe.stdout.decode(errors="replace"):
         return Sandbox(argv, "sandbox starts but does not hide secrets/")
-    return Sandbox((*wrapper, *argv), None)
+    online = network_prefix((secrets_dir, *blocked)) if network_prefix else ()
+    return Sandbox((*wrapper, *argv), None, (*online, *argv) if online else None)
 
 
 async def probe_sandbox(
@@ -212,6 +192,7 @@ async def probe_sandbox(
     sockets: Sequence[Path],
     strip_env: Sequence[str],
     enabled: bool,
+    read_only: Sequence[Path] = (),
 ) -> Sandbox:
     """Build the sandbox for this host's shell at boot, off the event loop.
 
@@ -221,13 +202,16 @@ async def probe_sandbox(
         sockets: Sockets the shell may not connect to.
         strip_env: Secret-bearing environment variables to drop.
         enabled: ``shell.sandbox``.
+        read_only: Paths the shell may not change.
 
     Returns:
         The shell argv to spawn and why it is unsandboxed, if it is.
     """
 
-    def prefix(hidden: tuple[Path, ...]) -> tuple[str, ...]:
-        return sandbox_prefix(hidden, sockets, strip_env)
+    def prefix(hidden: tuple[Path, ...], network: bool = False) -> tuple[str, ...]:
+        return sandbox_prefix(
+            hidden, sockets, strip_env, read_only=read_only, network=network
+        )
 
     return await asyncio.to_thread(
         build_sandbox,
@@ -236,6 +220,7 @@ async def probe_sandbox(
         blocked,
         enabled=enabled,
         prefix=prefix,
+        network_prefix=partial(prefix, network=True),
     )
 
 
@@ -273,11 +258,15 @@ class SandboxNotice:
         if status == last:
             return
         if problem is None:
-            text = "Shell sandbox is back on: commands can't read secrets/ again."
+            text = (
+                "Shell sandbox is back on: commands can't read secrets/, reach "
+                "the network, or change chief's code and safety files again."
+            )
         else:
             text = (
                 f"⚠ Shell is NOT sandboxed ({problem}). Commands can read "
-                "secrets/ and shell.blocked_paths until this is fixed."
+                "secrets/ and shell.blocked_paths, reach the network, and change "
+                "chief's code and safety files until this is fixed."
             )
         try:
             await asyncio.wait_for(self._send(text), _NOTICE_TIMEOUT_SECONDS)

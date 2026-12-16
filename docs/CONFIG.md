@@ -86,10 +86,13 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `typesafe.screen_tools` | `typesafe_screen_tools` | `tuple[str]` (fnmatch globs) | `[shell, spawn_agent, "mcp_*"]` | — |
 | `gate.never` | `gate_never` | `tuple` | `()` | — |
 | `gate.approved` | `gate_approved` | `tuple` | `()` | — |
+| `gate.always_ask` | `gate_always_ask` | `tuple` | `()` | — |
+| `gate.always_scope.<tool>` | `gate_always_scope` | `dict`: a list of argument names, or `{hook: <package>}` | `{}` | — |
 | `gate.announce` | `gate_announce` | `bool` | `True` | — |
 | `budget.cap_usd` | `budget_cap_usd` | `float` | `0.0` (unlimited) | — |
 | `budget.warn_ratio` | `budget_warn_ratio` | `float` | `0.8` | — |
 | `quiet_hours` | `quiet_hours` | `str` | `""` | — |
+| `update.source` | `update_source` | `str`: `https://`, `ssh://`, `git@`, `file://` or an absolute path | the official chief repo | — |
 | `web_host` | `web_host` | `str` | `127.0.0.1` | `CHIEF_WEB_HOST` |
 | `web_port` | `web_port` | `int` | `8130` | `CHIEF_WEB_PORT` |
 | *(secret file)* | `web_password` | `str` | `""` | `CHIEF_WEB_PASSWORD` |
@@ -103,6 +106,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `shell.output_limit` | `shell_output_limit` | `int` | `30000` (characters per stream) | — |
 | `shell.sandbox` | `shell_sandbox` | `bool` | `True` | — |
 | `shell.blocked_paths` | `shell_blocked_paths` | `tuple` | `("~/.ssh",)` | — |
+| `shell.network_commands` | `shell_network_commands` | `tuple` | `()` (added to the core list) | — |
+| `shell.network_errors` | `shell_network_errors` | `tuple` | `()` (added to the core list) | — |
 | `hooks.timeout_seconds` | `hooks_timeout_seconds` | `float` | `10.0` | — |
 | `hooks.disabled` | `hooks_disabled` | `tuple` | `()` | — |
 | `imessage.enabled` | `imessage_enabled` | `bool` | `False` | — |
@@ -177,7 +182,29 @@ Notes on specific keys:
   it is not JSON), never OpenRouter's `metadata.raw`, and with the model's own
   id cut out first, so an invalid-model 400 for `microsoft/phi-4-reasoning` is
   no refusal. Any other 400 reaches the owner with a hint to set those by hand.
-- **`gate.approved` accepts `"*"`** to approve every tool; `gate.never` still wins.
+- **`gate.approved` holds the "always allow" rules**, yours and the ones a ❤️ /
+  "always" answer adds. Each is one string, matched by equality (nothing is
+  parsed back):
+  - `send_email`: every call of that tool.
+  - `shell: git push`: one part of a networked command, the program plus its
+    second word when that reads as a subcommand (`shell: curl` for a URL,
+    `shell: cd repo` for a plain word). It grants network only, and every part
+    of a compound command needs its own rule. A command with a program path or
+    a variable assignment matches none (docs/SECURITY.md).
+  - `t(item="A", command="x")`: a tool with an argument scope, the arguments in
+    the scope's order, each JSON-encoded; a missing one is `null`.
+  - `t(site=github.com)`: a tool with a hook scope, whatever its hook answered.
+
+  `"*"` approves every tool; `gate.never` still wins. Neither `"*"` nor a bare
+  name covers a tool in `gate.always_scope`, and no rule covers network except
+  `shell:` ones.
+- **`gate.always_scope` narrows what "always" covers for a tool.**
+  `{mcp_vault_fill: [item]}` records the values of those arguments;
+  `{mcp_browser_click: {hook: playwright}}` records what that package's `scope`
+  hook reads at call time (docs/EXTENDING.md). An empty list, or any other
+  shape, fails boot. Packages add entries at install.
+- **`gate.always_ask` tools card every call**, over `"*"` and saved rules; a yes
+  or "always" runs that one call. Packages add their own tools here at install.
 - **`imessage.enabled` also requires `sys.platform == "darwin"`.**
 - **`imessage.mode` picks which Apple ID chief speaks as** — `self` (default,
   today's install: the owner's own, chief texted through the self-chat) or
@@ -279,11 +306,12 @@ matters because a bare `owner_handles: +15551234567` parses as the integer
 - **`merge_config(updates, path)`** deep-merges into `config.yaml`. Recurses
   into dict/dict, replaces everything else. It is a ruamel round-trip, so every
   comment and the layout survive; a new nested key goes first in its block, so
-  the comments above the next section stay put. The file is replaced by an
-  atomic rename (its mode kept) only once the result loads through
-  `load_config`; otherwise it raises `ConfigError` and the file is untouched.
-  A symlinked `config.yaml` stays a link: its target is what gets replaced, by
-  this write and by the boot-failure restore alike.
+  the comments above the next section stay put. The file is written (its mode
+  kept) only once the result loads through `load_config`; otherwise it raises
+  `ConfigError` and the file is untouched. The write is in place, not a rename,
+  so the shell sandbox's read-only bind on the file stays; a power cut during
+  that one small write can leave it short. A symlinked `config.yaml` stays a
+  link: its target is what gets written.
 - **`turn_off(path, alias, setting, …)`** is the same write, used when a
   provider rejects `effort` or `temperature`: it sets `<setting>: off` on that
   alias (creating `{backend: default, model: <id>}` for an unaliased model)
@@ -296,13 +324,11 @@ matters because a bare `owner_handles: +15551234567` parses as the integer
   so `install.sh` scripts set keys byte-exactly instead of the model retyping
   YAML (#185).
 
-**`config.yaml` lives outside the checkout, so git is not what rolls back a bad
-config write** — git only restores what it tracks, and tracking this file would
-push `owner_handles` to a published repo. `data/config-history/` is the seatbelt
-instead: on a boot that fails after a restart, the snapshot the daemon last
-booted on is put back automatically (see below). The pre-restart config gate still stops a config
-that will not *load*. Never hand-edit config from a package install; use
-`config_apply`.
+**`config.yaml` lives outside the checkout, so git offers no undo for a bad
+config write** — tracking this file would push `owner_handles` to a published
+repo. `data/config-history/` is the undo, restored by hand (see below). The
+`restart` tool refuses a config that will not *load*. Never hand-edit config
+from a package install; use `config_apply`.
 
 ### Recovering a bad config
 
@@ -326,26 +352,9 @@ which is not the same as one that was right: the config you most often need to
 restore *from* is a bad one that came up fine (`gate: {approved: ["*"]}` parses
 and boots).
 
-**Automatic restore.** Every restart records, in its rollback marker, the
-exact snapshot the running daemon booted on — matched by content, from the
-running daemon's own data dir, so a new config that moves `db_path` or a
-future-stamped entry cannot redirect it. If the booted config is not in the
-history yet, the restart records it then; if even that fails, the `restart`
-tool says the restart has no config undo. When the restart's boot fails, the
-recovery puts that snapshot back on its own. The config it replaces is kept as
-a new file under `data/config-failed/` (one per rollback, never overwritten,
-never looser permissions than `config.yaml`), so a hand edit is never silently
-discarded, and the restart notice on the requesting thread names both. Only
-files named by the timestamp format, inside `config-history/`, count as
-snapshots, so a hand-copied `known-good.yaml` in the directory is ignored.
-
-If an undo fails (a stale `.git/index.lock`, a full disk), the marker keeps
-just the part still owed and the next boot retries it. A retried code reset
-runs only while HEAD is still the commit being undone, and never overwrites a
-local edit (`git reset --keep`); a retry that fails stays owed, and it is
-dropped only once HEAD moves, since the owner is then fixing the box by hand. With nothing undone,
-chief does not re-exec itself; the service manager's relaunches keep failing
-until `config.yaml` (or git) is fixed by hand.
+**Nothing restores automatically.** A config that loads but breaks the boot
+leaves the service manager relaunching a daemon that keeps failing until
+`config.yaml` is fixed by hand.
 
 ## On-disk layout
 
@@ -356,7 +365,8 @@ chief is two directories:
   `core-skills/`, `core-classifiers/`, `config.default.yaml` and these docs.
 - **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
   0700). It holds everything that makes this install itself: `config.yaml`,
-  `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`.
+  `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `packages/` (one
+  Python environment per package that has dependencies).
 
 Every `chief` process moves into the instance dir as it starts
 (`src/chief/home.py`), so every relative path here and in `config.yaml` is under
@@ -364,8 +374,8 @@ it. Only the code-owned defaults (`packages_dir`, `compaction.prompt_file`)
 point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 `CHIEF_CODE`; the instance dir is not a uv project, so commands run there name
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
-`skills/` and `classifiers/` from `core-skills/` and `core-classifiers/`, only
-where a file is missing.
+`skills/` and `classifiers/` from `core-skills/` and `core-classifiers/`: where
+a file is missing, or is still an unedited older version of core's.
 
 ### `data/` — all daemon-written
 
@@ -375,19 +385,15 @@ where a file is missing.
 | `chief.sock` | unix socket for `chief-cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
-| `gate_approved.json` | persisted "always allow" set, minus config-approved |
+| `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |
 | `installed.yaml` | package install registry |
 | `config-history/` | a copy of every `config.yaml` that booted healthy (see above) |
-| `config-failed/` | each config a failed boot was rolled back *from* (see above) |
 | `packages/` | clone of `packages_repo`, pulled by `chief-pkg update` |
 | `hooks/<package>/` | per-package hook scratch state |
-| `system.md` | self-edited system prompt override |
+| `system.md` | system prompt override |
 | `memory/` | soul + memory vault (its own git repo when the package is installed) |
 | `restart_notice.json` | the thread that asked for a restart |
 | `chief.log` | daemon stdout/stderr on macOS / `--no-service` (systemd uses journald). The daemon's own lines are JSON, one object per line: `ts`, `level`, `logger`, `msg`, and `exc` on an exception |
-
-Also at the instance root: `.selfedit-pending.json` — the rollback marker,
-written before every restart. Runtime state that must survive restart.
 
 ### `secrets/`
 
@@ -452,6 +458,8 @@ hooks off at once.
 
 `apply()` is an idempotent read-modify-write that preserves other entries. CLI:
 `python -m chief.registry_apply <name> [--source bundled|cloned] [--remove]`.
+The sandboxed shell can't write the file, so from chat the agent edits it with
+`edit_file`, which the owner approves.
 
 **Half-install detection:** the hook loader warns when a package's skills landed
 at `skills/<name>/SKILL.md` but no registry entry exists — the failure mode where

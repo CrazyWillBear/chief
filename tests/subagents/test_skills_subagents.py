@@ -1,6 +1,7 @@
 """Skills (SKILL.md, progressive disclosure, /skill invocation) and subagents."""
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 from chief.adapters.base import Message
@@ -215,20 +216,24 @@ async def test_a_subagent_can_never_restart_or_revert_the_daemon() -> None:
     # A detached run has no turn boundary to fire the restart at: request()
     # would close turn admission and nothing would ever exec — a wedge.
     registry = echo_registry()
-    for name in ("restart", "revert_edits"):
+    for name in ("restart", "update"):
         registry.register(
             Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
         )
     filtered = FilteredTools(registry, None, subagent=True)
     assert [s.name for s in filtered.specs()] == ["echo", "hidden"]
-    refused = await filtered.dispatch(ToolCall(id="1", name="restart", arguments={}))
-    assert refused == "error: tool 'restart' not allowed for this agent"
-    allowlisted = FilteredTools(registry, ("restart",), subagent=True)
+    for name in ("restart", "update"):
+        refused = await filtered.dispatch(ToolCall(id="1", name=name, arguments={}))
+        assert refused == f"error: tool '{name}' not allowed for this agent"
+    allowlisted = FilteredTools(registry, ("restart", "update"), subagent=True)
     assert allowlisted.specs() == []
 
 
 async def test_subagent_scope_hands_the_run_context_to_mcp_and_send_msg_only() -> None:
+    contexts: list[ToolContext | None] = []
+
     async def whoami(context: ToolContext | None = None) -> str:
+        contexts.append(context)
         return context.thread_key if context is not None else "none"
 
     registry = ToolRegistry()
@@ -247,6 +252,11 @@ async def test_subagent_scope_hands_the_run_context_to_mcp_and_send_msg_only() -
         for n in ("mcp_srv_whoami", "send_msg", "native_whoami")
     ]
     assert seen == ["+15551234567", "+15551234567", "none"]
+    # A network grant reaches a native tool without the parent's thread.
+    granted = replace(run, network_cwd="/w")
+    for name in ("native_whoami", "send_msg"):
+        await scope.dispatch(ToolCall(id="1", name=name, arguments={}), granted)
+    assert contexts[-2:] == [ToolContext("", "", network_cwd="/w"), granted]
 
 
 async def test_spawn_agent_screens_sub_session_tool_results(tmp_path: Path) -> None:

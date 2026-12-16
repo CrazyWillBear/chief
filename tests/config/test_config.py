@@ -12,12 +12,14 @@ import yaml
 
 from chief.config import (
     AliasSpec,
+    AlwaysScope,
     Config,
     ConfigError,
     load_config,
     load_raw,
     merge_config,
 )
+from chief.config.schema import DEFAULT_UPDATE_SOURCE
 from chief.config.write import set_dedicated_mode, turn_off
 from chief.config_apply import main as config_apply_main
 from chief.home import code_dir
@@ -31,6 +33,34 @@ def test_defaults_when_no_file(tmp_path: Path) -> None:
     assert config.max_concurrent_sessions == 10
 
 
+def test_gate_always_ask_loads(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("gate: {always_ask: [vault_rotate]}\n")
+    assert load_config(path).gate_always_ask == ("vault_rotate",)
+
+
+def test_gate_always_scope_loads(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "gate: {always_scope: {t: [item, command], p: {hook: playwright}}}\n"
+    )
+    assert load_config(path).gate_always_scope == {
+        "t": AlwaysScope(args=("item", "command")),
+        "p": AlwaysScope(hook="playwright"),
+    }
+
+
+@pytest.mark.parametrize(
+    "scope",
+    ["[]", "{hook: ''}", "{other: x}", "3", "{hook: a, other: x}", "[1]", "item"],
+)
+def test_a_bad_always_scope_is_refused(tmp_path: Path, scope: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"gate: {{always_scope: {{t: {scope}}}}}\n")
+    with pytest.raises(ConfigError, match="gate.always_scope.t"):
+        load_config(path)
+
+
 def test_shell_timeout_defaults_to_20s(tmp_path: Path) -> None:
     # A short default keeps a hung command from stalling the daemon for minutes; the
     # agent can still pass a larger per-call `timeout` for genuinely slow work.
@@ -42,6 +72,16 @@ def test_shell_timeout_yaml_override(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("shell:\n  timeout_seconds: 45\n")
     assert load_config(path).shell_timeout_seconds == 45.0
+
+
+def test_shell_network_lists(tmp_path: Path) -> None:
+    missing = load_config(tmp_path / "missing.yaml")
+    assert missing.shell_network_commands == missing.shell_network_errors == ()
+    path = tmp_path / "config.yaml"
+    path.write_text("shell:\n  network_commands: [rsync]\n  network_errors: [boom]\n")
+    config = load_config(path)
+    assert config.shell_network_commands == ("rsync",)
+    assert config.shell_network_errors == ("boom",)
 
 
 def test_yaml_values_override_defaults(tmp_path: Path) -> None:
@@ -201,7 +241,7 @@ def test_openai_backend_without_base_url_fails_boot(tmp_path: Path) -> None:
 def test_legacy_backend_sampling_keys_are_ignored_with_one_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A box's config still carries these from an old self-edit; sampling now
+    # A box's config still carries these from an old on-box edit; sampling now
     # lives on each alias, and an unknown key must never fail the boot.
     (tmp_path / "config.yaml").write_text(
         "provider_backends:\n"
@@ -532,6 +572,16 @@ def test_load_raw_rejects_duplicate_nested_keys(tmp_path: Path) -> None:
     path.write_text("models:\n  default: a\n  default: b\n")
     with pytest.raises(ConfigError, match="duplicate key 'default'"):
         load_raw(path)
+
+
+def test_merge_config_keeps_the_file_inode(tmp_path: Path) -> None:
+    # The shell sandbox binds this inode read-only; a rename would free the new one.
+    path = tmp_path / "config.yaml"
+    path.write_text("web_port: 8130\n")
+    inode = path.stat().st_ino
+    merge_config({"web_port": 9}, path)
+    assert path.stat().st_ino == inode
+    assert load_config(path).web_port == 9
 
 
 def test_merge_config_refuses_a_duplicated_base(tmp_path: Path) -> None:
@@ -913,3 +963,39 @@ def test_code_owned_paths_default_to_the_code_dir() -> None:
     assert config.packages_dir.is_dir()
     assert config.compaction_prompt_file.is_file()
     assert config.compaction_prompt_file.is_absolute()
+
+
+def test_update_source_defaults_to_the_official_repo(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("update:\n  source:\n")
+    assert load_config(path).update_source == DEFAULT_UPDATE_SOURCE
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://example.com/chief.git",
+        "ssh://git@example.com/chief.git",
+        "git@example.com:o/chief.git",
+        "file:///srv/chief.git",
+        "/srv/chief",
+    ],
+)
+def test_update_source_accepts_repo_urls_and_local_paths(
+    tmp_path: Path, source: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"update:\n  source: '  {source} '\n")
+    assert load_config(path).update_source == source
+
+
+@pytest.mark.parametrize(
+    "source", ["'ext::sh -c x'", "--upload-pack=x", "http://example.com/c.git", "7"]
+)
+def test_update_source_refuses_ext_and_option_shaped_values(
+    tmp_path: Path, source: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"update:\n  source: {source}\n")
+    with pytest.raises(ConfigError, match="update.source"):
+        load_config(path)

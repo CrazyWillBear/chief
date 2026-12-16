@@ -261,10 +261,10 @@ def test_manifest_python_deps_parse_into_the_package(tmp_path: Path) -> None:
 # --- installer static checks ------------------------------------------------
 #
 # Package installers are the one executable surface the done-check never runs:
-# they are shell, they mutate the repo, and the agent self-edits them. A broken
+# they are shell and they mutate the instance. A broken
 # one stays silent until an owner installs. Both checks below are cheap and
 # catch the two failure modes that actually shipped (see git log for the
-# obsidian-memory installer chief edited into an unrunnable state).
+# obsidian-memory installer chief once edited into an unrunnable state).
 
 # ${x:-}, ${x:?}, ${x:+} supply or demand a value, so an unassigned name there
 # is deliberate — that is how an installer declares an env parameter.
@@ -307,7 +307,7 @@ def _installers() -> list[Path]:
 def unguarded_undefined_vars(script: str) -> set[str]:
     """Names expanded bare (no ``:-``/``:?``/``:+``) and never assigned.
 
-    This is the shape that broke the obsidian-memory installer: a self-edit
+    This is the shape that broke the obsidian-memory installer: an edit
     deleted the loop building ``writable_yaml`` while leaving ``$writable_yaml``
     in the config_apply call below it. Under ``set -u`` that aborts the install.
     ``bash -n`` cannot see it — the syntax is perfectly valid.
@@ -381,7 +381,7 @@ def test_a_package_installer_runs_from_the_instance(name: str, tmp_path: Path) -
 def test_the_check_catches_the_bug_that_shipped() -> None:
     """Guard the guard, using the real regression.
 
-    Reduced from the installer the agent self-edited: the writable_yaml builder
+    Reduced from an installer the agent once edited: the writable_yaml builder
     is gone, its use is not.
     """
     broken = (

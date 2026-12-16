@@ -86,6 +86,39 @@ def test_seeding_fills_what_is_missing_and_keeps_edits(tmp_path: Path) -> None:
     assert seed_instance(code, home) == []
 
 
+def _commit(code: Path, path: str, text: str) -> None:
+    _write(code / path, text)
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for args in (["add", path], ["commit", "-qm", path]):
+        subprocess.run(["git", *identity, *args], cwd=code, check=True)
+
+
+def test_seeding_replaces_an_unedited_older_copy(tmp_path: Path) -> None:
+    """A stale core skill goes on promising what core no longer does."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    # Core's skills were tracked under skills/ before they moved to core-skills/.
+    _commit(code, "skills/self-edit/SKILL.md", "oldest\n")
+    _commit(code, "core-skills/self-edit/SKILL.md", "older\n")
+    _commit(code, "core-skills/self-edit/SKILL.md", "current\n")
+    _commit(code, "core-skills/swarm/SKILL.md", "older\n")
+    _commit(code, "core-skills/swarm/SKILL.md", "current\n")
+    _commit(code, "core-skills/messaging/SKILL.md", "current\n")
+    _write(home / "skills/self-edit/SKILL.md", "oldest\n")
+    _write(home / "skills/swarm/SKILL.md", "chief's own edit\n")
+    _write(home / "skills/messaging/SKILL.md", "current\n")
+
+    assert seed_instance(code, home) == ["skills/self-edit/SKILL.md"]
+    assert (home / "skills/self-edit/SKILL.md").read_text() == "current\n"
+    assert (home / "skills/swarm/SKILL.md").read_text() == "chief's own edit\n"
+
+    _write(home / "skills/self-edit/SKILL.md", "older\n")
+
+    assert seed_instance(code, home) == ["skills/self-edit/SKILL.md"]
+    assert (home / "skills/self-edit/SKILL.md").read_text() == "current\n"
+
+
 def test_the_checkout_ships_no_instance_dirs() -> None:
     tracked = subprocess.run(
         ["git", "ls-files", "config.yaml", "secrets", "data", "skills"]

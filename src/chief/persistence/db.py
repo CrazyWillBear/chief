@@ -53,7 +53,7 @@ def make_session_factory(engine: AsyncEngine) -> SessionFactory:
 def _reconcile_columns(conn: Connection) -> None:
     """Add missing nullable columns to tables that already exist."""
     # create_all never alters an existing table, so a model column added by a
-    # self-edit would be missing from an older database and crash every query
+    # newer release would be missing from an older database and crash every query
     # against that table. ADD COLUMN (no Alembic) lets it survive in place.
     inspector = inspect(conn)
     existing = set(inspector.get_table_names())

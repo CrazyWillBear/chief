@@ -26,7 +26,7 @@ from chief.install.lifecycle import (
 from chief.install.posture import chief_account, read_posture
 from chief.install.release import cut_release
 from chief.install.service import ServiceManager
-from chief.install.update import abort_update, update
+from chief.install.update import update
 from chief.install.updatecheck import STATUS_PATH, refresh
 from chief.install.wizard import WizardIO, run_wizard
 from chief.socket_client import send_once
@@ -53,6 +53,22 @@ def ensure_config(
         return False
     config_path.write_text(template.read_text())
     return True
+
+
+def _update(repo_dir: Path) -> int:
+    """Run ``chief update`` against the configured source."""
+    switched: list[str] = []
+    code = update(
+        repo_dir=repo_dir,
+        source=load_config().update_source,
+        on_switched=switched.append,
+    )
+    if switched:
+        print(
+            "restart to run it: `chief stop && chief start` — it reverts itself "
+            "if it fails to boot."
+        )
+    return code
 
 
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
@@ -131,15 +147,17 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         print(f"posture: {state.summary()}")
         return 0
     if command == "update":
-        if args.abort:
-            return abort_update(repo_dir=args.repo)
-        return update(repo_dir=args.repo)
+        return _update(args.repo)
     if command == "release":
         return cut_release(repo_dir=args.repo, part=args.part)
     if command == "check-updates":
         # Synchronous on purpose: the daemon's hook reads the cache this writes,
         # but someone typing the command wants an answer, not yesterday's.
-        status = refresh(args.repo, status_path=chief_home() / STATUS_PATH)
+        status = refresh(
+            args.repo,
+            source=load_config().update_source,
+            status_path=chief_home() / STATUS_PATH,
+        )
         if status is None:
             print("could not check: git did not answer (offline? auth?)")
             return 1

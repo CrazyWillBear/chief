@@ -136,8 +136,8 @@ ensure_uv() {
 }
 
 # Clone (or update) the repo. Fresh clones pin to a release tag on a real
-# branch — self-edit and `chief update` both commit to the current checkout,
-# so a detached HEAD would strand their commits on no branch. Never destroys
+# branch — `chief update` fast-forwards the current branch, so a detached HEAD
+# would leave nothing for it to move. Never destroys
 # local state: a dirty tree is left alone, an existing branch checkout stays
 # put (`chief update` moves it forward), and a legacy detached HEAD is
 # adopted onto `main` in place without moving the working tree.

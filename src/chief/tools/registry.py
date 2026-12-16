@@ -24,11 +24,38 @@ class ToolContext:
 
     ``subagent`` is the run id when a subagent made the call: ``thread_key`` and
     ``channel`` are then its parent's, so cards and wakes land on the parent.
+    ``network_cwd`` is set by the gate alone, on a shell call it granted network:
+    the directory the call was made in.
     """
 
     thread_key: str
     channel: str
     subagent: str | None = None
+    network_cwd: str | None = None
+
+
+class NeedsNetwork(str):
+    """A shell result saying the call needs the network, for the gate to act on.
+
+    A ``str`` subclass, so model output (always a plain ``str``) can't forge it.
+    ``cwd`` is the directory the call was made in.
+    """
+
+    cwd: str
+
+    def __new__(cls, text: str, cwd: str) -> "NeedsNetwork":
+        """Build the result.
+
+        Args:
+            text: What a caller outside the gate sees.
+            cwd: The directory the call was made in.
+
+        Returns:
+            The marked string.
+        """
+        result = super().__new__(cls, text)
+        result.cwd = cwd
+        return result
 
 
 @dataclass(frozen=True)

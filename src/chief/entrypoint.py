@@ -7,24 +7,29 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.home import code_dir, enter_home, seed_instance
-from chief.install.basepin import resolve_pending
+from chief.install.update import sync_deps
+from chief.install.update_guard import check_pending, mark_healthy
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.jsonlog import JsonFormatter
-from chief.selfedit.notice import mark_notice_rolled_back, take_restart_notice
-from chief.selfedit.recovery import clear_marker, restart_daemon
-from chief.selfedit.resume import resume_interrupted, resume_plan
-from chief.selfedit.rollback import rollback_if_marked
+from chief.restart.controller import restart_daemon
+from chief.restart.notice import take_restart_notice
+from chief.restart.resume import resume_interrupted, resume_plan
 from chief.subagents.notices import take_notices
 
-if TYPE_CHECKING:  # the runtime import stays inside the seatbelt below.
+if TYPE_CHECKING:  # the runtime import is lazy, inside amain.
     from chief.daemon import App
 
 logger = logging.getLogger(__name__)
 
+#: What the daemon can't run without: instance history. Others (uv for an
+#: update) are looked up the same safe way when first run, failing then.
+DAEMON_PROGRAMS = ("git",)
 
-async def report_restart(app: "App", repo_root: Path) -> None:
+
+async def report_restart(app: "App", instance_dir: Path) -> None:
     """Tell the thread that asked for the restart that chief is back.
 
     A thread whose surface reaches a non-owner never gets the notice; the
@@ -33,12 +38,12 @@ async def report_restart(app: "App", repo_root: Path) -> None:
 
     Args:
         app: The running daemon, whose adapters carry the notice.
-        repo_root: Repo root where the restart notice was left.
+        instance_dir: The instance, where the restart notice was left.
     """
-    from chief.owner import primary_target  # inside the boot seatbelt
+    from chief.owner import primary_target
     from chief.policy import owner_audience
 
-    notice = take_restart_notice(repo_root)
+    notice = take_restart_notice(instance_dir)
     if notice is None:
         return
     channel, thread, text = notice.channel, notice.thread_key, notice.text()
@@ -78,11 +83,9 @@ def record_config(config_path: Path, data_dir: Path) -> None:
         config_path: The live ``config.yaml``.
         data_dir: Directory holding the ``config-history`` copies.
     """
-    # Call only once the boot is proven: the previous entry is what a bad config
-    # write is restored from, since git cannot roll back an untracked file.
-    # OSError is swallowed because a full disk must not crash-loop a healthy
-    # box; the marker is already cleared and the rollback handler is lexically
-    # above, so an escape here would not be mistaken for a bad self-edit.
+    # Call only once the boot is proven: the history holds healthy-boot configs
+    # to restore by hand. OSError is swallowed because a full disk must not
+    # crash-loop a healthy box.
     try:
         written = snapshot(config_path, data_dir / HISTORY_DIR, datetime.now(UTC))
     except OSError:
@@ -103,19 +106,21 @@ async def amain() -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
     # Before anything reads a path: every instance path is relative to it.
     enter_home()
-    repo_root = Path.cwd()
-    # Only for a marker that names no snapshot (written before markers did).
-    # Never derived from the config being booted: that may be the bad one.
-    history = repo_root / "data" / HISTORY_DIR
+    instance_dir = Path.cwd()
+    # Before the first git: never one the shell could have planted.
     try:
-        # Imported inside the seatbelt: a self-edit that breaks chief.boot.app's
-        # import (yet somehow passes the done-check) still rolls back instead
-        # of crashing before main() runs.
+        safebin.pin(DAEMON_PROGRAMS)
+    except safebin.NoSafeBinary as exc:
+        logger.error("refusing to start: %s", exc)
+        raise SystemExit(1) from None
+    # Before the app is imported: a release too broken to import it still counts.
+    check_pending(instance_dir, code_dir(), sync=sync_deps, restart=restart_daemon)
+    try:
         from chief.boot.app import build_app
         from chief.config import load_config
 
-        # Core's own skills and classifiers, where the instance lacks them.
-        for seeded in seed_instance(code_dir(), repo_root):
+        # Core's own skills and classifiers: missing ones, and stale unedited ones.
+        for seeded in seed_instance(code_dir(), instance_dir):
             logger.info("seeded %s", seeded)
         config = load_config()
         # One daemon per data dir: a stray second instance would double-poll
@@ -130,23 +135,9 @@ async def amain() -> None:
     except AlreadyRunning:
         logger.error("another chief instance is already running — refusing to start")
         raise SystemExit(1) from None
-    except Exception:
-        # A failed boot right after a restart undoes it and re-execs: the
-        # commit via git, the config from the snapshot this one booted on.
-        if undone := rollback_if_marked(repo_root, history):
-            # The next boot reports the rollback on the requesting thread
-            # instead of a "restart success" that never happened.
-            mark_notice_rolled_back(repo_root, undone)
-            restart_daemon()
-        raise
-    clear_marker(repo_root)
-    record_config(repo_root / "config.yaml", config.db_path.parent)
-    # The box is up on the new code, so an update that landed is now proven.
-    # Only here does the base pin advance; a rollback or an abandoned update
-    # leaves HEAD where it was and the pin unmoved.
-    if (version := resolve_pending(repo_root)) is not None:
-        logger.info("now running %s", version)
-    await report_restart(app, repo_root)
+    record_config(instance_dir / "config.yaml", config.db_path.parent)
+    mark_healthy(instance_dir, code_dir())
+    await report_restart(app, instance_dir)
     await deliver_subagent_notices(app, config.db_path.parent)
     # Held on to until shutdown; each releases its thread when done.
     resuming = (

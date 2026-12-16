@@ -37,7 +37,7 @@ class ThreadFifo:
 
         Args:
             handle: Coroutine run for each message with its in-flight record.
-            restart: Boundary fired after each turn, if a self-edit asked for one.
+            restart: Boundary fired after each turn, if a restart was asked for.
             track: Records a message in flight as it is enqueued.
         """
         self._handle = handle

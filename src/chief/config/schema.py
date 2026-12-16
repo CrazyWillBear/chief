@@ -56,6 +56,8 @@ class BackendSpec:
 
 #: An alias's ``effort`` / ``temperature`` value meaning "never send it".
 OFF = "off"
+#: Where updates come from: the repo ``bootstrap.sh`` clones.
+DEFAULT_UPDATE_SOURCE = "https://github.com/Wilcus-Industries/chief.git"
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,18 @@ class AliasSpec:
     model: str
     effort: str | None = None
     temperature: bool = True
+
+
+@dataclass(frozen=True)
+class AlwaysScope:
+    """What one tool's "always" rule records besides its name.
+
+    Either the named arguments, or the value the package ``hook``'s scope hook
+    reads at call time.
+    """
+
+    args: tuple[str, ...] = ()
+    hook: str = ""
 
 
 @dataclass(frozen=True)
@@ -109,6 +123,10 @@ class Config:
     provider_aliases: dict[str, "AliasSpec"] = field(default_factory=dict)
     gate_never: tuple[str, ...] = ()
     gate_approved: tuple[str, ...] = ()
+    gate_always_ask: tuple[str, ...] = ()
+    # Tools whose "always" covers only the same arguments, or the same value of
+    # a package's scope hook, instead of every call.
+    gate_always_scope: dict[str, AlwaysScope] = field(default_factory=dict)
     # Announce every non-card tool call on the session's own surface, so an
     # approved / "always allow"ed tool stays visible instead of silent.
     gate_announce: bool = True
@@ -128,6 +146,8 @@ class Config:
     shell_output_limit: int = 30_000
     shell_sandbox: bool = True
     shell_blocked_paths: tuple[str, ...] = ("~/.ssh",)
+    shell_network_commands: tuple[str, ...] = ()
+    shell_network_errors: tuple[str, ...] = ()
     hooks_timeout_seconds: float = 10.0
     hooks_disabled: tuple[str, ...] = ()
     imessage_enabled: bool = False
@@ -192,6 +212,8 @@ class Config:
     # when it is missing — so switching scheduled updates off means clearing
     # this key, not only deleting the schedule.
     update_schedule: str = ""
+    # The repo whose ``vX.Y.Z`` tags an update switches to.
+    update_source: str = DEFAULT_UPDATE_SOURCE
     # Async subagents (PRD #308): their own turn cap, apart from
     # max_concurrent_sessions so a fan-out can't starve the owner's threads; a
     # slot is held only while a subagent turn runs, never while it sits idle.

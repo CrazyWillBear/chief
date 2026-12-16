@@ -4,8 +4,8 @@ Writes go through here (via ``chief.config_apply``, package install scripts and
 the sampling policy's :func:`turn_off`) so standard keys are set byte-exactly
 instead of retyped by the model — and never appended, which the strict loader
 would reject as a duplicate key on the next boot. Each write is a ruamel
-round-trip, so the owner's comments and layout survive it, and it lands by an
-atomic rename only once the new file loads through the strict loader.
+round-trip, so the owner's comments and layout survive it, and it is written
+(in place) only once the new file loads through the strict loader.
 
 :func:`set_dedicated_mode` is the surgical counterpart, for the one write the
 installer makes into a file that is still all comments.
@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 from ruamel.yaml import YAML
-from ruamel.yaml.comments import CommentedMap
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError as RoundTripError
 from ruamel.yaml.scalarstring import SingleQuotedScalarString
 
@@ -39,8 +39,8 @@ _STR_TAG = "tag:yaml.org,2002:str"
 def merge_config(updates: dict[str, Any], path: Path = Path("config.yaml")) -> None:
     """Deep-merge updates into config.yaml, creating it if absent.
 
-    Nested mappings merge key-by-key; every other value is replaced. Comments
-    and layout are kept.
+    Nested mappings merge key-by-key; every other value is replaced, except a
+    list that only gains items is appended to. Comments and layout are kept.
 
     Args:
         updates: The keys to set.
@@ -86,7 +86,7 @@ def turn_off(
 
 
 def _edit(path: Path, change: Callable[[CommentedMap], None]) -> None:
-    """Round-trip config.yaml through ``change``; replace it once the result loads."""
+    """Round-trip config.yaml through ``change``; rewrite it once the result loads."""
     load_raw(path)  # the strict loader names a duplicated key; ruamel would not
     text = path.read_text() if path.exists() else ""
     loaded = _round_trip().load(text)
@@ -100,7 +100,8 @@ def _edit(path: Path, change: Callable[[CommentedMap], None]) -> None:
     out = io.StringIO()
     _round_trip().dump(document, out)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    write_private(path, (kept + out.getvalue()).encode(), mode, check=load_config)
+    data = (kept + out.getvalue()).encode()
+    write_private(path, data, mode, check=load_config, in_place=True)
 
 
 def _round_trip() -> YAML:
@@ -115,8 +116,20 @@ def _merge(node: CommentedMap, updates: dict[str, Any], *, last: bool) -> None:
         current = node.get(key)
         if isinstance(current, CommentedMap) and isinstance(value, dict):
             _merge(current, value, last=False)
+        elif _extends(value, current):
+            # In place, so the comments on the items already there stay.
+            current.extend(_pinned(value[len(current) :]))
         else:
             _add(node, key, _pinned(value), last=last)
+
+
+def _extends(value: Any, current: Any) -> bool:
+    """Whether ``value`` is the list ``current`` with items added at its end."""
+    return (
+        isinstance(current, CommentedSeq)
+        and isinstance(value, list)
+        and value[: len(current)] == list(current)
+    )
 
 
 def _add(node: CommentedMap, key: str, value: Any, *, last: bool = False) -> None:

@@ -1,10 +1,4 @@
-"""Self-edit seatbelt: the rollback marker and the deferred restart.
-
-The pipeline leaves a marker file before every restart. If the new code boots,
-the marker is cleared (healthcheck passed); if boot raises, ``rollback.py``
-undoes the restart. The restart itself fires only once in-flight turns have
-committed (:class:`RestartController`).
-"""
+"""The deferred restart: exec only once in-flight turns have committed."""
 
 import asyncio
 import logging
@@ -13,48 +7,46 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from chief.selfedit.notice import RestartNotice, write_restart_notice
+from chief.restart.notice import RestartNotice, write_restart_notice
 
 logger = logging.getLogger(__name__)
 
-MARKER_NAME = ".selfedit-pending.json"
-
 # How long to let in-flight turns commit before restarting anyway. A stuck
-# turn must not wedge the restart forever; a self-edit already merged.
+# turn must not wedge the restart forever.
 DRAIN_TIMEOUT_SECONDS = 30.0
 
 
 class RestartController:
     """Restarts the daemon only once in-flight turns have committed.
 
-    A self-edit / install runs *inside* a turn. If the pipeline called os.execv
-    the instant the check went green, the process would vanish before any turn
-    persisted — the exchange that asked for the edit would be lost (the daemon
-    reboots amnesiac and re-asks in a loop), and any *other* turn running
-    concurrently would be killed uncommitted too. Instead the pipeline calls
-    ``request`` mid-turn; the session brackets every turn with ``enter_turn`` /
-    ``leave_turn`` and calls ``fire_if_requested`` after it commits. On a pending
-    restart, new turns are held at ``enter_turn`` and the restart waits for the
-    active turns to drain (bounded by a timeout) before exec'ing, so their
-    transcripts reach disk first.
+    A restart is asked for *inside* a turn. Calling os.execv right then would
+    make the process vanish before any turn persisted — the exchange that asked
+    for it would be lost (the daemon reboots amnesiac and re-asks in a loop),
+    and any *other* turn running concurrently would be killed uncommitted too.
+    Instead the ``restart`` tool calls ``request`` mid-turn; the session brackets
+    every turn with ``enter_turn`` / ``leave_turn`` and calls
+    ``fire_if_requested`` after it commits. On a pending restart, new turns are
+    held at ``enter_turn`` and the restart waits for the active turns to drain
+    (bounded by a timeout) before exec'ing, so their transcripts reach disk
+    first.
     """
 
     def __init__(
         self,
         restart: Callable[[], None] | None = None,
         drain_timeout: float = DRAIN_TIMEOUT_SECONDS,
-        repo_root: Path = Path("."),
+        instance_dir: Path = Path("."),
     ) -> None:
         """Set up the controller.
 
         Args:
             restart: Performs the exec; defaults to :func:`restart_daemon`.
             drain_timeout: Seconds to let in-flight turns commit before exec'ing.
-            repo_root: The chief checkout, where the restart notice is written.
+            instance_dir: The instance, where the restart notice is written.
         """
         self._restart = restart if restart is not None else restart_daemon
         self._drain_timeout = drain_timeout
-        self._repo_root = repo_root
+        self._instance_dir = instance_dir
         self._notice: RestartNotice | None = None
         self._requested = False
         self._active = 0
@@ -77,7 +69,7 @@ class RestartController:
         self._pre_restart.append(callback)
 
     def request(self, notice: RestartNotice | None = None) -> None:
-        """Mark a restart due and stop admitting new turns (pipeline side).
+        """Mark a restart due and stop admitting new turns (tool side).
 
         Args:
             notice: The thread to report back to once the daemon is back up.
@@ -127,22 +119,12 @@ class RestartController:
             except Exception:
                 logger.exception("pre-restart hook failed")
         if self._notice is not None:
-            write_restart_notice(self._repo_root, self._notice)
+            write_restart_notice(self._instance_dir, self._notice)
         self._restart()
-
-
-def clear_marker(repo_root: Path) -> None:
-    """Clear the rollback marker: the boot succeeded, so the self-edit is healthy.
-
-    Args:
-        repo_root: The chief checkout.
-    """
-    marker = repo_root / MARKER_NAME
-    if marker.exists():
-        logger.info("self-edit healthcheck passed: %s", marker.read_text())
-        marker.unlink()
 
 
 def restart_daemon() -> None:
     """Replace this process with a fresh daemon (works under any supervisor)."""
-    os.execv(sys.executable, [sys.executable, "-m", "chief.entrypoint"])
+    # -P: the working directory is the instance, which the sandboxed shell can
+    # write, and ``-m`` would otherwise import from it first.
+    os.execv(sys.executable, [sys.executable, "-P", "-m", "chief.entrypoint"])

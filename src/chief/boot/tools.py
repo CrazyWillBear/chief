@@ -4,13 +4,13 @@ One place wires every in-process tool the agent gets at boot: the
 self-management tools (``session``/``switch_model``/``end_turn_silent``/
 ``monitor``/``schedule``), the
 file tools (``read_file``/``write_file``/``edit_file``), the host
-``shell``, the guarded ``restart``, skills, and subagent spawn. Package discovery
+``shell``, ``restart``, ``update``, skills, and subagent spawn. Package discovery
 is the ``chief-pkg`` CLI run through ``shell`` and install is document-driven, so
 neither is its own native tool. Channel- and capability-specific tools arrive later
 as package-registered tools; this is only the always-on core set.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from chief.agent.manager import SessionManager
@@ -19,34 +19,43 @@ from chief.agent.session_tools import register_session_tools
 from chief.agent.silent_tool import register_end_turn_silent_tool
 from chief.approval_tools import register_withdraw_tool
 from chief.approvals import ApprovalBroker
+from chief.audit import AuditLog
 from chief.config import Config
 from chief.config.load import SECRET_ENV_NAMES
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
 from chief.gate import AskApproval
+from chief.home import code_dir
+from chief.install.update_tool import register_update_tool
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.selfedit.pipeline import SelfEditPipeline
-from chief.selfedit.tools import register_restart_tool
+from chief.restart.notice import RestartNotice
+from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolRegistry
 from chief.tools.files import register_file_tools
+from chief.tools.shell.network import (
+    CORE_NETWORK_COMMANDS,
+    CORE_NETWORK_ERRORS,
+    NetworkRules,
+)
 from chief.tools.shell.sandbox import Sandbox, blocked_dirs, probe_sandbox
 from chief.tools.shell.service import ShellGuard, ShellService, register_shell_tool
 
 
 async def build_shell(
-    config: Config, root: Path
+    config: Config, root: Path, read_only: Sequence[Path]
 ) -> tuple[tuple[Path, ...], Sandbox, ShellService]:
     """Probe the shell sandbox and build the shell service on it.
 
     Args:
         config: Supplies the shell settings and the owner socket path.
         root: The instance dir; its ``secrets/`` is always hidden.
+        read_only: What the shell may not change (``boot/walls.py``).
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and
@@ -59,14 +68,31 @@ async def build_shell(
         sockets=(config.socket_path,),
         strip_env=SECRET_ENV_NAMES,
         enabled=config.shell_sandbox,
+        read_only=read_only,
     )
     service = ShellService(
         workspace_dir=str(root),
         timeout_seconds=config.shell_timeout_seconds,
         output_limit=config.shell_output_limit,
         argv=sandbox.argv,
+        network_argv=sandbox.network_argv,
     )
     return blocked, sandbox, service
+
+
+def network_rules(config: Config) -> NetworkRules:
+    """What marks a shell call as needing network: the core lists plus config's.
+
+    Args:
+        config: Supplies ``shell.network_commands`` and ``shell.network_errors``.
+
+    Returns:
+        The rules.
+    """
+    return NetworkRules(
+        commands=(*CORE_NETWORK_COMMANDS, *config.shell_network_commands),
+        errors=(*CORE_NETWORK_ERRORS, *config.shell_network_errors),
+    )
 
 
 def register_native_tools(
@@ -75,7 +101,8 @@ def register_native_tools(
     manager: SessionManager,
     monitor_service: MonitorService,
     cron_service: CronService,
-    selfedit_pipeline: SelfEditPipeline,
+    restart_request: Callable[[RestartNotice | None], None],
+    audit: AuditLog,
     skills: SkillLibrary,
     shell_service: ShellService,
     agents_dir: Path,
@@ -89,6 +116,7 @@ def register_native_tools(
     pool: SubagentPool | None = None,
     owner_handles: tuple[str, ...] = (),
     primary: tuple[str, str] | None = None,
+    network: NetworkRules | None = None,
 ) -> None:
     """Register the always-on native tool set onto a registry at boot.
 
@@ -97,7 +125,9 @@ def register_native_tools(
         manager: Session manager the session and model tools drive.
         monitor_service: Backs the ``monitor`` tool.
         cron_service: Backs the ``schedule`` tool.
-        selfedit_pipeline: Backs the guarded ``restart`` tool.
+        restart_request: Asks for the deferred restart ``restart`` and ``update``
+            want.
+        audit: Where ``restart`` records itself.
         skills: Library the skill tools load from.
         shell_service: Owns the host shells the ``shell`` tool drives.
         agents_dir: Seeds the subagent registry for ``spawn_agent``.
@@ -116,6 +146,8 @@ def register_native_tools(
         owner_handles: Lets ``session list`` mark the owner's threads.
         primary: The thread a forward to the owner goes to, for
             ``session list``.
+        network: Which ``shell`` calls to hold for a network grant; None holds
+            none.
     """
     register_session_tools(
         registry,
@@ -130,8 +162,13 @@ def register_native_tools(
     register_monitor_tools(registry, monitor_service)
     register_cron_tools(registry, cron_service, ask=ask)
     register_file_tools(registry, root, blocked)
-    register_shell_tool(registry, shell_service, guards=shell_guards)
-    register_restart_tool(registry, selfedit_pipeline)
+    register_shell_tool(registry, shell_service, guards=shell_guards, network=network)
+    register_restart_tool(registry, restart_request, audit)
+    register_update_tool(
+        registry,
+        repo_dir=code_dir(),
+        request=restart_request,
+    )
     register_skill_tools(registry, skills)
     if approvals is not None:
         register_withdraw_tool(registry, approvals)

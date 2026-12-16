@@ -2,8 +2,8 @@
 
 Upstream-side only — nothing here runs on a box. A release is a ``vX.Y.Z``
 tag plus a GitHub Release, and it cannot be cut from a dirty tree or a red
-done-check: every box in the fleet applies its own self-edits onto whatever
-this publishes, so shipping a broken tree costs a rollback everywhere at once.
+done-check: every box in the fleet fast-forwards onto whatever this publishes,
+so shipping a broken tree breaks all of them at once.
 """
 
 import subprocess
@@ -12,11 +12,18 @@ from pathlib import Path
 
 from chief.gitrun import run_git
 from chief.install import releases
-from chief.selfedit.checks import DEFAULT_CHECKS
 
 #: Publishes the GitHub Release: ``(tag, notes) -> None``. Injectable so the
 #: suite can cut real tags in a real repo without a network or a gh login.
 Publish = Callable[[str, str], None]
+
+#: The project done-check (CLAUDE.md), injectable so tests use a fast stand-in.
+RELEASE_CHECKS: tuple[tuple[str, ...], ...] = (
+    ("uv", "run", "pytest", "-q"),
+    ("uv", "run", "ruff", "format", "--check", "."),
+    ("uv", "run", "ruff", "check", "."),
+    ("uv", "run", "mypy", "."),
+)
 
 #: A full done-check run is minutes, not seconds.
 CHECK_TIMEOUT_SECONDS = 1800.0
@@ -26,7 +33,7 @@ def cut_release(
     *,
     repo_dir: Path,
     part: str,
-    checks: Sequence[Sequence[str]] = DEFAULT_CHECKS,
+    checks: Sequence[Sequence[str]] = RELEASE_CHECKS,
     publish: Publish | None = None,
     say: Callable[[str], None] = print,
 ) -> int:

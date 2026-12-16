@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,25 +12,33 @@ from chief.adapters.base import SYSTEM, Adapter, Message
 from chief.agent.manager import SessionManager
 from chief.approvals import Answer, Approval, ApprovalBroker, Settled
 from chief.audit import AuditLog
+from chief.config import AlwaysScope
 from chief.dispatch import Dispatcher
-from chief.gate import (
-    CORE_APPROVED,
-    AskApproval,
-    Decision,
-    GatedTools,
-    GatePolicy,
-    ParkApproval,
-    Settle,
-)
+from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
+from chief.gate_policy import CORE_APPROVED, Decision, GatePolicy
+from chief.gate_rules import CoreRules
 from chief.gate_store import load_approved, save_approved
 from chief.gate_surface import approval_asker, approval_parker, channel_announcer
-from chief.gate_text import announce_text, card_denied, pending_text
+from chief.gate_text import (
+    NO_SCOPE_NOTE,
+    ONCE_ONLY_NOTE,
+    announce_text,
+    card_denied,
+    card_question,
+    hook_denied,
+    network_card_question,
+    never_denied,
+    pending_text,
+    scope_changed,
+)
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Turn, Verdict, run_pre_tool
+from chief.hooks.registry import HookRegistry
+from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall, ToolSpec
-from chief.tools import Tool, ToolContext, ToolRegistry
+from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider
 
 CONTEXT = ToolContext(thread_key="cli:t", channel="cli")
@@ -62,14 +71,23 @@ def test_star_wildcard_approves_every_tool() -> None:
     assert policy.decide("rm_rf") is Decision.NEVER
 
 
+def test_once_only_card_says_always_counts_once() -> None:
+    call = ToolCall(id="1", name="gray", arguments={})
+    assert card_question(call, 2, once_only=True) == (
+        f"approve tool call gray({{}}) (#2)? yes / no ({ONCE_ONLY_NOTE})"
+    )
+
+
 def test_core_approved_tools_need_no_list_entry() -> None:
     # The two login tools only ever hand the owner a link or take back what the
-    # owner pasted, and a withdrawal only cancels chief's own request; all are
-    # approved by core, not by config.
+    # owner pasted, a withdrawal only cancels chief's own request, and rollback
+    # and update take no card; all are approved by core, not by config.
     assert CORE_APPROVED == {
         "server_login",
         "server_login_complete",
         "withdraw_approval",
+        "rollback",
+        "update",
     }
     policy = GatePolicy()
     for name in CORE_APPROVED:
@@ -98,11 +116,13 @@ def make_gated(
     park: ParkApproval | None = None,
     ask: AskApproval | None = None,
     parks: bool = True,
+    rules: CoreRules | None = None,
+    approved: set[str] | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
 
-    async def echo(text: str = "") -> str:
+    async def echo(text: str = "", **_: object) -> str:
         return f"ran:{text}"
 
     specs = [
@@ -111,6 +131,17 @@ def make_gated(
         ToolSpec(name="gray", description=".", parameters={}),
         ToolSpec(name="peek", description=".", parameters={}, read_only=True),
         ToolSpec(name="server_login", description=".", parameters={}),
+        *(
+            ToolSpec(name=name, description=".", parameters={})
+            for name in (
+                "shell",
+                "write_file",
+                "schedule",
+                "send_msg",
+                "mcp_exa_search",
+                "vault_rotate",
+            )
+        ),
     ]
     for spec in specs:
         registry.register(Tool(spec=spec, handler=echo))
@@ -132,7 +163,11 @@ def make_gated(
 
     gated = GatedTools(
         registry=registry,
-        policy=make_policy(),
+        policy=GatePolicy(
+            never=frozenset({"rm_rf"}),
+            approved={"echo"} if approved is None else approved,
+            rules=rules or CoreRules(),
+        ),
         audit=AuditLog(tmp_path / "audit.jsonl"),
         context=CONTEXT,
         ask=ask or _no_blocking_card,
@@ -802,20 +837,20 @@ async def test_pre_tool_deny_refuses_without_a_card(tmp_path: Path) -> None:
         announced=announced,
         pre_tool=fixed_decider(Verdict.DENY),
     )
-    result = await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
-    assert result.startswith("error: the auto package refused tool 'echo'")
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    assert result.startswith("error: the auto package refused tool 'gray'")
     assert questions == []
     # Not the gate's refusal suffix, so iMessage (which keeps only those) stays quiet.
-    assert announced == ["⚙ echo {} — denied by auto"]
+    assert announced == ["⚙ gray {} — denied by auto"]
     line = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
     assert line["outcome"] == "hook:auto:deny"
 
 
-async def test_pre_tool_ask_cards_even_an_always_approved_tool(tmp_path: Path) -> None:
+async def test_pre_tool_ask_cards_a_gray_call(tmp_path: Path) -> None:
     gated, questions = make_gated(
         tmp_path, Approval.ONCE, pre_tool=fixed_decider(Verdict.ASK)
     )
-    result = await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert result == pending_text(1)
     assert len(questions) == 1
     line = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
@@ -835,10 +870,169 @@ async def test_pre_tool_is_never_asked_about_settled_calls(tmp_path: Path) -> No
     gated, _ = make_gated(
         tmp_path, Approval.ONCE, pre_tool=fixed_decider(Verdict.ALLOW, seen)
     )
-    for name in ("rm_rf", "peek", "server_login", "nope"):
+    for name in ("rm_rf", "peek", "server_login", "nope", "echo"):
         await gated.dispatch(ToolCall(id="1", name=name, arguments={}))
-    # never, read_only, CORE_APPROVED and unknown names are decided by core alone.
+    # never, read_only, approved and unknown names are decided by core alone.
     assert seen == []
+
+
+def _outcomes(tmp_path: Path) -> list[str]:
+    lines = (tmp_path / "audit.jsonl").read_text().splitlines()
+    return [json.loads(line)["outcome"] for line in lines]
+
+
+def _box(tmp_path: Path, **overrides: object) -> CoreRules:
+    defaults: dict[str, object] = {
+        "instance": tmp_path,
+        "floor_paths": (tmp_path / "config.yaml",),
+        "housekeeping": (tmp_path / "notes.md",),
+        "always_ask": frozenset({"vault_rotate"}),
+        "owner_handles": frozenset({"15551234567"}),
+        "shell_offline": True,
+        "mcp_servers": {"mcp_exa_search": "exa"},
+    }
+    return CoreRules(**{**defaults, **overrides})  # type: ignore[arg-type]
+
+
+FLOOR_CALL = ToolCall(id="1", name="write_file", arguments={"path": "config.yaml"})
+
+
+async def test_offline_shell_runs_without_card_or_hook(tmp_path: Path) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        rules=_box(tmp_path),
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="shell", arguments={}))
+    assert result == "ran:"
+    assert questions == [] and seen == []
+    assert _outcomes(tmp_path) == ["core:allow"]
+
+
+async def test_owner_send_exa_and_housekeeping_run_without_card(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        rules=_box(tmp_path),
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    for name, arguments in (
+        ("send_msg", {"to": "+15551234567"}),
+        ("mcp_exa_search", {}),
+        ("schedule", {}),
+        ("write_file", {"path": "notes.md"}),
+    ):
+        call = ToolCall(id="1", name=name, arguments=arguments)
+        assert await gated.dispatch(call) == "ran:"
+    assert questions == [] and seen == []
+    assert _outcomes(tmp_path) == ["core:allow"] * 4
+
+
+async def test_an_exa_named_tool_no_server_is_on_record_for_cards(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path, Approval.ONCE, rules=_box(tmp_path, mcp_servers={})
+    )
+    call = ToolCall(id="1", name="mcp_exa_search", arguments={})
+    assert await gated.dispatch(call) == pending_text(1)
+    assert len(questions) == 1
+
+
+async def test_floor_call_cards_with_star_and_hook_allow(tmp_path: Path) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        rules=_box(tmp_path),
+        approved={"*"},
+        pre_tool=fixed_decider(Verdict.ALLOW, seen),
+    )
+    assert await gated.dispatch(FLOOR_CALL) == pending_text(1)
+    assert seen == []
+    pinned = _box(tmp_path).pin(FLOOR_CALL)
+    assert questions == [card_question(pinned, 1, once_only=True)]
+    assert ONCE_ONLY_NOTE in questions[0]
+
+
+@pytest.mark.parametrize("parks", [True, False])
+async def test_floor_always_counts_once(tmp_path: Path, parks: bool) -> None:
+    promoted: list[str] = []
+    asked: list[str] = []
+
+    async def ask(context: ToolContext, question: str) -> Approval:
+        asked.append(question)
+        return Approval.ALWAYS
+
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ALWAYS,
+        rules=_box(tmp_path),
+        on_always=promoted.append,
+        ask=ask,
+        parks=parks,
+    )
+    await gated.dispatch(FLOOR_CALL)
+    await gated.dispatch(FLOOR_CALL)
+    assert len(questions if parks else asked) == 2
+    assert promoted == []
+    assert _outcomes(tmp_path)[-1] == "floor+card:always"
+
+
+async def test_always_ask_cards_with_star_and_hook_allow_and_always_counts_once(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+    promoted: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ALWAYS,
+        rules=_box(tmp_path),
+        approved={"*"},
+        on_always=promoted.append,
+        pre_tool=fixed_decider(Verdict.ALLOW, seen),
+    )
+    call = ToolCall(id="1", name="vault_rotate", arguments={})
+    await gated.dispatch(call)
+    await gated.dispatch(call)
+    assert len(questions) == 2 and ONCE_ONLY_NOTE in questions[1]
+    assert seen == [] and promoted == []
+    assert _outcomes(tmp_path)[-1] == "always_ask+card:always"
+
+
+async def test_never_beats_a_package_allow(tmp_path: Path) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved={"*"},
+        pre_tool=fixed_decider(Verdict.ALLOW, seen),
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="rm_rf", arguments={}))
+    assert "never list" in result
+    assert questions == [] and seen == []
+
+
+@pytest.mark.parametrize("approved", [{"echo"}, {"*"}])
+async def test_approved_calls_never_reach_the_pre_tool_hook(
+    tmp_path: Path, approved: set[str]
+) -> None:
+    seen: list[str] = []
+    gated, _ = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=approved,
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert result == "ran:"
+    assert seen == []
+    assert _outcomes(tmp_path) == ["list:approved"]
 
 
 async def test_run_pre_tool_takes_the_strictest_and_a_crash_asks() -> None:
@@ -876,3 +1070,439 @@ async def test_run_pre_tool_takes_the_strictest_and_a_crash_asks() -> None:
         "a",
         Verdict.ASK,
     )
+
+
+# ---- network grants ---------------------------------------------------------------
+
+_SHELL = ToolCall(id="1", name="shell", arguments={"command": "curl x"})
+
+
+def test_network_card_question_names_the_command_and_directory() -> None:
+    question = network_card_question(_SHELL, "/w", 3)
+    assert question == (
+        "approve network access for shell command 'curl x' in /w (#3)? yes / no"
+    )
+
+
+def sequence_decider(*verdicts: Verdict | None) -> PreTool:
+    """A judge that answers each ask with the next verdict."""
+    answers = iter(verdicts)
+
+    async def decide(
+        call: ToolCall, context: ToolContext
+    ) -> tuple[str, Verdict] | None:
+        verdict = next(answers)
+        return None if verdict is None else ("auto", verdict)
+
+    return decide
+
+
+class _Net:
+    """A gate over a ``shell`` that needs the network until granted it."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        answer: Approval = Approval.ONCE,
+        *,
+        approved: frozenset[str] = frozenset({"shell"}),
+        never: frozenset[str] = frozenset(),
+        pre_tool: PreTool | None = None,
+        parks: bool = True,
+    ) -> None:
+        self.command = _SHELL
+        self.runs: list[str | None] = []
+        self.questions: list[str] = []
+        self.promoted: list[str] = []
+        self.settled: list[str | None] = []
+        self._audit = tmp_path / "audit.jsonl"
+        registry = ToolRegistry()
+
+        async def shell(command: str, context: ToolContext) -> str:
+            self.runs.append(context.network_cwd)
+            if context.network_cwd is None:
+                return NeedsNetwork("off", cwd="/w")
+            return f"net:{context.network_cwd}"
+
+        spec = ToolSpec(name="shell", description=".", parameters={})
+        registry.register(Tool(spec, shell, wants_context=True))
+
+        async def ask(context: ToolContext, question: str) -> Approval:
+            self.questions.append(question)
+            return answer
+
+        async def park(
+            context: ToolContext, question: Callable[[int], str], settle: Settle
+        ) -> int:
+            self.questions.append(question(1))
+            self.settled.append(await settle(1, Answer(answer)))
+            return 1
+
+        policy = GatePolicy(never=never, approved=set(approved))
+
+        def on_always(rule: str) -> None:
+            self.promoted.append(rule)
+            policy.allow_always(rule)
+
+        self.gate = GatedTools(
+            registry=registry,
+            policy=policy,
+            audit=AuditLog(self._audit),
+            context=CONTEXT,
+            ask=ask,
+            park=park if parks else None,
+            on_always=on_always,
+            pre_tool=pre_tool,
+        )
+
+    def outcomes(self) -> list[str]:
+        lines = self._audit.read_text().splitlines()
+        return [json.loads(line)["outcome"] for line in lines]
+
+
+async def test_an_approved_shell_still_cards_for_network(tmp_path: Path) -> None:
+    net = _Net(tmp_path)
+    assert await net.gate.dispatch(_SHELL) == pending_text(1)
+    saves = ("shell: curl x",)
+    assert net.questions == [network_card_question(_SHELL, "/w", 1, saves=saves)]
+    assert "network access" in net.questions[0] and "/w" in net.questions[0]
+    assert str(net.settled[0]).endswith("returned:\nnet:/w")
+    assert net.outcomes() == [
+        "list:approved",
+        "network:card:pending",
+        "network:card:once",
+    ]
+
+
+@pytest.mark.parametrize("parks", [True, False])
+async def test_always_on_a_network_card_saves_the_commands_rule(
+    tmp_path: Path, parks: bool
+) -> None:
+    net = _Net(tmp_path, Approval.ALWAYS, parks=parks)
+    result = await net.gate.dispatch(_SHELL)
+    assert "net:/w" in str(net.settled[0] if parks else result)
+    assert net.promoted == ["shell: curl x"]
+
+
+async def test_a_blocking_network_card_declined_runs_nothing_more(
+    tmp_path: Path,
+) -> None:
+    net = _Net(tmp_path, Approval.DENY, parks=False)
+    assert await net.gate.dispatch(_SHELL) == card_denied("shell")
+    assert net.runs == [None]
+
+
+async def test_the_judge_can_grant_network_without_a_card(tmp_path: Path) -> None:
+    net = _Net(tmp_path, pre_tool=fixed_decider(Verdict.ALLOW))
+    assert await net.gate.dispatch(_SHELL) == "net:/w"
+    assert net.questions == []
+    assert net.outcomes() == ["list:approved", "network:hook:auto:allow"]
+
+
+async def test_the_judge_can_refuse_network(tmp_path: Path) -> None:
+    net = _Net(tmp_path, pre_tool=sequence_decider(Verdict.DENY))
+    assert await net.gate.dispatch(_SHELL) == hook_denied("shell", "auto")
+    assert net.runs == [None]
+    assert net.outcomes()[-1] == "network:hook:auto:deny"
+
+
+async def test_the_judge_asking_for_network_raises_a_card(tmp_path: Path) -> None:
+    net = _Net(tmp_path, pre_tool=sequence_decider(Verdict.ASK))
+    assert await net.gate.dispatch(_SHELL) == pending_text(1)
+    assert net.outcomes()[-1] == "network:hook:auto:ask+card:once"
+
+
+async def test_star_approval_still_cards_for_network(tmp_path: Path) -> None:
+    net = _Net(tmp_path, approved=frozenset({"*"}))
+    assert await net.gate.dispatch(_SHELL) == pending_text(1)
+    assert len(net.questions) == 1
+
+
+@pytest.mark.parametrize("parks", [True, False])
+async def test_an_owner_approved_shell_card_covers_network(
+    tmp_path: Path, parks: bool
+) -> None:
+    net = _Net(tmp_path, approved=frozenset(), parks=parks)
+    result = await net.gate.dispatch(_SHELL)
+    assert "net:/w" in str(net.settled[0] if parks else result)
+    assert len(net.questions) == 1
+    assert net.outcomes()[-1] == "network:owner-card"
+
+
+async def test_never_shell_is_not_run_at_all(tmp_path: Path) -> None:
+    net = _Net(tmp_path, never=frozenset({"shell"}))
+    assert await net.gate.dispatch(_SHELL) == never_denied("shell")
+    assert net.runs == []
+
+
+# ---- scoped rules -----------------------------------------------------------------
+
+
+def _call(name: str, **arguments: object) -> ToolCall:
+    return ToolCall(id="1", name=name, arguments=arguments)
+
+
+def test_rule_for_renders_the_arguments_the_scope_names() -> None:
+    policy = GatePolicy(
+        always_scope={
+            "t": AlwaysScope(args=("item", "command")),
+            "p": AlwaysScope(hook="playwright"),
+        }
+    )
+    call = _call("t", command="x", item="A")
+    assert policy.rule_for(call, None) == 't(item="A", command="x")'
+    assert policy.rule_for(_call("t", item="A"), None) == 't(item="A", command=null)'
+    assert policy.rule_for(_call("p"), "site=a") == "p(site=a)"
+    assert policy.rule_for(_call("p"), None) is None
+    assert policy.rule_for(_call("send_email", to="a"), None) == "send_email"
+
+
+def test_saved_rule_matches_only_the_exact_values() -> None:
+    policy = GatePolicy(
+        always_scope={"t": AlwaysScope(args=("item", "command"))},
+        approved={"other"},
+    )
+    policy.allow_always('t(item="A", command="x")')
+    assert policy.saved_rule(_call("t", item="A", command="x"), None) == (
+        't(item="A", command="x")'
+    )
+    assert policy.saved_rule(_call("t", item="A", command="y"), None) is None
+    # A value crafted to look like a second pair stays one quoted string.
+    crafted = _call("t", item='A", command="x')
+    assert policy.saved_rule(crafted, None) is None
+    # An unscoped tool is decided by its name, not here.
+    assert policy.saved_rule(_call("other"), None) is None
+
+
+@pytest.mark.parametrize("entry", ["t", "*"])
+def test_a_scope_never_widens_to_a_name_or_star_entry(entry: str) -> None:
+    policy = GatePolicy(approved={entry}, always_scope={"t": AlwaysScope(args=("a",))})
+    assert policy.decide("t") is Decision.ASK
+
+
+def test_shell_rules_need_every_part() -> None:
+    policy = GatePolicy(approved={"shell: git push"})
+    assert policy.shell_rules("cd r && git push x; cd r") == [
+        "shell: cd r",
+        "shell: git push",
+    ]
+    assert policy.shell_rules("git push $(x)") is None
+    assert policy.shell_rules("") is None
+    assert policy.shell_allowed("git push origin x")
+    assert not policy.shell_allowed("git push x; curl https://y")
+    assert not policy.shell_allowed("git push `x`")
+    policy.allow_always("shell: curl")
+    assert policy.shell_allowed("git push x; curl https://y")
+
+
+def test_card_question_shows_the_rule_always_would_save() -> None:
+    call = _call("t", item="A")
+    asked = f"approve tool call t({call.arguments})? "
+    assert card_question(call, saves='t(item="A")') == (
+        asked + "yes / always (saves 't(item=\"A\")') / no"
+    )
+    assert card_question(call, saves="t") == asked + "yes / always / no"
+    assert card_question(call, no_scope=True) == asked + f"yes / no ({NO_SCOPE_NOTE})"
+
+
+def test_network_card_question_shows_the_rules_always_would_save() -> None:
+    assert network_card_question(
+        _SHELL, "/w", saves=("shell: cd r", "shell: git push")
+    ).endswith("in /w? yes / always (saves 'shell: cd r', 'shell: git push') / no")
+
+
+def test_scope_changed_says_the_call_did_not_run() -> None:
+    assert scope_changed(1, "p", pending_text(2)) == (
+        "[approval #1] 'p' did not run: what it applies to changed since that "
+        f"card. {pending_text(2)}"
+    )
+
+
+class _Scoped:
+    """A gate over tools ``t`` and ``p`` whose cards the test answers by hand."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        scope: dict[str, AlwaysScope],
+        site: list[str | Exception] | None = None,
+        answer: Approval = Approval.ALWAYS,
+        parks: bool = True,
+        moves_to: str | None = None,
+    ) -> None:
+        """``moves_to`` is where the page goes while a blocking card is open."""
+        self.ran: list[str] = []
+        self.questions: list[str] = []
+        self.promoted: list[str] = []
+        self.held: list[tuple[int, Settle]] = []
+        self.site = site or ["site=a"]
+        self._audit = tmp_path / "audit.jsonl"
+        registry = ToolRegistry()
+
+        for name in ("t", "p"):
+
+            async def run(_name: str = name, **_: object) -> str:
+                self.ran.append(_name)
+                return "ok"
+
+            registry.register(
+                Tool(ToolSpec(name=name, description=".", parameters={}), run)
+            )
+        policy = GatePolicy(always_scope=scope)
+
+        def on_always(rule: str) -> None:
+            self.promoted.append(rule)
+            policy.allow_always(rule)
+
+        async def ask(context: ToolContext, question: str) -> Approval:
+            self.questions.append(question)
+            if moves_to is not None:
+                self.site[0] = moves_to
+            return answer
+
+        async def park(
+            context: ToolContext, question: Callable[[int], str], settle: Settle
+        ) -> int:
+            number = len(self.questions) + 1
+            self.questions.append(question(number))
+            self.held.append((number, settle))
+            return number
+
+        hooks = HookRegistry()
+
+        async def read(call: ToolCall, context: ToolContext) -> str:
+            value = self.site[0]
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        hooks.register_scope("playwright", read)
+        self.gate = GatedTools(
+            registry=registry,
+            policy=policy,
+            audit=AuditLog(self._audit),
+            context=CONTEXT,
+            ask=ask,
+            park=park if parks else None,
+            on_always=on_always,
+            scope=scope_reader(hooks, 1, logging.getLogger(__name__)),
+        )
+
+    async def settle(self, verdict: Approval = Approval.ALWAYS) -> str | None:
+        number, settle = self.held.pop(0)
+        return await settle(number, Answer(verdict))
+
+    def outcomes(self) -> list[str]:
+        lines = self._audit.read_text().splitlines()
+        return [json.loads(line)["outcome"] for line in lines]
+
+
+_ITEM = {"t": AlwaysScope(args=("item",))}
+_SITE = {"p": AlwaysScope(hook="playwright")}
+
+
+async def test_always_on_an_arg_scoped_tool_covers_only_those_values(
+    tmp_path: Path,
+) -> None:
+    box = _Scoped(tmp_path, scope=_ITEM)
+    await box.gate.dispatch(_call("t", item="A"))
+    await box.settle()
+    assert box.promoted == ['t(item="A")']
+    assert "always (saves 't(item=\"A\")')" in box.questions[0]
+    assert await box.gate.dispatch(_call("t", item="A")) == "ok"
+    assert box.outcomes()[-1] == 'rule:t(item="A")'
+    assert await box.gate.dispatch(_call("t", item="B")) == pending_text(2)
+
+
+async def test_a_two_argument_scope_matches_only_the_exact_pair(
+    tmp_path: Path,
+) -> None:
+    box = _Scoped(tmp_path, scope={"t": AlwaysScope(args=("item", "command"))})
+    await box.gate.dispatch(_call("t", item="A", command="x"))
+    await box.settle()
+    assert await box.gate.dispatch(_call("t", item="A", command="x")) == "ok"
+    await box.gate.dispatch(_call("t", item="A", command="y"))
+    await box.gate.dispatch(_call("t", item="B", command="x"))
+    assert len(box.questions) == 3
+
+
+async def test_a_hook_scoped_rule_follows_the_hooks_value(tmp_path: Path) -> None:
+    box = _Scoped(tmp_path, scope=_SITE)
+    await box.gate.dispatch(_call("p"))
+    await box.settle()
+    assert box.promoted == ["p(site=a)"]
+    assert await box.gate.dispatch(_call("p")) == "ok"
+    box.site[0] = "site=b"
+    assert await box.gate.dispatch(_call("p")) == pending_text(2)
+
+
+async def test_a_scope_that_moved_under_a_parked_card_raises_a_new_one(
+    tmp_path: Path,
+) -> None:
+    box = _Scoped(tmp_path, scope=_SITE)
+    await box.gate.dispatch(_call("p"))
+    box.site[0] = "site=b"
+    told = await box.settle()
+    assert told == scope_changed(1, "p", pending_text(2))
+    assert box.ran == [] and box.promoted == []
+    assert "p(site=b)" in box.questions[1]
+    assert "scope:changed" in box.outcomes()
+    await box.settle()
+    assert box.ran == ["p"] and box.promoted == ["p(site=b)"]
+
+
+async def test_a_scope_that_moved_under_a_blocking_card_cards_again(
+    tmp_path: Path,
+) -> None:
+    box = _Scoped(
+        tmp_path, scope=_SITE, parks=False, answer=Approval.ONCE, moves_to="site=b"
+    )
+    assert await box.gate.dispatch(_call("p")) == "ok"
+    assert len(box.questions) == 2 and box.ran == ["p"]
+
+
+async def test_a_failing_scope_hook_cards_and_always_saves_nothing(
+    tmp_path: Path,
+) -> None:
+    box = _Scoped(tmp_path, scope=_SITE, site=[RuntimeError("no page")])
+    await box.gate.dispatch(_call("p"))
+    assert NO_SCOPE_NOTE in box.questions[0]
+    await box.settle()
+    assert box.ran == ["p"] and box.promoted == []
+
+
+def _network_net(tmp_path: Path, command: str, **kwargs: object) -> _Net:
+    net = _Net(tmp_path, Approval.ALWAYS, **kwargs)  # type: ignore[arg-type]
+    net.command = ToolCall(id="1", name="shell", arguments={"command": command})
+    return net
+
+
+async def test_always_on_a_network_card_saves_a_rule_per_part(
+    tmp_path: Path,
+) -> None:
+    net = _network_net(tmp_path, "git push origin x")
+    await net.gate.dispatch(net.command)
+    assert net.promoted == ["shell: git push"]
+    assert "always (saves 'shell: git push')" in net.questions[0]
+    again = _call("shell", command="git push origin y")
+    assert await net.gate.dispatch(again) == "net:/w"
+    assert len(net.questions) == 1
+    assert net.outcomes()[-1] == "network:rule"
+
+
+async def test_one_unsaved_part_cards_the_whole_command(tmp_path: Path) -> None:
+    net = _network_net(tmp_path, "git push origin x")
+    await net.gate.dispatch(net.command)
+    await net.gate.dispatch(_call("shell", command="git push x; curl https://y"))
+    assert len(net.questions) == 2
+
+
+async def test_a_substitution_reaches_the_hooks_and_saves_nothing(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+    net = _network_net(tmp_path, "git push $(x)", pre_tool=fixed_decider(None, seen))
+    await net.gate.dispatch(net.command)
+    assert seen and net.promoted == []
+    assert net.questions == [network_card_question(net.command, "/w", 1)]

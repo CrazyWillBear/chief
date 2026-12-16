@@ -127,6 +127,48 @@ def newest_release(repo_dir: Path) -> Release | None:
     return found[-1] if found else None
 
 
+def remote_releases(source: str) -> list[Release] | None:
+    """List the ``vX.Y.Z`` tags the source repo itself publishes.
+
+    Args:
+        source: Repo URL or path.
+
+    Returns:
+        The releases, oldest first, or ``None`` if the source cannot be read.
+    """
+    listed = _git(None, "ls-remote", "--tags", source, no_prompt=True)
+    if listed is None:
+        return None
+    commits: dict[str, str] = {}
+    for line in listed.splitlines():
+        sha, _, ref = line.partition("\t")
+        name = ref.removeprefix("refs/tags/")
+        # An annotated tag's peeled ``^{}`` line follows it and names the commit.
+        commits[name.removesuffix("^{}")] = sha
+    found = [
+        Release(version=version, commit=commit)
+        for name, commit in commits.items()
+        if (version := parse_version(name)) is not None
+    ]
+    return sorted(found, key=lambda release: release.version)
+
+
+def tag_at(repo_dir: Path, commit: str) -> str:
+    """Name the release a commit is.
+
+    Args:
+        repo_dir: The git checkout.
+        commit: The commit hash.
+
+    Returns:
+        The ``vX.Y.Z`` tag at ``commit``, or ``""`` when there is none.
+    """
+    for release in all_releases(repo_dir):
+        if release.commit == commit:
+            return release.tag
+    return ""
+
+
 def read_project_version(pyproject: Path) -> Version:
     """Read the version declared in ``pyproject.toml``.
 
@@ -183,9 +225,16 @@ def write_lock_version(lock: Path, version: Version) -> None:
         )
 
 
-def _git(repo_dir: Path, *args: str) -> str | None:
+def _git(repo_dir: Path | None, *args: str, no_prompt: bool = False) -> str | None:
     try:
-        result = run_git(repo_dir, *args, timeout=GIT_TIMEOUT_SECONDS, no_prompt=False)
+        # Isolated: ~/.gitconfig is the shell's to write (an ext:: or sshCommand).
+        result = run_git(
+            repo_dir,
+            *args,
+            timeout=GIT_TIMEOUT_SECONDS,
+            no_prompt=no_prompt,
+            isolated=True,
+        )
     except subprocess.TimeoutExpired:
         return None
     return result.stdout if result.returncode == 0 else None

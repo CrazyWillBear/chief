@@ -72,10 +72,25 @@ def test_clone_if_missing_survives_a_bad_remote(tmp_path: Path) -> None:
 
 def test_clone_if_missing_skips_when_present(tmp_path: Path) -> None:
     dest = tmp_path / "clone"
-    dest.mkdir()
+    (dest / ".git").mkdir(parents=True)
     (dest / "keep").write_text("x")
     clone_if_missing("file:///no/such/repo.git", dest)
     assert (dest / "keep").read_text() == "x"
+
+
+def test_clone_if_missing_fills_an_empty_dir(tmp_path: Path) -> None:
+    # Boot creates data/packages so the shell sandbox can wall it off.
+    upstream, dest = tmp_path / "upstream", tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", str(upstream)], check=True)
+    identity = ["-c", "user.name=t", "-c", "user.email=t@t.invalid"]
+    subprocess.run(
+        ["git", "-C", str(upstream), *identity, "commit", "-q"]
+        + ["--allow-empty", "-m", "one"],
+        check=True,
+    )
+    dest.mkdir()
+    clone_if_missing(str(upstream), dest)
+    assert (dest / ".git").is_dir()
 
 
 def test_clone_if_missing_cannot_hang_on_a_credential_prompt(
@@ -430,6 +445,7 @@ def test_verify_install_checks_python_deps_importable(tmp_path: Path) -> None:
     text = "\n".join(problems)
     assert "definitely_missing_dep_xyz" in text
     assert "import names" in text  # the fix hint names the semantics
+    assert "chief.pkg.env sync depdemo" in text  # never "add it to core"
     assert not any("'yaml'" in p for p in problems)  # importable dep passes
 
 

@@ -24,16 +24,17 @@ The core stays small on purpose:
 - **Event bus, monitors, and schedules**: a monitor on a channel (a regex, a
   yes/no judgment, or a classifier) wakes the agent on matching events; cron and
   interval schedules cover recurring work.
-- **Tool gate**: code, not prompt. Never/approve lists, with an approval card for
-  anything in between. Fails closed.
+- **Tool gate**: code, not prompt. Never/approve lists, a few calls core allows
+  outright (the sandboxed shell among them), an approval card for anything in
+  between, and always one for changes to safety files. Fails closed.
 - **Budget**: an optional monthly spend cap with a warning threshold; at the
   cap it refuses turns, or drops to a `downgrade` model if you configure one.
 - **Audit log**: append-only, every tool call and approval.
 - **Web UI** at `http://127.0.0.1:8130` for chat, approvals, and monitors.
   Password protected.
-- **Self-edit**: Chief can change its own config, prompts, skills, and Python.
-  Source edits are inert until `restart`, which runs tests/lint/types, commits,
-  reboots, and rolls back if the new code fails to boot.
+- **Self-configuring**: Chief shapes its own config, prompts, skills,
+  subagents, classifiers, packages, and MCP servers, and `restart` loads the
+  changes. Core code is read-only to it.
 
 iMessage is built into the core too. It only works on macOS, and stays off
 until the bundled `build-imessage` package sets it up.
@@ -88,8 +89,10 @@ install before the daemon starts, with the remaining steps printed; details are
 in [docs/OPERATIONS.md](./docs/OPERATIONS.md).
 
 On Linux the prerequisites include `bubblewrap` (`bwrap`), which sandboxes
-chief's shell away from `~/.chief/secrets/` and `~/.ssh` (macOS has `sandbox-exec`
-built in). On a non-Debian distro install git, uv and bubblewrap yourself first
+chief's shell: no network unless you (or auto mode) approve it, no reading
+`~/.chief/secrets/` or `~/.ssh`, and no changing chief's code, packages or safety
+files (macOS has `sandbox-exec` built in). On a non-Debian distro install git, uv
+and bubblewrap yourself first
 (Arch: `pacman -S git uv bubblewrap`). Without it chief still runs, its shell
 unsandboxed, and tells you so.
 
@@ -99,7 +102,7 @@ From a clone, `./install.sh` does the same without the prerequisite step.
 
 ```
 chief status     # service + web UI state
-chief update     # apply the newest release onto this box's own edits
+chief update     # switch to the newest release
 chief stop       # stop the daemon (chief start brings it back)
 chief run        # run in the foreground instead of the service
 chief wizard     # re-run the first-run wizard
@@ -122,7 +125,7 @@ goes back out the channel it came in on.
 
 The agent loop is Chief's own, not a vendor SDK. The default tool set is small
 (`read_file`, `grep`, `write_file`, `edit_file`, `shell`, `restart`,
-`revert_edits`, `session`,
+`session`,
 `switch_model`, `end_turn_silent`, `monitor`, `schedule`, `load_skill`,
 `spawn_agent`, `send_msg`); packages
 register anything else, and package install itself is document-driven through
@@ -142,7 +145,7 @@ Releases are git tags.
 Chief holds your keys and reads whatever you connect it to.
 
 - By default it runs as **its own system user**, not as you: its shell tool,
-  self-edit and file access carry its authority, not yours. You can still read
+  and file access carry its authority, not yours. You can still read
   and edit its code (shared group); you cannot read its credentials without
   escalating, and it gets no escalation at all. At install time you choose which
   of your directories it may read and write — the default is none. If you

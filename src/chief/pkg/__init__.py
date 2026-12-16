@@ -11,6 +11,8 @@ from chief.pkg.loader import (
     Package,
     PackageLibrary,
     dep_importable,
+    is_safe_package_name,
+    sanitize_package_name,
     validate,
 )
 
@@ -21,5 +23,7 @@ __all__ = [
     "Package",
     "PackageLibrary",
     "dep_importable",
+    "is_safe_package_name",
+    "sanitize_package_name",
     "validate",
 ]

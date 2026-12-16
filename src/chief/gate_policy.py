@@ -1,0 +1,149 @@
+"""The gate's code-enforced lists: which tools are never, approved or asked."""
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import Enum
+
+from chief.config import AlwaysScope
+from chief.gate_rules import CoreRules
+from chief.provider.base import ToolCall
+from chief.tools.shell.network import command_parts, part_key
+
+
+class Decision(Enum):
+    """What the gate does with a tool call."""
+
+    NEVER = "never"
+    APPROVED = "approved"
+    ASK = "ask"
+
+
+# Approved by core itself, not by config: the login tools only ever hand the owner
+# a link or take back what the owner pasted, so a card would put a prompt in front
+# of a flow the owner has already started; a withdrawal only cancels chief's own
+# request; the owner asked for ``rollback`` without a card (#360); ``update``
+# takes no argument and only switches to the configured source's tags (#363).
+# ``never`` still wins.
+CORE_APPROVED: frozenset[str] = frozenset(
+    {
+        "server_login",
+        "server_login_complete",
+        "withdraw_approval",
+        "rollback",
+        "update",
+    }
+)
+
+
+@dataclass
+class GatePolicy:
+    """The code-enforced lists and core rules; anything they don't settle asks.
+
+    ``approved`` is a live set of rules — an "always allow" answer adds to it
+    so the call stops asking for the rest of the process (and is persisted so it
+    survives a restart). A rule is a tool name, ``shell: <program>
+    <subcommand>`` for one part of a networked command, or ``<tool>(<scope>)``
+    for a tool in ``always_scope``; a call matches by equality, so nothing is
+    parsed back. A ``"*"`` entry matches every tool name (the config-driven
+    "all tools" switch). Neither it nor a bare name covers a scoped tool, and
+    ``never`` takes precedence over all of them.
+    """
+
+    never: frozenset[str] = frozenset()
+    approved: set[str] = field(default_factory=set)
+    rules: CoreRules = field(default_factory=CoreRules)
+    always_scope: Mapping[str, AlwaysScope] = field(default_factory=dict)
+
+    def decide(self, tool_name: str) -> Decision:
+        """Classify a tool by the lists; ``never`` wins over every approval.
+
+        Args:
+            tool_name: Name of the tool being called.
+
+        Returns:
+            ``NEVER``, ``APPROVED``, or ``ASK`` when on neither list.
+        """
+        if tool_name in self.never:
+            return Decision.NEVER
+        if tool_name in CORE_APPROVED:
+            return Decision.APPROVED
+        named = "*" in self.approved or tool_name in self.approved
+        if named and tool_name not in self.always_scope:
+            return Decision.APPROVED
+        return Decision.ASK
+
+    def rule_for(self, call: ToolCall, scope: str | None) -> str | None:
+        """Render the rule an "always" answer to a call records.
+
+        Args:
+            call: The call.
+            scope: What the tool's scope hook read for it, if it has one.
+
+        Returns:
+            The rule; None for a hook-scoped tool with no value, which saves
+            nothing.
+        """
+        entry = self.always_scope.get(call.name)
+        if entry is None:
+            return call.name
+        if entry.hook:
+            return None if scope is None else f"{call.name}({scope})"
+        # JSON-quoted, so no value can pass itself off as a second pair.
+        pairs = ", ".join(
+            f"{name}={_rendered(call.arguments.get(name))}" for name in entry.args
+        )
+        return f"{call.name}({pairs})"
+
+    def saved_rule(self, call: ToolCall, scope: str | None) -> str | None:
+        """Find the scoped rule that already allows a call.
+
+        Args:
+            call: The call.
+            scope: What the tool's scope hook read for it, if it has one.
+
+        Returns:
+            The matching rule; None for an unscoped tool or no match.
+        """
+        if call.name not in self.always_scope:
+            return None
+        rule = self.rule_for(call, scope)
+        return rule if rule in self.approved else None
+
+    def shell_rules(self, command: str) -> list[str] | None:
+        """Name the rules a networked command needs, one per part.
+
+        Args:
+            command: The command line.
+
+        Returns:
+            The rules without repeats; None for a command that can't be read.
+        """
+        parts = command_parts(command)
+        if not parts:
+            return None
+        return list(dict.fromkeys(f"shell: {part_key(words)}" for words in parts))
+
+    def shell_allowed(self, command: str) -> bool:
+        """Say whether saved rules give a command the network.
+
+        Args:
+            command: The command line.
+
+        Returns:
+            True when every part has its rule.
+        """
+        rules = self.shell_rules(command)
+        return rules is not None and all(rule in self.approved for rule in rules)
+
+    def allow_always(self, rule: str) -> None:
+        """Add a rule to the approved set for the rest of the process.
+
+        Args:
+            rule: What the owner chose to stop being asked about.
+        """
+        self.approved.add(rule)
+
+
+def _rendered(value: object) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)

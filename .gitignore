@@ -16,8 +16,6 @@ dist/
 # Instance files live in ~/.chief; these guard against a stray copy in the checkout.
 # Runtime data (host-native): sqlite, audit log, memory, workspace, screenshots
 /data/
-# Self-edit rollback marker — runtime state, survives restart, never committed.
-/.selfedit-pending.json
 # Secrets — they live in the instance; never commit a stray one
 /secrets/*
 # Local sqlite databases

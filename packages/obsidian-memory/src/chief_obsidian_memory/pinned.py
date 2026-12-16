@@ -1,7 +1,9 @@
 """Pinned notes: fixed vault notes injected on every owner turn."""
 
+import os
 from pathlib import Path
 
+from chief.tools.nofollow import open_resolved
 from chief_obsidian_memory.clip import CHARS_PER_TOKEN, clip_chars, clip_tokens
 from chief_obsidian_memory.config import MemorySettings
 
@@ -38,7 +40,9 @@ def _section(vault: Path, rel: str) -> str | None:
     if not path.is_relative_to(root) or not path.is_file():
         return None
     try:
-        text = path.read_text().strip()
+        # No symlink swapped in since the check above can redirect the read.
+        with os.fdopen(open_resolved(path, os.O_RDONLY)) as note:
+            text = note.read().strip()
     except (OSError, UnicodeDecodeError):
         return None
     return f"## {rel}\n{text}" if text else None

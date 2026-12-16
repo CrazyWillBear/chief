@@ -20,9 +20,9 @@ from chief.agent.restart_gate import NullTicket, TurnTicket
 from chief.bus import Event, EventBus
 from chief.dispatch import Dispatcher
 from chief.persistence.store import MessageStore
-from chief.selfedit.inflight import INFLIGHT_FILE, STALE_SECONDS, InflightLog
-from chief.selfedit.recovery import RestartController
-from chief.selfedit.resume import RESUME_NOTE, resume_interrupted, resume_plan
+from chief.restart.controller import RestartController
+from chief.restart.inflight import INFLIGHT_FILE, STALE_SECONDS, InflightLog
+from chief.restart.resume import RESUME_NOTE, resume_interrupted, resume_plan
 from chief.tools import ToolRegistry
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn
 

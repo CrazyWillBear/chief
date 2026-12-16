@@ -1,7 +1,7 @@
 """Session manager: one Session per thread, N turns concurrent overall."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult
@@ -39,6 +39,7 @@ class SessionManager:
         soul_reader: Callable[[], str] | None = None,
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
+        on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
     ) -> None:
         """Wire the shared dependencies every session is built from.
 
@@ -53,10 +54,11 @@ class SessionManager:
             budget: Spend budget, if any.
             downgrade_model: Cheaper model used when the budget runs low.
             compactor: Compacts long transcripts, if any.
-            restart_gate: Gates self-edit restarts, if any.
+            restart_gate: Gates restarts, if any.
             soul_reader: Returns the soul text for the prompt, if any.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
+            on_turn_end: Run after every session turn (see ``Session``).
         """
         self._provider = provider
         self._tools_factory = tools_factory
@@ -71,6 +73,7 @@ class SessionManager:
         self._soul_reader = soul_reader
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
+        self._on_turn_end = on_turn_end
         self._sessions: dict[str, Session] = {}
         # Per-thread MCP visibility; McpManager fills its name sets.
         self.mcp = McpGlobs(store)
@@ -110,6 +113,7 @@ class SessionManager:
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=await self._store.effort_override(thread_key),
+                on_turn_end=self._on_turn_end,
             )
             self._sessions[thread_key] = session
             return session

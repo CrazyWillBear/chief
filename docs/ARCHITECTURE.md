@@ -1,15 +1,15 @@
 # ARCHITECTURE — a map of yourself
 
-You (chief) can edit your own source. This is the index: it names where each
-capability lives so you change the right file instead of re-deriving the layout
-every time. Human contributors and Claude Code sessions read the same map.
+This is the index: it names where each capability lives so you find the right
+file instead of re-deriving the layout every time. Human contributors, Claude
+Code sessions, and chief itself read the same map.
 
-Edit with `write_file` / `edit_file` (they reach the whole filesystem, no
-carve-outs), then `restart` to run the done-check and — on green — commit and
-reboot into the change. **Read a file before you change it.**
+On a box the code checkout is read-only to chief by policy: chief shapes its
+instance (`~/.chief`) and `restart`s to load it. **Read a file before you change
+it.**
 
-Symbols are named rather than line-pinned throughout these docs. This repo edits
-itself, so line numbers rot; grep the symbol.
+Symbols are named rather than line-pinned throughout these docs, so they don't
+rot as lines move; grep the symbol.
 
 ## Where to look
 
@@ -110,6 +110,7 @@ through the adapter named on the `Message` that started it.
   boot importer), `posttool.py` (the post_tool screen: annotate or veto a tool
   result before the model reads it), `pretool.py` (the pre_tool seam: a
   package decides a gated call before its card; `GatedTools` calls it),
+  `scope.py` (a package reads what an "always" rule is for),
   `../boot/hooks.py` (the registry assembly `build_app` calls). A package opts
   in with a `hooks:` block in its manifest. **Only `Session._one_turn` fires the
   turn hooks — subagents never do;** `post_tool` and `pre_tool` run on subagent
@@ -118,7 +119,8 @@ through the adapter named on the `Message` that started it.
   Loader/validator: `src/chief/skills.py`. The prompt carries only one-liners;
   `load_skill` pulls a full body. `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
-  seeded on boot when missing) and `packages/*/skills/`.
+  seeded on boot when missing or an unedited older version) and
+  `packages/*/skills/`.
 - **Native tools** — registry and dispatch in `src/chief/tools/registry.py`
   (re-exported from `src/chief/tools/`). The default set is assembled by
   `register_native_tools` in `src/chief/boot/tools.py` and wired at boot in
@@ -129,61 +131,61 @@ through the adapter named on the `Message` that started it.
   `src/chief/subagents/` (`pool.py`,
   `run.py`, `drive.py`), wired by `src/chief/boot/peers.py`. The host `shell` tool
   is `src/chief/tools/shell/service.py` over `src/chief/tools/shell/host.py` +
-  `src/chief/tools/shell/frame.py`.
+  `src/chief/tools/shell/frame.py`; which calls need network is
+  `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model`, `/effort`, `/compact`, `/idle-compact`,
-  `/context`, `/tasks`, `/cancel <id>`, …). These run *before* a turn.
+  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, …). These run *before* a turn.
+- **Instance history** — `src/chief/instance_git.py` commits the instance per
+  turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
+  and the `rollback` tool; `src/chief/instance_repo.py` vets `.git` at boot.
+- **Programs the daemon runs** — by bare name only through `src/chief/safebin.py`
+  (never from a dir the shell can write; boot refuses to start without a safe git).
 - **Packages** — bundled under `packages/`, cloned under `data/packages/`; loader
   is `src/chief/pkg/loader.py`. Discover with `chief-pkg` (`src/chief/pkg/cli.py`).
   Install/uninstall are **document-driven** — follow the package's `INSTALL.md`
-  with your file tools, record installs via `chief.registry_apply`, then
-  `restart`.
+  with your file tools, record installs in `data/installed.yaml` (a sandboxed
+  shell can't run `chief.registry_apply`), then `restart`.
 - **Standing chief up as its own user** — `src/chief/install/`: `account.py` +
   `account_steps.py` (the pure, pinned plan), `session.py` (disk encryption →
   auto-login or the documented screen-share reconnect), `dedicated.py` +
   `dedicated_ask.py` (ask, show, run), `posture.py` (the boot check, surfaced by
   `chief status` and `web/status_routes.py`).
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
-  resolution), `basepin.py` (the `refs/chief/base` pin and the advance-on-healthy
-  record), `layer.py` (the three-way `merge-tree` application), `update.py`
-  (the `chief update` command), `release.py` (`chief release`). Judgment lives
-  in the `self-update` skill, not in a tool; the restart seatbelt is reused
-  unchanged.
+  resolution), `checkout.py` (the git operations), `update.py` (switch to the
+  source's newest tag), `update_tool.py` (the `update` tool: that plus the
+  restart), `update_guard.py` (revert a release that fails to boot),
+  `release.py` (`chief release`). Judgment lives in the `self-update` skill.
 - **Boot wiring** — `src/chief/boot/app.py` (`build_app`, the table of contents) with
   infrastructure phases in `src/chief/boot/wiring.py` (MCP's in
   `src/chief/boot/mcp.py`). The entrypoint
   (`src/chief/entrypoint.py`) takes a single-instance `flock` before `build_app`
   so a stray second daemon can't double-poll `chat.db` and double-answer.
 
-## Self-edit: the restart pipeline
+## Restart
 
-`src/chief/selfedit/` is the seatbelt:
+`src/chief/restart/` is the plain reboot:
 
-- `pipeline.py` runs the done-check against your working tree, commits and writes
-  the rollback marker on green, and **keeps your edits in place on red** so you
-  can fix forward.
-- `recovery.py` holds the rollback marker and fires the deferred restart;
-  `rollback.py` undoes a restart whose boot failed.
+- `tool.py` — the `restart` tool. It refuses when the live `config.yaml` fails to
+  load, records the call in the audit log, and asks for the exec. No commit, no
+  checks.
+- `controller.py` holds the request and fires the deferred exec.
+- `inflight.py` / `resume.py` record the messages chief holds and replay or wake
+  the ones a process death killed.
 - `notice.py` records the thread that asked, so the rebooted daemon reports
-  "restart success" — or the rollback — back to the right place.
+  "restart success" back to the right place.
 
-The `restart` tool is the only way to make edits live. Python does not reload live
-imports, so a half-finished tree cannot hurt the running daemon.
+Python does not reload live imports, so package, config and prompt changes wait
+for a `restart`.
 
 **The exec fires at the outermost boundary** — the dispatcher for socket/web, the
 iMessage worker after the cursor is durable — never inside `Session.run_turn`
 where the reply is still unsent. New turns are held while in-flight ones drain,
 bounded by a timeout, then `os.execv`.
 
-Rollback covers **repo files**, plus `config.yaml`: git does not track it, so a boot
-that fails after a restart puts back the `data/config-history/` snapshot the
-daemon last booted on (the replaced config is kept under `data/config-failed/`). Other writes into
-`data/`, `secrets/`, or outside the repo are gated but unversioned. A config
-that loads and boots but is wrong has no automatic undo — use
-`python -m chief.config_apply` rather than hand-editing.
-
-The full working procedure — including `revert_edits` and what to do after three
-red checks in a row — is in the `self-edit` skill. Load it before a self-change.
+Nothing is rolled back. A boot that fails stays failed under the service manager
+until someone fixes it; `data/config-history/` holds healthy-boot copies of
+`config.yaml` to restore by hand.
 
 ## Definition of done
 

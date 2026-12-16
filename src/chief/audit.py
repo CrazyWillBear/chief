@@ -1,12 +1,15 @@
 """Append-only audit log: every tool call and gate decision, as JSONL.
 
-Non-negotiable for debugging a self-editing agent — if it did something,
+Non-negotiable for debugging an agent that changes itself — if it did something,
 the line is here.
 """
 
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+
+#: The log's file name in the data dir.
+AUDIT_NAME = "audit.jsonl"
 
 
 class AuditLog:

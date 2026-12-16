@@ -83,6 +83,7 @@ class Session:
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
+        on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -101,11 +102,13 @@ class Session:
             downgrade_model: Model used once the budget is exhausted; without
                 it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
-            restart_gate: Brackets turns for self-edit restarts.
+            restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from, noted in the prompt.
             soul_reader: Returns the soul text, read fresh each turn.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
+            on_turn_end: Given the thread key and user text after every turn,
+                failed ones included.
         """
         self.thread_key = thread_key
         self.model = model
@@ -125,6 +128,7 @@ class Session:
         self._read_soul = soul_reader or read_soul
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
+        self._on_turn_end = on_turn_end
         self._session_started = False
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
@@ -248,6 +252,7 @@ class Session:
                         self._gate.leave_turn()
                         # Last, so a cancelled stamp can't strand the gate.
                         await self._stamp_turn_end()
+                        await self._record_change(user_text)
 
     async def _stamp_turn_end(self) -> None:
         """Restart the thread's idle timer; a failure only logs, never costs a reply."""
@@ -255,6 +260,15 @@ class Session:
             await self._store.mark_turn_ended(self.thread_key, datetime.now(UTC))
         except Exception:
             logger.exception("could not record a turn's end on %s", self.thread_key)
+
+    async def _record_change(self, user_text: str) -> None:
+        """Run the turn-end hook; a failure only logs, never costs a reply."""
+        if self._on_turn_end is None:
+            return
+        try:
+            await self._on_turn_end(self.thread_key, user_text)
+        except Exception:
+            logger.exception("turn-end hook failed on %s", self.thread_key)
 
     async def _one_turn(
         self,

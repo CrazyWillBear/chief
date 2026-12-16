@@ -28,8 +28,8 @@ from chief.provider.base import (
     ToolCall,
     ToolSpec,
 )
-from chief.selfedit.inflight import InflightLog
-from chief.selfedit.recovery import RestartController
+from chief.restart.controller import RestartController
+from chief.restart.inflight import InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
@@ -142,10 +142,10 @@ async def test_stranger_is_published_for_monitors_but_runs_no_turn(
     assert seen[0].payload["text"] == "watch me"
 
 
-async def test_selfedit_turn_fires_restart_after_reply_sent(
+async def test_restart_turn_fires_restart_after_reply_sent(
     store: MessageStore,
 ) -> None:
-    """A self-edit turn requests a restart mid-turn; the dispatcher fires the
+    """A turn requests a restart mid-turn; the dispatcher fires the
     execv only after the reply has been sent, so the reply is never lost."""
     adapter = RecordingAdapter()
     fired: list[list[tuple[str, str]]] = []
@@ -173,7 +173,7 @@ async def test_selfedit_turn_fires_restart_after_reply_sent(
     dispatcher = Dispatcher(manager, restart=controller)
     dispatcher.register(adapter)
 
-    await dispatcher.handle(owner_message("self-edit please"))
+    await dispatcher.handle(owner_message("restart please"))
 
     # Restart fired exactly once, and the reply was already sent when it did.
     assert fired == [[("cli:t", "done")]]

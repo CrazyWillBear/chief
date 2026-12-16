@@ -104,8 +104,8 @@ def validate(root: Path) -> list[str]:
         One message per problem; empty means each SKILL.md has YAML frontmatter
         with a non-empty name and description, plus a non-empty body.
     """
-    # The self-edit done-check calls this, so a bogus write (a placeholder
-    # ``...`` body, missing metadata) is rolled back rather than merged (#186).
+    # The done-check calls this, so a bogus write (a placeholder ``...`` body,
+    # missing metadata) fails it rather than being merged (#186).
     problems: list[str] = []
     for skill_file in _skill_files(root):
         problems.extend(_validate_skill(skill_file))

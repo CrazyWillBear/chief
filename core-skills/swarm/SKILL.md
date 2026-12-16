@@ -59,8 +59,9 @@ layer is a place for work to get lost.
    Approval is per tool **name**, daemon-wide, and permanent until removed —
    an approved `shell` is an approved anything. Say so when you ask. On a yes,
    add them to `gate.approved` in `config.yaml` and `restart`. (An "always" on
-   a card is saved to `data/gate_approved.json` instead.) Removing one means
-   editing whichever file holds it, then a `restart`.
+   a card adds its rule there too; older ones may sit in
+   `data/gate_approved.json`.) Removing one means editing whichever file holds
+   it, then a `restart`.
    This matters because an approval card raised later in a manager's thread
    (or by its subagents) shows only in that manager's web buffer — nothing
    tells the owner — and it auto-denies after ten minutes. A manager whose

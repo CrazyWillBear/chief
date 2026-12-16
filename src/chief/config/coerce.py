@@ -11,7 +11,12 @@ import os
 from pathlib import Path
 from typing import Any
 
-from chief.config.schema import OFF, BackendSpec, ConfigError
+from chief.config.schema import (
+    DEFAULT_UPDATE_SOURCE,
+    OFF,
+    BackendSpec,
+    ConfigError,
+)
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 
 logger = logging.getLogger(__name__)
@@ -20,6 +25,9 @@ AUTONOMY_VALUES = ("off", "clean-only", "full")
 IMESSAGE_MODES = ("self", "dedicated")
 # Backend keys from before sampling moved onto each alias.
 _LEGACY_BACKEND_KEYS = ("send_temperature", "reasoning_effort")
+# An allowlist: git runs a command for ``ext::`` and reads a leading ``-`` as
+# an option.
+_SOURCE_PREFIXES = ("https://", "ssh://", "git@", "file://", "/")
 
 
 def read_secret(path: Path) -> str:
@@ -122,6 +130,27 @@ def autonomy(value: Any) -> str:
             f"update.autonomy must be {', '.join(AUTONOMY_VALUES)} — got {parsed!r}"
         )
     return parsed
+
+
+def update_source(value: Any) -> str:
+    """Coerce ``update.source``; accept only a repo URL or an absolute path.
+
+    Args:
+        value: The raw config value.
+
+    Returns:
+        The source, or the official repo when unset.
+
+    Raises:
+        ConfigError: If ``value`` is not an accepted repo location.
+    """
+    if value is None or value == "":
+        return DEFAULT_UPDATE_SOURCE
+    if isinstance(value, str) and value.strip().startswith(_SOURCE_PREFIXES):
+        return value.strip()
+    raise ConfigError(
+        f"update.source must start with {', '.join(_SOURCE_PREFIXES)} — got {value!r}"
+    )
 
 
 def imessage_mode(value: Any) -> str:

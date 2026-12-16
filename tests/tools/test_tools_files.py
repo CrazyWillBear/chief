@@ -1,12 +1,13 @@
 """File tools: full-filesystem read/grep (read-only) and write/edit (gated)."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
 from chief.provider.base import ToolCall
-from chief.tools import ToolRegistry
-from chief.tools.files import register_file_tools
+from chief.tools import ToolRegistry, files
+from chief.tools.files import is_within, register_file_tools
 
 
 def make_registry(root: Path) -> ToolRegistry:
@@ -96,10 +97,10 @@ async def test_edit_file_write_failure_is_error(
 ) -> None:
     (tmp_path / "f.py").write_text("a = old\n")
 
-    def refuse(self: Path, *args: object, **kwargs: object) -> int:
+    def refuse(target: Path, content: str) -> None:
         raise PermissionError("read-only")
 
-    monkeypatch.setattr(Path, "write_text", refuse)
+    monkeypatch.setattr(files, "_write", refuse)
     result = await call(tmp_path, "edit_file", path="f.py", old="old", new="new")
     assert result.startswith("error: cannot write f.py")
 
@@ -186,3 +187,48 @@ async def test_blocked_dirs_are_refused_like_secrets(tmp_path: Path) -> None:
         result = await registry.dispatch(ToolCall(id="1", name=name, arguments=args))
         assert result.startswith("error:") and "PRIVATE" not in result
     assert (ssh / "id_ed25519").read_text() == "PRIVATE-KEY"
+
+
+# --- is_within ----------------------------------------------------------------
+
+
+def test_is_within_by_identity_and_symlink(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(root / "sub")
+    assert is_within(root / "sub" / "new.txt", (root,))
+    assert is_within(tmp_path / "link" / "new.txt", (root,))
+    assert is_within(root, (root,))
+
+
+def test_is_within_a_root_that_does_not_exist_yet(tmp_path: Path) -> None:
+    assert is_within(tmp_path / "later" / "x.md", (tmp_path / "later",))
+
+
+def test_is_within_outside_is_false(tmp_path: Path) -> None:
+    (tmp_path / "root").mkdir()
+    assert not is_within(tmp_path / "other" / "x", (tmp_path / "root",))
+    assert not is_within(tmp_path / "root" / ".." / "x", (tmp_path / "root",))
+
+
+async def test_read_file_refuses_a_link_swapped_in_after_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = tmp_path / "secrets" / "key"
+    secret.parent.mkdir()
+    secret.write_text("sk-hidden")
+    plain = tmp_path / "plain.txt"
+    plain.write_text("harmless")
+    check = files._is_hidden
+
+    def check_then_swap(path: Path, hidden: Sequence[Path]) -> bool:
+        answer = check(path, hidden)
+        plain.unlink()
+        plain.symlink_to(secret)
+        return answer
+
+    monkeypatch.setattr(files, "_is_hidden", check_then_swap)
+
+    result = await call(tmp_path, "read_file", path="plain.txt")
+
+    assert result.startswith("error: cannot read")

@@ -213,8 +213,8 @@ body is the classification prompt.
 coerces them to booleans. The loader handles it, but don't swap it for a stock
 `SafeLoader`.
 
-`validate()` runs as part of the self-edit done-check, so a malformed classifier
-is rolled back rather than restarted into. There is no agent-facing tool;
+`validate()` checks a definition's shape; the done-check runs it over core's own
+classifiers. There is no agent-facing tool;
 core services call classifiers by name.
 
 ## Add a subagent
@@ -222,10 +222,10 @@ core services call classifiers by name.
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
 `tools` allowlist and `model`; the body is its system prompt.
 
-Omitting `tools` grants every tool **minus `spawn_agent`, `restart` and
-`revert_edits`** — hardcoded ahead of the allowlist, so a subagent can never spawn
-another one, and never restart or roll back the daemon (a detached run has no turn
-boundary for the restart to fire at).
+Omitting `tools` grants every tool **minus `spawn_agent` and `restart`** —
+hardcoded ahead of the allowlist, so a subagent can never spawn another one, and
+never restart the daemon (a detached run has no turn boundary for the restart to
+fire at).
 
 A spawn is async by default: the run works detached and its result arrives at the
 parent as a message (`wait=true` keeps the blocking form). The core `PREAMBLE` is
@@ -241,11 +241,12 @@ One directory per skill under `skills/`, containing `SKILL.md` — YAML frontmat
 (`name`, `description`) plus a body. The prompt carries only the one-liner
 descriptions; `load_skill` pulls the full body on demand.
 
-`validate()` runs in the self-edit done-check, so a placeholder body is rolled back.
+`validate()` rejects a placeholder body; the done-check runs it over core's own
+skills.
 
 Note that installed skills are **copies** of `packages/*/skills/*/SKILL.md`.
-`chief update` re-syncs them, but only for skills already installed, and it
-refuses to overwrite a locally edited copy (see [OPERATIONS.md](./OPERATIONS.md)).
+`chief update` does not touch installed copies; re-copy one by hand to pick up a
+shipped change.
 
 ## Add a package
 
@@ -263,12 +264,26 @@ A package is a directory with `manifest.yaml`:
 | `skills` | list[str] | package-relative paths |
 | `config_keys` | list[str] | top-level config keys the package owns |
 | `secrets` | list[str] | filenames expected under `secrets/` |
-| `python_deps` | list[str] | **import** names (`yaml`), never dist names (`PyYAML`) |
+| `python_deps` | list[str] | **import** names (`yaml`), never dist names (`PyYAML`); checked in the package's own environment (below) |
 | `hooks` | mapping | `{module, register}` |
 | `mcp_servers` | mapping | `{<name>: {url}}` or `{<name>: {command}}` — exactly one. A `url` entry may add `auth: oauth`, `headers` (name → string; secrets only as `${secret:name}` refs, never by value) and `scopes` (list of str); `auth`/`headers` on a `command` entry fail validation |
 
 Plus `INSTALL.md` / `UNINSTALL.md`, and ideally an `install.sh` for the
 deterministic path.
+
+### Python dependencies
+
+A package's dependencies live in its own environment. **Never edit core's
+`pyproject.toml` or `uv.lock`** for a package.
+
+- Ship a virtual uv `pyproject.toml` (`[project].dependencies`, no
+  `[build-system]`); a `uv.lock` beside it is used too.
+- `install.sh` runs `uv run python -m chief.pkg.env sync <name> "$here"`, which
+  creates `~/.chief/packages/<name>/`.
+- Scripts run from the instance dir as
+  `uv run --project packages/<name> python <script>`.
+- `UNINSTALL.md` runs
+  `uv run --project "$CHIEF_CODE" python -m chief.pkg.env remove <name>`.
 
 Install is **document-driven** — there is no install tool. The agent reads
 `INSTALL.md` and executes it. The flow:
@@ -279,6 +294,11 @@ Install is **document-driven** — there is no install tool. The agent reads
 4. set config keys **only** via `uv run --project "$CHIEF_CODE" python -m chief.config_apply key=value`
 5. `restart`
 6. `chief-pkg verify <name>` must print "fully installed"
+
+Steps 3 and 4 need a shell that can write `config.yaml` and
+`data/installed.yaml`. The sandboxed one can't, so the agent does them with
+`write_file` / `edit_file` (the owner approves each floor write) and hands the
+owner any step needing the network or an environment build.
 
 Uninstall mirrors it, and the **final step deletes `UNINSTALL.md` itself — the
 vanished file is the completion signal**.
@@ -310,8 +330,7 @@ owner — strangers never get past the dispatcher.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
-`budget`, and `classifier`. Deliberately **no** sessions, gate, or self-edit
-pipeline.
+`budget`, and `classifier`. Deliberately **no** sessions, gate, or restart.
 
 Reach for `classifier` before `provider` for any categorical judgement: it is
 the same primitive monitors use, so you get label validation and retries, and —
@@ -331,6 +350,10 @@ no stamp.
 
 Rules that matter:
 
+- **Hooks load in the daemon, so they may import only core's dependencies.**
+  Anything heavier goes in a script or MCP server with its own environment.
+  `obsidian-memory` predates this and is the one exception: its install still
+  adds its index stack to core.
 - Every hook runs under `asyncio.wait_for`. A raise or timeout is logged and the
   contribution is **dropped**; siblings are unaffected. Don't rely on a hook
   always landing.
@@ -346,17 +369,23 @@ Rules that matter:
   attribution are trusted structure neither can forge: a fetched page cannot
   ship its own `<hook source="screener">` and impersonate the screener. Apart
   from those delimiters, an annotated payload reaches the model byte-for-byte.
-- A `pre_tool` hook decides a call the gate would otherwise card, **and** one
-  on the approved list ("always" / `"*"`) — never a `never`, `read_only`, or
-  `CORE_APPROVED` one. Return `Verdict.ALLOW` (run, no card), `DENY` (refuse,
-  no card), `ASK` (card, even for an approved tool), or None (no opinion: the
-  lists decide). The strictest verdict across packages wins; a raise, timeout,
-  or any other return counts as `ASK`. `turn.messages` is the live transcript
+- A `pre_tool` hook decides a call the gate would otherwise card — never one on
+  `never`, the safety floor or `gate.always_ask`, one core allows outright, an
+  approved one ("always" / `"*"`) or a `read_only` one. Return `Verdict.ALLOW`
+  (run, no card), `DENY` (refuse, no card), `ASK` (card), or None (no opinion:
+  the call is carded). The strictest verdict across packages wins; a raise,
+  timeout, or any other return counts as `ASK`. `turn.messages` is the live transcript
   and `turn.start` the index of the message that began the turn (messages
   injected mid-turn come after it); a user message's
   `sender` key (`owner`, `system`, `agent`; absent on old rows) is set by code
   and is the only trustworthy authorship signal. `auto-tool-approval` is the
   worked example.
+- A `scope` hook, `(call, context) -> str | None`, says what "always" covers for
+  a tool that `gate.always_scope` maps to `{hook: <your package>}`: a browser
+  package answers `site=<host>` for its click tool. One per package. A raise,
+  timeout, empty or non-string answer counts as None, which matches no rule and
+  saves none. The gate calls it again after an approval and cards again if the
+  answer changed, so keep it a cheap read with no side effects.
 - Keep the hook module import-light. It is imported at boot; do expensive imports
   lazily inside the hook body. `packages/obsidian-memory/hooks.py` is the
   reference shim.
@@ -370,8 +399,8 @@ Rules that matter:
 `edit_file` (replaces **every** occurrence of `old`) are not.
 
 **Writes have no repo confinement and no carve-outs** — `secrets/`, `.git/`,
-`data/`, and off-repo paths are all reachable. Edits are inert until `restart`
-runs the done-check. The approval gate is the only guard on where writes land.
+`data/`, and off-repo paths are all reachable. Config, package and prompt edits
+are inert until a `restart`. The approval gate is the only guard on where writes land.
 
 The shell is one long-lived subprocess **per thread**, so `export`/`cd`/jobs
 persist across commands. Notable behavior:
@@ -387,6 +416,7 @@ persist across commands. Notable behavior:
   It is a fast-fail heuristic, **not** a security boundary — the gate is.
 - The sentinel is randomized per process so command output can't spoof the
   boundary.
-- `shell` is not `read_only`, so it raises an approval card until "always allow".
+- `shell` runs with no card while sandboxed (no network); unsandboxed, it raises
+  an approval card until "always allow".
   It also carries `owner_send_guard`, blocking `imsg`/`osascript` commands that
-  reference an owner handle (the iMessage echo-loop seatbelt).
+  reference an owner handle (the iMessage echo-loop guard).

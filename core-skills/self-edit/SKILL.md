@@ -1,64 +1,48 @@
 ---
 name: self-edit
-description: Edit your own config, prompts, skills, and source safely.
+description: Change your own config, prompts, skills, agents, and packages safely.
 ---
 
-# Editing yourself
+# Shaping yourself
 
-Before editing, read `docs/ARCHITECTURE.md` — it maps where your sessions,
-config, prompt, tools, commands, and packages live, with recipes for the common
-self-changes. It saves you re-deriving the layout every time.
+Before changing anything, read `$CHIEF_CODE/docs/ARCHITECTURE.md` — it maps
+where your sessions, config, prompt, tools, commands, and packages live. It
+saves you re-deriving the layout every time.
 
-You edit your own files — config, system prompt, skills, source code, anything
-on your machine — with ordinary file tools, then make the change live with one
-guarded `restart`:
+You shape your **instance**: your working directory, `~/.chief`.
+
+- `config.yaml` — change it with `edit_file`, merging into the block already
+  there (a duplicate key stops it loading); the owner approves each write. The
+  sandboxed shell can't write it. An unsandboxed one can, with
+  `uv run --project "$CHIEF_CODE" python -m chief.config_apply dotted.key=<value>`,
+  which deep-merges for you.
+- `skills/`, `agents/`, `classifiers/`, and your prompts — plain files.
+- installed packages and MCP servers.
+- monitors and schedules — their own tools, live at once.
+
+The **code checkout** (`$CHIEF_CODE`, including `src/`) is read-only by policy.
+Never edit it. If something needs a change to core, tell the owner what and why.
+
+## Making a change
 
 - `read_file` (read-only, no approval): look before you leap. It reaches the
   whole filesystem except `secrets/` and the owner's `shell.blocked_paths`,
   which it refuses (as does `edit_file`). Search with `grep`/`rg` in the
   `shell`. **Always read a file before you change it.**
 - `write_file` (whole-file) and `edit_file` (targeted string replace): make the
-  change. These write **anywhere you have permission** — no repo confinement
-  (you *can* `write_file` into `secrets/`, `.git/`, `data/`, and off-repo paths), so the
-  approval gate is the only guard; be deliberate. Edits are **inert** until you
-  restart — Python does not reload live imports, so a half-finished or broken
-  tree cannot hurt the running daemon.
-- `restart`: with a dirty tree, the first call returns the changed-file list —
-  check every file belongs to your rationale, then call again with
-  `confirm=true`. It then runs the full done-check (`pytest`, `ruff format
-  --check`, `ruff check`, `mypy`) against your working tree — run
-  `uv run --directory "$CHIEF_CODE" ruff format .` first, and give every public function a Google-style
-  docstring (STYLEGUIDE.md), or the check comes back red. **On green** it commits your edits and reboots
-  into the new code (a failed boot auto-rolls-back to the last good commit).
-  **On red** it *keeps your edits in place* and returns the failure so you fix
-  forward and restart again. A restart with no repo changes is fine (config
-  reload, script install).
-- `revert_edits`: discards your uncommitted changes to tracked files (back to
-  HEAD). Reach for it when the done-check keeps failing — reverting and
-  rethinking beats digging deeper.
+  change. These write **anywhere you have permission** — nothing confines them
+  to the instance (you *can* `write_file` into `secrets/`, `data/`, the code
+  checkout, and elsewhere), so the approval gate is the only guard; be
+  deliberate.
+- `restart`: reboots the daemon so config, MCP, package and prompt changes
+  load. It commits nothing and runs no checks. It is refused when `config.yaml`
+  fails to load — fix the file and call it again. It fires after your reply is
+  sent; pass a `reason`, which is posted when you're back.
 
-Recipe:
-
-1. Search (`shell` grep) and `read_file` the files you'll touch.
-2. `edit_file` (or `write_file`) each change. Prefer `edit_file` for surgical
-   edits; keep one coherent change per restart so a red check is easy to read.
-3. Call `restart` with a `rationale` (it becomes the commit message).
-4. If the done-check comes back red, read it, fix the same files, and `restart`
-   again. Don't fight the check — it is the seatbelt. After ~3 reds in a row,
-   stop: show the owner the diff, or `revert_edits` and rethink.
-
-Setting config values: use
-`uv run --project "$CHIEF_CODE" python -m chief.config_apply dotted.key=<value>` (shell tool) — it
-deep-merges deterministically. Never append blocks to `config.yaml` with the
-shell (a duplicate key now fails the restart gate), and remember config.yaml
-is gitignored: if a restart's boot fails, the config the daemon last booted on
-is put back (yours kept under `data/config-failed/`), but a bad value that
-still boots has no rollback.
-
-The rollback/done-check safety covers **repo files** and `config.yaml`. Other
-writes into `data/`, `secrets/`, or outside the repo are gated but unversioned
-— no rollback. Put
-secret values in files under `secrets/`, never in tracked code.
+Nothing is versioned or rolled back for you. `data/config-history/` holds a copy
+of every `config.yaml` that booted healthy, so a bad config can be restored from
+it (with `write_file`, or by the owner with `cp`); a value that loads but breaks the boot needs exactly that. Put
+secret values in files under `secrets/`, never in `config.yaml`.
 
 ## Adding an MCP server
 
@@ -72,11 +56,13 @@ value in `secrets/<name>` and write `${secret:<name>}` (env `NAME` also works). 
 server behind OAuth takes `auth: oauth` (and optionally `scopes`) instead: after
 the restart it is parked until the owner logs in — when they ask to use it, call
 `server_login`, which sends them a link; you never see it. Details are in
-`docs/EXTENDING.md`.
+`$CHIEF_CODE/docs/EXTENDING.md`.
 
 ## Loosening or tightening your own permissions
 
 The approval gate is config too (`gate.never` / `gate.approved` in
 `config.yaml`). If the owner asks for "full permissions", add `"*"` to
-`gate.approved` and `restart` — thereafter every tool auto-approves. Reverse it
-by removing `"*"` and restarting. Keep gates on unless the owner says otherwise.
+`gate.approved` and `restart` — thereafter every tool auto-approves, except
+that `gate.always_ask` tools and writes to safety files (config, classifiers,
+packages) still ask the owner every time. Reverse it by removing `"*"` and
+restarting. Keep gates on unless the owner says otherwise.

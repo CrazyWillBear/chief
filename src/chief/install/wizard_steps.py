@@ -239,8 +239,8 @@ def update_step(
     spec = env.get("CHIEF_UPDATE_SCHEDULE", "").strip()
     if not spec and interactive:
         io.say(
-            "chief can pick up new core releases itself, applying them onto "
-            "its own edits and restarting under the done-check."
+            "chief can pick up new core releases itself, switching to "
+            "them and restarting."
         )
         answer = io.prompt("  check daily at 09:00 UTC? [Y/n]: ").strip().lower()
         spec = DEFAULT_UPDATE_SPEC if answer in ("", "y", "yes") else ""

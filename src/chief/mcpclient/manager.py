@@ -119,6 +119,7 @@ class McpManager:
         broker: "OAuthBroker | None" = None,
         opt_in_tools: set[str] | None = None,
         mcp_tools: set[str] | None = None,
+        server_of: dict[str, str] | None = None,
     ) -> None:
         """Create a manager with no connections yet.
 
@@ -129,11 +130,14 @@ class McpManager:
                 servers' tools; the session tool filter reads it live.
             mcp_tools: Filled with the registered names of every MCP tool,
                 for the session hide filter.
+            server_of: Filled with each registered tool's server name (live);
+                the gate reads it, as a tool name doesn't say which server.
         """
         self._registry = registry
         self._broker = broker
         self._opt_in = opt_in_tools if opt_in_tools is not None else set()
         self._names = mcp_tools if mcp_tools is not None else set()
+        self._server_of = server_of if server_of is not None else {}
         self._links: dict[str, Supervisor] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -219,6 +223,7 @@ class McpManager:
                     tool.name,
                 )
             self._names.add(spec.name)
+            self._server_of[spec.name] = server
             if config.opt_in:
                 self._opt_in.add(spec.name)
             handler = self._make_handler(server, tool.name, config.session_context)
