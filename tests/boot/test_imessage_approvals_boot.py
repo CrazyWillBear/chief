@@ -36,7 +36,7 @@ def fake_messages(
     store = FakeStore(tmp_path / "chat.db")
     sent: list[str] = []
 
-    async def run_jxa(script: str, argv: list[str]) -> str:
+    async def run_jxa(script: str, argv: tuple[str, ...]) -> str:
         text = argv[1]
         sent.append(text)
         store.add_message(OWNER, text, from_me=1, chat=OWNER, guid=f"SENT{len(sent)}")

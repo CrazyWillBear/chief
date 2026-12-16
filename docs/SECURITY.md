@@ -34,8 +34,8 @@ wake, or the owner typing into that thread from the web cockpit. The dispatcher
 runs such a turn *quiet*: no deltas, final text, notice, error reply or command
 answer reaches the adapter; the hub frames still fire, so the cockpit (always the
 owner) sees everything. Tool announcements are skipped there too, and on the
-owner's own iMessage thread too, except a refusal ("denied by the gate"), which
-still reaches the owner there: a text per ordinary tool call is noise on a phone
+owner's own iMessage thread too, refusals included: it shows only approval cards,
+since a text per tool call is noise on a phone
 (`gate_surface.channel_announcer`). Reaching a non-owner always takes a
 deliberate, gated tool call. The web cockpit's send-guard confirm still fires on
 such a thread, now to say the reply stays in the cockpit.
@@ -117,7 +117,7 @@ path the shell can write and then opens it must do the same, resolving with
    in `approved`.
 7. **`pre_tool` hooks** (`hooks/pretool.py`) — only what is left. ALLOW runs it
    (`hook:<pkg>:allow`), DENY refuses it with `hook_denied` (`hook:<pkg>:deny`;
-   its announce suffix is not the gate's, so iMessage stays silent), ASK cards it
+   its announce suffix names the package), ASK cards it
    (`hook:<pkg>:ask+card:<answer>`). Strictest verdict wins; a raising or slow
    hook is ASK.
 8. **Nothing decided** → approval card.
@@ -141,9 +141,9 @@ path the shell can write and then opens it must do the same, resolving with
 
 Calls that run without a card are announced (except on iMessage). A card is
 deliberately *not* announced — it already shows the call, and a second line
-would double it. On a web thread a carded call returns at once with
+would double it. On a web or iMessage thread a carded call returns at once with
 `waiting for owner approval (#N); you'll be told the result.` and the turn goes
-on; elsewhere it blocks for the answer (see "Approvals").
+on; on cli it blocks for the answer (see "Approvals").
 
 `ASK` never runs anything by itself: a carded call runs only on the owner's yes.
 
@@ -244,7 +244,7 @@ Passing one does nothing.
 
 ## Approvals — `approvals.py`
 
-**A gate card on a web thread blocks nothing.** `ApprovalBroker.park` numbers the
+**A gate card on a web or iMessage thread blocks nothing.** `ApprovalBroker.park` numbers the
 card, renders it and returns; the gate answers the model with the pending notice, and the system
 prompt (`PENDING_NOTE`) says such a call has not run. When the card closes,
 `gate_surface.approval_parker` settles it — outside any turn — and delivers the
@@ -261,13 +261,13 @@ outcome into the thread as a `system` message that starts a turn
 An approved `restart` fires from that wake, so its
 result is delivered after the reboot.
 
-**Every other card blocks** (`ApprovalBroker.ask`): a gate card on a `cli` or
-iMessage thread, and a tool's own card on any thread (`schedule` command creation,
+**Every other card blocks** (`ApprovalBroker.ask`): a gate card on a `cli`
+thread, and a tool's own card on any thread (`schedule` command creation,
 `session` hide list). The call waits for the verdict, a 600s timeout
 (`APPROVAL_TIMEOUT_SECONDS`) denies, and a reason typed in the cockpit is dropped.
 
-**Cards stay blocking off the web** (async comes in a later slice): `boot/app.py`
-hands `GatedTools` a parker only for web threads.
+`boot/app.py` hands `GatedTools` a parker on web and iMessage threads; cli gate
+cards block.
 
 **Cards ride the session's own channel, and mirror to the dashboard (#267).**
 Both paths send on `dispatcher.adapter(ctx.channel)`, so the card appears where
