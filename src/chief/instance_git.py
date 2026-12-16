@@ -13,7 +13,13 @@ from pathlib import Path
 
 from chief.gitrun import run_git
 from chief.home import code_dir
-from chief.instance_repo import clear_locks, untrusted, wall_paths
+from chief.instance_repo import (
+    IGNORED,
+    clear_locks,
+    untrusted,
+    wall_paths,
+    write_excludes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,22 +27,6 @@ GIT_TIMEOUT = 30.0
 GC_TIMEOUT = 300.0
 #: Git's own ``gc.auto`` default, which the isolated git otherwise zeroes.
 _GC_AUTO = 6700
-#: Private, noisy or rebuildable instance files that history never holds.
-IGNORED = (
-    "secrets/",
-    "*.db",
-    "*.db-*",
-    "*.sqlite*",
-    "*.sock",
-    "*.log",
-    "data/chief.lock",
-    "data/audit.jsonl",
-    "__pycache__/",
-    ".venv/",
-    ".cache/",
-    "*_cache/",
-    "node_modules/",
-)
 # No dependence on the box's global git identity or signing setup.
 _AS_CHIEF = (
     "-c",
@@ -195,14 +185,7 @@ class InstanceHistory:
             # The walls pre-create an empty .git, so check HEAD.
             if not (self._root / ".git" / "HEAD").exists():
                 self._git("init", "--quiet")
-            # Untracked, so no turn or rollback can change it.
-            exclude = self._root / ".git" / "info" / "exclude"
-            exclude.parent.mkdir(exist_ok=True)
-            text = exclude.read_text() if exclude.exists() else ""
-            missing = [line for line in IGNORED if line not in text.splitlines()]
-            if missing:
-                gap = "\n" if text and not text.endswith("\n") else ""
-                exclude.write_text(text + gap + "\n".join(missing) + "\n")
+            write_excludes(self._root / ".git")
         except OSError:
             # Without the ignore list a commit could take secrets.
             logger.exception("could not set up instance history in %s", self._root)

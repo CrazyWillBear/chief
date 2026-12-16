@@ -7,6 +7,23 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+#: Private, noisy or rebuildable instance files that history never holds.
+IGNORED = (
+    "secrets/",
+    "*.db",
+    "*.db-*",
+    "*.sqlite*",
+    "*.sock",
+    "*.log",
+    "data/chief.lock",
+    "data/audit.jsonl",
+    "__pycache__/",
+    ".venv/",
+    ".cache/",
+    "*_cache/",
+    "node_modules/",
+)
+
 
 def untrusted(git_dir: Path) -> str | None:
     """Say why ``git_dir`` may not be the instance's own repo, if it may not be.
@@ -56,6 +73,26 @@ def clear_locks(git_dir: Path) -> None:
                     path.unlink(missing_ok=True)
                 except OSError:
                     logger.exception("could not remove %s", path)
+
+
+def write_excludes(git_dir: Path) -> None:
+    """Add any :data:`IGNORED` pattern missing from ``info/exclude``.
+
+    Untracked, so no turn or rollback can change it.
+
+    Args:
+        git_dir: The instance's ``.git``.
+
+    Raises:
+        OSError: The file could not be read or written.
+    """
+    exclude = git_dir / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    text = exclude.read_text() if exclude.exists() else ""
+    missing = [line for line in IGNORED if line not in text.splitlines()]
+    if missing:
+        gap = "\n" if text and not text.endswith("\n") else ""
+        exclude.write_text(text + gap + "\n".join(missing) + "\n")
 
 
 def wall_paths(root: Path, walls: Sequence[Path]) -> list[str]:

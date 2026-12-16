@@ -714,10 +714,13 @@ does not keep the model out, so two mechanisms do:
   program named: what it runs in turn
   by `PATH` (an `npx` server's `node`), and the `chief` launcher and the `uv`
   the service itself starts from, stay shell-writable (Limits below).
-- **macOS `git`.** `/usr/bin/git` there is the `xcrun` shim, which finds the
-  real git through a lookup cache in the user's temp dir, so it is never
-  taken: the daemon pins `$(xcode-select -p)/usr/bin/git`, or a Homebrew git
-  that passes the check above. Homebrew's bin dirs are writable by the
+- **macOS shims.** A `/usr/bin` tool there that Xcode also ships is the
+  `xcrun` shim, which finds the real program through a lookup cache in the
+  user's temp dir. So for any name found in `$(xcode-select -p)/usr/bin/`
+  (`git`, or an MCP `command: python3`), the daemon prefers that copy and drops
+  `/usr/bin/<name>`, subject to the check above. git's shim is dropped even
+  without a developer dir, leaving a Homebrew git that passes. Homebrew's bin
+  dirs are writable by the
   `admin` group, and so is `/Applications` (where Xcode lives), so on a mac
   whose daemon user is in `admin` expect boot to **fail loud** (`no safe
   git`) until that user leaves the group. This path is unverified: CI runs on

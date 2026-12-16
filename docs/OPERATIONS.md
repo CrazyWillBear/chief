@@ -261,6 +261,13 @@ taken only from `update.source` (the official repo by default).
 7. Write the marker (the commit to go back to) and print `updated to vX.Y.Z`.
    Exit `0` updated or nothing to do, `1` refused or failed.
 
+Every update git (ls-remote, fetch, fast-forward) ignores `~/.gitconfig` and the
+system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`). On macOS
+this also drops the system `osxkeychain` credential helper, so a private https
+`update.source` needs its helper in the checkout's own `.git/config`, e.g.
+`git -C <checkout> config credential.helper osxkeychain`. See
+[SECURITY.md](SECURITY.md) for why.
+
 Chief does this with the `update` tool (no approval card), which then restarts;
 the **`self-update` skill** drives it. The owner's `chief update` restarts
 nothing: run `chief stop && chief start`.
