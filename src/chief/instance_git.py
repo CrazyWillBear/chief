@@ -18,6 +18,9 @@ from chief.instance_repo import clear_locks, untrusted, wall_paths
 logger = logging.getLogger(__name__)
 
 GIT_TIMEOUT = 30.0
+GC_TIMEOUT = 300.0
+#: Git's own ``gc.auto`` default, which the isolated git otherwise zeroes.
+_GC_AUTO = 6700
 #: Private, noisy or rebuildable instance files that history never holds.
 IGNORED = (
     "secrets/",
@@ -219,6 +222,17 @@ class InstanceHistory:
         if head is not None and head.returncode == 1 and not self._log(1):
             # An empty instance still needs a commit the first turn can restore to.
             self._commit("boot: instance baseline", "--allow-empty")
+        # The isolated git never auto-gcs, so pack here, under ensure()'s lock.
+        self._git(
+            "-c",
+            "gc.autoDetach=false",
+            "-c",
+            f"gc.auto={_GC_AUTO}",
+            "gc",
+            "--auto",
+            "--quiet",
+            timeout=GC_TIMEOUT,
+        )
 
     def _commit_all(self, message: str) -> str | None:
         # One unaddable entry (a nested repo with no commit) must not stop the rest.
@@ -265,13 +279,14 @@ class InstanceHistory:
         return sha.stdout.strip() if sha else None
 
     def _git(
-        self, *args: str, quiet: tuple[int, ...] = ()
+        self, *args: str, quiet: tuple[int, ...] = (), timeout: float = GIT_TIMEOUT
     ) -> "subprocess.CompletedProcess[str] | None":
         """Run git in the instance, logging any failure.
 
         Args:
             *args: Arguments to ``git``.
             quiet: Non-zero exit codes that are answers, not failures.
+            timeout: Seconds before git is abandoned.
 
         Returns:
             The completed process, or None when git could not run.
@@ -281,7 +296,7 @@ class InstanceHistory:
             done = run_git(
                 self._root,
                 *args,
-                timeout=GIT_TIMEOUT,
+                timeout=timeout,
                 isolated=True,
                 index=self._root.absolute() / ".git" / _INDEX,
             )
