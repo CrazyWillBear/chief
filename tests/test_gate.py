@@ -19,6 +19,7 @@ from chief.gate_rules import CoreRules
 from chief.gate_store import load_approved, save_approved
 from chief.gate_surface import approval_asker, approval_parker, channel_announcer
 from chief.gate_text import (
+    NO_SCOPE_NOTE,
     ONCE_ONLY_NOTE,
     announce_text,
     card_denied,
@@ -27,6 +28,7 @@ from chief.gate_text import (
     network_card_question,
     never_denied,
     pending_text,
+    scope_changed,
 )
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Turn, Verdict, run_pre_tool
@@ -1280,3 +1282,26 @@ def test_shell_rules_need_every_part() -> None:
     assert not policy.shell_allowed("git push `x`")
     policy.allow_always("shell: curl")
     assert policy.shell_allowed("git push x; curl https://y")
+
+
+def test_card_question_shows_the_rule_always_would_save() -> None:
+    call = _call("t", item="A")
+    asked = f"approve tool call t({call.arguments})? "
+    assert card_question(call, saves='t(item="A")') == (
+        asked + "yes / always (saves 't(item=\"A\")') / no"
+    )
+    assert card_question(call, saves="t") == asked + "yes / always / no"
+    assert card_question(call, no_scope=True) == asked + f"yes / no ({NO_SCOPE_NOTE})"
+
+
+def test_network_card_question_shows_the_rules_always_would_save() -> None:
+    assert network_card_question(
+        _SHELL, "/w", saves=("shell: cd r", "shell: git push")
+    ).endswith("in /w? yes / always (saves 'shell: cd r', 'shell: git push') / no")
+
+
+def test_scope_changed_says_the_call_did_not_run() -> None:
+    assert scope_changed(1, "p", pending_text(2)) == (
+        "[approval #1] 'p' did not run: what it applies to changed since that "
+        f"card. {pending_text(2)}"
+    )
