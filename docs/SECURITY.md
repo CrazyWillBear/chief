@@ -266,9 +266,7 @@ iMessage thread, and a tool's own card on any thread (`schedule` command creatio
 `session` hide list). The call waits for the verdict, a 600s timeout
 (`APPROVAL_TIMEOUT_SECONDS`) denies, and a reason typed in the cockpit is dropped.
 
-**Never park a card where typed text answers it.** `resolve` consumes every owner
-message on a thread with an open card, so a card outliving its turn there would
-swallow the owner's follow-ups as "denied" for up to 48h. `boot/app.py` therefore
+**Cards stay blocking off the web** (async comes in a later slice): `boot/app.py`
 hands `GatedTools` a parker only for web threads.
 
 **Cards ride the session's own channel, and mirror to the dashboard (#267).**
@@ -277,11 +275,22 @@ the conversation is, *and* `tapped()` an `approval` frame (with the card's `id`)
 to any dashboard client watching that thread. `GET /events?thread=` replays every
 open card to a late watcher, and `approval_resolved` clears it.
 
-**Two ways to answer, first one wins.** The cockpit's buttons `POST /approve
-{id, answer, reason}`, which answers that card. On `cli` and iMessage a typed
-reply answers the **newest** open card on the thread; text typed in the web
-cockpit, on any thread, never answers one (`Message.from_cockpit`). A second
-answer is a no-op (the route reports 409).
+**First answer wins.** The cockpit's buttons `POST /approve {id, answer,
+reason}`, which answers that card. Elsewhere, **ordinary text never answers a
+card** — not even a bare "yes"; it runs a turn. What does answer:
+
+- **`yes N` / `no N` / `always N`** (`#N` too), on the card's own thread. Every
+  card shows its number.
+- **A tapback** on the card (iMessage): 👍 once, ❤️ always, 👎 deny. ❤️ on a floor
+  card counts as once, and the card says so.
+- **A threaded reply** to the card (iMessage): `yes`/`always` approve; any other
+  text denies, with that text as the reason.
+
+A tapback or reply names its card by guid; the adapter reads that row from
+`chat.db` and matches its text against the thread's open cards, so a card whose
+stored text differs from what was sent is answerable only by number. Text typed
+in the web cockpit, on any thread, never answers one (`Message.from_cockpit`). A
+second answer is a no-op (the route reports 409).
 
 **Storage: none — purely in-memory.** Open cards do not survive a restart, chief
 is not told, and numbering starts over at 1.

@@ -257,11 +257,12 @@ class Dispatcher:
         # (queuing behind it is the approval deadlock).
         if self._approvals is None or message.sender != OWNER or message.from_cockpit:
             return False
-        if message.replying_to:
-            return self._approvals.answer_card(
-                message.thread_key, message.replying_to, message.text
-            )
-        return self._approvals.resolve(message.thread_key, message.text)
+        # Numbered first: "yes 2" replied to a card must not read as a reason.
+        if self._approvals.resolve(message.thread_key, message.text):
+            return True
+        return bool(message.replying_to) and self._approvals.answer_card(
+            message.thread_key, message.replying_to, message.text
+        )
 
     def try_inject(self, message: Message, requeue: Requeue) -> bool:
         """Offer an owner message to its thread's in-flight turn.

@@ -28,6 +28,7 @@ from pathlib import Path
 
 from chief.adapters.base import OWNER, Adapter, Inject, Message
 from chief.adapters.imessage_attachments import ImageStash, Labelled
+from chief.adapters.imessage_cards import card_text
 from chief.adapters.imessage_cursor import RowCursor, Store
 from chief.adapters.imessage_dedup import RecentDedup, has_guid
 from chief.adapters.imessage_fifo import HandleTicketed, ThreadFifo, Track
@@ -37,6 +38,7 @@ from chief.adapters.imessage_send import (
     RunJxa,
     run_jxa_subprocess,
 )
+from chief.adapters.imessage_store import TAPBACK_ANSWERS, target_guid
 from chief.agent.restart_gate import RestartBoundary, TurnTicket
 
 logger = logging.getLogger(__name__)
@@ -183,11 +185,33 @@ class IMessageAdapter(Adapter):
         scope = frozenset() if self._dedicated else self._owner_handles
         for store in self._stores:
             rows = await asyncio.to_thread(store.fetch, scope)
-            for rowid, sender, text, from_me, group_chat, in_self, date, guid in rows:
+            for row in rows:
+                rowid, sender, text, from_me, group_chat, in_self, date = row[:7]
+                guid, kind, target, origin = row[7:]
                 store.advance(rowid)
                 if not store.mine and sender in self._self_handles:
                     # Chief's own reply, seen from the owner's side as an
                     # ordinary inbound row. Polling it would answer itself.
+                    continue
+                if kind:
+                    # A tapback answers a card or nothing: it never runs a turn.
+                    answer = TAPBACK_ANSWERS.get(kind)
+                    if not store.mine or answer is None:
+                        continue
+                    card = await card_text(store.db_path, target_guid(target))
+                    reaction = map_row(
+                        self.name,
+                        sender,
+                        answer,
+                        from_me,
+                        group_chat,
+                        in_self,
+                        date,
+                        self._owner_handles,
+                        self._dedicated,
+                    )
+                    if card and reaction and self._resolve_approval is not None:
+                        self._resolve_approval(replace(reaction, replying_to=card))
                     continue
                 owner = bool(in_self) or sender in self._owner_handles
                 labelled = Labelled(text)
@@ -221,6 +245,8 @@ class IMessageAdapter(Adapter):
                 ):
                     continue  # twin rows are a self-DM artefact only
                 message = replace(message, store=str(store.db_path), rowid=rowid)
+                if origin and (card := await card_text(store.db_path, origin)):
+                    message = replace(message, replying_to=card)
                 photo = labelled.owner_photos and message.sender == OWNER
                 if photo:
                     self._photo_rows.add((message.store, rowid))

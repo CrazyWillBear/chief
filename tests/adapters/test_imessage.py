@@ -17,7 +17,12 @@ from chief.adapters.imessage import BOT_PREFIX, IMessageAdapter
 from chief.adapters.imessage_send import owner_send_guard
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
+from chief.approvals import Answer, Approval, ApprovalBroker, Card
+from chief.dispatch import Dispatcher
+from chief.persistence.store import MessageStore
 from chief.restart.controller import RestartController
+from tests.fakes import FakeProvider
+from tests.test_dispatch import make_manager
 
 OWNER = "+15550001111"
 CHIEF = "chief@example.com"  # chief's own Apple ID handle (dedicated mode)
@@ -41,7 +46,8 @@ CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
 CREATE TABLE message (
     ROWID INTEGER PRIMARY KEY, handle_id INTEGER, text TEXT,
     is_from_me INTEGER DEFAULT 0, associated_message_type INTEGER DEFAULT 0,
-    attributedBody BLOB, date INTEGER DEFAULT 0, guid TEXT UNIQUE NOT NULL
+    attributedBody BLOB, date INTEGER DEFAULT 0, guid TEXT UNIQUE NOT NULL,
+    associated_message_guid TEXT, thread_originator_guid TEXT
 );
 CREATE TABLE chat (
     ROWID INTEGER PRIMARY KEY, style INTEGER, room_name TEXT,
@@ -71,6 +77,8 @@ class FakeStore:
         body: bytes | None = None,
         date: int | None = 0,
         guid: str | None = None,
+        target: str | None = None,
+        origin: str | None = None,
     ) -> None:
         """Insert one message, optionally in a direct chat (``chat`` =
         the chat_identifier) or a group. ``chat`` models the self-chat
@@ -81,7 +89,9 @@ class FakeStore:
         2001-01-01), read for twin dedup and for when the message was sent;
         ``None`` leaves the column NULL. ``guid`` defaults to a fresh one per
         row, as macOS does even for self-DM twins; pass the same value into
-        two stores to model the one message both accounts received."""
+        two stores to model the one message both accounts received. ``target``
+        is the guid a tapback reacts to (``p:0/<GUID>`` or ``bp:<GUID>``);
+        ``origin`` the guid a threaded reply answers."""
         with sqlite3.connect(self.path) as conn:
             row = conn.execute(
                 "SELECT ROWID FROM handle WHERE id = ?", (sender,)
@@ -95,8 +105,9 @@ class FakeStore:
             )
             msg_id = conn.execute(
                 "INSERT INTO message (handle_id, text, is_from_me, "
-                "associated_message_type, attributedBody, date, guid) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "associated_message_type, attributedBody, date, guid, "
+                "associated_message_guid, thread_originator_guid) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     handle_id,
                     text or None,
@@ -105,6 +116,8 @@ class FakeStore:
                     body,
                     date,
                     guid or f"{self.path.name}-{uuid4()}",
+                    target,
+                    origin,
                 ),
             ).lastrowid
             chat_id: int | None = None
@@ -1207,3 +1220,153 @@ def test_open_ro_reads_refuses_writes_and_closes(tmp_path: Path) -> None:
             ro.execute("INSERT INTO t VALUES (1)")
     with pytest.raises(sqlite3.ProgrammingError):
         ro.execute("SELECT 1")
+
+
+@pytest.mark.parametrize("associated", ["p:0/ABC-123", "bp:ABC-123", "ABC-123"])
+def test_target_guid_strips_real_prefixes(associated: str) -> None:
+    assert imessage_store.target_guid(associated) == "ABC-123"
+
+
+def test_own_text_reads_only_chiefs_messages(tmp_path: Path) -> None:
+    store = FakeStore(tmp_path / "chat.db")
+    store.add_message(OWNER, "", from_me=1, body=SELF_DM_BODY, guid="mine")
+    store.add_message(OWNER, "theirs", guid="theirs")
+    assert imessage_store.own_text(store.path, "mine") == "I’ll take the edi too"
+    assert imessage_store.own_text(store.path, "theirs") is None
+    assert imessage_store.own_text(store.path, "missing") is None
+
+
+QUESTION = "approve tool call gray({})? (#1)"
+
+
+class CardHarness(Harness):
+    """A dedicated-mode adapter answering a real broker through the real
+    dispatcher, with one card open and chief's sent copy of it in chat.db."""
+
+    def __init__(
+        self, tmp_path: Path, messages: MessageStore, *, dedicated: bool = True
+    ) -> None:
+        super().__init__(tmp_path)
+        self.dedicated = dedicated
+        self.approvals = ApprovalBroker()
+        dispatcher = Dispatcher(
+            make_manager(FakeProvider([]), messages), approvals=self.approvals
+        )
+        self.resolve_approval = dispatcher.resolve_approval
+        prefix = "" if dedicated else BOT_PREFIX
+        self.store.add_message(
+            OWNER, prefix + QUESTION, from_me=1, chat=OWNER, guid="C1"
+        )
+
+    async def card(self) -> Card:
+        async def send(card: Card) -> None:
+            pass
+
+        return await self.approvals.park(OWNER, lambda _n: QUESTION, send)
+
+    async def poll(self) -> None:
+        adapter = self.adapter()
+        await adapter.poll_once()
+        await adapter.drain()
+        await adapter.stop()
+
+
+@pytest.mark.parametrize(
+    ("kind", "target", "verdict"),
+    [
+        (2001, "p:0/C1", Approval.ONCE),
+        (2000, "bp:C1", Approval.ALWAYS),
+        (2002, "p:0/C1", Approval.DENY),
+    ],
+)
+async def test_tapbacks_resolve_the_card(
+    tmp_path: Path, store: MessageStore, kind: int, target: str, verdict: Approval
+) -> None:
+    harness = CardHarness(tmp_path, store)
+    card = await harness.card()
+    harness.store.add_message(
+        OWNER, "Reacted to a message", tapback=kind, target=target, chat=OWNER
+    )
+    await harness.poll()
+    assert await asyncio.wait_for(card.future, 1) == Answer(verdict)
+    assert harness.delivered == []
+
+
+async def test_tapback_on_a_non_card_or_from_a_stranger_does_nothing(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    harness = CardHarness(tmp_path, store)
+    card = await harness.card()
+    harness.store.add_message(OWNER, "hello", from_me=1, chat=OWNER, guid="C2")
+    for target in ("p:0/C2", "p:0/NOPE"):
+        harness.store.add_message(OWNER, "x", tapback=2001, target=target)
+    harness.store.add_message("+15559998888", "x", tapback=2001, target="p:0/C1")
+    harness.store.add_message(OWNER, "x", tapback=2003, target="p:0/C1")  # laugh
+    harness.store.add_message(OWNER, "x", tapback=3001, target="p:0/C1")  # removal
+    await harness.poll()
+    assert harness.approvals.pending(OWNER) == [card]
+    assert harness.delivered == []
+
+
+async def test_threaded_reply_text_denies_with_reason(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    harness = CardHarness(tmp_path, store)
+    card = await harness.card()
+    harness.store.add_message(OWNER, "not today", origin="C1", chat=OWNER)
+    await harness.poll()
+    assert await asyncio.wait_for(card.future, 1) == Answer(Approval.DENY, "not today")
+    assert harness.delivered == []
+
+
+@pytest.mark.parametrize(
+    ("text", "verdict"),
+    [("yes", Approval.ONCE), ("always", Approval.ALWAYS), ("yes 1", Approval.ONCE)],
+)
+async def test_threaded_reply_yes_and_always_approve(
+    tmp_path: Path, store: MessageStore, text: str, verdict: Approval
+) -> None:
+    harness = CardHarness(tmp_path, store)
+    card = await harness.card()
+    harness.store.add_message(OWNER, text, origin="C1", chat=OWNER)
+    await harness.poll()
+    assert await asyncio.wait_for(card.future, 1) == Answer(verdict)
+    assert harness.delivered == []
+
+
+@pytest.mark.parametrize(
+    ("text", "verdict"), [("yes 1", Approval.ONCE), ("no 1", Approval.DENY)]
+)
+async def test_numbered_fallback_resolves_card_n(
+    tmp_path: Path, store: MessageStore, text: str, verdict: Approval
+) -> None:
+    harness = CardHarness(tmp_path, store)
+    card = await harness.card()
+    harness.store.add_message(OWNER, text, chat=OWNER)
+    await harness.poll()
+    assert await asyncio.wait_for(card.future, 1) == Answer(verdict)
+    assert harness.delivered == []
+
+
+async def test_ordinary_owner_message_never_resolves_a_pending_card(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    harness = CardHarness(tmp_path, store)
+    card = await harness.card()
+    harness.store.add_message(OWNER, "yes", chat=OWNER)
+    await harness.poll()
+    assert [m.text for m in harness.delivered] == ["yes"]
+    assert harness.approvals.pending(OWNER) == [card]
+
+
+async def test_self_mode_tapback_on_prefixed_card_resolves(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    harness = CardHarness(tmp_path, store, dedicated=False)
+    card = await harness.card()
+    harness.store.add_message(
+        OWNER, "x", from_me=1, chat=OWNER, tapback=2001, target="p:0/C1"
+    )
+    await harness.poll()
+    assert await asyncio.wait_for(card.future, 1) == Answer(Approval.ONCE)
+    assert harness.delivered == []
