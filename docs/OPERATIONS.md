@@ -263,6 +263,10 @@ taken only from `update.source` (the official repo by default).
 7. Write the marker (the commit to go back to) and print `updated to vX.Y.Z`.
    Exit `0` updated or nothing to do, `1` refused or failed.
 
+The daemon runs only a `uv` the shell cannot change (`docs/SECURITY.md`); with
+none, its `update` tool refuses before step 4, and the remedy is to install `uv`
+in a root-owned directory or run `chief update` from a terminal.
+
 Chief does this with the `update` tool (no approval card), which then restarts;
 the **`self-update` skill** drives it. The owner's `chief update` restarts
 nothing: run `chief stop && chief start`.
@@ -271,7 +275,9 @@ nothing: run `chief stop && chief start`.
 and clears it once the app is up. A release that is not up within 180 seconds,
 or that is booted a second time without ever having been up, is reverted: reset
 to the previous commit, `uv sync --frozen`, re-exec. The restart notice then
-says it reverted.
+says it reverted. If that sync fails (no safe `uv`, say), the notice and log say
+so: run `uv sync --frozen` in the code dir from a terminal and restart, or
+install `uv` in a root-owned directory beforehand.
 
 The marker names where core is reset to, so it lives in the checkout's git
 directory (`git rev-parse --git-path chief-update-pending.json`), behind the

@@ -24,7 +24,7 @@ from chief.install.update_guard import (
     read_pending,
     write_pending,
 )
-from chief.safebin import exe
+from chief.safebin import NoSafeBinary, exe
 
 #: A cold sync downloads wheels, so it gets minutes.
 SYNC_TIMEOUT_SECONDS = 600.0
@@ -120,6 +120,15 @@ def _switch(
     sync: Callable[[Path], str | None],
 ) -> bool:
     """Move onto the release, leaving the revert marker; False if nothing moved."""
+    try:
+        exe("uv")  # the daemon's armed lookup; a CLI run gets the name back
+    except NoSafeBinary as exc:
+        say(
+            f"refused: {exc}: every uv on PATH can be changed by this user, so by "
+            "the shell. Install uv in a root-owned directory (such as "
+            "/usr/local/bin), or run `chief update` in a terminal."
+        )
+        return False
     checkout.discard_lock_drift(repo_dir)
     dirty = checkout.dirty_tracked(repo_dir)
     if dirty:

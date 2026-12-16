@@ -707,9 +707,12 @@ does not keep the model out, so two mechanisms do:
   the daemon spawns by bare name goes through the same lookup: `git`, `uv`,
   `osascript`, `sips`, the sandbox's own `env`/`bwrap`/`sandbox-exec`, and an
   MCP server's bare `command`; one with no safe copy fails like a missing
-  program, loudly, when it is first run (`uv` is only needed by `update`, and
-  bootstrap.sh's Linux `uv` lands in `~/.local/bin`, so it isn't a boot
-  requirement: `update` then fails with `no safe uv`). That covers only the
+  program, loudly, when it is first run (`uv` is only needed by `update` and
+  the boot revert, and bootstrap.sh's Linux `uv` lands in `~/.local/bin`, so it
+  isn't a boot requirement. With no safe `uv`, the `update` tool refuses with
+  `no safe uv` before it moves the checkout; a boot revert still resets the
+  code but cannot sync its dependencies, and says so in the restart notice and
+  log). That covers only the
   program named: what it runs in turn
   by `PATH` (an `npx` server's `node`), and the `chief` launcher and the `uv`
   the service itself starts from, stay shell-writable (Limits below).
