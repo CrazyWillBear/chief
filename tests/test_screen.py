@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from chief.audit import AuditLog
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import Config
@@ -245,3 +247,40 @@ async def test_tool_hook_timeout_banners_instead_of_passing_silently() -> None:
     screen.check = slow  # type: ignore[method-assign]
     verdict = await tool_screen_hook(screen, 0.01)(call("shell"), "ok")
     assert verdict == Annotate(UNSCREENED_NOTE)
+
+
+async def test_outage_notifies_once_and_on_recovery(tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    async def send(text: str) -> None:
+        sent.append(text)
+
+    screen = make_screen(audit=AuditLog(tmp_path / "audit.jsonl"))
+    screen.outage.attach(send)
+    for _ in range(3):
+        await screen.outage.withheld("shell", "timeout")
+    for _ in range(2):
+        await screen.outage.recovered()
+    await screen.outage.drain()
+    assert len(sent) == 2
+    assert sent[0].startswith("injection screen down since ")
+    assert sent[1] == "injection screen is back; tool results are screened again."
+    rows = [
+        json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()
+    ]
+    assert [(r["kind"], r["where"], r["why"]) for r in rows] == [
+        ("screen_withheld", "screen:tool:shell", "timeout")
+    ] * 3
+
+
+async def test_outage_send_failure_is_logged_not_raised(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def send(text: str) -> None:
+        raise OSError("imessage down")
+
+    screen = make_screen()
+    screen.outage.attach(send)
+    await screen.outage.withheld("shell", "error")
+    await screen.outage.drain()
+    assert "failed to send the screen outage notice" in caplog.text
