@@ -7,12 +7,20 @@ the public surface re-exported here so callers keep importing from
 """
 
 from chief.config.load import load_config, load_raw
-from chief.config.schema import OFF, AliasSpec, BackendSpec, Config, ConfigError
+from chief.config.schema import (
+    OFF,
+    AliasSpec,
+    AlwaysScope,
+    BackendSpec,
+    Config,
+    ConfigError,
+)
 from chief.config.write import merge_config, turn_off
 
 __all__ = [
     "OFF",
     "AliasSpec",
+    "AlwaysScope",
     "BackendSpec",
     "Config",
     "ConfigError",
