@@ -23,7 +23,6 @@ owner whenever that status changes.
 import asyncio
 import logging
 import secrets
-import shutil
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Sequence
@@ -31,6 +30,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from chief import safebin
 from chief.tools.nofollow import real_path
 from chief.tools.shell.frame import resolve_shell
 from chief.tools.shell.walls import linux_args, macos_args
@@ -78,7 +78,7 @@ def sandbox_prefix(
     sockets: Sequence[Path] = (),
     strip_env: Sequence[str] = (),
     platform: str = sys.platform,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] = safebin.which,
     *,
     read_only: Sequence[Path] = (),
     network: bool = False,
@@ -92,7 +92,8 @@ def sandbox_prefix(
             sockets so ``systemd-run --user`` can't run a command outside.
         strip_env: Environment variables holding secrets, removed first.
         platform: ``sys.platform`` value to pick the tool for.
-        which: Looks a tool up on PATH.
+        which: Looks a tool up on PATH; the default skips any copy the shell
+            could have planted, since the wrapper itself runs unsandboxed.
         read_only: Existing paths the shell may read but not change.
         network: Drop the network walls, keeping every other one.
 

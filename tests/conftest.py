@@ -73,6 +73,12 @@ def _isolate_update_marker(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def _unpin_programs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the safe-program lookup a test booting ``amain`` arms process-wide."""
+    monkeypatch.setattr("chief.safebin._pinned", None)
+
+
 @pytest.fixture
 async def engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
     engine = make_engine(tmp_path / "chief.db")

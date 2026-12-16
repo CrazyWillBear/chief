@@ -13,6 +13,7 @@ from pathlib import Path
 
 from chief.gitrun import run_git
 from chief.home import code_dir
+from chief.instance_repo import clear_locks, untrusted, wall_paths
 
 logger = logging.getLogger(__name__)
 
@@ -64,13 +65,7 @@ class InstanceHistory:
         self._enabled = not root.resolve().is_relative_to(code_dir())
         #: Why history turned itself off at boot, for the owner.
         self.problem: str | None = None
-        # Folded, since a case-insensitive disk takes any case of a name.
-        top, resolved = root.resolve(), (wall.resolve() for wall in walls)
-        self._walls = [
-            str(w.relative_to(top)).casefold()
-            for w in resolved
-            if w.is_relative_to(top)
-        ]
+        self._walls = wall_paths(root, walls)
 
     async def ensure(self) -> None:
         """Create the repo and exclude list, and commit anything outstanding."""
@@ -188,11 +183,12 @@ class InstanceHistory:
         return f"restored {path or 'the instance'} to before {commit}"
 
     def _ensure(self) -> None:
-        if (self._root / ".git").exists() and not (self._root / ".git").is_dir():
-            # Its real repo may sit where the shell can write it.
-            self._off(".git is a file, not the instance's own repo")
-            return
         try:
+            # A link may lead where the shell can write.
+            if problem := untrusted(self._root / ".git"):
+                self._off(problem)
+                return
+            clear_locks(self._root / ".git")  # only this process writes it
             # The walls pre-create an empty .git, so check HEAD.
             if not (self._root / ".git" / "HEAD").exists():
                 self._git("init", "--quiet")
@@ -289,6 +285,11 @@ class InstanceHistory:
                 isolated=True,
                 index=self._root.absolute() / ".git" / _INDEX,
             )
+        except subprocess.TimeoutExpired:
+            logger.exception("git %s timed out in %s", args, self._root)
+            # Killed mid-write, it left locks that would stop every later git.
+            clear_locks(self._root / ".git")
+            return None
         except (OSError, subprocess.SubprocessError):
             logger.exception("git %s failed in %s", args, self._root)
             return None

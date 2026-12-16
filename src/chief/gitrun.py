@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from chief.safebin import exe
+
 
 def run_git(
     repo_dir: Path | None,
@@ -37,6 +39,7 @@ def run_git(
 
     Raises:
         subprocess.TimeoutExpired: Git ran past ``timeout``.
+        chief.safebin.NoSafeBinary: The daemon found no git it can trust.
     """
     where = ["-C", str(repo_dir)] if repo_dir is not None else []
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"} if no_prompt else None
@@ -65,7 +68,7 @@ def run_git(
     if index is not None:
         env = {**(env if env is not None else os.environ), "GIT_INDEX_FILE": str(index)}
     return subprocess.run(
-        ["git", *where, *args],
+        [exe("git"), *where, *args],
         capture_output=True,
         text=True,
         timeout=timeout,

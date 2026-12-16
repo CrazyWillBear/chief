@@ -70,7 +70,8 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     paths = [code_dir(), *directories, approved, audit, registry]
     # A .git file is walled as it is (instance history stays off then).
     git_dir = root / ".git"
-    if not git_dir.exists() and not root.resolve().is_relative_to(code_dir()):
+    # lexists: mkdir on a dangling link would raise (history turns itself off).
+    if not os.path.lexists(git_dir) and not root.resolve().is_relative_to(code_dir()):
         git_dir.mkdir()
     paths += [git_dir] if git_dir.exists() else []
     paths += _unsandboxed_code(config, root)

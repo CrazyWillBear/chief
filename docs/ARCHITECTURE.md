@@ -137,7 +137,9 @@ through the adapter named on the `Message` that started it.
   `/context`, `/tasks`, `/cancel <id>`, `/rollback`, …). These run *before* a turn.
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
-  and the `rollback` tool.
+  and the `rollback` tool; `src/chief/instance_repo.py` vets `.git` at boot.
+- **Programs the daemon runs** — by bare name only through `src/chief/safebin.py`
+  (never from a dir the shell can write; boot refuses to start without a safe git).
 - **Packages** — bundled under `packages/`, cloned under `data/packages/`; loader
   is `src/chief/pkg/loader.py`. Discover with `chief-pkg` (`src/chief/pkg/cli.py`).
   Install/uninstall are **document-driven** — follow the package's `INSTALL.md`

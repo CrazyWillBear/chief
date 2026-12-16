@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.home import code_dir, enter_home, seed_instance
 from chief.install.update import sync_deps
@@ -22,6 +23,10 @@ if TYPE_CHECKING:  # the runtime import is lazy, inside amain.
     from chief.daemon import App
 
 logger = logging.getLogger(__name__)
+
+#: What the daemon can't run without: instance history. Others (uv for an
+#: update) are looked up the same safe way when first run, failing then.
+DAEMON_PROGRAMS = ("git",)
 
 
 async def report_restart(app: "App", instance_dir: Path) -> None:
@@ -102,6 +107,12 @@ async def amain() -> None:
     # Before anything reads a path: every instance path is relative to it.
     enter_home()
     instance_dir = Path.cwd()
+    # Before the first git: never one the shell could have planted.
+    try:
+        safebin.pin(DAEMON_PROGRAMS)
+    except safebin.NoSafeBinary as exc:
+        logger.error("refusing to start: %s", exc)
+        raise SystemExit(1) from None
     # Before the app is imported: a release too broken to import it still counts.
     check_pending(instance_dir, code_dir(), sync=sync_deps, restart=restart_daemon)
     try:

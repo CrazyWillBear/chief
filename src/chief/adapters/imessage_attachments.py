@@ -20,6 +20,7 @@ from pathlib import Path
 
 from chief.adapters.base import Message
 from chief.adapters.imessage_store import open_ro
+from chief.safebin import exe
 
 logger = logging.getLogger(__name__)
 
@@ -51,19 +52,11 @@ def _sips_convert(src: Path, dst: Path) -> bool:
     Returns:
         True if ``dst`` was written, False if ``sips`` failed or timed out.
     """
-    command = [
-        "sips",
-        "-s",
-        "format",
-        "jpeg",
-        "-Z",
-        str(MAX_EDGE),
-        str(src),
-        "--out",
-        str(dst),
-    ]
+    command = ["-s", "format", "jpeg", "-Z", str(MAX_EDGE), str(src), "--out", str(dst)]
     try:
-        done = subprocess.run(command, capture_output=True, timeout=30, check=False)
+        done = subprocess.run(
+            [exe("sips"), *command], capture_output=True, timeout=30, check=False
+        )
     except (OSError, subprocess.TimeoutExpired):
         logger.exception("sips could not convert %s", src)
         return False

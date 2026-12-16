@@ -24,6 +24,7 @@ from chief.install.update_guard import (
     read_pending,
     write_pending,
 )
+from chief.safebin import exe
 
 #: A cold sync downloads wheels, so it gets minutes.
 SYNC_TIMEOUT_SECONDS = 600.0
@@ -40,7 +41,7 @@ def sync_deps(repo_dir: Path) -> str | None:
     """
     try:
         result = subprocess.run(
-            ["uv", "sync", "--frozen"],
+            [exe("uv"), "sync", "--frozen"],
             cwd=repo_dir,
             timeout=SYNC_TIMEOUT_SECONDS,
             capture_output=True,

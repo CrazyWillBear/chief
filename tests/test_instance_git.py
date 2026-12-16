@@ -1,9 +1,14 @@
 """The instance history: a git repo committed per turn, restorable per file."""
 
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from chief import instance_git
+from chief.boot.walls import prepare_read_only
+from chief.config import Config
 from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_git import InstanceHistory
@@ -280,3 +285,75 @@ async def test_the_daemon_never_reads_the_shells_index(
     assert await history.commit_turn("t1", "note")
     # The shell's git status still sees the daemon's view.
     assert git(tmp_path, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("link", [".git", ".git/config", "dangling"])
+async def test_a_symlinked_git_or_git_entry_turns_history_off(
+    tmp_path: Path, link: str
+) -> None:
+    inst, elsewhere = tmp_path / "inst", tmp_path / "elsewhere"
+    inst.mkdir()
+    if link == ".git":
+        elsewhere.mkdir()
+        git(elsewhere, "init", "-q")
+        (inst / ".git").symlink_to(elsewhere / ".git")
+    elif link == ".git/config":
+        git(inst, "init", "-q")
+        elsewhere.mkdir()
+        (elsewhere / "config").write_text("[core]\n")
+        (inst / ".git" / "config").unlink()
+        (inst / ".git" / "config").symlink_to(elsewhere / "config")
+    else:
+        (inst / ".git").symlink_to(tmp_path / "nowhere")
+        # Boot walls .git before the history: a dangling link must not crash it.
+        prepare_read_only(Config(), inst)
+        assert not (tmp_path / "nowhere").exists()
+    history = InstanceHistory(inst)
+    await history.ensure()
+    assert history.problem is not None and "symlink" in history.problem
+    write(inst, "notes.md")
+    assert await history.commit_turn("t1", "x") is None
+    assert not (tmp_path / "nowhere").exists()
+
+
+async def test_leftover_git_locks_are_cleared_at_boot(tmp_path: Path) -> None:
+    await InstanceHistory(tmp_path).ensure()
+    # What a git killed at its timeout leaves behind.
+    for lock in ("chief-index.lock", "HEAD.lock", "refs/heads/master.lock"):
+        write(tmp_path, f".git/{lock}")
+    history = InstanceHistory(tmp_path)
+    await history.ensure()
+    write(tmp_path, "notes.md")
+    assert await history.commit_turn("t1", "note")
+    assert not list((tmp_path / ".git").rglob("*.lock"))
+
+
+async def test_a_timed_out_git_leaves_no_lock_behind(
+    tmp_path: Path, history: InstanceHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def killed(*args: Any, **kwargs: Any) -> Any:
+        # The lock a git killed mid-write leaves, then its timeout.
+        write(tmp_path, ".git/chief-index.lock")
+        raise subprocess.TimeoutExpired("git", 30)
+
+    monkeypatch.setattr(instance_git, "run_git", killed)
+    write(tmp_path, "notes.md")
+    assert await history.commit_turn("t1", "note") is None
+    assert not (tmp_path / ".git" / "chief-index.lock").exists()
+    monkeypatch.setattr(instance_git, "run_git", run_git)
+    assert await history.commit_turn("t1", "note")
+
+
+async def test_rollback_refuses_a_symlinked_wall_by_the_path_git_sees(
+    tmp_path: Path,
+) -> None:
+    inst, outside = tmp_path / "inst", tmp_path / "outside"
+    inst.mkdir()
+    outside.mkdir()
+    (inst / "linked").symlink_to(outside)
+    history = InstanceHistory(inst, walls=(inst / "linked",))
+    await history.ensure()
+    for path in ("linked", "LINKED/x.md"):
+        assert await history.rollback("HEAD", path) == (
+            f"error: {path} is read-only to the agent"
+        )

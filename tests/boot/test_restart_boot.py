@@ -67,7 +67,8 @@ async def test_restart_reboots_without_committing_or_checking(
     class SpyPopen(subprocess.Popen):  # type: ignore[type-arg]
         def __init__(self, args: Any, *rest: Any, **kwargs: Any) -> None:
             argv = [args] if isinstance(args, str | bytes) else args
-            spawned.append([str(part) for part in argv])
+            # The daemon spawns git by its absolute path; compare by name.
+            spawned.append([Path(str(argv[0])).name, *map(str, argv[1:])])
             super().__init__(args, *rest, **kwargs)
 
     # The SIGTERM below latches this process-wide flag, which would end every

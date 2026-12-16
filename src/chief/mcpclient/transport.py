@@ -8,6 +8,7 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamablehttp_client
 
 from chief.mcpclient.config import ServerConfig
+from chief.safebin import exe
 
 
 async def open_session(
@@ -26,14 +27,19 @@ async def open_session(
 
     Raises:
         ValueError: If the config has neither a url nor a command.
+        chief.safebin.NoSafeBinary: The command names a program with no copy
+            the shell couldn't have changed.
     """
     if config.url is not None:
         read, write, _ = await stack.enter_async_context(
             streamablehttp_client(config.url, headers=config.headers, auth=auth)
         )
     elif config.command:
+        program = config.command[0]
         params = StdioServerParameters(
-            command=config.command[0],
+            # The daemon runs it unsandboxed, so a bare name never comes from
+            # a PATH entry the shell can write.
+            command=program if "/" in program else exe(program),
             args=list(config.command[1:]),
             env=config.env,
             cwd=config.cwd,

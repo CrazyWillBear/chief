@@ -646,11 +646,38 @@ does not keep the model out, so two mechanisms do:
   with its own filter driver, and once tracked, git checking its status would
   run that driver outside the sandbox, so its gitlink is unstaged before every
   commit. Boot **fails closed** when the instance's `.git/config` sets
-  anything outside `core.*`, can't be read, or `.git` is a file (its real repo
-  may sit where the shell writes): history is off and the owner is told, until
-  the owner fixes it and restarts. `rollback` never restores a path behind the
-  walls, even from a forged commit. The seeding check in `home.py`
-  (`_shipped_before`) runs git in the code checkout with the same isolation.
+  anything outside `core.*`, can't be read, or `.git` is a file or a symlink,
+  or any entry directly inside it is a symlink (`instance_repo.untrusted`; any
+  of these can lead where the shell writes): history is off and the owner is
+  told, until the owner fixes it and restarts. Boot also clears every `*.lock`
+  a git killed at its 30s timeout left under `.git` (the single-instance lock
+  makes the daemon the only writer), and so does the timeout itself.
+  `rollback` never restores a path behind the walls, even from a forged
+  commit; a wall is matched both as written and resolved, so a symlinked one
+  still counts. The seeding check in `home.py` (`_shipped_before`) runs git in
+  the code checkout with the same isolation.
+- **What the daemon runs by name** (`safebin.py`). The service's first `PATH`
+  entry, `~/.local/bin`, is shell-writable, so a `git` planted there would run
+  unsandboxed. Boot pins `git` to an absolute path and **refuses to start**
+  (`no safe git`) when no copy sits where this user can't write: the resolved
+  file and every directory above it unwritable, e.g. a root-owned `/usr/bin`,
+  never `~/.local/bin` or a user-owned Homebrew. From then on every program
+  the daemon spawns by bare name goes through the same lookup: `git`, `uv`,
+  `osascript`, `sips`, the sandbox's own `env`/`bwrap`/`sandbox-exec`, and an
+  MCP server's bare `command`; one with no safe copy fails like a missing
+  program, loudly, when it is first run (`uv` is only needed by `update`, and
+  bootstrap.sh's Linux `uv` lands in `~/.local/bin`, so it isn't a boot
+  requirement: `update` then fails with `no safe uv`). That covers only the program named: what it runs in turn
+  by `PATH` (an `npx` server's `node`), and the `chief` launcher and the `uv`
+  the service itself starts from, stay shell-writable (Limits below).
+- **Two races stay open until #373.** The daemon's git still runs outside the
+  sandbox over a worktree the shell writes, so: (1) `rollback`'s
+  `git restore --worktree` can be raced by the shell swapping a directory for
+  a symlink mid-restore, and then writes wherever the daemon can write, walls
+  and `secrets/` included; (2) `git add -A` can be raced between its `lstat`
+  and `open` the same way, reading a file under `secrets/` into a blob the
+  shell can then read with `git show`. The fix is #373, running the daemon's
+  instance git inside the shell sandbox; it blocks the mini's migration (#369).
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through
