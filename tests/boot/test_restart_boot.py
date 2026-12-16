@@ -33,6 +33,12 @@ def _checkout_state() -> tuple[str, str]:
     return git("rev-parse", "HEAD"), git("status", "--porcelain")
 
 
+def _is_git_in(repo: Path, argv: list[str]) -> bool:
+    """Whether ``argv`` runs git in ``repo``, behind a sandbox wrapper or not."""
+    at = next((i for i, arg in enumerate(argv) if Path(arg).name == "git"), None)
+    return at is not None and argv[at + 1 : at + 3] == ["-C", str(repo.resolve())]
+
+
 async def test_restart_reboots_without_committing_or_checking(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -94,10 +100,9 @@ async def test_restart_reboots_without_committing_or_checking(
 
     assert execs == [True]
     # The instance repo commits on restart (slice 360); the code checkout never does.
-    in_instance = ["git", "-C", str(home.resolve())]
-    code = [a for a in spawned if a[:3] != in_instance]
+    code = [a for a in spawned if not _is_git_in(home, a)]
     assert not [a for a in code if {"pytest", "mypy", "commit"} & set(a)]
-    assert any("commit" in a for a in spawned if a[:3] == in_instance)
+    assert any("commit" in a for a in spawned if _is_git_in(home, a))
     notice = json.loads((home / "data/restart_notice.json").read_text())
     assert notice["reason"] == "e2e"
     assert _checkout_state() == before

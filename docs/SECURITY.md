@@ -693,6 +693,17 @@ does not keep the model out, so two mechanisms do:
   helper in the code checkout's own `.git/config`. The update's `uv sync`
   runs with `--no-config`, so no shell-written `uv.toml` can point it at
   another package index.
+- **The instance git is boxed** (`GitBox`, `tools/shell/sandbox.py`): it works
+  on files the shell can swap under it, so it runs inside the shell's sandbox.
+  `secrets/` and the blocked paths are hidden, there is no network and the
+  walls are read-only. Every call but `rollback`'s `git restore` sees the whole
+  instance read-only except `.git`; the restore sees the shell's walls with
+  `.git` writable. So a symlink swapped in mid-`git add` finds `secrets/`
+  hidden, and one swapped in mid-restore hits a read-only wall instead of
+  writing behind it. With the shell unsandboxed, git runs bare too. What is
+  left: a raced restore can still put history content inside `.git`. That
+  content is at most shell-authored, every instance git is boxed, and boot's
+  `core.*`-only config check still applies.
 - **What the daemon runs by name** (`safebin.py`). The service's first `PATH`
   entry, `~/.local/bin`, is shell-writable, so a `git` planted there would run
   unsandboxed. Boot pins `git` to an absolute path and **refuses to start**
@@ -721,14 +732,6 @@ does not keep the model out, so two mechanisms do:
   whose daemon user is in `admin` expect boot to **fail loud** (`no safe
   git`) until that user leaves the group. This path is unverified: CI runs on
   Linux, where the tests only fake the platform.
-- **Two races stay open until #373.** The daemon's git still runs outside the
-  sandbox over a worktree the shell writes, so: (1) `rollback`'s
-  `git restore --worktree` can be raced by the shell swapping a directory for
-  a symlink mid-restore, and then writes wherever the daemon can write, walls
-  and `secrets/` included; (2) `git add -A` can be raced between its `lstat`
-  and `open` the same way, reading a file under `secrets/` into a blob the
-  shell can then read with `git show`. The fix is #373, running the daemon's
-  instance git inside the shell sandbox; it blocks the mini's migration (#369).
 
 A sandbox can't tell *using* a key from *reading* it: a program allowed to use
 `~/.ssh/id_ed25519` can print it. So keys in a blocked folder are used through
