@@ -788,9 +788,9 @@ def test_approved_store_round_trips(tmp_path: Path) -> None:
     assert json.loads(path.read_text()) == ["self_edit", "send"]
 
 
-async def test_only_refusals_are_announced_on_an_imessage_thread() -> None:
-    """A "⚙ tool args" text per call is noise on a phone; other owner surfaces
-    still get it."""
+async def test_nothing_is_announced_on_an_imessage_thread() -> None:
+    """iMessage shows only approval cards (#367); other owner surfaces still get
+    the "⚙ tool args" line."""
     sent: list[tuple[str, str]] = []
 
     class _Adapter:
@@ -804,14 +804,14 @@ async def test_only_refusals_are_announced_on_an_imessage_thread() -> None:
     announce = channel_announcer(_Dispatcher(), lambda channel, thread: True)  # type: ignore[arg-type]
     await announce(ToolContext(thread_key="+15550001111", channel="imessage"), "⚙ x")
     await announce(ToolContext(thread_key="web:main", channel="web"), "⚙ y")
-    # A refusal is the exception: the owner wants to know chief tried.
+    # Refusals are muted too.
     denied = announce_text(ToolCall(id="1", name="rm_rf", arguments={}), denied=True)
     await announce(ToolContext(thread_key="+15550001111", channel="imessage"), denied)
-    assert sent == [("web:main", "⚙ y"), ("+15550001111", denied)]
+    assert sent == [("web:main", "⚙ y")]
     # Never to a non-owner thread, refusal or not.
     stranger = channel_announcer(_Dispatcher(), lambda channel, thread: False)  # type: ignore[arg-type]
     await stranger(ToolContext(thread_key="+15559990000", channel="imessage"), denied)
-    assert len(sent) == 2
+    assert len(sent) == 1
 
 
 def fixed_decider(verdict: Verdict | None, seen: list[str] | None = None) -> PreTool:
@@ -854,7 +854,6 @@ async def test_pre_tool_deny_refuses_without_a_card(tmp_path: Path) -> None:
     result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert result.startswith("error: the auto package refused tool 'gray'")
     assert questions == []
-    # Not the gate's refusal suffix, so iMessage (which keeps only those) stays quiet.
     assert announced == ["⚙ gray {} — denied by auto"]
     line = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])
     assert line["outcome"] == "hook:auto:deny"

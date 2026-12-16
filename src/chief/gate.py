@@ -4,9 +4,9 @@
 raises a card no hook can skip, where "always" counts as once. What core allows
 outright, approved tools, read-only tools and calls a saved scoped rule matches
 run with no hook. Only the rest reaches the packages' ``pre_tool`` hooks, and
-raises a card (``gate_surface``) if none decides it. A parked card (web threads)
-returns at once and its outcome arrives later; without a parker the call blocks
-for the answer.
+raises a card (``gate_surface``) if none decides it. A parked card (web and
+iMessage threads) returns at once and its outcome arrives later; without a parker
+the call blocks for the answer.
 
 "Always" saves a rule (``gate_policy``). A tool scoped by a package's ``scope``
 hook has its value read again after the card: if it moved, the call does not

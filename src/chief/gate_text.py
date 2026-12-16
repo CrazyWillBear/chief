@@ -24,7 +24,7 @@ from chief.provider.base import ToolCall
 # whole file body would otherwise flood the owner's channel.
 ANNOUNCE_ARG_LIMIT = 160
 
-# Marks a refusal; the announcer keeps these lines on channels that mute the rest.
+# Marks the gate's own refusal in an announce line.
 DENIED_SUFFIX = " — denied by the gate"
 
 ONCE_ONLY_NOTE = 'owner-only: "always" (❤️) counts as once and saves no rule'
@@ -62,8 +62,7 @@ def announce_text(
         call: The tool call being announced.
         denied: Whether the call is being refused.
         by: The package whose pre_tool hook refused it; its refusal gets its own
-            suffix, so a channel that keeps only the gate's refusals (iMessage)
-            stays quiet about it.
+            suffix.
 
     Returns:
         The notice, with the arguments truncated to ``ANNOUNCE_ARG_LIMIT``.

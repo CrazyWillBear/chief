@@ -115,7 +115,7 @@ button `POST`s `/approve` (`{id, answer, reason}`), which calls
 `approval_resolved` clears the card. A client that taps into a thread *after* a
 card was raised still sees it — `/events` replays
 `ApprovalBroker.pending(thread)` on connect — and an open card survives the
-transcript's re-renders. A web thread's gate card blocks no turn; see
+transcript's re-renders. A web or iMessage thread's gate card blocks no turn; see
 [SECURITY.md](./SECURITY.md#approvals--approvalspy).
 
 ### Serving
