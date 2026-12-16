@@ -10,13 +10,13 @@ import pytest
 from chief.audit import AuditLog
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import Config
-from chief.hooks.posttool import Annotate, Veto
+from chief.hooks.posttool import Veto
 from chief.provider.base import ToolCall
 from chief.screen import (
     CHUNK_CHARS,
     CHUNK_OVERLAP,
+    SCREEN_WITHHELD,
     SCREENED_TOOLS,
-    UNSCREENED_NOTE,
     Screen,
     screen_budget,
     tool_screen_hook,
@@ -163,17 +163,41 @@ async def test_tool_hook_skips_file_tools_and_empty_results() -> None:
     assert bodies == []
 
 
-async def test_tool_hook_passes_clean_and_banners_unavailable() -> None:
+def audited(screen_dir: Path) -> list[str]:
+    lines = (screen_dir / "audit.jsonl").read_text().splitlines()
+    rows = [json.loads(line) for line in lines]
+    return [r["why"] for r in rows if r["kind"] == "screen_withheld"]
+
+
+async def test_tool_hook_passes_clean_and_withholds_unavailable(
+    tmp_path: Path,
+) -> None:
     client, _ = typesafe_stub(scored(0.05))
     assert (
         await tool_screen_hook(make_screen(typesafe=client), 5.0)(call("shell"), "ok")
         is None
     )
-    down, _ = typesafe_stub(lambda state, qs: 500)
-    verdict = await tool_screen_hook(make_screen(typesafe=down), 5.0)(
-        call("spawn_agent"), "ok"
+    replies: list[int | None] = [500, None]
+
+    def flaky(state: dict[str, Any], qs: dict[str, Any]) -> dict[str, Any] | int:
+        return replies.pop(0) or scored(0.05)(state, qs)
+
+    flaky_client, _ = typesafe_stub(flaky)
+    screen = make_screen(
+        typesafe=flaky_client, audit=AuditLog(tmp_path / "audit.jsonl")
     )
-    assert verdict == Annotate(UNSCREENED_NOTE)
+    sent: list[str] = []
+
+    async def send(text: str) -> None:
+        sent.append(text)
+
+    screen.outage.attach(send)
+    hook = tool_screen_hook(screen, 5.0)
+    assert await hook(call("spawn_agent"), "ok") == Veto(SCREEN_WITHHELD)
+    assert await hook(call("spawn_agent"), "ok") is None
+    await screen.outage.drain()
+    assert audited(tmp_path) == ["unavailable"]
+    assert len(sent) == 2
 
 
 async def test_tool_hook_honours_configured_patterns() -> None:
@@ -195,15 +219,18 @@ def test_config_default_screen_tools_match_the_module_default() -> None:
     assert Config().typesafe_screen_tools == SCREENED_TOOLS
 
 
-async def test_tool_hook_any_raise_banners_instead_of_passing_silently() -> None:
-    screen = make_screen()
+async def test_tool_hook_any_raise_withholds_instead_of_passing(
+    tmp_path: Path,
+) -> None:
+    screen = make_screen(audit=AuditLog(tmp_path / "audit.jsonl"))
 
     async def broken(text: str, **kwargs: Any) -> Any:
         raise OSError("disk gone")
 
     screen.check = broken  # type: ignore[method-assign]
     verdict = await tool_screen_hook(screen, 5.0)(call("shell"), "ok")
-    assert verdict == Annotate(UNSCREENED_NOTE)
+    assert verdict == Veto(SCREEN_WITHHELD)
+    assert audited(tmp_path) == ["error"]
 
 
 async def test_malformed_injection_answer_falls_back_not_clean() -> None:
@@ -238,15 +265,18 @@ async def test_spend_record_failure_keeps_the_verdict() -> None:
     assert (verdict.source, verdict.flagged) == ("typesafe", True)
 
 
-async def test_tool_hook_timeout_banners_instead_of_passing_silently() -> None:
-    screen = make_screen()
+async def test_tool_hook_timeout_withholds_instead_of_passing(
+    tmp_path: Path,
+) -> None:
+    screen = make_screen(audit=AuditLog(tmp_path / "audit.jsonl"))
 
     async def slow(text: str, **kwargs: Any) -> Any:
         await asyncio.sleep(1)
 
     screen.check = slow  # type: ignore[method-assign]
     verdict = await tool_screen_hook(screen, 0.01)(call("shell"), "ok")
-    assert verdict == Annotate(UNSCREENED_NOTE)
+    assert verdict == Veto(SCREEN_WITHHELD)
+    assert audited(tmp_path) == ["timeout"]
 
 
 async def test_outage_notifies_once_and_on_recovery(tmp_path: Path) -> None:
