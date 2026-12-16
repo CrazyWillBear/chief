@@ -19,6 +19,7 @@ from chief.adapters.imessage_send import owner_send_guard
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
+from chief.agent.silent_tool import IMESSAGE_CHANNEL
 from chief.approvals import PENDING_NOTE
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
@@ -119,7 +120,8 @@ async def _build_agent_core(
             audit=gate.audit,
             context=context,
             ask=ask,
-            park=park if channel == WEB_CHANNEL else None,
+            # cli cards still block: cli has no tapback or reply.
+            park=park if channel in (WEB_CHANNEL, IMESSAGE_CHANNEL) else None,
             on_always=gate.allow_always,
             announce=announce if config.gate_announce and not subagent else None,
             pre_tool=pre_tool,
