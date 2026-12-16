@@ -2,14 +2,21 @@
 
 ``gate.never`` denies, ahead of everything. An owner-only call (``gate_rules``)
 raises a card no hook can skip, where "always" counts as once. What core allows
-outright, approved tools and read-only tools run with no hook. Only the rest
-reaches the packages' ``pre_tool`` hooks, and raises a card (``gate_surface``)
-if none decides it. A parked card (web threads) returns at once and its outcome
-arrives later; without a parker the call blocks for the answer.
+outright, approved tools, read-only tools and calls a saved scoped rule matches
+run with no hook. Only the rest reaches the packages' ``pre_tool`` hooks, and
+raises a card (``gate_surface``) if none decides it. A parked card (web threads)
+returns at once and its outcome arrives later; without a parker the call blocks
+for the answer.
+
+"Always" saves a rule (``gate_policy``). A tool scoped by a package's ``scope``
+hook has its value read again after the card: if it moved, the call does not
+run and a new card is raised.
 
 The ``shell`` tool's calls have no network. One that needs it comes back as
-``NeedsNetwork`` and is gated again, by the hooks and then a card, whatever the
-approved list says; a card the owner already approved for that call covers it.
+``NeedsNetwork`` and is gated again. A saved ``shell:`` rule for every part of
+the command grants it; otherwise the hooks and then a card decide, whatever the
+tool's name on the approved list says. A card the owner already approved for
+that call covers it.
 
 Everything behavioral lives in prompts — this file only enforces.
 """
@@ -19,36 +26,35 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from functools import partial
 
-from chief.approvals import Approval, Resolution, Settled
 from chief.audit import AuditLog
-from chief.gate_policy import Decision, GatePolicy
-from chief.gate_text import (
-    announce_text,
-    card_denied,
-    card_question,
-    hook_denied,
-    network_card_question,
-    never_denied,
-    pending_approved,
-    pending_denied,
-    pending_expired,
-    pending_text,
+from chief.gate_cards import (
+    AllowAlways,
+    AskApproval,
+    Carded,
+    CardFlow,
+    ParkApproval,
+    Settle,
 )
+from chief.gate_policy import Decision, GatePolicy
+from chief.gate_text import announce_text, hook_denied, never_denied
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Verdict
+from chief.hooks.scope import ScopeReader
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
 
 logger = logging.getLogger(__name__)
 
 
-AskApproval = Callable[[ToolContext, str], Awaitable[Approval]]
-# Finishes a parked call once its card closes; the text to wake the thread with.
-Settle = Callable[[int, Resolution], Awaitable[str | None]]
-# Parks a card (context, question by card number, settle); returns its number.
-ParkApproval = Callable[[ToolContext, Callable[[int], str], Settle], Awaitable[int]]
-AllowAlways = Callable[[str], None]
 Announce = Callable[[ToolContext, str], Awaitable[None]]
+
+__all__ = [
+    "Announce",
+    "AskApproval",
+    "GatedTools",
+    "ParkApproval",
+    "Settle",
+]
 
 
 class GatedTools:
@@ -67,34 +73,45 @@ class GatedTools:
         announce: Announce | None = None,
         pre_tool: PreTool | None = None,
         post_tool: PostTool | None = None,
+        scope: ScopeReader | None = None,
     ) -> None:
         """Wrap a shared registry for one session.
 
         Args:
             registry: The tool dispatcher the gate guards.
-            policy: The never/approved lists.
+            policy: The never/approved rules and tool scopes.
             audit: Log every call is recorded in.
             context: The session's thread, channel and subagent identity.
             ask: Raises an approval card and blocks for the answer.
             park: Raises a card without waiting; None blocks on ``ask``. Only
                 for a thread typed text can't answer: there an open card would
                 consume every later owner message.
-            on_always: Called with the tool name on an "always allow" answer.
+            on_always: Called with each rule an "always allow" answer saves.
             announce: Tells the owner's surface a call is starting; None is silent.
             pre_tool: Asks the packages' pre_tool hooks; None skips the seam.
             post_tool: Screens the result of a call that ran after its card,
                 outside the turn loop that screens the rest.
+            scope: Reads a package's scope hook; None reads no value.
         """
         self._registry = registry
         self._policy = policy
         self._audit = audit
         self._context = context
-        self._ask = ask
-        self._park = park
-        self._on_always = on_always or (lambda _name: None)
         self._announce = announce
         self._pre_tool = pre_tool
-        self._post_tool = post_tool
+        self._scope = scope
+        self._cards = CardFlow(
+            policy=policy,
+            context=context,
+            ask=ask,
+            park=park,
+            on_always=on_always or (lambda _rule: None),
+            post_tool=post_tool,
+            record=self._record,
+            run=partial(self._run, owner=True),
+            run_networked=self._run_networked,
+            scope_value=self._scope_value,
+        )
 
     def specs(self) -> list[ToolSpec]:
         """List the underlying registry's tool specs.
@@ -129,20 +146,24 @@ class GatedTools:
         rules = self._policy.rules
         call = rules.pin(call)  # judged, carded and recorded as what gets written
         if rule := rules.owner_only(call):
-            return await self._card(call, rule=rule)
+            return await self._cards.raise_card(Carded(call, rule=rule))
         if rules.allowed_outright(call):
             return await self._clear(call, "core:allow")
         if decision is Decision.APPROVED:
             return await self._clear(call, "list:approved")
         if call.name in self._read_only():
             return await self._clear(call, "read_only")
+        scope = await self._scope_value(call)
+        if saved := self._policy.saved_rule(call, scope):
+            return await self._clear(call, f"rule:{saved}")
         hooked = await self._ask_hooks(call)
         if hooked is None:
             # The card already shows the call; a second line would double it.
-            return await self._card(call)
+            return await self._cards.raise_card(Carded(call, scope=scope))
         package, verdict = hooked
         if verdict is Verdict.ASK:
-            return await self._card(call, via=package)
+            carded = Carded(call, via=package, scope=scope)
+            return await self._cards.raise_card(carded)
         self._record(call, f"hook:{package}:{verdict.value}")
         denied = verdict is Verdict.DENY
         await self._announce_call(call, denied=denied, by=package)
@@ -176,7 +197,11 @@ class GatedTools:
         return await self._registry.dispatch(call, context)
 
     async def _gate_network(self, call: ToolCall, cwd: str) -> str:
-        """Decide a network grant: the hooks, else a card; never the lists."""
+        """Decide a network grant: saved rules, the hooks, else a card."""
+        if self._policy.shell_allowed(call.arguments.get("command", "")):
+            self._record(call, "network:rule")
+            await self._announce_call(call, denied=False)
+            return await self._run_networked(call, cwd)
         hooked = await self._ask_hooks(call)
         if hooked is not None and hooked[1] is not Verdict.ASK:
             package, verdict = hooked
@@ -186,7 +211,15 @@ class GatedTools:
             if denied:
                 return hook_denied(call.name, package)
             return await self._run_networked(call, cwd)
-        return await self._card(call, via=hooked[0] if hooked else None, network=cwd)
+        via = hooked[0] if hooked else None
+        return await self._cards.raise_card(Carded(call, via=via, network=cwd))
+
+    async def _scope_value(self, call: ToolCall) -> str | None:
+        """Read a hook-scoped tool's value; None for any other or a failure."""
+        entry = self._policy.always_scope.get(call.name)
+        if entry is None or not entry.hook or self._scope is None:
+            return None
+        return await self._scope(entry.hook, call, self._context)
 
     async def _ask_hooks(self, call: ToolCall) -> tuple[str, Verdict] | None:
         """Ask the pre_tool hooks; None when there are none or all abstain."""
@@ -207,81 +240,6 @@ class GatedTools:
             await self._announce(self._context, text)
         except Exception:
             logger.exception("failed to announce tool call %s", call.name)
-
-    async def _card(
-        self,
-        call: ToolCall,
-        via: str | None = None,
-        rule: str | None = None,
-        network: str | None = None,
-    ) -> str:
-        """Card it (hook ``via`` asked, or owner-only by ``rule``): park or block.
-
-        ``network`` is the directory of a call carded for a network grant; an
-        "always" answer to that card counts as once, as on an owner-only one.
-        """
-        question = (
-            partial(card_question, call, once_only=rule is not None)
-            if network is None
-            else partial(network_card_question, call, network)
-        )
-        if self._park is None:
-            answer = await self._ask(self._context, question())
-            self._record_card(call, via, rule, answer.value, network)
-            if answer is Approval.DENY:
-                return card_denied(call.name)
-            # Unscreened here: the turn loop screens what a call returns.
-            return await self._approved(call, answer, rule, network)
-        self._record_card(call, via, rule, "pending", network)
-        card_id = await self._park(
-            self._context, question, partial(self._settle, call, via, rule, network)
-        )
-        return pending_text(card_id)
-
-    async def _settle(
-        self,
-        call: ToolCall,
-        via: str | None,
-        rule: str | None,
-        network: str | None,
-        card_id: int,
-        resolution: Resolution,
-    ) -> str | None:
-        """Finish a parked call: the message to wake its thread with, if any."""
-        if isinstance(resolution, Settled):
-            self._record_card(call, via, rule, resolution.value, network)
-            if resolution is Settled.WITHDRAWN:
-                return None  # chief withdrew it itself; nothing to tell
-            return pending_expired(card_id, call.name)
-        self._record_card(call, via, rule, resolution.verdict.value, network)
-        if resolution.verdict is Approval.DENY:
-            return pending_denied(card_id, call.name, resolution.reason)
-        result = await self._approved(call, resolution.verdict, rule, network)
-        if self._post_tool is not None:
-            result = await self._post_tool(call, result)
-        return pending_approved(card_id, call.name, result)
-
-    async def _approved(
-        self, call: ToolCall, answer: Approval, rule: str | None, network: str | None
-    ) -> str:
-        """Run a call its card approved; "always" saves only an ordinary card."""
-        if network is not None:
-            return await self._run_networked(call, network)
-        if answer is Approval.ALWAYS and rule is None:
-            self._on_always(call.name)
-        return await self._run(call, owner=True)
-
-    def _record_card(
-        self,
-        call: ToolCall,
-        via: str | None,
-        rule: str | None,
-        state: str,
-        network: str | None,
-    ) -> None:
-        scope = "" if network is None else "network:"
-        prefix = f"hook:{via}:ask+" if via else f"{rule}+" if rule else ""
-        self._record(call, f"{scope}{prefix}card:{state}")
 
     def _read_only(self) -> set[str]:
         return {spec.name for spec in self._registry.specs() if spec.read_only}

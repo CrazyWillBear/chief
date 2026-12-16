@@ -1,0 +1,171 @@
+"""The life of one approval card: raise it, then finish the call it answers.
+
+``gate.py`` decides which calls are carded. Here the card's question is built,
+it is parked or blocked on, and an approved call runs: "always" saving its
+rules first, and a hook-scoped call whose value moved carded again instead.
+"""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from functools import partial
+
+from chief.approvals import Approval, Resolution, Settled
+from chief.gate_policy import GatePolicy
+from chief.gate_text import (
+    card_denied,
+    card_question,
+    network_card_question,
+    pending_approved,
+    pending_denied,
+    pending_expired,
+    pending_text,
+    scope_changed,
+)
+from chief.hooks.posttool import PostTool
+from chief.provider.base import ToolCall
+from chief.tools import ToolContext
+
+AskApproval = Callable[[ToolContext, str], Awaitable[Approval]]
+# Finishes a parked call once its card closes; the text to wake the thread with.
+Settle = Callable[[int, Resolution], Awaitable[str | None]]
+# Parks a card (context, question by card number, settle); returns its number.
+ParkApproval = Callable[[ToolContext, Callable[[int], str], Settle], Awaitable[int]]
+AllowAlways = Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class Carded:
+    """A call on its card, and what was true when the card was raised.
+
+    Attributes:
+        call: The call awaiting approval.
+        via: The package whose pre_tool hook asked for the card.
+        rule: Why the call is owner-only, if it is; "always" then saves nothing.
+        network: The directory of a call carded for a network grant.
+        scope: What the tool's scope hook read for this card.
+    """
+
+    call: ToolCall
+    via: str | None = None
+    rule: str | None = None
+    network: str | None = None
+    scope: str | None = None
+
+
+@dataclass
+class CardFlow:
+    """Raises and finishes one session's cards.
+
+    Attributes:
+        policy: Says which rules "always" records.
+        context: The session's thread, channel and subagent identity.
+        ask: Raises a card and blocks for the answer.
+        park: Raises a card without waiting; None blocks on ``ask``.
+        on_always: Saves one rule.
+        post_tool: Screens the result of a call that ran after its parked card.
+        record: Writes a call's outcome to the audit log.
+        run: Runs a call the owner approved.
+        run_networked: Runs one with network, in the given directory.
+        scope_value: Reads a hook-scoped call's current value.
+    """
+
+    policy: GatePolicy
+    context: ToolContext
+    ask: AskApproval
+    park: ParkApproval | None
+    on_always: AllowAlways
+    post_tool: PostTool | None
+    record: Callable[[ToolCall, str], None]
+    run: Callable[[ToolCall], Awaitable[str]]
+    run_networked: Callable[[ToolCall, str], Awaitable[str]]
+    scope_value: Callable[[ToolCall], Awaitable[str | None]]
+
+    async def raise_card(self, carded: Carded) -> str:
+        """Card a call: park it, or block for the answer and finish it.
+
+        Args:
+            carded: The call and why it is carded.
+
+        Returns:
+            The pending notice for a parked card; else the call's outcome.
+        """
+        question = self._question(carded)
+        if self.park is None:
+            answer = await self.ask(self.context, question())
+            self._record(carded, answer.value)
+            if answer is Approval.DENY:
+                return card_denied(carded.call.name)
+            if moved := await self._moved(carded):
+                return await self.raise_card(moved)
+            # Unscreened here: the turn loop screens what a call returns.
+            return await self._approved(carded, answer)
+        self._record(carded, "pending")
+        card_id = await self.park(self.context, question, partial(self._settle, carded))
+        return pending_text(card_id)
+
+    def _question(self, carded: Carded) -> Callable[..., str]:
+        """Build the card's question, taking its number when it has one."""
+        call = carded.call
+        if carded.network is not None:
+            command = call.arguments.get("command", "")
+            saves = tuple(self.policy.shell_rules(command) or ())
+            return partial(network_card_question, call, carded.network, saves=saves)
+        if carded.rule is not None:
+            return partial(card_question, call, once_only=True)
+        saved = self.policy.rule_for(call, carded.scope)
+        return partial(card_question, call, saves=saved, no_scope=saved is None)
+
+    async def _moved(self, carded: Carded) -> Carded | None:
+        """The card to raise instead, if an approved call's scope changed."""
+        if carded.rule is not None or carded.network is not None:
+            return None
+        now = await self.scope_value(carded.call)
+        if now == carded.scope:
+            return None
+        self.record(carded.call, "scope:changed")
+        return Carded(carded.call, via=carded.via, scope=now)
+
+    async def _settle(
+        self, carded: Carded, card_id: int, resolution: Resolution
+    ) -> str | None:
+        """Finish a parked call: the message to wake its thread with, if any."""
+        name = carded.call.name
+        if isinstance(resolution, Settled):
+            self._record(carded, resolution.value)
+            if resolution is Settled.WITHDRAWN:
+                return None  # chief withdrew it itself; nothing to tell
+            return pending_expired(card_id, name)
+        self._record(carded, resolution.verdict.value)
+        if resolution.verdict is Approval.DENY:
+            return pending_denied(card_id, name, resolution.reason)
+        if moved := await self._moved(carded):
+            return scope_changed(card_id, name, await self.raise_card(moved))
+        result = await self._approved(carded, resolution.verdict)
+        if self.post_tool is not None:
+            result = await self.post_tool(carded.call, result)
+        return pending_approved(card_id, name, result)
+
+    async def _approved(self, carded: Carded, answer: Approval) -> str:
+        """Run a call its card approved; "always" saves its rules first.
+
+        An owner-only card saves none, and neither does a command that can't be
+        read or a hook-scoped call with no value.
+        """
+        call = carded.call
+        always = answer is Approval.ALWAYS
+        if carded.network is not None:
+            if always:
+                command = call.arguments.get("command", "")
+                for rule in self.policy.shell_rules(command) or ():
+                    self.on_always(rule)
+            return await self.run_networked(call, carded.network)
+        if always and carded.rule is None:
+            if (saved := self.policy.rule_for(call, carded.scope)) is not None:
+                self.on_always(saved)
+        return await self.run(call)
+
+    def _record(self, carded: Carded, state: str) -> None:
+        kind = "" if carded.network is None else "network:"
+        via, rule = carded.via, carded.rule
+        prefix = f"hook:{via}:ask+" if via else f"{rule}+" if rule else ""
+        self.record(carded.call, f"{kind}{prefix}card:{state}")
