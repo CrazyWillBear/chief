@@ -1,8 +1,18 @@
 """The ``withdraw_approval`` tool: chief takes back its own thread's cards."""
 
-from chief.approval_tools import register_withdraw_tool
+import json
+
+from chief.approval_tools import (
+    APPROVAL_RESULT,
+    CardOutcomes,
+    outcome_pair,
+    register_approval_result_tool,
+    register_withdraw_tool,
+)
 from chief.approvals import ApprovalBroker, Card, Settled
+from chief.gate_outcomes import Outcome, card_still_pending
 from chief.provider.base import ToolCall
+from chief.provider.images import SYNTHETIC_KEY
 from chief.tools import ToolContext, ToolRegistry
 
 
@@ -37,3 +47,59 @@ async def test_refuses_an_unknown_or_another_threads_card() -> None:
         result = await withdraw(registry, card_id, "cli:t")
         assert result == f"error: no pending approval #{card_id} in this thread"
     assert approvals.pending("cli:other") == [card]
+
+
+async def ask(registry: ToolRegistry, card_id: int, thread_key: str = "cli:t") -> str:
+    call = ToolCall(id="1", name=APPROVAL_RESULT, arguments={"card": card_id})
+    return await registry.dispatch(call, ToolContext(thread_key, "cli"))
+
+
+def _result_registry() -> tuple[ToolRegistry, ApprovalBroker, CardOutcomes]:
+    approvals, outcomes, registry = ApprovalBroker(), CardOutcomes(), ToolRegistry()
+    register_approval_result_tool(registry, approvals, outcomes)
+    return registry, approvals, outcomes
+
+
+def test_approval_result_is_a_read_only_tool() -> None:
+    registry, _, _ = _result_registry()
+    (spec,) = registry.specs()
+    assert spec.read_only and spec.parameters["required"] == ["card"]
+
+
+async def test_approval_result_answers_pending_recorded_and_unknown_cards() -> None:
+    registry, approvals, outcomes = _result_registry()
+    await approvals.park("cli:t", lambda n: "ok?", send)
+    outcomes.record("cli:t", 7, "approved #7: gray {} returned:\nran")
+    outcomes.record("cli:other", 8, "approved #8: secret")
+
+    assert await ask(registry, 1) == card_still_pending(1)
+    assert await ask(registry, 7) == "approved #7: gray {} returned:\nran"
+    for card_id in (8, 99):
+        assert await ask(registry, card_id) == (
+            f"error: no approval #{card_id} in this thread"
+        )
+
+
+async def test_approval_result_needs_a_thread() -> None:
+    registry, _, _ = _result_registry()
+    call = ToolCall(id="1", name=APPROVAL_RESULT, arguments={"card": 1})
+    assert await registry.dispatch(call) == (
+        "error: approval_result is not available here"
+    )
+
+
+def test_outcome_pair_is_a_synthetic_call_and_its_result() -> None:
+    asked, answer = outcome_pair(3, Outcome("approved", "approved #3: gray {}"))
+
+    (call,) = asked["tool_calls"]
+    assert asked["role"] == "assistant" and asked["content"] is None
+    assert call["function"]["name"] == APPROVAL_RESULT
+    assert json.loads(call["function"]["arguments"]) == {"card": 3}
+    assert call["id"].startswith("approval_3_")
+    assert asked[SYNTHETIC_KEY] == "approval #3 → approved"
+    assert answer["role"] == "tool" and answer["tool_call_id"] == call["id"]
+    assert answer["content"] == "approved #3: gray {}"
+    assert (
+        outcome_pair(3, Outcome("approved", "x"))[0]["tool_calls"][0]["id"]
+        != (call["id"])
+    )

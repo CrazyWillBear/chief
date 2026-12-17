@@ -1,8 +1,21 @@
-"""The ``withdraw_approval`` tool: chief takes back a call it no longer wants."""
+"""The approval tools: ``withdraw_approval`` and ``approval_result``.
 
+``approval_result`` is how a closed card's outcome reaches the model: a real,
+read-only tool, so a call to it that chief writes into the transcript
+(``outcome_pair``) is as legitimate to every provider as one the model made.
+"""
+
+from uuid import uuid4
+
+from chief.agent.model_call import assistant_message
+from chief.agent.timestamps import tool_message
 from chief.approvals import ApprovalBroker
-from chief.provider.base import ToolSpec
+from chief.gate_outcomes import Outcome, card_still_pending
+from chief.provider.base import Completion, ToolCall, ToolSpec
+from chief.provider.images import SYNTHETIC_KEY
 from chief.tools import Tool, ToolContext, ToolRegistry
+
+APPROVAL_RESULT = "approval_result"
 
 _SPEC = ToolSpec(
     name="withdraw_approval",
@@ -19,6 +32,97 @@ _SPEC = ToolSpec(
         "required": ["card_id"],
     },
 )
+
+_RESULT_SPEC = ToolSpec(
+    name=APPROVAL_RESULT,
+    description=(
+        "Look up a tool call of this thread that waited for owner approval: "
+        "still pending, or what it came to (approved and its result, denied and "
+        "why, expired, withdrawn). Use the number from 'waiting for owner "
+        "approval (#N)'. Chief also calls it for you when the card closes."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {"card": {"type": "integer", "description": "The N in #N."}},
+        "required": ["card"],
+    },
+    read_only=True,
+)
+
+
+class CardOutcomes:
+    """What each closed card came to, by thread."""
+
+    def __init__(self) -> None:
+        """Start with no outcomes."""
+        # ponytail: unbounded per process; cap or evict if cards ever run to
+        # the thousands between restarts.
+        self._texts: dict[int, tuple[str, str]] = {}
+
+    def record(self, thread_key: str, card_id: int, text: str) -> None:
+        """Remember how a card closed.
+
+        Args:
+            thread_key: The thread the card belongs to.
+            card_id: The card's number.
+            text: What the model is told about it.
+        """
+        self._texts[card_id] = (thread_key, text)
+
+    def get(self, thread_key: str, card_id: int) -> str | None:
+        """Look up a card's outcome.
+
+        Args:
+            thread_key: The thread asking; another thread's card reads as none.
+            card_id: The card's number.
+
+        Returns:
+            The outcome text, or None.
+        """
+        owner, text = self._texts.get(card_id, (None, ""))
+        return text if owner == thread_key else None
+
+
+def outcome_pair(card_id: int, outcome: Outcome) -> list[dict[str, object]]:
+    """Build the transcript messages that deliver a card's outcome.
+
+    Args:
+        card_id: The card's number.
+        outcome: How the card closed.
+
+    Returns:
+        An assistant message holding one ``approval_result`` call, marked
+        synthetic, then the stamped tool message answering it.
+    """
+    call = ToolCall(
+        f"approval_{card_id}_{uuid4().hex[:12]}", APPROVAL_RESULT, {"card": card_id}
+    )
+    asked = assistant_message(Completion(text="", tool_calls=(call,)))
+    asked[SYNTHETIC_KEY] = f"approval #{card_id} → {outcome.verdict}"
+    return [asked, tool_message(call.id, outcome.text)]
+
+
+def register_approval_result_tool(
+    registry: ToolRegistry, approvals: ApprovalBroker, outcomes: CardOutcomes
+) -> None:
+    """Register ``approval_result``.
+
+    Args:
+        registry: The registry to add the tool to.
+        approvals: Broker holding the open cards.
+        outcomes: What closed cards came to.
+    """
+
+    async def approval_result(card: int, context: ToolContext | None) -> str:
+        if context is None:
+            return f"error: {APPROVAL_RESULT} is not available here"
+        if (text := outcomes.get(context.thread_key, card)) is not None:
+            return text
+        if any(c.id == card for c in approvals.pending(context.thread_key)):
+            return card_still_pending(card)
+        return f"error: no approval #{card} in this thread"
+
+    registry.register(Tool(_RESULT_SPEC, approval_result, wants_context=True))
 
 
 def register_withdraw_tool(registry: ToolRegistry, approvals: ApprovalBroker) -> None:
