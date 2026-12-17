@@ -62,6 +62,17 @@ def _isolate_chief_home(
 
 
 @pytest.fixture(autouse=True)
+def _isolate_session_files(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep per-thread ``Settings.yaml`` writes out of the repo's own ``data/``."""
+    monkeypatch.setattr(
+        "chief.persistence.session_files.SESSIONS_DIR",
+        tmp_path_factory.mktemp("sessions"),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _isolate_update_marker(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep every test off a real pending update.
 

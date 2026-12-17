@@ -1,0 +1,132 @@
+"""Per-thread settings kept as a file: ``data/sessions/<thread>/Settings.yaml``.
+
+The thread key is percent-encoded into the directory name so no key can name a
+path outside the root. A bad file never breaks a thread: it is ignored, defaults
+apply, and the owner is told once (``take_problem``).
+"""
+
+import logging
+import shutil
+import urllib.parse
+from pathlib import Path
+
+import yaml
+
+from chief.config_history import write_private
+
+logger = logging.getLogger(__name__)
+
+SESSIONS_DIR = Path("data/sessions")
+SETTINGS_FILE = "Settings.yaml"
+KNOWN_KEYS = frozenset({"model"})
+
+
+def session_dir(thread_key: str, root: Path | None = None) -> Path:
+    """Return the directory holding a thread's files.
+
+    Args:
+        thread_key: The thread's key; percent-encoded into one path segment.
+        root: Parent directory; defaults to ``SESSIONS_DIR`` read at call time.
+
+    Returns:
+        The thread's directory (not created).
+
+    Raises:
+        ValueError: The key does not map to a direct child of the root.
+    """
+    root = SESSIONS_DIR if root is None else root
+    name = urllib.parse.quote(thread_key, safe="")
+    if name.startswith("."):
+        name = "%2E" + name[1:]
+    path = root / name
+    if path.resolve().parent != root.resolve():
+        raise ValueError(f"thread key {thread_key!r} escapes {root}")
+    return path
+
+
+class SessionFiles:
+    """Reads and writes each thread's ``Settings.yaml``, cached per process."""
+
+    def __init__(self, root: Path | None = None) -> None:
+        """Create the store.
+
+        Args:
+            root: Sessions directory; defaults to ``SESSIONS_DIR`` at use time.
+        """
+        self._root = root
+        self._cache: dict[str, dict[str, object]] = {}
+        self._problems: dict[str, str] = {}
+
+    def model(self, thread_key: str) -> str | None:
+        """Return the thread's model override, or None."""
+        value = self._settings(thread_key).get("model")
+        return value if isinstance(value, str) else None
+
+    def set(self, thread_key: str, key: str, value: object | None) -> None:
+        """Set a key (None clears it) and persist atomically.
+
+        Args:
+            thread_key: The thread.
+            key: A name in ``KNOWN_KEYS``.
+            value: The new value, or None to remove the key.
+
+        Raises:
+            ValueError: ``key`` is not a known setting.
+            OSError: The write failed; the old file and the cache are kept.
+        """
+        if key not in KNOWN_KEYS:
+            raise ValueError(f"unknown setting {key!r}")
+        path = session_dir(thread_key, self._root) / SETTINGS_FILE
+        settings = dict(self._settings(thread_key))
+        if value is None:
+            settings.pop(key, None)
+        else:
+            settings[key] = value
+        if settings or path.exists():
+            data = yaml.safe_dump(settings, sort_keys=True).encode()
+            write_private(path, data, 0o600)
+        self._cache[thread_key] = settings
+
+    def take_problem(self, thread_key: str) -> str | None:
+        """Return the thread's pending file problem once, then None."""
+        self._settings(thread_key)
+        return self._problems.pop(thread_key, None)
+
+    def remove(self, thread_key: str) -> None:
+        """Delete the thread's directory and forget it."""
+        shutil.rmtree(session_dir(thread_key, self._root), ignore_errors=True)
+        self._cache.pop(thread_key, None)
+        self._problems.pop(thread_key, None)
+
+    def _settings(self, thread_key: str) -> dict[str, object]:
+        if thread_key not in self._cache:
+            self._cache[thread_key] = self._load(thread_key)
+        return self._cache[thread_key]
+
+    def _load(self, thread_key: str) -> dict[str, object]:
+        path = session_dir(thread_key, self._root) / SETTINGS_FILE
+        reasons: list[str] = []
+        loaded: dict[str, object] = {}
+        try:
+            raw = yaml.safe_load(path.read_bytes())
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            raw, reasons = None, ["unreadable"]
+        except yaml.YAMLError:
+            raw, reasons = None, ["not valid YAML"]
+        if raw is not None and not isinstance(raw, dict):
+            reasons.append("not a mapping")
+        elif raw is not None:
+            for key, value in raw.items():
+                if key not in KNOWN_KEYS:
+                    reasons.append(f"unknown key {key!r}")
+                elif key == "model" and not (isinstance(value, str) and value):
+                    reasons.append("'model' must be a non-empty string")
+                else:
+                    loaded[key] = value
+        if reasons:
+            text = f"{path}: {'; '.join(reasons)} — ignored, defaults apply"
+            self._problems[thread_key] = text
+            logger.warning(text)
+        return loaded
