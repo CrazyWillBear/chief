@@ -56,7 +56,7 @@ through the adapter named on the `Message` that started it.
   method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
   settings columns, its base class, in `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
-  Per-thread settings live in `data/sessions/<percent-encoded thread>/Settings.yaml`
+  Per-thread settings live in `data/sessions/<percent-encoded thread>/Settings.yaml` (capitals escaped too, so case-only differences stay distinct on macOS)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
   manager's live default.
   A stored assistant message may carry a display-only `reasoning` key (the

@@ -14,6 +14,19 @@ def test_session_dir_round_trips_the_thread_key(key: str) -> None:
     assert unquote(session_dir(key).name) == key
 
 
+@pytest.mark.parametrize("key", ["web:Foo", "web:FOO", "a%2fB", "é:É"])
+def test_session_dir_round_trips_mixed_case_keys(key: str) -> None:
+    assert unquote(session_dir(key).name) == key
+
+
+def test_keys_differing_only_by_case_get_names_that_differ_case_insensitively(
+    tmp_path: Path,
+) -> None:
+    keys = ["web:Foo", "web:foo", "web:FOO", "a/b", "a%2fb", "a%2Fb"]
+    names = {session_dir(k, tmp_path).name.casefold() for k in keys}
+    assert len(names) == len(keys)
+
+
 @pytest.mark.parametrize("key", [".", "..", "a/b"])
 def test_session_dir_never_escapes_the_root(key: str, tmp_path: Path) -> None:
     path = session_dir(key, tmp_path)

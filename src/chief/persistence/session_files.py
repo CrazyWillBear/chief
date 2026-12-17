@@ -1,11 +1,14 @@
 """Per-thread settings kept as a file: ``data/sessions/<thread>/Settings.yaml``.
 
 The thread key is percent-encoded into the directory name so no key can name a
-path outside the root. A bad file never breaks a thread: it is ignored, defaults
-apply, and the owner is told once (``take_problem``).
+path outside the root; capitals are escaped as well so keys that differ only by
+case stay distinct on a case-insensitive disk. A bad file never breaks a
+thread: it is ignored, defaults apply, and the owner is told once
+(``take_problem``).
 """
 
 import logging
+import re
 import shutil
 import urllib.parse
 from pathlib import Path
@@ -20,12 +23,31 @@ SESSIONS_DIR = Path("data/sessions")
 SETTINGS_FILE = "Settings.yaml"
 KNOWN_KEYS = frozenset({"model"})
 
+# A percent escape (always upper-case hex) or a bare ASCII capital.
+_ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
+
+
+def _dir_name(thread_key: str) -> str:
+    """Encode a key so names differ even on a case-insensitive filesystem.
+
+    Percent-encoding leaves letters alone, so ``web:Foo`` and ``web:foo`` would
+    share a folder on macOS's default disk. Capitals are escaped too (``%46``);
+    escapes stay upper-case hex and every literal letter is lower-case, so two
+    distinct keys never collide when case is ignored.
+    """
+    quoted = urllib.parse.quote(thread_key, safe="")
+    return _ESCAPE_OR_CAPITAL.sub(
+        lambda m: m.group() if m.group().startswith("%") else f"%{ord(m.group()):02X}",
+        quoted,
+    )
+
 
 def session_dir(thread_key: str, root: Path | None = None) -> Path:
     """Return the directory holding a thread's files.
 
     Args:
-        thread_key: The thread's key; percent-encoded into one path segment.
+        thread_key: The thread's key; percent-encoded (capitals too) into one
+            path segment.
         root: Parent directory; defaults to ``SESSIONS_DIR`` read at call time.
 
     Returns:
@@ -35,7 +57,7 @@ def session_dir(thread_key: str, root: Path | None = None) -> Path:
         ValueError: The key does not map to a direct child of the root.
     """
     root = SESSIONS_DIR if root is None else root
-    name = urllib.parse.quote(thread_key, safe="")
+    name = _dir_name(thread_key)
     if name.startswith("."):
         name = "%2E" + name[1:]
     path = root / name
