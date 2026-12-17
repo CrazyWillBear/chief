@@ -68,7 +68,7 @@ async def test_turns_commit_and_rollback_restores(
         assert len(commits()) == baseline + 1
         assert commits()[0].endswith(" cli:t1: write v1")
         await say("just chat")
-        assert len(commits()) == baseline + 1
+        assert len(commits()) == baseline + 1, git("show", "--stat", "HEAD")
         await say("write v2")
         assert len(commits()) == baseline + 2
         sha = commits()[0].split()[0]

@@ -31,6 +31,7 @@ IGNORED = (
     ".cache/",
     "*_cache/",
     "node_modules/",
+    "data/playwright/profile/",
     *NEVER_RESTORED,
 )
 

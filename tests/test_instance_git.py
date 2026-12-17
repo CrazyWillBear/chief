@@ -518,3 +518,17 @@ async def test_only_the_restore_runs_in_the_restore_box(
     others = [line for line in ran if " restore " not in line]
     assert restores and all(line.startswith("restore ") for line in restores)
     assert others and all(line.startswith("commit ") for line in others)
+
+
+async def test_the_browser_profile_is_never_in_history(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, "data/playwright/profile/Cache/blob", "big")
+    write(tmp_path, "notes.md")
+    await history.commit_turn("t1", "one")
+    assert git(tmp_path, "ls-files", "data/playwright") == ""
+    # An older instance that already tracked it drops it on the next turn.
+    git(tmp_path, "add", "-f", "data/playwright/profile/Cache/blob")
+    write(tmp_path, "notes.md", "v2")
+    await history.commit_turn("t1", "two")
+    assert git(tmp_path, "ls-files", "data/playwright") == ""
