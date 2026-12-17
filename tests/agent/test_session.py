@@ -521,3 +521,51 @@ async def test_a_raising_turn_end_hook_still_returns_the_reply(
     manager = make_manager(provider, store, on_turn_end=boom)
     session = await manager.get_or_create("t1", "socket")
     assert (await session.run_turn("do it", noop_delta, "owner")).text == "ok"
+
+
+def _pair(card: int = 1) -> list[dict[str, Any]]:
+    call = {
+        "id": f"approval_{card}_x",
+        "type": "function",
+        "function": {"name": "approval_result", "arguments": f'{{"card": {card}}}'},
+    }
+    return [
+        {"role": "assistant", "content": None, "tool_calls": [call], "synthetic": "x"},
+        {"role": "tool", "tool_call_id": call["id"], "content": f"approved #{card}"},
+    ]
+
+
+async def test_an_outcome_turn_stores_the_pair_and_adds_no_user_message(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    seen: list[list[dict[str, Any]]] = []
+
+    async def before() -> None:
+        seen.append(await store.load("cli:t"))
+
+    session.queue_outcome(_pair())
+    result = await session.run_outcome_turn(noop_delta, "system", before=before)
+
+    assert result is not None and result.text == "noted"
+    unlabelled = {k: v for k, v in _pair()[0].items() if k != "synthetic"}
+    assert provider.calls[0][-2:] == [unlabelled, _pair()[1]]
+    assert [m["role"] for m in provider.calls[0]] == ["system", "assistant", "tool"]
+    assert seen == [_pair()], "the pair is stored before the turn is admitted"
+    assert await store.load("cli:t") == [
+        *_pair(),
+        {"role": "assistant", "content": "noted"},
+    ]
+
+
+async def test_an_outcome_turn_with_nothing_queued_does_nothing(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    session.queue_outcome(_pair())
+    await session.run_outcome_turn(noop_delta, "system")
+
+    assert await session.run_outcome_turn(noop_delta, "system") is None
+    assert len(provider.calls) == 1

@@ -16,16 +16,17 @@ Commit = Callable[[list[dict[str, Any]]], Awaitable[None]]
 
 
 async def refuse_over_budget(
-    commit: Commit, user: dict[str, Any], status: BudgetStatus
+    commit: Commit, opening: list[dict[str, Any]], status: BudgetStatus
 ) -> TurnResult:
-    """Record the owner's message and a refusal, for a spent budget.
+    """Record the turn's opening messages and a refusal, for a spent budget.
 
     Used when no downgrade model is configured; the turn never reaches the
     provider.
 
     Args:
         commit: Persists messages to the transcript.
-        user: The owner's message, already built and stamped like any turn's.
+        opening: The owner's message, already built and stamped like any turn's;
+            empty for a turn that has none.
         status: The exhausted budget status, quoted in the refusal.
 
     Returns:
@@ -35,7 +36,7 @@ async def refuse_over_budget(
         f"budget exhausted (${status.spent:.2f} of ${status.cap:.2f} this "
         "cycle) and no downgrade model is configured; not running this turn"
     )
-    await commit([user, {"role": "assistant", "content": text}])
+    await commit([*opening, {"role": "assistant", "content": text}])
     return TurnResult(text=text)
 
 
