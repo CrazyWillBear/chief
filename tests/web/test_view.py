@@ -20,6 +20,15 @@ def _assistant_call(call_id: str, name: str, args: dict[str, object]) -> dict[st
     }
 
 
+def test_a_synthetic_call_shows_its_cockpit_label_not_the_tool_name() -> None:
+    message = _assistant_call("a1", "approval_result", {"card": 3})
+    message["synthetic"] = "approval #3 → approved"
+
+    assert render_transcript([message]) == [
+        {"role": "tool", "call_id": "a1", "name": "approval #3 → approved"}
+    ]
+
+
 def test_render_transcript_interleaves_text_and_tool_rows() -> None:
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": "prompt"},
