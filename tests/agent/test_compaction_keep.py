@@ -83,6 +83,24 @@ def test_the_tail_never_starts_on_a_tool_result() -> None:
         assert kept.tail == [] or kept.tail[0]["role"] != "tool"
 
 
+def test_a_synthetic_pair_is_never_split_by_the_cut() -> None:
+    """The cut may land on the pair's tool result or on its call: either way
+    both halves go to the same side, as for a call the model made."""
+    pair = [{**step(1)[0], "synthetic": "approval #1 → approved"}, step(1)[1]]
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": "asked"},
+        *pair,
+        {"role": "assistant", "content": "noted"},
+    ]
+    for keep_recent in range(1, 5):
+        kept = split(messages, keep_recent=keep_recent)
+        if kept is None:
+            continue
+        assert (pair[0] in kept.tail) == (pair[1] in kept.tail)
+        assert (pair[0] in kept.old) == (pair[1] in kept.old)
+
+
 def test_parallel_results_are_not_split_from_their_call() -> None:
     calls = [
         {"id": name, "type": "function", "function": {"name": "t", "arguments": "{}"}}
