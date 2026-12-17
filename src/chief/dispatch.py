@@ -48,6 +48,7 @@ from chief.adapters.base import OWNER, SYSTEM, Adapter, Message, Requeue
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
+from chief.agent.session import Session
 from chief.approvals import ApprovalBroker
 from chief.bus import Event, EventBus
 from chief.hub import ObserverHub
@@ -358,6 +359,10 @@ class Dispatcher:
             pair: The synthetic assistant message and the tool result.
         """
         session = await self._manager.get_or_create(thread_key, channel)
+        # Recorded like any message the dispatcher holds, so a death before the
+        # turn runs still owes it after the reboot (``replay``).
+        message = Message(channel, SYSTEM, thread_key, "")
+        ticket = self.track(message)
         # Nothing awaited between the two: a turn that frees the lock takes
         # whatever is queued, and a second delivery then finds nothing to run.
         session.queue_outcome(pair)
@@ -369,9 +374,10 @@ class Dispatcher:
             call_id=pair[0]["tool_calls"][0]["id"],
         ):
             self.tapped(thread_key, frame)
-        await self._run_turn(
-            Message(channel, SYSTEM, thread_key, ""), NullTicket(), outcome=True
-        )
+        await self._run_turn(message, ticket, outcome=True, session=session)
+        ticket.done()
+        if self._restart is not None:
+            await self._restart.fire_if_requested()
 
     async def replay(self, message: Message, ticket: TurnTicket) -> None:
         """Run a message a death killed (see ``chief.restart.resume``).
@@ -391,7 +397,12 @@ class Dispatcher:
             )
             ticket.done()
             return
-        if (routed := await self._command(message, ticket)) is not None:
+        if message.sender == SYSTEM and not message.text:
+            # A recorded outcome: its pair is stored (or never was) and the turn
+            # it owes never ran; nothing else is ever recorded with no text.
+            await self._run_turn(message, ticket, outcome=True, resume=True)
+            ticket.done()
+        elif (routed := await self._command(message, ticket)) is not None:
             await self._ended(*routed)
         if self._restart is not None:
             await self._restart.fire_if_requested()
@@ -486,10 +497,18 @@ class Dispatcher:
         return resolve(channel, override, self._channel_defaults)
 
     async def _run_turn(
-        self, message: Message, ticket: TurnTicket, *, outcome: bool = False
+        self,
+        message: Message,
+        ticket: TurnTicket,
+        *,
+        outcome: bool = False,
+        resume: bool = False,
+        session: Session | None = None,
     ) -> None:
         adapter = self.adapter(message.channel)
-        session = await self._manager.get_or_create(message.thread_key, message.channel)
+        session = session or await self._manager.get_or_create(
+            message.thread_key, message.channel
+        )
         tk = message.thread_key
         # Absolute: ignores the sender, so owner-from-web is quiet here too.
         quiet = not self._audience(message.channel, tk)
@@ -547,6 +566,8 @@ class Dispatcher:
                     on_interim=on_interim,
                     on_reasoning=on_reasoning,
                     is_group=message.is_group,
+                    ticket=ticket,
+                    resume=resume,
                 )
             else:
                 result = await session.run_turn(

@@ -41,6 +41,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, for_model
+from chief.provider.images import SYNTHETIC_KEY
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -257,6 +258,8 @@ class Session:
         on_interim: OnInterim | None = None,
         on_reasoning: OnDelta | None = None,
         is_group: bool | None = None,
+        ticket: TurnTicket | None = None,
+        resume: bool = False,
     ) -> TurnResult | None:
         """Append the queued outcomes, then run a turn with no user message.
 
@@ -273,17 +276,21 @@ class Session:
             on_interim: Delivers an answer an injected message overtook.
             on_reasoning: Streams the model's thinking, display only.
             is_group: Whether the channel knows this is a group chat.
+            ticket: The turn's in-flight record, marked started with the turn.
+            resume: A boot's replay: with nothing queued, run the turn an
+                outcome stored before the restart still owes.
 
         Returns:
             The turn's result, or None when an earlier call already took the
-            queued outcomes.
+            queued outcomes (or, on resume, no outcome is waiting unanswered).
         """
         async with self._lock:
             opening, self._outcomes = self._outcomes, []
-            if not opening:
+            if opening:
+                await self._store.append(self.thread_key, opening)
+                self._messages.extend(opening)
+            elif not (resume and self._ends_on_outcome()):
                 return None
-            await self._store.append(self.thread_key, opening)
-            self._messages.extend(opening)
             if before is not None:
                 await before()
             return await self._admitted(
@@ -297,9 +304,17 @@ class Session:
                 None,
                 on_interim,
                 on_reasoning,
-                None,
+                ticket,
                 is_group,
             )
+
+    def _ends_on_outcome(self) -> bool:
+        """Whether the transcript ends on a synthetic call and its result."""
+        return (
+            len(self._messages) >= 2
+            and self._messages[-1]["role"] == "tool"
+            and bool(self._messages[-2].get(SYNTHETIC_KEY))
+        )
 
     async def _admitted(
         self,

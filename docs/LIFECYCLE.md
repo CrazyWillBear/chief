@@ -157,12 +157,17 @@ additionally early-returns on `sender == "owner"` to avoid double-waking.
    iMessage passes `fire_restart=False` and fires in its own worker instead.
 
 `Dispatcher.deliver_outcome` is how a parked approval's outcome reaches its
-thread. It queues a synthetic `approval_result` call plus its result on the
-session, which stores the pair once the thread's lock frees (never inside a
-running turn's tool round), fires any pending restart, then runs a turn with no
-user message. The call that just settled may have requested that restart, and
-the next turn's admission would otherwise block on it forever; the pair is
-already stored by then, so the first turn after the reboot sees it.
+thread. It records an empty system message in flight, queues a synthetic
+`approval_result` call plus its result on the session, which stores the pair
+once the thread's lock frees (never inside a running turn's tool round), fires
+any pending restart, then runs a turn with no user message, ends the record and
+fires any restart the turn itself requested. The call that just settled may have
+requested a restart, and the next turn's admission would otherwise block on it
+forever. A death after the pair is stored but before the turn runs leaves the
+record behind: the next boot's `replay` sees a system message with no text and
+runs the owed turn (`Session.run_outcome_turn(resume=True)`, which does nothing
+unless the transcript still ends on a synthetic pair). A death before the pair
+was stored loses the outcome (the queue is in memory); the record is dropped.
 
 `_run_turn` resolves the adapter from `message.channel`, gets or creates the
 session, wires `on_delta` → `adapter.send_delta`, and runs the turn. Error
@@ -318,7 +323,7 @@ pending notice, and once the card is answered, expired (48h) or withdrawn, `gate
 it outside the turn and delivers its outcome through
 `Dispatcher.deliver_outcome` as a tool result, never a user message. An
 approved `restart` therefore fires from that delivery, with the outcome already
-stored for the first turn after the reboot. Every other card (a gate card on cli,
+stored, and the boot replays the turn it still owes. Every other card (a gate card on cli,
 a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel (owner threads
 only — a non-owner thread's card goes to the cockpit plus a pointer on the
 owner's primary surface) and mirrors to any dashboard client tapped into that

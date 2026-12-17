@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -31,10 +32,12 @@ from chief.provider.base import (
     ToolSpec,
 )
 from chief.restart.controller import RestartController
+from chief.restart.inflight import InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.restart.test_inflight import boot
 
 
 class RecordingAdapter(Adapter):
@@ -738,6 +741,100 @@ async def test_deliver_outcome_runs_a_turn_with_no_user_message(
         "tool",
         "assistant",
     ]
+
+
+def make_inflight_dispatcher(
+    provider: FakeProvider,
+    store: MessageStore,
+    log: InflightLog,
+    restart: Any = None,
+) -> tuple[Dispatcher, RecordingAdapter]:
+    dispatcher = Dispatcher(
+        make_manager(provider, store), restart=restart, inflight=log
+    )
+    adapter = RecordingAdapter()
+    dispatcher.register(adapter)
+    return dispatcher, adapter
+
+
+async def test_a_restart_requested_during_an_outcome_turn_fires(
+    store: MessageStore,
+) -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    registry = ToolRegistry()
+
+    async def fake_restart() -> str:
+        controller.request()
+        return "restarting"
+
+    registry.register(
+        Tool(ToolSpec(name="restart", description="", parameters={}), fake_restart)
+    )
+    manager = SessionManager(
+        provider=FakeProvider([tool_turn("restart", {}), text_turn("done")]),
+        tools_factory=lambda thread, channel: registry,
+        store=store,
+        default_model="m",
+        system_prompt="s",
+        max_concurrent=4,
+        restart_gate=controller,
+    )
+    dispatcher = Dispatcher(manager, restart=controller)
+    dispatcher.register(RecordingAdapter())
+
+    await dispatcher.deliver_outcome("cli", "cli:t", _outcome())
+
+    assert fired == [True]
+
+
+async def test_a_recorded_outcome_is_replayed_after_a_restart(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    first, _ = make_inflight_dispatcher(
+        FakeProvider([]), store, InflightLog(tmp_path), restart=_PendingRestart()
+    )
+    with pytest.raises(_Exec):  # stored, then the restart it asked for
+        await first.deliver_outcome("cli", "cli:t", _outcome())
+
+    reboot = InflightLog(tmp_path)
+    provider = FakeProvider([text_turn("noted")])
+    dispatcher, adapter = make_inflight_dispatcher(provider, store, reboot)
+    await asyncio.gather(*await boot(dispatcher, reboot))
+
+    assert adapter.sent == [("cli:t", "noted")]
+    assert [m["role"] for m in await store.load("cli:t")] == [
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+    assert InflightLog(tmp_path).take_interrupted() == []
+
+
+async def test_a_finished_outcome_leaves_no_record(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    dispatcher, _ = make_inflight_dispatcher(
+        FakeProvider([text_turn("noted")]), store, InflightLog(tmp_path)
+    )
+
+    await dispatcher.deliver_outcome("cli", "cli:t", _outcome())
+
+    assert InflightLog(tmp_path).take_interrupted() == []
+
+
+async def test_a_recorded_outcome_whose_pair_never_got_stored_runs_no_turn(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    InflightLog(tmp_path).track("cli:t", "cli", "system", "")
+
+    reboot = InflightLog(tmp_path)
+    provider = FakeProvider([text_turn("never")])
+    dispatcher, adapter = make_inflight_dispatcher(provider, store, reboot)
+    await asyncio.gather(*await boot(dispatcher, reboot))
+
+    assert provider.calls == [] and adapter.sent == []
+    assert InflightLog(tmp_path).take_interrupted() == []
 
 
 async def test_deliver_outcome_ticks_the_tool_frame_with_the_cockpit_label(
