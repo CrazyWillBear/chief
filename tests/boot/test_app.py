@@ -731,7 +731,9 @@ async def test_system_prompt_carries_the_pending_note(
         await read_finals(streams, 1)
     finally:
         await shutdown(app, streams)
-    assert PENDING_NOTE.strip() in provider.calls[0][0]["content"]
+    prompt = provider.calls[0][0]["content"]
+    assert PENDING_NOTE.strip() in prompt
+    assert "approval_result" in prompt, "the outcome's one legitimate channel"
 
 
 def command_create(command: str) -> ToolCall:

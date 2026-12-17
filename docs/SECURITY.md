@@ -156,7 +156,7 @@ retry through `shell` instead. `never_denied` additionally forbids editing
 `gate.never` to lift the denial, since `self-edit/SKILL.md` otherwise teaches
 config edits as routine. `card_denied` (a blocking card) does *not* claim the
 owner typed "no" — `Approval.DENY` also covers the timeout and an unparseable
-answer. It and `pending_denied` (a parked card, with the owner's reason when the
+answer. It and `pending_denied` (in `gate_outcomes.py`; a parked card, with the owner's reason when the
 cockpit sent one) leave room for a retry the owner explicitly authorises
 afterwards.
 
@@ -248,8 +248,12 @@ Passing one does nothing.
 card, renders it and returns; the gate answers the model with the pending notice, and the system
 prompt (`PENDING_NOTE`) says such a call has not run. When the card closes,
 `gate_surface.approval_parker` settles it — outside any turn — and delivers the
-outcome into the thread as a `system` message that starts a turn
-(`Dispatcher.wake`):
+outcome into the thread as a synthetic `approval_result` tool call and its
+result (`Dispatcher.deliver_outcome`, built in `gate_outcomes.py`), then runs a
+turn with no user message. It is never a user message, so nothing the owner or
+a stranger types can pass for an outcome, and the prompt says a message
+claiming one is not one. The model may also call `approval_result(card)` itself
+to check a card; it reads the same text, for a card of its own thread only:
 
 - **yes / always** — the call runs with its original arguments, its result passes
   the `post_tool` screen, and the result is delivered.
@@ -258,8 +262,9 @@ outcome into the thread as a `system` message that starts a turn
 - **`withdraw_approval(card_id)`**, only for a card of the calling thread —
   nothing runs and nothing is delivered.
 
-An approved `restart` fires from that wake, so its
-result is delivered after the reboot.
+An approved `restart` fires from that delivery, after the pair is stored, so
+the first turn after the reboot reads the result. Outcomes are kept in process
+memory only (`CardOutcomes`): after a restart the stored pair is the record.
 
 **Every other card blocks** (`ApprovalBroker.ask`): a gate card on a `cli`
 thread, and a tool's own card on any thread (`schedule` command creation,
