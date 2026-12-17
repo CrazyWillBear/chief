@@ -7,7 +7,7 @@ from chief.agent.model_tools import register_switch_model_tool
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
-from tests.fakes import FakeProvider
+from tests.fakes import FakeProvider, disk_settings
 
 CTX = ToolContext(thread_key="cli:t", channel="cli")
 
@@ -44,7 +44,7 @@ async def test_switch_model_sets_the_thread_override(
     result = await registry.dispatch(switch_call("opus"), context=CTX)
     assert "opus" in result
     assert "next turn" in result
-    assert await store.model_override("cli:t") == "opus"
+    assert disk_settings("cli:t").get("model") == "opus"
 
 
 async def test_switch_model_rejects_a_name_that_routes_nowhere(
@@ -55,7 +55,7 @@ async def test_switch_model_rejects_a_name_that_routes_nowhere(
     result = await registry.dispatch(switch_call("sonnet"), context=CTX)
     assert result.startswith("error:")
     assert "opus" in result
-    assert await store.model_override("cli:t") is None, "must not persist"
+    assert disk_settings("cli:t").get("model") is None, "must not persist"
 
 
 async def test_switch_model_needs_a_session_context(store: MessageStore) -> None:

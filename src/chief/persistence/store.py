@@ -49,7 +49,7 @@ class MessageStore(SessionSettings):
             return row is not None
 
     async def list_sessions(self) -> list[dict[str, Any]]:
-        """List every thread with its channel, model, message count and activity.
+        """List every thread with its channel, message count and activity.
 
         Returns:
             One dict per thread, newest activity first; a thread with no
@@ -60,7 +60,6 @@ class MessageStore(SessionSettings):
                 select(
                     SessionRow.thread_key,
                     SessionRow.channel,
-                    SessionRow.model_override,
                     SessionRow.created_at,
                     func.count(MessageRow.id),
                     func.max(MessageRow.created_at),
@@ -72,11 +71,10 @@ class MessageStore(SessionSettings):
                 {
                     "thread": thread_key,
                     "channel": channel,
-                    "model": model,
                     "count": count,
                     "last": (last or created).isoformat(),
                 }
-                for thread_key, channel, model, created, count, last in rows
+                for thread_key, channel, created, count, last in rows
             ]
         sessions.sort(key=lambda item: item["last"], reverse=True)
         return sessions

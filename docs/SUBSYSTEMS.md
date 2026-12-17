@@ -53,9 +53,9 @@ fails closed twice, and with no password **no HTTP listener is built at all**.
 
 ### Buffer switcher
 
-Server side, `store.list_sessions()` returns `{thread, channel, model, count,
+Server side, `manager.list_sessions()` returns `{thread, channel, model, count,
 last}` per thread, newest-activity first, falling back to creation time for empty
-threads.
+threads. `model` is the thread's override, null on the default.
 
 Client side: buffers get an index number and a channel badge for non-web threads.
 A `×` kill control appears **only** for web buffers that aren't `web:main`.

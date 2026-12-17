@@ -31,7 +31,13 @@ from chief.provider.openrouter import OpenRouterProvider
 from chief.provider.router import RouterProvider
 from chief.provider.sampling import SamplingPolicy
 from chief.tools.shell.service import GUARD_REFUSED_EXIT_CODE
-from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
+from tests.fakes import (
+    CapturingAdapter,
+    FakeProvider,
+    disk_settings,
+    text_turn,
+    tool_turn,
+)
 from tests.provider.test_sampling import Backend, refuse_effort_except
 
 Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
@@ -425,7 +431,7 @@ async def test_switch_model_is_gated_and_persists_the_override(
         send_frame(streams, "yes 1", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "switched"
-        assert await app.store.model_override("cli:t1") == "opus"
+        assert disk_settings("cli:t1").get("model") == "opus"
     finally:
         await shutdown(app, streams)
 

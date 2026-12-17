@@ -20,7 +20,7 @@ from chief.persistence.store import MessageStore
 from chief.provider.base import ProviderError
 from chief.tools import ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, disk_settings, text_turn
 from tests.test_dispatch import RecordingAdapter
 
 
@@ -145,16 +145,49 @@ async def test_model_command_shows_and_sets_with_persistence(
     factory = make_session_factory(engine)
     provider = FakeProvider([text_turn("ok")])
     commands, manager, *_ = make_commands(provider, store, factory)
-    assert await commands.run(msg("/model")) == "model: default-model"
+    assert await commands.run(msg("/model")) == "model: default-model (default)"
     reply = await commands.run(msg("/model big/model"))
     assert reply == "model set to big/model for this thread"
     session = await manager.get_or_create("cli:t", "cli")
     assert session.model == "big/model"
+    assert disk_settings("cli:t") == {"model": "big/model"}
+    assert await commands.run(msg("/model")) == "model: big/model (this thread)"
 
     # A fresh manager (daemon restart) resumes the override from disk.
     commands2, manager2, *_ = make_commands(provider, store, factory)
     resumed = await manager2.get_or_create("cli:t", "cli")
     assert resumed.model == "big/model"
+
+
+async def _noop_delta(text: str) -> None:
+    pass
+
+
+async def test_model_default_clears_the_override_and_follows_the_live_default(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    provider = FakeProvider([text_turn("1"), text_turn("2"), text_turn("3")])
+    commands, manager, *_ = make_commands(provider, store, factory)
+
+    async def turn() -> None:
+        session = await manager.get_or_create("cli:t", "cli")
+        await session.run_turn("hi", _noop_delta, sender="owner")
+
+    await commands.run(msg("/model opus"))
+    await turn()
+    assert provider.models[-1] == "opus"
+
+    reply = await commands.run(msg("/model default"))
+    assert reply == "model reset to default (default-model) for this thread"
+    assert "model" not in disk_settings("cli:t")
+    await turn()
+    assert provider.models[-1] == "default-model"
+
+    manager.set_default_model("y")
+    await turn()
+    assert provider.models[-1] == "y"
+    assert await commands.run(msg("/model")) == "model: y (default)"
 
 
 async def test_effort_command_shows_sets_and_clears_the_thread_level(

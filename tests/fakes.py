@@ -15,6 +15,7 @@ import httpx
 import yaml
 
 from chief.adapters.base import Adapter
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.provider.base import (
     DEFAULT_SAMPLING,
     Completion,
@@ -24,7 +25,6 @@ from chief.provider.base import (
     ToolCall,
     ToolSpec,
 )
-from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.typesafe import TypeSafeClient
 
 #: One scripted model call: the events it streams, or the error it raises.
