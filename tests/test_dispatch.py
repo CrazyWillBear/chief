@@ -1,6 +1,7 @@
 """Dispatcher routing: approvals first, strangers dropped, bus publishing."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
@@ -32,7 +33,7 @@ from chief.provider.base import (
     ToolSpec,
 )
 from chief.restart.controller import RestartController
-from chief.restart.inflight import InflightLog
+from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
@@ -821,6 +822,44 @@ async def test_a_finished_outcome_leaves_no_record(
     await dispatcher.deliver_outcome("cli", "cli:t", _outcome())
 
     assert InflightLog(tmp_path).take_interrupted() == []
+
+
+class _FailingSend(RecordingAdapter):
+    async def send(self, thread_key: str, text: str) -> None:
+        raise RuntimeError("send failed")
+
+
+async def test_a_failed_outcome_turn_ends_its_record(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    dispatcher, _ = make_inflight_dispatcher(
+        FakeProvider([text_turn("noted")]), store, InflightLog(tmp_path)
+    )
+    dispatcher.register(_FailingSend())
+
+    with pytest.raises(RuntimeError, match="send failed"):
+        await dispatcher.deliver_outcome("cli", "cli:t", _outcome())
+
+    assert InflightLog(tmp_path).take_interrupted() == []
+
+
+async def test_a_failed_replayed_outcome_ends_its_record(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    first, _ = make_inflight_dispatcher(
+        FakeProvider([]), store, InflightLog(tmp_path), restart=_PendingRestart()
+    )
+    with pytest.raises(_Exec):
+        await first.deliver_outcome("cli", "cli:t", _outcome())
+
+    reboot = InflightLog(tmp_path)
+    dispatcher, _ = make_inflight_dispatcher(
+        FakeProvider([text_turn("noted")]), store, reboot
+    )
+    dispatcher.register(_FailingSend())
+    await asyncio.gather(*await boot(dispatcher, reboot))  # resume logs the error
+
+    assert json.loads((tmp_path / INFLIGHT_FILE).read_text()) == {}
 
 
 async def test_a_recorded_outcome_whose_pair_never_got_stored_runs_no_turn(

@@ -374,8 +374,7 @@ class Dispatcher:
             call_id=pair[0]["tool_calls"][0]["id"],
         ):
             self.tapped(thread_key, frame)
-        await self._run_turn(message, ticket, outcome=True, session=session)
-        ticket.done()
+        await self._ended(message, ticket, outcome=True, session=session)
         if self._restart is not None:
             await self._restart.fire_if_requested()
 
@@ -400,8 +399,7 @@ class Dispatcher:
         if message.sender == SYSTEM and not message.text:
             # A recorded outcome: its pair is stored (or never was) and the turn
             # it owes never ran; nothing else is ever recorded with no text.
-            await self._run_turn(message, ticket, outcome=True, resume=True)
-            ticket.done()
+            await self._ended(message, ticket, outcome=True, resume=True)
         elif (routed := await self._command(message, ticket)) is not None:
             await self._ended(*routed)
         if self._restart is not None:
@@ -447,11 +445,11 @@ class Dispatcher:
             return outcome, rewritten
         return message, ticket
 
-    async def _ended(self, message: Message, ticket: TurnTicket) -> None:
+    async def _ended(self, message: Message, ticket: TurnTicket, **turn: Any) -> None:
         """Run the turn, then end its record."""
         # Ended after the reply is sent, so a death mid-send still wakes the thread.
         try:
-            await self._run_turn(message, ticket)
+            await self._run_turn(message, ticket, **turn)
         except Exception:
             ticket.done()
             raise
