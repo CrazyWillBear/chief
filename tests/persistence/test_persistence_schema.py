@@ -96,6 +96,8 @@ async def test_a_sessions_table_from_before_effort_gains_it(tmp_path: Path) -> N
     assert await store.effort_override("cli:t") is None
     await store.set_effort_override("cli:t", "high")
     assert await store.effort_override("cli:t") == "high"
+    # The legacy model_override column is no longer mapped; inserts must cope.
+    assert await store.ensure_session("cli:new", "cli")
     await engine.dispose()
 
 

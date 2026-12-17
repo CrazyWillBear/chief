@@ -12,8 +12,10 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+import yaml
 
 from chief.adapters.base import Adapter
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.provider.base import (
     DEFAULT_SAMPLING,
     Completion,
@@ -100,6 +102,14 @@ class FakeProvider:
             raise turn
         for event in turn:
             yield event
+
+
+def disk_settings(thread_key: str) -> dict[str, object]:
+    """A thread's ``Settings.yaml`` as written to disk; ``{}`` when absent or empty."""
+    path = session_dir(thread_key) / SETTINGS_FILE
+    if not path.exists():
+        return {}
+    return yaml.safe_load(path.read_bytes()) or {}
 
 
 def text_turn(text: str) -> list[ProviderEvent]:

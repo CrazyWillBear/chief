@@ -97,7 +97,7 @@ def build_web_app(
         return response
 
     async def sessions(request: Request) -> Response:
-        rows = await store.list_sessions()
+        rows = await manager.list_sessions()
         for row in rows:
             # ponytail: one stream_policy query per row; fine at LAN single-owner
             # scale (a handful of threads). Fold into list_sessions if it grows.

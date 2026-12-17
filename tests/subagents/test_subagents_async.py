@@ -23,7 +23,13 @@ from chief.restart.controller import RestartController
 from chief.subagents.notices import take_notices, write_notices
 from chief.subagents.pool import SubagentPool
 from tests.boot.test_app import boot, make_config, shutdown
-from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
+from tests.fakes import (
+    CapturingAdapter,
+    FakeProvider,
+    disk_settings,
+    text_turn,
+    tool_turn,
+)
 from tests.peers.test_peers import Ticks, owner, running, user_texts
 
 SUB = "sub:cli:a:abc123"
@@ -511,7 +517,7 @@ async def test_a_subagent_cannot_act_as_its_parent_through_native_tools(
         await until(lambda: len(sub_calls(provider)) >= 2)
         result = tool_results(sub_calls(provider)[1])[-1]
         assert result == "error: switch_model needs a session context"
-        assert await app.store.model_override("cli:a") is None
+        assert disk_settings("cli:a").get("model") is None
 
 
 async def test_pre_restart_hooks_run_before_the_exec_and_cannot_block_it() -> None:
