@@ -67,11 +67,23 @@ def announce_text(
     Returns:
         The notice, with the arguments truncated to ``ANNOUNCE_ARG_LIMIT``.
     """
+    suffix = (f" — denied by {by}" if by else DENIED_SUFFIX) if denied else ""
+    return f"⚙ {call_text(call)}{suffix}"
+
+
+def call_text(call: ToolCall) -> str:
+    """Name a call and its arguments on one line.
+
+    Args:
+        call: The tool call.
+
+    Returns:
+        ``name {args}``, the JSON arguments cut at ``ANNOUNCE_ARG_LIMIT``.
+    """
     arguments = json.dumps(call.arguments, default=str)
     if len(arguments) > ANNOUNCE_ARG_LIMIT:
         arguments = arguments[:ANNOUNCE_ARG_LIMIT] + "…"
-    suffix = (f" — denied by {by}" if by else DENIED_SUFFIX) if denied else ""
-    return f"⚙ {call.name} {arguments}{suffix}"
+    return f"{call.name} {arguments}"
 
 
 def pending_text(card_id: int) -> str:
