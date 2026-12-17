@@ -13,6 +13,7 @@ from chief.provider.base import (
     Sampling,
     TextDelta,
     ToolSpec,
+    for_model,
 )
 from chief.provider.openrouter import OpenRouterProvider
 
@@ -315,6 +316,27 @@ async def test_request_payload_carries_tools_auth_and_usage() -> None:
     assert payload["stream"] is True
     assert payload["usage"] == {"include": True}
     assert payload["tools"][0]["function"]["name"] == "echo"
+
+
+async def test_payload_carries_a_synthetic_pair_unlabelled() -> None:
+    call = {
+        "id": "approval_1_x",
+        "type": "function",
+        "function": {"name": "approval_result", "arguments": '{"card": 1}'},
+    }
+    stored: list[dict[str, Any]] = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": None, "tool_calls": [call], "synthetic": "x"},
+        {"role": "tool", "tool_call_id": "approval_1_x", "content": "approved #1"},
+    ]
+    requests: list[httpx.Request] = []
+    provider = make_provider([delta_chunk({"content": "ok"})], requests)
+    async for _ in provider.stream(model="m", messages=for_model(stored), tools=[]):
+        pass
+    sent = json.loads(requests[0].content)["messages"]
+    assert sent[1] == {"role": "assistant", "content": None, "tool_calls": [call]}
+    assert sent[2] == stored[2]
+    assert "synthetic" not in requests[0].content.decode()
 
 
 @pytest.mark.parametrize(

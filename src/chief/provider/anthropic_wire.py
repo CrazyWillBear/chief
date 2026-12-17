@@ -112,7 +112,7 @@ def _turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             else:
                 turns.append({"role": "user", "content": [result]})
         elif message["role"] == "assistant" and message.get("tool_calls"):
-            turns.append({"role": "assistant", "content": _assistant_blocks(message)})
+            _add_assistant(turns, message)
         elif message["role"] == "user" and turns and _is_result_turn(turns[-1]):
             # A message injected mid-turn follows the tool results; the API
             # refuses two consecutive user turns, so it joins theirs.
@@ -124,6 +124,19 @@ def _turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             content = _blocks(message.get("content") or EMPTY_TURN)
             turns.append({"role": message["role"], "content": content})
     return turns
+
+
+def _add_assistant(turns: list[dict[str, Any]], message: dict[str, Any]) -> None:
+    blocks = _assistant_blocks(message)
+    if not turns or turns[-1]["role"] != "assistant":
+        turns.append({"role": "assistant", "content": blocks})
+        return
+    # chief's own approval_result call follows the model's last reply; the API
+    # refuses two assistant turns in a row, so the call joins that one.
+    content = turns[-1]["content"]
+    if isinstance(content, str):
+        content = [{"type": "text", "text": content}]
+    turns[-1]["content"] = [*content, *blocks]
 
 
 def _blocks(content: Any) -> Any:
