@@ -12,10 +12,18 @@ the owner notices it. Only an owner answer resolves a card (the dispatcher's
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Any
 
-from chief.adapters.base import SYSTEM, Message
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
-from chief.approvals import Answer, Approval, ApprovalBroker, Card, SendCard
+from chief.approval_tools import CardOutcomes, outcome_pair
+from chief.approvals import (
+    Answer,
+    Approval,
+    ApprovalBroker,
+    Card,
+    SendCard,
+    Settled,
+)
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import Announce, AskApproval, ParkApproval, Settle
 from chief.policy import Audience
@@ -23,6 +31,8 @@ from chief.tools import ToolContext
 
 logger = logging.getLogger(__name__)
 
+# Stores a closed card's outcome pair in (channel, thread) and runs its turn.
+DeliverOutcome = Callable[[str, str, list[dict[str, Any]]], Awaitable[None]]
 # Tells the owner a card is waiting in a thread they can't answer on.
 Pointer = Callable[[str], Awaitable[None]]
 
@@ -181,20 +191,23 @@ def approval_asker(
 def approval_parker(
     dispatcher: Dispatcher,
     approvals: ApprovalBroker,
-    wake: Callable[[Message], Awaitable[None]],
+    outcomes: CardOutcomes,
+    deliver: DeliverOutcome,
     audience: Audience | None = None,
     pointer: Pointer | None = None,
 ) -> ParkApproval:
     """Build the non-blocking card path the gate takes on web and iMessage threads.
 
     The card reaches the owner as :func:`approval_asker`'s does. When it closes,
-    the call is settled and any outcome is delivered into the card's thread (a
-    subagent's card: its parent's) as a system message.
+    the call is settled, its outcome recorded for ``approval_result`` and
+    delivered into the card's thread (a subagent's card: its parent's) as a
+    synthetic tool result, never as a message the owner could have typed.
 
     Args:
         dispatcher: Taps web clients and resolves channel adapters.
         approvals: Broker holding the open cards.
-        wake: Runs the outcome message as a turn.
+        outcomes: Where each closed card's outcome is kept for ``approval_result``.
+        deliver: Stores the outcome pair in the thread and runs the turn it owes.
         audience: Tells whether a thread's surface is the owner's; None treats
             every thread as the owner's (unit-test wiring).
         pointer: Notifies the owner of a card raised in a non-owner thread.
@@ -212,8 +225,13 @@ def approval_parker(
                 resolution.verdict if isinstance(resolution, Answer) else resolution
             )
             _tap_resolved(dispatcher, ctx.thread_key, card.id, closed.value)
-            if (text := await settle(card.id, resolution)) is not None:
-                await wake(Message(ctx.channel, SYSTEM, ctx.thread_key, text))
+            outcome = await settle(card.id, resolution)
+            outcomes.record(ctx.thread_key, card.id, outcome.text)
+            # A withdrawn card is chief's own doing: nothing to tell its thread.
+            if resolution is not Settled.WITHDRAWN:
+                await deliver(
+                    ctx.channel, ctx.thread_key, outcome_pair(card.id, outcome)
+                )
         except Exception:
             logger.exception(
                 "parked approval #%d on %s failed", card.id, ctx.thread_key

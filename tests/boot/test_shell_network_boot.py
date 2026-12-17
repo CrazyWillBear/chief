@@ -52,7 +52,7 @@ async def test_a_known_network_command_waits_for_the_card(
         await next_reply(frames)
 
         assert (tmp_path / "ran").exists()
-        assert "[approval #1]" in provider.calls[2][-1]["content"]
+        assert "approved #1:" in provider.calls[2][-1]["content"]
 
 
 async def test_an_offline_network_failure_is_carded_and_rerun_with_network(

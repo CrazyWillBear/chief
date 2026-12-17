@@ -172,7 +172,12 @@ async def _build_agent_core(
     screen.outage.attach(owner_notifier(dispatcher, primary_target(config)))
     ask = approval_asker(dispatcher, gate.approvals, audience, pointer)
     park = approval_parker(
-        dispatcher, gate.approvals, dispatcher.wake, audience, pointer
+        dispatcher,
+        gate.approvals,
+        gate.outcomes,
+        dispatcher.deliver_outcome,
+        audience,
+        pointer,
     )
     monitors = build_monitors(
         config, factory, bus, dispatcher.handle, classifier, screen
@@ -278,6 +283,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         model_aliases=model_aliases,
         ask=core.ask,
         approvals=gate.approvals,
+        outcomes=gate.outcomes,
         router=peers.router,
         pool=peers.pool,
         owner_handles=config.imessage_owner_handles,

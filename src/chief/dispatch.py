@@ -26,7 +26,7 @@ thread's :class:`~chief.policy.StreamPolicy` allows (resolved once per turn from
 the row override or channel default) — its delta / tool-tick / inline
 tool-result frames. Via the public ``tapped()``, it also gets an out-of-turn
 approval card ``gate_surface`` raises (#267); what becomes of a parked call
-arrives through ``wake``.
+arrives through ``deliver_outcome``.
 
 Every owner/system message is recorded in flight (``chief.restart.inflight``)
 from ``handle`` (or the caller's enqueue) until it is answered, so a process
@@ -42,12 +42,13 @@ message ever answers an approval card.
 
 import asyncio
 import logging
-from typing import Protocol
+from typing import Any, Protocol
 
 from chief.adapters.base import OWNER, SYSTEM, Adapter, Message, Requeue
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
+from chief.agent.session import Session
 from chief.approvals import ApprovalBroker
 from chief.bus import Event, EventBus
 from chief.hub import ObserverHub
@@ -61,6 +62,7 @@ from chief.policy import (
     tool_frame,
 )
 from chief.provider.base import ProviderError, ToolCall
+from chief.provider.images import SYNTHETIC_KEY
 from chief.strangers import StrangerLog
 
 
@@ -342,22 +344,39 @@ class Dispatcher:
         if fire_restart and self._restart is not None:
             await self._restart.fire_if_requested()
 
-    async def wake(self, message: Message) -> None:
-        """Run a turn for a message produced outside any turn.
+    async def deliver_outcome(
+        self, channel: str, thread_key: str, pair: list[dict[str, Any]]
+    ) -> None:
+        """Hand a parked call's outcome to its thread and run the turn it owes.
 
-        Fires a pending restart first, with the message already on record so the
-        next boot replays it.
+        The pair (a synthetic ``approval_result`` call and its result) is queued
+        on the session, then stored once the thread's lock frees; the model
+        reads it as a tool result, never as something the owner typed.
 
         Args:
-            message: The message to run.
+            channel: The thread's channel.
+            thread_key: The thread the parked call belongs to.
+            pair: The synthetic assistant message and the tool result.
         """
-        # A parked call settles outside any turn and may have requested a restart
-        # (``restart``). The next turn's admission would block on it,
-        # and only a finished turn fires it, so it has to fire here.
+        session = await self._manager.get_or_create(thread_key, channel)
+        # Recorded like any message the dispatcher holds, so a death before the
+        # turn runs still owes it after the reboot (``replay``).
+        message = Message(channel, SYSTEM, thread_key, "")
         ticket = self.track(message)
+        # Nothing awaited between the two: a turn that frees the lock takes
+        # whatever is queued, and a second delivery then finds nothing to run.
+        session.queue_outcome(pair)
+        policy = await self._policy(channel, thread_key)
+        if frame := tool_frame(
+            policy,
+            thread_key,
+            name=pair[0][SYNTHETIC_KEY],
+            call_id=pair[0]["tool_calls"][0]["id"],
+        ):
+            self.tapped(thread_key, frame)
+        await self._ended(message, ticket, outcome=True, session=session)
         if self._restart is not None:
             await self._restart.fire_if_requested()
-        await self.handle(message, ticket=ticket)
 
     async def replay(self, message: Message, ticket: TurnTicket) -> None:
         """Run a message a death killed (see ``chief.restart.resume``).
@@ -377,7 +396,11 @@ class Dispatcher:
             )
             ticket.done()
             return
-        if (routed := await self._command(message, ticket)) is not None:
+        if message.sender == SYSTEM and not message.text:
+            # A recorded outcome: its pair is stored (or never was) and the turn
+            # it owes never ran; nothing else is ever recorded with no text.
+            await self._ended(message, ticket, outcome=True, resume=True)
+        elif (routed := await self._command(message, ticket)) is not None:
             await self._ended(*routed)
         if self._restart is not None:
             await self._restart.fire_if_requested()
@@ -422,11 +445,11 @@ class Dispatcher:
             return outcome, rewritten
         return message, ticket
 
-    async def _ended(self, message: Message, ticket: TurnTicket) -> None:
+    async def _ended(self, message: Message, ticket: TurnTicket, **turn: Any) -> None:
         """Run the turn, then end its record."""
         # Ended after the reply is sent, so a death mid-send still wakes the thread.
         try:
-            await self._run_turn(message, ticket)
+            await self._run_turn(message, ticket, **turn)
         except Exception:
             ticket.done()
             raise
@@ -467,14 +490,27 @@ class Dispatcher:
             )
         )
 
-    async def _run_turn(self, message: Message, ticket: TurnTicket) -> None:
+    async def _policy(self, channel: str, thread_key: str) -> StreamPolicy:
+        override = await self._manager.stream_policy(thread_key)
+        return resolve(channel, override, self._channel_defaults)
+
+    async def _run_turn(
+        self,
+        message: Message,
+        ticket: TurnTicket,
+        *,
+        outcome: bool = False,
+        resume: bool = False,
+        session: Session | None = None,
+    ) -> None:
         adapter = self.adapter(message.channel)
-        session = await self._manager.get_or_create(message.thread_key, message.channel)
+        session = session or await self._manager.get_or_create(
+            message.thread_key, message.channel
+        )
         tk = message.thread_key
         # Absolute: ignores the sender, so owner-from-web is quiet here too.
         quiet = not self._audience(message.channel, tk)
-        override = await self._manager.stream_policy(tk)
-        policy = resolve(message.channel, override, self._channel_defaults)
+        policy = await self._policy(message.channel, tk)
         # Web turns stream their own delta (adapter); for every other channel
         # tapped() re-checks the live subscription at emit time.
         non_web = message.channel != WEB_CHANNEL
@@ -482,7 +518,8 @@ class Dispatcher:
         async def on_begin() -> None:
             # Every channel, web included: the client renders the owner's text
             # from this frame once the turn starts, not optimistically at send.
-            self._inbound(message)
+            if not outcome:
+                self._inbound(message)
 
         async def on_delta(text: str) -> None:
             if not quiet:
@@ -516,21 +553,36 @@ class Dispatcher:
                 self.tapped(tk, frame)
 
         try:
-            result = await session.run_turn(
-                message.text,
-                on_delta,
-                sender=message.sender,
-                on_tool=on_tool,
-                on_tool_result=on_tool_result,
-                on_compact=on_compact if message.sender == OWNER else None,
-                on_begin=on_begin,
-                on_interim=on_interim,
-                on_reasoning=on_reasoning,
-                is_group=message.is_group,
-                ticket=ticket,
-                at=message.at,
-                images=message.attachments,
-            )
+            if outcome:
+                result = await session.run_outcome_turn(
+                    on_delta,
+                    message.sender,
+                    # Stored by now, so a restart it fires owes no replay.
+                    before=self._restart.fire_if_requested if self._restart else None,
+                    on_tool=on_tool,
+                    on_tool_result=on_tool_result,
+                    on_interim=on_interim,
+                    on_reasoning=on_reasoning,
+                    is_group=message.is_group,
+                    ticket=ticket,
+                    resume=resume,
+                )
+            else:
+                result = await session.run_turn(
+                    message.text,
+                    on_delta,
+                    sender=message.sender,
+                    on_tool=on_tool,
+                    on_tool_result=on_tool_result,
+                    on_compact=on_compact if message.sender == OWNER else None,
+                    on_begin=on_begin,
+                    on_interim=on_interim,
+                    on_reasoning=on_reasoning,
+                    is_group=message.is_group,
+                    ticket=ticket,
+                    at=message.at,
+                    images=message.attachments,
+                )
         except ProviderError as exc:
             # A backend failure is the owner's to see (e.g. proxy down, bad
             # key): surface its message so it's actionable, not a dead end.
@@ -546,6 +598,8 @@ class Dispatcher:
                 "error: something went wrong running that turn",
                 quiet,
             )
+            return
+        if result is None:  # a concurrent delivery already took the outcomes
             return
         if not quiet:
             if not result.silent:

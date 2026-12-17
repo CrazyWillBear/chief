@@ -5,16 +5,26 @@ import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from chief.adapters.base import SYSTEM, Adapter, Message
+from chief.adapters.base import Adapter
 from chief.agent.manager import SessionManager
+from chief.approval_tools import CardOutcomes
 from chief.approvals import Answer, Approval, ApprovalBroker, Settled
 from chief.audit import AuditLog
 from chief.config import AlwaysScope
 from chief.dispatch import Dispatcher
 from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
+from chief.gate_outcomes import (
+    Outcome,
+    pending_approved,
+    pending_denied,
+    pending_expired,
+    pending_withdrawn,
+    scope_changed,
+)
 from chief.gate_policy import CORE_APPROVED, Decision, GatePolicy
 from chief.gate_rules import CoreRules
 from chief.gate_store import load_approved, save_approved
@@ -29,7 +39,6 @@ from chief.gate_text import (
     network_card_question,
     never_denied,
     pending_text,
-    scope_changed,
 )
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Turn, Verdict, run_pre_tool
@@ -114,7 +123,7 @@ def make_gated(
     announced: list[str] | None = None,
     pre_tool: PreTool | None = None,
     post_tool: PostTool | None = None,
-    settled: list[str | None] | None = None,
+    settled: list[Outcome] | None = None,
     park: ParkApproval | None = None,
     ask: AskApproval | None = None,
     parks: bool = True,
@@ -154,9 +163,9 @@ def make_gated(
     ) -> int:
         questions.append(question(1))
         resolution = answer if isinstance(answer, Settled) else Answer(answer)
-        text = await settle(1, resolution)
+        outcome = await settle(1, resolution)
         if settled is not None:
-            settled.append(text)
+            settled.append(outcome)
         return 1
 
     async def announce(context: ToolContext, text: str) -> None:
@@ -222,14 +231,13 @@ async def test_read_only_tool_auto_approves(tmp_path: Path) -> None:
 
 
 async def test_gray_tool_asks_and_runs_on_yes(tmp_path: Path) -> None:
-    settled: list[str | None] = []
+    settled: list[Outcome] = []
     gated, questions = make_gated(tmp_path, Approval.ONCE, settled=settled)
     result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert result == pending_text(1)
     assert questions == ["approve tool call gray({}) (#1)? yes 1 / always 1 / no 1"]
     assert settled == [
-        "[approval #1] the owner approved 'gray'; it ran with the original "
-        "arguments and returned:\nran:"
+        pending_approved(1, ToolCall(id="1", name="gray", arguments={}), "ran:")
     ]
 
 
@@ -258,15 +266,11 @@ async def test_carded_call_returns_exact_pending_text_and_does_not_run(
 
 
 async def test_gray_tool_denied_on_no(tmp_path: Path) -> None:
-    settled: list[str | None] = []
+    settled: list[Outcome] = []
     gated, _ = make_gated(tmp_path, Approval.DENY, settled=settled)
     await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert settled == [
-        "[approval #1] 'gray' was denied by the owner. It did not run. Treat this "
-        "as a no. Do not retry it on your own and do not reach the same effect "
-        "another way (a shell equivalent, a different tool). Stop and tell the "
-        "owner what you were about to do and why; if they then tell you to go "
-        "ahead, you may."
+        pending_denied(1, ToolCall(id="1", name="gray", arguments={}), "")
     ]
 
 
@@ -279,11 +283,11 @@ async def test_a_card_decline_stays_revisitable_but_a_never_list_hit_does_not(
     changed by editing config — which `self-edit/SKILL.md` teaches as routine
     — so that route has to be named and forbidden, or the denial is advisory.
     """
-    settled: list[str | None] = []
+    settled: list[Outcome] = []
     gated, _ = make_gated(tmp_path, Approval.DENY, settled=settled)
     await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     listed = await gated.dispatch(ToolCall(id="2", name="rm_rf", arguments={}))
-    carded = str(settled[0])
+    carded = settled[0].text
 
     assert "if they then tell you to go ahead" in carded
     assert "config" not in carded  # nothing for the model to go edit
@@ -297,11 +301,11 @@ async def test_card_denial_names_the_owner_not_the_never_list(
     """The two denials must read differently: a card decline is a decision the
     owner can revisit, a never-list hit is not, and an agent told the wrong one
     either nags about a permanent denial or gives up on a retryable ask."""
-    settled: list[str | None] = []
+    settled: list[Outcome] = []
     gated, _ = make_gated(tmp_path, Approval.DENY, settled=settled)
     await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     listed = await gated.dispatch(ToolCall(id="2", name="rm_rf", arguments={}))
-    carded = str(settled[0])
+    carded = settled[0].text
     assert "owner" in carded and "never list" not in carded
     assert "never list" in listed and "denied by the owner" not in listed
     # Both must carry the stop instruction; that is the whole point.
@@ -311,13 +315,13 @@ async def test_card_denial_names_the_owner_not_the_never_list(
 
 async def test_settle_always_persists_and_runs(tmp_path: Path) -> None:
     promoted: list[str] = []
-    settled: list[str | None] = []
+    settled: list[Outcome] = []
     gated, _ = make_gated(
         tmp_path, Approval.ALWAYS, on_always=promoted.append, settled=settled
     )
     result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert result == pending_text(1)
-    assert str(settled[0]).endswith("returned:\nran:")
+    assert settled[0].text.endswith("returned:\nran:")
     assert promoted == ["gray"]
 
 
@@ -325,22 +329,21 @@ async def test_settled_result_passes_post_tool(tmp_path: Path) -> None:
     async def screen(call: ToolCall, result: str) -> str:
         return f"screened {call.name}:{result}"
 
-    settled: list[str | None] = []
+    settled: list[Outcome] = []
     gated, _ = make_gated(tmp_path, Approval.ONCE, post_tool=screen, settled=settled)
     await gated.dispatch(ToolCall(id="1", name="gray", arguments={"text": "x"}))
-    assert str(settled[0]).endswith("returned:\nscreened gray:ran:x")
+    assert settled[0].text.endswith("returned:\nscreened gray:ran:x")
 
 
 async def test_expired_and_withdrawn_settle(tmp_path: Path) -> None:
-    settled: list[str | None] = []
+    settled: list[Outcome] = []
     expired, _ = make_gated(tmp_path, Settled.EXPIRED, settled=settled)
     withdrawn, _ = make_gated(tmp_path, Settled.WITHDRAWN, settled=settled)
     await expired.dispatch(ToolCall(id="1", name="gray", arguments={}))
     await withdrawn.dispatch(ToolCall(id="2", name="gray", arguments={}))
     assert settled == [
-        "[approval #1] 'gray' expired: the owner did not answer within 48h, so "
-        "it did not run.",
-        None,
+        pending_expired(1, ToolCall(id="1", name="gray", arguments={})),
+        pending_withdrawn(1, ToolCall(id="2", name="gray", arguments={})),
     ]
     lines = (tmp_path / "audit.jsonl").read_text().splitlines()
     assert [json.loads(line)["outcome"] for line in lines] == [
@@ -666,7 +669,8 @@ class _Parked:
     ) -> None:
         self.approvals = approvals or ApprovalBroker()
         self.ran: list[str] = []
-        self.woken: list[Message] = []
+        self.delivered: list[tuple[str, str, list[dict[str, Any]]]] = []
+        self.outcomes = CardOutcomes()
         self.wake_seen = asyncio.Event()
         hub = ObserverHub()
         dispatcher = _dispatcher(hub, self.approvals, store)
@@ -681,8 +685,10 @@ class _Parked:
         spec = ToolSpec(name="gray", description=".", parameters={})
         registry.register(Tool(spec=spec, handler=gray))
 
-        async def wake(message: Message) -> None:
-            self.woken.append(message)
+        async def deliver(
+            channel: str, thread_key: str, pair: list[dict[str, Any]]
+        ) -> None:
+            self.delivered.append((channel, thread_key, pair))
             self.wake_seen.set()
 
         self.gated = GatedTools(
@@ -691,19 +697,22 @@ class _Parked:
             audit=AuditLog(tmp_path / "audit.jsonl"),
             context=context,
             ask=_no_blocking_card,
-            park=approval_parker(dispatcher, self.approvals, wake),
+            park=approval_parker(dispatcher, self.approvals, self.outcomes, deliver),
         )
 
     async def call(self) -> str:
         call = ToolCall(id="1", name="gray", arguments={"text": "hi"})
         return await self.gated.dispatch(call)
 
-    async def wake(self) -> Message:
+    async def wake(self) -> tuple[str, str, str]:
+        """The channel, thread and tool-result text of the delivered outcome."""
         await asyncio.wait_for(self.wake_seen.wait(), 1)
-        return self.woken[0]
+        channel, thread_key, pair = self.delivered[0]
+        assert pair[0]["role"] == "assistant" and pair[1]["role"] == "tool"
+        return channel, thread_key, pair[1]["content"]
 
 
-async def test_approved_parked_card_runs_original_args_and_wakes_the_thread(
+async def test_approved_parked_card_runs_original_args_and_delivers_the_result(
     tmp_path: Path, store: MessageStore
 ) -> None:
     parked = _Parked(tmp_path, store)
@@ -711,14 +720,11 @@ async def test_approved_parked_card_runs_original_args_and_wakes_the_thread(
     assert parked.ran == []
 
     assert parked.approvals.answer(1, "yes") is True
-    message = await parked.wake()
+    channel, thread_key, text = await parked.wake()
 
-    assert (message.sender, message.thread_key, message.channel) == (
-        SYSTEM,
-        "cli:t",
-        "cli",
-    )
-    assert "[approval #1]" in message.text and "ran:hi" in message.text
+    assert (channel, thread_key) == ("cli", "cli:t")
+    assert text.startswith("approved #1: gray") and "ran:hi" in text
+    assert parked.outcomes.get("cli:t", 1) == text
     assert parked.ran == ["hi"]
     assert parked.frames.get_nowait() == {
         "type": "approval",
@@ -742,8 +748,8 @@ async def test_denied_parked_card_wakes_with_denied_and_reason(
     parked = _Parked(tmp_path, store)
     await parked.call()
     parked.approvals.answer(1, "no", "not on a friday")
-    message = await parked.wake()
-    assert "denied by the owner: not on a friday" in message.text
+    _, _, text = await parked.wake()
+    assert "denied #1" in text and "not on a friday" in text
     assert parked.ran == []
 
 
@@ -752,19 +758,20 @@ async def test_expired_parked_card_wakes_with_expired(
 ) -> None:
     parked = _Parked(tmp_path, store, approvals=ApprovalBroker(expiry=0.01))
     await parked.call()
-    message = await parked.wake()
-    assert "expired" in message.text
+    _, _, text = await parked.wake()
+    assert text.startswith("expired #1")
     assert parked.ran == []
 
 
-async def test_withdrawn_parked_card_wakes_nothing(
+async def test_withdrawn_parked_card_is_recorded_but_delivers_nothing(
     tmp_path: Path, store: MessageStore
 ) -> None:
     parked = _Parked(tmp_path, store)
     await parked.call()
     parked.approvals.withdraw(1, "cli:t")
     await asyncio.sleep(0.01)
-    assert parked.woken == [] and parked.ran == []
+    assert parked.delivered == [] and parked.ran == []
+    assert parked.outcomes.get("cli:t", 1) is not None
     assert parked.frames.get_nowait()["type"] == "approval"
     assert parked.frames.get_nowait()["verdict"] == "withdrawn"
 
@@ -776,7 +783,8 @@ async def test_subagent_parked_card_wakes_the_parent_thread(
     parked = _Parked(tmp_path, store, context=context)
     await parked.call()
     parked.approvals.answer(1, "yes")
-    assert (await parked.wake()).thread_key == "cli:parent"
+    _, thread_key, _ = await parked.wake()
+    assert thread_key == "cli:parent"
 
 
 def test_approved_store_round_trips(tmp_path: Path) -> None:
@@ -1128,7 +1136,7 @@ class _Net:
         self.runs: list[str | None] = []
         self.questions: list[str] = []
         self.promoted: list[str] = []
-        self.settled: list[str | None] = []
+        self.settled: list[Outcome] = []
         self._audit = tmp_path / "audit.jsonl"
         registry = ToolRegistry()
 
@@ -1180,7 +1188,7 @@ async def test_an_approved_shell_still_cards_for_network(tmp_path: Path) -> None
     saves = ("shell: curl x",)
     assert net.questions == [network_card_question(_SHELL, "/w", 1, saves=saves)]
     assert "network access" in net.questions[0] and "/w" in net.questions[0]
-    assert str(net.settled[0]).endswith("returned:\nnet:/w")
+    assert net.settled[0].text.endswith("returned:\nnet:/w")
     assert net.outcomes() == [
         "list:approved",
         "network:card:pending",
@@ -1194,7 +1202,7 @@ async def test_always_on_a_network_card_saves_the_commands_rule(
 ) -> None:
     net = _Net(tmp_path, Approval.ALWAYS, parks=parks)
     result = await net.gate.dispatch(_SHELL)
-    assert "net:/w" in str(net.settled[0] if parks else result)
+    assert "net:/w" in (net.settled[0].text if parks else result)
     assert net.promoted == ["shell: curl x"]
 
 
@@ -1238,7 +1246,7 @@ async def test_an_owner_approved_shell_card_covers_network(
 ) -> None:
     net = _Net(tmp_path, approved=frozenset(), parks=parks)
     result = await net.gate.dispatch(_SHELL)
-    assert "net:/w" in str(net.settled[0] if parks else result)
+    assert "net:/w" in (net.settled[0].text if parks else result)
     assert len(net.questions) == 1
     assert net.outcomes()[-1] == "network:owner-card"
 
@@ -1352,13 +1360,6 @@ async def test_the_answers_a_gate_card_shows_resolve_it(store: MessageStore) -> 
     assert await task is Approval.ALWAYS
 
 
-def test_scope_changed_says_the_call_did_not_run() -> None:
-    assert scope_changed(1, "p", pending_text(2)) == (
-        "[approval #1] 'p' did not run: what it applies to changed since that "
-        f"card. {pending_text(2)}"
-    )
-
-
 class _Scoped:
     """A gate over tools ``t`` and ``p`` whose cards the test answers by hand."""
 
@@ -1430,7 +1431,7 @@ class _Scoped:
             scope=scope_reader(hooks, 1, logging.getLogger(__name__)),
         )
 
-    async def settle(self, verdict: Approval = Approval.ALWAYS) -> str | None:
+    async def settle(self, verdict: Approval = Approval.ALWAYS) -> Outcome:
         number, settle = self.held.pop(0)
         return await settle(number, Answer(verdict))
 
@@ -1485,7 +1486,7 @@ async def test_a_scope_that_moved_under_a_parked_card_raises_a_new_one(
     await box.gate.dispatch(_call("p"))
     box.site[0] = "site=b"
     told = await box.settle()
-    assert told == scope_changed(1, "p", pending_text(2))
+    assert told == scope_changed(1, _call("p"), pending_text(2))
     assert box.ran == [] and box.promoted == []
     assert "p(site=b)" in box.questions[1]
     assert "scope:changed" in box.outcomes()
