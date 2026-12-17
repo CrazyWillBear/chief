@@ -10,7 +10,7 @@ next door in ``chief.boot.app`` and ``chief.boot.tools``; MCP boot is in
 import logging
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -22,6 +22,7 @@ from chief.agent.compaction import Compactor
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.windows import WindowResolver
+from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker
 from chief.audit import AUDIT_NAME, AuditLog
 from chief.budget import Budget
@@ -69,6 +70,8 @@ class Gate:
     policy: GatePolicy
     allow_always: Callable[[str], None]
     approvals: ApprovalBroker
+    # What each closed card came to, for the ``approval_result`` tool.
+    outcomes: CardOutcomes = field(default_factory=CardOutcomes)
 
 
 @dataclass

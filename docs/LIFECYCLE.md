@@ -156,11 +156,13 @@ additionally early-returns on `sender == "owner"` to avoid double-waking.
 6. `fire_restart and restart` → `fire_if_requested()`, after the reply is sent.
    iMessage passes `fire_restart=False` and fires in its own worker instead.
 
-`Dispatcher.wake` is `handle` for a message produced outside any turn (a parked
-approval's outcome): it records the message, fires any pending restart, then
-handles it. The call that just settled may have requested that restart, and the
-next turn's admission would otherwise block on it forever; after the exec the
-recorded message is replayed.
+`Dispatcher.deliver_outcome` is how a parked approval's outcome reaches its
+thread. It queues a synthetic `approval_result` call plus its result on the
+session, which stores the pair once the thread's lock frees (never inside a
+running turn's tool round), fires any pending restart, then runs a turn with no
+user message. The call that just settled may have requested that restart, and
+the next turn's admission would otherwise block on it forever; the pair is
+already stored by then, so the first turn after the reboot sees it.
 
 `_run_turn` resolves the adapter from `message.channel`, gets or creates the
 session, wires `on_delta` → `adapter.send_delta`, and runs the turn. Error
@@ -313,9 +315,10 @@ follow the same rule — return error strings, don't raise.
 
 A gate card on a web or iMessage thread does not block: the call returns the
 pending notice, and once the card is answered, expired (48h) or withdrawn, `gate_surface.approval_parker` settles
-it outside the turn and delivers any outcome through `Dispatcher.wake`. An
-approved `restart` therefore fires from the wake, and
-its result is delivered after the reboot. Every other card (a gate card on cli,
+it outside the turn and delivers its outcome through
+`Dispatcher.deliver_outcome` as a tool result, never a user message. An
+approved `restart` therefore fires from that delivery, with the outcome already
+stored for the first turn after the reboot. Every other card (a gate card on cli,
 a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel (owner threads
 only — a non-owner thread's card goes to the cockpit plus a pointer on the
 owner's primary surface) and mirrors to any dashboard client tapped into that

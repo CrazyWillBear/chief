@@ -5,6 +5,7 @@ read-only tool, so a call to it that chief writes into the transcript
 (``outcome_pair``) is as legitimate to every provider as one the model made.
 """
 
+from typing import Any
 from uuid import uuid4
 
 from chief.agent.model_call import assistant_message
@@ -83,7 +84,7 @@ class CardOutcomes:
         return text if owner == thread_key else None
 
 
-def outcome_pair(card_id: int, outcome: Outcome) -> list[dict[str, object]]:
+def outcome_pair(card_id: int, outcome: Outcome) -> list[dict[str, Any]]:
     """Build the transcript messages that deliver a card's outcome.
 
     Args:

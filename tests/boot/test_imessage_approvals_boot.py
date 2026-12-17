@@ -99,7 +99,7 @@ async def test_imessage_tapback_answers_a_parked_card_and_the_result_is_a_turn(
         schedules = await app.cron_service.list_enabled()
         if tapback == ONCE_TAPBACK:
             assert len(schedules) == 1
-            assert "[approval #1]" in outcome
+            assert "approved #1:" in outcome
         else:
             assert schedules == []
             assert "denied by the owner" in outcome

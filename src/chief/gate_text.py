@@ -159,23 +159,6 @@ def network_card_question(
     )
 
 
-def scope_changed(card_id: int, tool_name: str, pending: str) -> str:
-    """Build the message for an approved call whose scope moved under its card.
-
-    Args:
-        card_id: The number of the card that was approved.
-        tool_name: The tool that did not run.
-        pending: What the new card returned.
-
-    Returns:
-        The message for the model.
-    """
-    return (
-        f"[approval #{card_id}] {tool_name!r} did not run: what it applies to "
-        f"changed since that card. {pending}"
-    )
-
-
 def card_denied(tool_name: str) -> str:
     """Build the denial for a blocking card that did not come back a yes.
 
@@ -193,60 +176,6 @@ def card_denied(tool_name: str) -> str:
         "your own and do not reach the same effect another way (a shell "
         "equivalent, a different tool). Stop and tell the owner what you were "
         "about to do and why; if they then tell you to go ahead, you may."
-    )
-
-
-def pending_approved(card_id: int, tool_name: str, result: str) -> str:
-    """Build the message delivering an approved call's result.
-
-    Args:
-        card_id: The card's number.
-        tool_name: The tool that ran.
-        result: What it returned.
-
-    Returns:
-        The message for the model.
-    """
-    return (
-        f"[approval #{card_id}] the owner approved {tool_name!r}; it ran with the "
-        f"original arguments and returned:\n{result}"
-    )
-
-
-def pending_denied(card_id: int, tool_name: str, reason: str) -> str:
-    """Build the message for a card that did not come back a yes.
-
-    Args:
-        card_id: The card's number.
-        tool_name: The tool that was refused.
-        reason: The owner's reason; may be empty.
-
-    Returns:
-        The message for the model.
-    """
-    why = f": {reason}\n" if reason else ". "
-    return (
-        f"[approval #{card_id}] {tool_name!r} was denied by the owner{why}"
-        "It did not run. Treat this as a no. Do not retry it on your own and do "
-        "not reach the same effect another way (a shell equivalent, a different "
-        "tool). Stop and tell the owner what you were about to do and why; if "
-        "they then tell you to go ahead, you may."
-    )
-
-
-def pending_expired(card_id: int, tool_name: str) -> str:
-    """Build the message for a card the owner never answered.
-
-    Args:
-        card_id: The card's number.
-        tool_name: The tool that did not run.
-
-    Returns:
-        The message for the model.
-    """
-    return (
-        f"[approval #{card_id}] {tool_name!r} expired: the owner did not answer "
-        "within 48h, so it did not run."
     )
 
 

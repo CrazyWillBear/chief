@@ -9,8 +9,10 @@ from chief.adapters.base import Message, Requeue
 from chief.agent.inbox import Inbox, Injected
 from chief.agent.loop import run_turn
 from chief.agent.manager import SessionManager
+from chief.approval_tools import outcome_pair
 from chief.bus import Event, EventBus
 from chief.dispatch import Dispatcher
+from chief.gate_outcomes import Outcome
 from chief.hub import ObserverHub
 from chief.persistence.store import MessageStore
 from chief.provider.base import (
@@ -357,6 +359,46 @@ async def test_injected_message_streams_inbound_and_publishes_on_consume(
     texts = [e.payload["text"] for e in seen if e.type == "message.inbound"]
     assert texts == ["start", "also this"]
     assert requeued == []
+
+
+async def test_outcomes_delivered_mid_turn_land_after_it_and_run_one_turn(
+    store: MessageStore,
+) -> None:
+    """An outcome never enters a running turn's tool round: it waits for the
+    lock, and two that queued up share the one turn that follows."""
+    gate = Gate()
+    provider = FakeProvider(
+        [tool_turn("wait", {}), text_turn("started"), text_turn("noted both")]
+    )
+    dispatcher = Dispatcher(manager_for(provider, store, gate.registry()))
+    adapter = RecordingAdapter()
+    dispatcher.register(adapter)
+    turn = asyncio.create_task(dispatcher.handle(owner("start")))
+    await gate.entered.wait()
+    first = outcome_pair(1, Outcome("approved", "approved #1: a"))
+    second = outcome_pair(2, Outcome("denied", "denied #2: b"))
+    deliveries = [
+        asyncio.create_task(dispatcher.deliver_outcome("cli", "cli:t", pair))
+        for pair in (first, second)
+    ]
+    await asyncio.sleep(0.01)
+    assert len(provider.calls) == 1, "nothing ran while the turn held the lock"
+    gate.release.set()
+    await turn
+    await asyncio.gather(*deliveries)
+
+    stored = await store.load("cli:t")
+    assert [m["role"] for m in stored] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        *["assistant", "tool"] * 2,
+        "assistant",
+    ]
+    assert stored[4:8] == [*first, *second]
+    assert len(provider.calls) == 3
+    assert adapter.sent == [("cli:t", "started"), ("cli:t", "noted both")]
 
 
 async def test_an_overtaken_answer_is_sent_before_the_final(

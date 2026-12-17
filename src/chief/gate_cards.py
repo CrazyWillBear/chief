@@ -10,16 +10,20 @@ from dataclasses import dataclass
 from functools import partial
 
 from chief.approvals import Approval, Resolution, Settled
+from chief.gate_outcomes import (
+    Outcome,
+    pending_approved,
+    pending_denied,
+    pending_expired,
+    pending_withdrawn,
+    scope_changed,
+)
 from chief.gate_policy import GatePolicy
 from chief.gate_text import (
     card_denied,
     card_question,
     network_card_question,
-    pending_approved,
-    pending_denied,
-    pending_expired,
     pending_text,
-    scope_changed,
 )
 from chief.hooks.posttool import PostTool
 from chief.provider.base import ToolCall
@@ -27,8 +31,8 @@ from chief.tools import ToolContext
 
 # Raises a card (context, question by card number) and blocks for the answer.
 AskApproval = Callable[[ToolContext, Callable[[int], str]], Awaitable[Approval]]
-# Finishes a parked call once its card closes; the text to wake the thread with.
-Settle = Callable[[int, Resolution], Awaitable[str | None]]
+# Finishes a parked call once its card closes; what to tell its thread.
+Settle = Callable[[int, Resolution], Awaitable[Outcome]]
 # Parks a card (context, question by card number, settle); returns its number.
 ParkApproval = Callable[[ToolContext, Callable[[int], str], Settle], Awaitable[int]]
 AllowAlways = Callable[[str], None]
@@ -128,23 +132,23 @@ class CardFlow:
 
     async def _settle(
         self, carded: Carded, card_id: int, resolution: Resolution
-    ) -> str | None:
-        """Finish a parked call: the message to wake its thread with, if any."""
-        name = carded.call.name
+    ) -> Outcome:
+        """Finish a parked call: what its thread is to be told."""
+        call = carded.call
         if isinstance(resolution, Settled):
             self._record(carded, resolution.value)
             if resolution is Settled.WITHDRAWN:
-                return None  # chief withdrew it itself; nothing to tell
-            return pending_expired(card_id, name)
+                return pending_withdrawn(card_id, call)
+            return pending_expired(card_id, call)
         self._record(carded, resolution.verdict.value)
         if resolution.verdict is Approval.DENY:
-            return pending_denied(card_id, name, resolution.reason)
+            return pending_denied(card_id, call, resolution.reason)
         if moved := await self._moved(carded):
-            return scope_changed(card_id, name, await self.raise_card(moved))
+            return scope_changed(card_id, call, await self.raise_card(moved))
         result = await self._approved(carded, resolution.verdict)
         if self.post_tool is not None:
-            result = await self.post_tool(carded.call, result)
-        return pending_approved(card_id, name, result)
+            result = await self.post_tool(call, result)
+        return pending_approved(card_id, call, result)
 
     async def _approved(self, carded: Carded, answer: Approval) -> str:
         """Run a call its card approved; "always" saves its rules first.
