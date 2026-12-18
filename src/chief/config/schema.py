@@ -88,6 +88,17 @@ class AlwaysScope:
 
 
 @dataclass(frozen=True)
+class ToolProfile:
+    """A named subagent tool profile (``tool_profiles``): allow and deny globs.
+
+    An empty ``allow`` admits every tool; ``deny`` then subtracts.
+    """
+
+    allow: tuple[str, ...] = ()
+    deny: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Config:
     """Runtime configuration for the daemon."""
 
@@ -219,6 +230,9 @@ class Config:
     # slot is held only while a subagent turn runs, never while it sits idle.
     subagents_max_concurrent: PositiveInt = 6
     subagents_idle_timeout_s: PositiveInt = 1800
+    # Named subagent tool profiles (``tool_profile`` in an agent file or a
+    # spawn); ``readonly`` is built in (chief.subagents.tool_filter).
+    tool_profiles: dict[str, ToolProfile] = field(default_factory=dict)
     # Peer messaging loop guard: past this many messages between one pair of
     # sessions inside the rolling window, both sides get a warning (never refused).
     peers_loop_warn_count: PositiveInt = 8

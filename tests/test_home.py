@@ -145,7 +145,7 @@ def test_seeding_replaces_an_unedited_older_general_agent(tmp_path: Path) -> Non
 def test_the_checkout_seeds_the_general_agent() -> None:
     general = AgentRegistry(code_dir() / "core-agents").get("general")
     assert general is not None
-    assert general.tools is None
+    assert general.tools == ()
     assert general.model is None
     assert general.system_prompt
 

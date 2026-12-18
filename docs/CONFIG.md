@@ -131,6 +131,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `stream.channel_defaults.<channel>` | `stream_channel_defaults` | `dict[str,StreamPolicy]` | `{imessage,web: rich}` | — |
 | `subagents.max_concurrent` | `subagents_max_concurrent` | positive `int` | `6` | — |
 | `subagents.idle_timeout_s` | `subagents_idle_timeout_s` | positive `int` | `1800` | — |
+| `tool_profiles.<n>` | `tool_profiles` | `dict[str,ToolProfile]`: `{allow: [glob], deny: [glob]}` | `{}` | — |
 | `peers.loop_warn_count` | `peers_loop_warn_count` | positive `int` | `8` | — |
 | `peers.loop_window_s` | `peers_loop_window_s` | positive `int` | `600` | — |
 
@@ -152,6 +153,14 @@ Notes on specific keys:
   threads that have their own model. Bare `/model-global` shows the default. A
   failed write changes nothing and replies `error: …`.
 - **`temperature` is popped out of the `models` block**, not a sibling key.
+- **`tool_profiles.<n>`** names a subagent tool profile for an agent file's or a
+  spawn's `tool_profile` (`chief.subagents.tool_filter`). `allow` and `deny`
+  are lists of tool-name globs; an empty `allow` means every tool. `readonly`
+  is built in and computed (every registered tool whose spec is `read_only`;
+  MCP tools carry no flag, so they are out) and can't be redefined. A profile
+  named `readonly`, a non-list, a key other than `allow`/`deny`, a pattern in
+  both lists, or a `deny` matching `send_msg` fails boot with `ConfigError`.
+  Read at boot only.
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is
   first-class: classifiers use their model turn and the injection screen runs

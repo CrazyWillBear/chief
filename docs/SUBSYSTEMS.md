@@ -428,12 +428,14 @@ wakes withheld, tool results bannered) — loud, not silent.
 
 Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
-`description`, `system_prompt`, `tools | None` (None = every tool minus spawn),
-`model | None`, `effort | None`.
+`description`, `system_prompt`, `tools` (allow globs; empty = every tool minus
+spawn), `model | None`, `effort | None`, `tool_profile | None`, `deny_tools`,
+and `invalid | None` (why a bad tool list makes the file unrunnable).
 
 `spawn_agent` (PRD #308) folds `action=spawn|list|cancel`:
 
-- **spawn** (`name`, `task`, `wait`, `model`, `effort`) starts a `SubagentRun` in
+- **spawn** (`name`, `task`, `wait`, `model`, `effort`, `tool_profile`,
+  `tools`, `deny_tools`) starts a `SubagentRun` in
   the `SubagentPool` and returns `spawned sub:<parent>:<hex> (<name>)` at once. Its
   messages are `PREAMBLE`, the owner's global `<instructions>` section
   (`data/memory/Instructions.md`, read fresh at each spawn and omitted when blank),
@@ -454,6 +456,10 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
   model that refuses it is handled by the provider's refusal path (see
   CONFIG.md). An alias's own `effort: off` still sends none. The budget
   downgrade wins over every override once the budget is spent.
+  **Tools**: the spawn's `tool_profile`/`tools`/`deny_tools` are a second
+  filter layer on the file's (below), so they only narrow. An invalid file
+  returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;
+  either starts no run.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for
   the run to wind down and the parent is told `cancelled by parent`. The owner's
   `/tasks` and `/cancel <id>` cover every run (`cancelled by owner`).
@@ -489,16 +495,28 @@ with the task and progress. Runs are never resumed.
 ### Tools, filtering, the recursion guard
 
 A run's dispatcher is `RunTools(FilteredTools(tools_factory(parent, channel,
-run_id), allow, subagent=True))`: the parent's **gated** tools (cards on the
+run_id), admits, subagent=True))`: the parent's **gated** tools (cards on the
 parent's thread, audit `subagent` field, no announcements), filtered, plus
 `finish`, which `RunTools` intercepts before the gate.
 
+`admits` (`subagents/tool_filter.py`) is the agent file's filter, then the
+spawn's; a tool must pass both. Each layer is `resolve_tool_filter(profile,
+allow, deny, tool_profiles)`: the profile admits the tool (`readonly`: its
+`ToolSpec.read_only`, so MCP tools are out; a `tool_profiles` entry: its allow
+globs, empty = all), `allow` admits it (empty = all), and neither the
+profile's deny nor `deny` matches it (`tools.registry.matches`, fnmatchcase).
+It reads the spec when the filter runs, so late MCP tools are classified too;
+a name with no spec passes, for the registry's own unknown-tool refusal. A
+pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
+`ToolFilterError` (the same check, `config.coerce_profiles.list_problem`,
+refuses a bad `tool_profiles` at boot).
+
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`)
-before consulting the allowlist**, so a subagent can never spawn further subagents,
+before consulting the filters**, so a subagent can never spawn further subagents,
 nor restart the daemon, even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
-For a subagent `send_msg` is always allowed, or an allowlisted agent could never
+For a subagent `send_msg` is always allowed, or a filtered agent could never
 reach its parent. The filter applies in both directions — `specs()` hides
 disallowed tools from the model, and `dispatch()` re-checks at call time and
 returns an error string.

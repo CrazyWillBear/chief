@@ -17,7 +17,7 @@ from chief.tools import Tool, ToolRegistry
 from tests.fakes import FakeProvider, text_turn
 
 AGENT = AgentDef(
-    name="researcher", description=".", system_prompt="Go.", tools=None, model=None
+    name="researcher", description=".", system_prompt="Go.", tools=(), model=None
 )
 
 

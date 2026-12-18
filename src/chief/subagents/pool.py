@@ -10,16 +10,17 @@ fan-out can't starve the owner's threads.
 
 import asyncio
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from chief.agent.timestamps import user_message
 from chief.audit import AuditLog
 from chief.hooks.runner import INSTRUCTIONS_INTRO, render_section
 from chief.peers.envelope import PeerMessage, new_id, render, subagent_label
-from chief.subagents import PREAMBLE, AgentDef, FilteredTools
+from chief.subagents import PREAMBLE, AgentDef
 from chief.subagents.drive import RunDeps, drive
 from chief.subagents.run import RunTools, SubagentRun, describe_all
+from chief.subagents.tool_filter import FilteredTools, ToolFilter
 from chief.tools import ToolDispatcher
 
 # (parent thread, parent channel, run id) -> the run's gated tool dispatcher.
@@ -102,6 +103,7 @@ class SubagentPool:
         agent: AgentDef,
         task: str,
         wait: bool = False,
+        admits: Sequence[ToolFilter] = (),
     ) -> str:
         """Start a subagent run.
 
@@ -111,6 +113,8 @@ class SubagentPool:
             agent: Definition of the subagent to run.
             task: The task handed to it.
             wait: Block for the outcome instead of returning at once.
+            admits: The tool filter layers (the agent file's, then the
+                spawn's); none admits every tool.
 
         Returns:
             A spawn notice at once or, with ``wait``, the run's result, or
@@ -131,7 +135,7 @@ class SubagentPool:
             ],
         )
         gated = self._tools_factory(parent_key, parent_channel, run.id)
-        tools = RunTools(FilteredTools(gated, agent.tools, subagent=True), run)
+        tools = RunTools(FilteredTools(gated, admits, subagent=True), run)
         waiter: asyncio.Future[str] | None = None
         if wait:
             waiter = asyncio.get_running_loop().create_future()

@@ -14,6 +14,7 @@ from chief.config.schema import (
     BackendSpec,
     Config,
     ConfigError,
+    ToolProfile,
 )
 from chief.config.write import merge_config, turn_off
 
@@ -24,6 +25,7 @@ __all__ = [
     "BackendSpec",
     "Config",
     "ConfigError",
+    "ToolProfile",
     "load_config",
     "load_raw",
     "merge_config",

@@ -289,6 +289,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service=shell_service,
         agents_dir=config.agents_dir,
         root=root,
+        tool_profiles=config.tool_profiles,
         shell_guards=shell_guards,
         blocked=blocked,
         model_aliases=model_aliases,

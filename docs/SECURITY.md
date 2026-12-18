@@ -491,8 +491,10 @@ message only its parent. Every `send_msg` writes a `peer_message` audit line
 **Subagent tool calls are gated.** They go through `GatedTools` like any session's
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
-run. `send_msg` is always allowed to a subagent whatever its definition's
-allowlist; `spawn_agent` and `restart` never are. `finish` never reaches the gate (it only ends
+run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
+may deny it); `spawn_agent`, `restart` and `update` never are. A spawn's tool
+lists are a second filter on the definition's, so a parent can only narrow a
+subagent's tools, never hand a `readonly` agent a shell. `finish` never reaches the gate (it only ends
 the run).
 
 ## Audit — `audit.py`

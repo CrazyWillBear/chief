@@ -1,33 +1,47 @@
 """Subagents: named agent definitions, their tool filter, and the spawn tool.
 
 A definition is a markdown file in the agents dir (YAML frontmatter: name,
-description, optional tools allowlist, model and effort; body: its system
-prompt).
+description, optional tool_profile, tools and deny_tools globs, model and
+effort; body: its system prompt). A spawn's own tool lists only narrow the
+file's (``chief.subagents.tool_filter``).
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
 can never spawn further subagents.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
 from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
-from chief.config import OFF
-from chief.provider.base import ToolCall, ToolSpec
+from chief.config import OFF, ToolProfile
+from chief.provider.base import ToolSpec
 from chief.provider.model_names import UnknownModelError, validate_model_name
-from chief.tools import (
-    FilteredDispatcher,
-    Tool,
-    ToolContext,
-    ToolDispatcher,
-    ToolRegistry,
+from chief.subagents.tool_filter import (
+    SUBAGENT_NEVER,
+    FilteredTools,
+    SubagentScope,
+    ToolFilter,
+    ToolFilterError,
+    resolve_tool_filter,
 )
+from chief.tools import Tool, ToolContext, ToolRegistry
 
-if TYPE_CHECKING:  # the pool imports this module's AgentDef/FilteredTools
+__all__ = [
+    "DEFAULT_AGENT",
+    "PREAMBLE",
+    "SUBAGENT_NEVER",
+    "AgentDef",
+    "AgentRegistry",
+    "FilteredTools",
+    "SubagentScope",
+    "register_spawn_tool",
+]
+
+if TYPE_CHECKING:  # the pool imports this module's AgentDef
     from chief.subagents.pool import SubagentPool
 
 # Prepended to every definition's prompt (PRD #308): runs are detached, and
@@ -55,9 +69,13 @@ class AgentDef:
     name: str
     description: str
     system_prompt: str
-    tools: tuple[str, ...] | None  # None = every tool (minus spawn)
+    tools: tuple[str, ...]  # allow globs; empty = every tool (minus spawn)
     model: str | None
     effort: str | None = None
+    tool_profile: str | None = None
+    deny_tools: tuple[str, ...] = ()
+    #: Why the file can't run (a bad tool list); spawn_agent reports it.
+    invalid: str | None = None
 
 
 class AgentRegistry:
@@ -97,15 +115,24 @@ def _parse(path: Path) -> AgentDef | None:
         meta, body = frontmatter.parse(path.read_text())
     except frontmatter.FrontmatterError:
         return None
-    tools = meta.get("tools")
+    lists = {key: meta.get(key) or [] for key in ("tools", "deny_tools")}
+    bad = [key for key, value in lists.items() if not _names(value)]
+    profile = meta.get("tool_profile")
     return AgentDef(
         name=str(meta.get("name") or path.stem),
         description=str(meta.get("description") or "").strip(),
         system_prompt=body.strip(),
-        tools=tuple(tools) if tools else None,
+        tools=tuple(lists["tools"]) if not bad else (),
         model=meta.get("model"),
         effort=_effort(meta.get("effort")),
+        tool_profile=str(profile) if profile else None,
+        deny_tools=tuple(lists["deny_tools"]) if not bad else (),
+        invalid=f"{bad[0]} must be a list of tool names or globs" if bad else None,
     )
+
+
+def _names(value: object) -> TypeGuard[list[str]]:
+    return isinstance(value, list) and all(isinstance(v, str) and v for v in value)
 
 
 def _effort(raw: object) -> str | None:
@@ -115,95 +142,7 @@ def _effort(raw: object) -> str | None:
     return str(raw) if raw else None
 
 
-SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update"})
-
-
-class FilteredTools(FilteredDispatcher):
-    """A ToolDispatcher restricted to an allowlist (spawn always excluded).
-
-    For a detached subagent, ``send_msg`` is always allowed (else an
-    allowlisted agent could never reach its parent) and ``restart`` and
-    ``update`` never are: no turn boundary would fire the exec.
-    """
-
-    refusal = "error: tool '{name}' not allowed for this agent"
-
-    def __init__(
-        self,
-        inner: ToolDispatcher,
-        allow: tuple[str, ...] | None,
-        subagent: bool = False,
-    ) -> None:
-        """Restrict a dispatcher to an allowlist.
-
-        Args:
-            inner: The dispatcher being filtered.
-            allow: Permitted tool names; None allows every tool.
-            subagent: True for a detached subagent, which always gets
-                ``send_msg`` and never ``restart``.
-        """
-        super().__init__(inner)
-        self._allow = allow
-        self._always = frozenset({"send_msg"}) if subagent else frozenset()
-        self._never = SUBAGENT_NEVER if subagent else frozenset({"spawn_agent"})
-
-    def allowed(self, name: str) -> bool:
-        """Whether the allowlist admits a tool.
-
-        Args:
-            name: The tool's name.
-
-        Returns:
-            False for a never-tool or one outside a set allowlist.
-        """
-        if name in self._never:
-            return False
-        return self._allow is None or name in self._allow or name in self._always
-
-
-class SubagentScope:
-    """The registry under a subagent's gate.
-
-    The gate uses the run's context (parent + run id) for cards and audit; only
-    ``send_msg`` and MCP tools (an opted-in server must see the parent's
-    session) receive it. Native tools run context-free: a subagent must not
-    move its parent's shell cwd, switch its model, or schedule as it. Only a
-    network grant crosses to them, as the directory alone.
-    """
-
-    def __init__(self, inner: ToolDispatcher) -> None:
-        """Wrap a registry for a subagent run.
-
-        Args:
-            inner: The shared tool registry.
-        """
-        self._inner = inner
-
-    def specs(self) -> list[ToolSpec]:
-        """List the underlying registry's tool specs.
-
-        Returns:
-            The specs of every registered tool.
-        """
-        return self._inner.specs()
-
-    async def dispatch(self, call: ToolCall, context: ToolContext | None = None) -> str:
-        """Run a tool call, passing the context only to ``send_msg`` and MCP tools.
-
-        Args:
-            call: The tool call the model made.
-            context: The run's context; for every other tool dropped, or cut
-                down to its network grant.
-
-        Returns:
-            The tool's result.
-        """
-        if call.name != "send_msg" and not call.name.startswith("mcp_"):
-            cwd = None if context is None else context.network_cwd
-            context = None if cwd is None else ToolContext("", "", network_cwd=cwd)
-        return await self._inner.dispatch(call, context)
-
-
+_GLOBS = {"type": "array", "items": {"type": "string"}}
 _SPAWN_SPEC = ToolSpec(
     name="spawn_agent",
     description=(
@@ -216,7 +155,9 @@ _SPAWN_SPEC = ToolSpec(
         "the result instead, or returns early with the subagent's first "
         "question, after which it runs on async. action=list shows your "
         "running subagents; action=cancel needs `id` and stops one of them. "
-        "`model` and `effort` override the agent file's values for this spawn."
+        "`model` and `effort` override the agent file's values for this spawn. "
+        "`tool_profile` (`readonly` or a configured one), `tools` (allow) and "
+        "`deny_tools` take globs and only narrow the agent's tools."
     ),
     parameters={
         "type": "object",
@@ -227,6 +168,9 @@ _SPAWN_SPEC = ToolSpec(
             "wait": {"type": "boolean"},
             "model": {"type": "string", "description": "spawn: validated like /model"},
             "effort": {"type": "string", "description": "spawn: reasoning effort"},
+            "tool_profile": {"type": "string", "description": "spawn: e.g. readonly"},
+            "tools": _GLOBS,
+            "deny_tools": _GLOBS,
             "id": {"type": "string", "description": "cancel: the subagent id"},
         },
     },
@@ -239,6 +183,7 @@ def register_spawn_tool(
     pool: "SubagentPool",
     model_aliases: frozenset[str],
     default_model: Callable[[], str],
+    tool_profiles: Mapping[str, ToolProfile],
 ) -> None:
     """Expose spawn_agent (spawn/list/cancel), scoped to the caller's own runs.
 
@@ -249,6 +194,8 @@ def register_spawn_tool(
         model_aliases: Configured aliases a spawn's ``model`` may name.
         default_model: The live default model, read at each spawn to validate
             a ``model`` against.
+        tool_profiles: The configured ``tool_profiles`` a ``tool_profile``
+            may name besides ``readonly``.
     """
 
     async def spawn_agent(
@@ -259,6 +206,9 @@ def register_spawn_tool(
         wait: bool = False,
         model: str = "",
         effort: str = "",
+        tool_profile: str = "",
+        tools: list[str] | None = None,
+        deny_tools: list[str] | None = None,
         id: str = "",  # noqa: A002 - tool arg
     ) -> str:
         if context is None:
@@ -279,6 +229,10 @@ def register_spawn_tool(
         if definition is None:
             known = ", ".join(d.name for d in agents.scan()) or "none"
             return f"error: no agent named '{name}' (known: {known})"
+        spawn = (tool_profile, tools or [], deny_tools or [])
+        admits = _layers(definition, spawn, tool_profiles)
+        if isinstance(admits, str):
+            return admits
         if model:
             try:
                 model = validate_model_name(
@@ -291,6 +245,29 @@ def register_spawn_tool(
             model=model or definition.model,
             effort=effort or definition.effort,
         )
-        return await pool.spawn(parent, context.channel, definition, task, wait)
+        return await pool.spawn(parent, context.channel, definition, task, wait, admits)
 
     registry.register(Tool(_SPAWN_SPEC, spawn_agent, wants_context=True))
+
+
+def _layers(
+    definition: AgentDef,
+    spawn: tuple[str, object, object],
+    profiles: Mapping[str, ToolProfile],
+) -> list[ToolFilter] | str:
+    """The agent file's tool filter, then the spawn's, or the error to return."""
+    try:
+        if definition.invalid:
+            raise ToolFilterError(definition.invalid)
+        own = resolve_tool_filter(
+            definition.tool_profile, definition.tools, definition.deny_tools, profiles
+        )
+    except ToolFilterError as exc:
+        return f"error: agent '{definition.name}' is invalid: {exc}"
+    profile, allow, deny = spawn
+    if not (_names(allow) and _names(deny)):
+        return "error: tools and deny_tools must be lists of tool names or globs"
+    try:
+        return [own, resolve_tool_filter(profile, allow, deny, profiles)]
+    except ToolFilterError as exc:
+        return f"error: {exc}"

@@ -228,9 +228,18 @@ core services call classifiers by name.
 ## Add a subagent
 
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
-`tools` allowlist, `model` and `effort` (a reasoning level such as `high`; a bare
-`off` sends none); the body is its system prompt. A `spawn_agent` call's own
-`model` or `effort` overrides the file's for that spawn.
+`tool_profile`, `tools` (allow globs), `deny_tools` (deny globs), `model` and
+`effort` (a reasoning level such as `high`; a bare `off` sends none); the body
+is its system prompt. A `spawn_agent` call's own `model` or `effort` overrides
+the file's for that spawn; its `tool_profile`, `tools` and `deny_tools` only
+narrow the file's tools.
+
+A tool is the agent's when the profile admits it (`readonly`, or a
+`tool_profiles` entry in `config.yaml`; see CONFIG.md), `tools` admits it
+(empty means all), and no deny list matches it. A pattern in both `tools` and
+`deny_tools`, an unknown profile, a deny matching `send_msg`, or a list that
+isn't a list makes the file invalid: a spawn of it returns
+`error: agent '<name>' is invalid: …`.
 
 `agents/general.md` is seeded from `core-agents/` and is what a spawn with no
 `name` runs. It is yours to edit: an edit is never overwritten, and a copy you
@@ -238,8 +247,8 @@ have not touched is replaced when core ships a newer one. Delete it to get
 core's back on the next boot (until then a no-name spawn fails with the
 known-agents error).
 
-Omitting `tools` grants every tool **minus `spawn_agent` and `restart`** —
-hardcoded ahead of the allowlist, so a subagent can never spawn another one, and
+No profile and no lists grants every tool **minus `spawn_agent`, `restart` and
+`update`** — hardcoded ahead of the filters, so a subagent can never spawn another one, and
 never restart the daemon (a detached run has no turn boundary for the restart to
 fire at).
 
