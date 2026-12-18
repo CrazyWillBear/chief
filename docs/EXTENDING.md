@@ -222,6 +222,12 @@ core services call classifiers by name.
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
 `tools` allowlist and `model`; the body is its system prompt.
 
+`agents/general.md` is seeded from `core-agents/` and is what a spawn with no
+`name` runs. It is yours to edit: an edit is never overwritten, and a copy you
+have not touched is replaced when core ships a newer one. Delete it to get
+core's back on the next boot (until then a no-name spawn fails with the
+known-agents error).
+
 Omitting `tools` grants every tool **minus `spawn_agent` and `restart`** —
 hardcoded ahead of the allowlist, so a subagent can never spawn another one, and
 never restart the daemon (a detached run has no turn boundary for the restart to
