@@ -190,6 +190,7 @@ def spawn_registry(
         lambda to, channel, text: None,
         AuditLog(tmp_path / "audit.jsonl"),
         60.0,
+        lambda: "",
     )
     register_spawn_tool(registry, make_agents(tmp_path), pool)
     return registry

@@ -428,7 +428,10 @@ frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 
 - **spawn** (`name`, `task`, `wait`) starts a `SubagentRun` in the
   `SubagentPool` and returns `spawned sub:<parent>:<hex> (<name>)` at once. Its
-  messages are `PREAMBLE` + the definition prompt, then the task. `name` defaults
+  messages are `PREAMBLE`, the owner's global `<instructions>` section
+  (`data/memory/Instructions.md`, read fresh at each spawn and omitted when blank),
+  then the definition prompt; the task follows. Never Soul or session
+  instructions: a subagent works for its parent. `name` defaults
   to `general` (`DEFAULT_AGENT`, seeded from `core-agents/`; see EXTENDING.md).
   Unknown names, or a `general` the owner deleted, return an error listing the
   known agents. `wait=true` blocks until the result —
