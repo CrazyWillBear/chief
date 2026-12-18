@@ -100,7 +100,9 @@ path the shell can write and then opens it must do the same, resolving with
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/`, `data/system.md` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
-   gray. An unsandboxed shell is gated like any tool.
+   gray. `data/sessions/` is not housekeeping either: an agent write there is
+   judged, so it goes to an approval card unless a saved rule or an approval
+   hook decides. An unsandboxed shell is gated like any tool.
 5. **Approved** (`list:approved`, no hook) — `"*"` or an exact name in
    `approved` (neither covers a tool in `gate.always_scope`), or `CORE_APPROVED`: a hard-coded set, approved by core
    rather than by config: the MCP OAuth tools `server_login` and
@@ -466,7 +468,7 @@ context) and screened tool output go to TypeSafe (owner-accepted). The audit log
 score, source — **never content**. The screen sits in front of, not instead of,
 the scope rule and the untrusted frame above; all three stay.
 
-## Peer messages and subagents — `peers/`, `agent/subagent_*.py`
+## Peer messages and subagents — `peers/`, `subagents/`
 
 A peer message carries **no authority**: the receiver keeps exactly the authority
 its own session has, the header (`[message m-… from session X]`) only names the

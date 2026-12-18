@@ -63,7 +63,7 @@ workflow; this file covers how code is written.
 ## Testing
 
 - **Framework:** `pytest`. Run with `uv run pytest`.
-- **Test-first:** new behavior starts with a failing test (the loop in CLAUDE.md).
+- **Test-first:** new behavior starts with a failing test.
 - **Cover new reusable logic** with tests.
 - **Test both paths:** happy path *and* error conditions (bad input, raised errors, edge
   cases) — not just success.
@@ -75,8 +75,9 @@ workflow; this file covers how code is written.
   sessions, letting a session read another's uncommitted rows and roll back another's
   write on close. That masked a real concurrency bug all the way into main (#134).
 - **Sync on the write you assert, not on a proxy for it.** A turn commits its tail
-  (spend, task status) *after* the reply reaches the IO, so waiting on the reply and
-  then reading the DB is a race. Wait for the committed state (`wait_for_task_open`).
+  (spend, the transcript) *after* the reply reaches the IO, so waiting on the reply and
+  then reading the DB is a race. Wait for the turn's coarse hub tick (`Ticks` in
+  `tests/peers/test_peers.py` counts them) or the committed state it marks.
   Never paper over a race with a bare `sleep` — if a poll is load-bearing for
   correctness rather than for observing an async write, fix the code instead.
 

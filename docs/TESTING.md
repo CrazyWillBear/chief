@@ -107,12 +107,13 @@ over mocking chief's own internals.
 
 ## Don't paper over races
 
-A turn commits its tail (spend, task status) *after* the reply reaches the IO, so
+A turn commits its tail (spend, the transcript) *after* the reply reaches the IO, so
 waiting on the reply and then reading the DB is a race.
 
-**Sync on the write you assert, not a proxy for it** — wait for the committed
-state (`wait_for_task_open`), never a bare `sleep`. If a poll is load-bearing for
-correctness rather than for observing an async write, fix the code instead.
+**Sync on the write you assert, not a proxy for it** — wait for the turn's coarse
+hub tick (`Ticks` in `tests/peers/test_peers.py` counts them) or the committed
+state it marks, never a bare `sleep`. If a poll is load-bearing for correctness
+rather than for observing an async write, fix the code instead.
 
 ## Meta-tests you must keep green
 
@@ -121,7 +122,7 @@ correctness rather than for observing an async write, fix the code instead.
 - **`test_architecture_docs.py`** — `docs/ARCHITECTURE.md` must exist, and the
   `self-edit` skill body must reference it. **If you restructure these docs, this
   test is the tripwire.**
-- **`test_pkg_loader.py`** — real bundled manifests stay well-formed and
+- **`tests/pkg/test_pkg_loader.py`** — real bundled manifests stay well-formed and
   `validate()` returns clean.
 
 ## Scale
