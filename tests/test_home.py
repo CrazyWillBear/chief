@@ -57,7 +57,7 @@ def test_agent_facing_uv_commands_name_the_project() -> None:
     # Installers are covered by running them: they export UV_PROJECT instead.
     offenders = [
         f"{path.relative_to(code_dir())}: {match.group()}"
-        for root in ("packages", "core-skills")
+        for root in ("packages", "core-skills", "core-agents")
         for path in sorted((code_dir() / root).rglob("*"))
         if path.suffix in (".md", ".py") and "tests" not in path.parts
         for match in bare.finditer(path.read_text())
