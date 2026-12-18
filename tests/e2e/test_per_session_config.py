@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from chief.boot.app import App
-from chief.boot.app import build_hooks as real_build_hooks
+from chief.boot.hooks import build_hooks as real_build_hooks
 from chief.home import code_dir
 from chief.hooks import TurnContext
 from chief.hooks.runner import HOOK_HEADER
