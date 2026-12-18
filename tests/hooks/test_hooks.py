@@ -385,6 +385,45 @@ def test_for_model_leaves_the_owners_own_words_alone() -> None:
     assert shaped["content"] == FORGED
 
 
+async def test_an_outcome_turns_pre_turn_block_follows_the_tool_result(
+    store: MessageStore,
+) -> None:
+    hooks = HookRegistry()
+
+    async def context(_turn: TurnContext) -> str:
+        return "remember the roof"
+
+    hooks.register_pre_turn("pkg", context)
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
+    call: dict[str, Any] = {
+        "id": "approval_1_x",
+        "type": "function",
+        "function": {"name": "approval_result", "arguments": '{"card": 1}'},
+    }
+    pair: list[dict[str, Any]] = [
+        {"role": "assistant", "content": None, "tool_calls": [call], "synthetic": "x"},
+        {"role": "tool", "tool_call_id": "approval_1_x", "content": "approved #1"},
+    ]
+    session.queue_outcome(pair)
+    await session.run_outcome_turn(noop_delta, "system")
+
+    sent = provider.calls[0]
+    assert [m["role"] for m in sent] == ["system", "assistant", "tool", "user"]
+    assert sent[-1]["content"].startswith('<hook source="pkg">')
+    # The block is never saved: the pair and the reply are all that is stored.
+    stored = await store.load("cli:t")
+    assert not any("<hook" in str(m.get("content")) for m in stored)
+    assert [m["role"] for m in stored] == ["assistant", "tool", "assistant"]
+    # On the Anthropic wire: one user turn, the tool_result first, then the hook.
+    turns = to_anthropic_request("m", sent, [], max_tokens=10)["messages"]
+    assert [turn["role"] for turn in turns] == ["assistant", "user"]
+    blocks = turns[-1]["content"]
+    assert [block["type"] for block in blocks] == ["tool_result", "text"]
+    assert blocks[0]["tool_use_id"] == "approval_1_x"
+    assert blocks[1]["text"].startswith('<hook source="pkg">')
+
+
 async def test_pre_turn_block_is_never_saved_and_never_builds_up(
     store: MessageStore,
 ) -> None:
