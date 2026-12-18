@@ -19,6 +19,7 @@ from chief.contacts import CONTACTS_NAME
 from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, save_approved
 from chief.home import code_dir
+from chief.persistence.session_files import SESSIONS_DIR
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
 from chief.policy import normalize_handle
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
@@ -164,6 +165,8 @@ def core_rules(
         instance=root,
         # config.yaml and packages_dir even when missing at boot.
         floor_paths=(*read_only, root / "config.yaml", root / config.packages_dir),
+        # The agent must not grant itself MCP tools or rewrite its instructions.
+        sessions=root / SESSIONS_DIR,
         # Memory, skills, prompts and contacts; schedules, sessions and
         # monitors have their own tools. Anything else is judged.
         housekeeping=(

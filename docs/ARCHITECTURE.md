@@ -106,9 +106,9 @@ through the adapter named on the `Message` that started it.
   conflict with the global text. The base also names that session file's path,
   even before the file exists. The session file is capped at 8000 chars: a longer
   one is cut and ends with `[truncated: this file is N chars; only the first 8000
-  are shown]`, and the owner is told once. Agent writes to it are judged, not
-  housekeeping, so they go to an approval card unless a saved rule or an approval
-  hook decides; `housekeeping` does not cover `data/sessions/`. Each section is a
+  are shown]`, and the owner is told once. An agent file-tool write to it (or to
+  the thread's `Settings.yaml`) is on the safety floor: always an owner-only
+  card; `housekeeping` does not cover `data/sessions/`. Each section is a
   one-line intro and a tagged body, rendered by `render_section`; an empty or
   missing file or index gives no section. Hook output is never in it: `pre_turn`
   and (on a thread's first turn of each process) `session_start` blocks ride as

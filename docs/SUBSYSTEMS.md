@@ -183,10 +183,10 @@ under `mcp: {shown, hidden}`: `shown` from `session action=mcp`, `hidden` from
 them when the thread's session is created, reads them live on every model call,
 and writes the file before it changes its live copy (`persistence/session_files.py`).
 `SessionFiles` caches each file for the life of the process, so a hand edit
-applies after a restart. An agent file-tool write to a session's `Settings.yaml`
-is judged like any other write, so it raises a card unless a saved rule or a
-`pre_tool` hook allows it. That card is the only barrier to an agent opting
-itself into opt-in MCP tools: an owner-accepted risk. A subagent is built with
+applies after a restart. An agent file-tool write to a session's `Settings.yaml` or
+`Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
+raises an owner-only card that no saved rule, auto mode or `pre_tool` hook can
+clear. That card is the barrier to an agent opting itself into opt-in MCP tools. A subagent is built with
 its parent's `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
 A server opted in with `session_context: true` registers its tools `wants_context`:

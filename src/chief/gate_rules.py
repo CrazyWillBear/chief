@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from chief.persistence.session_files import INSTRUCTIONS_FILE, SETTINGS_FILE
 from chief.policy import normalize_handle
 from chief.provider.base import ToolCall
 from chief.tools.files import is_within
@@ -17,6 +18,10 @@ from chief.tools.nofollow import real_path
 
 _FILE_TOOLS = frozenset({"write_file", "edit_file"})
 _HOUSEKEEPING_TOOLS = frozenset({"schedule", "session", "monitor"})
+# Folded, as a case-insensitive disk (macOS) opens any spelling of them.
+_SESSION_FLOOR_NAMES = frozenset(
+    name.casefold() for name in (SETTINGS_FILE, INSTRUCTIONS_FILE)
+)
 # Its tools run with no card. Adding a server is a floor write, so only the
 # owner can make one by this name.
 EXA_SERVER = "exa"
@@ -33,6 +38,8 @@ class CoreRules:
     Attributes:
         instance: Directory the file tools resolve relative paths against.
         floor_paths: Safety files and dirs; writing one is owner-only.
+        sessions: The sessions dir; each session's ``Settings.yaml`` and
+            ``Instructions.md`` in it are on the floor too.
         housekeeping: Where a file write is allowed outright.
         private: Parts of ``housekeeping`` that are not.
         always_ask: Tools config marks owner-only (``gate.always_ask``).
@@ -45,6 +52,7 @@ class CoreRules:
 
     instance: Path | None = None
     floor_paths: tuple[Path, ...] = ()
+    sessions: Path | None = None
     housekeeping: tuple[Path, ...] = ()
     private: tuple[Path, ...] = ()
     always_ask: frozenset[str] = frozenset()
@@ -81,7 +89,9 @@ class CoreRules:
             owner-only.
         """
         target = self._target(call)
-        if target is not None and is_within(target, self.floor_paths):
+        if target is not None and (
+            is_within(target, self.floor_paths) or self._is_session_file(target)
+        ):
             return FLOOR
         return ALWAYS_ASK if call.name in self.always_ask else None
 
@@ -109,6 +119,14 @@ class CoreRules:
             return False
         return is_within(target, self.housekeeping) and not is_within(
             target, self.private
+        )
+
+    def _is_session_file(self, target: Path) -> bool:
+        """Whether a write lands on a session's settings or instructions."""
+        return (
+            self.sessions is not None
+            and target.name.casefold() in _SESSION_FLOOR_NAMES
+            and is_within(target, (self.sessions,))
         )
 
     def _target(self, call: ToolCall) -> Path | None:

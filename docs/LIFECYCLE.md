@@ -276,8 +276,9 @@ line. The iMessage plain-text style note is not in the base prompt: a new iMessa
 thread's file is seeded with it when the thread's row is created, and it is
 never re-seeded after that. An over-cap, unreadable or non-UTF-8 file gives the thread one owner
 notice, on the turn that first reads it, and no repeat until the file reads clean
-again. Agent writes under `data/sessions/` are judged rather than housekeeping,
-so they raise an approval card unless a saved rule or an approval hook decides.
+again. Agent writes under `data/sessions/` are judged rather than housekeeping, and a
+write to a thread's `Instructions.md` or `Settings.yaml` is on the safety floor:
+always an owner-only card.
 Hook output is never in the system message.
 
 Context hooks are run by `assemble_hook_messages`: `pre_turn` every turn,

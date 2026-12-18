@@ -89,7 +89,9 @@ path the shell can write and then opens it must do the same, resolving with
      config history, the audit log, `data/installed.yaml`, auto mode's state,
      the instance's whole `.git` (#372), and the code the daemon runs
      from the instance. The paths are the shell's read-only list
-     (`boot/walls.py`), compared by identity as well as by text.
+     (`boot/walls.py`), compared by identity as well as by text. Each session's
+     `Settings.yaml` and `Instructions.md` under `data/sessions/` is on the
+     floor too, though not on the shell's read-only list.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
@@ -101,8 +103,7 @@ path the shell can write and then opens it must do the same, resolving with
    `agents/`, `data/system.md` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
    gray. `data/sessions/` is not housekeeping either: an agent write there is
-   judged, so it goes to an approval card unless a saved rule or an approval
-   hook decides. An unsandboxed shell is gated like any tool.
+   judged, and a session's own files are on the floor (above). An unsandboxed shell is gated like any tool.
 5. **Approved** (`list:approved`, no hook) — `"*"` or an exact name in
    `approved` (neither covers a tool in `gate.always_scope`), or `CORE_APPROVED`: a hard-coded set, approved by core
    rather than by config: the MCP OAuth tools `server_login` and
