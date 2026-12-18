@@ -144,6 +144,30 @@ async def test_spawn_returns_at_once_and_the_result_arrives_as_a_message(
         assert "send_msg" in system and SUB_PROMPT in system
 
 
+async def test_a_subagent_spawned_after_a_global_change_runs_on_the_new_default(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")])
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route("SPAWN-IT", [spawn(), text_turn("spawned it")])
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        cli,
+        _ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "/model-global big/model"))
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: "the answer is 42" in chief_said(cli))
+        models = [
+            m
+            for c, m in zip(provider.calls, provider.models, strict=True)
+            if SUB_PROMPT in json.dumps(c)
+        ]
+        assert models == ["big/model"]
+
+
 async def test_question_answer_then_finish(tmp_path: Path, sock_path: Path) -> None:
     resume = asyncio.Event()  # pins the result to after the parent's answer turn
     provider = FakeProvider([])

@@ -2,6 +2,7 @@
 cancel notice reports, and what the run spends against the budget."""
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -20,12 +21,14 @@ AGENT = AgentDef(
 )
 
 
-def make_run(messages: list[dict[str, Any]] | None = None) -> SubagentRun:
+def make_run(
+    messages: list[dict[str, Any]] | None = None, agent: AgentDef = AGENT
+) -> SubagentRun:
     return SubagentRun(
         id="sub:cli:a:abc123",
         parent_key="cli:a",
         parent_channel="cli",
-        agent=AGENT,
+        agent=agent,
         task="dig",
         messages=messages or [{"role": "user", "content": "dig"}],
     )
@@ -67,7 +70,7 @@ async def test_a_cancelled_turn_still_records_its_spend_and_progress(
     run.cancelled_by = "owner"
     reports: list[str] = []
     provider = FakeProvider([costed_call(0.5)])
-    deps = RunDeps(provider, "m", asyncio.Semaphore(1), budget=budget)
+    deps = RunDeps(provider, lambda: "m", asyncio.Semaphore(1), budget=budget)
     tools = RunTools(blocking_tools(asyncio.Event()), run)
     job = asyncio.create_task(
         drive(run, tools, deps, lambda _r, text: reports.append(text), lambda: 60)
@@ -90,7 +93,7 @@ async def test_an_exhausted_budget_stops_a_run_or_downgrades_it(
     reports: list[str] = []
     provider = FakeProvider([])
     run = make_run()
-    deps = RunDeps(provider, "m", asyncio.Semaphore(1), budget=budget)
+    deps = RunDeps(provider, lambda: "m", asyncio.Semaphore(1), budget=budget)
     await drive(
         run,
         RunTools(ToolRegistry(), run),
@@ -104,7 +107,11 @@ async def test_an_exhausted_budget_stops_a_run_or_downgrades_it(
     provider = FakeProvider([text_turn("cheap answer")])
     run = make_run()
     deps = RunDeps(
-        provider, "m", asyncio.Semaphore(1), budget=budget, downgrade_model="cheap"
+        provider,
+        lambda: "m",
+        asyncio.Semaphore(1),
+        budget=budget,
+        downgrade_model="cheap",
     )
     await drive(
         run,
@@ -127,7 +134,11 @@ async def test_a_run_that_spends_the_rest_mid_turn_moves_to_the_downgrade(
     )
     run = make_run()
     deps = RunDeps(
-        provider, "m", asyncio.Semaphore(1), budget=budget, downgrade_model="cheap"
+        provider,
+        lambda: "m",
+        asyncio.Semaphore(1),
+        budget=budget,
+        downgrade_model="cheap",
     )
     await drive(
         run,
@@ -148,7 +159,7 @@ async def test_a_final_answer_that_spends_the_rest_is_still_delivered(
     reports: list[str] = []
     provider = FakeProvider([[Completion(text="the answer", usage=Usage(cost=1.5))]])
     run = make_run()
-    deps = RunDeps(provider, "m", asyncio.Semaphore(1), budget=budget)
+    deps = RunDeps(provider, lambda: "m", asyncio.Semaphore(1), budget=budget)
     await drive(
         run,
         RunTools(ToolRegistry(), run),
@@ -157,3 +168,25 @@ async def test_a_final_answer_that_spends_the_rest_is_still_delivered(
         lambda: 60,
     )
     assert reports == ["the answer"]
+
+
+async def test_a_run_with_no_model_follows_the_live_default() -> None:
+    live = ["m"]
+    provider = FakeProvider([text_turn("ok")])
+    live[0] = "n"
+    run = make_run()
+    deps = RunDeps(provider, lambda: live[0], asyncio.Semaphore(1))
+    await drive(
+        run, RunTools(ToolRegistry(), run), deps, lambda _r, _t: None, lambda: 60
+    )
+    assert provider.models == ["n"]
+
+
+async def test_a_run_with_its_own_model_ignores_the_live_default() -> None:
+    provider = FakeProvider([text_turn("ok")])
+    run = make_run(agent=replace(AGENT, model="pinned"))
+    deps = RunDeps(provider, lambda: "n", asyncio.Semaphore(1))
+    await drive(
+        run, RunTools(ToolRegistry(), run), deps, lambda _r, _t: None, lambda: 60
+    )
+    assert provider.models == ["pinned"]

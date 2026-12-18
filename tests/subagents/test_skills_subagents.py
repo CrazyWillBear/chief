@@ -183,7 +183,9 @@ def spawn_registry(
     """A registry with spawn_agent over a real pool whose runs get the echo
     tools (ungated here; the gated path is covered in test_subagents_async)."""
     registry = echo_registry()
-    deps = RunDeps(provider, "default-model", asyncio.Semaphore(2), post_tool=post_tool)
+    deps = RunDeps(
+        provider, lambda: "default-model", asyncio.Semaphore(2), post_tool=post_tool
+    )
     pool = SubagentPool(
         deps,
         lambda parent, channel, run: registry,

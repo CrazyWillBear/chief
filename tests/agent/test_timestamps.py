@@ -744,7 +744,7 @@ RESEARCHER = AgentDef(
 
 def make_pool(tmp_path: Path, provider: FakeProvider) -> SubagentPool:
     return SubagentPool(
-        RunDeps(provider, "m", asyncio.Semaphore(1)),
+        RunDeps(provider, lambda: "m", asyncio.Semaphore(1)),
         lambda parent, channel, run_id: ToolRegistry(),
         lambda to, channel, text: None,
         AuditLog(tmp_path / "audit.jsonl"),
