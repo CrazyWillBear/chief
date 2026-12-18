@@ -35,7 +35,7 @@ from chief.budget import Budget, BudgetState
 from chief.hooks import (
     HookRegistry,
     TurnContext,
-    assemble_hook_message,
+    assemble_hook_messages,
     assemble_system,
     run_post_turn,
     tool_screener,
@@ -441,30 +441,38 @@ class Session:
         turn = self._turn_context(user_text, sender, is_group)
         system = await self._assemble_system(turn)
         self._last_system = system
-        hook = await assemble_hook_message(
+        first_turn = not self._session_started
+        self._session_started = True
+        hooks = await assemble_hook_messages(
             hooks=self._hooks,
             turn=turn,
+            first_turn=first_turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
         )
+        # Preserved hook output is a real transcript message, saved just before
+        # the user turn on the same turn; the ephemeral block is never saved.
+        saved = [hooks.saved] if hooks.saved is not None else []
+        persisted = [*saved, *opening]
         # The opening messages (the user turn) are persisted up front — before
         # the model even starts — so they're never lost to a mid-turn crash; the
         # assistant/tool messages the loop produces persist as they land
         # (`_live_append`), not batched at the end, so a thread viewed mid-turn
         # shows real progress instead of nothing (#261's pending tool-call state
         # depends on this).
-        if opening:
-            await self._store.append(self.thread_key, opening)
+        if persisted:
+            await self._store.append(self.thread_key, persisted)
         if ticket is not None:
             ticket.started()  # a cut-off turn is now woken, not replayed
-        # The pre_turn block sits just before the user turn and is never saved:
+        # The ephemeral block sits just before the user turn and is never saved:
         # the baseline is taken after the opening, so neither path below that
         # slices new messages off it can capture the block, and run_turn only
         # appends, so it keeps its index for every model call of the turn.
         transcript = [
             {"role": "system", "content": system},
             *self._messages,
-            *([hook] if hook is not None else []),
+            *saved,
+            *([hooks.ephemeral] if hooks.ephemeral is not None else []),
             *opening,
         ]
         baseline = len(transcript)
@@ -496,11 +504,11 @@ class Session:
             # in-memory history has to catch up to the same point before the
             # exception propagates — otherwise the next turn diverges from
             # what's on disk.
-            self._messages.extend([*opening, *transcript[baseline:]])
+            self._messages.extend([*persisted, *transcript[baseline:]])
             raise
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT)
-        new_messages = [*opening, *transcript[baseline:]]
+        new_messages = [*persisted, *transcript[baseline:]]
         self._messages.extend(new_messages)
         if result.last_prompt_tokens:
             # That prompt carried everything but the reply it produced.
@@ -551,16 +559,12 @@ class Session:
 
     async def _assemble_system(self, turn: TurnContext) -> str:
         """Compose the system prompt fresh each turn, never persisting it."""
-        first_turn = not self._session_started
-        self._session_started = True
         return await assemble_system(
             base=self._base_system(),
             soul_reader=self._read_soul,
             instructions_reader=self._read_instructions,
             skills_reader=self._read_skills,
-            hooks=self._hooks,
             turn=turn,
-            first_turn=first_turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
         )

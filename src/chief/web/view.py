@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from chief.provider.images import SYNTHETIC_KEY
+from chief.provider.images import HOOK_KEY, SYNTHETIC_KEY
 
 
 def _content_text(content: Any) -> str:
@@ -25,7 +25,8 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     A user/assistant message with text becomes an ``{role: owner|chief, text}``
     row. Each tool call becomes its own ``{role: tool, call_id, name}`` row with
     no args or result (see :func:`find_tool_call`), so the payload tracks message
-    count, not tool-output size. System prompts and bare tool-result messages
+    count, not tool-output size. System prompts, bare tool-result messages and
+    saved hook context (marked ``HOOK_KEY``, host-written, not the owner's)
     drop out.
 
     Args:
@@ -37,7 +38,7 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for message in messages:
         role = message.get("role")
-        if role not in ("user", "assistant"):
+        if role not in ("user", "assistant") or message.get(HOOK_KEY):
             continue
         # Stored reasoning (display only) leads the step it produced.
         thinking = str(message.get("reasoning") or "").strip()

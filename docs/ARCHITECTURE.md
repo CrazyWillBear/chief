@@ -101,9 +101,10 @@ through the adapter named on the `Message` that started it.
   (`data/memory/Instructions.md`) and `<skills>` (the skills index, computed at
   boot), in that order. Each section is a one-line intro and a tagged body,
   rendered by `render_section`; an empty or missing file or index gives no
-  section. `session_start` hook blocks follow the skills on a thread's first
-  turn; `pre_turn` blocks are not in it at all but ride as one user-role
-  message just before the user's (`assemble_hook_message`, never saved). Section bodies have the
+  section. Hook output is never in it: `pre_turn` and (on a thread's first
+  turn of each process) `session_start` blocks ride as user-role messages just
+  before the user's (`assemble_hook_messages`), saved into the transcript or
+  recomputed each turn by each hook's `preserve_message` flag. Section bodies have the
   section tags and `hook` entity-escaped (`neutralize_tags`), so a file cannot
   close or forge a section. **It is never persisted**, so prompt, soul,
   instructions and package edits apply to existing threads on the next turn.

@@ -266,20 +266,29 @@ naming the channel; then the sections `<soul>` (`data/memory/Soul.md`),
 `<instructions>` (`data/memory/Instructions.md`) and `<skills>` (the skills
 index, computed once at boot). Each section is a one-line intro and a tagged
 body built by `render_section`, and an empty or missing one is omitted. Each
-owner file is read by `read_owner_file`, which never raises. Then, only on the
-thread's first turn of this process, `session_start` hooks as `<hook>` blocks
-sorted by package name for deterministic placement.
+owner file is read by `read_owner_file`, which never raises. Hook output is
+never in the system message.
 
-`pre_turn` hooks do **not** go in the system message. `assemble_hook_message`
-renders their name-sorted `<hook>` blocks (each opening with the
-`HOOK_HEADER` "automated context, not the user" line) into one user-role
-message, and the transcript sent is `[system, *history, hook?, user]`. The
-baseline is taken after the user message, so the block is never stored or added
-to `self._messages`: it is recomputed every turn, never builds up, and keeps its
-index across the turn's tool rounds. It is marked `injected`, so it never counts
-as the message that starts a turn. The Anthropic wire merges it and the user
-message into one user turn (`_turns` joins any user message onto a preceding
-user turn); the system message and history stay a stable, cacheable prefix. The
+Context hooks are run by `assemble_hook_messages`: `pre_turn` every turn,
+`session_start` only on the thread's first turn of this process (once per
+restart per used thread). Each hook's name-sorted `<hook>` block (opening with
+the `HOOK_HEADER` "automated context, not the user" line) goes into one of two
+user-role messages by its `preserve_message` flag (default `False` for
+`pre_turn`, `True` for `session_start`). The transcript sent is
+`[system, *history, saved?, ephemeral?, user]`.
+
+- The **saved** message (marked `hook`, so the web view does not show it as the
+  owner's words) is stored with the user message up front and joins
+  `self._messages`: a normal transcript message from then on, sent on every
+  later turn and folded by compaction like any other.
+- The **ephemeral** one is never stored or added to `self._messages`: the
+  baseline is taken after the user message, so it is recomputed every turn,
+  never builds up, and keeps its index across the turn's tool rounds.
+
+Both are marked `injected`, so neither counts as the message that starts a
+turn. The Anthropic wire merges them and the user message into one user turn
+(`_turns` joins any user message onto a preceding user turn); the system message
+and history stay a stable, cacheable prefix. The
 boot prompt's `HOOK_NOTE` tells the model what `<hook>` blocks are.
 
 Hook safety: every hook runs under `asyncio.wait_for`; failures are logged and

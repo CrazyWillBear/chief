@@ -9,6 +9,7 @@ from chief.agent.compaction import Compactor, estimate_tokens
 from chief.agent.compaction_keep import NOTE_PREFIX
 from chief.agent.compaction_note import CompactionError
 from chief.agent.session import Session
+from chief.hooks import HookRegistry, TurnContext
 from chief.persistence.store import MessageStore
 from chief.provider.base import STAMP_KEY, Completion, Usage
 from chief.tools import ToolRegistry
@@ -232,6 +233,46 @@ async def test_session_force_compact_below_threshold(store: MessageStore) -> Non
     persisted = await store.load("t")
     assert persisted[0]["content"].startswith(NOTE_PREFIX + "forced note")
     assert len(persisted) == 1 + 4  # note + kept tail, no new turn
+
+
+async def test_a_saved_hook_message_is_compacted_like_any_turn(
+    store: MessageStore,
+) -> None:
+    hooks = HookRegistry()
+
+    async def welcome(_turn: TurnContext) -> str:
+        return "WELCOME"
+
+    hooks.register_session_start("pkg", welcome)
+    await store.ensure_session("t", "cli")
+    replies = [text_turn(f"reply {i}") for i in range(3)]
+    provider = FakeProvider([*replies, text_turn("folded note")])
+    session = Session(
+        thread_key="t",
+        provider=provider,
+        tools=ToolRegistry(),
+        store=store,
+        model="m",
+        system_prompt="s",
+        history=[],
+        turn_semaphore=asyncio.Semaphore(1),
+        hooks=hooks,
+        compactor=Compactor(
+            provider, "m", FixedWindow(10_000_000), ratio=0.95, keep_recent=4
+        ),
+    )
+    for i in range(3):
+        await session.run_turn(f"q{i}", lambda _: asyncio.sleep(0), sender="owner")
+    assert any("WELCOME" in str(m["content"]) for m in await store.load("t"))
+
+    await session.compact()
+    # The summary saw the saved block, and it is folded, not pinned.
+    summary_request = provider.calls[-1]
+    assert any("WELCOME" in str(m.get("content")) for m in summary_request)
+    persisted = await store.load("t")
+    assert persisted[0]["content"].startswith(NOTE_PREFIX + "folded note")
+    assert not any("<hook" in str(m.get("content")) for m in persisted)
+    assert not any("<hook" in str(m.get("content")) for m in session._messages)
 
 
 async def test_session_force_compact_reports_nothing_to_compact(

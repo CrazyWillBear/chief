@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from chief.provider.images import (
+    HOOK_KEY,
     IMAGES_KEY,
     INJECTED_KEY,
     SYNTHETIC_KEY,
@@ -201,6 +202,7 @@ def _for_model(message: dict[str, Any], images: int | None) -> dict[str, Any]:
         STAMP_KEY,
         IMAGES_KEY,
         INJECTED_KEY,
+        HOOK_KEY,
         SENDER_KEY,
         SYNTHETIC_KEY,
     )
