@@ -383,8 +383,8 @@ chief is two directories:
 
 - **The code dir** — the git checkout (`~/.local/share/chief` from the
   one-liner). It holds only code: `src/`, the bundled `packages/`, `prompts/`,
-  `core-skills/`, `core-classifiers/`, `core-agents/`, `config.default.yaml` and
-  these docs.
+  `core-skills/`, `core-classifiers/`, `core-agents/`, `core-sessions/`,
+  `config.default.yaml` and these docs.
 - **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
   0700). It holds everything that makes this install itself: `config.yaml`,
   `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `packages/` (one
@@ -398,14 +398,15 @@ point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 `skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
 and `core-agents/`: where a file is missing, or is still an unedited older
-version of core's.
+version of core's. `core-sessions/` is not boot-seeded: it is read when a new
+iMessage thread is created (see `sessions/<thread>/` under `data/`).
 
 ### `data/` — all daemon-written
 
 | Path | Contents |
 |---|---|
 | `chief.db` | sqlite sessions + transcripts; schema created at boot, **no migrations** |
-| `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `model` and `effort` (`/effort`) overrides and its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees). Hand edits are read on the thread's first use after a restart, since each file is read once per process when the thread's session is created; a bad file is ignored and the owner is told once. Make hand edits while chief is stopped, because the daemon rewrites a thread's file from the copy it loaded. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. Agent writes to either file are judged: an approval card, unless a saved rule or an approval hook decides. The owner is told once about a bad or oversize file. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row |
+| `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `model` and `effort` (`/effort`) overrides and its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees). Hand edits are read on the thread's first use after a restart, since each file is read once per process when the thread's session is created; a bad file is ignored and the owner is told once. Make hand edits while chief is stopped, because the daemon rewrites a thread's file from the copy it loaded. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. Agent writes to either file are judged: an approval card, unless a saved rule or an approval hook decides. The owner is told once about a bad or oversize file. A new iMessage thread's `Instructions.md` is seeded when its row is created, from `core-sessions/imessage/Instructions.md` (the plain-text style note, which the owner may edit per thread); an existing file is never overwritten, a deleted one is not re-created, and threads that already existed are not seeded. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row |
 | `chief.sock` | unix socket for `chief-cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |

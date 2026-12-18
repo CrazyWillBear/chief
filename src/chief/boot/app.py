@@ -273,9 +273,10 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     # Accepted by `/model` / `switch_model` — see chief.provider.model_names.
     model_aliases = frozenset(config.provider_aliases)
     # A forward to the owner targets this row by its `(owner, primary)` tag,
-    # and send_msg refuses an unknown thread — so it exists from boot.
+    # and send_msg refuses an unknown thread — so it exists from boot. Created
+    # through the manager so a new iMessage primary gets its style note seeded.
     primary = primary_target(config)
-    await store.ensure_session(primary[1], primary[0])
+    await core.manager.create(primary[1], primary[0])
     # A crash between a row delete and its directory delete leaves an orphan.
     sweep_orphans({row["thread"] for row in await store.list_sessions()})
     register_native_tools(
