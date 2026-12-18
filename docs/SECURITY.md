@@ -466,7 +466,7 @@ context) and screened tool output go to TypeSafe (owner-accepted). The audit log
 score, source — **never content**. The screen sits in front of, not instead of,
 the scope rule and the untrusted frame above; all three stay.
 
-## Peer messages and subagents — `peers/`, `agent/subagent_*.py`
+## Peer messages and subagents — `peers/`, `subagents/`
 
 A peer message carries **no authority**: the receiver keeps exactly the authority
 its own session has, the header (`[message m-… from session X]`) only names the

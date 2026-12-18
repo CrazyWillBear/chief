@@ -11,7 +11,7 @@ Three subsystems share one shape, and learning it once covers all of them:
 | Directory | Registry class | Loader | Has a tool? | Validated by done-check? |
 |---|---|---|---|---|
 | `skills/` | `SkillLibrary` | `skills.py` | `load_skill` | no |
-| `agents/` | `AgentRegistry` | `subagents.py` | `spawn_agent` | no |
+| `agents/` | `AgentRegistry` | `subagents/` | `spawn_agent` | no |
 | `classifiers/` | `ClassifierRegistry` | `classifiers.py` | **no** | **yes** |
 
 Each is a directory of frontmatter-markdown files, each has a `*_dir` config key,
@@ -424,7 +424,7 @@ TypeSafe Noul instruction *and* the fallback model's prompt, so the two screens
 ask the same question. Deleting it makes every screen "unavailable" (monitor
 wakes withheld, tool results bannered) — loud, not silent.
 
-## Subagents — `src/chief/subagents.py`, `src/chief/agent/subagent_*.py`
+## Subagents — `src/chief/subagents/`
 
 Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
