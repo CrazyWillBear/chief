@@ -9,6 +9,7 @@ from chief.boot.walls import core_rules, prepare_read_only
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.home import code_dir
+from chief.persistence.session_files import SESSIONS_DIR
 
 
 def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -25,6 +26,8 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
         data / HISTORY_DIR,
         # Turns auto mode on.
         data / "hooks" / "auto-tool-approval",
+        # Each session's Settings.yaml and Instructions.md.
+        tmp_path / SESSIONS_DIR,
     )
     assert set(paths) == {
         code_dir(),

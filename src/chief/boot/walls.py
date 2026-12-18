@@ -43,9 +43,9 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     Returns:
         The code dir, config.yaml, the classifiers, the package dirs, the
         "always allow" file, the config history's dir, the audit log, the
-        install registry, auto mode's state, the instance's git repo (only the
-        daemon writes it), and the code the daemon runs unsandboxed, each one
-        existing.
+        install registry, auto mode's state, the sessions dir, the instance's
+        git repo (only the daemon writes it), and the code the daemon runs
+        unsandboxed, each one existing.
     """
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
@@ -56,6 +56,8 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         # The owner copies config.yaml back from what this holds.
         root / config.db_path.parent / HISTORY_DIR,
         root / _AUTO_MODE_STATE,
+        # Each thread's Settings.yaml and Instructions.md: owner-only to the shell.
+        root / SESSIONS_DIR,
     )
     for directory in directories:
         directory.mkdir(parents=True, exist_ok=True)
@@ -161,12 +163,19 @@ def core_rules(
     Returns:
         The rules.
     """
+    sessions = root / SESSIONS_DIR
     return CoreRules(
         instance=root,
-        # config.yaml and packages_dir even when missing at boot.
-        floor_paths=(*read_only, root / "config.yaml", root / config.packages_dir),
+        # config.yaml and packages_dir even when missing at boot. The sessions dir
+        # is walled from the shell whole, but the gate floors only each session's
+        # two files (``sessions``); its other files are judged.
+        floor_paths=(
+            *(path for path in read_only if path != sessions),
+            root / "config.yaml",
+            root / config.packages_dir,
+        ),
         # The agent must not grant itself MCP tools or rewrite its instructions.
-        sessions=root / SESSIONS_DIR,
+        sessions=sessions,
         # Memory, skills, prompts and contacts; schedules, sessions and
         # monitors have their own tools. Anything else is judged.
         housekeeping=(

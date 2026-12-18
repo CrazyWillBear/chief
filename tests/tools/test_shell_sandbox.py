@@ -515,6 +515,35 @@ async def test_live_shell_cannot_rewrite_the_config_history(tmp_path: Path) -> N
     assert snapshot.read_text() == "good\n"
 
 
+async def test_live_shell_cannot_write_a_session_file(tmp_path: Path) -> None:
+    # A thread's Settings.yaml and Instructions.md are owner-only, like config.yaml.
+    session = tmp_path / "data" / "sessions" / "web%3Amain"
+    session.mkdir(parents=True)
+    settings, instructions = session / "Settings.yaml", session / "Instructions.md"
+    settings.write_text("model: opus\n")
+    instructions.write_text("Be terse.\n")
+    service = _service(tmp_path, read_only=prepare_read_only(Config(), tmp_path))
+    rel = "data/sessions/web%3Amain"
+    try:
+        for attempt in (
+            f"echo evil > {rel}/Settings.yaml",
+            f"echo evil >> {rel}/Instructions.md",
+            f"rm -f {rel}/Settings.yaml",
+            f"mkdir {rel}/new && echo evil > {rel}/new/Settings.yaml",
+            "mkdir data/sessions/web%3Aother",
+            "mv data/sessions data/s2",
+        ):
+            result = await service.run("t", attempt)
+            assert result["exit_code"] != 0, attempt
+    finally:
+        await service.aclose()
+    assert settings.read_text() == "model: opus\n"
+    assert instructions.read_text() == "Be terse.\n"
+    assert sorted(p.name for p in (tmp_path / "data" / "sessions").iterdir()) == [
+        "web%3Amain"
+    ]
+
+
 async def test_live_shapeable_files_stay_writable(tmp_path: Path) -> None:
     inst, service = _walled_instance(tmp_path)
     try:

@@ -88,11 +88,11 @@ path the shell can write and then opens it must do the same, resolving with
      paths, `command:`, MCP servers and their `include_tools` / `exclude_tools`),
      the classifiers, the package dirs, `packages_dir`, the "always" file, the
      config history, the audit log, `data/installed.yaml`, auto mode's state,
-     the instance's whole `.git` (#372), and the code the daemon runs
+     the instance's whole `.git` (#372), each session's `Settings.yaml` and
+     `Instructions.md` under `data/sessions/`, and the code the daemon runs
      from the instance. The paths are the shell's read-only list
-     (`boot/walls.py`), compared by identity as well as by text. Each session's
-     `Settings.yaml` and `Instructions.md` under `data/sessions/` is on the
-     floor too, though not on the shell's read-only list.
+     (`boot/walls.py`), compared by identity as well as by text, so the
+     sandboxed shell cannot write them either; the file tools hit the floor.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
@@ -669,8 +669,9 @@ does not keep the model out, so two mechanisms do:
   `packages_dir`, `classifiers/`, `config.yaml` (gate rules, sandbox settings,
   blocked paths, update source), `data/gate_approved.json`,
   `data/config-history/` (the snapshots the owner restores config from),
-  `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load) and
-  `data/hooks/auto-tool-approval/` (auto mode's on/off). It also covers the
+  `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load),
+  `data/hooks/auto-tool-approval/` (auto mode's on/off) and `data/sessions/`
+  (each thread's `Settings.yaml` and `Instructions.md`). It also covers the
   **code the daemon runs from the instance**: each installed package's
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own
