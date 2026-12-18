@@ -16,6 +16,7 @@ from chief.cron.service import CronService
 from chief.dispatch import Dispatcher
 from chief.monitors.service import MonitorService
 from chief.persistence.db import SessionFactory, make_session_factory
+from chief.persistence.session_files import session_dir
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ProviderError
 from chief.provider.sampling import SamplingPolicy
@@ -340,6 +341,27 @@ async def test_prune_deletes_web_scratch_buffers_only(
     assert threads == {"web:main", "imessage:+1", "cli:t"}
     # a live scratch session is dropped along with its row
     assert await manager.get_or_create("web:scratch", "web") is not scratch
+
+
+async def test_prune_removes_pruned_buffers_directories(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    commands, manager, *_ = make_commands(FakeProvider([]), store, factory)
+    for thread_key, channel in (
+        ("web:main", "web"),
+        ("web:scratch", "web"),
+        ("imessage:+1", "imessage"),
+    ):
+        await manager.set_model(thread_key, channel, "opus")  # gives each a directory
+    assert session_dir("web:scratch").exists()
+
+    reply = await commands.run(msg("/prune"))
+
+    assert isinstance(reply, str) and "1" in reply
+    assert not session_dir("web:scratch").exists()
+    assert session_dir("web:main").exists()
+    assert session_dir("imessage:+1").exists()
 
 
 async def test_prune_skips_a_busy_buffer(

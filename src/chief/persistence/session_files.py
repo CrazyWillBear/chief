@@ -11,6 +11,7 @@ import logging
 import re
 import shutil
 import urllib.parse
+from collections.abc import Collection
 from pathlib import Path
 
 import yaml
@@ -160,3 +161,36 @@ class SessionFiles:
             self._problems[thread_key] = text
             logger.warning(text)
         return loaded
+
+
+def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]:
+    """Remove thread directories whose key has no session row.
+
+    Args:
+        live: Keys of the threads that still have a session row.
+        root: Sessions directory; defaults to ``SESSIONS_DIR`` read at call time.
+
+    Returns:
+        The directories removed, in name order.
+    """
+    root = SESSIONS_DIR if root is None else root
+    if root.is_symlink() or not root.is_dir():
+        return []
+    removed: list[Path] = []
+    for entry in sorted(root.iterdir()):
+        # is_symlink before is_dir: is_dir follows a link out of the tree.
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        if urllib.parse.unquote(entry.name) in live:
+            continue
+        try:
+            shutil.rmtree(entry)
+        except OSError:
+            # Left for the next boot's sweep to retry.
+            logger.warning(
+                "could not remove orphan session dir %s", entry, exc_info=True
+            )
+            continue
+        removed.append(entry)
+        logger.info("removed orphan session dir %s", entry)
+    return removed
