@@ -8,6 +8,7 @@ from chief.agent.manager import SessionManager, ToolsFactory
 from chief.agent.session_tools import register_session_tools
 from chief.approvals import Approval
 from chief.gate import AskApproval
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
@@ -43,6 +44,13 @@ def make_registry(
 
 def call(action: str, **args: object) -> ToolCall:
     return ToolCall(id="1", name="session", arguments={"action": action, **args})
+
+
+def write_settings(thread_key: str, text: str) -> None:
+    """Hand-write a thread's Settings.yaml, as the owner would."""
+    path = session_dir(thread_key)
+    path.mkdir(parents=True, exist_ok=True)
+    (path / SETTINGS_FILE).write_text(text)
 
 
 CTX = ToolContext(thread_key="cli:self", channel="cli")
@@ -365,7 +373,7 @@ async def test_mcp_sets_this_threads_opt_in_globs_live_and_persisted(
     result = await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
     assert "mcp_big_*" in result
     assert manager.mcp.shown("cli:self") == ("mcp_big_*",)
-    assert await store.mcp_tools("cli:self") == ["mcp_big_*"]
+    assert disk_settings("cli:self") == {"mcp": {"shown": ["mcp_big_*"]}}
 
 
 async def test_mcp_targets_another_thread_and_an_empty_list_clears_it(
@@ -378,7 +386,7 @@ async def test_mcp_targets_another_thread_and_an_empty_list_clears_it(
     )
     await registry.dispatch(call("mcp", thread_key="cli:other", mcp=[]), context=CTX)
     assert manager.mcp.shown("cli:other") == ()
-    assert await store.mcp_tools("cli:other") is None
+    assert disk_settings("cli:other") == {}
 
 
 async def test_mcp_without_a_list_reports_the_threads_globs(
@@ -434,9 +442,9 @@ async def test_mcp_flags_a_glob_matching_no_opt_in_tool(
 async def test_stored_globs_reload_into_a_fresh_manager(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
-    """They survive a restart: a new manager reads them off the row."""
+    """They survive a restart: a new manager reads them off the file."""
     await store.ensure_session("cli:t", "cli")
-    await store.set_mcp_tools("cli:t", ["mcp_big_*"])
+    write_settings("cli:t", "mcp:\n  shown: [mcp_big_*]\n")
     _, manager = make_registry(store)
     await manager.get_or_create("cli:t", "cli")
     assert manager.mcp.shown("cli:t") == ("mcp_big_*",)
@@ -465,7 +473,7 @@ async def test_mcp_hide_sets_globs_after_an_approval_card(
     result = await registry.dispatch(call("mcp_hide", mcp=[" mcp_exa_* "]), context=CTX)
     assert "hidden MCP tools: mcp_exa_*" in result
     assert manager.mcp.hidden("cli:self") == ("mcp_exa_*",)
-    assert await store.mcp_hidden("cli:self") == ["mcp_exa_*"]
+    assert disk_settings("cli:self") == {"mcp": {"hidden": ["mcp_exa_*"]}}
     assert manager.mcp.shown("cli:self") == ()  # opt-in list untouched
     [(thread, question)] = card.questions
     assert thread == "cli:self"
@@ -481,7 +489,7 @@ async def test_mcp_hide_change_is_refused_when_the_card_is_denied(
     result = await registry.dispatch(call("mcp_hide", mcp=["mcp_exa_*"]), context=CTX)
     assert result == "hide list not changed: it was not approved"
     assert manager.mcp.hidden("cli:self") == ()
-    assert await store.mcp_hidden("cli:self") is None
+    assert disk_settings("cli:self") == {}
 
 
 async def test_mcp_hide_change_is_refused_with_no_card_path(
@@ -508,7 +516,7 @@ async def test_mcp_hide_clears_another_thread_with_a_card(
         call("mcp_hide", thread_key="cli:other", mcp=[]), context=CTX
     )
     assert manager.mcp.hidden("cli:other") == ()
-    assert await store.mcp_hidden("cli:other") is None
+    assert disk_settings("cli:other") == {}
     assert len(card.questions) == 2
 
 
@@ -521,8 +529,8 @@ async def test_mcp_hide_report_needs_no_card(
     assert "hidden MCP tools: none" in await registry.dispatch(
         call("mcp_hide"), context=CTX
     )
-    await store.set_mcp_hidden("cli:self", ["mcp_exa_*"])
-    reloaded, _ = make_registry(store, ask=card)  # a restart reads the row
+    write_settings("cli:self", "mcp:\n  hidden: [mcp_exa_*]\n")
+    reloaded, _ = make_registry(store, ask=card)  # a restart reads the file
     assert "mcp_exa_*" in await reloaded.dispatch(call("mcp_hide"), context=CTX)
     assert card.questions == []
 

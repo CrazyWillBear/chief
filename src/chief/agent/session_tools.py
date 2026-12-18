@@ -212,12 +212,12 @@ def register_session_tools(
                 if not await approve_hide(ask, context, target, globs):
                     # ``ApprovalBroker.ask`` DENY also covers an unanswered card.
                     return "hide list not changed: it was not approved"
-                await state.set_hidden(target, globs)
+                state.set_hidden(target, globs)
             current = state.hidden(target)
             names, kind, label = state.registered, "MCP", "hidden"
         else:
             if globs is not None:
-                await state.set_shown(target, globs)
+                state.set_shown(target, globs)
             current = state.shown(target)
             names, kind, label = state.opt_in, "opt-in", "opt-in"
         shown = f"session '{target}' {label} MCP tools: {', '.join(current) or 'none'}"

@@ -85,7 +85,7 @@ class SessionManager:
         self._files = files or SessionFiles()
         self._sessions: dict[str, Session] = {}
         # Per-thread MCP visibility; McpManager fills its name sets.
-        self.mcp = McpGlobs(store)
+        self.mcp = McpGlobs(self._files)
         self._create_lock = asyncio.Lock()
         self._on_wipe: list[Callable[[str], None]] = []
 
@@ -103,7 +103,7 @@ class SessionManager:
             override = self._files.model(thread_key)
             origin = await self._store.channel(thread_key)
             # Before tools_factory: its MCP filter reads these live.
-            await self.mcp.load(thread_key)
+            self.mcp.load(thread_key)
             session = Session(
                 thread_key=thread_key,
                 provider=self._provider,
