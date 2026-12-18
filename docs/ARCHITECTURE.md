@@ -95,7 +95,9 @@ through the adapter named on the `Message` that started it.
   newest time in any stamp approximates now, and that nothing is scheduled
   before it), the shell line and the pending note — so a `data/system.md`
   override cannot leave them out. A subagent's `PREAMBLE` carries `STAMP_NOTE`
-  too. The *per-turn* message is assembled fresh each turn by
+  too; its system message is that preamble, the global `<instructions>` section,
+  then its definition prompt, and never Soul or session instructions
+  (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
   `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
   base plus origin note, then `<soul>` (`data/memory/Soul.md`), `<instructions>`
   (`data/memory/Instructions.md`) and `<skills>` (the skills index, read from the

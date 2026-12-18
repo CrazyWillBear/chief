@@ -749,6 +749,7 @@ def make_pool(tmp_path: Path, provider: FakeProvider) -> SubagentPool:
         lambda to, channel, text: None,
         AuditLog(tmp_path / "audit.jsonl"),
         idle_timeout=60.0,
+        instructions_reader=lambda: "",
     )
 
 

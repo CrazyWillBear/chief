@@ -8,6 +8,7 @@ contents.
 import asyncio
 from functools import partial
 
+from chief.agent.prompt import INSTRUCTIONS_PATH, read_owner_file
 from chief.audit import AuditLog
 from chief.boot.wiring import Core
 from chief.config import Config
@@ -68,6 +69,7 @@ def build_peers(
         router.deliver,
         audit,
         float(config.subagents_idle_timeout_s),
+        partial(read_owner_file, INSTRUCTIONS_PATH),
     )
     router.pool = pool
     core.manager.set_on_wipe(pool.cancel_children)
