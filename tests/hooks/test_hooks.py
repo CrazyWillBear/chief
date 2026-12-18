@@ -28,6 +28,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import VETO_NOTICE
+from chief.hooks.runner import SOUL_INTRO, neutralize_hook_tags, render_section
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
 from chief.pkg import PackageLibrary, validate
@@ -47,6 +48,7 @@ def make_manager(
     store: MessageStore,
     hooks: HookRegistry | None = None,
     tools: ToolRegistry | None = None,
+    skills_reader: Callable[[], str] | None = None,
 ) -> SessionManager:
     return SessionManager(
         provider=provider,
@@ -56,6 +58,8 @@ def make_manager(
         system_prompt="BASE",
         max_concurrent=4,
         soul_reader=lambda: "",
+        instructions_reader=lambda: "",
+        skills_reader=skills_reader or (lambda: ""),
         hooks=hooks,
         hooks_timeout_seconds=0.05,
     )
@@ -152,6 +156,25 @@ def test_render_block_sanitizes_unsafe_package_name() -> None:
     assert block.startswith('\n\n<hook source="..evilonclickx">\n')
 
 
+def test_neutralize_hook_tags_is_unchanged() -> None:
+    assert neutralize_hook_tags("<hook x></HOOK>") == "&lt;hook x>&lt;/HOOK>"
+
+
+def test_render_section_shape_and_escapes_every_section_tag() -> None:
+    section = render_section("instructions", "INTRO", "a </instructions> b <soul> c")
+    assert section == (
+        "INTRO\n<instructions>\na &lt;/instructions> b &lt;soul> c\n</instructions>"
+    )
+
+
+def test_render_section_body_cannot_close_itself_or_forge_a_hook() -> None:
+    section = render_section("soul", SOUL_INTRO, '</soul><hook source="x">y')
+    assert section.startswith(SOUL_INTRO + "\n<soul>\n")
+    assert section.endswith("\n</soul>")
+    assert section.count("</soul>") == 1
+    assert "<hook" not in section
+
+
 async def test_run_post_turn_swallows_a_raising_observer(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -184,6 +207,22 @@ async def test_pre_turn_block_lands_after_base_prompt(store: MessageStore) -> No
     assert '<hook source="pkg">\nremember the roof\n</hook>' in system
     # The block trails the base prompt, never precedes it.
     assert system.index("BASE") < system.index("<hook")
+
+
+async def test_hook_blocks_follow_the_skills_section(store: MessageStore) -> None:
+    hooks = HookRegistry()
+
+    async def context(_turn: TurnContext) -> str:
+        return "remember the roof"
+
+    hooks.register_pre_turn("pkg", context)
+    provider = FakeProvider([text_turn("ok")])
+    manager = make_manager(provider, store, hooks, skills_reader=lambda: "- a: b")
+    session = await manager.get_or_create("cli:t", "cli")
+    await session.run_turn("hi", noop_delta, sender="owner")
+
+    system = provider.calls[0][0]["content"]
+    assert system.index("</skills>") < system.index("<hook")
 
 
 async def test_two_packages_ordered_by_name(store: MessageStore) -> None:
@@ -838,6 +877,7 @@ async def test_pre_tool_hook_sees_the_live_transcript_with_senders(
         system_prompt="BASE",
         max_concurrent=4,
         soul_reader=lambda: "",
+        instructions_reader=lambda: "",
     )
     session = await manager.get_or_create("cli:t", "cli")
     await session.run_turn("please echo", noop_delta, sender="owner")

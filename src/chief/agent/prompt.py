@@ -6,13 +6,15 @@ Two pieces with different lifecycles:
   it); the built-in default only covers a box where that file doesn't exist
   yet. It is boot-static — changing it takes a
   ``restart``. The host's own notes (how to read a stamp, the
-  skill and shell lines) are appended after it at boot, so replacing the base
-  never leaves them out.
-- The **soul** (``data/memory/Soul.md``, seeded by the soul package) is the
-  agent's character. It is edited with the ordinary file/git tools and needs no
-  restart, so it must be read fresh — ``read_soul`` is called by the
-  session per turn and inlined at the top of the prompt, so evolving the soul
-  takes effect on the next turn without a restart.
+  shell line and the pending note) are appended after it at boot, so replacing
+  the base never leaves them out.
+- The **soul** (``data/memory/Soul.md``, seeded by the soul package) and the
+  **instructions** (``data/memory/Instructions.md``) are the owner's files. They
+  are edited with the ordinary file/git tools and need no restart, so
+  ``read_owner_file`` is called by the session per turn, and each file gets its
+  own tagged section of the system message. Edits take effect on the next turn.
+- The **skills index** is not part of the boot prompt. It is a section of its
+  own, rendered per turn after the owner files.
 """
 
 from pathlib import Path
@@ -81,31 +83,22 @@ async def boot_prompt(store: MessageStore, extras: str) -> str:
     return prompt
 
 
-def read_soul(
-    soul_path: Path = SOUL_PATH,
-    instructions_path: Path = INSTRUCTIONS_PATH,
-) -> str:
-    """Read the owner's ``Soul.md`` and ``Instructions.md`` fresh, never raising.
+def read_owner_file(path: Path) -> str:
+    """Read one owner-editable file fresh, never raising.
 
-    The session calls it per turn and inlines the text at the top of the
-    prompt, so edits to either file take effect next turn with no restart. An
-    absent, unreadable, or non-UTF-8 file is skipped, so a hand-edited file can
-    never crash the daemon.
+    The session calls it per turn and puts the text in its own tagged section,
+    so an edit takes effect on the next turn with no restart. An absent,
+    empty, unreadable, directory, or non-UTF-8 path gives an empty string, so a
+    hand-edited file can never crash the daemon.
 
     Args:
-        soul_path: Soul file to read.
-        instructions_path: Instructions file, appended after the soul.
+        path: File to read.
 
     Returns:
-        The stripped texts joined by a blank line, or an empty string when
-        neither can be read (including when the soul package isn't installed).
+        The stripped text, or an empty string when there is none to read
+        (including when the soul package isn't installed).
     """
-    parts: list[str] = []
-    for path in (soul_path, instructions_path):
-        try:
-            text = path.read_text().strip()
-            if text:
-                parts.append(text)
-        except (OSError, UnicodeDecodeError):
-            pass
-    return "\n\n".join(parts)
+    try:
+        return path.read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""

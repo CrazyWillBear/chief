@@ -43,6 +43,8 @@ class SessionManager:
         compactor: Compactor | None = None,
         restart_gate: RestartGate | None = None,
         soul_reader: Callable[[], str] | None = None,
+        instructions_reader: Callable[[], str] | None = None,
+        skills_reader: Callable[[], str] | None = None,
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
@@ -62,7 +64,12 @@ class SessionManager:
             downgrade_model: Cheaper model used when the budget runs low.
             compactor: Compacts long transcripts, if any.
             restart_gate: Gates restarts, if any.
-            soul_reader: Returns the soul text for the prompt, if any.
+            soul_reader: Returns the soul text for its prompt section, if any;
+                defaults to ``data/memory/Soul.md``.
+            instructions_reader: Returns the instructions text for its prompt
+                section, if any; defaults to ``data/memory/Instructions.md``.
+            skills_reader: Returns the skills index for its ``<skills>``
+                section, if any.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Run after every session turn (see ``Session``).
@@ -79,6 +86,8 @@ class SessionManager:
         self._compactor = compactor
         self._restart_gate = restart_gate
         self._soul_reader = soul_reader
+        self._instructions_reader = instructions_reader
+        self._skills_reader = skills_reader
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
@@ -121,6 +130,8 @@ class SessionManager:
                 restart_gate=self._restart_gate,
                 origin_channel=origin,
                 soul_reader=self._soul_reader,
+                instructions_reader=self._instructions_reader,
+                skills_reader=self._skills_reader,
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=await self._store.effort_override(thread_key),
