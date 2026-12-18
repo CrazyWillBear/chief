@@ -1,11 +1,13 @@
 """Skills (SKILL.md, progressive disclosure, /skill invocation) and subagents."""
 
 import asyncio
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
 from chief.adapters.base import Message
 from chief.audit import AuditLog
+from chief.home import code_dir
 from chief.hooks.posttool import PostTool
 from chief.provider.base import Completion, ToolCall, ToolSpec
 from chief.skills import SkillLibrary, register_skill_tools
@@ -310,3 +312,35 @@ async def test_spawn_agent_wait_returns_the_final_answer(tmp_path: Path) -> None
         CONTEXT,
     )
     assert unknown.startswith("error: no agent named 'ghost' (known: researcher)")
+
+
+async def test_spawn_with_no_name_runs_the_seeded_general_agent(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("done")])
+    registry = spawn_registry(tmp_path, provider)
+    shutil.copyfile(
+        code_dir() / "core-agents/general.md", tmp_path / "agents/general.md"
+    )
+    result = await registry.dispatch(
+        ToolCall(id="1", name="spawn_agent", arguments={"task": "t", "wait": True}),
+        CONTEXT,
+    )
+    assert result == "done"
+    general = AgentRegistry(tmp_path / "agents").get("general")
+    assert general is not None
+    assert general.system_prompt in provider.calls[0][0]["content"]
+
+
+async def test_spawn_with_no_name_and_no_general_lists_known_agents(
+    tmp_path: Path,
+) -> None:
+    registry = spawn_registry(tmp_path, FakeProvider([]))
+    result = await registry.dispatch(
+        ToolCall(id="1", name="spawn_agent", arguments={"task": "x"}), CONTEXT
+    )
+    assert result.startswith("error: no agent named 'general' (known: researcher)")
+
+
+def test_spawn_spec_says_name_defaults_to_general(tmp_path: Path) -> None:
+    registry = spawn_registry(tmp_path, FakeProvider([]))
+    spec = next(s for s in registry.specs() if s.name == "spawn_agent")
+    assert "defaults to `general`" in spec.description

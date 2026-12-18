@@ -2,7 +2,8 @@
 
 A definition is a markdown file in the agents dir (YAML frontmatter: name,
 description, optional tools allowlist and model; body: its system prompt).
-A spawn starts a detached run (``chief.subagents.pool``) that talks to its
+A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
+starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
 can never spawn further subagents.
 """
@@ -38,6 +39,9 @@ PREAMBLE = (
     "`finish(result)` when you are done; ending a reply without it leaves you "
     "waiting for the parent's answer. " + STAMP_NOTE
 )
+
+#: The definition a spawn with no ``name`` runs; seeded from ``core-agents/``.
+DEFAULT_AGENT = "general"
 
 
 @dataclass(frozen=True)
@@ -190,8 +194,9 @@ class SubagentScope:
 _SPAWN_SPEC = ToolSpec(
     name="spawn_agent",
     description=(
-        "Run a named subagent on a task, detached. action=spawn (default) "
-        "needs `name` and `task` and returns the subagent's id at once; it "
+        "Run a subagent on a task, detached. action=spawn (default) needs "
+        "`task`; `name` picks the agent and defaults to `general`, the "
+        "general-purpose one. It returns the subagent's id at once; it "
         "works while you carry on, and its result arrives later as a message "
         "from it. It may message you a question — answer with "
         "send_msg(to=<its id>). With `wait`=true the call blocks and returns "
@@ -203,7 +208,7 @@ _SPAWN_SPEC = ToolSpec(
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["spawn", "list", "cancel"]},
-            "name": {"type": "string"},
+            "name": {"type": "string", "description": "agent name; default general"},
             "task": {"type": "string"},
             "wait": {"type": "boolean"},
             "id": {"type": "string", "description": "cancel: the subagent id"},
@@ -244,6 +249,7 @@ def register_spawn_tool(
             return f"cancelled {id}"
         if action != "spawn":
             return f"error: unknown action '{action}' (spawn, list, cancel)"
+        name = name or DEFAULT_AGENT
         definition = agents.get(name)
         if definition is None:
             known = ", ".join(d.name for d in agents.scan()) or "none"

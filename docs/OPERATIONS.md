@@ -326,7 +326,8 @@ tracking them made every release collide with that. Tracked *sources* live in
 core skill into `skills/` when it is missing, and replaces a copy that is still
 byte for byte an older version core shipped (read from the checkout's git
 history). An edited copy is never overwritten; delete it to take core's again.
-Classifiers are seeded from `core-classifiers/` the same way.
+Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
+same way.
 
 ### Autonomy and the schedule
 
