@@ -6,6 +6,7 @@ import pytest
 
 from chief.agent.prompt import (
     DEFAULT_SYSTEM_PROMPT,
+    HOOK_NOTE,
     boot_prompt,
     read_owner_file,
     system_prompt,
@@ -104,3 +105,6 @@ async def test_a_box_with_its_own_system_md_is_still_told_about_the_stamp(
     assert prompt.startswith("You are a custom chief.")
     assert prompt.count(STAMP_NOTE) == 1
     assert prompt.index(STAMP_NOTE) < prompt.index("Skills: none")
+    assert prompt.count(HOOK_NOTE) == 1
+    assert prompt.index(STAMP_NOTE) < prompt.index(HOOK_NOTE)
+    assert prompt.index(HOOK_NOTE) < prompt.index("Skills: none")

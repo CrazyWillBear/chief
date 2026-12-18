@@ -30,6 +30,7 @@ from chief.hooks.registry import (
     SessionStartHook,
 )
 from chief.hooks.runner import (
+    assemble_hook_message,
     assemble_system,
     render_block,
     run_context_hooks,
@@ -54,6 +55,7 @@ __all__ = [
     "TurnContext",
     "Verdict",
     "Veto",
+    "assemble_hook_message",
     "assemble_system",
     "render_block",
     "run_context_hooks",

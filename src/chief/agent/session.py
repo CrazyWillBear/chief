@@ -35,6 +35,7 @@ from chief.budget import Budget, BudgetState
 from chief.hooks import (
     HookRegistry,
     TurnContext,
+    assemble_hook_message,
     assemble_system,
     run_post_turn,
     tool_screener,
@@ -437,8 +438,15 @@ class Session:
                 return await refuse_over_budget(self._commit, opening, status)
             model = self._downgrade_model
         await self._maybe_compact(on_compact)
-        system = await self._assemble_system(user_text, sender, is_group)
+        turn = self._turn_context(user_text, sender, is_group)
+        system = await self._assemble_system(turn)
         self._last_system = system
+        hook = await assemble_hook_message(
+            hooks=self._hooks,
+            turn=turn,
+            timeout=self._hooks_timeout_seconds,
+            logger=logger,
+        )
         # The opening messages (the user turn) are persisted up front — before
         # the model even starts — so they're never lost to a mid-turn crash; the
         # assistant/tool messages the loop produces persist as they land
@@ -449,9 +457,14 @@ class Session:
             await self._store.append(self.thread_key, opening)
         if ticket is not None:
             ticket.started()  # a cut-off turn is now woken, not replayed
+        # The pre_turn block sits just before the user turn and is never saved:
+        # the baseline is taken after the opening, so neither path below that
+        # slices new messages off it can capture the block, and run_turn only
+        # appends, so it keeps its index for every model call of the turn.
         transcript = [
             {"role": "system", "content": system},
             *self._messages,
+            *([hook] if hook is not None else []),
             *opening,
         ]
         baseline = len(transcript)
@@ -520,16 +533,14 @@ class Session:
         notice = "\n".join(filter(None, (result.notice, *notes)))
         return replace(result, notice=notice)
 
-    async def _assemble_system(
-        self, user_text: str, sender: str, is_group: bool | None = None
-    ) -> str:
-        """Compose the system prompt fresh each turn, never persisting it."""
-        first_turn = not self._session_started
-        self._session_started = True
+    def _turn_context(
+        self, user_text: str, sender: str, is_group: bool | None
+    ) -> TurnContext:
+        """Build the context every hook of this turn is handed."""
         # The context hooks see the transcript before this user turn, in the
         # form a model is sent it (each stamp folded into its content), so a
         # hook judges relevance against the conversation as the model sees it.
-        turn = TurnContext(
+        return TurnContext(
             user_text=user_text,
             messages=for_model(self._messages),
             sender=sender,
@@ -537,6 +548,11 @@ class Session:
             channel=self._origin_channel,
             is_group=is_group,
         )
+
+    async def _assemble_system(self, turn: TurnContext) -> str:
+        """Compose the system prompt fresh each turn, never persisting it."""
+        first_turn = not self._session_started
+        self._session_started = True
         return await assemble_system(
             base=self._base_system(),
             soul_reader=self._read_soul,
