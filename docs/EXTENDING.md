@@ -220,7 +220,9 @@ core services call classifiers by name.
 ## Add a subagent
 
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
-`tools` allowlist and `model`; the body is its system prompt.
+`tools` allowlist, `model` and `effort` (a reasoning level such as `high`; a bare
+`off` sends none); the body is its system prompt. A `spawn_agent` call's own
+`model` or `effort` overrides the file's for that spawn.
 
 `agents/general.md` is seeded from `core-agents/` and is what a spawn with no
 `name` runs. It is yours to edit: an edit is never overwritten, and a copy you
