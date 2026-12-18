@@ -43,7 +43,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, for_model
-from chief.provider.images import SYNTHETIC_KEY
+from chief.provider.images import HOOK_KEY, SYNTHETIC_KEY
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -344,10 +344,12 @@ class Session:
 
     def _ends_on_outcome(self) -> bool:
         """Whether the transcript ends on a synthetic call and its result."""
+        # A preserved hook block is saved after the pair, before the reply.
+        messages = [m for m in self._messages if not m.get(HOOK_KEY)]
         return (
-            len(self._messages) >= 2
-            and self._messages[-1]["role"] == "tool"
-            and bool(self._messages[-2].get(SYNTHETIC_KEY))
+            len(messages) >= 2
+            and messages[-1]["role"] == "tool"
+            and bool(messages[-2].get(SYNTHETIC_KEY))
         )
 
     async def _admitted(

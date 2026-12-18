@@ -996,3 +996,18 @@ async def test_a_resumed_outcome_turn_runs_when_the_transcript_ends_on_the_pair(
     assert result is not None and result.text == "noted"
     assert await session.run_outcome_turn(noop_delta, "system", resume=True) is None
     assert len(provider.calls) == 1
+
+
+async def test_a_resumed_outcome_turn_runs_past_a_saved_hook_message(
+    store: MessageStore,
+) -> None:
+    # A session_start hook's preserved block was saved after the pair, then
+    # the process died before the reply.
+    hook = {"role": "user", "content": "<hook>x</hook>", "hook": True, "injected": True}
+    await store.append("cli:t", [*_pair(), hook])
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+
+    result = await session.run_outcome_turn(noop_delta, "system", resume=True)
+
+    assert result is not None and result.text == "noted"
