@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from chief.boot.walls import core_rules, prepare_read_only
+from chief.config import Config
 from chief.gate_rules import ALWAYS_ASK, FLOOR, CoreRules
 from chief.provider.base import ToolCall
 
@@ -113,3 +115,28 @@ def test_non_file_tools_never_floor(tmp_path: Path) -> None:
     rules = _rules(tmp_path)
     assert rules.owner_only(_call("shell", command="cat config.yaml")) is None
     assert rules.owner_only(_call("read_file", path="config.yaml")) is None
+
+
+def test_agent_writes_to_a_sessions_settings_file_are_judged(tmp_path: Path) -> None:
+    """A session's Settings.yaml carries its MCP opt-ins, which the agent must
+    not grant itself: no outright allow and no owner-only floor, so a card."""
+    config = Config()
+    rules = core_rules(
+        config,
+        tmp_path,
+        prepare_read_only(config, tmp_path),
+        (),
+        shell_offline=False,
+        mcp_servers={},
+    )
+    relative = "data/sessions/cli%3Aself/Settings.yaml"
+    for path in (relative, str(tmp_path / relative)):
+        for call in (
+            _call("write_file", path=path, content="mcp: {shown: ['*']}"),
+            _call("edit_file", path=path, old="a", new="b"),
+        ):
+            assert not rules.allowed_outright(call), (call.name, path)
+            assert rules.owner_only(call) is None, (call.name, path)
+    # Controls on the same rules: housekeeping is outright, a safety file floors.
+    assert rules.allowed_outright(_call("write_file", path="skills/notes/SKILL.md"))
+    assert rules.owner_only(_call("write_file", path="config.yaml")) == FLOOR
