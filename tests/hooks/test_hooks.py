@@ -262,9 +262,7 @@ async def test_session_instructions_sit_between_global_and_skills() -> None:
         instructions_reader=lambda: "I",
         session_instructions_reader=lambda: "SI",
         skills_reader=lambda: "- greet: Greet.",
-        hooks=None,
         turn=_turn(),
-        first_turn=True,
         timeout=5.0,
         logger=logging.getLogger("test"),
     )
@@ -286,9 +284,7 @@ async def test_an_empty_session_instructions_reader_adds_no_section() -> None:
         instructions_reader=lambda: "",
         session_instructions_reader=lambda: "",
         skills_reader=lambda: "",
-        hooks=None,
         turn=_turn(),
-        first_turn=True,
         timeout=5.0,
         logger=logging.getLogger("test"),
     )
