@@ -7,6 +7,7 @@ one scripted fake the suite allows (PRD #183).
 """
 
 import asyncio
+import json
 import logging
 import sys
 from pathlib import Path
@@ -15,10 +16,14 @@ from typing import Any
 import pytest
 import yaml
 
+from chief.persistence.db import init_schema, make_engine, make_session_factory
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.store import MessageStore
 from chief.pkg import McpServerSpec, PackageLibrary
 from tests.boot.test_app import boot, make_config, read_finals, send_frame, shutdown
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
 from tests.mcpclient.test_mcp import write_server, write_slow_server
+from tests.subagents.test_subagents_async import AGENT_MD, SUB_PROMPT
 
 HOOK_MODULE = (
     "from chief.hooks.posttool import Annotate\n"
@@ -60,6 +65,23 @@ def install_mcp_package(
     registry.write_text("mcpfixture:\n  source: bundled\n")
     monkeypatch.setattr("chief.boot.hooks.INSTALLED_REGISTRY", registry)
     return root
+
+
+async def wait_for_call(provider: FakeProvider, marker: str) -> int:
+    """Index of the first recorded model call whose messages carry ``marker``."""
+
+    async def poll() -> int:
+        while True:
+            for index, messages in enumerate(provider.calls):
+                if marker in json.dumps(messages):
+                    return index
+            await asyncio.sleep(0)
+
+    return await asyncio.wait_for(poll(), timeout=5)
+
+
+def offered(provider: FakeProvider, index: int) -> set[str]:
+    return {spec.name for spec in provider.tool_specs[index]}
 
 
 def supervise_tasks() -> set[asyncio.Task[Any]]:
@@ -248,6 +270,7 @@ async def test_an_opt_in_servers_tools_reach_only_a_session_that_enables_them(
         await read_finals(streams, 1)
         send_frame(streams, "again")
         await read_finals(streams, 1)
+        assert disk_settings("cli:t1") == {"mcp": {"shown": ["mcp_testsrv_add"]}}
         offered = [{s.name for s in specs} for specs in provider.tool_specs]
         assert not any(n.startswith("mcp_testsrv_") for n in offered[0])
         assert "mcp_testsrv_add" in offered[1]  # t1, right after enabling
@@ -294,6 +317,64 @@ async def test_a_hidden_plain_servers_tools_vanish_after_an_approved_card(
         assert "mcp_testsrv_add" in offered[0]  # before the hide
         assert not any(n.startswith("mcp_testsrv_") for n in offered[1])
         assert "mcp_testsrv_add" in offered[2]  # t2 is unaffected
-        assert await app.store.mcp_hidden("cli:t1") == ["mcp_testsrv_*"]
+        assert disk_settings("cli:t1") == {"mcp": {"hidden": ["mcp_testsrv_*"]}}
+    finally:
+        await shutdown(app, streams)
+
+
+async def test_a_subagent_sees_its_parents_opt_ins_from_settings_yaml(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hand-written `mcp.shown` is read when the thread's session is created.
+    Its subagent is built with the parent's thread key, so it inherits the
+    opt-in; a thread that never listed the server does not see its tools."""
+    command = write_server(tmp_path)
+    root = install_mcp_package(tmp_path, command, monkeypatch)
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "researcher.md").write_text(AGENT_MD)
+    path = session_dir("cli:t1")
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text("mcp:\n  shown: [mcp_testsrv_add]\n")
+    config = make_config(
+        tmp_path,
+        sock_path,
+        packages_dir=root,
+        # opt_in: without it every thread sees the tools, and the test proves nothing.
+        mcp_servers={"testsrv": {"command": list(command), "opt_in": True}},
+        agents_dir=agents,
+        typesafe_screen_tools=("shell",),
+        gate_approved=("spawn_agent",),
+    )
+    # Boot sweeps session directories with no row, so the thread needs one.
+    engine = make_engine(tmp_path / "chief.db")
+    await init_schema(engine)
+    await MessageStore(make_session_factory(engine)).ensure_session("cli:t1", "cli")
+    await engine.dispose()
+    # Parked after its first call is recorded: it never finishes, so the parent
+    # never gets a completion notice it has no script for.
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("done")], hold=hold)
+    provider.route(
+        "SPAWN-IT",
+        [
+            tool_turn("spawn_agent", {"name": "researcher", "task": "x"}),
+            text_turn("spawned"),
+        ],
+    )
+    provider.route("T2-HI", [text_turn("t2 reply")])
+    app, streams = await boot(config, provider)
+    try:
+        send_frame(streams, "SPAWN-IT")
+        await read_finals(streams, 1)
+        parent = await wait_for_call(provider, "SPAWN-IT")
+        assert "mcp_testsrv_add" in offered(provider, parent)
+        subagent = await wait_for_call(provider, SUB_PROMPT)
+        assert "mcp_testsrv_add" in offered(provider, subagent)
+        send_frame(streams, "T2-HI", thread="t2")
+        await read_finals(streams, 1)
+        other = await wait_for_call(provider, "T2-HI")
+        assert not any(n.startswith("mcp_testsrv_") for n in offered(provider, other))
     finally:
         await shutdown(app, streams)

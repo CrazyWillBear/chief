@@ -2,7 +2,8 @@
 
 A package ships a ``hooks`` module whose ``register(context, hooks)`` wires its
 callables into the central :class:`HookRegistry`. Context hooks (pre_turn,
-session_start) add name-attributed blocks to the system prompt; observers
+session_start) add name-attributed blocks just before the user's message,
+saved into the transcript or not by their ``preserve_message`` flag; observers
 (post_turn) watch finished turns. A ``post_tool`` hook stands between a tool
 returning and the model reading it — it may annotate or veto, never rewrite.
 A ``pre_tool`` hook decides a gray-zone call before the gate's card.
@@ -12,6 +13,7 @@ resilient (:mod:`chief.hooks.runner`).
 """
 
 from chief.hooks.context import HookContext, TurnContext
+from chief.hooks.messages import HookMessages, assemble_hook_messages
 from chief.hooks.posttool import (
     Annotate,
     FailClosed,
@@ -22,9 +24,10 @@ from chief.hooks.posttool import (
     tool_screener,
 )
 from chief.hooks.pretool import PreToolHook, Verdict, run_pre_tool, tool_decider
+from chief.hooks.registrar import PackageHookRegistrar
 from chief.hooks.registry import (
+    ContextHook,
     HookRegistry,
-    PackageHookRegistrar,
     PostTurnHook,
     PreTurnHook,
     SessionStartHook,
@@ -39,8 +42,10 @@ from chief.hooks.scope import ScopeHook, ScopeReader, scope_reader
 
 __all__ = [
     "Annotate",
+    "ContextHook",
     "FailClosed",
     "HookContext",
+    "HookMessages",
     "HookRegistry",
     "PackageHookRegistrar",
     "PostToolHook",
@@ -54,6 +59,7 @@ __all__ = [
     "TurnContext",
     "Verdict",
     "Veto",
+    "assemble_hook_messages",
     "assemble_system",
     "render_block",
     "run_context_hooks",

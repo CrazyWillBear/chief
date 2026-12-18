@@ -115,10 +115,10 @@ async def run_post_tool(
                 logger.error("post_tool hook %r: on_withhold failed", name)
             verdict = Veto(closed.reason)
         if isinstance(verdict, Veto):
-            return render_block(name, f"{VETO_NOTICE}: {verdict.reason}").lstrip()
+            return render_block(name, f"{VETO_NOTICE}: {verdict.reason}")
         if isinstance(verdict, Annotate):
             notes.append((name, verdict.note))
-    blocks = [render_block(name, note).lstrip() for name, note in notes]
+    blocks = [render_block(name, note) for name, note in notes]
     # The payload is attacker-influenced, so its <hook delimiters are neutralized
     # before joining; otherwise a fetched page could forge <hook source="screener">
     # and impersonate the very screener meant to flag it. Other bytes pass through.

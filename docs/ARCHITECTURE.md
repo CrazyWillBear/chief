@@ -56,9 +56,10 @@ through the adapter named on the `Message` that started it.
   method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
   settings columns, its base class, in `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
-  Per-thread settings live in `data/sessions/<percent-encoded thread>/Settings.yaml` (capitals escaped too, so case-only differences stay distinct on macOS)
+  Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS; a symlinked folder is never followed, and removal unlinks the link): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); a new iMessage thread's file is seeded at creation from the template in `core-sessions/imessage/` (only new threads are seeded)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
-  manager's live default.
+  manager's live default. The directory follows its thread: `/clear` keeps it,
+  deleting the thread removes it, and boot sweeps out any with no session row.
   A stored assistant message may carry a display-only `reasoning` key (the
   model's thinking, shown in the web UI). A stored user or tool message
   carries a `stamp` key beside its raw `content`:
@@ -92,11 +93,31 @@ through the adapter named on the `Message` that started it.
   beside `stamp()` in `timestamps.py`; it says what the sent and read times
   mean, that a message's relative times count from the sent time, that the
   newest time in any stamp approximates now, and that nothing is scheduled
-  before it) and the skill one-liners — so a
-  `data/system.md` override cannot leave them out. A subagent's `PREAMBLE`
-  carries `STAMP_NOTE` too. The *per-turn* message (soul on top, then base +
-  origin note, then package hook blocks) is assembled fresh each turn in
-  `Session._assemble_system`. **It is never persisted**, so prompt and package
+  before it), the shell line and the pending note — so a `data/system.md`
+  override cannot leave them out. A subagent's `PREAMBLE` carries `STAMP_NOTE`
+  too; its system message is that preamble, the global `<instructions>` section,
+  then its definition prompt, and never Soul or session instructions
+  (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
+  `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
+  base plus origin note, then `<soul>` (`data/memory/Soul.md`), `<instructions>`
+  (`data/memory/Instructions.md`), `<session_instructions>` (the thread's own
+  `data/sessions/<thread>/Instructions.md`) and `<skills>` (the skills index, read
+  from the shared `SkillLibrary` cache), in that order, so a session's text wins a
+  conflict with the global text. The base also names that session file's path,
+  even before the file exists. The session file is capped at 8000 chars: a longer
+  one is cut and ends with `[truncated: this file is N chars; only the first 8000
+  are shown]`, and the owner is told once. An agent file-tool write to it (or to
+  the thread's `Settings.yaml`) is on the safety floor: always an owner-only
+  card; `housekeeping` does not cover `data/sessions/`. Each section is a
+  one-line intro and a tagged body, rendered by `render_section`; an empty or
+  missing file or index gives no section. Hook output is never in it: `pre_turn`
+  and (on a thread's first turn of each process) `session_start` blocks ride as
+  user-role messages just before the user's (`assemble_hook_messages`), saved
+  into the transcript or recomputed each turn by each hook's `preserve_message`
+  flag. Section bodies have the section tags and `hook` entity-escaped
+  (`neutralize_tags`), so a file cannot close or forge a section; `for_model`
+  escapes the same tags in every non-owner user message. **It is never
+  persisted**, so prompt, soul, instructions, session instructions and package
   edits apply to existing threads on the next turn.
 - **Compaction** — the threshold and `Compactor` are `src/chief/agent/compaction.py`;
   what the compacted transcript keeps (a tail of chat messages, with long tool
@@ -120,7 +141,10 @@ through the adapter named on the `Message` that started it.
   calls too, as they ride the tool loop and the gate.
 - **Skills** — one directory per skill under `skills/`, each a `SKILL.md`.
   Loader/validator: `src/chief/skills.py`. The prompt carries only one-liners;
-  `load_skill` pulls a full body. `skills/` is **instance data** —
+  `load_skill` pulls a full body. One `SkillsPoller` task stats
+  `skills/*/SKILL.md` about every 5 s and rebuilds the cached index only when a
+  file was added, edited or removed (size and mtime), so no restart is needed.
+  `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
   seeded on boot when missing or an unedited older version) and
   `packages/*/skills/`.
@@ -137,7 +161,7 @@ through the adapter named on the `Message` that started it.
   `src/chief/tools/shell/frame.py`; which calls need network is
   `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
-  `/clear`, `/prune`, `/model` (`/model default` clears the override), `/effort`, `/compact`, `/idle-compact`,
+  `/clear`, `/prune`, `/model` (`/model default` clears the override), `/model-global <model>` (the default for every thread), `/effort`, `/compact`, `/idle-compact`,
   `/context`, `/tasks`, `/cancel <id>`, `/rollback`, …). These run *before* a turn.
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`

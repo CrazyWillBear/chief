@@ -131,23 +131,41 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `stream.channel_defaults.<channel>` | `stream_channel_defaults` | `dict[str,StreamPolicy]` | `{imessage,web: rich}` | — |
 | `subagents.max_concurrent` | `subagents_max_concurrent` | positive `int` | `6` | — |
 | `subagents.idle_timeout_s` | `subagents_idle_timeout_s` | positive `int` | `1800` | — |
+| `tool_profiles.<n>` | `tool_profiles` | `dict[str,ToolProfile]`: `{allow: [glob], deny: [glob]}` | `{}` | — |
 | `peers.loop_warn_count` | `peers_loop_warn_count` | positive `int` | `8` | — |
 | `peers.loop_window_s` | `peers_loop_window_s` | positive `int` | `600` | — |
 
 A relative path, default or set, is under the instance dir.
 
-`Config.default_model` is a derived property: `self.models["default"]`.
+`Config.default_model` is a derived property: `self.models["default"]`, as loaded
+at boot. A `/model-global` change moves the live default, which this does not track.
 
 Notes on specific keys:
 
 - **`models` is merged, not replaced** — the shipped `default` role plus the
   roles you set; a blank role counts as unset.
+- **`models.default` changes live with `/model-global <model>`.** It validates
+  the name like `/model`, writes `models.default` to `config.yaml` (comments
+  kept) and updates the default at once, with no restart. Threads without their
+  own `/model` override, subagents whose agent file names no model, and the
+  classifiers and tool screen (unless `default_classifier` or `screen_fallback`
+  pins them) use the new default from their next call. The reply lists the
+  threads that have their own model. Bare `/model-global` shows the default. A
+  failed write changes nothing and replies `error: …`.
 - **`temperature` is popped out of the `models` block**, not a sibling key.
+- **`tool_profiles.<n>`** names a subagent tool profile for an agent file's or a
+  spawn's `tool_profile` (`chief.subagents.tool_filter`). `allow` and `deny`
+  are lists of tool-name globs; an empty `allow` means every tool. `readonly`
+  is built in and computed (every registered tool whose spec is `read_only`;
+  MCP tools carry no flag, so they are out) and can't be redefined. A profile
+  named `readonly`, a non-list, a key other than `allow`/`deny`, a pattern in
+  both lists, or a `deny` matching `send_msg` fails boot with `ConfigError`.
+  Read at boot only.
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is
   first-class: classifiers use their model turn and the injection screen runs
-  on `models.screen_fallback` (else `default_classifier`). Empty `web_password` means the web UI fails
-  closed and no listener is built.
+  on `models.screen_fallback` (else `default_classifier`, else the live default).
+  Empty `web_password` means the web UI fails closed and no listener is built.
 - **`provider_backends.<n>.kind`** is `openai` (default; any OpenAI-compatible
   `base_url`) or `anthropic` (native Messages API; `base_url` defaults to
   `https://api.anthropic.com/v1`). Any other kind, or an `openai` backend with no
@@ -163,11 +181,14 @@ Notes on specific keys:
   unset means `medium`, and `off` never sends one. `temperature: off` stops
   sending `models.temperature` to it. A bare `off`/`no` counts as off. Effort,
   first match wins: the alias's `effort: off`, then the thread's `/effort
-  <level>` (kept on its session row; `/effort off` sends none, `/effort default`
+  <level>` (kept under `effort` in the thread's
+  `sessions/<thread>/Settings.yaml`; `/effort off` sends none, `/effort default`
   clears it, bare `/effort` says what is sent; the agent's `session` create
   `effort` seeds it on a new thread), then the alias's level, then
   `medium`. Background calls (compaction, classifiers, the screen) have no
-  thread level. Wire: the `openai` kind sends a top-level `reasoning_effort`,
+  thread level. A subagent run has none either: its level is the spawn's
+  `effort` or its agent file's `effort`, and it does not inherit the parent
+  thread's `/effort`. Wire: the `openai` kind sends a top-level `reasoning_effort`,
   the `anthropic` kind `output_config.effort`.
 - **A refused setting turns itself off.** On an HTTP 400 whose error message
   names `reasoning_effort`, `output_config`, `effort` or `reasoning` as a word,
@@ -362,7 +383,8 @@ chief is two directories:
 
 - **The code dir** — the git checkout (`~/.local/share/chief` from the
   one-liner). It holds only code: `src/`, the bundled `packages/`, `prompts/`,
-  `core-skills/`, `core-classifiers/`, `config.default.yaml` and these docs.
+  `core-skills/`, `core-classifiers/`, `core-agents/`, `core-sessions/`,
+  `config.default.yaml` and these docs.
 - **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
   0700). It holds everything that makes this install itself: `config.yaml`,
   `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `packages/` (one
@@ -374,15 +396,17 @@ it. Only the code-owned defaults (`packages_dir`, `compaction.prompt_file`)
 point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 `CHIEF_CODE`; the instance dir is not a uv project, so commands run there name
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
-`skills/` and `classifiers/` from `core-skills/` and `core-classifiers/`: where
-a file is missing, or is still an unedited older version of core's.
+`skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
+and `core-agents/`: where a file is missing, or is still an unedited older
+version of core's. `core-sessions/` is not boot-seeded: it is read when a new
+iMessage thread is created (see `sessions/<thread>/` under `data/`).
 
 ### `data/` — all daemon-written
 
 | Path | Contents |
 |---|---|
 | `chief.db` | sqlite sessions + transcripts; schema created at boot, **no migrations** |
-| `sessions/<thread>/` | per-thread files; `Settings.yaml` (key `model`) holds the thread's model override. Hand edits are read on the thread's first use after a restart; a bad file is ignored and the owner is told once |
+| `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `model` and `effort` (`/effort`) overrides and its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees). Hand edits are read on the thread's first use after a restart, since the session reads them when it is created; a bad file, or one over 8000 chars, is ignored and the owner is told once. The daemon rereads the file when its mtime or size changes, so its own writes keep a hand edit rather than revert it. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. The sandboxed shell cannot write either file (`data/sessions/` is read-only to it). An agent file-tool write to either file is on the safety floor: always an owner-only approval card, which no saved rule, auto mode or approval hook can clear. The owner is told once about a bad or oversize file. A new iMessage thread's `Instructions.md` is seeded when its row is created, from `core-sessions/imessage/Instructions.md` (the plain-text style note, which the owner may edit per thread); an existing file is never overwritten, a deleted one is not re-created, and threads that already existed are not seeded. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row. A symlinked thread folder is never followed: its files are ignored (defaults apply, owner told once), and deleting the thread unlinks the link, leaving its target alone |
 | `chief.sock` | unix socket for `chief-cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
@@ -429,7 +453,9 @@ The wizard sets these; re-run it any time with `chief wizard`.
   **copies** of `core-skills/` and `packages/*/skills/` that chief may edit.
 - **`agents/`** — one `<name>.md` per subagent (frontmatter: `name`,
   `description`, optional `tools` allowlist and `model`; body: its system
-  prompt).
+  prompt). `general.md` is seeded from `core-agents/` and is the default a
+  no-name spawn runs: edit it in place, or delete it to get core's back at the
+  next boot.
 - **`classifiers/`** — one `<name>.md` per classifier (format in
   `core-classifiers/README.md`).
 

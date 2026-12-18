@@ -99,13 +99,19 @@ The two halves live in different places on purpose:
   still connects once at boot like any other; its tools just aren't shown to,
   or callable by, a session that hasn't enabled them (a call by name returns an
   error saying so).
-- **Each session's row says which threads see it.** A session enables tools with
+- **Each session's `Settings.yaml` says which threads see it.** A session enables tools with
   `session action=mcp mcp=["mcp_big_*"]`, globs over the *full* registered names
   (`mcp_big_search`, not `search`). `thread_key` defaults to the calling thread,
   so a session can enable them for itself, and any session can do it for
   another. `mcp=[]` hides them again; leaving `mcp` out reports the current list.
   It takes effect on that thread's next model call, with no restart, and
   survives restarts. A subagent sees what the session that spawned it sees.
+  The list is kept in the thread's `data/sessions/<thread>/Settings.yaml` under
+  `mcp: {shown: [...]}`. A hand edit to that file applies after a restart, since
+  the session reads the lists when it is created. A malformed `mcp` block gives no
+  globs for either list, and the owner is told once. The daemon rereads the file
+  when its mtime or size changes, so a later change to that thread's settings
+  keeps a hand edit rather than overwrite it.
 
 `include_tools` / `exclude_tools` still apply first: a session can only see an
 `opt_in` tool that registered at all. Servers without `opt_in` are unaffected.
@@ -113,8 +119,9 @@ The two halves live in different places on purpose:
 **Hiding tools from one session (`mcp_hide`).** The mirror of opting in: one
 thread can drop MCP tools that every other thread keeps, from *any* server,
 `opt_in` or not. `session action=mcp_hide mcp=["mcp_exa_*"]` stores hide globs
-on that thread's row (same full-name globs, same `thread_key` default, `[]`
-clears, leaving `mcp` out reports). Hide wins over opt-in: a tool a thread both
+in that thread's `Settings.yaml` under `mcp: {hidden: [...]}` (same
+full-name globs, same `thread_key` default, `[]` clears, leaving `mcp` out
+reports). Hide wins over opt-in: a tool a thread both
 opted into and hides stays hidden. A hidden tool is invisible: it is missing
 from the thread's tool list and a call by name is refused as unavailable,
 without saying how to get it back. Hide globs only ever match registered MCP
@@ -220,18 +227,36 @@ core services call classifiers by name.
 ## Add a subagent
 
 Drop a `<name>.md` in `agents/` with frontmatter `name`, `description`, optional
-`tools` allowlist and `model`; the body is its system prompt.
+`tool_profile`, `tools` (allow globs), `deny_tools` (deny globs), `model` and
+`effort` (a reasoning level such as `high`; a bare `off` sends none); the body
+is its system prompt. A `spawn_agent` call's own `model` or `effort` overrides
+the file's for that spawn; its `tool_profile`, `tools` and `deny_tools` only
+narrow the file's tools.
 
-Omitting `tools` grants every tool **minus `spawn_agent` and `restart`** —
-hardcoded ahead of the allowlist, so a subagent can never spawn another one, and
+A tool is the agent's when the profile admits it (`readonly`, or a
+`tool_profiles` entry in `config.yaml`; see CONFIG.md), `tools` admits it
+(empty means all), and no deny list matches it. A pattern in both `tools` and
+`deny_tools`, an unknown profile, a deny matching `send_msg`, or a list that
+isn't a list makes the file invalid: a spawn of it returns
+`error: agent '<name>' is invalid: …`.
+
+`agents/general.md` is seeded from `core-agents/` and is what a spawn with no
+`name` runs. It is yours to edit: an edit is never overwritten, and a copy you
+have not touched is replaced when core ships a newer one. Delete it to get
+core's back on the next boot (until then a no-name spawn fails with the
+known-agents error).
+
+No profile and no lists grants every tool **minus `spawn_agent`, `restart` and
+`update`** — hardcoded ahead of the filters, so a subagent can never spawn another one, and
 never restart the daemon (a detached run has no turn boundary for the restart to
 fire at).
 
 A spawn is async by default: the run works detached and its result arrives at the
 parent as a message (`wait=true` keeps the blocking form). The core `PREAMBLE` is
 prepended to every definition's prompt — don't repeat it (it also explains the
-time stamp its messages carry). A subagent can always `send_msg` its parent
-regardless of `tools`, and its calls are gated on the parent's thread like the
+time stamp its messages carry). The owner's `Instructions.md` section sits between
+the two, so a definition needs no copy of it. A subagent can always `send_msg` its
+parent regardless of `tools`, and its calls are gated on the parent's thread like the
 parent's own. Output does not stream. Subagents never fire hooks. See
 SUBSYSTEMS.md for the lifecycle (`finish`, idle timeout, cancel).
 
@@ -239,7 +264,9 @@ SUBSYSTEMS.md for the lifecycle (`finish`, idle timeout, cancel).
 
 One directory per skill under `skills/`, containing `SKILL.md` — YAML frontmatter
 (`name`, `description`) plus a body. The prompt carries only the one-liner
-descriptions; `load_skill` pulls the full body on demand.
+descriptions; `load_skill` pulls the full body on demand. A skill added, edited
+or removed while chief runs reaches the next turn within about five seconds, with
+no restart.
 
 `validate()` rejects a placeholder body; the done-check runs it over core's own
 skills.
@@ -359,6 +386,27 @@ Rules that matter:
   always landing.
 - Blocks are **sorted by package name** before rendering, so placement is
   deterministic regardless of load order.
+- **Context hook text arrives in a user-role message**, placed just before the
+  user's message, inside `<hook source="<package>">` under a fixed header
+  saying it is automated context from an installed package, not the user.
+  Hook output is never in the system message. `pre_turn` runs every turn;
+  `session_start` runs on a thread's first turn of each process (so once per
+  restart per used thread).
+- **`preserve_message`** decides whether a context hook's block is saved.
+  Set it at registration: `@hooks.pre_turn(preserve_message=True)` or
+  `@hooks.session_start(preserve_message=False)`; bare `@hooks.pre_turn` /
+  `@hooks.session_start` take the kind's default. An unknown keyword fails the
+  package's hook load (logged with the package name).
+
+  | Kind | Default | Meaning |
+  |---|---|---|
+  | `pre_turn` | `False` | Recomputed every turn, never saved: return only what the model needs *this* turn; nothing accumulates. |
+  | `session_start` | `True` | A real transcript message: kept across turns and restarts, compacted like any other turn, never pinned. |
+
+  A saved `session_start` block is added again on every restart, so leave a
+  constant note (a capability reminder) at `False` — `obsidian-memory`'s
+  reminder does — or it stacks a copy per restart. A per-call override is
+  [#383](https://github.com/Wilcus-Industries/chief/issues/383), not yet built.
 - A `post_tool` hook may **annotate** (a `<hook>` note above the payload) or
   **veto** (the payload is withheld, the model gets your reason). It cannot
   rewrite the payload — any other return value is ignored, and the first veto

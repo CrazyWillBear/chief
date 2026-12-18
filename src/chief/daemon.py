@@ -20,6 +20,7 @@ from chief.monitors.service import MonitorService
 from chief.peers.router import PeerRouter
 from chief.persistence.store import MessageStore
 from chief.restart.inflight import InflightLog
+from chief.skills import SkillsPoller
 from chief.subagents.pool import SubagentPool
 from chief.tools.shell.service import ShellService
 from chief.web.adapter import WebAdapter
@@ -58,6 +59,7 @@ class App:
     monitor_service: MonitorService
     cron_service: CronService
     idle_service: IdleCompactService
+    skills_poller: SkillsPoller
     bus: EventBus
     hub: ObserverHub
     web_adapter: WebAdapter
@@ -85,6 +87,7 @@ class App:
             await self.imessage_adapter.start()
         self.cron_service.start()
         self.idle_service.start()
+        self.skills_poller.start()
         if self.web_server is not None:
             await self.web_server.start()
         for check in self.boot_checks:
@@ -108,6 +111,7 @@ class App:
             await self.web_server.stop()
         await self.cron_service.stop()
         await self.idle_service.stop()
+        await self.skills_poller.stop()
         if self.peers is not None:
             await self.peers.aclose()
         if self.imessage_adapter is not None:

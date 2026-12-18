@@ -10,7 +10,7 @@ neither is its own native tool. Channel- and capability-specific tools arrive la
 as package-registered tools; this is only the always-on core set.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from chief.agent.manager import SessionManager
@@ -24,7 +24,7 @@ from chief.approval_tools import (
 )
 from chief.approvals import ApprovalBroker
 from chief.audit import AuditLog
-from chief.config import Config
+from chief.config import Config, ToolProfile
 from chief.config.load import SECRET_ENV_NAMES
 from chief.cron.service import CronService
 from chief.cron.tools import register_cron_tools
@@ -112,6 +112,7 @@ def register_native_tools(
     shell_service: ShellService,
     agents_dir: Path,
     root: Path,
+    tool_profiles: Mapping[str, ToolProfile],
     shell_guards: Sequence[ShellGuard] = (),
     blocked: Sequence[Path] = (),
     model_aliases: frozenset[str] = frozenset(),
@@ -138,10 +139,12 @@ def register_native_tools(
         shell_service: Owns the host shells the ``shell`` tool drives.
         agents_dir: Seeds the subagent registry for ``spawn_agent``.
         root: Repo root the file tools resolve relative paths against.
+        tool_profiles: Configured ``tool_profiles`` for ``spawn_agent``.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         shell_guards: Guards the ``shell`` tool consults.
         model_aliases: Configured ``provider_aliases`` keys that
-            ``switch_model`` and ``session`` create validate against.
+            ``switch_model``, ``session`` and ``spawn_agent``'s ``model``
+            validate against.
         ask: Approval-card path the ``schedule`` tool raises for command
             schedules and ``session`` for a hide-list change; without it,
             both are refused.
@@ -184,4 +187,11 @@ def register_native_tools(
     if router is not None:
         register_send_msg_tool(registry, router)
     if pool is not None:
-        register_spawn_tool(registry, AgentRegistry(agents_dir), pool)
+        register_spawn_tool(
+            registry,
+            AgentRegistry(agents_dir),
+            pool,
+            model_aliases=model_aliases,
+            default_model=lambda: manager.default_model,
+            tool_profiles=tool_profiles,
+        )

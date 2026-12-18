@@ -64,12 +64,13 @@ from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
 from chief.persistence.db import SessionFactory
+from chief.persistence.session_files import sweep_orphans
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
-from chief.skills import SkillLibrary
+from chief.skills import SkillLibrary, SkillsPoller
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
@@ -101,7 +102,14 @@ async def _build_agent_core(
     bus = EventBus()
     hub = ObserverHub()
     registry = ToolRegistry()
-    hooks, classifier, screen = build_hooks(config, provider, budget, gate.audit)
+    # ``manager`` is assigned below in this scope; the lambda reads it per call.
+    hooks, classifier, screen = build_hooks(
+        config,
+        provider,
+        budget,
+        gate.audit,
+        default_model=lambda: manager.default_model,
+    )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
@@ -145,9 +153,8 @@ async def _build_agent_core(
         tools_factory=tools_factory,
         store=store,
         default_model=config.default_model,
-        system_prompt=await boot_prompt(
-            store, skills.prompt_lines() + shell_prompt_line() + PENDING_NOTE
-        ),
+        system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
+        skills_reader=skills.prompt_lines,
         max_concurrent=config.max_concurrent_sessions,
         budget=budget,
         downgrade_model=config.models.get("downgrade"),
@@ -169,7 +176,9 @@ async def _build_agent_core(
         inflight=inflight,
     )
     pointer = card_pointer(dispatcher, primary_target(config))
-    screen.outage.attach(owner_notifier(dispatcher, primary_target(config)))
+    notify_owner = owner_notifier(dispatcher, primary_target(config))
+    screen.outage.attach(notify_owner)
+    dispatcher.set_owner_notice(notify_owner)
     ask = approval_asker(dispatcher, gate.approvals, audience, pointer)
     park = approval_parker(
         dispatcher,
@@ -191,6 +200,7 @@ async def _build_agent_core(
         clear_session=manager.clear,
     )
     idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
+    skills_poller = SkillsPoller(skills)
     return Core(
         budget,
         bus,
@@ -202,6 +212,7 @@ async def _build_agent_core(
         monitors,
         cron,
         idle,
+        skills_poller,
         hooks,
         post_tool,
         ask,
@@ -264,9 +275,12 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     # Accepted by `/model` / `switch_model` — see chief.provider.model_names.
     model_aliases = frozenset(config.provider_aliases)
     # A forward to the owner targets this row by its `(owner, primary)` tag,
-    # and send_msg refuses an unknown thread — so it exists from boot.
+    # and send_msg refuses an unknown thread — so it exists from boot. Created
+    # through the manager so a new iMessage primary gets its style note seeded.
     primary = primary_target(config)
-    await store.ensure_session(primary[1], primary[0])
+    await core.manager.create(primary[1], primary[0])
+    # A crash between a row delete and its directory delete leaves an orphan.
+    sweep_orphans({row["thread"] for row in await store.list_sessions()})
     register_native_tools(
         core.registry,
         manager=core.manager,
@@ -278,6 +292,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service=shell_service,
         agents_dir=config.agents_dir,
         root=root,
+        tool_profiles=config.tool_profiles,
         shell_guards=shell_guards,
         blocked=blocked,
         model_aliases=model_aliases,
@@ -329,6 +344,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         monitor_service=core.monitors,
         cron_service=core.cron,
         idle_service=core.idle,
+        skills_poller=core.skills_poller,
         bus=core.bus,
         hub=core.hub,
         web_adapter=adapters.web_adapter,

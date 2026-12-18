@@ -14,6 +14,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
@@ -21,7 +22,7 @@ from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import Inbox, Injected, OnInterim
 from chief.agent.loop import OnTool, OnToolResult, run_turn
 from chief.agent.model_call import OnDelta
-from chief.agent.prompt import read_soul
+from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
 from chief.agent.timestamps import user_message
 from chief.agent.turn_budget import (
@@ -34,6 +35,7 @@ from chief.budget import Budget, BudgetState
 from chief.hooks import (
     HookRegistry,
     TurnContext,
+    assemble_hook_messages,
     assemble_system,
     run_post_turn,
     tool_screener,
@@ -41,7 +43,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, for_model
-from chief.provider.images import SYNTHETIC_KEY
+from chief.provider.images import HOOK_KEY, SYNTHETIC_KEY
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -49,16 +51,6 @@ logger = logging.getLogger(__name__)
 # Turns that run uncompacted after a threshold compaction fails, before the
 # next try; the history is whole meanwhile, and 0.4 of the window leaves room.
 COMPACT_BACKOFF_TURNS = 5
-
-# iMessage renders plain text only: markdown shows up as literal asterisks,
-# pound signs and backticks on the owner's phone.
-IMESSAGE_STYLE_NOTE = (
-    "Your reply is delivered as an iMessage text to the owner's phone. "
-    "Write plain text only: no markdown (no **bold**, no # headings, no "
-    "backticks or code fences, no tables, no [text](url) links). Keep it "
-    "short and conversational; use plain sentences or simple line breaks. "
-    "Emojis are fine."
-)
 
 
 class Session:
@@ -81,12 +73,17 @@ class Session:
         restart_gate: RestartGate | None = None,
         origin_channel: str | None = None,
         soul_reader: Callable[[], str] | None = None,
+        instructions_reader: Callable[[], str] | None = None,
+        skills_reader: Callable[[], str] | None = None,
+        session_instructions_reader: Callable[[], str] | None = None,
+        session_instructions_path: str | None = None,
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
         on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
         default_model: Callable[[], str] | None = None,
         settings_problem: Callable[[], str | None] | None = None,
+        clear_effort: Callable[[], None] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -108,7 +105,18 @@ class Session:
             compactor: Compacts long transcripts, if any.
             restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from, noted in the prompt.
-            soul_reader: Returns the soul text, read fresh each turn.
+            soul_reader: Returns the soul text, read fresh each turn. Defaults
+                to ``data/memory/Soul.md``.
+            instructions_reader: Returns the instructions text, read fresh each
+                turn. Defaults to ``data/memory/Instructions.md``.
+            skills_reader: Returns the skills index for the ``<skills>``
+                section; empty by default.
+            session_instructions_reader: Returns this session's own
+                ``Instructions.md`` text for its ``<session_instructions>``
+                section, read fresh each turn; empty by default.
+            session_instructions_path: Where this session's ``Instructions.md``
+                lives, named to the agent in the base prompt so it knows where
+                to write; no line is added when None.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Given the thread key and user text after every turn,
@@ -117,11 +125,13 @@ class Session:
                 read at call time so a changed default applies at once.
             settings_problem: Returns a pending settings-file problem to tell
                 the owner about (once), or None.
+            clear_effort: Removes the thread's stored effort (a refused level).
         """
         self.thread_key = thread_key
         self.model_override = model
         self._default_model = default_model
         self._settings_problem = settings_problem
+        self._clear_effort = clear_effort
         self.effort = effort
         self._provider = provider
         self._tools = tools
@@ -135,7 +145,13 @@ class Session:
         self._compactor = compactor
         self._gate: RestartGate = restart_gate or NullGate()
         self._origin_channel = origin_channel
-        self._read_soul = soul_reader or read_soul
+        self._read_soul = soul_reader or partial(read_owner_file, SOUL_PATH)
+        self._read_instructions = instructions_reader or partial(
+            read_owner_file, INSTRUCTIONS_PATH
+        )
+        self._read_skills = skills_reader or (lambda: "")
+        self._read_session_instructions = session_instructions_reader or (lambda: "")
+        self._session_instructions_path = session_instructions_path
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
@@ -328,10 +344,12 @@ class Session:
 
     def _ends_on_outcome(self) -> bool:
         """Whether the transcript ends on a synthetic call and its result."""
+        # A preserved hook block is saved after the pair, before the reply.
+        messages = [m for m in self._messages if not m.get(HOOK_KEY)]
         return (
-            len(self._messages) >= 2
-            and self._messages[-1]["role"] == "tool"
-            and bool(self._messages[-2].get(SYNTHETIC_KEY))
+            len(messages) >= 2
+            and messages[-1]["role"] == "tool"
+            and bool(messages[-2].get(SYNTHETIC_KEY))
         )
 
     async def _admitted(
@@ -422,21 +440,41 @@ class Session:
                 return await refuse_over_budget(self._commit, opening, status)
             model = self._downgrade_model
         await self._maybe_compact(on_compact)
-        system = await self._assemble_system(user_text, sender, is_group)
+        turn = self._turn_context(user_text, sender, is_group)
+        system = await self._assemble_system(turn)
         self._last_system = system
+        first_turn = not self._session_started
+        self._session_started = True
+        hooks = await assemble_hook_messages(
+            hooks=self._hooks,
+            turn=turn,
+            first_turn=first_turn,
+            timeout=self._hooks_timeout_seconds,
+            logger=logger,
+        )
+        # Preserved hook output is a real transcript message, saved just before
+        # the user turn on the same turn; the ephemeral block is never saved.
+        saved = [hooks.saved] if hooks.saved is not None else []
+        persisted = [*saved, *opening]
         # The opening messages (the user turn) are persisted up front — before
         # the model even starts — so they're never lost to a mid-turn crash; the
         # assistant/tool messages the loop produces persist as they land
         # (`_live_append`), not batched at the end, so a thread viewed mid-turn
         # shows real progress instead of nothing (#261's pending tool-call state
         # depends on this).
-        if opening:
-            await self._store.append(self.thread_key, opening)
+        if persisted:
+            await self._store.append(self.thread_key, persisted)
         if ticket is not None:
             ticket.started()  # a cut-off turn is now woken, not replayed
+        # The ephemeral block sits just before the user turn and is never saved:
+        # the baseline is taken after the opening, so neither path below that
+        # slices new messages off it can capture the block, and run_turn only
+        # appends, so it keeps its index for every model call of the turn.
         transcript = [
             {"role": "system", "content": system},
             *self._messages,
+            *saved,
+            *([hooks.ephemeral] if hooks.ephemeral is not None else []),
             *opening,
         ]
         baseline = len(transcript)
@@ -468,11 +506,11 @@ class Session:
             # in-memory history has to catch up to the same point before the
             # exception propagates — otherwise the next turn diverges from
             # what's on disk.
-            self._messages.extend([*opening, *transcript[baseline:]])
+            self._messages.extend([*persisted, *transcript[baseline:]])
             raise
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT)
-        new_messages = [*opening, *transcript[baseline:]]
+        new_messages = [*persisted, *transcript[baseline:]]
         self._messages.extend(new_messages)
         if result.last_prompt_tokens:
             # That prompt carried everything but the reply it produced.
@@ -495,7 +533,8 @@ class Session:
             # Medium answered instead; keeping the level would cost every
             # later turn a refused call.
             self.effort = None
-            await self._store.set_effort_override(self.thread_key, None)
+            if self._clear_effort is not None:
+                self._clear_effort()
         notes = list(result.notes)
         if self._settings_problem is not None and (problem := self._settings_problem()):
             notes.append(problem)
@@ -504,16 +543,14 @@ class Session:
         notice = "\n".join(filter(None, (result.notice, *notes)))
         return replace(result, notice=notice)
 
-    async def _assemble_system(
-        self, user_text: str, sender: str, is_group: bool | None = None
-    ) -> str:
-        """Compose the system prompt fresh each turn, never persisting it."""
-        first_turn = not self._session_started
-        self._session_started = True
+    def _turn_context(
+        self, user_text: str, sender: str, is_group: bool | None
+    ) -> TurnContext:
+        """Build the context every hook of this turn is handed."""
         # The context hooks see the transcript before this user turn, in the
         # form a model is sent it (each stamp folded into its content), so a
         # hook judges relevance against the conversation as the model sees it.
-        turn = TurnContext(
+        return TurnContext(
             user_text=user_text,
             messages=for_model(self._messages),
             sender=sender,
@@ -521,26 +558,34 @@ class Session:
             channel=self._origin_channel,
             is_group=is_group,
         )
+
+    async def _assemble_system(self, turn: TurnContext) -> str:
+        """Compose the system prompt fresh each turn, never persisting it."""
         return await assemble_system(
             base=self._base_system(),
             soul_reader=self._read_soul,
-            hooks=self._hooks,
+            instructions_reader=self._read_instructions,
+            session_instructions_reader=self._read_session_instructions,
+            skills_reader=self._read_skills,
             turn=turn,
-            first_turn=first_turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
         )
 
     def _base_system(self) -> str:
-        """Add the thread's origin channel to the base prompt."""
+        """Add the thread's origin channel and instructions path to the base prompt."""
         prompt = self._system_prompt
         if self._origin_channel:
             prompt = (
                 f"{prompt}\n\nYou are talking with the owner over "
                 f"the '{self._origin_channel}' channel."
             )
-            if self._origin_channel == "imessage":
-                prompt = f"{prompt}\n\n{IMESSAGE_STYLE_NOTE}"
+        # Named even before the file exists, so the agent knows where to write.
+        if self._session_instructions_path:
+            prompt = (
+                f"{prompt}\n\nThis session's instructions file: "
+                f"{self._session_instructions_path}"
+            )
         return prompt
 
     async def _maybe_compact(
@@ -577,9 +622,10 @@ class Session:
 
     def _static_overhead(self) -> int:
         """Estimate the tokens every call carries beyond the transcript."""
-        # Chars/4 of the system prompt and tool specs. The soul and hook context
-        # are learned from the first turn's reported size (reading the soul here
-        # would consume a stateful reader).
+        # Chars/4 of the system prompt and tool specs. The soul, instructions,
+        # session instructions, skills and hook context are learned from the
+        # first turn's reported size (reading them here would consume a
+        # stateful reader).
         specs = json.dumps(
             [
                 {"n": t.name, "d": t.description, "p": t.parameters}

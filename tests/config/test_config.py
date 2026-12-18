@@ -15,6 +15,7 @@ from chief.config import (
     AlwaysScope,
     Config,
     ConfigError,
+    ToolProfile,
     load_config,
     load_raw,
     merge_config,
@@ -998,4 +999,45 @@ def test_update_source_refuses_ext_and_option_shaped_values(
     path = tmp_path / "config.yaml"
     path.write_text(f"update:\n  source: {source}\n")
     with pytest.raises(ConfigError, match="update.source"):
+        load_config(path)
+
+
+def test_tool_profiles_load(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "tool_profiles:\n"
+        "  reviewer: {allow: [read_file, 'mcp_docs_*'], deny: [shell]}\n"
+        "  quiet: {deny: [shell]}\n"
+    )
+    assert load_config(path).tool_profiles == {
+        "reviewer": ToolProfile(allow=("read_file", "mcp_docs_*"), deny=("shell",)),
+        "quiet": ToolProfile(deny=("shell",)),
+    }
+
+
+def test_tool_profiles_default_to_none(tmp_path: Path) -> None:
+    assert load_config(tmp_path / "missing.yaml").tool_profiles == {}
+
+
+@pytest.mark.parametrize(
+    ("profiles", "match"),
+    [
+        ("{p: {allow: [shell], deny: [shell]}}", "both allow and deny"),
+        ("{readonly: {allow: [read_file]}}", "built in"),
+        ("{p: {allow: shell}}", "list"),
+        ("{p: {allow: [1]}}", "list"),
+        ("{p: {allow: ['']}}", "list"),
+        ("{p: [shell]}", "mapping"),
+        ("{p: {other: [x]}}", "unknown key"),
+        ("{p: {deny: [send_msg]}}", "send_msg"),
+        ("{p: {deny: ['send_*']}}", "send_msg"),
+        ("[p]", "mapping"),
+    ],
+)
+def test_a_bad_tool_profile_is_refused(
+    tmp_path: Path, profiles: str, match: str
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"tool_profiles: {profiles}\n")
+    with pytest.raises(ConfigError, match=match):
         load_config(path)

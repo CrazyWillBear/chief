@@ -11,6 +11,7 @@ import pytest
 
 from chief.home import chief_home, code_dir, enter_home, seed_instance
 from chief.pkg import cli as pkg_cli
+from chief.subagents import AgentRegistry
 
 
 def _write(path: Path, text: str) -> None:
@@ -56,7 +57,7 @@ def test_agent_facing_uv_commands_name_the_project() -> None:
     # Installers are covered by running them: they export UV_PROJECT instead.
     offenders = [
         f"{path.relative_to(code_dir())}: {match.group()}"
-        for root in ("packages", "core-skills")
+        for root in ("packages", "core-skills", "core-agents")
         for path in sorted((code_dir() / root).rglob("*"))
         if path.suffix in (".md", ".py") and "tests" not in path.parts
         for match in bare.finditer(path.read_text())
@@ -71,15 +72,20 @@ def test_seeding_fills_what_is_missing_and_keeps_edits(tmp_path: Path) -> None:
     _write(code / "core-skills/swarm/SKILL.md", "shipped\n")
     _write(code / "core-classifiers/README.md", "about the source side\n")
     _write(code / "core-classifiers/wake-judge.md", "shipped\n")
+    _write(code / "core-agents/README.md", "about the source side\n")
+    _write(code / "core-agents/general.md", "shipped\n")
     _write(home / "skills/swarm/SKILL.md", "chief's own edit\n")
+    _write(home / "agents/general.md", "chief's own edit\n")
 
     seeded = seed_instance(code, home)
 
     assert sorted(seeded) == ["classifiers/wake-judge.md", "skills/self-edit/SKILL.md"]
     assert (home / "skills/self-edit/SKILL.md").read_text() == "shipped\n"
     assert (home / "skills/swarm/SKILL.md").read_text() == "chief's own edit\n"
+    assert (home / "agents/general.md").read_text() == "chief's own edit\n"
     assert not (home / "skills/README.md").exists()
     assert not (home / "classifiers/README.md").exists()
+    assert not (home / "agents/README.md").exists()
     assert (home / "data").is_dir()
     assert (home / "agents").is_dir()
     assert stat.S_IMODE((home / "secrets").stat().st_mode) == 0o700
@@ -117,6 +123,31 @@ def test_seeding_replaces_an_unedited_older_copy(tmp_path: Path) -> None:
 
     assert seed_instance(code, home) == ["skills/self-edit/SKILL.md"]
     assert (home / "skills/self-edit/SKILL.md").read_text() == "current\n"
+
+
+def test_seeding_replaces_an_unedited_older_general_agent(tmp_path: Path) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "core-agents/general.md", "older\n")
+    _commit(code, "core-agents/general.md", "current\n")
+    _write(home / "agents/general.md", "older\n")
+
+    assert seed_instance(code, home) == ["agents/general.md"]
+    assert (home / "agents/general.md").read_text() == "current\n"
+
+    _write(home / "agents/general.md", "edited\n")
+
+    assert seed_instance(code, home) == []
+    assert (home / "agents/general.md").read_text() == "edited\n"
+
+
+def test_the_checkout_seeds_the_general_agent() -> None:
+    general = AgentRegistry(code_dir() / "core-agents").get("general")
+    assert general is not None
+    assert general.tools == ()
+    assert general.model is None
+    assert general.system_prompt
 
 
 def test_the_checkout_ships_no_instance_dirs() -> None:

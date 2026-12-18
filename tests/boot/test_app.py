@@ -24,6 +24,7 @@ from chief.config import AliasSpec, BackendSpec, Config, load_config
 from chief.gate_text import pending_text
 from chief.home import code_dir
 from chief.mcpclient.manager import ServerConfig
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.policy import RICH, StreamPolicy
 from chief.provider.anthropic import AnthropicProvider
 from chief.provider.base import Completion, Provider, ToolCall
@@ -97,6 +98,20 @@ async def test_boot_answers_a_turn_when_no_packages_declare_hooks(
         send_frame(streams, "hi", thread="t1")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "hello from chief"
+    finally:
+        await shutdown(app, streams)
+
+
+async def test_boot_sweeps_orphan_session_directories(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # A row delete that crashed before its directory delete leaves this behind.
+    orphan = session_dir("web:gone")
+    orphan.mkdir(parents=True)
+    (orphan / SETTINGS_FILE).write_text("model: x\n")
+    app, streams = await boot(make_config(tmp_path, sock_path), FakeProvider([]))
+    try:
+        assert not orphan.exists()
     finally:
         await shutdown(app, streams)
 
@@ -740,6 +755,29 @@ async def test_system_prompt_carries_the_pending_note(
     prompt = provider.calls[0][0]["content"]
     assert PENDING_NOTE.strip() in prompt
     assert "approval_result" in prompt, "the outcome's one legitimate channel"
+
+
+async def test_skills_index_is_the_last_section(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # The index is no longer part of the boot prompt: it is the last section of
+    # the per-turn system message, after the base text and pending note.
+    skill_dir = tmp_path / "skills" / "greet"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: greet\ndescription: Greet someone warmly.\n---\nSay hi.\n"
+    )
+    provider = FakeProvider([text_turn("hi")])
+    config = make_config(tmp_path, sock_path, skills_dir=tmp_path / "skills")
+    app, streams = await boot(config, provider)
+    try:
+        send_frame(streams, "hello", thread="t1")
+        await read_finals(streams, 1)
+    finally:
+        await shutdown(app, streams)
+    prompt = provider.calls[0][0]["content"]
+    assert "<skills>\n- greet: Greet someone warmly.\n</skills>" in prompt
+    assert prompt.index(PENDING_NOTE.strip()) < prompt.index("<skills>")
 
 
 def command_create(command: str) -> ToolCall:

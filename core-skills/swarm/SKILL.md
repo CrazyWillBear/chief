@@ -22,9 +22,10 @@ Every swarm has the same layers; only how many of each changes.
   lead, and show in the web cockpit. They do work themselves and run
   subagents for the parallel pieces.
 - **Subagents** — `spawn_agent` workers under a manager. Short-lived, talk
-  only to their parent, die on restart. `spawn_agent` only takes a name with a
-  definition in `agents/<name>.md` (its prompt, tool allowlist, model); write
-  the ones the swarm needs.
+  only to their parent, die on restart. A `spawn_agent` `name` needs a definition
+  in `agents/<name>.md` (its prompt, `tool_profile`, `tools` and `deny_tools`,
+  model); with no name it runs `general`. Write the ones the swarm needs. A spawn may pass
+  `tool_profile: readonly` or its own lists to narrow a worker's tools further.
 
 ## Patterns
 

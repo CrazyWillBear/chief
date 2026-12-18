@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from chief.boot.app import App, build_app
+from chief.config import ToolProfile
 from chief.entrypoint import deliver_subagent_notices
 from chief.restart.controller import RestartController
 from chief.subagents.notices import take_notices, write_notices
@@ -142,6 +143,94 @@ async def test_spawn_returns_at_once_and_the_result_arrives_as_a_message(
         # The subagent ran under the core preamble plus its own prompt.
         system = sub_calls(provider)[0][0]["content"]
         assert "send_msg" in system and SUB_PROMPT in system
+
+
+async def test_a_subagent_spawned_after_a_global_change_runs_on_the_new_default(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")])
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route("SPAWN-IT", [spawn(), text_turn("spawned it")])
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        cli,
+        _ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "/model-global big/model"))
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await until(lambda: "the answer is 42" in chief_said(cli))
+        models = [
+            m
+            for c, m in zip(provider.calls, provider.models, strict=True)
+            if SUB_PROMPT in json.dumps(c)
+        ]
+        assert models == ["big/model"]
+
+
+async def test_a_spawn_model_and_effort_reach_the_subagent_through_boot(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")])
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route(
+        "SPAWN-PINNED",
+        [spawn(model="vendor/pick", effort="high"), text_turn("spawned it")],
+    )
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        cli,
+        _ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-PINNED"))
+        await until(lambda: "the answer is 42" in chief_said(cli))
+        subcalls = [
+            (m, s.effort)
+            for c, m, s in zip(
+                provider.calls, provider.models, provider.samplings, strict=True
+            )
+            if SUB_PROMPT in json.dumps(c)
+        ]
+        assert subcalls == [("vendor/pick", "high")]
+
+
+async def test_a_spawn_tool_profile_and_deny_shape_the_subagent_tools_through_boot(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")])
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route(
+        "SPAWN-LEAN",
+        [
+            spawn(tool_profile="lean", deny_tools=["read_file"]),
+            text_turn("spawned it"),
+        ],
+    )
+    lean = {"lean": ToolProfile(allow=("read_*", "load_*", "shell"), deny=("shell",))}
+    async with daemon(
+        tmp_path, sock_path, provider, tool_profiles=lean, **SPAWN_PASSES
+    ) as (app, cli, _ticks):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-LEAN"))
+        await until(lambda: "the answer is 42" in chief_said(cli))
+    offered = [
+        {spec.name for spec in specs}
+        for call, specs in zip(provider.calls, provider.tool_specs, strict=True)
+        if SUB_PROMPT in json.dumps(call)
+    ]
+    assert offered == [{"load_skill", "send_msg", "finish"}]
+    # The read_only audit (#402): the gate auto-approves exactly these.
+    parent = provider.tool_specs[0]
+    assert {spec.name for spec in parent if spec.read_only} == {
+        "read_file",
+        "load_skill",
+        "approval_result",
+        "end_turn_silent",
+    }
 
 
 async def test_question_answer_then_finish(tmp_path: Path, sock_path: Path) -> None:

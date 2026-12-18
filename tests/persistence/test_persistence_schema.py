@@ -78,55 +78,54 @@ async def test_init_schema_preserves_existing_rows(legacy_engine: AsyncEngine) -
     assert row.command is None
 
 
-async def test_a_sessions_table_from_before_effort_gains_it(tmp_path: Path) -> None:
+async def test_a_legacy_sessions_table_with_dropped_columns_still_inserts(
+    tmp_path: Path,
+) -> None:
     engine = make_engine(tmp_path / "old.db")
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 "CREATE TABLE sessions (thread_key VARCHAR NOT NULL PRIMARY KEY, "
                 "channel VARCHAR NOT NULL, model_override VARCHAR, "
-                "created_at DATETIME NOT NULL)"
+                "effort_override VARCHAR, created_at DATETIME NOT NULL)"
             )
         )
         await conn.execute(
-            text("INSERT INTO sessions VALUES ('cli:t', 'cli', NULL, '2026-01-01')")
+            text(
+                "INSERT INTO sessions VALUES ('cli:t', 'cli', NULL, NULL, '2026-01-01')"
+            )
         )
     await init_schema(engine)
     store = MessageStore(make_session_factory(engine))
-    assert await store.effort_override("cli:t") is None
-    await store.set_effort_override("cli:t", "high")
-    assert await store.effort_override("cli:t") == "high"
-    # The legacy model_override column is no longer mapped; inserts must cope.
+    # The legacy model_override and effort_override columns are no longer
+    # mapped; inserts must cope with them as nullable leftovers.
     assert await store.ensure_session("cli:new", "cli")
+    assert await store.channel("cli:t") == "cli"
     await engine.dispose()
 
 
-async def test_hidden_mcp_globs_round_trip_on_a_legacy_sessions_table(
+async def test_a_legacy_sessions_table_with_mcp_columns_still_takes_new_rows(
     tmp_path: Path,
 ) -> None:
-    """A row from before ``mcp_hidden`` gains the column and keeps its data."""
+    """A database from when the MCP globs were columns still takes new rows."""
     engine = make_engine(tmp_path / "old.db")
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 "CREATE TABLE sessions (thread_key VARCHAR NOT NULL PRIMARY KEY, "
                 "channel VARCHAR NOT NULL, model_override VARCHAR, "
-                "created_at DATETIME NOT NULL)"
+                "mcp_tools JSON, mcp_hidden JSON, created_at DATETIME NOT NULL)"
             )
         )
         await conn.execute(
-            text("INSERT INTO sessions VALUES ('cli:t', 'cli', NULL, '2026-01-01')")
+            text(
+                "INSERT INTO sessions VALUES "
+                "('cli:t', 'cli', NULL, '[\"mcp_big_*\"]', NULL, '2026-01-01')"
+            )
         )
     await init_schema(engine)
     store = MessageStore(make_session_factory(engine))
-    assert await store.mcp_hidden("cli:t") is None
-    await store.set_mcp_hidden("cli:t", ["mcp_exa_*", "mcp_big_search"])
-    assert await store.mcp_hidden("cli:t") == ["mcp_exa_*", "mcp_big_search"]
-    assert await store.mcp_tools("cli:t") is None  # the opt-in list is separate
-    await store.set_mcp_hidden("cli:t", None)
-    assert await store.mcp_hidden("cli:t") is None
-    await store.set_mcp_hidden("cli:missing", ["x"])  # no row: ignored
-    assert await store.mcp_hidden("cli:missing") is None
+    assert await store.ensure_session("cli:new", "cli")
     await engine.dispose()
 
 

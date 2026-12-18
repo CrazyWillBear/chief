@@ -27,18 +27,9 @@ class SessionRow(_Stamped, Base):
 
     thread_key: Mapped[str] = mapped_column(String, primary_key=True)
     channel: Mapped[str] = mapped_column(String)
-    # The thread's /effort level; None = the model's default. Nullable so
-    # _reconcile_columns adds it to legacy DBs.
-    effort_override: Mapped[str | None] = mapped_column(String, default=None)
     # Per-thread stream policy (StreamPolicy.to_dict); None = fall back to the
     # channel default. Nullable so _reconcile_columns adds it to legacy DBs.
     stream_policy: Mapped[dict[str, object] | None] = mapped_column(JSON, default=None)
-    # Globs over ``opt_in`` MCP tool names this thread sees; None = none.
-    # Nullable so _reconcile_columns adds it to legacy DBs.
-    mcp_tools: Mapped[list[str] | None] = mapped_column(JSON, default=None)
-    # Globs over any MCP tool names this thread never sees (wins over
-    # ``mcp_tools``); None = none. Nullable so _reconcile_columns adds it.
-    mcp_hidden: Mapped[list[str] | None] = mapped_column(JSON, default=None)
     # Idle compaction, all nullable so _reconcile_columns adds them: seconds the
     # thread may sit idle before it compacts (None = follow the global setting,
     # 0 = off), when its last turn ended, and whether that idle stretch has

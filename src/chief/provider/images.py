@@ -19,6 +19,9 @@ IMAGES_KEY = "images"
 # Set on a user message injected into a running turn (inbox follow-ups, peer
 # relays, subagent messages): it joins that turn, it does not start a new one.
 INJECTED_KEY = "injected"
+# Set on a context-hook message: host-written automated context, never shown as
+# the owner's words; the key itself is never sent to a model.
+HOOK_KEY = "hook"
 # Set on an assistant message chief wrote, not the model (an approval outcome's
 # tool call): its value is the cockpit label. It starts a turn like a user
 # message does, and a model is never shown it.

@@ -32,7 +32,7 @@ by reordering. `MonitorService` and `CronService` both receive `dispatcher.handl
 as their `wake` callable.
 
 `App.start()` (`daemon.py`) then starts socket → imessage → cron → idle
-compaction → web → MCP.
+compaction → the skills poller → web → MCP.
 An `auth: oauth` server with no login does not fail or block here: it is parked and
 `connect` returns 0 (see EXTENDING.md).
 
@@ -258,17 +258,59 @@ this same lock, so an owner message that arrives meanwhile is told so (`on_compa
    that level was the one refused.
 
 **The system prompt is never persisted.** It is assembled fresh each turn, so
-prompt, soul, and package edits take effect on existing threads immediately.
+prompt, soul, instructions, session instructions and package edits take effect
+on existing threads immediately.
 
-`_assemble_system` composes: soul on top (`data/memory/Soul.md`, then
-`data/memory/Instructions.md` when present; legacy placement, not a `<hook>`
-block), then the base prompt plus an origin note naming the channel, then
-`pre_turn` hooks, plus `session_start` hooks only on the thread's first turn of
-this process. Blocks are sorted by package name for deterministic placement.
+`_assemble_system` composes, in order: the base prompt plus an origin note
+naming the channel, and a line naming the session's instructions file
+(`data/sessions/<thread>/Instructions.md`, present even before the file exists);
+then the sections `<soul>` (`data/memory/Soul.md`),
+`<instructions>` (`data/memory/Instructions.md`), `<session_instructions>` (the
+thread's own `Instructions.md`) and `<skills>` (the skills index, read from the
+cache that the skills poller keeps current; see ARCHITECTURE). Each section is a
+one-line intro and a tagged body built by `render_section`, and an empty or
+missing one is omitted. Each owner file is read by `read_owner_file`, which never
+raises. The session file is read by `SessionFiles.instructions` on every turn,
+with no cache. It is stripped and cut at 8000 chars, the cut ending with a marker
+line. The iMessage plain-text style note is not in the base prompt: a new iMessage
+thread's file is seeded with it when the thread's row is created, and it is
+never re-seeded after that. An over-cap, unreadable or non-UTF-8 file gives the thread one owner
+notice, on the turn that first reads it, and no repeat until the file reads clean
+again. Agent writes under `data/sessions/` are judged rather than housekeeping, and a
+write to a thread's `Instructions.md` or `Settings.yaml` is on the safety floor:
+always an owner-only card. A symlinked thread folder is never read or written through: its files count as missing (defaults apply, owner told once), and removal or the orphan sweep unlinks the link.
+Hook output is never in the system message.
+
+Context hooks are run by `assemble_hook_messages`: `pre_turn` every turn,
+`session_start` only on the thread's first turn of this process (once per
+restart per used thread). Each hook's name-sorted `<hook>` block (opening with
+the `HOOK_HEADER` "automated context, not the user" line) goes into one of two
+user-role messages by its `preserve_message` flag (default `False` for
+`pre_turn`, `True` for `session_start`). The transcript sent is
+`[system, *history, saved?, ephemeral?, user]`.
+
+- The **saved** message (marked `hook`, so the web view does not show it as the
+  owner's words) is stored with the user message up front and joins
+  `self._messages`: a normal transcript message from then on, sent on every
+  later turn and folded by compaction like any other.
+- The **ephemeral** one is never stored or added to `self._messages`: the
+  baseline is taken after the user message, so it is recomputed every turn,
+  never builds up, and keeps its index across the turn's tool rounds.
+
+Both are marked `injected`, so neither counts as the message that starts a
+turn. The Anthropic wire merges them and the user message into one user turn
+(`_turns` joins any user message onto a preceding user turn); the system message
+and history stay a stable, cacheable prefix. The
+boot prompt's `HOOK_NOTE` tells the model what `<hook>` blocks are.
 
 Hook safety: every hook runs under `asyncio.wait_for`; failures are logged and
 dropped. `render_block` escapes `<hook>` tags in contributed text and slugs the
-source attribute — contributed text may be attacker-influenced.
+source attribute — contributed text may be attacker-influenced. A section body
+has its section tags and `hook` entity-escaped (`neutralize_tags`), so a file
+cannot close its own section or forge another one. Since a real block shares a
+user turn with the message after it, `for_model` escapes the same tags in every
+user message not from the owner (a stranger, a peer, a wake, a subagent's
+briefing); what is stored stays as said.
 
 ## 6. The tool loop — `agent/loop.py`
 

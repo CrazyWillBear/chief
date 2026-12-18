@@ -9,6 +9,7 @@ from chief.boot.walls import core_rules, prepare_read_only
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.home import code_dir
+from chief.persistence.session_files import SESSIONS_DIR
 
 
 def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -25,6 +26,8 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
         data / HISTORY_DIR,
         # Turns auto mode on.
         data / "hooks" / "auto-tool-approval",
+        # Each session's Settings.yaml and Instructions.md.
+        tmp_path / SESSIONS_DIR,
     )
     assert set(paths) == {
         code_dir(),
@@ -57,6 +60,15 @@ def test_prepare_read_only_keeps_what_is_there(
     assert tmp_path / "gone" not in paths
     assert (tmp_path / "data" / "gate_approved.json").read_text() == '["shell"]'
     assert not caplog.records
+
+
+def test_session_files_are_not_housekeeping(tmp_path: Path) -> None:
+    # Writes to a thread's own files are judged by the gate, so no path under
+    # data/sessions/ may be housekeeping (tests/test_gate_rules.py pins the gate).
+    rules = core_rules(Config(), tmp_path, (), (), shell_offline=False, mcp_servers={})
+    session = tmp_path / "data" / "sessions" / "web%3Amain"
+    for path in (session, session / "Instructions.md", session / "Settings.yaml"):
+        assert not any(path.is_relative_to(d) for d in rules.housekeeping), path
 
 
 def test_prepare_read_only_walls_a_git_file_as_it_is(tmp_path: Path) -> None:

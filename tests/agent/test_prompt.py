@@ -1,4 +1,4 @@
-"""Base prompt loading and the per-turn soul reader."""
+"""Base prompt loading and the per-turn owner-file readers."""
 
 from pathlib import Path
 
@@ -6,8 +6,9 @@ import pytest
 
 from chief.agent.prompt import (
     DEFAULT_SYSTEM_PROMPT,
+    HOOK_NOTE,
     boot_prompt,
-    read_soul,
+    read_owner_file,
     system_prompt,
 )
 from chief.agent.timestamps import STAMP_NOTE
@@ -31,61 +32,39 @@ def test_empty_file_falls_back_to_default(tmp_path: Path) -> None:
 
 
 def test_system_prompt_never_includes_soul(tmp_path: Path) -> None:
-    # Soul is a per-turn concern (read_soul), not baked into the boot prompt.
+    # Soul is a per-turn concern (read_owner_file), not baked into the boot prompt.
     sys_md = tmp_path / "system.md"
     sys_md.write_text("You are chief.")
     assert system_prompt(path=sys_md) == "You are chief."
 
 
-def test_read_soul_returns_stripped_text(tmp_path: Path) -> None:
+def test_read_owner_file_returns_stripped_text(tmp_path: Path) -> None:
     soul = tmp_path / "Soul.md"
     soul.write_text("\n# Soul\n\nI am candid.\n")
-    instr = tmp_path / "Instructions.md"
-    expected = "# Soul\n\nI am candid."
-    assert read_soul(soul_path=soul, instructions_path=instr) == expected
+    assert read_owner_file(soul) == "# Soul\n\nI am candid."
 
 
-def test_read_soul_absent_is_empty(tmp_path: Path) -> None:
-    instr = tmp_path / "Instructions.md"
-    assert read_soul(soul_path=tmp_path / "Soul.md", instructions_path=instr) == ""
+def test_read_owner_file_absent_is_empty(tmp_path: Path) -> None:
+    assert read_owner_file(tmp_path / "Soul.md") == ""
 
 
-def test_read_soul_empty_file_is_empty(tmp_path: Path) -> None:
+def test_read_owner_file_empty_file_is_empty(tmp_path: Path) -> None:
     soul = tmp_path / "Soul.md"
     soul.write_text("   \n")
-    instr = tmp_path / "Instructions.md"
-    assert read_soul(soul_path=soul, instructions_path=instr) == ""
+    assert read_owner_file(soul) == ""
 
 
-def test_read_soul_non_utf8_is_empty_not_crash(tmp_path: Path) -> None:
-    # A hand-edited soul with odd bytes must never crash the daemon at read.
+def test_read_owner_file_non_utf8_is_empty_not_crash(tmp_path: Path) -> None:
+    # A hand-edited file with odd bytes must never crash the daemon at read.
     soul = tmp_path / "Soul.md"
     soul.write_bytes(b"\xff\xfe not valid utf-8 \x80")
-    instr = tmp_path / "Instructions.md"
-    assert read_soul(soul_path=soul, instructions_path=instr) == ""
+    assert read_owner_file(soul) == ""
 
 
-def test_read_soul_directory_is_empty_not_crash(tmp_path: Path) -> None:
+def test_read_owner_file_directory_is_empty_not_crash(tmp_path: Path) -> None:
     soul = tmp_path / "Soul.md"
     soul.mkdir()
-    instr = tmp_path / "Instructions.md"
-    assert read_soul(soul_path=soul, instructions_path=instr) == ""
-
-
-def test_read_soul_includes_instructions_when_present(tmp_path: Path) -> None:
-    soul = tmp_path / "Soul.md"
-    soul.write_text("# Soul\n\nI am candid.")
-    instructions = tmp_path / "Instructions.md"
-    instructions.write_text("# Instructions\n\nNo em dashes.")
-    result = read_soul(soul_path=soul, instructions_path=instructions)
-    assert result == "# Soul\n\nI am candid.\n\n# Instructions\n\nNo em dashes."
-
-
-def test_read_soul_instructions_only_when_soul_absent(tmp_path: Path) -> None:
-    instructions = tmp_path / "Instructions.md"
-    instructions.write_text("# Instructions\n\nNo em dashes.")
-    result = read_soul(soul_path=tmp_path / "Soul.md", instructions_path=instructions)
-    assert result == "# Instructions\n\nNo em dashes."
+    assert read_owner_file(soul) == ""
 
 
 def test_default_prompt_teaches_verify_before_explain() -> None:
@@ -126,3 +105,14 @@ async def test_a_box_with_its_own_system_md_is_still_told_about_the_stamp(
     assert prompt.startswith("You are a custom chief.")
     assert prompt.count(STAMP_NOTE) == 1
     assert prompt.index(STAMP_NOTE) < prompt.index("Skills: none")
+    assert prompt.count(HOOK_NOTE) == 1
+    assert prompt.index(STAMP_NOTE) < prompt.index(HOOK_NOTE)
+    assert prompt.index(HOOK_NOTE) < prompt.index("Skills: none")
+
+
+def test_read_owner_file_does_not_follow_a_symlink(tmp_path: Path) -> None:
+    secret = tmp_path / "secret"
+    secret.write_text("hunter2")
+    soul = tmp_path / "Soul.md"
+    soul.symlink_to(secret)
+    assert read_owner_file(soul) == ""

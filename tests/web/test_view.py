@@ -79,3 +79,12 @@ def test_find_tool_call_pending_when_result_missing() -> None:
 def test_find_tool_call_none_when_call_id_unknown() -> None:
     messages = [_assistant_call("c1", "shell", {"cmd": "sleep 5"})]
     assert find_tool_call(messages, "nope") is None
+
+
+def test_a_saved_hook_message_is_not_an_owner_row() -> None:
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": '<hook source="pkg">\nX\n</hook>', "hook": True},
+        {"role": "user", "content": "hi"},
+    ]
+
+    assert render_transcript(messages) == [{"role": "owner", "text": "hi"}]

@@ -1,14 +1,20 @@
 """Skills (SKILL.md, progressive disclosure, /skill invocation) and subagents."""
 
 import asyncio
+import os
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from chief.adapters.base import Message
 from chief.audit import AuditLog
+from chief.config import ToolProfile
+from chief.home import code_dir
 from chief.hooks.posttool import PostTool
 from chief.provider.base import Completion, ToolCall, ToolSpec
-from chief.skills import SkillLibrary, register_skill_tools
+from chief.skills import Skill, SkillLibrary, register_skill_tools
 from chief.subagents import (
     AgentRegistry,
     FilteredTools,
@@ -17,6 +23,7 @@ from chief.subagents import (
 )
 from chief.subagents.drive import RunDeps
 from chief.subagents.pool import SubagentPool
+from chief.subagents.tool_filter import ToolFilter, resolve_tool_filter
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, text_turn
 
@@ -50,9 +57,153 @@ def test_library_scans_and_indexes(tmp_path: Path) -> None:
     skills = library.scan()
     assert [s.name for s in skills] == ["greet"]
     assert skills[0].description == "Greet someone warmly."
-    lines = library.prompt_lines()
-    assert "- greet: Greet someone warmly." in lines
-    assert "load_skill" in lines
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
+
+
+def write_skill(skills_dir: Path, name: str, description: str) -> Path:
+    skill_dir = skills_dir / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(f"---\nname: {name}\ndescription: {description}\n---\nbody\n")
+    return skill_file
+
+
+def test_refresh_rebuilds_on_the_first_call_then_only_on_change(
+    tmp_path: Path,
+) -> None:
+    library = make_skills(tmp_path)
+    assert library.refresh() is True
+    assert library.refresh() is False
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
+
+
+def test_refresh_sees_an_added_skill(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    write_skill(tmp_path / "skills", "wave", "Wave hello.")
+    assert library.refresh() is True
+    assert library.prompt_lines() == (
+        "- greet: Greet someone warmly.\n- wave: Wave hello."
+    )
+
+
+def test_refresh_sees_a_removed_skill(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    shutil.rmtree(tmp_path / "skills" / "greet")
+    assert library.refresh() is True
+    assert library.prompt_lines() == ""
+
+
+def test_refresh_sees_an_edit_that_changes_the_size(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    write_skill(tmp_path / "skills", "greet", "Greet someone very warmly indeed.")
+    assert library.refresh() is True
+    assert library.prompt_lines() == "- greet: Greet someone very warmly indeed."
+
+
+def test_refresh_sees_a_same_size_edit_by_its_mtime(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    skill_file = tmp_path / "skills" / "greet" / "SKILL.md"
+    before = skill_file.stat().st_mtime_ns
+    library.refresh()
+    skill_file.write_text(SKILL_MD.replace("Greet someone", "Hails someone"))
+    os.utime(skill_file, ns=(before, before + 10**9))
+    assert library.refresh() is True
+    assert library.prompt_lines() == "- greet: Hails someone warmly."
+
+
+def test_refresh_sees_a_size_change_even_with_the_old_mtime(tmp_path: Path) -> None:
+    # Why the fingerprint pairs size with mtime: a restored file can carry its
+    # old mtime, and only the size gives the rewrite away.
+    library = make_skills(tmp_path)
+    skill_file = tmp_path / "skills" / "greet" / "SKILL.md"
+    stat = skill_file.stat()
+    library.refresh()
+    write_skill(tmp_path / "skills", "greet", "Greet someone very warmly indeed.")
+    os.utime(skill_file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert library.refresh() is True
+
+
+def test_restoring_an_older_state_is_a_change_after_a_refresh(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    skill_file = tmp_path / "skills" / "greet" / "SKILL.md"
+    original_bytes, original = skill_file.read_bytes(), skill_file.stat()
+    library.refresh()
+    write_skill(tmp_path / "skills", "greet", "Greet someone very warmly indeed.")
+    assert library.refresh() is True
+    skill_file.write_bytes(original_bytes)
+    os.utime(skill_file, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert library.refresh() is True
+    assert library.refresh() is False
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
+
+
+def test_a_skill_file_that_is_not_utf8_is_skipped_not_fatal(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    broken = tmp_path / "skills" / "broken" / "SKILL.md"
+    broken.parent.mkdir()
+    broken.write_bytes(b"\xff\xfe\x80 not utf-8")
+    assert library.refresh() is True
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
+    assert library.refresh() is False
+    assert [s.name for s in library.scan()] == ["greet"]
+
+
+def test_a_missing_root_refreshes_to_an_empty_index(tmp_path: Path) -> None:
+    library = SkillLibrary(tmp_path / "nowhere")
+    assert library.refresh() is True
+    assert library.prompt_lines() == ""
+    assert library.refresh() is False
+
+
+def test_a_skill_file_that_vanishes_mid_scan_is_left_out_of_the_fingerprint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ghost = tmp_path / "skills" / "ghost" / "SKILL.md"
+    monkeypatch.setattr("chief.skills._skill_files", lambda root: [ghost])
+    assert SkillLibrary(tmp_path / "skills")._stat_files() == {}
+
+
+def test_unchanged_refreshes_and_reads_do_not_rescan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    scans = 0
+    real_scan = SkillLibrary.scan
+
+    def counting_scan(self: SkillLibrary) -> list[Skill]:
+        nonlocal scans
+        scans += 1
+        return real_scan(self)
+
+    monkeypatch.setattr(SkillLibrary, "scan", counting_scan)
+    library.refresh()
+    library.prompt_lines()
+    assert scans == 0
+
+
+def test_a_failed_rebuild_is_retried_on_the_next_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    write_skill(tmp_path / "skills", "wave", "Wave hello.")
+    real_render = SkillLibrary._render
+    failures = [RuntimeError("disk hiccup")]
+
+    def flaky_render(self: SkillLibrary) -> str:
+        if failures:
+            raise failures.pop()
+        return real_render(self)
+
+    monkeypatch.setattr(SkillLibrary, "_render", flaky_render)
+    with pytest.raises(RuntimeError):
+        library.refresh()
+    assert library.refresh() is True
+    assert "- wave: Wave hello." in library.prompt_lines()
 
 
 MALFORMED = {
@@ -170,28 +321,61 @@ def test_agent_registry_parses_frontmatter(tmp_path: Path) -> None:
     assert definition.system_prompt.startswith("You are a focused researcher.")
 
 
+def test_agent_registry_reads_effort_and_its_yaml_off(tmp_path: Path) -> None:
+    agents_dir = tmp_path / "agents"
+    agents_dir.mkdir()
+    # A bare `off` is YAML's boolean False; it must still mean "send none".
+    for name, effort in (
+        ("a-high", "effort: high"),
+        ("b-off", "effort: off"),
+        ("c-plain", ""),
+    ):
+        (agents_dir / f"{name}.md").write_text(
+            f"---\nname: {name}\ndescription: d\n{effort}\n---\nGo.\n"
+        )
+    efforts = {d.name: d.effort for d in AgentRegistry(agents_dir).scan()}
+    assert efforts == {"a-high": "high", "b-off": "off", "c-plain": None}
+
+
 async def test_filtered_tools_hides_and_blocks(tmp_path: Path) -> None:
-    filtered = FilteredTools(echo_registry(), ("echo",))
+    filtered = FilteredTools(echo_registry(), (only("echo"),))
     assert [s.name for s in filtered.specs()] == ["echo"]
     blocked = await filtered.dispatch(ToolCall(id="1", name="hidden", arguments={}))
     assert blocked == "error: tool 'hidden' not allowed for this agent"
 
 
+DEFAULT_MODEL = "default-model"
+
+
 def spawn_registry(
-    tmp_path: Path, provider: FakeProvider, post_tool: PostTool | None = None
+    tmp_path: Path,
+    provider: FakeProvider,
+    post_tool: PostTool | None = None,
+    model_aliases: frozenset[str] = frozenset(),
+    tool_profiles: dict[str, ToolProfile] | None = None,
 ) -> ToolRegistry:
     """A registry with spawn_agent over a real pool whose runs get the echo
     tools (ungated here; the gated path is covered in test_subagents_async)."""
     registry = echo_registry()
-    deps = RunDeps(provider, "default-model", asyncio.Semaphore(2), post_tool=post_tool)
+    deps = RunDeps(
+        provider, lambda: DEFAULT_MODEL, asyncio.Semaphore(2), post_tool=post_tool
+    )
     pool = SubagentPool(
         deps,
         lambda parent, channel, run: registry,
         lambda to, channel, text: None,
         AuditLog(tmp_path / "audit.jsonl"),
         60.0,
+        lambda: "",
     )
-    register_spawn_tool(registry, make_agents(tmp_path), pool)
+    register_spawn_tool(
+        registry,
+        make_agents(tmp_path),
+        pool,
+        model_aliases=model_aliases,
+        default_model=lambda: DEFAULT_MODEL,
+        tool_profiles=tool_profiles or {},
+    )
     return registry
 
 
@@ -203,13 +387,34 @@ async def test_filtered_tools_always_lets_a_subagent_reach_its_parent() -> None:
     registry.register(
         Tool(ToolSpec(name="send_msg", description=".", parameters={}), _ok)
     )
-    filtered = FilteredTools(registry, ("echo",), subagent=True)
+    filtered = FilteredTools(registry, (only("echo"),), subagent=True)
     assert [s.name for s in filtered.specs()] == ["echo", "send_msg"]
-    assert [s.name for s in FilteredTools(registry, ("echo",)).specs()] == ["echo"]
+    assert [s.name for s in FilteredTools(registry, (only("echo"),)).specs()] == [
+        "echo"
+    ]
 
 
 async def _ok() -> str:
     return "ok"
+
+
+def only(*names: str) -> ToolFilter:
+    return resolve_tool_filter(None, names, (), {})
+
+
+async def test_filtered_tools_layers_admit_only_what_every_layer_admits() -> None:
+    registry = echo_registry()
+    for name in ("send_msg", "restart"):
+        registry.register(
+            Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
+        )
+    wide = resolve_tool_filter(None, ("echo", "hidden", "restart"), (), {})
+    narrow = resolve_tool_filter(None, (), ("hidden",), {})
+    filtered = FilteredTools(registry, (wide, narrow), subagent=True)
+    # send_msg is always admitted, restart never, whatever the layers say.
+    assert [s.name for s in filtered.specs()] == ["echo", "send_msg"]
+    refused = await filtered.dispatch(ToolCall(id="1", name="hidden", arguments={}))
+    assert refused == "error: tool 'hidden' not allowed for this agent"
 
 
 async def test_a_subagent_can_never_restart_or_revert_the_daemon() -> None:
@@ -220,12 +425,12 @@ async def test_a_subagent_can_never_restart_or_revert_the_daemon() -> None:
         registry.register(
             Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
         )
-    filtered = FilteredTools(registry, None, subagent=True)
+    filtered = FilteredTools(registry, (), subagent=True)
     assert [s.name for s in filtered.specs()] == ["echo", "hidden"]
     for name in ("restart", "update"):
         refused = await filtered.dispatch(ToolCall(id="1", name=name, arguments={}))
         assert refused == f"error: tool '{name}' not allowed for this agent"
-    allowlisted = FilteredTools(registry, ("restart", "update"), subagent=True)
+    allowlisted = FilteredTools(registry, (only("restart", "update"),), subagent=True)
     assert allowlisted.specs() == []
 
 
@@ -312,3 +517,133 @@ async def test_spawn_agent_wait_returns_the_final_answer(tmp_path: Path) -> None
         CONTEXT,
     )
     assert unknown.startswith("error: no agent named 'ghost' (known: researcher)")
+
+
+async def test_spawn_with_no_name_runs_the_seeded_general_agent(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("done")])
+    registry = spawn_registry(tmp_path, provider)
+    shutil.copyfile(
+        code_dir() / "core-agents/general.md", tmp_path / "agents/general.md"
+    )
+    result = await registry.dispatch(
+        ToolCall(id="1", name="spawn_agent", arguments={"task": "t", "wait": True}),
+        CONTEXT,
+    )
+    assert result == "done"
+    general = AgentRegistry(tmp_path / "agents").get("general")
+    assert general is not None
+    assert general.system_prompt in provider.calls[0][0]["content"]
+
+
+async def test_spawn_with_no_name_and_no_general_lists_known_agents(
+    tmp_path: Path,
+) -> None:
+    registry = spawn_registry(tmp_path, FakeProvider([]))
+    result = await registry.dispatch(
+        ToolCall(id="1", name="spawn_agent", arguments={"task": "x"}), CONTEXT
+    )
+    assert result.startswith("error: no agent named 'general' (known: researcher)")
+
+
+def test_spawn_spec_says_name_defaults_to_general(tmp_path: Path) -> None:
+    registry = spawn_registry(tmp_path, FakeProvider([]))
+    spec = next(s for s in registry.specs() if s.name == "spawn_agent")
+    assert "defaults to `general`" in spec.description
+
+
+def test_spawn_spec_documents_model_and_effort(tmp_path: Path) -> None:
+    registry = spawn_registry(tmp_path, FakeProvider([]))
+    spec = next(s for s in registry.specs() if s.name == "spawn_agent")
+    assert {"model", "effort"} <= set(spec.parameters["properties"])
+    assert "`model` and `effort` override the agent file's values" in spec.description
+
+
+PINNED_MD = """---
+name: pinned
+description: Runs on a pinned model and effort.
+model: a/b
+effort: low
+---
+You are pinned. Answer tersely.
+"""
+
+
+def spawn_call(**arguments: object) -> ToolCall:
+    return ToolCall(
+        id="1",
+        name="spawn_agent",
+        arguments={"task": "t", "wait": True, **arguments},
+    )
+
+
+async def test_a_spawn_model_overrides_the_agent_file_model(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
+    result = await registry.dispatch(spawn_call(name="pinned", model="x/y"), CONTEXT)
+    assert result == "ok"
+    assert provider.models == ["x/y"]
+
+
+async def test_a_configured_alias_is_a_valid_spawn_model(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider, model_aliases=frozenset({"x"}))
+    await registry.dispatch(spawn_call(name="researcher", model="x"), CONTEXT)
+    assert provider.models == ["x"]
+
+
+async def test_no_spawn_model_uses_the_agent_file_model(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
+    await registry.dispatch(spawn_call(name="pinned"), CONTEXT)
+    assert provider.models == ["a/b"]
+
+
+async def test_no_model_anywhere_uses_the_live_default(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    await registry.dispatch(spawn_call(name="researcher"), CONTEXT)
+    assert provider.models == [DEFAULT_MODEL]
+
+
+async def test_a_spawn_effort_reaches_the_provider(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    await registry.dispatch(spawn_call(name="researcher", effort="high"), CONTEXT)
+    assert provider.samplings[0].effort == "high"
+
+
+async def test_the_agent_file_effort_applies_without_a_spawn_effort(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
+    await registry.dispatch(spawn_call(name="pinned"), CONTEXT)
+    assert provider.samplings[0].effort == "low"
+
+
+async def test_a_spawn_effort_beats_the_agent_file_effort(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
+    await registry.dispatch(spawn_call(name="pinned", effort="high"), CONTEXT)
+    assert provider.samplings[0].effort == "high"
+
+
+async def test_an_unknown_spawn_model_is_refused_before_any_run(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider([])
+    registry = spawn_registry(tmp_path, provider, model_aliases=frozenset({"x"}))
+    for bad in ("bogus", "   "):
+        result = await registry.dispatch(
+            spawn_call(name="researcher", model=bad), CONTEXT
+        )
+        assert result.startswith("error: ")
+    assert provider.models == []
+    listing = await registry.dispatch(
+        ToolCall(id="2", name="spawn_agent", arguments={"action": "list"}), CONTEXT
+    )
+    assert listing == "no subagents running"

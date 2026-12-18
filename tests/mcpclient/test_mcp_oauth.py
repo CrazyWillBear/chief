@@ -1288,7 +1288,7 @@ class Surfaces:
         return await self.rig.registry.dispatch(call, context)
 
     async def hint(self) -> str | None:
-        ((_, hook),) = self.hooks.pre_turn()
+        ((_, hook, _),) = self.hooks.pre_turn()
         turn = TurnContext("hi", [], "owner", SURFACE[1], SURFACE[0])
         return await hook(turn)
 

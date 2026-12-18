@@ -71,8 +71,9 @@ gated tool call, which the owner approves.
 
 ## spawn_agent — background subagents
 
-`spawn_agent(name, task)` starts a named subagent and returns its id
-(`sub:<your thread>:<hex>`) immediately. Carry on with the owner meanwhile.
+`spawn_agent(task, name?)` starts a subagent and returns its id
+(`sub:<your thread>:<hex>`) immediately. `name` picks its definition
+(`agents/<name>.md`) and defaults to `general`. Carry on with the owner meanwhile.
 
 - Its result arrives later as a message from it:
   `[message m-<id> from subagent <id> (<name>)]`. Report it on your channel.

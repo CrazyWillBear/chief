@@ -9,11 +9,12 @@ dicts) — that dict shape is part of this seam's contract.
 
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from chief.provider.images import (
+    HOOK_KEY,
     IMAGES_KEY,
     INJECTED_KEY,
     SYNTHETIC_KEY,
@@ -168,13 +169,39 @@ STAMP_KEY = "stamp"
 SENDER_KEY = "sender"
 
 
+# The system message's section tags and the <hook> block's
+# (``chief.hooks.runner``): trusted structure no untrusted text may forge.
+SECTION_TAGS = ("soul", "instructions", "session_instructions", "skills", "hook")
+
+
+def neutralize_tags(text: str, tags: Iterable[str]) -> str:
+    """Entity-escape the opening and closing forms of ``tags`` in untrusted text.
+
+    Args:
+        text: Text that may be attacker-influenced.
+        tags: Tag names to escape, matched case-insensitively.
+
+    Returns:
+        ``text`` with only ``<tag`` and ``</tag`` escaped, so it cannot forge or
+        close a delimiter; everything else is verbatim.
+    """
+    alternation = "|".join(map(re.escape, tags))
+    return re.sub(
+        r"<(/?(?:" + alternation + "))",
+        r"&lt;\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
 def for_model(
     messages: list[dict[str, Any]], *, images: bool = False
 ) -> list[dict[str, Any]]:
     """Return ``messages`` as a model may see them; the stored dicts are untouched.
 
     Display-only keys are dropped and each stored stamp is moved in front of its
-    content.
+    content. A user message not from the owner has its section and ``<hook``
+    tags escaped (:func:`neutralize_tags`): real hook blocks share its turn.
 
     Args:
         messages: Stored transcript.
@@ -201,14 +228,24 @@ def _for_model(message: dict[str, Any], images: int | None) -> dict[str, Any]:
         STAMP_KEY,
         IMAGES_KEY,
         INJECTED_KEY,
+        HOOK_KEY,
         SENDER_KEY,
         SYNTHETIC_KEY,
     )
-    if not any(k in message for k in hidden):
+    untrusted = (
+        message.get("role") == "user"
+        # ``adapters.base.OWNER``; a hook block is trusted structure.
+        and message.get(SENDER_KEY) != "owner"
+        and HOOK_KEY not in message
+        and isinstance(message.get("content"), str)
+    )
+    if not untrusted and not any(k in message for k in hidden):
         return message
     shaped = {k: v for k, v in message.items() if k not in hidden}
+    if untrusted:
+        shaped["content"] = neutralize_tags(message["content"], SECTION_TAGS)
     if STAMP_KEY in message:
-        shaped["content"] = f"{message[STAMP_KEY]} {message['content']}"
+        shaped["content"] = f"{message[STAMP_KEY]} {shaped['content']}"
     if paths := message.get(IMAGES_KEY):
         shaped["content"] = with_images(
             str(shaped.get("content") or ""), list(paths), images

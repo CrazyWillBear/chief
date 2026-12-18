@@ -11,7 +11,7 @@ Three subsystems share one shape, and learning it once covers all of them:
 | Directory | Registry class | Loader | Has a tool? | Validated by done-check? |
 |---|---|---|---|---|
 | `skills/` | `SkillLibrary` | `skills.py` | `load_skill` | no |
-| `agents/` | `AgentRegistry` | `subagents.py` | `spawn_agent` | no |
+| `agents/` | `AgentRegistry` | `subagents/` | `spawn_agent` | no |
 | `classifiers/` | `ClassifierRegistry` | `classifiers.py` | **no** | **yes** |
 
 Each is a directory of frontmatter-markdown files, each has a `*_dir` config key,
@@ -176,12 +176,18 @@ set (`SessionManager.mcp.opt_in`); every MCP tool's name also goes into
 tool from `specs()` and refuses it in `dispatch()` when the thread's hide globs
 match it (registered MCP tools only; refused as plain "not available"), or when
 it is in the opt-in set and matches none of the thread's opt-in globs. Hide
-wins. Both glob lists live on the session row (`mcp_tools` via `session
-action=mcp`, `mcp_hidden` via `session action=mcp_hide`, which raises its own
-approval card through `gate_surface.approval_asker` before a change), cached in
-`agent.mcp_globs.McpGlobs` and read live on every model call. A subagent is
-built with its parent's `thread_key`, so it inherits them. See
-[EXTENDING.md](./EXTENDING.md).
+wins. Both glob lists live in the thread's `data/sessions/<thread>/Settings.yaml`
+under `mcp: {shown, hidden}`: `shown` from `session action=mcp`, `hidden` from
+`session action=mcp_hide`, which raises its own approval card through
+`gate_surface.approval_asker` before a change. `agent.mcp_globs.McpGlobs` loads
+them when the thread's session is created, reads them live on every model call,
+and writes the file before it changes its live copy (`persistence/session_files.py`).
+`SessionFiles` caches each file until its mtime or size changes, so a write
+keeps a hand edit; the live globs pick it up after a restart. An agent file-tool write to a session's `Settings.yaml` or
+`Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
+raises an owner-only card that no saved rule, auto mode or `pre_tool` hook can
+clear. That card is the barrier to an agent opting itself into opt-in MCP tools. A subagent is built with
+its parent's `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
 A server opted in with `session_context: true` registers its tools `wants_context`:
 the handler `McpManager` builds takes chief's injected `context` off the arguments
@@ -387,8 +393,9 @@ replace it with a plain `SafeLoader`.
    state. A typed pick, no parse. Any `TypeSafeError` (including an undeclared
    pick) logs a warning and falls through to the model turn below.
 3. Model precedence: the `model` argument (the screen passes
-   `models.screen_fallback`) > `ClassifierDef.model` > `models.default_classifier` >
-   `default_model`. The role map lets every classifier run on a cheap small model
+   `models.screen_fallback`, else `models.default_classifier`, else nothing) >
+   `ClassifierDef.model` > `models.default_classifier` > `default_model`, the live
+   default. The role map lets every classifier run on a cheap small model
    without touching the main agent model.
 4. System prompt = body + an instruction to respond with exactly one label.
 5. Two messages, `tools=[]` — a single flat completion, no tool loop.
@@ -417,27 +424,49 @@ TypeSafe Noul instruction *and* the fallback model's prompt, so the two screens
 ask the same question. Deleting it makes every screen "unavailable" (monitor
 wakes withheld, tool results bannered) — loud, not silent.
 
-## Subagents — `src/chief/subagents.py`, `src/chief/agent/subagent_*.py`
+## Subagents — `src/chief/subagents/`
 
 Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
-`description`, `system_prompt`, `tools | None` (None = every tool minus spawn),
-`model | None`.
+`description`, `system_prompt`, `tools` (allow globs; empty = every tool minus
+spawn), `model | None`, `effort | None`, `tool_profile | None`, `deny_tools`,
+and `invalid | None` (why a bad tool list makes the file unrunnable).
 
 `spawn_agent` (PRD #308) folds `action=spawn|list|cancel`:
 
-- **spawn** (`name`, `task`, `wait`) starts a `SubagentRun` in the
-  `SubagentPool` and returns `spawned sub:<parent>:<hex> (<name>)` at once. Its
-  messages are `PREAMBLE` + the definition prompt, then the task. Unknown names
-  return an error listing the known agents. `wait=true` blocks until the result —
+- **spawn** (`name`, `task`, `wait`, `model`, `effort`, `tool_profile`,
+  `tools`, `deny_tools`) starts a `SubagentRun` in
+  the `SubagentPool` and returns `spawned sub:<parent>:<hex> (<name>)` at once. Its
+  messages are `PREAMBLE`, the owner's global `<instructions>` section
+  (`data/memory/Instructions.md`, read fresh at each spawn and omitted when blank),
+  then the definition prompt; the task follows. Never Soul or session
+  instructions: a subagent works for its parent. `name` defaults
+  to `general` (`DEFAULT_AGENT`, seeded from `core-agents/`; see EXTENDING.md).
+  Unknown names, or a `general` the owner deleted, return an error listing the
+  known agents. `wait=true` blocks until the result —
   or returns early with `subagent X asks: … — still running, reply with
   send_msg(to=X)` on the run's first question, after which it is async.
+  **Model and effort** precedence: the spawn's `model`/`effort`, then the agent
+  file's `model`/`effort`, then the live default model (a run with neither
+  effort sends the alias's level, else medium). A spawn
+  `model` is checked with the `/model` rules (`validate_model_name`: a configured
+  alias, the default, or a `vendor/model` name) and an unknown one returns
+  `error: …` before any run starts; there is no approval card. A file's `model`
+  is not re-checked. `effort` is passed through unvalidated, like `/effort`; a
+  model that refuses it is handled by the provider's refusal path (see
+  CONFIG.md). An alias's own `effort: off` still sends none. The budget
+  downgrade wins over every override once the budget is spent.
+  **Tools**: the spawn's `tool_profile`/`tools`/`deny_tools` are a second
+  filter layer on the file's (below), so they only narrow. An invalid file
+  returns `error: agent '<name>' is invalid: …`, a bad spawn layer `error: …`;
+  either starts no run.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for
   the run to wind down and the parent is told `cancelled by parent`. The owner's
   `/tasks` and `/cancel <id>` cover every run (`cancelled by owner`).
 
 Lifecycle (`subagents/drive.py` `drive`): each turn is the standard
-`agent.loop.run_turn` on `definition.model or default_model`, with a no-op
+`agent.loop.run_turn` on `definition.model or default_model` with its
+`definition.effort`, with a no-op
 `on_delta`, the core `post_tool` screen, the run's inbox as the loop's `drain`,
 and `stop` once `finish` was called. Cost is recorded under `subagent:<name>`
 per model call (`on_usage`), so a cancelled or failed turn's spend still counts.
@@ -466,16 +495,28 @@ with the task and progress. Runs are never resumed.
 ### Tools, filtering, the recursion guard
 
 A run's dispatcher is `RunTools(FilteredTools(tools_factory(parent, channel,
-run_id), allow, subagent=True))`: the parent's **gated** tools (cards on the
+run_id), admits, subagent=True))`: the parent's **gated** tools (cards on the
 parent's thread, audit `subagent` field, no announcements), filtered, plus
 `finish`, which `RunTools` intercepts before the gate.
 
+`admits` (`subagents/tool_filter.py`) is the agent file's filter, then the
+spawn's; a tool must pass both. Each layer is `resolve_tool_filter(profile,
+allow, deny, tool_profiles)`: the profile admits the tool (`readonly`: its
+`ToolSpec.read_only`, so MCP tools are out; a `tool_profiles` entry: its allow
+globs, empty = all), `allow` admits it (empty = all), and neither the
+profile's deny nor `deny` matches it (`tools.registry.matches`, fnmatchcase).
+It reads the spec when the filter runs, so late MCP tools are classified too;
+a name with no spec passes, for the registry's own unknown-tool refusal. A
+pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
+`ToolFilterError` (the same check, `config.coerce_profiles.list_problem`,
+refuses a bad `tool_profiles` at boot).
+
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`)
-before consulting the allowlist**, so a subagent can never spawn further subagents,
+before consulting the filters**, so a subagent can never spawn further subagents,
 nor restart the daemon, even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
-For a subagent `send_msg` is always allowed, or an allowlisted agent could never
+For a subagent `send_msg` is always allowed, or a filtered agent could never
 reach its parent. The filter applies in both directions — `specs()` hides
 disallowed tools from the model, and `dispatch()` re-checks at call time and
 returns an error string.

@@ -33,7 +33,8 @@ auto-sent there, whoever triggered the turn**: a peer message, a monitor or cron
 wake, or the owner typing into that thread from the web cockpit. The dispatcher
 runs such a turn *quiet*: no deltas, final text, notice, error reply or command
 answer reaches the adapter; the hub frames still fire, so the cockpit (always the
-owner) sees everything. Tool announcements are skipped there too, and on the
+owner) sees everything, and a notice (a bad settings file, a budget threshold)
+goes to the owner's primary surface instead, naming the thread. Tool announcements are skipped there too, and on the
 owner's own iMessage thread too, refusals included: it shows only approval cards,
 since a text per tool call is noise on a phone
 (`gate_surface.channel_announcer`). Reaching a non-owner always takes a
@@ -87,9 +88,11 @@ path the shell can write and then opens it must do the same, resolving with
      paths, `command:`, MCP servers and their `include_tools` / `exclude_tools`),
      the classifiers, the package dirs, `packages_dir`, the "always" file, the
      config history, the audit log, `data/installed.yaml`, auto mode's state,
-     the instance's whole `.git` (#372), and the code the daemon runs
+     the instance's whole `.git` (#372), each session's `Settings.yaml` and
+     `Instructions.md` under `data/sessions/`, and the code the daemon runs
      from the instance. The paths are the shell's read-only list
-     (`boot/walls.py`), compared by identity as well as by text.
+     (`boot/walls.py`), compared by identity as well as by text, so the
+     sandboxed shell cannot write them either; the file tools hit the floor.
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
@@ -100,7 +103,8 @@ path the shell can write and then opens it must do the same, resolving with
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/`, `data/system.md` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
-   gray. An unsandboxed shell is gated like any tool.
+   gray. `data/sessions/` is not housekeeping either: an agent write there is
+   judged, and a session's own files are on the floor (above). An unsandboxed shell is gated like any tool.
 5. **Approved** (`list:approved`, no hook) — `"*"` or an exact name in
    `approved` (neither covers a tool in `gate.always_scope`), or `CORE_APPROVED`: a hard-coded set, approved by core
    rather than by config: the MCP OAuth tools `server_login` and
@@ -466,7 +470,7 @@ context) and screened tool output go to TypeSafe (owner-accepted). The audit log
 score, source — **never content**. The screen sits in front of, not instead of,
 the scope rule and the untrusted frame above; all three stay.
 
-## Peer messages and subagents — `peers/`, `agent/subagent_*.py`
+## Peer messages and subagents — `peers/`, `subagents/`
 
 A peer message carries **no authority**: the receiver keeps exactly the authority
 its own session has, the header (`[message m-… from session X]`) only names the
@@ -491,8 +495,10 @@ message only its parent. Every `send_msg` writes a `peer_message` audit line
 **Subagent tool calls are gated.** They go through `GatedTools` like any session's
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
-run. `send_msg` is always allowed to a subagent whatever its definition's
-allowlist; `spawn_agent` and `restart` never are. `finish` never reaches the gate (it only ends
+run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
+may deny it); `spawn_agent`, `restart` and `update` never are. A spawn's tool
+lists are a second filter on the definition's, so a parent can only narrow a
+subagent's tools, never hand a `readonly` agent a shell. `finish` never reaches the gate (it only ends
 the run).
 
 ## Audit — `audit.py`
@@ -663,8 +669,9 @@ does not keep the model out, so two mechanisms do:
   `packages_dir`, `classifiers/`, `config.yaml` (gate rules, sandbox settings,
   blocked paths, update source), `data/gate_approved.json`,
   `data/config-history/` (the snapshots the owner restores config from),
-  `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load) and
-  `data/hooks/auto-tool-approval/` (auto mode's on/off). It also covers the
+  `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load),
+  `data/hooks/auto-tool-approval/` (auto mode's on/off) and `data/sessions/`
+  (each thread's `Settings.yaml` and `Instructions.md`). It also covers the
   **code the daemon runs from the instance**: each installed package's
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own

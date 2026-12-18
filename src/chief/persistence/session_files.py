@@ -1,30 +1,57 @@
-"""Per-thread settings kept as a file: ``data/sessions/<thread>/Settings.yaml``.
+"""Per-thread files under ``data/sessions/<thread>/``.
 
-The thread key is percent-encoded into the directory name so no key can name a
-path outside the root; capitals are escaped as well so keys that differ only by
-case stay distinct on a case-insensitive disk. A bad file never breaks a
-thread: it is ignored, defaults apply, and the owner is told once
-(``take_problem``).
+styleguide: file-length — one cohesive per-thread file store.
+
+``Settings.yaml`` holds the thread's settings, cached until the file's mtime or
+size changes, so a write never reverts a hand edit; one over
+``SETTINGS_MAX_CHARS`` is ignored whole.
+``Instructions.md`` holds the session's own instructions and is read fresh on
+every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``.
+
+Keys (``KNOWN_KEYS``): ``model`` (a model override), ``effort`` (the ``/effort``
+level) and ``mcp`` (``shown`` and ``hidden`` glob lists, read when the session is
+created, so a hand edit applies after a restart). The thread key is
+percent-encoded into the directory name so no key can name a path outside the
+root; capitals are escaped as well so keys that differ only by case stay
+distinct on a case-insensitive disk. A bad file never breaks a thread: it is
+ignored or cut, and the owner is told once (``take_problem``). A symlinked thread
+folder is never followed either: its files are ignored the same way, and removal
+and the orphan sweep unlink the link rather than delete through it.
 """
 
 import logging
 import re
 import shutil
 import urllib.parse
+from collections.abc import Collection
 from pathlib import Path
+from typing import Literal
 
 import yaml
 
 from chief.config_history import write_private
+from chief.tools.nofollow import is_link_refusal, read_no_link
 
 logger = logging.getLogger(__name__)
 
 SESSIONS_DIR = Path("data/sessions")
 SETTINGS_FILE = "Settings.yaml"
-KNOWN_KEYS = frozenset({"model"})
+INSTRUCTIONS_FILE = "Instructions.md"
+# The most of a session's Instructions.md that reaches the prompt.
+SESSION_INSTRUCTIONS_MAX_CHARS = 8000
+# A longer Settings.yaml is ignored whole: YAML cut short is not YAML.
+SETTINGS_MAX_CHARS = 8000
+# Every known setting but mcp is a non-empty string; _load ignores any other value.
+KNOWN_KEYS = frozenset({"model", "effort", "mcp"})
+MCP_LISTS = ("shown", "hidden")
+_MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
+
+# A file's (mtime_ns, size), or None when it is absent.
+_Stamp = tuple[int, int] | None
 
 # A percent escape (always upper-case hex) or a bare ASCII capital.
 _ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
+_LINKED = "is a symlink, which is never followed"
 
 
 def _dir_name(thread_key: str) -> str:
@@ -51,23 +78,23 @@ def session_dir(thread_key: str, root: Path | None = None) -> Path:
         root: Parent directory; defaults to ``SESSIONS_DIR`` read at call time.
 
     Returns:
-        The thread's directory (not created).
+        The thread's directory (not created). A symlink there is returned as it
+        is; callers never read or write through it.
 
     Raises:
-        ValueError: The key does not map to a direct child of the root.
+        ValueError: The key encodes to an empty name, which is the root itself.
     """
     root = SESSIONS_DIR if root is None else root
     name = _dir_name(thread_key)
     if name.startswith("."):
         name = "%2E" + name[1:]
-    path = root / name
-    if path.resolve().parent != root.resolve():
+    if not name:
         raise ValueError(f"thread key {thread_key!r} escapes {root}")
-    return path
+    return root / name
 
 
 class SessionFiles:
-    """Reads and writes each thread's ``Settings.yaml``, cached per process."""
+    """Reads and writes each thread's files; see the module docstring."""
 
     def __init__(self, root: Path | None = None) -> None:
         """Create the store.
@@ -76,13 +103,53 @@ class SessionFiles:
             root: Sessions directory; defaults to ``SESSIONS_DIR`` at use time.
         """
         self._root = root
-        self._cache: dict[str, dict[str, object]] = {}
+        # Each thread's settings and the file's (mtime, size) when they were read.
+        self._cache: dict[str, tuple[_Stamp, dict[str, object]]] = {}
+        # Pending owner notices, one string per thread; several are joined.
         self._problems: dict[str, str] = {}
+        # Threads whose Instructions.md notice is out until the file reads clean.
+        self._instr_told: set[str] = set()
 
     def model(self, thread_key: str) -> str | None:
         """Return the thread's model override, or None."""
-        value = self._settings(thread_key).get("model")
-        return value if isinstance(value, str) else None
+        return self._string(thread_key, "model")
+
+    def effort(self, thread_key: str) -> str | None:
+        """Return the thread's ``/effort`` level, or None for the model's default."""
+        return self._string(thread_key, "effort")
+
+    def mcp(
+        self, thread_key: str, which: Literal["shown", "hidden"]
+    ) -> tuple[str, ...]:
+        """Return one of the thread's MCP glob lists, or () when unset."""
+        block = self._settings(thread_key).get("mcp")
+        if not isinstance(block, dict):
+            return ()
+        return tuple(block.get(which, ()))
+
+    def set_mcp(
+        self,
+        thread_key: str,
+        which: Literal["shown", "hidden"],
+        globs: tuple[str, ...],
+    ) -> None:
+        """Set one of the thread's MCP glob lists and persist it; () clears it.
+
+        Args:
+            thread_key: The thread.
+            which: ``"shown"`` (opt-in tools) or ``"hidden"``.
+            globs: The new globs.
+
+        Raises:
+            OSError: The write failed; the old file and the cache are kept.
+        """
+        current = self._settings(thread_key).get("mcp")
+        block = dict(current) if isinstance(current, dict) else {}
+        if globs:
+            block[which] = list(globs)
+        else:
+            block.pop(which, None)
+        self.set(thread_key, "mcp", block or None)
 
     def set(self, thread_key: str, key: str, value: object | None) -> None:
         """Set a key (None clears it) and persist atomically.
@@ -94,47 +161,174 @@ class SessionFiles:
 
         Raises:
             ValueError: ``key`` is not a known setting.
-            OSError: The write failed; the old file and the cache are kept.
+            OSError: The file or its folder is a symlink, which is never written
+                through, or the write failed; the old file and the cache are kept.
         """
         if key not in KNOWN_KEYS:
             raise ValueError(f"unknown setting {key!r}")
-        path = session_dir(thread_key, self._root) / SETTINGS_FILE
+        folder = session_dir(thread_key, self._root)
+        path = folder / SETTINGS_FILE
         settings = dict(self._settings(thread_key))
+        if folder.is_symlink() or path.is_symlink():
+            raise OSError(f"{path} is behind a symlink; not written")
         if value is None:
             settings.pop(key, None)
         else:
             settings[key] = value
         if settings or path.exists():
             data = yaml.safe_dump(settings, sort_keys=True).encode()
-            write_private(path, data, 0o600)
-        self._cache[thread_key] = settings
+            # A link planted after the check is replaced, its target untouched.
+            write_private(path, data, 0o600, follow_link=False)
+        self._cache[thread_key] = (_stamp(path), settings)
 
     def take_problem(self, thread_key: str) -> str | None:
-        """Return the thread's pending file problem once, then None."""
+        """Return the thread's pending file problems once, then None."""
         self._settings(thread_key)
         return self._problems.pop(thread_key, None)
 
+    def instructions_path(self, thread_key: str) -> Path:
+        """Return where the thread's ``Instructions.md`` lives; it may not exist."""
+        return session_dir(thread_key, self._root) / INSTRUCTIONS_FILE
+
+    def seed_instructions(self, thread_key: str, text: str) -> bool:
+        """Write a new thread's ``Instructions.md`` unless the file already exists.
+
+        The file is opened with mode ``"x"``, so an existing file is never
+        overwritten and there is no check-then-write race. Called only when the
+        thread's row is new, so a file the owner deleted is not brought back.
+
+        Args:
+            thread_key: The thread to seed.
+            text: The file's full text, written as UTF-8.
+
+        Returns:
+            True when the file was written; False when it already existed or
+            could not be written, which is logged.
+        """
+        path = self.instructions_path(thread_key)
+        if path.parent.is_symlink():
+            logger.warning("%s is a symlink; not seeding", path.parent)
+            return False
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            # FileExistsError here means a file sits where the directory goes,
+            # which is a failure, not "already seeded".
+            logger.warning(
+                "could not create %s; not seeding", path.parent, exc_info=True
+            )
+            return False
+        try:
+            with path.open("x", encoding="utf-8") as handle:
+                handle.write(text)
+        except FileExistsError:
+            return False
+        except OSError:
+            logger.warning("could not seed %s", path, exc_info=True)
+            return False
+        return True
+
+    def instructions(self, thread_key: str) -> str:
+        """Return the thread's ``Instructions.md`` as it is on disk right now.
+
+        Read on every call and never cached, so an edit shows up on the next
+        turn. The text is stripped, and one over ``SESSION_INSTRUCTIONS_MAX_CHARS``
+        is cut and ends with a marker line. A missing or blank file reads as
+        ``""``. A file that is over the cap, unreadable, or not UTF-8 gives what
+        it can and queues one owner notice; the notice is not repeated until the
+        file reads clean again.
+
+        Args:
+            thread_key: The thread whose file to read.
+
+        Returns:
+            The text to put in the prompt, or ``""``.
+        """
+        text, problem = self._read_instructions(thread_key)
+        if problem is None:
+            self._instr_told.discard(thread_key)
+        elif thread_key not in self._instr_told:
+            self._instr_told.add(thread_key)
+            self._add_problem(thread_key, problem)
+        return text
+
+    def _read_instructions(self, thread_key: str) -> tuple[str, str | None]:
+        """Return the capped text and the problem to report, if the file has one."""
+        path = self.instructions_path(thread_key)
+        if path.parent.is_symlink():
+            return "", f"{path.parent}: {_LINKED} — ignored"
+        try:
+            text = read_no_link(path).decode("utf-8").strip()
+        except FileNotFoundError:
+            return "", None
+        except (OSError, UnicodeDecodeError) as error:
+            return "", f"{path}: {_unreadable(error)} — ignored"
+        cap = SESSION_INSTRUCTIONS_MAX_CHARS
+        if len(text) <= cap:
+            return text, None
+        marker = (
+            f"[truncated: this file is {len(text)} chars; "
+            f"only the first {cap} are shown]"
+        )
+        problem = f"{path}: {len(text)} chars exceeds the {cap}-char cap — truncated"
+        return f"{text[:cap]}\n{marker}", problem
+
     def remove(self, thread_key: str) -> None:
         """Delete the thread's directory and forget it."""
-        shutil.rmtree(session_dir(thread_key, self._root), ignore_errors=True)
+        folder = session_dir(thread_key, self._root)
+        if folder.is_symlink():
+            # Only the link goes: its target is not this thread's to delete.
+            try:
+                folder.unlink()
+            except OSError:
+                logger.warning("could not unlink %s", folder, exc_info=True)
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
         self._cache.pop(thread_key, None)
         self._problems.pop(thread_key, None)
+        self._instr_told.discard(thread_key)
+
+    def _add_problem(self, thread_key: str, text: str) -> None:
+        """Queue an owner notice, after any not yet taken, so none is lost."""
+        logger.warning(text)
+        pending = self._problems.get(thread_key)
+        self._problems[thread_key] = f"{pending}\n{text}" if pending else text
+
+    def _string(self, thread_key: str, key: str) -> str | None:
+        value = self._settings(thread_key).get(key)
+        return value if isinstance(value, str) else None
 
     def _settings(self, thread_key: str) -> dict[str, object]:
-        if thread_key not in self._cache:
-            self._cache[thread_key] = self._load(thread_key)
-        return self._cache[thread_key]
+        """Return the cached settings, reloaded when the file changed on disk."""
+        folder = session_dir(thread_key, self._root)
+        # A linked folder is not followed, so its own (link) stamp is the one kept.
+        stamp = _stamp(folder if folder.is_symlink() else folder / SETTINGS_FILE)
+        cached = self._cache.get(thread_key)
+        if cached is None or cached[0] != stamp:
+            cached = (stamp, self._load(thread_key))
+            self._cache[thread_key] = cached
+        return cached[1]
 
     def _load(self, thread_key: str) -> dict[str, object]:
-        path = session_dir(thread_key, self._root) / SETTINGS_FILE
+        folder = session_dir(thread_key, self._root)
+        path = folder / SETTINGS_FILE
+        if folder.is_symlink():
+            self._add_problem(
+                thread_key, f"{folder}: {_LINKED} — ignored, defaults apply"
+            )
+            return {}
         reasons: list[str] = []
         loaded: dict[str, object] = {}
         try:
-            raw = yaml.safe_load(path.read_bytes())
+            data = read_no_link(path).decode("utf-8")
+            if len(data) > SETTINGS_MAX_CHARS:
+                reasons = [f"over the {SETTINGS_MAX_CHARS}-char cap"]
+                data = ""
+            raw = yaml.safe_load(data)
         except FileNotFoundError:
             return {}
-        except OSError:
-            raw, reasons = None, ["unreadable"]
+        except (OSError, UnicodeDecodeError) as error:
+            raw, reasons = None, [_unreadable(error)]
         except yaml.YAMLError:
             raw, reasons = None, ["not valid YAML"]
         if raw is not None and not isinstance(raw, dict):
@@ -143,12 +337,75 @@ class SessionFiles:
             for key, value in raw.items():
                 if key not in KNOWN_KEYS:
                     reasons.append(f"unknown key {key!r}")
-                elif key == "model" and not (isinstance(value, str) and value):
-                    reasons.append("'model' must be a non-empty string")
+                elif key == "mcp" and not _valid_mcp(value):
+                    reasons.append(_MCP_REASON)
+                elif key != "mcp" and not (isinstance(value, str) and value):
+                    reasons.append(f"{key!r} must be a non-empty string")
                 else:
                     loaded[key] = value
         if reasons:
-            text = f"{path}: {'; '.join(reasons)} — ignored, defaults apply"
-            self._problems[thread_key] = text
-            logger.warning(text)
+            self._add_problem(
+                thread_key, f"{path}: {'; '.join(reasons)} — ignored, defaults apply"
+            )
         return loaded
+
+
+def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]:
+    """Remove thread directories whose key has no session row.
+
+    Args:
+        live: Keys of the threads that still have a session row.
+        root: Sessions directory; defaults to ``SESSIONS_DIR`` read at call time.
+
+    Returns:
+        The directories removed, in name order.
+    """
+    root = SESSIONS_DIR if root is None else root
+    if root.is_symlink() or not root.is_dir():
+        return []
+    removed: list[Path] = []
+    for entry in sorted(root.iterdir()):
+        # is_symlink before is_dir: is_dir follows a link out of the tree.
+        linked = entry.is_symlink()
+        if not linked and not entry.is_dir():
+            continue
+        if urllib.parse.unquote(entry.name) in live:
+            continue
+        try:
+            # An orphaned link is unlinked, never followed.
+            entry.unlink() if linked else shutil.rmtree(entry)
+        except OSError:
+            # Left for the next boot's sweep to retry.
+            logger.warning(
+                "could not remove orphan session dir %s", entry, exc_info=True
+            )
+            continue
+        removed.append(entry)
+        logger.info("removed orphan session dir %s", entry)
+    return removed
+
+
+def _stamp(path: Path) -> _Stamp:
+    """Return the file's (mtime, size), or None when there is none to read."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
+def _unreadable(error: OSError | UnicodeDecodeError) -> str:
+    """Say why a thread file could not be read, naming a refused symlink."""
+    if isinstance(error, OSError) and is_link_refusal(error):
+        return _LINKED
+    return f"could not be read ({type(error).__name__})"
+
+
+def _valid_mcp(value: object) -> bool:
+    """Whether ``value`` maps only shown/hidden to lists of non-empty strings."""
+    return isinstance(value, dict) and all(
+        key in MCP_LISTS
+        and isinstance(globs, list)
+        and all(isinstance(glob, str) and glob for glob in globs)
+        for key, globs in value.items()
+    )

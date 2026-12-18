@@ -1,12 +1,37 @@
-"""Per-thread ``Settings.yaml``: path safety, round-trip, atomic writes, bad files."""
+"""Per-thread files: ``Settings.yaml`` and ``Instructions.md``.
 
+Covers path safety, round-trip, atomic writes, bad files, and the per-turn
+session instructions reader (cap, marker, one notice).
+"""
+
+import logging
+import os
 from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
 import yaml
 
-from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+from chief.persistence.session_files import (
+    INSTRUCTIONS_FILE,
+    SESSION_INSTRUCTIONS_MAX_CHARS,
+    SETTINGS_FILE,
+    SETTINGS_MAX_CHARS,
+    SessionFiles,
+    session_dir,
+    sweep_orphans,
+)
+
+MAX = SESSION_INSTRUCTIONS_MAX_CHARS
+OVERSIZE_MARKER = (
+    f"[truncated: this file is {MAX + 1} chars; only the first {MAX} are shown]"
+)
+
+
+def _instructions_path(root: Path, key: str = "cli:t") -> Path:
+    path = session_dir(key, root) / INSTRUCTIONS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 @pytest.mark.parametrize("key", ["imessage:+15551234567", "web:abc", "cli:self"])
@@ -48,6 +73,29 @@ def test_set_writes_and_clear_removes_the_key(tmp_path: Path) -> None:
     files.set("cli:t", "model", None)
     assert (yaml.safe_load(path.read_bytes()) or {}) == {}
     assert files.model("cli:t") is None
+
+
+def test_effort_round_trips_and_clears(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set("cli:t", "effort", "high")
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    assert yaml.safe_load(path.read_bytes()) == {"effort": "high"}
+    assert files.effort("cli:t") == "high"
+    files.set("cli:t", "effort", None)
+    assert (yaml.safe_load(path.read_bytes()) or {}) == {}
+    assert files.effort("cli:t") is None
+
+
+def test_a_bad_effort_is_ignored_with_one_problem(tmp_path: Path) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_bytes(b"effort: 3\n")
+    files = SessionFiles(tmp_path)
+    assert files.effort("cli:t") is None
+    # Match the reason, not just the word: tmp_path's name contains the test's.
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "'effort' must be a non-empty string" in problem
+    assert files.take_problem("cli:t") is None
 
 
 def test_clearing_with_no_file_creates_no_directory(tmp_path: Path) -> None:
@@ -110,3 +158,456 @@ def test_remove_deletes_the_directory(tmp_path: Path) -> None:
     files.remove("cli:t")
     assert not session_dir("cli:t", tmp_path).exists()
     assert files.model("cli:t") is None
+
+
+def _seed(thread_key: str, root: Path) -> Path:
+    path = session_dir(thread_key, root)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text("model: opus\n")
+    return path
+
+
+def test_sweep_removes_an_orphan_and_keeps_a_live_thread(tmp_path: Path) -> None:
+    orphan = _seed("web:gone", tmp_path)
+    live = _seed("web:Live", tmp_path)
+    assert sweep_orphans({"web:Live"}, tmp_path) == [orphan]
+    assert not orphan.exists()
+    assert (live / SETTINGS_FILE).exists()
+
+
+def test_sweep_ignores_a_plain_file(tmp_path: Path) -> None:
+    stray = tmp_path / "stray.txt"
+    stray.write_text("not a thread")
+    assert sweep_orphans(set(), tmp_path) == []
+    assert stray.exists()
+
+
+def test_sweep_unlinks_an_orphan_symlink_and_never_follows_it(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "file").write_text("keep")
+    root = tmp_path / "sessions"
+    root.mkdir()
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    assert sweep_orphans(set(), root) == [root / "link"]
+    assert not os.path.lexists(root / "link")
+    assert (outside / "file").exists()
+
+
+def test_sweep_does_not_follow_a_link_inside_an_orphan(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "file").write_text("keep")
+    root = tmp_path / "sessions"
+    root.mkdir()
+    orphan = _seed("web:gone", root)
+    (orphan / "escape").symlink_to(outside, target_is_directory=True)
+    assert sweep_orphans(set(), root) == [orphan]
+    assert not orphan.exists()
+    assert (outside / "file").exists()
+
+
+def test_sweep_does_nothing_when_the_root_is_a_symlink(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    orphan = _seed("web:gone", real)
+    root = tmp_path / "sessions"
+    root.symlink_to(real, target_is_directory=True)
+    assert sweep_orphans(set(), root) == []
+    assert orphan.exists()
+
+
+def test_sweep_with_no_sessions_dir_is_a_noop(tmp_path: Path) -> None:
+    assert sweep_orphans({"web:x"}, tmp_path / "missing") == []
+
+
+def test_sweep_logs_and_skips_an_orphan_it_cannot_remove(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    orphan = _seed("web:gone", tmp_path)
+
+    def refuse(path: str, *args: object, **kwargs: object) -> None:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr("chief.persistence.session_files.shutil.rmtree", refuse)
+    with caplog.at_level(logging.WARNING, logger="chief.persistence.session_files"):
+        assert sweep_orphans(set(), tmp_path) == []
+    assert orphan.exists()
+    assert "could not remove orphan session dir" in caplog.text
+
+
+def test_mcp_lists_are_set_and_cleared_one_at_a_time(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    files.set_mcp("cli:t", "shown", ("a_*",))
+    assert yaml.safe_load(path.read_bytes()) == {"mcp": {"shown": ["a_*"]}}
+    assert files.mcp("cli:t", "shown") == ("a_*",)
+    files.set_mcp("cli:t", "hidden", ("h_*",))
+    assert files.mcp("cli:t", "shown") == ("a_*",)
+    assert yaml.safe_load(path.read_bytes()) == {
+        "mcp": {"shown": ["a_*"], "hidden": ["h_*"]}
+    }
+    files.set_mcp("cli:t", "shown", ())
+    assert yaml.safe_load(path.read_bytes()) == {"mcp": {"hidden": ["h_*"]}}
+    files.set_mcp("cli:t", "hidden", ())
+    assert yaml.safe_load(path.read_bytes()) == {}
+    assert files.mcp("cli:t", "hidden") == ()
+
+
+def test_a_hand_written_mcp_block_reads_back_through_a_fresh_store(
+    tmp_path: Path,
+) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_bytes(b"mcp:\n  shown: [x]\n  hidden: [y]\n")
+    files = SessionFiles(tmp_path)
+    assert files.mcp("cli:t", "shown") == ("x",)
+    assert files.mcp("cli:t", "hidden") == ("y",)
+    assert files.take_problem("cli:t") is None
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "mcp: [x]",
+        "mcp: {shown: x}",
+        "mcp: {shown: [3]}",
+        "mcp: {shown: ['']}",
+        "mcp: {bogus: []}",
+    ],
+)
+def test_a_malformed_mcp_block_gives_no_globs_and_one_problem(
+    tmp_path: Path, block: str
+) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text(f"model: opus\n{block}\n")
+    files = SessionFiles(tmp_path)
+    assert files.mcp("cli:t", "shown") == ()
+    assert files.mcp("cli:t", "hidden") == ()
+    assert files.model("cli:t") == "opus"
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert SETTINGS_FILE in problem and "'mcp' must map shown/hidden" in problem
+    assert files.take_problem("cli:t") is None
+
+
+def test_the_instructions_path_is_the_thread_directorys_file(tmp_path: Path) -> None:
+    path = SessionFiles(tmp_path).instructions_path("web:main")
+    assert path == session_dir("web:main", tmp_path) / INSTRUCTIONS_FILE
+
+
+def test_a_missing_instructions_file_reads_empty_with_no_problem(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    assert files.instructions("cli:t") == ""
+    assert files.take_problem("cli:t") is None
+
+
+def test_instructions_are_stripped_and_read_fresh_on_every_call(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    path = _instructions_path(tmp_path)
+    path.write_text("  Be terse.\n\n")
+    assert files.instructions("cli:t") == "Be terse."
+    path.write_text("Be thorough.")
+    assert files.instructions("cli:t") == "Be thorough."
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_whitespace_only_instructions_file_reads_empty(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text(" \n\t ")
+    assert files.instructions("cli:t") == ""
+    assert files.take_problem("cli:t") is None
+
+
+def test_exactly_the_cap_is_kept_whole_with_no_notice(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text("x" * MAX)
+    assert files.instructions("cli:t") == "x" * MAX
+    assert files.take_problem("cli:t") is None
+
+
+def test_an_oversize_file_is_cut_and_ends_with_the_marker(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    # No trailing newline, so the stripped length the marker reports is exact.
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    assert files.instructions("cli:t") == "x" * MAX + "\n" + OVERSIZE_MARKER
+    problem = files.take_problem("cli:t")
+    assert problem is not None and INSTRUCTIONS_FILE in problem
+
+
+def test_the_oversize_notice_is_taken_once_across_repeated_reads(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+    assert files.take_problem("cli:t") is None
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_fixed_then_oversize_file_notifies_again(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    path = _instructions_path(tmp_path)
+    path.write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+    path.write_text("short")
+    assert files.instructions("cli:t") == "short"
+    path.write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+
+
+def test_remove_lets_an_oversize_notice_come_again(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+    files.remove("cli:t")
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+
+
+def test_a_directory_at_the_instructions_path_reads_empty_with_one_notice(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).mkdir()
+    assert files.instructions("cli:t") == ""
+    problem = files.take_problem("cli:t")
+    assert problem is not None and INSTRUCTIONS_FILE in problem
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is None
+
+
+def test_invalid_utf8_instructions_read_empty_with_one_notice(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_bytes(b"\xff\xfe\x80 not utf-8")
+    assert files.instructions("cli:t") == ""
+    problem = files.take_problem("cli:t")
+    assert problem is not None and INSTRUCTIONS_FILE in problem
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_settings_problem_and_an_instructions_problem_are_both_kept(
+    tmp_path: Path,
+) -> None:
+    # Instructions first, then Settings.yaml loads: its problem must not
+    # overwrite the instructions notice, or that notice would never come back.
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    (session_dir("cli:t", tmp_path) / SETTINGS_FILE).write_bytes(b"model: [unclosed")
+    files.instructions("cli:t")
+    assert files.model("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert SETTINGS_FILE in problem and INSTRUCTIONS_FILE in problem
+
+
+def test_a_settings_problem_is_queued_once_however_often_settings_are_read(
+    tmp_path: Path,
+) -> None:
+    (session_dir("cli:t", tmp_path)).mkdir(parents=True)
+    (session_dir("cli:t", tmp_path) / SETTINGS_FILE).write_bytes(b"model: [unclosed")
+    files = SessionFiles(tmp_path)
+    files.model("cli:t")
+    files.model("cli:t")
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert problem.count(SETTINGS_FILE) == 1
+    assert files.take_problem("cli:t") is None
+
+
+SEED_TEXT = "Plain text only.\n"
+
+
+def test_seed_instructions_writes_the_text_and_reports_it_wrote(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    assert files.seed_instructions("imessage:+15551234567", SEED_TEXT) is True
+    path = files.instructions_path("imessage:+15551234567")
+    assert path.read_text(encoding="utf-8") == SEED_TEXT
+
+
+def test_a_second_seed_returns_false_and_leaves_the_file_alone(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.seed_instructions("imessage:+1", SEED_TEXT)
+    path = files.instructions_path("imessage:+1")
+    path.write_text("the owner's own edit\n")
+    assert files.seed_instructions("imessage:+1", SEED_TEXT) is False
+    assert path.read_text() == "the owner's own edit\n"
+
+
+def test_seed_never_overwrites_a_file_the_owner_already_wrote(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path, "imessage:+1").write_text("mine\n")
+    assert files.seed_instructions("imessage:+1", SEED_TEXT) is False
+    assert _instructions_path(tmp_path, "imessage:+1").read_text() == "mine\n"
+
+
+def test_seed_logs_and_returns_false_when_the_thread_dir_is_a_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A file where the thread's directory should be: mkdir fails with
+    # FileExistsError, which must not pass for "already seeded".
+    files = SessionFiles(tmp_path)
+    session_dir("imessage:+1", tmp_path).write_text("")
+    with caplog.at_level(logging.WARNING):
+        assert files.seed_instructions("imessage:+1", SEED_TEXT) is False
+    assert [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_a_symlinked_instructions_file_is_not_read(tmp_path: Path) -> None:
+    secret = tmp_path / "secret"
+    secret.write_text("hunter2")
+    _instructions_path(tmp_path).symlink_to(secret)
+    files = SessionFiles(tmp_path)
+    assert files.instructions("cli:t") == ""
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_symlinked_settings_file_is_not_read(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere.yaml"
+    target.write_text("model: opus\n")
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).symlink_to(target)
+    files = SessionFiles(tmp_path)
+    assert files.model("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
+
+
+def test_a_symlinked_settings_file_is_not_written(tmp_path: Path) -> None:
+    target = tmp_path / "daemon-writable.txt"
+    target.write_text("precious\n")
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).symlink_to(target)
+    files = SessionFiles(tmp_path)
+    with pytest.raises(OSError):
+        files.set("cli:t", "mcp", {"shown": ["x*"]})
+    assert target.read_text() == "precious\n"
+    assert (path / SETTINGS_FILE).is_symlink()
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
+
+
+def test_a_set_keeps_a_hand_edit_made_since_the_file_was_cached(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    files.set("cli:t", "model", "a")
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    path.write_text("model: a\neffort: high\n")
+    assert files.effort("cli:t") == "high"
+    files.set("cli:t", "model", "b")
+    assert yaml.safe_load(path.read_bytes()) == {"model": "b", "effort": "high"}
+
+
+def test_an_oversize_settings_file_is_ignored_with_one_notice(tmp_path: Path) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    padding = "#" * SETTINGS_MAX_CHARS
+    (path / SETTINGS_FILE).write_text(f"model: opus\n{padding}\n")
+    files = SessionFiles(tmp_path)
+    assert files.model("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None and f"{SETTINGS_MAX_CHARS}-char cap" in problem
+    assert files.take_problem("cli:t") is None
+
+
+def _linked_folder(
+    tmp_path: Path, key: str = "cli:t", *, files: bool = True
+) -> tuple[Path, Path]:
+    """A thread folder that is a symlink to a directory elsewhere; (root, target)."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    if files:
+        (elsewhere / SETTINGS_FILE).write_text("model: opus\n")
+        (elsewhere / INSTRUCTIONS_FILE).write_text("Be terse.\n")
+    root = tmp_path / "sessions"
+    root.mkdir()
+    session_dir(key, root).symlink_to(elsewhere, target_is_directory=True)
+    return root, elsewhere
+
+
+def test_a_symlinked_session_folder_is_not_a_turn_error(tmp_path: Path) -> None:
+    root, _ = _linked_folder(tmp_path)
+    assert session_dir("cli:t", root).is_symlink()
+    files = SessionFiles(root)
+    assert files.model("cli:t") is None
+    assert files.instructions("cli:t") == ""
+
+
+def test_a_symlinked_session_folder_is_never_read(tmp_path: Path) -> None:
+    root, _ = _linked_folder(tmp_path)
+    files = SessionFiles(root)
+    assert files.model("cli:t") is None
+    assert files.effort("cli:t") is None
+    assert files.mcp("cli:t", "shown") == ()
+    assert files.instructions("cli:t") == ""
+
+
+def test_a_symlinked_session_folder_is_noticed_once(tmp_path: Path) -> None:
+    root, _ = _linked_folder(tmp_path)
+    files = SessionFiles(root)
+    for _ in range(3):
+        files.model("cli:t")
+        files.instructions("cli:t")
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_symlinked_session_folder_is_never_written(tmp_path: Path) -> None:
+    root, elsewhere = _linked_folder(tmp_path)
+    with pytest.raises(OSError):
+        SessionFiles(root).set("cli:t", "model", "sonnet")
+    assert (elsewhere / SETTINGS_FILE).read_text() == "model: opus\n"
+
+
+def test_seeding_never_writes_through_a_symlinked_session_folder(
+    tmp_path: Path,
+) -> None:
+    root, elsewhere = _linked_folder(tmp_path, "imessage:+1", files=False)
+    assert SessionFiles(root).seed_instructions("imessage:+1", SEED_TEXT) is False
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_remove_unlinks_a_symlinked_session_folder_and_keeps_its_target(
+    tmp_path: Path,
+) -> None:
+    root, elsewhere = _linked_folder(tmp_path)
+    SessionFiles(root).remove("cli:t")
+    assert not os.path.lexists(session_dir("cli:t", root))
+    assert (elsewhere / SETTINGS_FILE).read_text() == "model: opus\n"
+    assert (elsewhere / INSTRUCTIONS_FILE).read_text() == "Be terse.\n"
+
+
+def test_sweep_keeps_a_symlinked_folder_whose_thread_is_live(tmp_path: Path) -> None:
+    root, elsewhere = _linked_folder(tmp_path)
+    assert sweep_orphans({"cli:t"}, root) == []
+    assert session_dir("cli:t", root).is_symlink()
+    assert (elsewhere / SETTINGS_FILE).exists()
+
+
+def test_sweep_unlinks_an_orphaned_symlinked_folder_without_following_it(
+    tmp_path: Path,
+) -> None:
+    root, elsewhere = _linked_folder(tmp_path)
+    assert sweep_orphans(set(), root) == [session_dir("cli:t", root)]
+    assert not os.path.lexists(session_dir("cli:t", root))
+    assert (elsewhere / SETTINGS_FILE).exists()
+    assert (elsewhere / INSTRUCTIONS_FILE).exists()

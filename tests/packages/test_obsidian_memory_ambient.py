@@ -94,6 +94,18 @@ def _owner(text: str, messages: list[dict[str, Any]] | None = None) -> TurnConte
     return TurnContext(text, messages or [], "owner", "cli:t", "cli")
 
 
+def test_recall_and_reminder_are_not_saved_into_the_transcript(
+    vault: Path, tmp_path: Path, engine: AsyncEngine
+) -> None:
+    # The reminder is a constant: saving it would add an identical copy on
+    # every restart of every used thread, so it stays turn-one-only.
+    registry = HookRegistry()
+    context = _context(FakeProvider([]), vault, tmp_path / "data", engine)
+    register(context, PackageHookRegistrar(registry, "obsidian-memory"))
+    assert [e.preserve_message for e in registry.pre_turn()] == [False]
+    assert [e.preserve_message for e in registry.session_start()] == [False]
+
+
 def test_shipped_gate_pins_a_fast_model() -> None:
     # The gate defaults to a cheap OpenRouter model rather than inheriting the
     # agent's default_classifier role (Opus over the serializing OAuth proxy).
@@ -312,17 +324,22 @@ async def test_accepted_hits_land_in_the_hook_block_as_pointers_not_content(
         system_prompt="BASE",
         max_concurrent=4,
         soul_reader=lambda: "",
+        instructions_reader=lambda: "",
         hooks=registry,
         hooks_timeout_seconds=15.0,
     )
     session = await manager.get_or_create("cli:t", "cli")
     await session.run_turn("the roof leaks in the rain", noop_delta, sender="owner")
 
-    system = session_provider.calls[0][0]["content"]
-    assert '<hook source="obsidian-memory">' in system
-    assert "roof.md" in system
+    call = session_provider.calls[0]
+    # Recall rides as the user-role block just before the owner's message.
+    recall = call[-2]["content"]
+    assert call[-2]["role"] == "user"
+    assert recall.startswith('<hook source="obsidian-memory">')
+    assert "roof.md" in recall
+    assert "roof.md" not in call[0]["content"]
     # The pointer, not the payload: no sentence from the note's body.
-    assert "shingles above the north corner" not in system
+    assert "shingles above the north corner" not in str(call)
 
 
 def test_gate_payload_names_the_half_that_found_the_candidate() -> None:

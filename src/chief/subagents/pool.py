@@ -10,21 +10,35 @@ fan-out can't starve the owner's threads.
 
 import asyncio
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from chief.agent.timestamps import user_message
 from chief.audit import AuditLog
+from chief.hooks.runner import INSTRUCTIONS_INTRO, render_section
 from chief.peers.envelope import PeerMessage, new_id, render, subagent_label
-from chief.subagents import PREAMBLE, AgentDef, FilteredTools
+from chief.subagents import PREAMBLE, AgentDef
 from chief.subagents.drive import RunDeps, drive
 from chief.subagents.run import RunTools, SubagentRun, describe_all
+from chief.subagents.tool_filter import FilteredTools, ToolFilter
 from chief.tools import ToolDispatcher
 
 # (parent thread, parent channel, run id) -> the run's gated tool dispatcher.
 SubagentToolsFactory = Callable[[str, str, str], ToolDispatcher]
 # (to, channel, rendered text): inject into the parent or wake it.
 DeliverToSession = Callable[[str, str, str], None]
+
+
+def _system_message(agent: AgentDef, instructions: str) -> str:
+    """Compose a subagent's system message: preamble, instructions, its prompt."""
+    # No Soul and no session instructions: a subagent works for its parent, not
+    # as the owner's persona.
+    parts = [PREAMBLE]
+    text = instructions.strip()
+    if text:
+        parts.append(render_section("instructions", INSTRUCTIONS_INTRO, text))
+    parts.append(agent.system_prompt)
+    return "\n\n".join(parts)
 
 
 def new_run_id(parent_key: str) -> str:
@@ -59,6 +73,7 @@ class SubagentPool:
         deliver: DeliverToSession,
         audit: AuditLog,
         idle_timeout: float,
+        instructions_reader: Callable[[], str],
     ) -> None:
         """Create an empty pool.
 
@@ -69,12 +84,15 @@ class SubagentPool:
             audit: Audit log for cancellations.
             idle_timeout: Seconds a run may sit idle before it is killed; may
                 be retuned later.
+            instructions_reader: Returns the owner's global Instructions text,
+                read fresh at each spawn; blank gives no section.
         """
         self._deps = deps
         self._tools_factory = tools_factory
         self._deliver = deliver
         self._audit = audit
         self.idle_timeout = idle_timeout
+        self._read_instructions = instructions_reader
         self._runs: dict[str, SubagentRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -85,6 +103,7 @@ class SubagentPool:
         agent: AgentDef,
         task: str,
         wait: bool = False,
+        admits: Sequence[ToolFilter] = (),
     ) -> str:
         """Start a subagent run.
 
@@ -94,6 +113,8 @@ class SubagentPool:
             agent: Definition of the subagent to run.
             task: The task handed to it.
             wait: Block for the outcome instead of returning at once.
+            admits: The tool filter layers (the agent file's, then the
+                spawn's); none admits every tool.
 
         Returns:
             A spawn notice at once or, with ``wait``, the run's result, or
@@ -106,12 +127,15 @@ class SubagentPool:
             agent=agent,
             task=task,
             messages=[
-                {"role": "system", "content": f"{PREAMBLE}\n\n{agent.system_prompt}"},
+                {
+                    "role": "system",
+                    "content": _system_message(agent, self._read_instructions()),
+                },
                 user_message(task, sender="agent"),
             ],
         )
         gated = self._tools_factory(parent_key, parent_channel, run.id)
-        tools = RunTools(FilteredTools(gated, agent.tools, subagent=True), run)
+        tools = RunTools(FilteredTools(gated, admits, subagent=True), run)
         waiter: asyncio.Future[str] | None = None
         if wait:
             waiter = asyncio.get_running_loop().create_future()
