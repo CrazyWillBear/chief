@@ -258,17 +258,23 @@ this same lock, so an owner message that arrives meanwhile is told so (`on_compa
    that level was the one refused.
 
 **The system prompt is never persisted.** It is assembled fresh each turn, so
-prompt, soul, and package edits take effect on existing threads immediately.
+prompt, soul, instructions and package edits take effect on existing threads
+immediately.
 
-`_assemble_system` composes: soul on top (`data/memory/Soul.md`, then
-`data/memory/Instructions.md` when present; legacy placement, not a `<hook>`
-block), then the base prompt plus an origin note naming the channel, then
-`pre_turn` hooks, plus `session_start` hooks only on the thread's first turn of
-this process. Blocks are sorted by package name for deterministic placement.
+`_assemble_system` composes, in order: the base prompt plus an origin note
+naming the channel; then the sections `<soul>` (`data/memory/Soul.md`),
+`<instructions>` (`data/memory/Instructions.md`) and `<skills>` (the skills
+index, computed once at boot). Each section is a one-line intro and a tagged
+body built by `render_section`, and an empty or missing one is omitted. Each
+owner file is read by `read_owner_file`, which never raises. Then `pre_turn`
+hooks, plus `session_start` hooks only on the thread's first turn of this
+process, as `<hook>` blocks sorted by package name for deterministic placement.
 
 Hook safety: every hook runs under `asyncio.wait_for`; failures are logged and
 dropped. `render_block` escapes `<hook>` tags in contributed text and slugs the
-source attribute — contributed text may be attacker-influenced.
+source attribute — contributed text may be attacker-influenced. A section body
+has its section tags and `hook` entity-escaped (`neutralize_tags`), so a file
+cannot close its own section or forge another one.
 
 ## 6. The tool loop — `agent/loop.py`
 
