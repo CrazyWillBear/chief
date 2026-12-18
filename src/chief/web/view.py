@@ -3,6 +3,8 @@
 import json
 from typing import Any
 
+from chief.provider.images import SYNTHETIC_KEY
+
 
 def _content_text(content: Any) -> str:
     """Return the text of a wire message's content, ignoring non-text blocks."""
@@ -50,7 +52,9 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 {
                     "role": "tool",
                     "call_id": call.get("id", ""),
-                    "name": function.get("name", ""),
+                    # A chief-written call shows its own label (the approval's
+                    # verdict), not the tool name the model sees.
+                    "name": message.get(SYNTHETIC_KEY) or function.get("name", ""),
                 }
             )
     return rows

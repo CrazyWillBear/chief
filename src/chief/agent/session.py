@@ -41,6 +41,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, for_model
+from chief.provider.images import SYNTHETIC_KEY
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -152,6 +153,8 @@ class Session:
         # against the provider's exact reported prompt size.
         self._overhead = self._static_overhead()
         self._inbox = Inbox()
+        # Closed approval cards' messages, appended when the lock next frees.
+        self._outcomes: list[dict[str, Any]] = []
 
     @property
     def model(self) -> str:
@@ -238,39 +241,149 @@ class Session:
         # The per-thread lock is taken before the global semaphore so queued
         # turns on one busy thread can't starve every concurrency slot.
         async with self._lock:
-            async with self._semaphore:
-                # Held new turns wait here while a restart drains; active ones
-                # are tracked so the restart waits for this turn to commit. The
-                # restart itself fires at the outermost boundary (dispatcher /
-                # imessage poll) once the reply — and the inbound cursor — are
-                # durable too, never here where the reply is still un-sent.
-                await self._gate.enter_turn()
-                self._inbox.open()
+            return await self._admitted(
+                lambda: [user_message(user_text, at, images, sender)],
+                user_text,
+                on_delta,
+                sender,
+                on_tool,
+                on_tool_result,
+                on_compact,
+                on_begin,
+                on_interim,
+                on_reasoning,
+                ticket,
+                is_group,
+            )
+
+    def queue_outcome(self, messages: list[dict[str, Any]]) -> None:
+        """Hold a closed card's outcome messages for the next outcome turn.
+
+        Args:
+            messages: The synthetic assistant call and the tool result answering
+                it, appended whole once the thread's lock frees.
+        """
+        self._outcomes.extend(messages)
+
+    async def run_outcome_turn(
+        self,
+        on_delta: OnDelta,
+        sender: str,
+        *,
+        before: Callable[[], Awaitable[None]] | None = None,
+        on_tool: OnTool | None = None,
+        on_tool_result: OnToolResult | None = None,
+        on_interim: OnInterim | None = None,
+        on_reasoning: OnDelta | None = None,
+        is_group: bool | None = None,
+        ticket: TurnTicket | None = None,
+        resume: bool = False,
+    ) -> TurnResult | None:
+        """Append the queued outcomes, then run a turn with no user message.
+
+        The messages land between turns, never inside a tool round, because the
+        thread's lock is already held.
+
+        Args:
+            on_delta: Receives streamed answer text.
+            sender: Who the turn is attributed to, for the context hooks.
+            before: Awaited once the outcomes are stored, before the turn is
+                admitted (a pending restart fires here).
+            on_tool: Fires as each tool call starts.
+            on_tool_result: Fires after each tool result lands.
+            on_interim: Delivers an answer an injected message overtook.
+            on_reasoning: Streams the model's thinking, display only.
+            is_group: Whether the channel knows this is a group chat.
+            ticket: The turn's in-flight record, marked started with the turn.
+            resume: A boot's replay: with nothing queued, run the turn an
+                outcome stored before the restart still owes.
+
+        Returns:
+            The turn's result, or None when an earlier call already took the
+            queued outcomes (or, on resume, no outcome is waiting unanswered).
+        """
+        async with self._lock:
+            opening, self._outcomes = self._outcomes, []
+            if opening:
+                await self._store.append(self.thread_key, opening)
+                self._messages.extend(opening)
+            elif not (resume and self._ends_on_outcome()):
+                return None
+            if before is not None:
+                await before()
+            return await self._admitted(
+                list,
+                "",
+                on_delta,
+                sender,
+                on_tool,
+                on_tool_result,
+                None,
+                None,
+                on_interim,
+                on_reasoning,
+                ticket,
+                is_group,
+            )
+
+    def _ends_on_outcome(self) -> bool:
+        """Whether the transcript ends on a synthetic call and its result."""
+        return (
+            len(self._messages) >= 2
+            and self._messages[-1]["role"] == "tool"
+            and bool(self._messages[-2].get(SYNTHETIC_KEY))
+        )
+
+    async def _admitted(
+        self,
+        opening: Callable[[], list[dict[str, Any]]],
+        user_text: str,
+        on_delta: OnDelta,
+        sender: str,
+        on_tool: OnTool | None,
+        on_tool_result: OnToolResult | None,
+        on_compact: Callable[[], Awaitable[None]] | None,
+        on_begin: Callable[[], Awaitable[None]] | None,
+        on_interim: OnInterim | None,
+        on_reasoning: OnDelta | None,
+        ticket: TurnTicket | None,
+        is_group: bool | None,
+    ) -> TurnResult:
+        """Run one turn that holds the thread's lock, once the cap admits it."""
+        # The per-thread lock is taken before the global semaphore so queued
+        # turns on one busy thread can't starve every concurrency slot.
+        async with self._semaphore:
+            # Held new turns wait here while a restart drains; active ones
+            # are tracked so the restart waits for this turn to commit. The
+            # restart itself fires at the outermost boundary (dispatcher /
+            # imessage poll) once the reply — and the inbound cursor — are
+            # durable too, never here where the reply is still un-sent.
+            await self._gate.enter_turn()
+            self._inbox.open()
+            try:
+                if on_begin is not None:
+                    await on_begin()
+                return await self._one_turn(
+                    opening(),
+                    user_text,
+                    on_delta,
+                    sender,
+                    on_tool,
+                    on_tool_result,
+                    on_compact,
+                    on_interim,
+                    on_reasoning,
+                    ticket,
+                    is_group,
+                )
+            finally:
                 try:
-                    if on_begin is not None:
-                        await on_begin()
-                    return await self._one_turn(
-                        user_text,
-                        on_delta,
-                        sender,
-                        on_tool,
-                        on_tool_result,
-                        on_compact,
-                        on_interim,
-                        on_reasoning,
-                        ticket,
-                        at,
-                        images,
-                        is_group,
-                    )
+                    self._inbox.close()
                 finally:
-                    try:
-                        self._inbox.close()
-                    finally:
-                        self._gate.leave_turn()
-                        # Last, so a cancelled stamp can't strand the gate.
-                        await self._stamp_turn_end()
-                        await self._record_change(user_text)
+                    self._gate.leave_turn()
+                    # Last, so a cancelled stamp can't strand the gate.
+                    await self._stamp_turn_end()
+                    await self._record_change(user_text)
 
     async def _stamp_turn_end(self) -> None:
         """Restart the thread's idle timer; a failure only logs, never costs a reply."""
@@ -290,41 +403,41 @@ class Session:
 
     async def _one_turn(
         self,
+        opening: list[dict[str, Any]],
         user_text: str,
         on_delta: OnDelta,
         sender: str,
-        on_tool: OnTool | None = None,
-        on_tool_result: OnToolResult | None = None,
-        on_compact: Callable[[], Awaitable[None]] | None = None,
-        on_interim: OnInterim | None = None,
-        on_reasoning: OnDelta | None = None,
-        ticket: TurnTicket | None = None,
-        at: float | None = None,
-        images: tuple[str, ...] = (),
-        is_group: bool | None = None,
+        on_tool: OnTool | None,
+        on_tool_result: OnToolResult | None,
+        on_compact: Callable[[], Awaitable[None]] | None,
+        on_interim: OnInterim | None,
+        on_reasoning: OnDelta | None,
+        ticket: TurnTicket | None,
+        is_group: bool | None,
     ) -> TurnResult:
-        user = user_message(user_text, at, images, sender)
         model = self.model
         status = await self._budget.status() if self._budget else None
         if status is not None and status.state is BudgetState.EXHAUSTED:
             if self._downgrade_model is None:
-                return await refuse_over_budget(self._commit, user, status)
+                return await refuse_over_budget(self._commit, opening, status)
             model = self._downgrade_model
         await self._maybe_compact(on_compact)
         system = await self._assemble_system(user_text, sender, is_group)
         self._last_system = system
-        # The user turn is persisted up front — before the model even starts —
-        # so it's never lost to a mid-turn crash; the assistant/tool messages
-        # the loop produces persist as they land (`_live_append`), not batched
-        # at the end, so a thread viewed mid-turn shows real progress instead
-        # of nothing (#261's pending tool-call state depends on this).
-        await self._store.append(self.thread_key, [user])
+        # The opening messages (the user turn) are persisted up front — before
+        # the model even starts — so they're never lost to a mid-turn crash; the
+        # assistant/tool messages the loop produces persist as they land
+        # (`_live_append`), not batched at the end, so a thread viewed mid-turn
+        # shows real progress instead of nothing (#261's pending tool-call state
+        # depends on this).
+        if opening:
+            await self._store.append(self.thread_key, opening)
         if ticket is not None:
             ticket.started()  # a cut-off turn is now woken, not replayed
         transcript = [
             {"role": "system", "content": system},
             *self._messages,
-            user,
+            *opening,
         ]
         baseline = len(transcript)
         spend = SpendStop(status)
@@ -355,11 +468,11 @@ class Session:
             # in-memory history has to catch up to the same point before the
             # exception propagates — otherwise the next turn diverges from
             # what's on disk.
-            self._messages.extend([user, *transcript[baseline:]])
+            self._messages.extend([*opening, *transcript[baseline:]])
             raise
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT)
-        new_messages = [user, *transcript[baseline:]]
+        new_messages = [*opening, *transcript[baseline:]]
         self._messages.extend(new_messages)
         if result.last_prompt_tokens:
             # That prompt carried everything but the reply it produced.

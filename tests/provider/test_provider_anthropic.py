@@ -16,6 +16,7 @@ from chief.provider.base import (
     TextDelta,
     ToolCall,
     ToolSpec,
+    for_model,
 )
 
 
@@ -118,6 +119,34 @@ def test_wire_never_sends_empty_assistant_content() -> None:
     ]
     body = to_anthropic_request("m", messages, [], max_tokens=10)
     assert body["messages"][1] == {"role": "assistant", "content": EMPTY_TURN}
+
+
+def test_a_synthetic_call_joins_the_assistant_turn_before_it() -> None:
+    call = {
+        "id": "approval_1_x",
+        "type": "function",
+        "function": {"name": "approval_result", "arguments": '{"card": 1}'},
+    }
+    stored: list[dict[str, Any]] = [
+        {"role": "system", "content": "be terse"},
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "done"},
+        {"role": "assistant", "content": None, "tool_calls": [call], "synthetic": "x"},
+        {"role": "tool", "tool_call_id": "approval_1_x", "content": "approved #1"},
+    ]
+    body = to_anthropic_request("m", for_model(stored), [], max_tokens=10)
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
+    assert body["messages"][1]["content"] == [
+        {"type": "text", "text": "done"},
+        {
+            "type": "tool_use",
+            "id": "approval_1_x",
+            "name": "approval_result",
+            "input": {"card": 1},
+        },
+    ]
+    assert body["messages"][2]["content"][0]["tool_use_id"] == "approval_1_x"
+    assert "synthetic" not in json.dumps(body)
 
 
 async def test_sends_auth_headers_and_streaming_body() -> None:

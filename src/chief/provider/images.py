@@ -19,6 +19,10 @@ IMAGES_KEY = "images"
 # Set on a user message injected into a running turn (inbox follow-ups, peer
 # relays, subagent messages): it joins that turn, it does not start a new one.
 INJECTED_KEY = "injected"
+# Set on an assistant message chief wrote, not the model (an approval outcome's
+# tool call): its value is the cockpit label. It starts a turn like a user
+# message does, and a model is never shown it.
+SYNTHETIC_KEY = "synthetic"
 # A flat per-image estimate for the compaction threshold: a ~1568px photo is
 # about 1.6k tokens to Claude; counting its base64 (~400k chars) would trip
 # compaction on the first picture.
@@ -106,7 +110,9 @@ def loadable(messages: list[dict[str, Any]]) -> dict[int, int]:
 
     The arrival turn is the one started by the newest user message that is not
     injected (a message marked :data:`INJECTED_KEY` was added mid-turn by the
-    inbox, so it joins the running turn instead of ending it). Photos on that
+    inbox, so it joins the running turn instead of ending it) or the newest
+    assistant message marked :data:`SYNTHETIC_KEY` (an outcome turn has no user
+    message). Photos on that
     message load (newest :data:`MAX_LOADED` of them) for every call of the turn,
     tool rounds and injected messages included. Once a later turn-starting user
     message exists (the next owner message, or a scheduled or monitor wake),
@@ -121,11 +127,7 @@ def loadable(messages: list[dict[str, Any]]) -> dict[int, int]:
         ``{message index: photos to load}``; every other photo is a stub.
     """
     start = next(
-        (
-            i
-            for i in range(len(messages) - 1, -1, -1)
-            if messages[i].get("role") == "user" and not messages[i].get(INJECTED_KEY)
-        ),
+        (i for i in range(len(messages) - 1, -1, -1) if _starts_turn(messages[i])),
         None,
     )
     if start is None:
@@ -141,6 +143,11 @@ def loadable(messages: list[dict[str, Any]]) -> dict[int, int]:
         picked[i] = min(count, budget)
         budget -= picked[i]
     return picked
+
+
+def _starts_turn(message: dict[str, Any]) -> bool:
+    user = message.get("role") == "user" and not message.get(INJECTED_KEY)
+    return user or bool(message.get(SYNTHETIC_KEY))
 
 
 def image_count(messages: list[dict[str, Any]]) -> int:

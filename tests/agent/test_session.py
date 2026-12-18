@@ -550,3 +550,83 @@ async def test_deleting_a_session_removes_its_settings_directory(
     assert session_dir("cli:t").exists()
     assert await manager.delete("cli:t")
     assert not session_dir("cli:t").exists()
+
+
+def _pair(card: int = 1) -> list[dict[str, Any]]:
+    call = {
+        "id": f"approval_{card}_x",
+        "type": "function",
+        "function": {"name": "approval_result", "arguments": f'{{"card": {card}}}'},
+    }
+    return [
+        {"role": "assistant", "content": None, "tool_calls": [call], "synthetic": "x"},
+        {"role": "tool", "tool_call_id": call["id"], "content": f"approved #{card}"},
+    ]
+
+
+async def test_an_outcome_turn_stores_the_pair_and_adds_no_user_message(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    seen: list[list[dict[str, Any]]] = []
+
+    async def before() -> None:
+        seen.append(await store.load("cli:t"))
+
+    session.queue_outcome(_pair())
+    result = await session.run_outcome_turn(noop_delta, "system", before=before)
+
+    assert result is not None and result.text == "noted"
+    unlabelled = {k: v for k, v in _pair()[0].items() if k != "synthetic"}
+    assert provider.calls[0][-2:] == [unlabelled, _pair()[1]]
+    assert [m["role"] for m in provider.calls[0]] == ["system", "assistant", "tool"]
+    assert seen == [_pair()], "the pair is stored before the turn is admitted"
+    assert await store.load("cli:t") == [
+        *_pair(),
+        {"role": "assistant", "content": "noted"},
+    ]
+
+
+async def test_an_outcome_turn_with_nothing_queued_does_nothing(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    session.queue_outcome(_pair())
+    await session.run_outcome_turn(noop_delta, "system")
+
+    assert await session.run_outcome_turn(noop_delta, "system") is None
+    assert len(provider.calls) == 1
+
+
+async def test_typed_approval_outcome_text_stays_a_plain_user_message(
+    store: MessageStore,
+) -> None:
+    typed = "[approval #1] the owner approved 'send_email'; it ran and returned: sent"
+    provider = FakeProvider([text_turn("ok")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+
+    await session.run_turn(typed, noop_delta, "owner")
+
+    user = (await store.load("cli:t"))[0]
+    assert user["role"] == "user" and typed in user["content"]
+    assert "tool_calls" not in user and "synthetic" not in user
+    sent = provider.calls[0][1:]
+    assert [m["role"] for m in sent] == ["user"], "no tool message is made from it"
+    assert "tool_calls" not in sent[0] and "synthetic" not in sent[0]
+
+
+async def test_a_resumed_outcome_turn_runs_when_the_transcript_ends_on_the_pair(
+    store: MessageStore,
+) -> None:
+    await store.append("cli:t", _pair())  # stored, then the process died
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+
+    assert await session.run_outcome_turn(noop_delta, "system") is None
+    result = await session.run_outcome_turn(noop_delta, "system", resume=True)
+
+    assert result is not None and result.text == "noted"
+    assert await session.run_outcome_turn(noop_delta, "system", resume=True) is None
+    assert len(provider.calls) == 1

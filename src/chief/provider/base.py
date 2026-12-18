@@ -13,7 +13,13 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from chief.provider.images import IMAGES_KEY, INJECTED_KEY, loadable, with_images
+from chief.provider.images import (
+    IMAGES_KEY,
+    INJECTED_KEY,
+    SYNTHETIC_KEY,
+    loadable,
+    with_images,
+)
 
 
 class ProviderError(RuntimeError):
@@ -190,7 +196,14 @@ def for_model(
 
 
 def _for_model(message: dict[str, Any], images: int | None) -> dict[str, Any]:
-    hidden = (*DISPLAY_ONLY_KEYS, STAMP_KEY, IMAGES_KEY, INJECTED_KEY, SENDER_KEY)
+    hidden = (
+        *DISPLAY_ONLY_KEYS,
+        STAMP_KEY,
+        IMAGES_KEY,
+        INJECTED_KEY,
+        SENDER_KEY,
+        SYNTHETIC_KEY,
+    )
     if not any(k in message for k in hidden):
         return message
     shaped = {k: v for k, v in message.items() if k not in hidden}

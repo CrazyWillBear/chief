@@ -39,6 +39,8 @@ from chief.provider.images import (
     MISSING,
     OLD_STUB,
     STUB,
+    SYNTHETIC_KEY,
+    loadable,
 )
 from chief.restart.inflight import InflightLog
 from chief.tools import ToolRegistry
@@ -499,6 +501,20 @@ def test_the_next_real_message_stubs_the_photo(tmp_path: Path) -> None:
     assert for_model(messages, images=True)[0]["content"].endswith(OLD_STUB)
     wake = _photo_thread(tmp_path) + [user_message("tick", sender="system")]
     assert not _loaded(wake), "a scheduled wake starts a new turn"
+
+
+def test_a_synthetic_pair_starts_a_turn_and_stubs_the_photo(tmp_path: Path) -> None:
+    messages = _photo_thread(tmp_path)
+    messages.append({"role": "assistant", "content": "done"})
+    asked = {"role": "assistant", "content": None, SYNTHETIC_KEY: "approval #1"}
+    messages += [asked, {"role": "tool", "tool_call_id": "c", "content": "ok"}]
+    assert not _loaded(messages)
+    assert loadable(messages) == {}
+
+
+def test_for_model_hides_the_synthetic_label() -> None:
+    marked = {"role": "assistant", "content": None, SYNTHETIC_KEY: "approval #1"}
+    assert SYNTHETIC_KEY not in json.dumps(for_model([marked]))
 
 
 def test_an_injected_message_is_marked_by_the_inbox() -> None:
