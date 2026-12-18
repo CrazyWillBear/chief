@@ -1,16 +1,19 @@
 """Skills (SKILL.md, progressive disclosure, /skill invocation) and subagents."""
 
 import asyncio
+import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 from chief.adapters.base import Message
 from chief.audit import AuditLog
 from chief.home import code_dir
 from chief.hooks.posttool import PostTool
 from chief.provider.base import Completion, ToolCall, ToolSpec
-from chief.skills import SkillLibrary, register_skill_tools
+from chief.skills import Skill, SkillLibrary, register_skill_tools
 from chief.subagents import (
     AgentRegistry,
     FilteredTools,
@@ -53,6 +56,152 @@ def test_library_scans_and_indexes(tmp_path: Path) -> None:
     assert [s.name for s in skills] == ["greet"]
     assert skills[0].description == "Greet someone warmly."
     assert library.prompt_lines() == "- greet: Greet someone warmly."
+
+
+def write_skill(skills_dir: Path, name: str, description: str) -> Path:
+    skill_dir = skills_dir / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(f"---\nname: {name}\ndescription: {description}\n---\nbody\n")
+    return skill_file
+
+
+def test_refresh_rebuilds_on_the_first_call_then_only_on_change(
+    tmp_path: Path,
+) -> None:
+    library = make_skills(tmp_path)
+    assert library.refresh() is True
+    assert library.refresh() is False
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
+
+
+def test_refresh_sees_an_added_skill(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    write_skill(tmp_path / "skills", "wave", "Wave hello.")
+    assert library.refresh() is True
+    assert library.prompt_lines() == (
+        "- greet: Greet someone warmly.\n- wave: Wave hello."
+    )
+
+
+def test_refresh_sees_a_removed_skill(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    shutil.rmtree(tmp_path / "skills" / "greet")
+    assert library.refresh() is True
+    assert library.prompt_lines() == ""
+
+
+def test_refresh_sees_an_edit_that_changes_the_size(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    write_skill(tmp_path / "skills", "greet", "Greet someone very warmly indeed.")
+    assert library.refresh() is True
+    assert library.prompt_lines() == "- greet: Greet someone very warmly indeed."
+
+
+def test_refresh_sees_a_same_size_edit_by_its_mtime(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    skill_file = tmp_path / "skills" / "greet" / "SKILL.md"
+    before = skill_file.stat().st_mtime_ns
+    library.refresh()
+    skill_file.write_text(SKILL_MD.replace("Greet someone", "Hails someone"))
+    os.utime(skill_file, ns=(before, before + 10**9))
+    assert library.refresh() is True
+    assert library.prompt_lines() == "- greet: Hails someone warmly."
+
+
+def test_refresh_sees_a_size_change_even_with_the_old_mtime(tmp_path: Path) -> None:
+    # Why the fingerprint pairs size with mtime: a restored file can carry its
+    # old mtime, and only the size gives the rewrite away.
+    library = make_skills(tmp_path)
+    skill_file = tmp_path / "skills" / "greet" / "SKILL.md"
+    stat = skill_file.stat()
+    library.refresh()
+    write_skill(tmp_path / "skills", "greet", "Greet someone very warmly indeed.")
+    os.utime(skill_file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert library.refresh() is True
+
+
+def test_restoring_an_older_state_is_a_change_after_a_refresh(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    skill_file = tmp_path / "skills" / "greet" / "SKILL.md"
+    original_bytes, original = skill_file.read_bytes(), skill_file.stat()
+    library.refresh()
+    write_skill(tmp_path / "skills", "greet", "Greet someone very warmly indeed.")
+    assert library.refresh() is True
+    skill_file.write_bytes(original_bytes)
+    os.utime(skill_file, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert library.refresh() is True
+    assert library.refresh() is False
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
+
+
+def test_a_skill_file_that_is_not_utf8_is_skipped_not_fatal(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    broken = tmp_path / "skills" / "broken" / "SKILL.md"
+    broken.parent.mkdir()
+    broken.write_bytes(b"\xff\xfe\x80 not utf-8")
+    assert library.refresh() is True
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
+    assert library.refresh() is False
+    assert [s.name for s in library.scan()] == ["greet"]
+
+
+def test_a_missing_root_refreshes_to_an_empty_index(tmp_path: Path) -> None:
+    library = SkillLibrary(tmp_path / "nowhere")
+    assert library.refresh() is True
+    assert library.prompt_lines() == ""
+    assert library.refresh() is False
+
+
+def test_a_skill_file_that_vanishes_mid_scan_is_left_out_of_the_fingerprint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ghost = tmp_path / "skills" / "ghost" / "SKILL.md"
+    monkeypatch.setattr("chief.skills._skill_files", lambda root: [ghost])
+    assert SkillLibrary(tmp_path / "skills")._stat_files() == {}
+
+
+def test_unchanged_refreshes_and_reads_do_not_rescan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    scans = 0
+    real_scan = SkillLibrary.scan
+
+    def counting_scan(self: SkillLibrary) -> list[Skill]:
+        nonlocal scans
+        scans += 1
+        return real_scan(self)
+
+    monkeypatch.setattr(SkillLibrary, "scan", counting_scan)
+    library.refresh()
+    library.prompt_lines()
+    assert scans == 0
+
+
+def test_a_failed_rebuild_is_retried_on_the_next_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = make_skills(tmp_path)
+    library.refresh()
+    write_skill(tmp_path / "skills", "wave", "Wave hello.")
+    real_render = SkillLibrary._render
+    failures = [RuntimeError("disk hiccup")]
+
+    def flaky_render(self: SkillLibrary) -> str:
+        if failures:
+            raise failures.pop()
+        return real_render(self)
+
+    monkeypatch.setattr(SkillLibrary, "_render", flaky_render)
+    with pytest.raises(RuntimeError):
+        library.refresh()
+    assert library.refresh() is True
+    assert "- wave: Wave hello." in library.prompt_lines()
 
 
 MALFORMED = {

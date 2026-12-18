@@ -53,6 +53,7 @@ from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
+from chief.skills import SkillsPoller
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
@@ -88,6 +89,8 @@ class Core:
     monitors: MonitorService
     cron: CronService
     idle: IdleCompactService
+    # Keeps the shared skills index current; one loop for every session.
+    skills_poller: SkillsPoller
     hooks: HookRegistry
     post_tool: PostTool | None = None
     ask: AskApproval | None = None

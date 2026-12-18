@@ -70,7 +70,7 @@ from chief.policy import owner_audience
 from chief.provider.base import Provider
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
-from chief.skills import SkillLibrary
+from chief.skills import SkillLibrary, SkillsPoller
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
@@ -148,16 +148,13 @@ async def _build_agent_core(
 
     restart = RestartController(instance_dir=Path.cwd())
     inflight = InflightLog(config.db_path.parent)
-    # Computed once at boot, the same freshness the index had when it sat in
-    # the boot prompt; S7 (#395) adds refresh.
-    skills_index = skills.prompt_lines()
     manager = SessionManager(
         provider=provider,
         tools_factory=tools_factory,
         store=store,
         default_model=config.default_model,
         system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
-        skills_reader=lambda: skills_index,
+        skills_reader=skills.prompt_lines,
         max_concurrent=config.max_concurrent_sessions,
         budget=budget,
         downgrade_model=config.models.get("downgrade"),
@@ -201,6 +198,7 @@ async def _build_agent_core(
         clear_session=manager.clear,
     )
     idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
+    skills_poller = SkillsPoller(skills)
     return Core(
         budget,
         bus,
@@ -212,6 +210,7 @@ async def _build_agent_core(
         monitors,
         cron,
         idle,
+        skills_poller,
         hooks,
         post_tool,
         ask,
@@ -341,6 +340,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         monitor_service=core.monitors,
         cron_service=core.cron,
         idle_service=core.idle,
+        skills_poller=core.skills_poller,
         bus=core.bus,
         hub=core.hub,
         web_adapter=adapters.web_adapter,

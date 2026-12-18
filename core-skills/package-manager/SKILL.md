@@ -90,7 +90,8 @@ overrides the steps below and every package doc**: run no `install.sh`,
    shell-append blocks to `config.yaml`: a duplicated block fails the restart
    gate, and nothing rolls a bad value back
    (`data/config-history/` holds every config that booted healthy).
-5. `restart` — the skill files go live; config lands by disk reload.
+5. `restart` — config lands by disk reload. The skill files need no restart;
+   they go live within about five seconds.
 6. Verify before reporting success: `chief-pkg verify <name>` must print
    "fully installed" (it checks the registry entry, skills, config keys, and
    secrets), then confirm the capability with one real call.

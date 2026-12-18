@@ -98,12 +98,13 @@ through the adapter named on the `Message` that started it.
   too. The *per-turn* message is assembled fresh each turn by
   `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
   base plus origin note, then `<soul>` (`data/memory/Soul.md`), `<instructions>`
-  (`data/memory/Instructions.md`) and `<skills>` (the skills index, computed at
-  boot), in that order. Each section is a one-line intro and a tagged body,
-  rendered by `render_section`; an empty or missing file or index gives no
-  section. `session_start` hook blocks follow the skills on a thread's first
-  turn; `pre_turn` blocks are not in it at all but ride as one user-role
-  message just before the user's (`assemble_hook_message`, never saved). Section bodies have the
+  (`data/memory/Instructions.md`) and `<skills>` (the skills index, read from the
+  shared `SkillLibrary` cache), in that order. Each section is a one-line intro
+  and a tagged body, rendered by `render_section`; an empty or missing file or
+  index gives no section. `session_start` hook blocks follow the skills on a
+  thread's first turn; `pre_turn` blocks are not in it at all but ride as one
+  user-role message just before the user's (`assemble_hook_message`, never
+  saved). Section bodies have the
   section tags and `hook` entity-escaped (`neutralize_tags`), so a file cannot
   close or forge a section. **It is never persisted**, so prompt, soul,
   instructions and package edits apply to existing threads on the next turn.
@@ -129,7 +130,10 @@ through the adapter named on the `Message` that started it.
   calls too, as they ride the tool loop and the gate.
 - **Skills** — one directory per skill under `skills/`, each a `SKILL.md`.
   Loader/validator: `src/chief/skills.py`. The prompt carries only one-liners;
-  `load_skill` pulls a full body. `skills/` is **instance data** —
+  `load_skill` pulls a full body. One `SkillsPoller` task stats
+  `skills/*/SKILL.md` about every 5 s and rebuilds the cached index only when a
+  file was added, edited or removed (size and mtime), so no restart is needed.
+  `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
   seeded on boot when missing or an unedited older version) and
   `packages/*/skills/`.

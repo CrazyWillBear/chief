@@ -32,7 +32,7 @@ by reordering. `MonitorService` and `CronService` both receive `dispatcher.handl
 as their `wake` callable.
 
 `App.start()` (`daemon.py`) then starts socket → imessage → cron → idle
-compaction → web → MCP.
+compaction → the skills poller → web → MCP.
 An `auth: oauth` server with no login does not fail or block here: it is parked and
 `connect` returns 0 (see EXTENDING.md).
 
@@ -264,7 +264,8 @@ immediately.
 `_assemble_system` composes, in order: the base prompt plus an origin note
 naming the channel; then the sections `<soul>` (`data/memory/Soul.md`),
 `<instructions>` (`data/memory/Instructions.md`) and `<skills>` (the skills
-index, computed once at boot). Each section is a one-line intro and a tagged
+index, read from the cache that the skills poller keeps current; see
+ARCHITECTURE). Each section is a one-line intro and a tagged
 body built by `render_section`, and an empty or missing one is omitted. Each
 owner file is read by `read_owner_file`, which never raises. Then, only on the
 thread's first turn of this process, `session_start` hooks as `<hook>` blocks
