@@ -423,3 +423,41 @@ def test_a_settings_problem_is_queued_once_however_often_settings_are_read(
     assert problem is not None
     assert problem.count(SETTINGS_FILE) == 1
     assert files.take_problem("cli:t") is None
+
+
+SEED_TEXT = "Plain text only.\n"
+
+
+def test_seed_instructions_writes_the_text_and_reports_it_wrote(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    assert files.seed_instructions("imessage:+15551234567", SEED_TEXT) is True
+    path = files.instructions_path("imessage:+15551234567")
+    assert path.read_text(encoding="utf-8") == SEED_TEXT
+
+
+def test_a_second_seed_returns_false_and_leaves_the_file_alone(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.seed_instructions("imessage:+1", SEED_TEXT)
+    path = files.instructions_path("imessage:+1")
+    path.write_text("the owner's own edit\n")
+    assert files.seed_instructions("imessage:+1", SEED_TEXT) is False
+    assert path.read_text() == "the owner's own edit\n"
+
+
+def test_seed_never_overwrites_a_file_the_owner_already_wrote(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path, "imessage:+1").write_text("mine\n")
+    assert files.seed_instructions("imessage:+1", SEED_TEXT) is False
+    assert _instructions_path(tmp_path, "imessage:+1").read_text() == "mine\n"
+
+
+def test_seed_logs_and_returns_false_when_the_thread_dir_is_a_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A file where the thread's directory should be: mkdir fails with
+    # FileExistsError, which must not pass for "already seeded".
+    files = SessionFiles(tmp_path)
+    session_dir("imessage:+1", tmp_path).write_text("")
+    with caplog.at_level(logging.WARNING):
+        assert files.seed_instructions("imessage:+1", SEED_TEXT) is False
+    assert [r for r in caplog.records if r.levelno == logging.WARNING]

@@ -172,6 +172,41 @@ class SessionFiles:
         """Return where the thread's ``Instructions.md`` lives; it may not exist."""
         return session_dir(thread_key, self._root) / INSTRUCTIONS_FILE
 
+    def seed_instructions(self, thread_key: str, text: str) -> bool:
+        """Write a new thread's ``Instructions.md`` unless the file already exists.
+
+        The file is opened with mode ``"x"``, so an existing file is never
+        overwritten and there is no check-then-write race. Called only when the
+        thread's row is new, so a file the owner deleted is not brought back.
+
+        Args:
+            thread_key: The thread to seed.
+            text: The file's full text, written as UTF-8.
+
+        Returns:
+            True when the file was written; False when it already existed or
+            could not be written, which is logged.
+        """
+        path = self.instructions_path(thread_key)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            # FileExistsError here means a file sits where the directory goes,
+            # which is a failure, not "already seeded".
+            logger.warning(
+                "could not create %s; not seeding", path.parent, exc_info=True
+            )
+            return False
+        try:
+            with path.open("x", encoding="utf-8") as handle:
+                handle.write(text)
+        except FileExistsError:
+            return False
+        except OSError:
+            logger.warning("could not seed %s", path, exc_info=True)
+            return False
+        return True
+
     def instructions(self, thread_key: str) -> str:
         """Return the thread's ``Instructions.md`` as it is on disk right now.
 
