@@ -362,7 +362,8 @@ chief is two directories:
 
 - **The code dir** — the git checkout (`~/.local/share/chief` from the
   one-liner). It holds only code: `src/`, the bundled `packages/`, `prompts/`,
-  `core-skills/`, `core-classifiers/`, `config.default.yaml` and these docs.
+  `core-skills/`, `core-classifiers/`, `core-agents/`, `config.default.yaml` and
+  these docs.
 - **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
   0700). It holds everything that makes this install itself: `config.yaml`,
   `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `packages/` (one
@@ -374,8 +375,9 @@ it. Only the code-owned defaults (`packages_dir`, `compaction.prompt_file`)
 point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 `CHIEF_CODE`; the instance dir is not a uv project, so commands run there name
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
-`skills/` and `classifiers/` from `core-skills/` and `core-classifiers/`: where
-a file is missing, or is still an unedited older version of core's.
+`skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
+and `core-agents/`: where a file is missing, or is still an unedited older
+version of core's.
 
 ### `data/` — all daemon-written
 
@@ -429,7 +431,9 @@ The wizard sets these; re-run it any time with `chief wizard`.
   **copies** of `core-skills/` and `packages/*/skills/` that chief may edit.
 - **`agents/`** — one `<name>.md` per subagent (frontmatter: `name`,
   `description`, optional `tools` allowlist and `model`; body: its system
-  prompt).
+  prompt). `general.md` is seeded from `core-agents/` and is the default a
+  no-name spawn runs: edit it in place, or delete it to get core's back at the
+  next boot.
 - **`classifiers/`** — one `<name>.md` per classifier (format in
   `core-classifiers/README.md`).
 

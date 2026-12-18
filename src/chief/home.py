@@ -22,7 +22,11 @@ INSTANCE_DIRNAME = ".chief"
 _GIT_TIMEOUT_SECONDS = 60.0
 
 #: Tracked source dir in the checkout -> the instance dir it is copied into.
-_SEEDS = (("core-skills", "skills"), ("core-classifiers", "classifiers"))
+_SEEDS = (
+    ("core-skills", "skills"),
+    ("core-classifiers", "classifiers"),
+    ("core-agents", "agents"),
+)
 
 
 def chief_home(environ: Mapping[str, str] = os.environ) -> Path:
@@ -63,7 +67,7 @@ def enter_home() -> Path:
 
 
 def seed_instance(code: Path, home: Path) -> list[str]:
-    """Lay out the instance and copy in core's skills and classifiers.
+    """Lay out the instance and copy in core's skills, classifiers and agents.
 
     An existing file may be chief's own edit, so it is overwritten only when it
     is byte for byte an older version core shipped: nobody edited that, and it
