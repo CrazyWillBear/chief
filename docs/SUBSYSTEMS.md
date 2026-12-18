@@ -176,12 +176,18 @@ set (`SessionManager.mcp.opt_in`); every MCP tool's name also goes into
 tool from `specs()` and refuses it in `dispatch()` when the thread's hide globs
 match it (registered MCP tools only; refused as plain "not available"), or when
 it is in the opt-in set and matches none of the thread's opt-in globs. Hide
-wins. Both glob lists live on the session row (`mcp_tools` via `session
-action=mcp`, `mcp_hidden` via `session action=mcp_hide`, which raises its own
-approval card through `gate_surface.approval_asker` before a change), cached in
-`agent.mcp_globs.McpGlobs` and read live on every model call. A subagent is
-built with its parent's `thread_key`, so it inherits them. See
-[EXTENDING.md](./EXTENDING.md).
+wins. Both glob lists live in the thread's `data/sessions/<thread>/Settings.yaml`
+under `mcp: {shown, hidden}`: `shown` from `session action=mcp`, `hidden` from
+`session action=mcp_hide`, which raises its own approval card through
+`gate_surface.approval_asker` before a change. `agent.mcp_globs.McpGlobs` loads
+them when the thread's session is created, reads them live on every model call,
+and writes the file before it changes its live copy (`persistence/session_files.py`).
+`SessionFiles` caches each file for the life of the process, so a hand edit
+applies after a restart. An agent file-tool write to a session's `Settings.yaml`
+is judged like any other write, so it raises a card unless a saved rule or a
+`pre_tool` hook allows it. That card is the only barrier to an agent opting
+itself into opt-in MCP tools: an owner-accepted risk. A subagent is built with
+its parent's `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
 A server opted in with `session_context: true` registers its tools `wants_context`:
 the handler `McpManager` builds takes chief's injected `context` off the arguments

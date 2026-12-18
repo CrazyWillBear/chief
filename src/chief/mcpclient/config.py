@@ -46,7 +46,7 @@ class ServerConfig:
 
     ``opt_in`` hides the server's tools from every session by default: a
     session sees them only once its own ``session action=mcp`` globs list them
-    (``SessionManager.mcp_tools``). For one large server that a single thread
+    (its Settings.yaml ``mcp.shown``). For one large server that a single thread
     needs, so the rest don't pay for its specs on every call.
     """
 

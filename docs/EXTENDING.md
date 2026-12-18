@@ -99,13 +99,20 @@ The two halves live in different places on purpose:
   still connects once at boot like any other; its tools just aren't shown to,
   or callable by, a session that hasn't enabled them (a call by name returns an
   error saying so).
-- **Each session's row says which threads see it.** A session enables tools with
+- **Each session's `Settings.yaml` says which threads see it.** A session enables tools with
   `session action=mcp mcp=["mcp_big_*"]`, globs over the *full* registered names
   (`mcp_big_search`, not `search`). `thread_key` defaults to the calling thread,
   so a session can enable them for itself, and any session can do it for
   another. `mcp=[]` hides them again; leaving `mcp` out reports the current list.
   It takes effect on that thread's next model call, with no restart, and
   survives restarts. A subagent sees what the session that spawned it sees.
+  The list is kept in the thread's `data/sessions/<thread>/Settings.yaml` under
+  `mcp: {shown: [...]}`. A hand edit to that file applies after a restart, since
+  the daemon reads each file once per process. A malformed `mcp` block gives no
+  globs for either list, and the owner is told once. Make hand edits while chief
+  is stopped: the daemon rewrites a thread's file from the copy it loaded, so a
+  hand edit made while it runs is overwritten by the next change to that thread's
+  settings.
 
 `include_tools` / `exclude_tools` still apply first: a session can only see an
 `opt_in` tool that registered at all. Servers without `opt_in` are unaffected.
@@ -113,8 +120,9 @@ The two halves live in different places on purpose:
 **Hiding tools from one session (`mcp_hide`).** The mirror of opting in: one
 thread can drop MCP tools that every other thread keeps, from *any* server,
 `opt_in` or not. `session action=mcp_hide mcp=["mcp_exa_*"]` stores hide globs
-on that thread's row (same full-name globs, same `thread_key` default, `[]`
-clears, leaving `mcp` out reports). Hide wins over opt-in: a tool a thread both
+in that thread's `Settings.yaml` under `mcp: {hidden: [...]}` (same
+full-name globs, same `thread_key` default, `[]` clears, leaving `mcp` out
+reports). Hide wins over opt-in: a tool a thread both
 opted into and hides stays hidden. A hidden tool is invisible: it is missing
 from the thread's tool list and a call by name is refused as unavailable,
 without saying how to get it back. Hide globs only ever match registered MCP

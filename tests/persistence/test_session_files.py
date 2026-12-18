@@ -215,3 +215,59 @@ def test_sweep_logs_and_skips_an_orphan_it_cannot_remove(
         assert sweep_orphans(set(), tmp_path) == []
     assert orphan.exists()
     assert "could not remove orphan session dir" in caplog.text
+
+
+def test_mcp_lists_are_set_and_cleared_one_at_a_time(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    files.set_mcp("cli:t", "shown", ("a_*",))
+    assert yaml.safe_load(path.read_bytes()) == {"mcp": {"shown": ["a_*"]}}
+    assert files.mcp("cli:t", "shown") == ("a_*",)
+    files.set_mcp("cli:t", "hidden", ("h_*",))
+    assert files.mcp("cli:t", "shown") == ("a_*",)
+    assert yaml.safe_load(path.read_bytes()) == {
+        "mcp": {"shown": ["a_*"], "hidden": ["h_*"]}
+    }
+    files.set_mcp("cli:t", "shown", ())
+    assert yaml.safe_load(path.read_bytes()) == {"mcp": {"hidden": ["h_*"]}}
+    files.set_mcp("cli:t", "hidden", ())
+    assert yaml.safe_load(path.read_bytes()) == {}
+    assert files.mcp("cli:t", "hidden") == ()
+
+
+def test_a_hand_written_mcp_block_reads_back_through_a_fresh_store(
+    tmp_path: Path,
+) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_bytes(b"mcp:\n  shown: [x]\n  hidden: [y]\n")
+    files = SessionFiles(tmp_path)
+    assert files.mcp("cli:t", "shown") == ("x",)
+    assert files.mcp("cli:t", "hidden") == ("y",)
+    assert files.take_problem("cli:t") is None
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "mcp: [x]",
+        "mcp: {shown: x}",
+        "mcp: {shown: [3]}",
+        "mcp: {shown: ['']}",
+        "mcp: {bogus: []}",
+    ],
+)
+def test_a_malformed_mcp_block_gives_no_globs_and_one_problem(
+    tmp_path: Path, block: str
+) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text(f"model: opus\n{block}\n")
+    files = SessionFiles(tmp_path)
+    assert files.mcp("cli:t", "shown") == ()
+    assert files.mcp("cli:t", "hidden") == ()
+    assert files.model("cli:t") == "opus"
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert SETTINGS_FILE in problem and "'mcp' must map shown/hidden" in problem
+    assert files.take_problem("cli:t") is None

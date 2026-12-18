@@ -74,22 +74,6 @@ class SessionSettings:
         """
         await self._set_row_value(thread_key, SessionRow.stream_policy, policy)
 
-    async def mcp_tools(self, thread_key: str) -> list[str] | None:
-        """A thread's opt-in MCP tool globs, or None when it has none."""
-        return await self._row_value(thread_key, SessionRow.mcp_tools)
-
-    async def set_mcp_tools(self, thread_key: str, globs: list[str] | None) -> None:
-        """Persist or clear a thread's opt-in MCP tool globs (no row: ignored)."""
-        await self._set_row_value(thread_key, SessionRow.mcp_tools, globs)
-
-    async def mcp_hidden(self, thread_key: str) -> list[str] | None:
-        """A thread's hidden MCP tool globs, or None when it has none."""
-        return await self._row_value(thread_key, SessionRow.mcp_hidden)
-
-    async def set_mcp_hidden(self, thread_key: str, globs: list[str] | None) -> None:
-        """Persist or clear a thread's hidden MCP tool globs (no row: ignored)."""
-        await self._set_row_value(thread_key, SessionRow.mcp_hidden, globs)
-
     async def _row_value[T](
         self, thread_key: str, column: InstrumentedAttribute[T]
     ) -> T | None:
