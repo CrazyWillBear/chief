@@ -16,7 +16,9 @@ from typing import Any
 import pytest
 import yaml
 
+from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.store import MessageStore
 from chief.pkg import McpServerSpec, PackageLibrary
 from tests.boot.test_app import boot, make_config, read_finals, send_frame, shutdown
 from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
@@ -344,6 +346,11 @@ async def test_a_subagent_sees_its_parents_opt_ins_from_settings_yaml(
         typesafe_screen_tools=("shell",),
         gate_approved=("spawn_agent",),
     )
+    # Boot sweeps session directories with no row, so the thread needs one.
+    engine = make_engine(tmp_path / "chief.db")
+    await init_schema(engine)
+    await MessageStore(make_session_factory(engine)).ensure_session("cli:t1", "cli")
+    await engine.dispose()
     # Parked after its first call is recorded: it never finishes, so the parent
     # never gets a completion notice it has no script for.
     hold = asyncio.Event()
