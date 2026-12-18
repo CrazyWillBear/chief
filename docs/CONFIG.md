@@ -415,7 +415,6 @@ iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `config-history/` | a copy of every `config.yaml` that booted healthy (see above) |
 | `packages/` | clone of `packages_repo`, pulled by `chief-pkg update` |
 | `hooks/<package>/` | per-package hook scratch state |
-| `system.md` | system prompt override |
 | `memory/` | soul + memory vault (its own git repo when the package is installed) |
 | `restart_notice.json` | the thread that asked for a restart |
 | `chief.log` | daemon stdout/stderr on macOS / `--no-service` (systemd uses journald). The daemon's own lines are JSON, one object per line: `ts`, `level`, `logger`, `msg`, and `exc` on an exception |

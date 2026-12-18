@@ -101,7 +101,7 @@ path the shell can write and then opens it must do the same, resolving with
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle, and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
-   `agents/`, `data/system.md` and `data/contacts.yaml`, never `secrets/`,
+   `agents/` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
    gray. `data/sessions/` is not housekeeping either: an agent write there is
    judged, and a session's own files are on the floor (above). An unsandboxed shell is gated like any tool.
