@@ -225,6 +225,9 @@ class SessionManager:
     ) -> bool:
         """Register a thread without a live session (a monitor can wake it).
 
+        A new iMessage thread's ``Instructions.md`` is seeded from the shipped
+        template when its row is created.
+
         Args:
             thread_key: Thread to register.
             channel: Channel the thread belongs to.
