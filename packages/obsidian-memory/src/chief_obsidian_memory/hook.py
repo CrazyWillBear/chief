@@ -103,10 +103,12 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         blocks = [block for block in (pinned, ambient) if block]
         return "\n\n".join(blocks) or None
 
-    @hooks.session_start
+    # Not preserved: the reminder is a constant, so saving it would stack an
+    # identical copy into the transcript on every restart of every thread.
+    @hooks.session_start(preserve_message=False)
     async def reminder(_turn: TurnContext) -> str | None:
         # No vault data, so no owner-gate needed — just a standing capability
-        # note the agent sees once per thread.
+        # note the agent sees on a thread's first turn of each process.
         return STANDING_REMINDER
 
 

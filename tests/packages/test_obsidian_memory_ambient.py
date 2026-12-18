@@ -94,6 +94,18 @@ def _owner(text: str, messages: list[dict[str, Any]] | None = None) -> TurnConte
     return TurnContext(text, messages or [], "owner", "cli:t", "cli")
 
 
+def test_recall_and_reminder_are_not_saved_into_the_transcript(
+    vault: Path, tmp_path: Path, engine: AsyncEngine
+) -> None:
+    # The reminder is a constant: saving it would add an identical copy on
+    # every restart of every used thread, so it stays turn-one-only.
+    registry = HookRegistry()
+    context = _context(FakeProvider([]), vault, tmp_path / "data", engine)
+    register(context, PackageHookRegistrar(registry, "obsidian-memory"))
+    assert [e.preserve_message for e in registry.pre_turn()] == [False]
+    assert [e.preserve_message for e in registry.session_start()] == [False]
+
+
 def test_shipped_gate_pins_a_fast_model() -> None:
     # The gate defaults to a cheap OpenRouter model rather than inheriting the
     # agent's default_classifier role (Opus over the serializing OAuth proxy).

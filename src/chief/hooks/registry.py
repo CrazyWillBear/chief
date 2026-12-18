@@ -3,8 +3,14 @@
 Six kinds, each an async callable a package registers under its name:
 
 - ``pre_turn`` ``(turn) -> str | None`` — context added to every turn, as a
-  user-role block just before the user's message, never saved
+  user-role block just before the user's message, never saved by default
 - ``session_start`` ``(turn) -> str | None`` — context on a thread's first turn
+  of each process, saved into the transcript by default
+
+A context hook's ``preserve_message`` flag, set at registration, flips its
+kind's default: a preserved block is stored as a normal transcript message
+(kept across turns and restarts, compacted like any turn); an unpreserved one
+is recomputed and never saved. Neither ever sits in the system message.
 - ``post_turn`` ``(result, messages) -> None`` — observes a finished turn
 - ``post_tool`` ``(call, result) -> Annotate | Veto | None`` — screens a tool
   result before the model sees it (:mod:`chief.hooks.posttool`)
@@ -15,6 +21,7 @@ Six kinds, each an async callable a package registers under its name:
 
 A package can also register owner slash ``command``s; boot hands them to the
 :class:`chief.commands.CommandSet` (a built-in name is never replaced).
+Packages register through :class:`chief.hooks.registrar.PackageHookRegistrar`.
 
 Context hooks receive a :class:`TurnContext` (the inbound text, recent
 transcript, sender, thread, channel) so they can judge relevance and gate on
@@ -26,7 +33,7 @@ registered or was discovered in.
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from chief.hooks.context import TurnContext, TurnResult
 from chief.hooks.posttool import FailClosed, PostToolHook
@@ -38,6 +45,16 @@ SessionStartHook = Callable[[TurnContext], Awaitable[str | None]]
 PostTurnHook = Callable[[TurnResult, list[dict[str, Any]]], Awaitable[None]]
 # ``(args, message) -> reply``; the message is a ``chief.adapters.base.Message``.
 CommandHook = Callable[[str, Any], Awaitable[str]]
+ContextHookFn = Callable[[TurnContext], Awaitable[str | None]]
+
+
+class ContextHook(NamedTuple):
+    """One registered context hook (``pre_turn`` or ``session_start``)."""
+
+    package: str
+    fn: ContextHookFn
+    # Whether its output is saved into the transcript or recomputed each time.
+    preserve_message: bool
 
 
 class HookRegistry:
@@ -45,8 +62,8 @@ class HookRegistry:
 
     def __init__(self) -> None:
         """Start with no hooks registered."""
-        self._pre_turn: list[tuple[str, PreTurnHook]] = []
-        self._session_start: list[tuple[str, SessionStartHook]] = []
+        self._pre_turn: list[ContextHook] = []
+        self._session_start: list[ContextHook] = []
         self._post_turn: list[tuple[str, PostTurnHook]] = []
         self._post_tool: list[tuple[str, PostToolHook]] = []
         self._pre_tool: list[tuple[str, PreToolHook]] = []
@@ -54,23 +71,37 @@ class HookRegistry:
         self._scope: dict[str, ScopeHook] = {}
         self._commands: list[tuple[str, str, CommandHook]] = []
 
-    def register_pre_turn(self, package: str, fn: PreTurnHook) -> None:
+    def register_pre_turn(
+        self, package: str, fn: PreTurnHook, *, preserve_message: bool | None = None
+    ) -> None:
         """Register a ``pre_turn`` hook.
 
         Args:
             package: Name of the contributing package.
             fn: The hook callable.
+            preserve_message: Save its output into the transcript; None takes
+                the kind's default, False (recomputed every turn).
         """
-        self._pre_turn.append((package, fn))
+        keep = False if preserve_message is None else preserve_message
+        self._pre_turn.append(ContextHook(package, fn, keep))
 
-    def register_session_start(self, package: str, fn: SessionStartHook) -> None:
+    def register_session_start(
+        self,
+        package: str,
+        fn: SessionStartHook,
+        *,
+        preserve_message: bool | None = None,
+    ) -> None:
         """Register a ``session_start`` hook.
 
         Args:
             package: Name of the contributing package.
             fn: The hook callable.
+            preserve_message: Save its output into the transcript; None takes
+                the kind's default, True (a real saved message).
         """
-        self._session_start.append((package, fn))
+        keep = True if preserve_message is None else preserve_message
+        self._session_start.append(ContextHook(package, fn, keep))
 
     def register_post_turn(self, package: str, fn: PostTurnHook) -> None:
         """Register a ``post_turn`` hook.
@@ -132,13 +163,13 @@ class HookRegistry:
         """
         self._commands.append((package, name, fn))
 
-    def pre_turn(self) -> list[tuple[str, PreTurnHook]]:
-        """Return the ``pre_turn`` hooks as ``(package, hook)``, by package name."""
-        return sorted(self._pre_turn, key=lambda entry: entry[0])
+    def pre_turn(self) -> list[ContextHook]:
+        """Return the ``pre_turn`` hooks, by package name."""
+        return sorted(self._pre_turn, key=lambda entry: entry.package)
 
-    def session_start(self) -> list[tuple[str, SessionStartHook]]:
-        """Return the ``session_start`` hooks as ``(package, hook)``, by package."""
-        return sorted(self._session_start, key=lambda entry: entry[0])
+    def session_start(self) -> list[ContextHook]:
+        """Return the ``session_start`` hooks, by package name."""
+        return sorted(self._session_start, key=lambda entry: entry.package)
 
     def post_turn(self) -> list[tuple[str, PostTurnHook]]:
         """Return the ``post_turn`` hooks as ``(package, hook)``, by package name."""
@@ -159,110 +190,3 @@ class HookRegistry:
     def commands(self) -> list[tuple[str, str, CommandHook]]:
         """Return the commands as ``(package, name, handler)``, by package name."""
         return sorted(self._commands, key=lambda entry: entry[0])
-
-
-class PackageHookRegistrar:
-    """Per-package facade handed to a package's ``register(context, hooks)``.
-
-    Its decorator-style methods tag every registration with the package name,
-    so the registry can attribute and order contributions. Each returns the
-    function it was given, so ``@hooks.pre_turn`` reads as a decorator.
-    """
-
-    def __init__(self, registry: HookRegistry, package: str) -> None:
-        """Bind the facade to a registry and a package name.
-
-        Args:
-            registry: The central registry to register into.
-            package: Name every registration is tagged with.
-        """
-        self._registry = registry
-        self._package = package
-
-    def pre_turn(self, fn: PreTurnHook) -> PreTurnHook:
-        """Register a ``pre_turn`` hook under this package.
-
-        Args:
-            fn: The hook callable.
-
-        Returns:
-            ``fn`` unchanged, so this works as a decorator.
-        """
-        self._registry.register_pre_turn(self._package, fn)
-        return fn
-
-    def session_start(self, fn: SessionStartHook) -> SessionStartHook:
-        """Register a ``session_start`` hook under this package.
-
-        Args:
-            fn: The hook callable.
-
-        Returns:
-            ``fn`` unchanged, so this works as a decorator.
-        """
-        self._registry.register_session_start(self._package, fn)
-        return fn
-
-    def post_turn(self, fn: PostTurnHook) -> PostTurnHook:
-        """Register a ``post_turn`` hook under this package.
-
-        Args:
-            fn: The hook callable.
-
-        Returns:
-            ``fn`` unchanged, so this works as a decorator.
-        """
-        self._registry.register_post_turn(self._package, fn)
-        return fn
-
-    def post_tool(self, fn: PostToolHook) -> PostToolHook:
-        """Register a ``post_tool`` hook under this package.
-
-        Args:
-            fn: The hook callable.
-
-        Returns:
-            ``fn`` unchanged, so this works as a decorator.
-        """
-        self._registry.register_post_tool(self._package, fn)
-        return fn
-
-    def pre_tool(self, fn: PreToolHook) -> PreToolHook:
-        """Register a ``pre_tool`` hook under this package.
-
-        Args:
-            fn: The hook callable.
-
-        Returns:
-            ``fn`` unchanged, so this works as a decorator.
-        """
-        self._registry.register_pre_tool(self._package, fn)
-        return fn
-
-    def scope(self, fn: ScopeHook) -> ScopeHook:
-        """Register this package's ``scope`` hook.
-
-        Args:
-            fn: The hook callable.
-
-        Returns:
-            ``fn`` unchanged, so this works as a decorator.
-        """
-        self._registry.register_scope(self._package, fn)
-        return fn
-
-    def command(self, name: str) -> Callable[[CommandHook], CommandHook]:
-        """Register an owner slash command under this package.
-
-        Args:
-            name: Command name, without the leading slash.
-
-        Returns:
-            A decorator that registers its function and returns it unchanged.
-        """
-
-        def register(fn: CommandHook) -> CommandHook:
-            self._registry.register_command(self._package, name, fn)
-            return fn
-
-        return register

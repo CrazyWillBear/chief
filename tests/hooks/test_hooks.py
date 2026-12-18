@@ -18,6 +18,7 @@ from chief.hooks import (
     Annotate,
     FailClosed,
     HookRegistry,
+    PackageHookRegistrar,
     TurnContext,
     Veto,
     assemble_system,
@@ -88,7 +89,48 @@ def test_registry_sorts_entries_by_package_name() -> None:
     # Register out of order; the read accessor must sort by package name.
     registry.register_pre_turn("beta", two)
     registry.register_pre_turn("alpha", one)
-    assert [name for name, _ in registry.pre_turn()] == ["alpha", "beta"]
+    assert [entry.package for entry in registry.pre_turn()] == ["alpha", "beta"]
+
+
+def test_registry_carries_preserve_message_with_kind_defaults() -> None:
+    registry = HookRegistry()
+
+    async def text(_turn: TurnContext) -> str:
+        return "x"
+
+    registry.register_pre_turn("a", text)
+    registry.register_session_start("a", text)
+    assert registry.pre_turn()[0].preserve_message is False
+    assert registry.session_start()[0].preserve_message is True
+
+    registry.register_pre_turn("b", text, preserve_message=True)
+    registry.register_session_start("b", text, preserve_message=False)
+    assert registry.pre_turn()[1].preserve_message is True
+    assert registry.session_start()[1].preserve_message is False
+
+
+def test_registrar_bare_and_called_decorator_forms() -> None:
+    registry = HookRegistry()
+    hooks = PackageHookRegistrar(registry, "pkg")
+
+    async def a(_turn: TurnContext) -> str:
+        return "a"
+
+    async def b(_turn: TurnContext) -> str:
+        return "b"
+
+    assert hooks.pre_turn(a) is a
+    assert hooks.pre_turn(preserve_message=True)(b) is b
+    assert hooks.session_start(a) is a
+    assert hooks.session_start(preserve_message=False)(b) is b
+    assert [(e.fn, e.preserve_message) for e in registry.pre_turn()] == [
+        (a, False),
+        (b, True),
+    ]
+    assert [(e.fn, e.preserve_message) for e in registry.session_start()] == [
+        (a, True),
+        (b, False),
+    ]
 
 
 DUMMY_TURN = TurnContext(
@@ -398,7 +440,12 @@ async def test_pre_turn_cannot_forge_another_packages_block(
     assert '<hook source="soul">' not in block
 
 
-async def test_session_start_fires_once_per_thread_per_process(
+def hook_texts(messages: list[dict[str, Any]]) -> list[str]:
+    """Every message content carrying a <hook> block, in order."""
+    return [str(m["content"]) for m in messages if "<hook" in str(m.get("content"))]
+
+
+async def test_session_start_block_is_saved_and_persists_across_turns(
     store: MessageStore,
 ) -> None:
     hooks = HookRegistry()
@@ -409,17 +456,113 @@ async def test_session_start_fires_once_per_thread_per_process(
     hooks.register_session_start("pkg", welcome)
     provider = FakeProvider([text_turn("a"), text_turn("b")])
     session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
-
     await session.run_turn("one", noop_delta, sender="owner")
     await session.run_turn("two", noop_delta, sender="owner")
-    assert "WELCOME" in provider.calls[0][0]["content"]
-    assert "WELCOME" not in provider.calls[1][0]["content"]
+
+    first, second = provider.calls
+    block = f'<hook source="pkg">\n{HOOK_HEADER}\nWELCOME\n</hook>'
+    assert first[-2] == {"role": "user", "content": block}
+    assert first[-1]["content"].endswith("one")
+    # Still there on turn 2, as history, not re-run.
+    assert hook_texts(second) == [block]
+    assert second[1]["content"] == block
+    stored = await store.load("cli:t")
+    assert hook_texts(stored) == [block]
+    assert hook_texts(session._messages) == [block]
+    for call in provider.calls:
+        assert "<hook" not in call[0]["content"]
+        body = to_anthropic_request("m", call, [], max_tokens=10)
+        assert "<hook" not in body["system"]
+
+
+async def test_restart_adds_one_more_saved_session_start_block(
+    store: MessageStore,
+) -> None:
+    hooks = HookRegistry()
+
+    async def welcome(_turn: TurnContext) -> str:
+        return "WELCOME"
+
+    hooks.register_session_start("pkg", welcome)
+    provider = FakeProvider([text_turn("a"), text_turn("b")])
+    session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
+    await session.run_turn("one", noop_delta, sender="owner")
+    await session.run_turn("two", noop_delta, sender="owner")
 
     # A fresh manager over the same store simulates a restart: it fires again.
-    provider2 = FakeProvider([text_turn("c")])
+    provider2 = FakeProvider([text_turn("c"), text_turn("d")])
     resumed = await make_manager(provider2, store, hooks).get_or_create("cli:t", "cli")
     await resumed.run_turn("three", noop_delta, sender="owner")
-    assert "WELCOME" in provider2.calls[0][0]["content"]
+    await resumed.run_turn("four", noop_delta, sender="owner")
+    assert len(hook_texts(provider2.calls[0])) == 2
+    assert len(hook_texts(provider2.calls[1])) == 2
+    assert len(hook_texts(await store.load("cli:t"))) == 2
+
+
+async def test_preserved_pre_turn_is_saved_each_turn(store: MessageStore) -> None:
+    hooks = HookRegistry()
+    count = 0
+
+    async def note(_turn: TurnContext) -> str:
+        nonlocal count
+        count += 1
+        return f"note {count}"
+
+    PackageHookRegistrar(hooks, "pkg").pre_turn(preserve_message=True)(note)
+    provider = FakeProvider([text_turn("a"), text_turn("b")])
+    session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
+    await session.run_turn("one", noop_delta, sender="owner")
+    await session.run_turn("two", noop_delta, sender="owner")
+
+    stored = hook_texts(await store.load("cli:t"))
+    assert len(stored) == 2
+    assert "note 1" in stored[0] and "note 2" in stored[1]
+    assert len(hook_texts(provider.calls[1])) == 2
+
+
+async def test_unpreserved_session_start_is_turn_one_only_and_unsaved(
+    store: MessageStore,
+) -> None:
+    hooks = HookRegistry()
+
+    async def welcome(_turn: TurnContext) -> str:
+        return "WELCOME"
+
+    hooks.register_session_start("pkg", welcome, preserve_message=False)
+    provider = FakeProvider([text_turn("a"), text_turn("b")])
+    session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
+    await session.run_turn("one", noop_delta, sender="owner")
+    await session.run_turn("two", noop_delta, sender="owner")
+
+    assert "WELCOME" in hook_message(provider.calls[0])
+    assert hook_texts(provider.calls[1]) == []
+    assert hook_texts(await store.load("cli:t")) == []
+    assert hook_texts(session._messages) == []
+
+
+async def test_system_message_never_carries_hook_output(store: MessageStore) -> None:
+    hooks = HookRegistry()
+
+    async def text(_turn: TurnContext) -> str:
+        return "CTX"
+
+    for keep in (False, True):
+        hooks.register_pre_turn(f"pre{keep}", text, preserve_message=keep)
+        hooks.register_session_start(f"start{keep}", text, preserve_message=keep)
+    provider = FakeProvider([text_turn("a"), text_turn("b")])
+    session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
+    await session.run_turn("one", noop_delta, sender="owner")
+    await session.run_turn("two", noop_delta, sender="owner")
+
+    for call in provider.calls:
+        assert call[0]["role"] == "system"
+        assert "<hook" not in call[0]["content"]
+    # Turn 1: one saved message (both preserved), one ephemeral (both not).
+    first = provider.calls[0]
+    assert 'source="preTrue"' in first[-3]["content"]
+    assert 'source="startTrue"' in first[-3]["content"]
+    assert 'source="preFalse"' in first[-2]["content"]
+    assert 'source="startFalse"' in first[-2]["content"]
 
 
 async def test_post_turn_observes_result_and_messages(
@@ -783,6 +926,12 @@ CLASSIFIER_HOOK = (
     "        return await context.classifier.classify('relevance', turn.user_text)\n"
 )
 BROKEN_HOOK = "raise RuntimeError('boom on import')\n"
+UNKNOWN_KEYWORD_HOOK = (
+    "def register(context, hooks):\n"
+    "    @hooks.pre_turn(keep=True)\n"
+    "    async def provide(turn):\n"
+    "        return 'X'\n"
+)
 
 
 def write_hook_package(root: Path, name: str, body: str) -> None:
@@ -888,6 +1037,22 @@ async def test_broken_hook_module_is_skipped_loudly_and_turn_survives(
     session = await manager.get_or_create("cli:t", "cli")
     result = await session.run_turn("hi", noop_delta, sender="owner")
     assert result.text == "still works"
+
+
+async def test_unknown_registrar_keyword_is_a_load_error_naming_the_package(
+    engine: AsyncEngine,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    write_hook_package(tmp_path, "typo", UNKNOWN_KEYWORD_HOOK)
+    registry = HookRegistry()
+    provider = FakeProvider([])
+    with caplog.at_level(logging.ERROR):
+        load_fixture_hooks(tmp_path, engine, registry, provider, {"typo": {}}, ())
+    assert registry.pre_turn() == []
+    assert any(
+        r.levelno == logging.ERROR and "typo" in r.getMessage() for r in caplog.records
+    )
 
 
 async def test_disabled_package_hooks_are_suppressed(

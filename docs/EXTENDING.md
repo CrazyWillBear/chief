@@ -378,12 +378,27 @@ Rules that matter:
   always landing.
 - Blocks are **sorted by package name** before rendering, so placement is
   deterministic regardless of load order.
-- **`pre_turn` text arrives in a user-role message**, placed just before the
-  user's message each turn, inside `<hook source="<package>">` under a fixed
-  header saying it is automated context from an installed package, not the
-  user. It is recomputed every turn and never saved, so return only what the
-  model needs *this* turn; nothing accumulates. `session_start` text stays in
-  the system message, on the thread's first turn only.
+- **Context hook text arrives in a user-role message**, placed just before the
+  user's message, inside `<hook source="<package>">` under a fixed header
+  saying it is automated context from an installed package, not the user.
+  Hook output is never in the system message. `pre_turn` runs every turn;
+  `session_start` runs on a thread's first turn of each process (so once per
+  restart per used thread).
+- **`preserve_message`** decides whether a context hook's block is saved.
+  Set it at registration: `@hooks.pre_turn(preserve_message=True)` or
+  `@hooks.session_start(preserve_message=False)`; bare `@hooks.pre_turn` /
+  `@hooks.session_start` take the kind's default. An unknown keyword fails the
+  package's hook load (logged with the package name).
+
+  | Kind | Default | Meaning |
+  |---|---|---|
+  | `pre_turn` | `False` | Recomputed every turn, never saved: return only what the model needs *this* turn; nothing accumulates. |
+  | `session_start` | `True` | A real transcript message: kept across turns and restarts, compacted like any other turn, never pinned. |
+
+  A saved `session_start` block is added again on every restart, so leave a
+  constant note (a capability reminder) at `False` — `obsidian-memory`'s
+  reminder does — or it stacks a copy per restart. A per-call override is
+  [#383](https://github.com/Wilcus-Industries/chief/issues/383), not yet built.
 - A `post_tool` hook may **annotate** (a `<hook>` note above the payload) or
   **veto** (the payload is withheld, the model gets your reason). It cannot
   rewrite the payload — any other return value is ignored, and the first veto
