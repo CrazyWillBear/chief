@@ -550,6 +550,23 @@ async def test_deleting_a_session_removes_its_settings_directory(
     assert session_dir("cli:t").exists()
     assert await manager.delete("cli:t")
     assert not session_dir("cli:t").exists()
+    # The live cache must forget the override too, not just the file.
+    assert manager._files.model("cli:t") is None
+
+
+async def test_clear_keeps_the_session_directory_and_its_files(
+    store: MessageStore,
+) -> None:
+    from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+
+    manager = make_manager(FakeProvider([]), store)
+    await manager.set_model("cli:t", "cli", "opus")
+    (session_dir("cli:t") / "Instructions.md").write_text("be terse\n")
+    assert await manager.clear("cli:t")
+    assert (session_dir("cli:t") / SETTINGS_FILE).exists()
+    assert (session_dir("cli:t") / "Instructions.md").read_text() == "be terse\n"
+    # A fresh store reads the override from disk, so it survived the clear.
+    assert SessionFiles().model("cli:t") == "opus"
 
 
 def _pair(card: int = 1) -> list[dict[str, Any]]:
