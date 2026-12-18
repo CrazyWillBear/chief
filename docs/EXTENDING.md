@@ -239,7 +239,9 @@ SUBSYSTEMS.md for the lifecycle (`finish`, idle timeout, cancel).
 
 One directory per skill under `skills/`, containing `SKILL.md` — YAML frontmatter
 (`name`, `description`) plus a body. The prompt carries only the one-liner
-descriptions; `load_skill` pulls the full body on demand.
+descriptions; `load_skill` pulls the full body on demand. A skill added, edited
+or removed while chief runs reaches the next turn within about five seconds, with
+no restart.
 
 `validate()` rejects a placeholder body; the done-check runs it over core's own
 skills.
