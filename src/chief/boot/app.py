@@ -64,6 +64,7 @@ from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
 from chief.persistence.db import SessionFactory
+from chief.persistence.session_files import sweep_orphans
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
@@ -267,6 +268,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     # and send_msg refuses an unknown thread — so it exists from boot.
     primary = primary_target(config)
     await store.ensure_session(primary[1], primary[0])
+    # A crash between a row delete and its directory delete leaves an orphan.
+    sweep_orphans({row["thread"] for row in await store.list_sessions()})
     register_native_tools(
         core.registry,
         manager=core.manager,
