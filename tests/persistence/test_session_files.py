@@ -1,12 +1,18 @@
 """Per-thread ``Settings.yaml``: path safety, round-trip, atomic writes, bad files."""
 
+import logging
 from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
 import yaml
 
-from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+from chief.persistence.session_files import (
+    SETTINGS_FILE,
+    SessionFiles,
+    session_dir,
+    sweep_orphans,
+)
 
 
 @pytest.mark.parametrize("key", ["imessage:+15551234567", "web:abc", "cli:self"])
@@ -110,3 +116,79 @@ def test_remove_deletes_the_directory(tmp_path: Path) -> None:
     files.remove("cli:t")
     assert not session_dir("cli:t", tmp_path).exists()
     assert files.model("cli:t") is None
+
+
+def _seed(thread_key: str, root: Path) -> Path:
+    path = session_dir(thread_key, root)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text("model: opus\n")
+    return path
+
+
+def test_sweep_removes_an_orphan_and_keeps_a_live_thread(tmp_path: Path) -> None:
+    orphan = _seed("web:gone", tmp_path)
+    live = _seed("web:Live", tmp_path)
+    assert sweep_orphans({"web:Live"}, tmp_path) == [orphan]
+    assert not orphan.exists()
+    assert (live / SETTINGS_FILE).exists()
+
+
+def test_sweep_ignores_a_plain_file(tmp_path: Path) -> None:
+    stray = tmp_path / "stray.txt"
+    stray.write_text("not a thread")
+    assert sweep_orphans(set(), tmp_path) == []
+    assert stray.exists()
+
+
+def test_sweep_never_follows_a_symlink_out_of_the_tree(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "file").write_text("keep")
+    root = tmp_path / "sessions"
+    root.mkdir()
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    assert sweep_orphans(set(), root) == []
+    assert (root / "link").is_symlink()
+    assert (outside / "file").exists()
+
+
+def test_sweep_does_not_follow_a_link_inside_an_orphan(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "file").write_text("keep")
+    root = tmp_path / "sessions"
+    root.mkdir()
+    orphan = _seed("web:gone", root)
+    (orphan / "escape").symlink_to(outside, target_is_directory=True)
+    assert sweep_orphans(set(), root) == [orphan]
+    assert not orphan.exists()
+    assert (outside / "file").exists()
+
+
+def test_sweep_does_nothing_when_the_root_is_a_symlink(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    orphan = _seed("web:gone", real)
+    root = tmp_path / "sessions"
+    root.symlink_to(real, target_is_directory=True)
+    assert sweep_orphans(set(), root) == []
+    assert orphan.exists()
+
+
+def test_sweep_with_no_sessions_dir_is_a_noop(tmp_path: Path) -> None:
+    assert sweep_orphans({"web:x"}, tmp_path / "missing") == []
+
+
+def test_sweep_logs_and_skips_an_orphan_it_cannot_remove(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    orphan = _seed("web:gone", tmp_path)
+
+    def refuse(path: str, *args: object, **kwargs: object) -> None:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr("chief.persistence.session_files.shutil.rmtree", refuse)
+    with caplog.at_level(logging.WARNING, logger="chief.persistence.session_files"):
+        assert sweep_orphans(set(), tmp_path) == []
+    assert orphan.exists()
+    assert "could not remove orphan session dir" in caplog.text
