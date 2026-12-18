@@ -500,3 +500,15 @@ def test_a_symlinked_settings_file_is_not_written(tmp_path: Path) -> None:
     assert (path / SETTINGS_FILE).is_symlink()
     problem = files.take_problem("cli:t")
     assert problem is not None and "symlink" in problem
+
+
+def test_a_set_keeps_a_hand_edit_made_since_the_file_was_cached(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    files.set("cli:t", "model", "a")
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    path.write_text("model: a\neffort: high\n")
+    assert files.effort("cli:t") == "high"
+    files.set("cli:t", "model", "b")
+    assert yaml.safe_load(path.read_bytes()) == {"model": "b", "effort": "high"}

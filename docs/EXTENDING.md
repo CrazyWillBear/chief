@@ -108,11 +108,10 @@ The two halves live in different places on purpose:
   survives restarts. A subagent sees what the session that spawned it sees.
   The list is kept in the thread's `data/sessions/<thread>/Settings.yaml` under
   `mcp: {shown: [...]}`. A hand edit to that file applies after a restart, since
-  the daemon reads each file once per process. A malformed `mcp` block gives no
-  globs for either list, and the owner is told once. Make hand edits while chief
-  is stopped: the daemon rewrites a thread's file from the copy it loaded, so a
-  hand edit made while it runs is overwritten by the next change to that thread's
-  settings.
+  the session reads the lists when it is created. A malformed `mcp` block gives no
+  globs for either list, and the owner is told once. The daemon rereads the file
+  when its mtime or size changes, so a later change to that thread's settings
+  keeps a hand edit rather than overwrite it.
 
 `include_tools` / `exclude_tools` still apply first: a session can only see an
 `opt_in` tool that registered at all. Servers without `opt_in` are unaffected.

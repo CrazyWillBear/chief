@@ -2,7 +2,8 @@
 
 styleguide: file-length — one cohesive per-thread file store.
 
-``Settings.yaml`` holds the thread's settings and is cached per process.
+``Settings.yaml`` holds the thread's settings, cached until the file's mtime or
+size changes, so a write never reverts a hand edit.
 ``Instructions.md`` holds the session's own instructions and is read fresh on
 every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``.
 
@@ -39,6 +40,9 @@ SESSION_INSTRUCTIONS_MAX_CHARS = 8000
 KNOWN_KEYS = frozenset({"model", "effort", "mcp"})
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
+
+# A file's (mtime_ns, size), or None when it is absent.
+_Stamp = tuple[int, int] | None
 
 # A percent escape (always upper-case hex) or a bare ASCII capital.
 _ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
@@ -93,7 +97,8 @@ class SessionFiles:
             root: Sessions directory; defaults to ``SESSIONS_DIR`` at use time.
         """
         self._root = root
-        self._cache: dict[str, dict[str, object]] = {}
+        # Each thread's settings and the file's (mtime, size) when they were read.
+        self._cache: dict[str, tuple[_Stamp, dict[str, object]]] = {}
         # Pending owner notices, one string per thread; several are joined.
         self._problems: dict[str, str] = {}
         # Threads whose Instructions.md notice is out until the file reads clean.
@@ -167,7 +172,7 @@ class SessionFiles:
             data = yaml.safe_dump(settings, sort_keys=True).encode()
             # A link planted after the check is replaced, its target untouched.
             write_private(path, data, 0o600, follow_link=False)
-        self._cache[thread_key] = settings
+        self._cache[thread_key] = (_stamp(path), settings)
 
     def take_problem(self, thread_key: str) -> str | None:
         """Return the thread's pending file problems once, then None."""
@@ -274,9 +279,13 @@ class SessionFiles:
         return value if isinstance(value, str) else None
 
     def _settings(self, thread_key: str) -> dict[str, object]:
-        if thread_key not in self._cache:
-            self._cache[thread_key] = self._load(thread_key)
-        return self._cache[thread_key]
+        """Return the cached settings, reloaded when the file changed on disk."""
+        stamp = _stamp(session_dir(thread_key, self._root) / SETTINGS_FILE)
+        cached = self._cache.get(thread_key)
+        if cached is None or cached[0] != stamp:
+            cached = (stamp, self._load(thread_key))
+            self._cache[thread_key] = cached
+        return cached[1]
 
     def _load(self, thread_key: str) -> dict[str, object]:
         path = session_dir(thread_key, self._root) / SETTINGS_FILE
@@ -340,6 +349,15 @@ def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]
         removed.append(entry)
         logger.info("removed orphan session dir %s", entry)
     return removed
+
+
+def _stamp(path: Path) -> _Stamp:
+    """Return the file's (mtime, size), or None when there is none to read."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
 
 
 def _unreadable(error: OSError | UnicodeDecodeError) -> str:

@@ -182,8 +182,8 @@ under `mcp: {shown, hidden}`: `shown` from `session action=mcp`, `hidden` from
 `gate_surface.approval_asker` before a change. `agent.mcp_globs.McpGlobs` loads
 them when the thread's session is created, reads them live on every model call,
 and writes the file before it changes its live copy (`persistence/session_files.py`).
-`SessionFiles` caches each file for the life of the process, so a hand edit
-applies after a restart. An agent file-tool write to a session's `Settings.yaml` or
+`SessionFiles` caches each file until its mtime or size changes, so a write
+keeps a hand edit; the live globs pick it up after a restart. An agent file-tool write to a session's `Settings.yaml` or
 `Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
 raises an owner-only card that no saved rule, auto mode or `pre_tool` hook can
 clear. That card is the barrier to an agent opting itself into opt-in MCP tools. A subagent is built with
