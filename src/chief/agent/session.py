@@ -71,7 +71,7 @@ class Session:
         provider: Provider,
         tools: ToolDispatcher,
         store: MessageStore,
-        model: str,
+        model: str | None,
         system_prompt: str,
         history: list[dict[str, Any]],
         turn_semaphore: asyncio.Semaphore,
@@ -85,6 +85,8 @@ class Session:
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
         on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
+        default_model: Callable[[], str] | None = None,
+        settings_problem: Callable[[], str | None] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -93,7 +95,8 @@ class Session:
             provider: Model provider.
             tools: Dispatcher that runs tool calls.
             store: Persisted transcripts.
-            model: Model the thread runs on; settable later via ``model``.
+            model: The thread's model override, None to follow the default;
+                settable later via ``model_override``.
             effort: The thread's ``/effort`` level, None for the model's
                 default; settable later via ``effort``.
             system_prompt: Base system prompt, injected at call time.
@@ -110,9 +113,15 @@ class Session:
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Given the thread key and user text after every turn,
                 failed ones included.
+            default_model: Returns the model a thread with no override runs on,
+                read at call time so a changed default applies at once.
+            settings_problem: Returns a pending settings-file problem to tell
+                the owner about (once), or None.
         """
         self.thread_key = thread_key
-        self.model = model
+        self.model_override = model
+        self._default_model = default_model
+        self._settings_problem = settings_problem
         self.effort = effort
         self._provider = provider
         self._tools = tools
@@ -146,6 +155,15 @@ class Session:
         self._inbox = Inbox()
         # Closed approval cards' messages, appended when the lock next frees.
         self._outcomes: list[dict[str, Any]] = []
+
+    @property
+    def model(self) -> str:
+        """The model calls use: the thread's override, else the live default."""
+        if self.model_override is not None:
+            return self.model_override
+        if self._default_model is None:
+            raise RuntimeError("session has neither a model override nor a default")
+        return self._default_model()
 
     @property
     def busy(self) -> bool:
@@ -478,9 +496,12 @@ class Session:
             # later turn a refused call.
             self.effort = None
             await self._store.set_effort_override(self.thread_key, None)
-        if not result.notes:
+        notes = list(result.notes)
+        if self._settings_problem is not None and (problem := self._settings_problem()):
+            notes.append(problem)
+        if not notes:
             return result
-        notice = "\n".join(filter(None, (result.notice, *result.notes)))
+        notice = "\n".join(filter(None, (result.notice, *notes)))
         return replace(result, notice=notice)
 
     async def _assemble_system(

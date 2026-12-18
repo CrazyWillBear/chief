@@ -523,6 +523,35 @@ async def test_a_raising_turn_end_hook_still_returns_the_reply(
     assert (await session.run_turn("do it", noop_delta, "owner")).text == "ok"
 
 
+async def test_an_invalid_settings_file_means_defaults_and_one_notice(
+    store: MessageStore,
+) -> None:
+    from chief.persistence.session_files import SETTINGS_FILE, session_dir
+
+    path = session_dir("cli:t")
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text("model: [unclosed")
+    manager = make_manager(FakeProvider([text_turn("1"), text_turn("2")]), store)
+    session = await manager.get_or_create("cli:t", "cli")
+    assert session.model == "test-model"
+    first = await session.run_turn("a", noop_delta, sender="owner")
+    assert first.notice is not None and SETTINGS_FILE in first.notice
+    second = await session.run_turn("b", noop_delta, sender="owner")
+    assert second.notice is None
+
+
+async def test_deleting_a_session_removes_its_settings_directory(
+    store: MessageStore,
+) -> None:
+    from chief.persistence.session_files import session_dir
+
+    manager = make_manager(FakeProvider([]), store)
+    await manager.set_model("cli:t", "cli", "opus")
+    assert session_dir("cli:t").exists()
+    assert await manager.delete("cli:t")
+    assert not session_dir("cli:t").exists()
+
+
 def _pair(card: int = 1) -> list[dict[str, Any]]:
     call = {
         "id": f"approval_{card}_x",

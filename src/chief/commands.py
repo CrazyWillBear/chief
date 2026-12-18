@@ -217,7 +217,14 @@ class CommandSet:
     async def _model(self, args: str, message: Message) -> str:
         session = await self._manager.get_or_create(message.thread_key, message.channel)
         if not args:
-            return f"model: {session.model}"
+            where = "this thread" if session.model_override else "default"
+            return f"model: {session.model} ({where})"
+        if args == DEFAULT:
+            await self._manager.clear_model(message.thread_key, message.channel)
+            return (
+                f"model reset to default ({self._manager.default_model}) "
+                "for this thread"
+            )
         try:
             name = validate_model_name(
                 args,

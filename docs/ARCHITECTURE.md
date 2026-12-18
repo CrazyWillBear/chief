@@ -56,6 +56,9 @@ through the adapter named on the `Message` that started it.
   method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
   settings columns, its base class, in `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
+  Per-thread settings live in `data/sessions/<percent-encoded thread>/Settings.yaml` (capitals escaped too, so case-only differences stay distinct on macOS)
+  (`src/chief/persistence/session_files.py`); threads with no override follow the
+  manager's live default.
   A stored assistant message may carry a display-only `reasoning` key (the
   model's thinking, shown in the web UI). A stored user or tool message
   carries a `stamp` key beside its raw `content`:
@@ -134,7 +137,7 @@ through the adapter named on the `Message` that started it.
   `src/chief/tools/shell/frame.py`; which calls need network is
   `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
-  `/clear`, `/prune`, `/model`, `/effort`, `/compact`, `/idle-compact`,
+  `/clear`, `/prune`, `/model` (`/model default` clears the override), `/effort`, `/compact`, `/idle-compact`,
   `/context`, `/tasks`, `/cancel <id>`, `/rollback`, …). These run *before* a turn.
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`

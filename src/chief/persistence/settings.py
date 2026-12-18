@@ -52,26 +52,6 @@ class SessionSettings:
         """
         return await self._row_value(thread_key, SessionRow.channel)
 
-    async def model_override(self, thread_key: str) -> str | None:
-        """Look up the owner's per-thread model override.
-
-        Args:
-            thread_key: The thread's key.
-
-        Returns:
-            The override, or None if there is none.
-        """
-        return await self._row_value(thread_key, SessionRow.model_override)
-
-    async def set_model_override(self, thread_key: str, model: str) -> None:
-        """Persist the owner's per-thread model override.
-
-        Args:
-            thread_key: The thread's key; a thread with no row is ignored.
-            model: The model to use for the thread.
-        """
-        await self._set_row_value(thread_key, SessionRow.model_override, model)
-
     async def effort_override(self, thread_key: str) -> str | None:
         """Look up the owner's per-thread reasoning effort (``/effort``).
 

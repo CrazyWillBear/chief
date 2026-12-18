@@ -1,7 +1,12 @@
-"""Session manager: one Session per thread, N turns concurrent overall."""
+"""Session manager: one Session per thread, N turns concurrent overall.
+
+styleguide: file-length — one cohesive SessionManager (lifecycle plus the
+per-thread overrides it owns); splitting it would scatter one lifecycle.
+"""
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult
@@ -12,6 +17,7 @@ from chief.agent.timestamps import tool_message
 from chief.agent.wipe import StoreWipe, wipe_thread
 from chief.budget import Budget
 from chief.hooks import HookRegistry
+from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider
 from chief.tools import ToolDispatcher
@@ -40,6 +46,7 @@ class SessionManager:
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
+        files: SessionFiles | None = None,
     ) -> None:
         """Wire the shared dependencies every session is built from.
 
@@ -59,6 +66,7 @@ class SessionManager:
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Run after every session turn (see ``Session``).
+            files: Per-thread ``Settings.yaml`` store; default is the standard one.
         """
         self._provider = provider
         self._tools_factory = tools_factory
@@ -74,6 +82,7 @@ class SessionManager:
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
+        self._files = files or SessionFiles()
         self._sessions: dict[str, Session] = {}
         # Per-thread MCP visibility; McpManager fills its name sets.
         self.mcp = McpGlobs(store)
@@ -91,7 +100,7 @@ class SessionManager:
             history = await self._repair_interrupted(
                 thread_key, await self._store.load(thread_key)
             )
-            override = await self._store.model_override(thread_key)
+            override = self._files.model(thread_key)
             origin = await self._store.channel(thread_key)
             # Before tools_factory: its MCP filter reads these live.
             await self.mcp.load(thread_key)
@@ -100,7 +109,9 @@ class SessionManager:
                 provider=self._provider,
                 tools=self._tools_factory(thread_key, channel),
                 store=self._store,
-                model=override or self._default_model,
+                model=override,
+                default_model=lambda: self._default_model,
+                settings_problem=partial(self._files.take_problem, thread_key),
                 system_prompt=self._system_prompt,
                 history=history,
                 turn_semaphore=self._semaphore,
@@ -194,7 +205,10 @@ class SessionManager:
 
     async def list_sessions(self) -> list[dict[str, Any]]:
         """List every known thread (the agent's own `session` list tool)."""
-        return await self._store.list_sessions()
+        rows = await self._store.list_sessions()
+        for row in rows:
+            row["model"] = self._files.model(row["thread"])
+        return rows
 
     @property
     def default_model(self) -> str:
@@ -202,7 +216,7 @@ class SessionManager:
         return self._default_model
 
     async def set_model(self, thread_key: str, channel: str, model: str) -> None:
-        """Override a thread's model on the live session and the persisted row.
+        """Override a thread's model on the live session and in its Settings.yaml.
 
         Args:
             thread_key: Thread to override.
@@ -210,8 +224,27 @@ class SessionManager:
             model: Model name to use from now on.
         """
         session = await self.get_or_create(thread_key, channel)
-        session.model = model
-        await self._store.set_model_override(thread_key, model)
+        self._files.set(thread_key, "model", model)
+        session.model_override = model
+
+    async def clear_model(self, thread_key: str, channel: str) -> None:
+        """Return a thread to the default model, live and on disk.
+
+        Args:
+            thread_key: Thread to reset.
+            channel: Channel the thread belongs to.
+        """
+        session = await self.get_or_create(thread_key, channel)
+        self._files.set(thread_key, "model", None)
+        session.model_override = None
+
+    def set_default_model(self, name: str) -> None:
+        """Change the live default; threads with no override follow it at once.
+
+        Args:
+            name: The new default model (not persisted here).
+        """
+        self._default_model = name
 
     async def set_effort(
         self, thread_key: str, channel: str, effort: str | None
@@ -278,7 +311,11 @@ class SessionManager:
         Returns:
             False when refused mid-turn (see ``wipe_thread``), else True.
         """
-        return await self._wipe(thread_key, self._store.delete_session)
+        deleted = await self._wipe(thread_key, self._store.delete_session)
+        if deleted:
+            # A recreated thread must not inherit the old override.
+            self._files.remove(thread_key)
+        return deleted
 
     async def _wipe(self, thread_key: str, op: StoreWipe) -> bool:
         wiped = await wipe_thread(self._sessions, thread_key, op)

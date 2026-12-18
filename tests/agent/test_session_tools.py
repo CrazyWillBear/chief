@@ -11,7 +11,7 @@ from chief.gate import AskApproval
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
-from tests.fakes import FakeProvider
+from tests.fakes import FakeProvider, disk_settings
 
 
 def make_registry(
@@ -196,7 +196,7 @@ async def test_create_seeds_a_new_threads_model_and_effort(
         context=CTX,
     )
     assert "registered" in result
-    assert await store.model_override("cli:new") == "opus"
+    assert disk_settings("cli:new").get("model") == "opus"
     assert await store.effort_override("cli:new") == "high"
 
 
@@ -215,7 +215,7 @@ async def test_create_refuses_model_or_effort_on_an_existing_thread(
             )
             assert result.startswith("error:") and "switch_model" in result
     assert (session.model, session.effort) != ("opus", "high")
-    assert await store.model_override("cli:other") is None
+    assert disk_settings("cli:other").get("model") is None
 
 
 async def test_create_with_an_unknown_model_errors_and_writes_nothing(
@@ -247,7 +247,7 @@ async def test_create_seeds_nothing_when_the_row_appeared_after_the_check(
         call("create", thread_key="cli:other", model="opus"), context=CTX
     )
     assert result.startswith("error:")
-    assert await store.model_override("cli:other") is None
+    assert disk_settings("cli:other").get("model") is None
 
 
 async def test_create_builds_a_new_threads_session_on_its_own_channel(
