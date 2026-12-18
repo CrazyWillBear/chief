@@ -307,7 +307,10 @@ Hook safety: every hook runs under `asyncio.wait_for`; failures are logged and
 dropped. `render_block` escapes `<hook>` tags in contributed text and slugs the
 source attribute — contributed text may be attacker-influenced. A section body
 has its section tags and `hook` entity-escaped (`neutralize_tags`), so a file
-cannot close its own section or forge another one.
+cannot close its own section or forge another one. Since a real block shares a
+user turn with the message after it, `for_model` escapes the same tags in every
+user message not from the owner (a stranger, a peer, a wake, a subagent's
+briefing); what is stored stays as said.
 
 ## 6. The tool loop — `agent/loop.py`
 

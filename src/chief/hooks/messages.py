@@ -47,8 +47,9 @@ async def assemble_hook_messages(
     message by its ``preserve_message`` flag. Both are user-role, because the
     Anthropic wire hoists every system message to the front, and both are
     marked injected so neither counts as the message that starts a turn
-    (``provider.images.loadable``); the saved one is also marked
-    :data:`HOOK_KEY` so a transcript view can tell it from the owner's words.
+    (``provider.images.loadable``). Both are marked :data:`HOOK_KEY`, so a
+    transcript view can tell them from the owner's words and ``for_model``
+    leaves their tags alone.
 
     Args:
         hooks: Registry of context hooks, or None for no blocks.
@@ -66,8 +67,8 @@ async def assemble_hook_messages(
     saved = [entry for entry in entries if entry.preserve_message]
     ephemeral = [entry for entry in entries if not entry.preserve_message]
     return HookMessages(
-        await _hook_message(saved, turn, timeout, logger, saved=True),
-        await _hook_message(ephemeral, turn, timeout, logger, saved=False),
+        await _hook_message(saved, turn, timeout, logger),
+        await _hook_message(ephemeral, turn, timeout, logger),
     )
 
 
@@ -76,8 +77,6 @@ async def _hook_message(
     turn: TurnContext,
     timeout: float,
     logger: logging.Logger,
-    *,
-    saved: bool,
 ) -> dict[str, Any] | None:
     """Run ``entries`` into one message of name-sorted blocks, or None."""
     pairs = [(entry.package, entry.fn) for entry in entries]
@@ -88,7 +87,4 @@ async def _hook_message(
         render_block(package, text, header=HOOK_HEADER)
         for package, text in sorted(blocks, key=lambda block: block[0])
     )
-    message: dict[str, Any] = {"role": "user", "content": content, INJECTED_KEY: True}
-    if saved:
-        message[HOOK_KEY] = True
-    return message
+    return {"role": "user", "content": content, INJECTED_KEY: True, HOOK_KEY: True}

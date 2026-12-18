@@ -115,7 +115,8 @@ through the adapter named on the `Message` that started it.
   user-role messages just before the user's (`assemble_hook_messages`), saved
   into the transcript or recomputed each turn by each hook's `preserve_message`
   flag. Section bodies have the section tags and `hook` entity-escaped
-  (`neutralize_tags`), so a file cannot close or forge a section. **It is never
+  (`neutralize_tags`), so a file cannot close or forge a section; `for_model`
+  escapes the same tags in every non-owner user message. **It is never
   persisted**, so prompt, soul, instructions, session instructions and package
   edits apply to existing threads on the next turn.
 - **Compaction** — the threshold and `Compactor` are `src/chief/agent/compaction.py`;

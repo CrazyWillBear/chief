@@ -10,12 +10,12 @@ blocks, so the session stays thin.
 
 import asyncio
 import logging
-import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from chief.hooks.context import TurnContext, TurnResult
 from chief.pkg import sanitize_package_name
+from chief.provider.base import SECTION_TAGS, neutralize_tags
 
 ContextEntry = tuple[str, Callable[[TurnContext], Awaitable[str | None]]]
 PostEntry = tuple[str, Callable[[TurnResult, list[dict[str, Any]]], Awaitable[None]]]
@@ -81,7 +81,6 @@ async def run_post_turn(
 # Contributed text *and* tool payloads may be attacker-influenced (retrieved/
 # relayed content, e.g. #207), so a delimiter in them is neutralized and a name
 # is reduced to a slug.
-_SECTION_TAGS = ("soul", "instructions", "session_instructions", "skills", "hook")
 
 SOUL_INTRO = "This is your Soul.md, your personality:"
 INSTRUCTIONS_INTRO = "This is your Instructions.md; always follow these instructions:"
@@ -98,26 +97,6 @@ SKILLS_INTRO = (
     "These are the skills you have access to; load one with load_skill when it "
     "is relevant to your task:"
 )
-
-
-def neutralize_tags(text: str, tags: Iterable[str]) -> str:
-    """Entity-escape the opening and closing forms of ``tags`` in untrusted text.
-
-    Args:
-        text: Text that may be attacker-influenced.
-        tags: Tag names to escape, matched case-insensitively.
-
-    Returns:
-        ``text`` with only ``<tag`` and ``</tag`` escaped, so it cannot forge or
-        close a delimiter; everything else is verbatim.
-    """
-    alternation = "|".join(map(re.escape, tags))
-    return re.sub(
-        r"<(/?(?:" + alternation + "))",
-        r"&lt;\1",
-        text,
-        flags=re.IGNORECASE,
-    )
 
 
 def neutralize_hook_tags(text: str) -> str:
@@ -147,7 +126,7 @@ def render_section(tag: str, intro: str, text: str) -> str:
     Returns:
         ``intro``, a newline, ``<tag>``, the escaped body, and ``</tag>``.
     """
-    return f"{intro}\n<{tag}>\n{neutralize_tags(text, _SECTION_TAGS)}\n</{tag}>"
+    return f"{intro}\n<{tag}>\n{neutralize_tags(text, SECTION_TAGS)}\n</{tag}>"
 
 
 def render_block(package: str, text: str, *, header: str | None = None) -> str:
