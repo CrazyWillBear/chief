@@ -1,8 +1,9 @@
 """Subagents: named agent definitions, their tool filter, and the spawn tool.
 
 A definition is a markdown file in the agents dir (YAML frontmatter: name,
-description, optional tools allowlist, model and effort; body: its system
-prompt).
+description, optional tool_profile, tools and deny_tools globs, model and
+effort; body: its system prompt). A spawn's own tool lists only narrow the
+file's (``chief.subagents.tool_filter``).
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents

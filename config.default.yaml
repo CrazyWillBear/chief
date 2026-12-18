@@ -260,6 +260,17 @@ subagents:
   max_concurrent: 6
   idle_timeout_s: 1800
 
+# Named subagent tool profiles, picked by `tool_profile` in an agent file or a
+# spawn_agent call. Globs match tool names; an empty `allow` means every tool,
+# then `deny` subtracts. `readonly` is built in (every tool flagged read-only;
+# MCP tools are not) and can't be redefined. A pattern in both lists, or a deny
+# of send_msg (a subagent's line to its parent), fails boot.
+# tool_profiles:
+#   researcher:
+#     allow: [read_file, load_skill, "mcp_docs_*"]
+#   no-shell:
+#     deny: [shell]
+
 # Session-to-session messaging (`send_msg`). Past `loop_warn_count` messages
 # between the same two sessions within `loop_window_s` seconds, both get a
 # warning to stop if they are looping. Sends are never refused.
