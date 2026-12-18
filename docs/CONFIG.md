@@ -163,7 +163,8 @@ Notes on specific keys:
   unset means `medium`, and `off` never sends one. `temperature: off` stops
   sending `models.temperature` to it. A bare `off`/`no` counts as off. Effort,
   first match wins: the alias's `effort: off`, then the thread's `/effort
-  <level>` (kept on its session row; `/effort off` sends none, `/effort default`
+  <level>` (kept under `effort` in the thread's
+  `sessions/<thread>/Settings.yaml`; `/effort off` sends none, `/effort default`
   clears it, bare `/effort` says what is sent; the agent's `session` create
   `effort` seeds it on a new thread), then the alias's level, then
   `medium`. Background calls (compaction, classifiers, the screen) have no
@@ -382,7 +383,7 @@ a file is missing, or is still an unedited older version of core's.
 | Path | Contents |
 |---|---|
 | `chief.db` | sqlite sessions + transcripts; schema created at boot, **no migrations** |
-| `sessions/<thread>/` | per-thread files; `Settings.yaml` (key `model`) holds the thread's model override. Hand edits are read on the thread's first use after a restart; a bad file is ignored and the owner is told once |
+| `sessions/<thread>/` | per-thread files; `Settings.yaml` (keys `model`, `effort`) holds the thread's model and `/effort` overrides. Hand edits are read on the thread's first use after a restart; a bad file is ignored and the owner is told once |
 | `chief.sock` | unix socket for `chief-cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |

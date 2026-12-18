@@ -112,6 +112,7 @@ class SessionManager:
                 model=override,
                 default_model=lambda: self._default_model,
                 settings_problem=partial(self._files.take_problem, thread_key),
+                clear_effort=partial(self._files.set, thread_key, "effort", None),
                 system_prompt=self._system_prompt,
                 history=history,
                 turn_semaphore=self._semaphore,
@@ -123,7 +124,7 @@ class SessionManager:
                 soul_reader=self._soul_reader,
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
-                effort=await self._store.effort_override(thread_key),
+                effort=self._files.effort(thread_key),
                 on_turn_end=self._on_turn_end,
             )
             self._sessions[thread_key] = session
@@ -249,7 +250,7 @@ class SessionManager:
     async def set_effort(
         self, thread_key: str, channel: str, effort: str | None
     ) -> None:
-        """Set or clear a thread's reasoning effort, live and persisted.
+        """Set or clear a thread's reasoning effort, live and in its Settings.yaml.
 
         Args:
             thread_key: Thread to set it on.
@@ -258,8 +259,8 @@ class SessionManager:
                 thread to its model's default.
         """
         session = await self.get_or_create(thread_key, channel)
+        self._files.set(thread_key, "effort", effort)
         session.effort = effort
-        await self._store.set_effort_override(thread_key, effort)
 
     async def compact(self, thread_key: str, focus: str | None = None) -> CompactResult:
         """Force-compact one thread now (``/compact`` and idle compaction).

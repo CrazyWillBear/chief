@@ -17,7 +17,8 @@ from chief.dispatch import Dispatcher
 from chief.monitors.service import MonitorService
 from chief.persistence.db import SessionFactory, make_session_factory
 from chief.persistence.store import MessageStore
-from chief.provider.base import ProviderError
+from chief.provider.base import Provider, ProviderError
+from chief.provider.sampling import SamplingPolicy
 from chief.tools import ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, disk_settings, text_turn
@@ -51,7 +52,7 @@ def make_commands_with_compactor(
 
 
 def make_commands(
-    provider: FakeProvider,
+    provider: Provider,
     store: MessageStore,
     factory: SessionFactory,
     alias_settings: dict[str, AliasSpec] | None = None,
@@ -200,9 +201,32 @@ async def test_effort_command_shows_sets_and_clears_the_thread_level(
         "effort set to xhigh for this thread"
     )
     assert await commands.run(msg("/effort")) == "effort: xhigh (this thread)"
-    assert await store.effort_override("cli:t") == "xhigh"
+    assert disk_settings("cli:t") == {"effort": "xhigh"}
     assert await commands.run(msg("/effort default")) == "effort: medium (default)"
-    assert await store.effort_override("cli:t") is None
+    assert "effort" not in disk_settings("cli:t")
+
+
+async def test_effort_command_reaches_the_next_call_and_off_sends_none(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    fake = FakeProvider([text_turn("1"), text_turn("2")])
+    policy = SamplingPolicy(fake, {}, lambda model, setting, alias: True)
+    commands, manager, *_ = make_commands(policy, store, factory)
+
+    async def turn() -> None:
+        session = await manager.get_or_create("cli:t", "cli")
+        await session.run_turn("hi", _noop_delta, sender="owner")
+
+    await commands.run(msg("/effort high"))
+    await turn()
+    assert fake.samplings[-1].effort == "high"
+
+    await commands.run(msg("/effort off"))
+    assert disk_settings("cli:t")["effort"] == "off"
+    await turn()
+    # The policy turns ``off`` into no effort on the wire, so the fake sees None.
+    assert fake.samplings[-1].effort is None
 
 
 async def test_effort_command_shows_the_models_configured_level(
@@ -230,7 +254,7 @@ async def test_effort_command_says_when_config_keeps_effort_off(
     assert await commands.run(msg("/effort")) == (
         f"effort: high (this thread) — not sent: {off}"
     )
-    assert await store.effort_override("cli:t") == "high"
+    assert disk_settings("cli:t")["effort"] == "high"
 
 
 async def test_effort_command_sees_an_off_learned_into_an_empty_table(

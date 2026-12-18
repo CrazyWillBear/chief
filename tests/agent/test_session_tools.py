@@ -197,7 +197,7 @@ async def test_create_seeds_a_new_threads_model_and_effort(
     )
     assert "registered" in result
     assert disk_settings("cli:new").get("model") == "opus"
-    assert await store.effort_override("cli:new") == "high"
+    assert disk_settings("cli:new").get("effort") == "high"
 
 
 async def test_create_refuses_model_or_effort_on_an_existing_thread(
