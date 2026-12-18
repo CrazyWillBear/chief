@@ -120,6 +120,7 @@ def write_private(
     check: Callable[[Path], object] | None = None,
     *,
     in_place: bool = False,
+    follow_link: bool = True,
 ) -> None:
     """Write ``data`` to ``path`` at ``mode`` by an fsynced temp file and rename.
 
@@ -130,7 +131,8 @@ def write_private(
 
     Args:
         path: The file to replace. A symlink is followed: its target is
-            replaced and the link kept.
+            replaced and the link kept, unless ``follow_link`` is False, when
+            the link itself is replaced.
         data: Its new contents.
         mode: Its permission bits.
         scratch_dir: Where the temp file goes; default beside the file
@@ -138,12 +140,14 @@ def write_private(
         check: Runs on the temp file before ``path`` is touched; when it
             raises, ``path`` is left as it was.
         in_place: Keep the existing file's inode.
+        follow_link: Whether a symlink at ``path`` is written through.
 
     Raises:
         OSError: The write or the rename failed.
         Exception: Whatever ``check`` raised. Either way the temp file is gone.
     """
-    path = path.resolve()  # renaming onto a link would replace the link
+    # Renaming onto a link replaces the link, so resolve to write through it.
+    path = path.resolve() if follow_link else path.parent.resolve() / path.name
     # mkstemp creates it 0600 — not chmod'd after the write, as these files
     # hold ``owner_handles`` — under a name no other writer holds, so a second
     # write landing meanwhile cannot delete or overwrite it.

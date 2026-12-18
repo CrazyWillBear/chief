@@ -108,3 +108,11 @@ async def test_a_box_with_its_own_system_md_is_still_told_about_the_stamp(
     assert prompt.count(HOOK_NOTE) == 1
     assert prompt.index(STAMP_NOTE) < prompt.index(HOOK_NOTE)
     assert prompt.index(HOOK_NOTE) < prompt.index("Skills: none")
+
+
+def test_read_owner_file_does_not_follow_a_symlink(tmp_path: Path) -> None:
+    secret = tmp_path / "secret"
+    secret.write_text("hunter2")
+    soul = tmp_path / "Soul.md"
+    soul.symlink_to(secret)
+    assert read_owner_file(soul) == ""

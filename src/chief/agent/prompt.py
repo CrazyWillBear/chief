@@ -21,6 +21,7 @@ from pathlib import Path
 
 from chief.agent.timestamps import STAMP_NOTE
 from chief.persistence.store import MessageStore
+from chief.tools.nofollow import read_no_link
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are chief, a personal agent running as a daemon on your owner's "
@@ -95,8 +96,9 @@ def read_owner_file(path: Path) -> str:
 
     The session calls it per turn and puts the text in its own tagged section,
     so an edit takes effect on the next turn with no restart. An absent,
-    empty, unreadable, directory, or non-UTF-8 path gives an empty string, so a
-    hand-edited file can never crash the daemon.
+    empty, unreadable, directory, symlink, or non-UTF-8 path gives an empty
+    string, so a hand-edited file can never crash the daemon and a link the
+    shell plants never pulls another file into the prompt.
 
     Args:
         path: File to read.
@@ -106,6 +108,6 @@ def read_owner_file(path: Path) -> str:
         (including when the soul package isn't installed).
     """
     try:
-        return path.read_text().strip()
+        return read_no_link(path).decode("utf-8").strip()
     except (OSError, UnicodeDecodeError):
         return ""

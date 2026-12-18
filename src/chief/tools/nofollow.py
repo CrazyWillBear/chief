@@ -5,6 +5,7 @@ between them. Resolve once, check that path, then open it here: a symlink
 swapped into any part of it since fails the open instead of redirecting it.
 """
 
+import errno
 import os
 from pathlib import Path
 
@@ -57,3 +58,28 @@ def open_resolved(path: Path, flags: int, *, make_parents: bool = False) -> int:
         return os.open(path.name, flags | os.O_NOFOLLOW, 0o666, dir_fd=folder)
     finally:
         os.close(folder)
+
+
+def read_no_link(path: Path) -> bytes:
+    """Read a file's bytes, refusing a symlink as its last component.
+
+    Used for files the agent's shell can plant a link at, so a link to a secret
+    never puts the secret into the prompt.
+
+    Args:
+        path: The file to read.
+
+    Returns:
+        Its bytes.
+
+    Raises:
+        OSError: The file is a symlink (``errno.ELOOP``) or could not be read.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as handle:
+        return handle.read()
+
+
+def is_link_refusal(error: OSError) -> bool:
+    """Whether ``error`` is :func:`read_no_link` refusing a symlink."""
+    return error.errno == errno.ELOOP

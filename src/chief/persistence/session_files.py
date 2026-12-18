@@ -26,6 +26,7 @@ from typing import Literal
 import yaml
 
 from chief.config_history import write_private
+from chief.tools.nofollow import is_link_refusal, read_no_link
 
 logger = logging.getLogger(__name__)
 
@@ -149,19 +150,23 @@ class SessionFiles:
 
         Raises:
             ValueError: ``key`` is not a known setting.
-            OSError: The write failed; the old file and the cache are kept.
+            OSError: The file is a symlink, which is never written through, or
+                the write failed; the old file and the cache are kept.
         """
         if key not in KNOWN_KEYS:
             raise ValueError(f"unknown setting {key!r}")
         path = session_dir(thread_key, self._root) / SETTINGS_FILE
         settings = dict(self._settings(thread_key))
+        if path.is_symlink():
+            raise OSError(f"{path} is a symlink; not written")
         if value is None:
             settings.pop(key, None)
         else:
             settings[key] = value
         if settings or path.exists():
             data = yaml.safe_dump(settings, sort_keys=True).encode()
-            write_private(path, data, 0o600)
+            # A link planted after the check is replaced, its target untouched.
+            write_private(path, data, 0o600, follow_link=False)
         self._cache[thread_key] = settings
 
     def take_problem(self, thread_key: str) -> str | None:
@@ -236,12 +241,11 @@ class SessionFiles:
         """Return the capped text and the problem to report, if the file has one."""
         path = self.instructions_path(thread_key)
         try:
-            text = path.read_text(encoding="utf-8").strip()
+            text = read_no_link(path).decode("utf-8").strip()
         except FileNotFoundError:
             return "", None
         except (OSError, UnicodeDecodeError) as error:
-            kind = type(error).__name__
-            return "", f"{path}: could not be read ({kind}) — ignored"
+            return "", f"{path}: {_unreadable(error)} — ignored"
         cap = SESSION_INSTRUCTIONS_MAX_CHARS
         if len(text) <= cap:
             return text, None
@@ -279,11 +283,11 @@ class SessionFiles:
         reasons: list[str] = []
         loaded: dict[str, object] = {}
         try:
-            raw = yaml.safe_load(path.read_bytes())
+            raw = yaml.safe_load(read_no_link(path))
         except FileNotFoundError:
             return {}
-        except OSError:
-            raw, reasons = None, ["unreadable"]
+        except OSError as error:
+            raw, reasons = None, [_unreadable(error)]
         except yaml.YAMLError:
             raw, reasons = None, ["not valid YAML"]
         if raw is not None and not isinstance(raw, dict):
@@ -336,6 +340,13 @@ def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]
         removed.append(entry)
         logger.info("removed orphan session dir %s", entry)
     return removed
+
+
+def _unreadable(error: OSError | UnicodeDecodeError) -> str:
+    """Say why a thread file could not be read, naming a refused symlink."""
+    if isinstance(error, OSError) and is_link_refusal(error):
+        return "is a symlink, which is never followed"
+    return f"could not be read ({type(error).__name__})"
 
 
 def _valid_mcp(value: object) -> bool:

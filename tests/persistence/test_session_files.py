@@ -461,3 +461,42 @@ def test_seed_logs_and_returns_false_when_the_thread_dir_is_a_file(
     with caplog.at_level(logging.WARNING):
         assert files.seed_instructions("imessage:+1", SEED_TEXT) is False
     assert [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_a_symlinked_instructions_file_is_not_read(tmp_path: Path) -> None:
+    secret = tmp_path / "secret"
+    secret.write_text("hunter2")
+    _instructions_path(tmp_path).symlink_to(secret)
+    files = SessionFiles(tmp_path)
+    assert files.instructions("cli:t") == ""
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_symlinked_settings_file_is_not_read(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere.yaml"
+    target.write_text("model: opus\n")
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).symlink_to(target)
+    files = SessionFiles(tmp_path)
+    assert files.model("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
+
+
+def test_a_symlinked_settings_file_is_not_written(tmp_path: Path) -> None:
+    target = tmp_path / "daemon-writable.txt"
+    target.write_text("precious\n")
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).symlink_to(target)
+    files = SessionFiles(tmp_path)
+    with pytest.raises(OSError):
+        files.set("cli:t", "mcp", {"shown": ["x*"]})
+    assert target.read_text() == "precious\n"
+    assert (path / SETTINGS_FILE).is_symlink()
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
