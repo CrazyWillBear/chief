@@ -39,7 +39,7 @@ RESEARCHER = AgentDef(
     name="researcher",
     description=".",
     system_prompt=PROMPT,
-    tools=None,
+    tools=(),
     model=None,
 )
 
