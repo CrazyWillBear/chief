@@ -252,3 +252,17 @@ def test_a_settings_problem_and_an_instructions_problem_are_both_kept(
     problem = files.take_problem("cli:t")
     assert problem is not None
     assert SETTINGS_FILE in problem and INSTRUCTIONS_FILE in problem
+
+
+def test_a_settings_problem_is_queued_once_however_often_settings_are_read(
+    tmp_path: Path,
+) -> None:
+    (session_dir("cli:t", tmp_path)).mkdir(parents=True)
+    (session_dir("cli:t", tmp_path) / SETTINGS_FILE).write_bytes(b"model: [unclosed")
+    files = SessionFiles(tmp_path)
+    files.model("cli:t")
+    files.model("cli:t")
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert problem.count(SETTINGS_FILE) == 1
+    assert files.take_problem("cli:t") is None
