@@ -21,6 +21,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
 from chief.approvals import PENDING_NOTE
+from chief.approvals_command import approvals_command
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
@@ -319,6 +320,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         idle=IdleCompactCommand(core.idle, store, config.compaction_idle_default_s),
     )
     commands.register("rollback", rollback_command(history))
+    commands.register("approvals", approvals_command(gate.approvals))
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)

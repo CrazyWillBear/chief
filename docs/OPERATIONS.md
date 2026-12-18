@@ -176,6 +176,12 @@ hand (`sudo sysadminctl -deleteUser chief -secure` and
 the account step. `chief status` still reads the old file, since it only
 displays it.
 
+## Waiting approvals: `/approvals`
+
+`/approvals` lists every approval card still open, on any thread, oldest first,
+with its age. It only lists: answer a card in its own thread (`yes N` / `no N`,
+or its buttons). Cards live in memory, so a restart drops any still open.
+
 ## Instance history and `/rollback`
 
 The instance dir is its own git repo, created at boot. Every turn that changes

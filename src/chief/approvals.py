@@ -15,8 +15,9 @@ deadlock the reply behind the session lock).
 import asyncio
 import itertools
 import re
+import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 
@@ -110,6 +111,7 @@ class Card:
     thread_key: str
     question: str
     future: asyncio.Future[Resolution]
+    opened: float = field(default_factory=time.monotonic)
 
 
 SendCard = Callable[[Card], Awaitable[None]]
@@ -278,6 +280,14 @@ class ApprovalBroker:
             The open cards, oldest first.
         """
         return [c for c in self._cards.values() if c.thread_key == thread_key]
+
+    def open_cards(self) -> list[Card]:
+        """List every open card, on any thread, oldest first.
+
+        Returns:
+            The open cards.
+        """
+        return list(self._cards.values())
 
     def _settle(self, card_id: int, resolution: Resolution) -> bool:
         """Close a card with ``resolution``; False when it was already closed."""

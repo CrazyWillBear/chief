@@ -163,7 +163,7 @@ through the adapter named on the `Message` that started it.
   `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model` (`/model default` clears the override), `/model-global <model>` (the default for every thread), `/effort`, `/compact`, `/idle-compact`,
-  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, …). These run *before* a turn.
+  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, …). These run *before* a turn.
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
   and the `rollback` tool; `src/chief/instance_repo.py` lists what history never

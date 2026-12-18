@@ -74,3 +74,11 @@ def test_enter_interrupts_on_touch_and_ime_composition_is_left_alone() -> None:
 def test_composer_is_a_multiline_textarea_with_a_send_button() -> None:
     assert '<textarea id="input"' in CHAT_PAGE
     assert 'id="sendbtn"' in CHAT_PAGE
+
+
+def test_a_command_typed_in_full_sends_instead_of_completing() -> None:
+    # The live bug: "/model" + send only completed to "/model ", so the next
+    # text joined it and "/model /model-global" ran.
+    expr = '[completes("/model", "/model"), completes("/mo", "/model")]'
+    out = run(read("send_keys.js") + f"process.stdout.write(JSON.stringify({expr}));")
+    assert out == [False, True]

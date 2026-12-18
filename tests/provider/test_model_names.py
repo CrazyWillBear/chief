@@ -42,3 +42,16 @@ def test_bare_unknown_name_is_rejected() -> None:
 def test_empty_name_is_rejected() -> None:
     with pytest.raises(UnknownModelError):
         check("   ")
+
+
+@pytest.mark.parametrize(
+    "name", ["/model-global", "anthropic/", "/", "anthropic/claude x", "a b/c"]
+)
+def test_a_slash_alone_does_not_make_a_backend_id(name: str) -> None:
+    # The live bug: "/model /model-global" set a thread's model to a command.
+    with pytest.raises(UnknownModelError):
+        check(name)
+
+
+def test_a_nested_backend_id_passes() -> None:
+    assert check("openrouter/qwen/q3") == "openrouter/qwen/q3"

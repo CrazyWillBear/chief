@@ -1,6 +1,7 @@
 """The instance's ``.git``: what history leaves alone, what vets and tends it."""
 
 import fnmatch
+import itertools
 import logging
 import os
 import shutil
@@ -167,6 +168,10 @@ def write_excludes(git_dir: Path) -> None:
         exclude.write_text(text + gap + "\n".join(missing) + "\n")
 
 
+#: Paths per ``git rm``: one call over a big tree (a browser profile) is E2BIG.
+RM_BATCH = 500
+
+
 def unstage_unsafe(git: Callable[..., "CompletedProcess[str] | None"]) -> None:
     """Drop from the index what history must never hold.
 
@@ -184,8 +189,8 @@ def unstage_unsafe(git: Callable[..., "CompletedProcess[str] | None"]) -> None:
         mode, _, name = entry.partition("\t")
         if mode.startswith("160000 "):
             paths.append(name)
-    if paths:
-        git("--literal-pathspecs", "rm", "--cached", "-f", "-q", "--", *paths)
+    for batch in itertools.batched(paths, RM_BATCH):
+        git("--literal-pathspecs", "rm", "--cached", "-f", "-q", "--", *batch)
 
 
 def publish_index(git_dir: Path, index: Path) -> None:

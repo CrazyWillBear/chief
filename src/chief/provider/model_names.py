@@ -13,9 +13,15 @@ so rejecting it up front costs nothing and turns a wedged thread into a typo
 message.
 """
 
+import re
+
 
 class UnknownModelError(ValueError):
     """Raised for a model name that could not route anywhere."""
+
+
+# vendor/model: text on both sides of the first slash, no whitespace.
+_BACKEND_ID = re.compile(r"[^\s/]+/[^\s]*[^\s/]")
 
 
 def validate_model_name(
@@ -37,7 +43,7 @@ def validate_model_name(
     name = model.strip()
     if not name:
         raise UnknownModelError("model name is empty")
-    if name in aliases or name == default_model or "/" in name:
+    if name in aliases or name == default_model or _BACKEND_ID.fullmatch(name):
         return name
     known = ", ".join(sorted(aliases | {default_model})) or "(none configured)"
     raise UnknownModelError(

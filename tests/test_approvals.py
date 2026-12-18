@@ -168,3 +168,20 @@ async def test_a_card_that_cannot_be_sent_is_dropped() -> None:
     with pytest.raises(RuntimeError):
         await broker.park("cli:t", lambda n: "a", dead)
     assert broker.pending("cli:t") == []
+
+
+async def test_approvals_command_lists_every_open_card_with_its_age() -> None:
+    from chief.adapters.base import Message
+    from chief.approvals_command import approvals_command
+
+    broker = ApprovalBroker()
+    command = approvals_command(broker)
+    owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
+    assert await command("", owner) == "no approvals waiting"
+    card = await broker.park("web:my-portfolio", lambda n: f"Run trade #{n}?\nx", send)
+    card.opened -= 2 * 3600 + 5 * 60
+    await broker.park("imessage:+1", lambda n: "Send it?", send)
+    out = await command("", owner)
+    assert "#1 web:my-portfolio · 2h 5m · Run trade #1?" in out
+    assert "#2 imessage:+1 · 0m · Send it?" in out
+    assert "yes N" in out, "it says how to answer"
