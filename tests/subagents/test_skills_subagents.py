@@ -170,6 +170,22 @@ def test_agent_registry_parses_frontmatter(tmp_path: Path) -> None:
     assert definition.system_prompt.startswith("You are a focused researcher.")
 
 
+def test_agent_registry_reads_effort_and_its_yaml_off(tmp_path: Path) -> None:
+    agents_dir = tmp_path / "agents"
+    agents_dir.mkdir()
+    # A bare `off` is YAML's boolean False; it must still mean "send none".
+    for name, effort in (
+        ("a-high", "effort: high"),
+        ("b-off", "effort: off"),
+        ("c-plain", ""),
+    ):
+        (agents_dir / f"{name}.md").write_text(
+            f"---\nname: {name}\ndescription: d\n{effort}\n---\nGo.\n"
+        )
+    efforts = {d.name: d.effort for d in AgentRegistry(agents_dir).scan()}
+    assert efforts == {"a-high": "high", "b-off": "off", "c-plain": None}
+
+
 async def test_filtered_tools_hides_and_blocks(tmp_path: Path) -> None:
     filtered = FilteredTools(echo_registry(), ("echo",))
     assert [s.name for s in filtered.specs()] == ["echo"]

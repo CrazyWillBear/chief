@@ -1,7 +1,8 @@
 """Subagents: named agent definitions, their tool filter, and the spawn tool.
 
 A definition is a markdown file in the agents dir (YAML frontmatter: name,
-description, optional tools allowlist and model; body: its system prompt).
+description, optional tools allowlist, model and effort; body: its system
+prompt).
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
@@ -14,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
+from chief.config import OFF
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import (
     FilteredDispatcher,
@@ -53,6 +55,7 @@ class AgentDef:
     system_prompt: str
     tools: tuple[str, ...] | None  # None = every tool (minus spawn)
     model: str | None
+    effort: str | None = None
 
 
 class AgentRegistry:
@@ -99,7 +102,15 @@ def _parse(path: Path) -> AgentDef | None:
         system_prompt=body.strip(),
         tools=tuple(tools) if tools else None,
         model=meta.get("model"),
+        effort=_effort(meta.get("effort")),
     )
+
+
+def _effort(raw: object) -> str | None:
+    # YAML reads a bare `off` as False, which is the owner's "send none".
+    if raw is False:
+        return OFF
+    return str(raw) if raw else None
 
 
 SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update"})
