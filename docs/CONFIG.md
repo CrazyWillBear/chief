@@ -136,7 +136,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 
 A relative path, default or set, is under the instance dir.
 
-`Config.default_model` is a derived property: `self.models["default"]`.
+`Config.default_model` is a derived property: `self.models["default"]`, as loaded
+at boot. A `/model-global` change moves the live default, which this does not track.
 
 Notes on specific keys:
 
@@ -154,8 +155,8 @@ Notes on specific keys:
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is
   first-class: classifiers use their model turn and the injection screen runs
-  on `models.screen_fallback` (else `default_classifier`). Empty `web_password` means the web UI fails
-  closed and no listener is built.
+  on `models.screen_fallback` (else `default_classifier`, else the live default).
+  Empty `web_password` means the web UI fails closed and no listener is built.
 - **`provider_backends.<n>.kind`** is `openai` (default; any OpenAI-compatible
   `base_url`) or `anthropic` (native Messages API; `base_url` defaults to
   `https://api.anthropic.com/v1`). Any other kind, or an `openai` backend with no
