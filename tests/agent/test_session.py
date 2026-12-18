@@ -540,6 +540,23 @@ async def test_an_invalid_settings_file_means_defaults_and_one_notice(
     assert second.notice is None
 
 
+async def test_a_malformed_mcp_block_means_no_opt_ins_and_one_notice(
+    store: MessageStore,
+) -> None:
+    from chief.persistence.session_files import SETTINGS_FILE, session_dir
+
+    path = session_dir("cli:t")
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_text("mcp: {shown: x}\n")
+    manager = make_manager(FakeProvider([text_turn("1"), text_turn("2")]), store)
+    session = await manager.get_or_create("cli:t", "cli")
+    assert manager.mcp.shown("cli:t") == ()
+    first = await session.run_turn("a", noop_delta, sender="owner")
+    assert first.notice is not None and SETTINGS_FILE in first.notice
+    second = await session.run_turn("b", noop_delta, sender="owner")
+    assert second.notice is None
+
+
 async def test_deleting_a_session_removes_its_settings_directory(
     store: MessageStore,
 ) -> None:
