@@ -88,15 +88,16 @@ through the adapter named on the `Message` that started it.
   validates what `config.yaml` sets against it (see [CONFIG.md](./CONFIG.md)).
   `mcp_servers` in particular is a runtime value read straight from `config.yaml`.
 - **System prompt** — the boot-static base is `src/chief/agent/prompt.py`
-  (`system_prompt` + `ONBOARDING_SUFFIX`); `boot_prompt` there appends the
+  (`DEFAULT_SYSTEM_PROMPT` + `ONBOARDING_SUFFIX`); `boot_prompt` there appends the
   host's own notes after it — the stamp explanation (`STAMP_NOTE`, defined
   beside `stamp()` in `timestamps.py`; it says what the sent and read times
   mean, that a message's relative times count from the sent time, that the
   newest time in any stamp approximates now, and that nothing is scheduled
-  before it), the shell line and the pending note — so a `data/system.md`
-  override cannot leave them out. A subagent's `PREAMBLE` carries `STAMP_NOTE`
-  too; its system message is that preamble, the global `<instructions>` section,
-  then its definition prompt, and never Soul or session instructions
+  before it), the shell line and the pending note. To change how chief
+  behaves, edit `data/memory/Instructions.md` (read fresh every turn); a
+  leftover `data/system.md` is ignored with a boot warning. A subagent's
+  `PREAMBLE` carries `STAMP_NOTE` too; its system message is that preamble,
+  the global `<instructions>` section, then its definition prompt, and never Soul or session instructions
   (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
   `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
   base plus origin note, then `<soul>` (`data/memory/Soul.md`), `<instructions>`

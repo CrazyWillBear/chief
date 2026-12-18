@@ -11,7 +11,7 @@ import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from chief.agent.prompt import INSTRUCTIONS_PATH, SYSTEM_PROMPT_PATH
+from chief.agent.prompt import INSTRUCTIONS_PATH
 from chief.audit import AUDIT_NAME
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
@@ -182,7 +182,6 @@ def core_rules(
             root / config.skills_dir,
             root / config.agents_dir,
             root / INSTRUCTIONS_PATH.parent,
-            root / SYSTEM_PROMPT_PATH,
             root / config.db_path.parent / CONTACTS_NAME,
         ),
         private=(root / "secrets", *blocked, root / ".git"),
