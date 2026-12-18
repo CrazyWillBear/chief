@@ -14,7 +14,9 @@ created, so a hand edit applies after a restart). The thread key is
 percent-encoded into the directory name so no key can name a path outside the
 root; capitals are escaped as well so keys that differ only by case stay
 distinct on a case-insensitive disk. A bad file never breaks a thread: it is
-ignored or cut, and the owner is told once (``take_problem``).
+ignored or cut, and the owner is told once (``take_problem``). A symlinked thread
+folder is never followed either: its files are ignored the same way, and removal
+and the orphan sweep unlink the link rather than delete through it.
 """
 
 import logging
@@ -49,6 +51,7 @@ _Stamp = tuple[int, int] | None
 
 # A percent escape (always upper-case hex) or a bare ASCII capital.
 _ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
+_LINKED = "is a symlink, which is never followed"
 
 
 def _dir_name(thread_key: str) -> str:
@@ -75,19 +78,19 @@ def session_dir(thread_key: str, root: Path | None = None) -> Path:
         root: Parent directory; defaults to ``SESSIONS_DIR`` read at call time.
 
     Returns:
-        The thread's directory (not created).
+        The thread's directory (not created). A symlink there is returned as it
+        is; callers never read or write through it.
 
     Raises:
-        ValueError: The key does not map to a direct child of the root.
+        ValueError: The key encodes to an empty name, which is the root itself.
     """
     root = SESSIONS_DIR if root is None else root
     name = _dir_name(thread_key)
     if name.startswith("."):
         name = "%2E" + name[1:]
-    path = root / name
-    if path.resolve().parent != root.resolve():
+    if not name:
         raise ValueError(f"thread key {thread_key!r} escapes {root}")
-    return path
+    return root / name
 
 
 class SessionFiles:
@@ -158,15 +161,16 @@ class SessionFiles:
 
         Raises:
             ValueError: ``key`` is not a known setting.
-            OSError: The file is a symlink, which is never written through, or
-                the write failed; the old file and the cache are kept.
+            OSError: The file or its folder is a symlink, which is never written
+                through, or the write failed; the old file and the cache are kept.
         """
         if key not in KNOWN_KEYS:
             raise ValueError(f"unknown setting {key!r}")
-        path = session_dir(thread_key, self._root) / SETTINGS_FILE
+        folder = session_dir(thread_key, self._root)
+        path = folder / SETTINGS_FILE
         settings = dict(self._settings(thread_key))
-        if path.is_symlink():
-            raise OSError(f"{path} is a symlink; not written")
+        if folder.is_symlink() or path.is_symlink():
+            raise OSError(f"{path} is behind a symlink; not written")
         if value is None:
             settings.pop(key, None)
         else:
@@ -202,6 +206,9 @@ class SessionFiles:
             could not be written, which is logged.
         """
         path = self.instructions_path(thread_key)
+        if path.parent.is_symlink():
+            logger.warning("%s is a symlink; not seeding", path.parent)
+            return False
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -248,6 +255,8 @@ class SessionFiles:
     def _read_instructions(self, thread_key: str) -> tuple[str, str | None]:
         """Return the capped text and the problem to report, if the file has one."""
         path = self.instructions_path(thread_key)
+        if path.parent.is_symlink():
+            return "", f"{path.parent}: {_LINKED} — ignored"
         try:
             text = read_no_link(path).decode("utf-8").strip()
         except FileNotFoundError:
@@ -266,7 +275,15 @@ class SessionFiles:
 
     def remove(self, thread_key: str) -> None:
         """Delete the thread's directory and forget it."""
-        shutil.rmtree(session_dir(thread_key, self._root), ignore_errors=True)
+        folder = session_dir(thread_key, self._root)
+        if folder.is_symlink():
+            # Only the link goes: its target is not this thread's to delete.
+            try:
+                folder.unlink()
+            except OSError:
+                logger.warning("could not unlink %s", folder, exc_info=True)
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
         self._cache.pop(thread_key, None)
         self._problems.pop(thread_key, None)
         self._instr_told.discard(thread_key)
@@ -283,7 +300,9 @@ class SessionFiles:
 
     def _settings(self, thread_key: str) -> dict[str, object]:
         """Return the cached settings, reloaded when the file changed on disk."""
-        stamp = _stamp(session_dir(thread_key, self._root) / SETTINGS_FILE)
+        folder = session_dir(thread_key, self._root)
+        # A linked folder is not followed, so its own (link) stamp is the one kept.
+        stamp = _stamp(folder if folder.is_symlink() else folder / SETTINGS_FILE)
         cached = self._cache.get(thread_key)
         if cached is None or cached[0] != stamp:
             cached = (stamp, self._load(thread_key))
@@ -291,7 +310,13 @@ class SessionFiles:
         return cached[1]
 
     def _load(self, thread_key: str) -> dict[str, object]:
-        path = session_dir(thread_key, self._root) / SETTINGS_FILE
+        folder = session_dir(thread_key, self._root)
+        path = folder / SETTINGS_FILE
+        if folder.is_symlink():
+            self._add_problem(
+                thread_key, f"{folder}: {_LINKED} — ignored, defaults apply"
+            )
+            return {}
         reasons: list[str] = []
         loaded: dict[str, object] = {}
         try:
@@ -341,12 +366,14 @@ def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]
     removed: list[Path] = []
     for entry in sorted(root.iterdir()):
         # is_symlink before is_dir: is_dir follows a link out of the tree.
-        if entry.is_symlink() or not entry.is_dir():
+        linked = entry.is_symlink()
+        if not linked and not entry.is_dir():
             continue
         if urllib.parse.unquote(entry.name) in live:
             continue
         try:
-            shutil.rmtree(entry)
+            # An orphaned link is unlinked, never followed.
+            entry.unlink() if linked else shutil.rmtree(entry)
         except OSError:
             # Left for the next boot's sweep to retry.
             logger.warning(
@@ -370,7 +397,7 @@ def _stamp(path: Path) -> _Stamp:
 def _unreadable(error: OSError | UnicodeDecodeError) -> str:
     """Say why a thread file could not be read, naming a refused symlink."""
     if isinstance(error, OSError) and is_link_refusal(error):
-        return "is a symlink, which is never followed"
+        return _LINKED
     return f"could not be read ({type(error).__name__})"
 
 

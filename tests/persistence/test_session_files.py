@@ -5,6 +5,7 @@ session instructions reader (cap, marker, one notice).
 """
 
 import logging
+import os
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -181,15 +182,15 @@ def test_sweep_ignores_a_plain_file(tmp_path: Path) -> None:
     assert stray.exists()
 
 
-def test_sweep_never_follows_a_symlink_out_of_the_tree(tmp_path: Path) -> None:
+def test_sweep_unlinks_an_orphan_symlink_and_never_follows_it(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "file").write_text("keep")
     root = tmp_path / "sessions"
     root.mkdir()
     (root / "link").symlink_to(outside, target_is_directory=True)
-    assert sweep_orphans(set(), root) == []
-    assert (root / "link").is_symlink()
+    assert sweep_orphans(set(), root) == [root / "link"]
+    assert not os.path.lexists(root / "link")
     assert (outside / "file").exists()
 
 
@@ -525,3 +526,88 @@ def test_an_oversize_settings_file_is_ignored_with_one_notice(tmp_path: Path) ->
     problem = files.take_problem("cli:t")
     assert problem is not None and f"{SETTINGS_MAX_CHARS}-char cap" in problem
     assert files.take_problem("cli:t") is None
+
+
+def _linked_folder(
+    tmp_path: Path, key: str = "cli:t", *, files: bool = True
+) -> tuple[Path, Path]:
+    """A thread folder that is a symlink to a directory elsewhere; (root, target)."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    if files:
+        (elsewhere / SETTINGS_FILE).write_text("model: opus\n")
+        (elsewhere / INSTRUCTIONS_FILE).write_text("Be terse.\n")
+    root = tmp_path / "sessions"
+    root.mkdir()
+    session_dir(key, root).symlink_to(elsewhere, target_is_directory=True)
+    return root, elsewhere
+
+
+def test_a_symlinked_session_folder_is_not_a_turn_error(tmp_path: Path) -> None:
+    root, _ = _linked_folder(tmp_path)
+    assert session_dir("cli:t", root).is_symlink()
+    files = SessionFiles(root)
+    assert files.model("cli:t") is None
+    assert files.instructions("cli:t") == ""
+
+
+def test_a_symlinked_session_folder_is_never_read(tmp_path: Path) -> None:
+    root, _ = _linked_folder(tmp_path)
+    files = SessionFiles(root)
+    assert files.model("cli:t") is None
+    assert files.effort("cli:t") is None
+    assert files.mcp("cli:t", "shown") == ()
+    assert files.instructions("cli:t") == ""
+
+
+def test_a_symlinked_session_folder_is_noticed_once(tmp_path: Path) -> None:
+    root, _ = _linked_folder(tmp_path)
+    files = SessionFiles(root)
+    for _ in range(3):
+        files.model("cli:t")
+        files.instructions("cli:t")
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "symlink" in problem
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_symlinked_session_folder_is_never_written(tmp_path: Path) -> None:
+    root, elsewhere = _linked_folder(tmp_path)
+    with pytest.raises(OSError):
+        SessionFiles(root).set("cli:t", "model", "sonnet")
+    assert (elsewhere / SETTINGS_FILE).read_text() == "model: opus\n"
+
+
+def test_seeding_never_writes_through_a_symlinked_session_folder(
+    tmp_path: Path,
+) -> None:
+    root, elsewhere = _linked_folder(tmp_path, "imessage:+1", files=False)
+    assert SessionFiles(root).seed_instructions("imessage:+1", SEED_TEXT) is False
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_remove_unlinks_a_symlinked_session_folder_and_keeps_its_target(
+    tmp_path: Path,
+) -> None:
+    root, elsewhere = _linked_folder(tmp_path)
+    SessionFiles(root).remove("cli:t")
+    assert not os.path.lexists(session_dir("cli:t", root))
+    assert (elsewhere / SETTINGS_FILE).read_text() == "model: opus\n"
+    assert (elsewhere / INSTRUCTIONS_FILE).read_text() == "Be terse.\n"
+
+
+def test_sweep_keeps_a_symlinked_folder_whose_thread_is_live(tmp_path: Path) -> None:
+    root, elsewhere = _linked_folder(tmp_path)
+    assert sweep_orphans({"cli:t"}, root) == []
+    assert session_dir("cli:t", root).is_symlink()
+    assert (elsewhere / SETTINGS_FILE).exists()
+
+
+def test_sweep_unlinks_an_orphaned_symlinked_folder_without_following_it(
+    tmp_path: Path,
+) -> None:
+    root, elsewhere = _linked_folder(tmp_path)
+    assert sweep_orphans(set(), root) == [session_dir("cli:t", root)]
+    assert not os.path.lexists(session_dir("cli:t", root))
+    assert (elsewhere / SETTINGS_FILE).exists()
+    assert (elsewhere / INSTRUCTIONS_FILE).exists()

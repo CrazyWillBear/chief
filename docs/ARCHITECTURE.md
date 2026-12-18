@@ -56,7 +56,7 @@ through the adapter named on the `Message` that started it.
   method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
   settings columns, its base class, in `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
-  Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); a new iMessage thread's file is seeded at creation from the template in `core-sessions/imessage/` (only new threads are seeded)
+  Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS; a symlinked folder is never followed, and removal unlinks the link): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); a new iMessage thread's file is seeded at creation from the template in `core-sessions/imessage/` (only new threads are seeded)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
   manager's live default. The directory follows its thread: `/clear` keeps it,
   deleting the thread removes it, and boot sweeps out any with no session row.

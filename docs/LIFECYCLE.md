@@ -278,7 +278,7 @@ never re-seeded after that. An over-cap, unreadable or non-UTF-8 file gives the 
 notice, on the turn that first reads it, and no repeat until the file reads clean
 again. Agent writes under `data/sessions/` are judged rather than housekeeping, and a
 write to a thread's `Instructions.md` or `Settings.yaml` is on the safety floor:
-always an owner-only card.
+always an owner-only card. A symlinked thread folder is never read or written through: its files count as missing (defaults apply, owner told once), and removal or the orphan sweep unlinks the link.
 Hook output is never in the system message.
 
 Context hooks are run by `assemble_hook_messages`: `pre_turn` every turn,
