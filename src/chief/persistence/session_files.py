@@ -1,6 +1,8 @@
 """Per-thread settings kept as a file: ``data/sessions/<thread>/Settings.yaml``.
 
-The thread key is percent-encoded into the directory name so no key can name a
+Keys: ``model`` (a model override) and ``mcp`` (``shown`` and ``hidden`` glob
+lists, read when the session is created, so a hand edit applies after a
+restart). The thread key is percent-encoded into the directory name so no key can name a
 path outside the root; capitals are escaped as well so keys that differ only by
 case stay distinct on a case-insensitive disk. A bad file never breaks a
 thread: it is ignored, defaults apply, and the owner is told once
@@ -12,6 +14,7 @@ import re
 import shutil
 import urllib.parse
 from pathlib import Path
+from typing import Literal
 
 import yaml
 
@@ -21,7 +24,9 @@ logger = logging.getLogger(__name__)
 
 SESSIONS_DIR = Path("data/sessions")
 SETTINGS_FILE = "Settings.yaml"
-KNOWN_KEYS = frozenset({"model"})
+KNOWN_KEYS = frozenset({"model", "mcp"})
+MCP_LISTS = ("shown", "hidden")
+_MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
 
 # A percent escape (always upper-case hex) or a bare ASCII capital.
 _ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
@@ -84,6 +89,39 @@ class SessionFiles:
         value = self._settings(thread_key).get("model")
         return value if isinstance(value, str) else None
 
+    def mcp(
+        self, thread_key: str, which: Literal["shown", "hidden"]
+    ) -> tuple[str, ...]:
+        """Return one of the thread's MCP glob lists, or () when unset."""
+        block = self._settings(thread_key).get("mcp")
+        if not isinstance(block, dict):
+            return ()
+        return tuple(block.get(which, ()))
+
+    def set_mcp(
+        self,
+        thread_key: str,
+        which: Literal["shown", "hidden"],
+        globs: tuple[str, ...],
+    ) -> None:
+        """Set one of the thread's MCP glob lists and persist it; () clears it.
+
+        Args:
+            thread_key: The thread.
+            which: ``"shown"`` (opt-in tools) or ``"hidden"``.
+            globs: The new globs.
+
+        Raises:
+            OSError: The write failed; the old file and the cache are kept.
+        """
+        current = self._settings(thread_key).get("mcp")
+        block = dict(current) if isinstance(current, dict) else {}
+        if globs:
+            block[which] = list(globs)
+        else:
+            block.pop(which, None)
+        self.set(thread_key, "mcp", block or None)
+
     def set(self, thread_key: str, key: str, value: object | None) -> None:
         """Set a key (None clears it) and persist atomically.
 
@@ -145,6 +183,8 @@ class SessionFiles:
                     reasons.append(f"unknown key {key!r}")
                 elif key == "model" and not (isinstance(value, str) and value):
                     reasons.append("'model' must be a non-empty string")
+                elif key == "mcp" and not _valid_mcp(value):
+                    reasons.append(_MCP_REASON)
                 else:
                     loaded[key] = value
         if reasons:
@@ -152,3 +192,13 @@ class SessionFiles:
             self._problems[thread_key] = text
             logger.warning(text)
         return loaded
+
+
+def _valid_mcp(value: object) -> bool:
+    """Whether ``value`` maps only shown/hidden to lists of non-empty strings."""
+    return isinstance(value, dict) and all(
+        key in MCP_LISTS
+        and isinstance(globs, list)
+        and all(isinstance(glob, str) and glob for glob in globs)
+        for key, globs in value.items()
+    )
