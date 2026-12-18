@@ -57,7 +57,7 @@ HOOK_NOTE = (
 def _warn_if_system_md_left() -> None:
     """Say once at boot that a retired base-prompt override is no longer read."""
     legacy = Path("data/system.md")
-    if legacy.is_file() and legacy.read_text(errors="replace").strip():
+    if read_owner_file(legacy):
         logger.warning(
             "%s is ignored; move its content to %s", legacy, INSTRUCTIONS_PATH
         )

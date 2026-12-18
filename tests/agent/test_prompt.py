@@ -106,6 +106,23 @@ async def test_an_empty_system_md_is_not_warned_about(
     assert not caplog.records
 
 
+async def test_an_unreadable_or_linked_system_md_never_stops_boot(
+    store: MessageStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    secret = tmp_path / "secret"
+    secret.write_text("hunter2")
+    (tmp_path / "data" / "system.md").symlink_to(secret)
+
+    assert (await boot_prompt(store, "")).startswith(DEFAULT_SYSTEM_PROMPT)
+
+    (tmp_path / "data" / "system.md").unlink()
+    (tmp_path / "data" / "system.md").mkdir()  # a directory: OSError on read
+
+    assert (await boot_prompt(store, "")).startswith(DEFAULT_SYSTEM_PROMPT)
+
+
 def test_read_owner_file_does_not_follow_a_symlink(tmp_path: Path) -> None:
     secret = tmp_path / "secret"
     secret.write_text("hunter2")
