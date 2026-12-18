@@ -52,16 +52,6 @@ logger = logging.getLogger(__name__)
 # next try; the history is whole meanwhile, and 0.4 of the window leaves room.
 COMPACT_BACKOFF_TURNS = 5
 
-# iMessage renders plain text only: markdown shows up as literal asterisks,
-# pound signs and backticks on the owner's phone.
-IMESSAGE_STYLE_NOTE = (
-    "Your reply is delivered as an iMessage text to the owner's phone. "
-    "Write plain text only: no markdown (no **bold**, no # headings, no "
-    "backticks or code fences, no tables, no [text](url) links). Keep it "
-    "short and conversational; use plain sentences or simple line breaks. "
-    "Emojis are fine."
-)
-
 
 class Session:
     """One conversation thread, whose turns run strictly one at a time."""
@@ -584,8 +574,6 @@ class Session:
                 f"{prompt}\n\nYou are talking with the owner over "
                 f"the '{self._origin_channel}' channel."
             )
-            if self._origin_channel == "imessage":
-                prompt = f"{prompt}\n\n{IMESSAGE_STYLE_NOTE}"
         # Named even before the file exists, so the agent knows where to write.
         if self._session_instructions_path:
             prompt = (

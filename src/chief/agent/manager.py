@@ -5,25 +5,33 @@ per-thread overrides it owns); splitting it would scatter one lifecycle.
 """
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import Session
+from chief.agent.silent_tool import IMESSAGE_CHANNEL
 from chief.agent.timestamps import tool_message
 from chief.agent.wipe import StoreWipe, wipe_thread
 from chief.budget import Budget
+from chief.home import code_dir
 from chief.hooks import HookRegistry
-from chief.persistence.session_files import SessionFiles
+from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider
 from chief.tools import ToolDispatcher
 
+logger = logging.getLogger(__name__)
+
 # Builds the (possibly gated) tool dispatcher for one session's context.
 ToolsFactory = Callable[[str, str], ToolDispatcher]
+# Shipped with the code; a new iMessage thread's Instructions.md is copied from it.
+IMESSAGE_TEMPLATE = Path("core-sessions") / "imessage" / INSTRUCTIONS_FILE
 
 
 class SessionManager:
@@ -105,7 +113,8 @@ class SessionManager:
         async with self._create_lock:
             if session := self._sessions.get(thread_key):
                 return session
-            await self._store.ensure_session(thread_key, channel)
+            if await self._store.ensure_session(thread_key, channel):
+                self._seed_session(thread_key, channel)
             history = await self._repair_interrupted(
                 thread_key, await self._store.load(thread_key)
             )
@@ -191,6 +200,23 @@ class SessionManager:
         await self._store.append(thread_key, repairs)
         return [*history, *repairs]
 
+    def _seed_session(self, thread_key: str, channel: str) -> None:
+        """Seed a new iMessage thread's Instructions.md from the shipped template."""
+        if channel != IMESSAGE_CHANNEL:
+            return
+        template = code_dir() / IMESSAGE_TEMPLATE
+        try:
+            text = template.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            logger.warning(
+                "could not read the iMessage template %s; %s is not seeded",
+                template,
+                thread_key,
+                exc_info=True,
+            )
+            return
+        self._files.seed_instructions(thread_key, text)
+
     async def create(
         self,
         thread_key: str,
@@ -209,6 +235,8 @@ class SessionManager:
             True only when a new row was made.
         """
         created = await self._store.ensure_session(thread_key, channel, stream_policy)
+        if created:
+            self._seed_session(thread_key, channel)
         if not created and stream_policy is not None:
             await self._store.set_stream_policy(thread_key, stream_policy)
         return created

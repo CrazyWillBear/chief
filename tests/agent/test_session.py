@@ -12,6 +12,7 @@ import pytest
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import read_owner_file
+from chief.home import code_dir
 from chief.hooks.runner import (
     INSTRUCTIONS_INTRO,
     SESSION_INSTRUCTIONS_INTRO,
@@ -732,20 +733,96 @@ async def test_inject_refuses_a_lock_held_by_compact_or_wipe(
     assert requeued == []
 
 
+def _shipped_style_note() -> str:
+    path = code_dir() / "core-sessions" / "imessage" / INSTRUCTIONS_FILE
+    return path.read_text(encoding="utf-8")
+
+
 async def test_imessage_thread_is_told_to_write_plain_text(
     store: MessageStore,
 ) -> None:
     # An iMessage reply lands on a phone as raw text, so markdown would show as
-    # literal asterisks. Only that channel gets the note.
+    # literal asterisks. The note reaches the prompt through the thread's own
+    # Instructions.md, seeded at creation from the shipped template.
     provider = FakeProvider([text_turn("a"), text_turn("b")])
     manager = make_manager(provider, store)
     phone = await manager.get_or_create("+15550001111", "imessage")
     await phone.run_turn("hi", noop_delta, sender="owner")
-    assert "no markdown" in provider.calls[0][0]["content"]
+    request = provider.calls[0][0]["content"]
+    base, _, _ = request.partition("<session_instructions>")
+    assert _session_section(_shipped_style_note().strip()) in request
+    assert "no markdown" not in base
+    seeded = session_dir("+15550001111") / INSTRUCTIONS_FILE
+    assert seeded.read_text(encoding="utf-8") == _shipped_style_note()
 
     web = await manager.get_or_create("web:t", "web")
     await web.run_turn("hi", noop_delta, sender="owner")
     assert "no markdown" not in provider.calls[1][0]["content"]
+    assert not (session_dir("web:t") / INSTRUCTIONS_FILE).exists()
+
+
+async def test_create_seeds_an_imessage_thread_and_no_other_channel(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    assert await manager.create("+15550004444", "imessage") is True
+    assert await manager.create("cli:t", "cli") is True
+    seeded = session_dir("+15550004444") / INSTRUCTIONS_FILE
+    assert seeded.read_text(encoding="utf-8") == _shipped_style_note()
+    assert not (session_dir("cli:t") / INSTRUCTIONS_FILE).exists()
+
+
+async def test_seeding_never_overwrites_an_existing_instructions_file(
+    store: MessageStore,
+) -> None:
+    path = session_dir("+15550002222") / INSTRUCTIONS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text("my own rules\n")
+    manager = make_manager(FakeProvider([]), store)
+    await manager.get_or_create("+15550002222", "imessage")
+    assert path.read_text() == "my own rules\n"
+
+
+async def test_a_deleted_instructions_file_is_not_recreated_on_a_later_start(
+    store: MessageStore,
+) -> None:
+    await make_manager(FakeProvider([]), store).get_or_create(
+        "+15550003333", "imessage"
+    )
+    path = session_dir("+15550003333") / INSTRUCTIONS_FILE
+    path.unlink()
+    await make_manager(FakeProvider([]), store).get_or_create(
+        "+15550003333", "imessage"
+    )
+    assert not path.exists()
+
+
+async def test_an_imessage_row_that_predates_seeding_is_not_seeded(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("+15550005555", "imessage")
+    manager = make_manager(FakeProvider([]), store)
+    await manager.get_or_create("+15550005555", "imessage")
+    assert not (session_dir("+15550005555") / INSTRUCTIONS_FILE).exists()
+
+
+@pytest.mark.parametrize("template", [None, b"\xff\xfe not utf-8"])
+async def test_an_unreadable_template_skips_seeding_and_the_thread_still_starts(
+    store: MessageStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    template: bytes | None,
+) -> None:
+    if template is not None:
+        path = tmp_path / "core-sessions" / "imessage" / INSTRUCTIONS_FILE
+        path.parent.mkdir(parents=True)
+        path.write_bytes(template)
+    monkeypatch.setattr("chief.agent.manager.code_dir", lambda: tmp_path)
+    manager = make_manager(FakeProvider([text_turn("hi")]), store)
+    phone = await manager.get_or_create("+15550006666", "imessage")
+    result = await phone.run_turn("hi", noop_delta, sender="owner")
+    assert result.text == "hi"
+    assert not (session_dir("+15550006666") / INSTRUCTIONS_FILE).exists()
 
 
 @pytest.mark.parametrize(
