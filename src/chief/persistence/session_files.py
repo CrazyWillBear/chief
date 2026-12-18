@@ -1,5 +1,7 @@
 """Per-thread files under ``data/sessions/<thread>/``.
 
+styleguide: file-length — one cohesive per-thread file store.
+
 ``Settings.yaml`` holds the thread's settings and is cached per process.
 ``Instructions.md`` holds the session's own instructions and is read fresh on
 every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``.
@@ -7,8 +9,8 @@ every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``.
 Keys: ``model`` (a model override) and ``mcp`` (``shown`` and ``hidden`` glob
 lists, read when the session is created, so a hand edit applies after a
 restart). The thread key is percent-encoded into the directory name so no key
-can name a path outside the root; capitals are escaped as well so keys that differ only by
-case stay distinct on a case-insensitive disk. A bad file never breaks a
+can name a path outside the root; capitals are escaped as well so keys that
+differ only by case stay distinct on a case-insensitive disk. A bad file never breaks a
 thread: it is ignored or cut, and the owner is told once (``take_problem``).
 """
 
