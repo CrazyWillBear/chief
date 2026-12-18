@@ -207,6 +207,37 @@ async def test_hand_edited_files_never_crash_a_turn(
     assert "<soul>" not in provider.calls[0][0]["content"]
 
 
+async def test_default_readers_read_the_owner_files_each_turn(
+    store: MessageStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No reader injected: the production default reads data/memory/ from the
+    # cwd, so a disk edit to either file shows up on the next turn.
+    monkeypatch.chdir(tmp_path)
+    memory = tmp_path / "data" / "memory"
+    memory.mkdir(parents=True)
+    (memory / "Soul.md").write_text("I am candid.")
+    (memory / "Instructions.md").write_text("No em dashes.")
+    provider = FakeProvider([text_turn("a"), text_turn("b")])
+    manager = SessionManager(
+        provider=provider,
+        tools_factory=lambda thread, channel: ToolRegistry(),
+        store=store,
+        default_model="test-model",
+        system_prompt="test system prompt",
+        max_concurrent=4,
+    )
+    session = await manager.get_or_create("cli:t", "cli")
+
+    await session.run_turn("one", noop_delta, sender="owner")
+    first = provider.calls[0][0]["content"]
+    assert "<soul>\nI am candid.\n</soul>" in first
+    assert "<instructions>\nNo em dashes.\n</instructions>" in first
+
+    (memory / "Soul.md").write_text("I am blunt.")
+    await session.run_turn("two", noop_delta, sender="owner")
+    assert "<soul>\nI am blunt.\n</soul>" in provider.calls[1][0]["content"]
+
+
 async def test_a_threads_effort_reaches_its_calls_and_survives_restart(
     store: MessageStore,
 ) -> None:
