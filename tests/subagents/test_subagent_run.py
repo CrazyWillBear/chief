@@ -105,7 +105,7 @@ async def test_an_exhausted_budget_stops_a_run_or_downgrades_it(
     assert reports[0].startswith("stopped: budget exhausted")
 
     provider = FakeProvider([text_turn("cheap answer")])
-    run = make_run()
+    run = make_run(agent=replace(AGENT, model="pinned", effort="high"))
     deps = RunDeps(
         provider,
         lambda: "m",
@@ -190,3 +190,13 @@ async def test_a_run_with_its_own_model_ignores_the_live_default() -> None:
         run, RunTools(ToolRegistry(), run), deps, lambda _r, _t: None, lambda: 60
     )
     assert provider.models == ["pinned"]
+
+
+async def test_a_run_sends_its_agent_effort_on_every_call() -> None:
+    provider = FakeProvider([text_turn("ok")])
+    run = make_run(agent=replace(AGENT, effort="high"))
+    deps = RunDeps(provider, lambda: "n", asyncio.Semaphore(1))
+    await drive(
+        run, RunTools(ToolRegistry(), run), deps, lambda _r, _t: None, lambda: 60
+    )
+    assert [s.effort for s in provider.samplings] == ["high"]

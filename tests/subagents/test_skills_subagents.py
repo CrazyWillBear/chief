@@ -193,14 +193,20 @@ async def test_filtered_tools_hides_and_blocks(tmp_path: Path) -> None:
     assert blocked == "error: tool 'hidden' not allowed for this agent"
 
 
+DEFAULT_MODEL = "default-model"
+
+
 def spawn_registry(
-    tmp_path: Path, provider: FakeProvider, post_tool: PostTool | None = None
+    tmp_path: Path,
+    provider: FakeProvider,
+    post_tool: PostTool | None = None,
+    model_aliases: frozenset[str] = frozenset(),
 ) -> ToolRegistry:
     """A registry with spawn_agent over a real pool whose runs get the echo
     tools (ungated here; the gated path is covered in test_subagents_async)."""
     registry = echo_registry()
     deps = RunDeps(
-        provider, lambda: "default-model", asyncio.Semaphore(2), post_tool=post_tool
+        provider, lambda: DEFAULT_MODEL, asyncio.Semaphore(2), post_tool=post_tool
     )
     pool = SubagentPool(
         deps,
@@ -209,7 +215,13 @@ def spawn_registry(
         AuditLog(tmp_path / "audit.jsonl"),
         60.0,
     )
-    register_spawn_tool(registry, make_agents(tmp_path), pool)
+    register_spawn_tool(
+        registry,
+        make_agents(tmp_path),
+        pool,
+        model_aliases=model_aliases,
+        default_model=lambda: DEFAULT_MODEL,
+    )
     return registry
 
 
@@ -362,3 +374,101 @@ def test_spawn_spec_says_name_defaults_to_general(tmp_path: Path) -> None:
     registry = spawn_registry(tmp_path, FakeProvider([]))
     spec = next(s for s in registry.specs() if s.name == "spawn_agent")
     assert "defaults to `general`" in spec.description
+
+
+def test_spawn_spec_documents_model_and_effort(tmp_path: Path) -> None:
+    registry = spawn_registry(tmp_path, FakeProvider([]))
+    spec = next(s for s in registry.specs() if s.name == "spawn_agent")
+    assert {"model", "effort"} <= set(spec.parameters["properties"])
+    assert "`model` and `effort` override the agent file's values" in spec.description
+
+
+PINNED_MD = """---
+name: pinned
+description: Runs on a pinned model and effort.
+model: a/b
+effort: low
+---
+You are pinned. Answer tersely.
+"""
+
+
+def spawn_call(**arguments: object) -> ToolCall:
+    return ToolCall(
+        id="1",
+        name="spawn_agent",
+        arguments={"task": "t", "wait": True, **arguments},
+    )
+
+
+async def test_a_spawn_model_overrides_the_agent_file_model(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
+    result = await registry.dispatch(spawn_call(name="pinned", model="x/y"), CONTEXT)
+    assert result == "ok"
+    assert provider.models == ["x/y"]
+
+
+async def test_a_configured_alias_is_a_valid_spawn_model(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider, model_aliases=frozenset({"x"}))
+    await registry.dispatch(spawn_call(name="researcher", model="x"), CONTEXT)
+    assert provider.models == ["x"]
+
+
+async def test_no_spawn_model_uses_the_agent_file_model(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
+    await registry.dispatch(spawn_call(name="pinned"), CONTEXT)
+    assert provider.models == ["a/b"]
+
+
+async def test_no_model_anywhere_uses_the_live_default(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    await registry.dispatch(spawn_call(name="researcher"), CONTEXT)
+    assert provider.models == [DEFAULT_MODEL]
+
+
+async def test_a_spawn_effort_reaches_the_provider(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    await registry.dispatch(spawn_call(name="researcher", effort="high"), CONTEXT)
+    assert provider.samplings[0].effort == "high"
+
+
+async def test_the_agent_file_effort_applies_without_a_spawn_effort(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
+    await registry.dispatch(spawn_call(name="pinned"), CONTEXT)
+    assert provider.samplings[0].effort == "low"
+
+
+async def test_a_spawn_effort_beats_the_agent_file_effort(tmp_path: Path) -> None:
+    provider = FakeProvider([text_turn("ok")])
+    registry = spawn_registry(tmp_path, provider)
+    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
+    await registry.dispatch(spawn_call(name="pinned", effort="high"), CONTEXT)
+    assert provider.samplings[0].effort == "high"
+
+
+async def test_an_unknown_spawn_model_is_refused_before_any_run(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider([])
+    registry = spawn_registry(tmp_path, provider, model_aliases=frozenset({"x"}))
+    for bad in ("bogus", "   "):
+        result = await registry.dispatch(
+            spawn_call(name="researcher", model=bad), CONTEXT
+        )
+        assert result.startswith("error: ")
+    assert provider.models == []
+    listing = await registry.dispatch(
+        ToolCall(id="2", name="spawn_agent", arguments={"action": "list"}), CONTEXT
+    )
+    assert listing == "no subagents running"

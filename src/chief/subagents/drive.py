@@ -96,6 +96,7 @@ async def drive(
                     result = await run_turn(
                         provider=deps.provider,
                         model=model,
+                        effort=run.agent.effort,
                         messages=run.messages,
                         tools=tools,
                         on_delta=_drop_delta,
