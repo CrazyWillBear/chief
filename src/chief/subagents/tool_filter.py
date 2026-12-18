@@ -1,4 +1,6 @@
-"""Subagent tool filters: a profile plus allow/deny globs, resolved to a predicate.
+"""A subagent's tool layers: its filters, and the scope its gated tools run in.
+
+``resolve_tool_filter`` turns a profile plus allow/deny globs into a predicate.
 
 A tool is admitted when the profile admits it (``readonly``: its spec is
 ``read_only``; a configured profile: its ``allow`` globs, empty meaning all),
@@ -12,7 +14,8 @@ from collections.abc import Callable, Mapping, Sequence
 
 from chief.config import ToolProfile
 from chief.config.coerce_profiles import READONLY, list_problem
-from chief.provider.base import ToolSpec
+from chief.provider.base import ToolCall, ToolSpec
+from chief.tools import FilteredDispatcher, ToolContext, ToolDispatcher
 from chief.tools.registry import matches
 
 ToolFilter = Callable[[ToolSpec], bool]
@@ -20,6 +23,57 @@ ToolFilter = Callable[[ToolSpec], bool]
 
 class ToolFilterError(ValueError):
     """An allow/deny conflict, an unknown profile, or a denied ``send_msg``."""
+
+
+SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update"})
+
+
+class FilteredTools(FilteredDispatcher):
+    """A ToolDispatcher restricted by layered filters (spawn always excluded).
+
+    A tool must pass every layer — an agent file's filter, then a spawn's — so
+    a later layer can only narrow. For a detached subagent, ``send_msg`` is
+    always allowed (else a filtered agent could never reach its parent) and
+    ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec.
+    """
+
+    refusal = "error: tool '{name}' not allowed for this agent"
+
+    def __init__(
+        self,
+        inner: ToolDispatcher,
+        admits: Sequence[ToolFilter] = (),
+        subagent: bool = False,
+    ) -> None:
+        """Restrict a dispatcher to what every filter admits.
+
+        Args:
+            inner: The dispatcher being filtered.
+            admits: The filter layers; none admits every tool.
+            subagent: True for a detached subagent, which always gets
+                ``send_msg`` and never ``restart`` or ``update``.
+        """
+        super().__init__(inner)
+        self._admits = tuple(admits)
+        self._always = frozenset({"send_msg"}) if subagent else frozenset()
+        self._never = SUBAGENT_NEVER if subagent else frozenset({"spawn_agent"})
+
+    def allowed(self, name: str) -> bool:
+        """Whether every filter layer admits a tool.
+
+        Args:
+            name: The tool's name.
+
+        Returns:
+            False for a never-tool or one a layer refuses. A name with no
+            registered spec passes, for the inner dispatcher to refuse.
+        """
+        if name in self._never:
+            return False
+        if name in self._always:
+            return True
+        spec = next((s for s in self._inner.specs() if s.name == name), None)
+        return spec is None or all(admits(spec) for admits in self._admits)
 
 
 def resolve_tool_filter(
@@ -64,3 +118,46 @@ def resolve_tool_filter(
         )
 
     return admits
+
+
+class SubagentScope:
+    """The registry under a subagent's gate.
+
+    The gate uses the run's context (parent + run id) for cards and audit; only
+    ``send_msg`` and MCP tools (an opted-in server must see the parent's
+    session) receive it. Native tools run context-free: a subagent must not
+    move its parent's shell cwd, switch its model, or schedule as it. Only a
+    network grant crosses to them, as the directory alone.
+    """
+
+    def __init__(self, inner: ToolDispatcher) -> None:
+        """Wrap a registry for a subagent run.
+
+        Args:
+            inner: The shared tool registry.
+        """
+        self._inner = inner
+
+    def specs(self) -> list[ToolSpec]:
+        """List the underlying registry's tool specs.
+
+        Returns:
+            The specs of every registered tool.
+        """
+        return self._inner.specs()
+
+    async def dispatch(self, call: ToolCall, context: ToolContext | None = None) -> str:
+        """Run a tool call, passing the context only to ``send_msg`` and MCP tools.
+
+        Args:
+            call: The tool call the model made.
+            context: The run's context; for every other tool dropped, or cut
+                down to its network grant.
+
+        Returns:
+            The tool's result.
+        """
+        if call.name != "send_msg" and not call.name.startswith("mcp_"):
+            cwd = None if context is None else context.network_cwd
+            context = None if cwd is None else ToolContext("", "", network_cwd=cwd)
+        return await self._inner.dispatch(call, context)

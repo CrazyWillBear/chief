@@ -10,6 +10,7 @@ import pytest
 
 from chief.adapters.base import Message
 from chief.audit import AuditLog
+from chief.config import ToolProfile
 from chief.home import code_dir
 from chief.hooks.posttool import PostTool
 from chief.provider.base import Completion, ToolCall, ToolSpec
@@ -22,6 +23,7 @@ from chief.subagents import (
 )
 from chief.subagents.drive import RunDeps
 from chief.subagents.pool import SubagentPool
+from chief.subagents.tool_filter import ToolFilter, resolve_tool_filter
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, text_turn
 
@@ -336,7 +338,7 @@ def test_agent_registry_reads_effort_and_its_yaml_off(tmp_path: Path) -> None:
 
 
 async def test_filtered_tools_hides_and_blocks(tmp_path: Path) -> None:
-    filtered = FilteredTools(echo_registry(), ("echo",))
+    filtered = FilteredTools(echo_registry(), (only("echo"),))
     assert [s.name for s in filtered.specs()] == ["echo"]
     blocked = await filtered.dispatch(ToolCall(id="1", name="hidden", arguments={}))
     assert blocked == "error: tool 'hidden' not allowed for this agent"
@@ -350,6 +352,7 @@ def spawn_registry(
     provider: FakeProvider,
     post_tool: PostTool | None = None,
     model_aliases: frozenset[str] = frozenset(),
+    tool_profiles: dict[str, ToolProfile] | None = None,
 ) -> ToolRegistry:
     """A registry with spawn_agent over a real pool whose runs get the echo
     tools (ungated here; the gated path is covered in test_subagents_async)."""
@@ -370,6 +373,7 @@ def spawn_registry(
         pool,
         model_aliases=model_aliases,
         default_model=lambda: DEFAULT_MODEL,
+        tool_profiles=tool_profiles or {},
     )
     return registry
 
@@ -382,13 +386,34 @@ async def test_filtered_tools_always_lets_a_subagent_reach_its_parent() -> None:
     registry.register(
         Tool(ToolSpec(name="send_msg", description=".", parameters={}), _ok)
     )
-    filtered = FilteredTools(registry, ("echo",), subagent=True)
+    filtered = FilteredTools(registry, (only("echo"),), subagent=True)
     assert [s.name for s in filtered.specs()] == ["echo", "send_msg"]
-    assert [s.name for s in FilteredTools(registry, ("echo",)).specs()] == ["echo"]
+    assert [s.name for s in FilteredTools(registry, (only("echo"),)).specs()] == [
+        "echo"
+    ]
 
 
 async def _ok() -> str:
     return "ok"
+
+
+def only(*names: str) -> ToolFilter:
+    return resolve_tool_filter(None, names, (), {})
+
+
+async def test_filtered_tools_layers_admit_only_what_every_layer_admits() -> None:
+    registry = echo_registry()
+    for name in ("send_msg", "restart"):
+        registry.register(
+            Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
+        )
+    wide = resolve_tool_filter(None, ("echo", "hidden", "restart"), (), {})
+    narrow = resolve_tool_filter(None, (), ("hidden",), {})
+    filtered = FilteredTools(registry, (wide, narrow), subagent=True)
+    # send_msg is always admitted, restart never, whatever the layers say.
+    assert [s.name for s in filtered.specs()] == ["echo", "send_msg"]
+    refused = await filtered.dispatch(ToolCall(id="1", name="hidden", arguments={}))
+    assert refused == "error: tool 'hidden' not allowed for this agent"
 
 
 async def test_a_subagent_can_never_restart_or_revert_the_daemon() -> None:
@@ -399,12 +424,12 @@ async def test_a_subagent_can_never_restart_or_revert_the_daemon() -> None:
         registry.register(
             Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
         )
-    filtered = FilteredTools(registry, None, subagent=True)
+    filtered = FilteredTools(registry, (), subagent=True)
     assert [s.name for s in filtered.specs()] == ["echo", "hidden"]
     for name in ("restart", "update"):
         refused = await filtered.dispatch(ToolCall(id="1", name=name, arguments={}))
         assert refused == f"error: tool '{name}' not allowed for this agent"
-    allowlisted = FilteredTools(registry, ("restart", "update"), subagent=True)
+    allowlisted = FilteredTools(registry, (only("restart", "update"),), subagent=True)
     assert allowlisted.specs() == []
 
 

@@ -737,7 +737,7 @@ RESEARCHER = AgentDef(
     name="researcher",
     description=".",
     system_prompt="Go.",
-    tools=None,
+    tools=(),
     model=None,
 )
 
