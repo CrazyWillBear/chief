@@ -3,7 +3,8 @@
 styleguide: file-length — one cohesive per-thread file store.
 
 ``Settings.yaml`` holds the thread's settings, cached until the file's mtime or
-size changes, so a write never reverts a hand edit.
+size changes, so a write never reverts a hand edit; one over
+``SETTINGS_MAX_CHARS`` is ignored whole.
 ``Instructions.md`` holds the session's own instructions and is read fresh on
 every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``.
 
@@ -36,6 +37,8 @@ SETTINGS_FILE = "Settings.yaml"
 INSTRUCTIONS_FILE = "Instructions.md"
 # The most of a session's Instructions.md that reaches the prompt.
 SESSION_INSTRUCTIONS_MAX_CHARS = 8000
+# A longer Settings.yaml is ignored whole: YAML cut short is not YAML.
+SETTINGS_MAX_CHARS = 8000
 # Every known setting but mcp is a non-empty string; _load ignores any other value.
 KNOWN_KEYS = frozenset({"model", "effort", "mcp"})
 MCP_LISTS = ("shown", "hidden")
@@ -292,10 +295,14 @@ class SessionFiles:
         reasons: list[str] = []
         loaded: dict[str, object] = {}
         try:
-            raw = yaml.safe_load(read_no_link(path))
+            data = read_no_link(path).decode("utf-8")
+            if len(data) > SETTINGS_MAX_CHARS:
+                reasons = [f"over the {SETTINGS_MAX_CHARS}-char cap"]
+                data = ""
+            raw = yaml.safe_load(data)
         except FileNotFoundError:
             return {}
-        except OSError as error:
+        except (OSError, UnicodeDecodeError) as error:
             raw, reasons = None, [_unreadable(error)]
         except yaml.YAMLError:
             raw, reasons = None, ["not valid YAML"]

@@ -15,6 +15,7 @@ from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     SESSION_INSTRUCTIONS_MAX_CHARS,
     SETTINGS_FILE,
+    SETTINGS_MAX_CHARS,
     SessionFiles,
     session_dir,
     sweep_orphans,
@@ -512,3 +513,15 @@ def test_a_set_keeps_a_hand_edit_made_since_the_file_was_cached(
     assert files.effort("cli:t") == "high"
     files.set("cli:t", "model", "b")
     assert yaml.safe_load(path.read_bytes()) == {"model": "b", "effort": "high"}
+
+
+def test_an_oversize_settings_file_is_ignored_with_one_notice(tmp_path: Path) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    padding = "#" * SETTINGS_MAX_CHARS
+    (path / SETTINGS_FILE).write_text(f"model: opus\n{padding}\n")
+    files = SessionFiles(tmp_path)
+    assert files.model("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None and f"{SETTINGS_MAX_CHARS}-char cap" in problem
+    assert files.take_problem("cli:t") is None
