@@ -429,24 +429,35 @@ wakes withheld, tool results bannered) — loud, not silent.
 Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 `description`, `system_prompt`, `tools | None` (None = every tool minus spawn),
-`model | None`.
+`model | None`, `effort | None`.
 
 `spawn_agent` (PRD #308) folds `action=spawn|list|cancel`:
 
-- **spawn** (`name`, `task`, `wait`) starts a `SubagentRun` in the
-  `SubagentPool` and returns `spawned sub:<parent>:<hex> (<name>)` at once. Its
+- **spawn** (`name`, `task`, `wait`, `model`, `effort`) starts a `SubagentRun` in
+  the `SubagentPool` and returns `spawned sub:<parent>:<hex> (<name>)` at once. Its
   messages are `PREAMBLE` + the definition prompt, then the task. `name` defaults
   to `general` (`DEFAULT_AGENT`, seeded from `core-agents/`; see EXTENDING.md).
   Unknown names, or a `general` the owner deleted, return an error listing the
   known agents. `wait=true` blocks until the result —
   or returns early with `subagent X asks: … — still running, reply with
   send_msg(to=X)` on the run's first question, after which it is async.
+  **Model and effort** precedence: the spawn's `model`/`effort`, then the agent
+  file's `model`/`effort`, then the live default model (a run with neither
+  effort sends the alias's level, else medium). A spawn
+  `model` is checked with the `/model` rules (`validate_model_name`: a configured
+  alias, the default, or a `vendor/model` name) and an unknown one returns
+  `error: …` before any run starts; there is no approval card. A file's `model`
+  is not re-checked. `effort` is passed through unvalidated, like `/effort`; a
+  model that refuses it is handled by the provider's refusal path (see
+  CONFIG.md). An alias's own `effort: off` still sends none. The budget
+  downgrade wins over every override once the budget is spent.
 - **list** / **cancel** are scoped to the caller's own runs; a cancel waits for
   the run to wind down and the parent is told `cancelled by parent`. The owner's
   `/tasks` and `/cancel <id>` cover every run (`cancelled by owner`).
 
 Lifecycle (`subagents/drive.py` `drive`): each turn is the standard
-`agent.loop.run_turn` on `definition.model or default_model`, with a no-op
+`agent.loop.run_turn` on `definition.model or default_model` with its
+`definition.effort`, with a no-op
 `on_delta`, the core `post_tool` screen, the run's inbox as the loop's `drain`,
 and `stop` once `finish` was called. Cost is recorded under `subagent:<name>`
 per model call (`on_usage`), so a cancelled or failed turn's spend still counts.

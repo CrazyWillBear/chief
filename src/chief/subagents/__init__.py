@@ -1,20 +1,24 @@
 """Subagents: named agent definitions, their tool filter, and the spawn tool.
 
 A definition is a markdown file in the agents dir (YAML frontmatter: name,
-description, optional tools allowlist and model; body: its system prompt).
+description, optional tools allowlist, model and effort; body: its system
+prompt).
 A spawn with no ``name`` runs ``DEFAULT_AGENT``, the seeded ``general``. A spawn
 starts a detached run (``chief.subagents.pool``) that talks to its
 parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
 can never spawn further subagents.
 """
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
+from chief.config import OFF
 from chief.provider.base import ToolCall, ToolSpec
+from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.tools import (
     FilteredDispatcher,
     Tool,
@@ -53,6 +57,7 @@ class AgentDef:
     system_prompt: str
     tools: tuple[str, ...] | None  # None = every tool (minus spawn)
     model: str | None
+    effort: str | None = None
 
 
 class AgentRegistry:
@@ -99,7 +104,15 @@ def _parse(path: Path) -> AgentDef | None:
         system_prompt=body.strip(),
         tools=tuple(tools) if tools else None,
         model=meta.get("model"),
+        effort=_effort(meta.get("effort")),
     )
+
+
+def _effort(raw: object) -> str | None:
+    # YAML reads a bare `off` as False, which is the owner's "send none".
+    if raw is False:
+        return OFF
+    return str(raw) if raw else None
 
 
 SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update"})
@@ -202,7 +215,8 @@ _SPAWN_SPEC = ToolSpec(
         "send_msg(to=<its id>). With `wait`=true the call blocks and returns "
         "the result instead, or returns early with the subagent's first "
         "question, after which it runs on async. action=list shows your "
-        "running subagents; action=cancel needs `id` and stops one of them."
+        "running subagents; action=cancel needs `id` and stops one of them. "
+        "`model` and `effort` override the agent file's values for this spawn."
     ),
     parameters={
         "type": "object",
@@ -211,6 +225,8 @@ _SPAWN_SPEC = ToolSpec(
             "name": {"type": "string", "description": "agent name; default general"},
             "task": {"type": "string"},
             "wait": {"type": "boolean"},
+            "model": {"type": "string", "description": "spawn: validated like /model"},
+            "effort": {"type": "string", "description": "spawn: reasoning effort"},
             "id": {"type": "string", "description": "cancel: the subagent id"},
         },
     },
@@ -218,7 +234,11 @@ _SPAWN_SPEC = ToolSpec(
 
 
 def register_spawn_tool(
-    registry: ToolRegistry, agents: AgentRegistry, pool: "SubagentPool"
+    registry: ToolRegistry,
+    agents: AgentRegistry,
+    pool: "SubagentPool",
+    model_aliases: frozenset[str],
+    default_model: Callable[[], str],
 ) -> None:
     """Expose spawn_agent (spawn/list/cancel), scoped to the caller's own runs.
 
@@ -226,6 +246,9 @@ def register_spawn_tool(
         registry: Registry the tool is added to.
         agents: Source of the named subagent definitions.
         pool: Runs, lists and cancels the detached subagents.
+        model_aliases: Configured aliases a spawn's ``model`` may name.
+        default_model: The live default model, read at each spawn to validate
+            a ``model`` against.
     """
 
     async def spawn_agent(
@@ -234,6 +257,8 @@ def register_spawn_tool(
         name: str = "",
         task: str = "",
         wait: bool = False,
+        model: str = "",
+        effort: str = "",
         id: str = "",  # noqa: A002 - tool arg
     ) -> str:
         if context is None:
@@ -254,6 +279,18 @@ def register_spawn_tool(
         if definition is None:
             known = ", ".join(d.name for d in agents.scan()) or "none"
             return f"error: no agent named '{name}' (known: {known})"
+        if model:
+            try:
+                model = validate_model_name(
+                    model, aliases=model_aliases, default_model=default_model()
+                )
+            except UnknownModelError as exc:
+                return f"error: {exc}"
+        definition = replace(
+            definition,
+            model=model or definition.model,
+            effort=effort or definition.effort,
+        )
         return await pool.spawn(parent, context.channel, definition, task, wait)
 
     registry.register(Tool(_SPAWN_SPEC, spawn_agent, wants_context=True))

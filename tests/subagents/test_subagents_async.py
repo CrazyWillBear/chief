@@ -168,6 +168,34 @@ async def test_a_subagent_spawned_after_a_global_change_runs_on_the_new_default(
         assert models == ["big/model"]
 
 
+async def test_a_spawn_model_and_effort_reach_the_subagent_through_boot(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")])
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route(
+        "SPAWN-PINNED",
+        [spawn(model="vendor/pick", effort="high"), text_turn("spawned it")],
+    )
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        cli,
+        _ticks,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-PINNED"))
+        await until(lambda: "the answer is 42" in chief_said(cli))
+        subcalls = [
+            (m, s.effort)
+            for c, m, s in zip(
+                provider.calls, provider.models, provider.samplings, strict=True
+            )
+            if SUB_PROMPT in json.dumps(c)
+        ]
+        assert subcalls == [("vendor/pick", "high")]
+
+
 async def test_question_answer_then_finish(tmp_path: Path, sock_path: Path) -> None:
     resume = asyncio.Event()  # pins the result to after the parent's answer turn
     provider = FakeProvider([])

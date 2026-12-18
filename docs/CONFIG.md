@@ -177,7 +177,9 @@ Notes on specific keys:
   clears it, bare `/effort` says what is sent; the agent's `session` create
   `effort` seeds it on a new thread), then the alias's level, then
   `medium`. Background calls (compaction, classifiers, the screen) have no
-  thread level. Wire: the `openai` kind sends a top-level `reasoning_effort`,
+  thread level. A subagent run has none either: its level is the spawn's
+  `effort` or its agent file's `effort`, and it does not inherit the parent
+  thread's `/effort`. Wire: the `openai` kind sends a top-level `reasoning_effort`,
   the `anthropic` kind `output_config.effort`.
 - **A refused setting turns itself off.** On an HTTP 400 whose error message
   names `reasoning_effort`, `output_config`, `effort` or `reasoning` as a word,

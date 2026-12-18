@@ -141,7 +141,8 @@ def register_native_tools(
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         shell_guards: Guards the ``shell`` tool consults.
         model_aliases: Configured ``provider_aliases`` keys that
-            ``switch_model`` and ``session`` create validate against.
+            ``switch_model``, ``session`` and ``spawn_agent``'s ``model``
+            validate against.
         ask: Approval-card path the ``schedule`` tool raises for command
             schedules and ``session`` for a hide-list change; without it,
             both are refused.
@@ -184,4 +185,10 @@ def register_native_tools(
     if router is not None:
         register_send_msg_tool(registry, router)
     if pool is not None:
-        register_spawn_tool(registry, AgentRegistry(agents_dir), pool)
+        register_spawn_tool(
+            registry,
+            AgentRegistry(agents_dir),
+            pool,
+            model_aliases=model_aliases,
+            default_model=lambda: manager.default_model,
+        )
