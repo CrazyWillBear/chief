@@ -6,6 +6,7 @@ carries only the one-liners; the agent pulls a skill's full body via the
 load_skill tool.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,9 @@ from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolRegistry
 
 logger = logging.getLogger(__name__)
+
+# How often the poller checks the skills directory for a changed SKILL.md.
+SKILLS_POLL_SECONDS = 5.0
 
 
 def _skill_files(root: Path) -> list[Path]:
@@ -130,6 +134,43 @@ class SkillLibrary:
 
     def _render(self) -> str:
         return "\n".join(f"- {s.name}: {s.description}" for s in self.scan())
+
+
+class SkillsPoller:
+    """Refreshes a shared SkillLibrary on a timer, so new skills need no restart."""
+
+    def __init__(self, library: SkillLibrary, interval: float | None = None) -> None:
+        """Set up the poller; nothing runs until :meth:`start`.
+
+        Args:
+            library: The library whose cached index each pass refreshes.
+            interval: Seconds between passes; ``SKILLS_POLL_SECONDS`` when omitted.
+        """
+        self._library = library
+        self._interval = SKILLS_POLL_SECONDS if interval is None else interval
+        self._task: asyncio.Task[None] | None = None
+
+    def start(self) -> None:
+        """Start the loop."""
+        self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        """Cancel the loop and wait for it to end."""
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                self._library.refresh()
+            except Exception:
+                # Keep the last good index and try again on the next pass.
+                logger.exception("skills refresh failed; keeping the last index")
+            await asyncio.sleep(self._interval)
 
 
 def validate(root: Path) -> list[str]:
