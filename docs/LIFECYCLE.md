@@ -272,6 +272,9 @@ and a tagged body built by `render_section`, and an empty or missing one is
 omitted. Each owner file is read by `read_owner_file`, which never raises. The
 session file is read by `SessionFiles.instructions` on every turn, with no
 cache. It is stripped and cut at 8000 chars, the cut ending with a marker line.
+The iMessage plain-text style note is not in the base prompt: a new iMessage
+thread's file is seeded with it when the thread's row is created, and it is
+never re-seeded after that.
 An over-cap, unreadable or non-UTF-8 file gives the thread one owner notice, on
 the turn that first reads it, and no repeat until the file reads clean again.
 Agent writes under `data/sessions/` are judged rather than housekeeping, so they
