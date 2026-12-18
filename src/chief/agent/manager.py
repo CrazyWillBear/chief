@@ -132,6 +132,12 @@ class SessionManager:
                 soul_reader=self._soul_reader,
                 instructions_reader=self._instructions_reader,
                 skills_reader=self._skills_reader,
+                session_instructions_reader=partial(
+                    self._files.instructions, thread_key
+                ),
+                session_instructions_path=str(
+                    self._files.instructions_path(thread_key)
+                ),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=await self._store.effort_override(thread_key),

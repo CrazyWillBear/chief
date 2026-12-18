@@ -384,7 +384,7 @@ version of core's.
 | Path | Contents |
 |---|---|
 | `chief.db` | sqlite sessions + transcripts; schema created at boot, **no migrations** |
-| `sessions/<thread>/` | per-thread files; `Settings.yaml` (key `model`) holds the thread's model override. Hand edits are read on the thread's first use after a restart; a bad file is ignored and the owner is told once |
+| `sessions/<thread>/` | per-thread files. `Settings.yaml` (key `model`) holds the thread's model override; hand edits are read on the thread's first use after a restart, and a bad file is ignored. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. Agent writes to either file are judged: an approval card, unless a saved rule or an approval hook decides. The owner is told once about a bad or oversize file |
 | `chief.sock` | unix socket for `chief-cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |

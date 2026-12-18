@@ -84,6 +84,8 @@ class Session:
         soul_reader: Callable[[], str] | None = None,
         instructions_reader: Callable[[], str] | None = None,
         skills_reader: Callable[[], str] | None = None,
+        session_instructions_reader: Callable[[], str] | None = None,
+        session_instructions_path: str | None = None,
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
@@ -117,6 +119,12 @@ class Session:
                 turn. Defaults to ``data/memory/Instructions.md``.
             skills_reader: Returns the skills index for the ``<skills>``
                 section; empty by default.
+            session_instructions_reader: Returns this session's own
+                ``Instructions.md`` text for its ``<session_instructions>``
+                section, read fresh each turn; empty by default.
+            session_instructions_path: Where this session's ``Instructions.md``
+                lives, named to the agent in the base prompt so it knows where
+                to write; no line is added when None.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Given the thread key and user text after every turn,
@@ -148,6 +156,8 @@ class Session:
             read_owner_file, INSTRUCTIONS_PATH
         )
         self._read_skills = skills_reader or (lambda: "")
+        self._read_session_instructions = session_instructions_reader or (lambda: "")
+        self._session_instructions_path = session_instructions_path
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
@@ -537,6 +547,7 @@ class Session:
             base=self._base_system(),
             soul_reader=self._read_soul,
             instructions_reader=self._read_instructions,
+            session_instructions_reader=self._read_session_instructions,
             skills_reader=self._read_skills,
             hooks=self._hooks,
             turn=turn,
@@ -546,7 +557,7 @@ class Session:
         )
 
     def _base_system(self) -> str:
-        """Add the thread's origin channel to the base prompt."""
+        """Add the thread's origin channel and instructions path to the base prompt."""
         prompt = self._system_prompt
         if self._origin_channel:
             prompt = (
@@ -555,6 +566,12 @@ class Session:
             )
             if self._origin_channel == "imessage":
                 prompt = f"{prompt}\n\n{IMESSAGE_STYLE_NOTE}"
+        # Named even before the file exists, so the agent knows where to write.
+        if self._session_instructions_path:
+            prompt = (
+                f"{prompt}\n\nThis session's instructions file: "
+                f"{self._session_instructions_path}"
+            )
         return prompt
 
     async def _maybe_compact(
@@ -592,8 +609,9 @@ class Session:
     def _static_overhead(self) -> int:
         """Estimate the tokens every call carries beyond the transcript."""
         # Chars/4 of the system prompt and tool specs. The soul, instructions,
-        # skills and hook context are learned from the first turn's reported
-        # size (reading them here would consume a stateful reader).
+        # session instructions, skills and hook context are learned from the
+        # first turn's reported size (reading them here would consume a
+        # stateful reader).
         specs = json.dumps(
             [
                 {"n": t.name, "d": t.description, "p": t.parameters}
