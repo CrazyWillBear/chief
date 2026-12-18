@@ -54,6 +54,9 @@ class SkillLibrary:
             root: Directory whose subdirectories each hold a SKILL.md.
         """
         self._root = root
+        # What the cached index was built from; None until the first refresh.
+        self._fingerprint: dict[Path, tuple[int, int]] | None = None
+        self._index = ""
 
     def scan(self) -> list[Skill]:
         """Parse every skill under the directory.
@@ -83,12 +86,49 @@ class SkillLibrary:
         """Build the progressive-disclosure index for the ``<skills>`` section.
 
         The section's intro line carries the instructions for using it, so this
-        is only the bare index.
+        is only the bare index. It reads the cache that :meth:`refresh` keeps,
+        filling it on the first call.
 
         Returns:
             One ``- name: description`` line per skill, joined by newlines, or
             an empty string when there are none.
         """
+        if self._fingerprint is None:
+            self.refresh()
+        return self._index
+
+    def refresh(self) -> bool:
+        """Rebuild the cached index if any SKILL.md was added, edited or removed.
+
+        Returns:
+            True when the index was rebuilt, False when nothing changed.
+        """
+        # ponytail: a ~5 s stat poll is the ceiling: a new skill can take up to
+        # one interval to show, and every pass stats each SKILL.md. A filesystem
+        # watcher (watchdog) can replace the poll behind this "changed since last
+        # check" call without touching callers.
+        fingerprint = self._stat_files()
+        if fingerprint == self._fingerprint:
+            return False
+        # Build before assigning, so a render that raises leaves the change unconsumed.
+        index = self._render()
+        self._fingerprint = fingerprint
+        self._index = index
+        return True
+
+    def _stat_files(self) -> dict[Path, tuple[int, int]]:
+        """Stat every SKILL.md by path, as ``(mtime_ns, size)``."""
+        stats: dict[Path, tuple[int, int]] = {}
+        for skill_file in _skill_files(self._root):
+            try:
+                info = skill_file.stat()
+            except OSError:
+                # Removed since the glob; the next pass no longer lists it.
+                continue
+            stats[skill_file] = (info.st_mtime_ns, info.st_size)
+        return stats
+
+    def _render(self) -> str:
         return "\n".join(f"- {s.name}: {s.description}" for s in self.scan())
 
 
