@@ -18,6 +18,7 @@ import httpx
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.entrypoint import report_restart
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.restart.notice import RestartNotice, write_restart_notice
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
@@ -135,6 +136,26 @@ async def test_cron_wake_into_a_stranger_thread_sends_nothing(
         assert "hi there" in await assistant_texts(app, STRANGER)
     finally:
         await shutdown(app, streams)
+
+
+async def test_a_bad_settings_file_on_a_quiet_thread_reaches_the_owner_once(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    async with running(tmp_path, sock_path, provider) as (app, device, web):
+        # After boot, whose sweep removes a folder with no session row.
+        folder = session_dir(STRANGER)
+        folder.mkdir(parents=True)
+        (folder / SETTINGS_FILE).write_text("model: [unclosed")
+        ticks = app.hub.listen()
+        for _ in range(2):
+            await app.dispatcher.handle(wake(STRANGER))
+            await next_frame(ticks, "tick", STRANGER)
+        assert device.sent == []
+        notices = [text for _thread, text in web.sent if SETTINGS_FILE in text]
+        assert len(notices) == 1
+        assert STRANGER in notices[0]
+        assert {thread for thread, _text in web.sent} == {"web:main"}
 
 
 async def test_owner_typing_into_a_stranger_thread_from_web_stays_quiet(

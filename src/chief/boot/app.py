@@ -176,7 +176,9 @@ async def _build_agent_core(
         inflight=inflight,
     )
     pointer = card_pointer(dispatcher, primary_target(config))
-    screen.outage.attach(owner_notifier(dispatcher, primary_target(config)))
+    notify_owner = owner_notifier(dispatcher, primary_target(config))
+    screen.outage.attach(notify_owner)
+    dispatcher.set_owner_notice(notify_owner)
     ask = approval_asker(dispatcher, gate.approvals, audience, pointer)
     park = approval_parker(
         dispatcher,

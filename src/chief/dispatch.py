@@ -35,13 +35,15 @@ death can't lose it; ``replay`` and ``hold`` serve the next boot's resume.
 Non-owner output rule (PRD #308): a turn in a thread whose surface reaches a
 non-owner (``audience`` says no) is *quiet* — no deltas, final text, notice,
 error or command reply reaches that adapter, whoever triggered the turn (a
-peer, monitor, cron, or the owner typing from the web). The hub frames still
+peer, monitor, cron, or the owner typing from the web); its notice goes to the
+owner's surfaces instead (``set_owner_notice``). The hub frames still
 fire, so the cockpit (always the owner) sees the turn. And only an owner's
 message ever answers an approval card.
 """
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from chief.adapters.base import OWNER, SYSTEM, Adapter, Message, Requeue
@@ -158,6 +160,7 @@ class Dispatcher:
         self._audience: Audience = audience or (lambda _channel, _thread: True)
         self._adapters: dict[str, Adapter] = {}
         self._commands: CommandRunner | None = None
+        self._owner_notice: Callable[[str], Awaitable[None]] | None = None
         self._inflight = inflight
         # Threads the boot is resuming: new messages wait behind the replay.
         self._held: dict[str, asyncio.Event] = {}
@@ -169,6 +172,14 @@ class Dispatcher:
             commands: The command runner consulted for every owner message.
         """
         self._commands = commands
+
+    def set_owner_notice(self, notify: Callable[[str], Awaitable[None]]) -> None:
+        """Attach where a quiet thread's notice goes instead of its own surface.
+
+        Args:
+            notify: Sends one notice to the owner's surfaces.
+        """
+        self._owner_notice = notify
 
     def register(self, adapter: Adapter) -> None:
         """Make an adapter reachable for outbound sends on its channel.
@@ -606,6 +617,9 @@ class Dispatcher:
                 await adapter.send(tk, result.text)
             if result.notice:
                 await adapter.send(tk, result.notice)
+        elif result.notice and self._owner_notice is not None:
+            # Every notice is the owner's, and a quiet thread can't carry it.
+            await self._owner_notice(f"thread {tk}: {result.notice}")
         # The cockpit shows what happened instead of an empty bubble.
         self._turn_end(message, "(no reply sent)" if result.silent else result.text)
 
