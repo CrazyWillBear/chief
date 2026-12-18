@@ -58,7 +58,8 @@ through the adapter named on the `Message` that started it.
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
   Per-thread settings live in `data/sessions/<percent-encoded thread>/Settings.yaml` (capitals escaped too, so case-only differences stay distinct on macOS)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
-  manager's live default.
+  manager's live default. The directory follows its thread: `/clear` keeps it,
+  deleting the thread removes it, and boot sweeps out any with no session row.
   A stored assistant message may carry a display-only `reasoning` key (the
   model's thinking, shown in the web UI). A stored user or tool message
   carries a `stamp` key beside its raw `content`:

@@ -382,7 +382,7 @@ a file is missing, or is still an unedited older version of core's.
 | Path | Contents |
 |---|---|
 | `chief.db` | sqlite sessions + transcripts; schema created at boot, **no migrations** |
-| `sessions/<thread>/` | per-thread files; `Settings.yaml` (key `model`) holds the thread's model override. Hand edits are read on the thread's first use after a restart; a bad file is ignored and the owner is told once |
+| `sessions/<thread>/` | per-thread files; `Settings.yaml` (key `model`) holds the thread's model override. Hand edits are read on the thread's first use after a restart; a bad file is ignored and the owner is told once. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row |
 | `chief.sock` | unix socket for `chief-cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
