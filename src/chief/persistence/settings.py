@@ -52,26 +52,6 @@ class SessionSettings:
         """
         return await self._row_value(thread_key, SessionRow.channel)
 
-    async def effort_override(self, thread_key: str) -> str | None:
-        """Look up the owner's per-thread reasoning effort (``/effort``).
-
-        Args:
-            thread_key: The thread's key.
-
-        Returns:
-            The level, or None when the thread uses its model's default.
-        """
-        return await self._row_value(thread_key, SessionRow.effort_override)
-
-    async def set_effort_override(self, thread_key: str, effort: str | None) -> None:
-        """Persist or clear the owner's per-thread reasoning effort.
-
-        Args:
-            thread_key: The thread's key; a thread with no row is ignored.
-            effort: The level, or None for the model's default.
-        """
-        await self._set_row_value(thread_key, SessionRow.effort_override, effort)
-
     async def stream_policy(self, thread_key: str) -> dict[str, Any] | None:
         """Look up a thread's persisted stream-policy override.
 

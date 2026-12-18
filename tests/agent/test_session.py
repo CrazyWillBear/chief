@@ -24,7 +24,7 @@ from chief.provider.base import (
 from chief.provider.sampling import SamplingPolicy
 from chief.restart.controller import RestartController
 from chief.tools import Tool, ToolRegistry
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
 from tests.provider.test_sampling import Backend, refuse_effort_except
 
 
@@ -245,6 +245,7 @@ async def test_a_threads_effort_reaches_its_calls_and_survives_restart(
     manager = make_manager(provider, store)
     await manager.set_effort("cli:t", "cli", "high")
     session = await manager.get_or_create("cli:t", "cli")
+    assert disk_settings("cli:t") == {"effort": "high"}
     await session.run_turn("hi", noop_delta, sender="owner")
     assert provider.samplings[0].effort == "high"
     resumed = await make_manager(FakeProvider([]), store).get_or_create("cli:t", "cli")
@@ -258,12 +259,13 @@ async def test_a_refused_thread_level_is_cleared_and_the_owner_told(
     policy = SamplingPolicy(backend, {}, lambda model, setting, alias: True)
     manager = make_manager(policy, store)
     await manager.set_effort("cli:t", "cli", "xhigh")
+    assert disk_settings("cli:t") == {"effort": "xhigh"}
     session = await manager.get_or_create("cli:t", "cli")
     result = await session.run_turn("hi", noop_delta, sender="owner")
     assert result.text == "ok"
     assert result.notice == "test-model rejected xhigh; using medium"
     assert session.effort is None
-    assert await store.effort_override("cli:t") is None
+    assert "effort" not in disk_settings("cli:t")
     await session.run_turn("again", noop_delta, sender="owner")
     assert [sent.effort for sent in backend.sent] == ["xhigh", "medium", "medium"]
 

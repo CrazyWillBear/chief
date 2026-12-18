@@ -78,26 +78,29 @@ async def test_init_schema_preserves_existing_rows(legacy_engine: AsyncEngine) -
     assert row.command is None
 
 
-async def test_a_sessions_table_from_before_effort_gains_it(tmp_path: Path) -> None:
+async def test_a_legacy_sessions_table_with_dropped_columns_still_inserts(
+    tmp_path: Path,
+) -> None:
     engine = make_engine(tmp_path / "old.db")
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 "CREATE TABLE sessions (thread_key VARCHAR NOT NULL PRIMARY KEY, "
                 "channel VARCHAR NOT NULL, model_override VARCHAR, "
-                "created_at DATETIME NOT NULL)"
+                "effort_override VARCHAR, created_at DATETIME NOT NULL)"
             )
         )
         await conn.execute(
-            text("INSERT INTO sessions VALUES ('cli:t', 'cli', NULL, '2026-01-01')")
+            text(
+                "INSERT INTO sessions VALUES ('cli:t', 'cli', NULL, NULL, '2026-01-01')"
+            )
         )
     await init_schema(engine)
     store = MessageStore(make_session_factory(engine))
-    assert await store.effort_override("cli:t") is None
-    await store.set_effort_override("cli:t", "high")
-    assert await store.effort_override("cli:t") == "high"
-    # The legacy model_override column is no longer mapped; inserts must cope.
+    # The legacy model_override and effort_override columns are no longer
+    # mapped; inserts must cope with them as nullable leftovers.
     assert await store.ensure_session("cli:new", "cli")
+    assert await store.channel("cli:t") == "cli"
     await engine.dispose()
 
 

@@ -90,6 +90,7 @@ class Session:
         on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
         default_model: Callable[[], str] | None = None,
         settings_problem: Callable[[], str | None] | None = None,
+        clear_effort: Callable[[], None] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -125,11 +126,13 @@ class Session:
                 read at call time so a changed default applies at once.
             settings_problem: Returns a pending settings-file problem to tell
                 the owner about (once), or None.
+            clear_effort: Removes the thread's stored effort (a refused level).
         """
         self.thread_key = thread_key
         self.model_override = model
         self._default_model = default_model
         self._settings_problem = settings_problem
+        self._clear_effort = clear_effort
         self.effort = effort
         self._provider = provider
         self._tools = tools
@@ -507,7 +510,8 @@ class Session:
             # Medium answered instead; keeping the level would cost every
             # later turn a refused call.
             self.effort = None
-            await self._store.set_effort_override(self.thread_key, None)
+            if self._clear_effort is not None:
+                self._clear_effort()
         notes = list(result.notes)
         if self._settings_problem is not None and (problem := self._settings_problem()):
             notes.append(problem)
