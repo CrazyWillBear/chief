@@ -2,7 +2,8 @@
 
 Six kinds, each an async callable a package registers under its name:
 
-- ``pre_turn`` ``(turn) -> str | None`` — context added to every turn
+- ``pre_turn`` ``(turn) -> str | None`` — context added to every turn, as a
+  user-role block just before the user's message, never saved
 - ``session_start`` ``(turn) -> str | None`` — context on a thread's first turn
 - ``post_turn`` ``(result, messages) -> None`` — observes a finished turn
 - ``post_tool`` ``(call, result) -> Annotate | Veto | None`` — screens a tool

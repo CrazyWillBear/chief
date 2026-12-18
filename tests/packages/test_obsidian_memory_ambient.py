@@ -319,11 +319,15 @@ async def test_accepted_hits_land_in_the_hook_block_as_pointers_not_content(
     session = await manager.get_or_create("cli:t", "cli")
     await session.run_turn("the roof leaks in the rain", noop_delta, sender="owner")
 
-    system = session_provider.calls[0][0]["content"]
-    assert '<hook source="obsidian-memory">' in system
-    assert "roof.md" in system
+    call = session_provider.calls[0]
+    # Recall rides as the user-role block just before the owner's message.
+    recall = call[-2]["content"]
+    assert call[-2]["role"] == "user"
+    assert recall.startswith('<hook source="obsidian-memory">')
+    assert "roof.md" in recall
+    assert "roof.md" not in call[0]["content"]
     # The pointer, not the payload: no sentence from the note's body.
-    assert "shingles above the north corner" not in system
+    assert "shingles above the north corner" not in str(call)
 
 
 def test_gate_payload_names_the_half_that_found_the_candidate() -> None:

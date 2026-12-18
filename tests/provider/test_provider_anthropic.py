@@ -365,3 +365,42 @@ def test_wire_merges_an_injected_user_message_into_the_result_turn() -> None:
             {"type": "text", "text": "[message m-2] again"},
         ],
     }
+
+
+def test_wire_merges_a_hook_block_into_the_user_turn() -> None:
+    # A pre_turn hook block rides as its own user message just before the
+    # user's; the Messages API refuses two user turns in a row, so they merge.
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "prompt"},
+        {"role": "user", "content": "<hook>recall</hook>"},
+        {"role": "user", "content": "hi"},
+    ]
+    body = to_anthropic_request("m", messages, [], max_tokens=10)
+    assert body["system"] == "prompt"
+    assert body["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "<hook>recall</hook>"},
+                {"type": "text", "text": "hi"},
+            ],
+        }
+    ]
+
+
+def test_wire_still_hoists_the_prompt_and_compaction_note() -> None:
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "prompt"},
+        {"role": "system", "content": "note"},
+        {"role": "user", "content": "earlier"},
+        {"role": "assistant", "content": "ok"},
+        {"role": "user", "content": "<hook>recall</hook>"},
+        {"role": "user", "content": "now"},
+    ]
+    body = to_anthropic_request("m", messages, [], max_tokens=10)
+    assert body["system"] == "prompt\n\nnote"
+    assert [t["role"] for t in body["messages"]] == ["user", "assistant", "user"]
+    assert body["messages"][2]["content"] == [
+        {"type": "text", "text": "<hook>recall</hook>"},
+        {"type": "text", "text": "now"},
+    ]

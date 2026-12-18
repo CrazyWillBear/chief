@@ -113,13 +113,13 @@ def _turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 turns.append({"role": "user", "content": [result]})
         elif message["role"] == "assistant" and message.get("tool_calls"):
             _add_assistant(turns, message)
-        elif message["role"] == "user" and turns and _is_result_turn(turns[-1]):
-            # A message injected mid-turn follows the tool results; the API
-            # refuses two consecutive user turns, so it joins theirs.
-            content = _blocks(message.get("content") or EMPTY_TURN)
-            if isinstance(content, str):
-                content = [{"type": "text", "text": content}]
-            turns[-1]["content"].extend(content)
+        elif message["role"] == "user" and turns and turns[-1]["role"] == "user":
+            # A message injected mid-turn follows the tool results, and a
+            # pre_turn hook block precedes the user's message; the API refuses
+            # two consecutive user turns, so the later one joins the earlier.
+            earlier = _as_blocks(turns[-1]["content"])
+            added = _as_blocks(_blocks(message.get("content") or EMPTY_TURN))
+            turns[-1]["content"] = [*earlier, *added]
         else:
             content = _blocks(message.get("content") or EMPTY_TURN)
             turns.append({"role": message["role"], "content": content})
@@ -133,10 +133,14 @@ def _add_assistant(turns: list[dict[str, Any]], message: dict[str, Any]) -> None
         return
     # chief's own approval_result call follows the model's last reply; the API
     # refuses two assistant turns in a row, so the call joins that one.
-    content = turns[-1]["content"]
+    turns[-1]["content"] = [*_as_blocks(turns[-1]["content"]), *blocks]
+
+
+def _as_blocks(content: Any) -> list[dict[str, Any]]:
+    """Wrap a plain-string turn as one text block; a block list passes through."""
     if isinstance(content, str):
-        content = [{"type": "text", "text": content}]
-    turns[-1]["content"] = [*content, *blocks]
+        return [{"type": "text", "text": content}]
+    return list(content)
 
 
 def _blocks(content: Any) -> Any:

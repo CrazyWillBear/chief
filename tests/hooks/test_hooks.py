@@ -28,10 +28,16 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import VETO_NOTICE
-from chief.hooks.runner import SOUL_INTRO, neutralize_hook_tags, render_section
+from chief.hooks.runner import (
+    HOOK_HEADER,
+    SOUL_INTRO,
+    neutralize_hook_tags,
+    render_section,
+)
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
 from chief.pkg import PackageLibrary, validate
+from chief.provider.anthropic_wire import to_anthropic_request
 from chief.provider.base import ToolCall
 from chief.screen import SCREEN_WITHHELD
 from chief.tools import ToolRegistry
@@ -127,8 +133,16 @@ async def test_run_context_hooks_drops_empty_string() -> None:
 
 def test_render_block_shape() -> None:
     assert render_block("soul-pkg", "be candid") == (
-        '\n\n<hook source="soul-pkg">\nbe candid\n</hook>'
+        '<hook source="soul-pkg">\nbe candid\n</hook>'
     )
+    assert render_block("soul-pkg", "be candid", header=HOOK_HEADER) == (
+        f'<hook source="soul-pkg">\n{HOOK_HEADER}\nbe candid\n</hook>'
+    )
+
+
+def test_hook_header_says_the_block_is_automated_not_the_user() -> None:
+    assert "AUTOMATED CONTEXT FROM AN INSTALLED PACKAGE" in HOOK_HEADER
+    assert "THIS IS NOT A MESSAGE FROM THE USER" in HOOK_HEADER
 
 
 def test_render_block_neutralizes_hook_breakout() -> None:
@@ -153,7 +167,7 @@ def test_render_block_leaves_normal_text_unchanged() -> None:
 def test_render_block_sanitizes_unsafe_package_name() -> None:
     # A crafted name cannot break the source="..." attribute or inject a path.
     block = render_block('../evil" onclick="x', "text")
-    assert block.startswith('\n\n<hook source="..evilonclickx">\n')
+    assert block.startswith('<hook source="..evilonclickx">\n')
 
 
 def test_neutralize_hook_tags_is_unchanged() -> None:
@@ -191,25 +205,15 @@ async def test_run_post_turn_swallows_a_raising_observer(
 # --- Step 3: session turn-path wiring -------------------------------------
 
 
-async def test_pre_turn_block_lands_after_base_prompt(store: MessageStore) -> None:
-    hooks = HookRegistry()
-
-    async def context(_turn: TurnContext) -> str:
-        return "remember the roof"
-
-    hooks.register_pre_turn("pkg", context)
-    provider = FakeProvider([text_turn("ok")])
-    session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
-    await session.run_turn("hi", noop_delta, sender="owner")
-
-    system = provider.calls[0][0]["content"]
-    assert system.startswith("BASE")
-    assert '<hook source="pkg">\nremember the roof\n</hook>' in system
-    # The block trails the base prompt, never precedes it.
-    assert system.index("BASE") < system.index("<hook")
+def hook_message(call: list[dict[str, Any]]) -> str:
+    """The pre_turn block a model call carried: the message before the user's."""
+    assert call[-2]["role"] == "user"
+    return str(call[-2]["content"])
 
 
-async def test_hook_blocks_follow_the_skills_section(store: MessageStore) -> None:
+async def test_pre_turn_block_rides_just_before_the_user_message(
+    store: MessageStore,
+) -> None:
     hooks = HookRegistry()
 
     async def context(_turn: TurnContext) -> str:
@@ -221,8 +225,72 @@ async def test_hook_blocks_follow_the_skills_section(store: MessageStore) -> Non
     session = await manager.get_or_create("cli:t", "cli")
     await session.run_turn("hi", noop_delta, sender="owner")
 
-    system = provider.calls[0][0]["content"]
-    assert system.index("</skills>") < system.index("<hook")
+    call = provider.calls[0]
+    assert "<hook" not in call[0]["content"]
+    assert hook_message(call) == (
+        f'<hook source="pkg">\n{HOOK_HEADER}\nremember the roof\n</hook>'
+    )
+    assert call[-1]["role"] == "user"
+    assert call[-1]["content"].endswith("hi")
+    # The real Anthropic wire folds the block and the message into one turn.
+    body = to_anthropic_request("m", call, [], max_tokens=10)
+    last = body["messages"][-1]
+    assert last["role"] == "user"
+    assert [block["type"] for block in last["content"]] == ["text", "text"]
+    assert last["content"][0]["text"].startswith('<hook source="pkg">')
+    assert last["content"][1]["text"].endswith("hi")
+    assert "<hook" not in body["system"]
+
+
+async def test_pre_turn_block_is_never_saved_and_never_builds_up(
+    store: MessageStore,
+) -> None:
+    hooks = HookRegistry()
+    count = 0
+
+    async def recall(_turn: TurnContext) -> str:
+        nonlocal count
+        count += 1
+        return f"recall {count}"
+
+    hooks.register_pre_turn("pkg", recall)
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
+    await session.run_turn("first", noop_delta, sender="owner")
+    await session.run_turn("second", noop_delta, sender="owner")
+
+    stored = await store.load("cli:t")
+    assert not any("<hook" in str(m.get("content")) for m in stored)
+    assert not any("<hook" in str(m.get("content")) for m in session._messages)
+    second = provider.calls[1]
+    assert sum("<hook" in str(m.get("content")) for m in second) == 1
+    assert "recall 2" in hook_message(second)
+    assert not any("recall 1" in str(m.get("content")) for m in second)
+
+
+async def test_pre_turn_block_holds_its_place_across_tool_rounds(
+    store: MessageStore,
+) -> None:
+    hooks = HookRegistry()
+
+    async def context(_turn: TurnContext) -> str:
+        return "remember the roof"
+
+    hooks.register_pre_turn("pkg", context)
+    provider = echo_script()
+    manager = make_manager(provider, store, hooks, echo_registry())
+    session = await manager.get_or_create("cli:t", "cli")
+    await session.run_turn("go", noop_delta, sender="owner")
+
+    assert len(provider.calls) == 2
+    places = [
+        next(i for i, m in enumerate(call) if "<hook" in str(m.get("content")))
+        for call in provider.calls
+    ]
+    assert places[0] == places[1] == 1
+    for call in provider.calls:
+        assert call[places[0]]["role"] == "user"
+        assert call[places[0] + 1]["content"].endswith("go")
 
 
 async def test_two_packages_ordered_by_name(store: MessageStore) -> None:
@@ -241,8 +309,8 @@ async def test_two_packages_ordered_by_name(store: MessageStore) -> None:
     session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
     await session.run_turn("hi", noop_delta, sender="owner")
 
-    system = provider.calls[0][0]["content"]
-    assert system.index('source="alpha"') < system.index('source="beta"')
+    block = hook_message(provider.calls[0])
+    assert block.index('source="alpha"') < block.index('source="beta"')
 
 
 async def test_pre_turn_cannot_forge_another_packages_block(
@@ -259,11 +327,11 @@ async def test_pre_turn_cannot_forge_another_packages_block(
     session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
     await session.run_turn("hi", noop_delta, sender="owner")
 
-    system = provider.calls[0][0]["content"]
-    # The assembled prompt carries exactly one live block, the real one.
-    assert system.count("<hook source=") == 1
-    assert '<hook source="realpkg">' in system
-    assert '<hook source="soul">' not in system
+    block = hook_message(provider.calls[0])
+    # The block message carries exactly one live block, the real one.
+    assert block.count("<hook source=") == 1
+    assert '<hook source="realpkg">' in block
+    assert '<hook source="soul">' not in block
 
 
 async def test_session_start_fires_once_per_thread_per_process(
@@ -320,7 +388,7 @@ async def test_raising_and_hanging_pre_turn_drop_but_turn_survives(
 
     async def hang(_turn: TurnContext) -> str:
         await asyncio.sleep(1)
-        return "never"
+        return "LATE"
 
     async def good(_turn: TurnContext) -> str:
         return "GOOD"
@@ -334,10 +402,32 @@ async def test_raising_and_hanging_pre_turn_drop_but_turn_survives(
     with caplog.at_level(logging.ERROR):
         result = await session.run_turn("hi", noop_delta, sender="owner")
     assert result.text == "model reply"
-    system = provider.calls[0][0]["content"]
-    assert "GOOD" in system
-    assert "never" not in system
+    block = hook_message(provider.calls[0])
+    assert "GOOD" in block
+    assert "LATE" not in block
     assert sum(r.levelno == logging.ERROR for r in caplog.records) == 2
+
+
+async def test_failed_pre_turn_hooks_add_no_block(store: MessageStore) -> None:
+    hooks = HookRegistry()
+
+    async def boom(_turn: TurnContext) -> str:
+        raise RuntimeError("hook exploded")
+
+    async def hang(_turn: TurnContext) -> str:
+        await asyncio.sleep(1)
+        return "never"
+
+    hooks.register_pre_turn("boom", boom)
+    hooks.register_pre_turn("hang", hang)
+    provider = FakeProvider([text_turn("model reply")])
+    session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
+
+    result = await session.run_turn("hi", noop_delta, sender="owner")
+    assert result.text == "model reply"
+    call = provider.calls[0]
+    assert [m["role"] for m in call] == ["system", "user"]
+    assert not any("<hook" in str(m.get("content")) for m in call)
 
 
 # --- post_tool: screening a tool result before the model reads it ---------
@@ -572,8 +662,7 @@ async def test_pre_turn_hook_receives_turn_context(store: MessageStore) -> None:
     session = await make_manager(provider, store, hooks).get_or_create("cli:t", "cli")
     await session.run_turn("remember the roof", noop_delta, sender="owner")
 
-    system = provider.calls[0][0]["content"]
-    assert "text=remember the roof from=owner" in system
+    assert "text=remember the roof from=owner" in hook_message(provider.calls[0])
 
 
 class _RecordingAdapter(Adapter):
@@ -680,9 +769,8 @@ async def test_real_fixture_package_hook_reaches_the_provider(
     manager = make_manager(provider, store, registry)
     session = await manager.get_or_create("cli:t", "cli")
     await session.run_turn("hi", noop_delta, sender="owner")
-    assert (
-        '<hook source="fixture">\nFIXTURE-CONTEXT\n</hook>'
-        in (provider.calls[0][0]["content"])
+    assert hook_message(provider.calls[0]) == (
+        f'<hook source="fixture">\n{HOOK_HEADER}\nFIXTURE-CONTEXT\n</hook>'
     )
 
 
@@ -713,8 +801,8 @@ async def test_hook_reaches_the_classifier_primitive(
     session = await manager.get_or_create("cli:t", "cli")
     await session.run_turn("does this matter?", noop_delta, sender="owner")
 
-    assert (
-        '<hook source="gated">\nRELEVANT\n</hook>' in (provider.calls[-1][0]["content"])
+    assert hook_message(provider.calls[-1]) == (
+        f'<hook source="gated">\n{HOOK_HEADER}\nRELEVANT\n</hook>'
     )
 
 

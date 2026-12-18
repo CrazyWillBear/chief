@@ -373,6 +373,12 @@ Rules that matter:
   always landing.
 - Blocks are **sorted by package name** before rendering, so placement is
   deterministic regardless of load order.
+- **`pre_turn` text arrives in a user-role message**, placed just before the
+  user's message each turn, inside `<hook source="<package>">` under a fixed
+  header saying it is automated context from an installed package, not the
+  user. It is recomputed every turn and never saved, so return only what the
+  model needs *this* turn; nothing accumulates. `session_start` text stays in
+  the system message, on the thread's first turn only.
 - A `post_tool` hook may **annotate** (a `<hook>` note above the payload) or
   **veto** (the payload is withheld, the model gets your reason). It cannot
   rewrite the payload — any other return value is ignored, and the first veto
