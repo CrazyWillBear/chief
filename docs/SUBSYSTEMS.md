@@ -387,8 +387,9 @@ replace it with a plain `SafeLoader`.
    state. A typed pick, no parse. Any `TypeSafeError` (including an undeclared
    pick) logs a warning and falls through to the model turn below.
 3. Model precedence: the `model` argument (the screen passes
-   `models.screen_fallback`) > `ClassifierDef.model` > `models.default_classifier` >
-   `default_model`. The role map lets every classifier run on a cheap small model
+   `models.screen_fallback`, else `models.default_classifier`, else nothing) >
+   `ClassifierDef.model` > `models.default_classifier` > `default_model`, the live
+   default. The role map lets every classifier run on a cheap small model
    without touching the main agent model.
 4. System prompt = body + an instruction to respond with exactly one label.
 5. Two messages, `tools=[]` — a single flat completion, no tool loop.

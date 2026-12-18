@@ -136,18 +136,27 @@ so is the opposite, a thread hiding any server's tools from itself with
 
 A relative path, default or set, is under the instance dir.
 
-`Config.default_model` is a derived property: `self.models["default"]`.
+`Config.default_model` is a derived property: `self.models["default"]`, as loaded
+at boot. A `/model-global` change moves the live default, which this does not track.
 
 Notes on specific keys:
 
 - **`models` is merged, not replaced** — the shipped `default` role plus the
   roles you set; a blank role counts as unset.
+- **`models.default` changes live with `/model-global <model>`.** It validates
+  the name like `/model`, writes `models.default` to `config.yaml` (comments
+  kept) and updates the default at once, with no restart. Threads without their
+  own `/model` override, subagents whose agent file names no model, and the
+  classifiers and tool screen (unless `default_classifier` or `screen_fallback`
+  pins them) use the new default from their next call. The reply lists the
+  threads that have their own model. Bare `/model-global` shows the default. A
+  failed write changes nothing and replies `error: …`.
 - **`temperature` is popped out of the `models` block**, not a sibling key.
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is
   first-class: classifiers use their model turn and the injection screen runs
-  on `models.screen_fallback` (else `default_classifier`). Empty `web_password` means the web UI fails
-  closed and no listener is built.
+  on `models.screen_fallback` (else `default_classifier`, else the live default).
+  Empty `web_password` means the web UI fails closed and no listener is built.
 - **`provider_backends.<n>.kind`** is `openai` (default; any OpenAI-compatible
   `base_url`) or `anthropic` (native Messages API; `base_url` defaults to
   `https://api.anthropic.com/v1`). Any other kind, or an `openai` backend with no

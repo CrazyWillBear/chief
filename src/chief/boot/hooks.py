@@ -5,6 +5,7 @@ tests patch to isolate a boot from the operator's install state (see
 ``tests/conftest.py``).
 """
 
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from chief.audit import AuditLog
@@ -34,19 +35,27 @@ SCREEN_TIMEOUT_SHARE = 0.8
 
 
 def build_hooks(
-    config: Config, provider: Provider, budget: Budget, audit: AuditLog | None = None
+    config: Config,
+    provider: Provider,
+    budget: Budget,
+    audit: AuditLog | None = None,
+    *,
+    default_model: Callable[[], str],
 ) -> tuple[HookRegistry, Classifier, Screen]:
     """Build the hook registry, the classifier, and the tool screen.
 
     The classifier is built first and returned because hooks *and* monitors
     share it; the screen rides on it (TypeSafe first, ``screen_fallback``
-    model second) and is registered as the core ``post_tool`` hook.
+    model second) and is registered as the core ``post_tool`` hook. Both
+    follow ``default_model`` on each call unless ``default_classifier`` or
+    ``screen_fallback`` pins them in config.
 
     Args:
         config: Daemon config supplying models, timeouts and screen settings.
         provider: Model provider the classifier calls.
         budget: Spend tracker shared with TypeSafe and the classifier.
         audit: Log the screen records its verdicts to, if any.
+        default_model: Reads the live default model on each call.
 
     Returns:
         The registry with every installed package's hooks, the shared
@@ -68,17 +77,19 @@ def build_hooks(
         if config.typesafe_api_key
         else None
     )
-    classifier_model = config.models.get("default_classifier", config.default_model)
     classifier = Classifier(
         provider,
         ClassifierRegistry(config.classifiers_dir),
-        classifier_model,
+        _classifier_default(config.models, default_model),
         typesafe=typesafe,
     )
     screen = Screen(
         classifier,
         threshold=config.typesafe_screen_threshold,
-        fallback_model=config.models.get("screen_fallback", classifier_model),
+        # None falls through to the classifier's default, the live model.
+        fallback_model=config.models.get(
+            "screen_fallback", config.models.get("default_classifier")
+        ),
         audit=audit,
     )
     load_hooks(
@@ -113,3 +124,13 @@ def build_hooks(
         )
     )
     return hooks, classifier, screen
+
+
+def _classifier_default(
+    models: Mapping[str, str], default_model: Callable[[], str]
+) -> Callable[[], str]:
+    """Return the pinned ``default_classifier`` if set, else the live default."""
+    if "default_classifier" in models:
+        pinned = models["default_classifier"]
+        return lambda: pinned
+    return default_model

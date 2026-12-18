@@ -14,6 +14,7 @@ the first declared label is 1.0 and every other label 0.0.
 """
 
 import logging
+from collections.abc import Callable
 
 from chief.classifier_defs import (
     ClassifierDef,
@@ -42,7 +43,7 @@ class Classifier:
         self,
         provider: Provider,
         registry: ClassifierRegistry,
-        default_model: str,
+        default_model: str | Callable[[], str],
         *,
         typesafe: Asker | None = None,
     ) -> None:
@@ -52,12 +53,17 @@ class Classifier:
             provider: Runs the fallback model turns.
             registry: Source of classifier definitions.
             default_model: Model used when neither the call nor the definition
-                names one.
+                names one. A callable is read on each call, so a live change to
+                the default reaches later calls.
             typesafe: TypeSafe client tried first when set.
         """
         self._provider = provider
         self._registry = registry
-        self._default_model = default_model
+        if isinstance(default_model, str):
+            pinned = default_model
+            self._default_model: Callable[[], str] = lambda: pinned
+        else:
+            self._default_model = default_model
         self.typesafe = typesafe
 
     async def classify(
@@ -144,7 +150,7 @@ class Classifier:
     async def _llm_label(
         self, definition: ClassifierDef, text: str, model: str | None
     ) -> str:
-        model = model or definition.model or self._default_model
+        model = model or definition.model or self._default_model()
         system = (
             f"{definition.prompt}\n\nRespond with exactly one of these labels "
             "and nothing else:\n" + "\n".join(definition.labels)

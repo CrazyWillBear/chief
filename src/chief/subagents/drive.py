@@ -29,7 +29,8 @@ class RunDeps:
 
     Attributes:
         provider: Model provider.
-        default_model: Model for a run whose agent names none.
+        default_model: Returns the model for a run whose agent names none;
+            read on every turn, so a live change reaches runs already going.
         slots: Cap on turns running at once.
         budget: Spend budget, if any.
         post_tool: Tool-result screen (the core injection screen runs inside
@@ -38,7 +39,7 @@ class RunDeps:
     """
 
     provider: Provider
-    default_model: str
+    default_model: Callable[[], str]
     slots: asyncio.Semaphore
     budget: Budget | None = None
     post_tool: PostTool | None = None
@@ -129,7 +130,7 @@ async def drive(
 def _model(run: SubagentRun, deps: RunDeps, status: BudgetStatus | None) -> str | None:
     """Pick the run's next model: its own, else the downgrade, else None (stop)."""
     if status is None or status.state is not BudgetState.EXHAUSTED:
-        return run.agent.model or deps.default_model
+        return run.agent.model or deps.default_model()
     return deps.downgrade_model
 
 

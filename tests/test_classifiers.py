@@ -66,6 +66,17 @@ async def test_classify_returns_matched_label(tmp_path: Path) -> None:
     assert await classifier.classify("wake-judge", "anything") == "YES"
 
 
+async def test_classifier_default_can_follow_a_live_callable(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    live = ["m"]
+    provider = FakeProvider([text_turn("YES"), text_turn("YES")])
+    classifier = Classifier(provider, registry, lambda: live[0])
+    await classifier.classify("wake-judge", "first")
+    live[0] = "n"
+    await classifier.classify("wake-judge", "second")
+    assert provider.models == ["m", "n"]
+
+
 async def test_classify_is_case_and_whitespace_tolerant(tmp_path: Path) -> None:
     registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
     lower = Classifier(FakeProvider([text_turn("  yes \n")]), registry, "m")

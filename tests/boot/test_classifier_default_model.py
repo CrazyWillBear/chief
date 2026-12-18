@@ -1,0 +1,92 @@
+"""The classifier and the tool screen follow a live change to the default model,
+unless the config pins them with ``default_classifier`` or ``screen_fallback``."""
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from chief.adapters.base import Message
+from chief.boot.hooks import build_hooks
+from chief.budget import Budget
+from chief.config import Config
+from chief.home import code_dir
+from chief.persistence.db import make_session_factory
+from tests.boot.test_app import boot, make_config, shutdown
+from tests.fakes import FakeProvider, text_turn
+
+
+@pytest.mark.parametrize(
+    ("models", "classifier_model", "screen_model"),
+    [
+        pytest.param({}, "live", "live", id="unpinned"),
+        pytest.param(
+            {"default_classifier": "cheap"}, "cheap", "cheap", id="classifier-pinned"
+        ),
+        pytest.param(
+            {"screen_fallback": "screen"}, "live", "screen", id="screen-pinned"
+        ),
+    ],
+)
+async def test_build_hooks_reads_the_live_default_unless_pinned(
+    tmp_path: Path,
+    engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    models: dict[str, str],
+    classifier_model: str,
+    screen_model: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config = Config(
+        models={"default": "boot", **models},
+        classifiers_dir=code_dir() / "core-classifiers",
+        db_path=tmp_path / "chief.db",
+    )
+    live = ["boot"]
+    provider = FakeProvider([text_turn("YES"), text_turn("CLEAN")])
+    _, classifier, screen = build_hooks(
+        config,
+        provider,
+        Budget(make_session_factory(engine), cap_usd=0),
+        default_model=lambda: live[0],
+    )
+    live[0] = "live"
+    await classifier.classify("wake-judge", "x")
+    await screen.check("hello", spend_key="t")
+    assert provider.models == [classifier_model, screen_model]
+
+
+@pytest.mark.parametrize(
+    ("models", "expected"),
+    [
+        pytest.param({}, "big/model", id="unpinned"),
+        pytest.param({"default_classifier": "cheap"}, "cheap", id="pinned"),
+    ],
+)
+async def test_a_global_change_reaches_the_booted_classifier_unless_pinned(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    models: dict[str, str],
+    expected: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config = replace(
+        make_config(tmp_path, sock_path), models={"default": "test-model", **models}
+    )
+    provider = FakeProvider([text_turn("YES")])
+    app, streams = await boot(config, provider)
+    try:
+        await app.dispatcher.handle(
+            Message(
+                channel="cli",
+                sender="owner",
+                thread_key="cli:a",
+                text="/model-global big/model",
+            )
+        )
+        await app.monitor_service._classifier.classify("wake-judge", "x")
+        assert provider.models == [expected]
+    finally:
+        await shutdown(app, streams)

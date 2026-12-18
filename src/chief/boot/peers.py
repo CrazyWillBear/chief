@@ -56,7 +56,7 @@ def build_peers(
     )
     deps = RunDeps(
         provider=provider,
-        default_model=config.default_model,
+        default_model=lambda: core.manager.default_model,
         slots=asyncio.Semaphore(config.subagents_max_concurrent),
         budget=core.budget,
         post_tool=core.post_tool,
