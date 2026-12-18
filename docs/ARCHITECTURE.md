@@ -92,12 +92,18 @@ through the adapter named on the `Message` that started it.
   beside `stamp()` in `timestamps.py`; it says what the sent and read times
   mean, that a message's relative times count from the sent time, that the
   newest time in any stamp approximates now, and that nothing is scheduled
-  before it) and the skill one-liners — so a
-  `data/system.md` override cannot leave them out. A subagent's `PREAMBLE`
-  carries `STAMP_NOTE` too. The *per-turn* message (soul on top, then base +
-  origin note, then package hook blocks) is assembled fresh each turn in
-  `Session._assemble_system`. **It is never persisted**, so prompt and package
-  edits apply to existing threads on the next turn.
+  before it), the shell line and the pending note — so a `data/system.md`
+  override cannot leave them out. A subagent's `PREAMBLE` carries `STAMP_NOTE`
+  too. The *per-turn* message is assembled fresh each turn by
+  `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
+  base plus origin note, then `<soul>` (`data/memory/Soul.md`), `<instructions>`
+  (`data/memory/Instructions.md`) and `<skills>` (the skills index, computed at
+  boot), in that order. Each section is a one-line intro and a tagged body,
+  rendered by `render_section`; an empty or missing file or index gives no
+  section. Package hook blocks follow the skills. Section bodies have the
+  section tags and `hook` entity-escaped (`neutralize_tags`), so a file cannot
+  close or forge a section. **It is never persisted**, so prompt, soul,
+  instructions and package edits apply to existing threads on the next turn.
 - **Compaction** — the threshold and `Compactor` are `src/chief/agent/compaction.py`;
   what the compacted transcript keeps (a tail of chat messages, with long tool
   output trimmed) is `compaction_keep.py`; the note the thread's own model

@@ -14,6 +14,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
@@ -21,7 +22,7 @@ from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import Inbox, Injected, OnInterim
 from chief.agent.loop import OnTool, OnToolResult, run_turn
 from chief.agent.model_call import OnDelta
-from chief.agent.prompt import read_soul
+from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
 from chief.agent.timestamps import user_message
 from chief.agent.turn_budget import (
@@ -81,6 +82,8 @@ class Session:
         restart_gate: RestartGate | None = None,
         origin_channel: str | None = None,
         soul_reader: Callable[[], str] | None = None,
+        instructions_reader: Callable[[], str] | None = None,
+        skills_reader: Callable[[], str] | None = None,
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
@@ -108,7 +111,12 @@ class Session:
             compactor: Compacts long transcripts, if any.
             restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from, noted in the prompt.
-            soul_reader: Returns the soul text, read fresh each turn.
+            soul_reader: Returns the soul text, read fresh each turn. Defaults
+                to ``data/memory/Soul.md``.
+            instructions_reader: Returns the instructions text, read fresh each
+                turn. Defaults to ``data/memory/Instructions.md``.
+            skills_reader: Returns the skills index for the ``<skills>``
+                section; empty by default.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Given the thread key and user text after every turn,
@@ -135,7 +143,11 @@ class Session:
         self._compactor = compactor
         self._gate: RestartGate = restart_gate or NullGate()
         self._origin_channel = origin_channel
-        self._read_soul = soul_reader or read_soul
+        self._read_soul = soul_reader or partial(read_owner_file, SOUL_PATH)
+        self._read_instructions = instructions_reader or partial(
+            read_owner_file, INSTRUCTIONS_PATH
+        )
+        self._read_skills = skills_reader or (lambda: "")
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
@@ -524,6 +536,8 @@ class Session:
         return await assemble_system(
             base=self._base_system(),
             soul_reader=self._read_soul,
+            instructions_reader=self._read_instructions,
+            skills_reader=self._read_skills,
             hooks=self._hooks,
             turn=turn,
             first_turn=first_turn,
@@ -577,9 +591,9 @@ class Session:
 
     def _static_overhead(self) -> int:
         """Estimate the tokens every call carries beyond the transcript."""
-        # Chars/4 of the system prompt and tool specs. The soul and hook context
-        # are learned from the first turn's reported size (reading the soul here
-        # would consume a stateful reader).
+        # Chars/4 of the system prompt and tool specs. The soul, instructions,
+        # skills and hook context are learned from the first turn's reported
+        # size (reading them here would consume a stateful reader).
         specs = json.dumps(
             [
                 {"n": t.name, "d": t.description, "p": t.parameters}

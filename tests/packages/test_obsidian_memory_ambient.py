@@ -312,6 +312,7 @@ async def test_accepted_hits_land_in_the_hook_block_as_pointers_not_content(
         system_prompt="BASE",
         max_concurrent=4,
         soul_reader=lambda: "",
+        instructions_reader=lambda: "",
         hooks=registry,
         hooks_timeout_seconds=15.0,
     )

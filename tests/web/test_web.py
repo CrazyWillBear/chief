@@ -687,6 +687,7 @@ async def stamped_turn(store: MessageStore) -> None:
         system_prompt="s",
         max_concurrent=1,
         soul_reader=lambda: "",
+        instructions_reader=lambda: "",
     )
     session = await manager.get_or_create("web:main", "web")
     await session.run_turn("deploy it", noop_delta, sender="owner")

@@ -83,6 +83,7 @@ def manager_for(
         system_prompt="s",
         max_concurrent=4,
         soul_reader=lambda: "",
+        instructions_reader=lambda: "",
     )
 
 

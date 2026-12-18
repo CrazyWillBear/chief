@@ -1,8 +1,9 @@
 """Skills: the public SKILL.md convention with progressive disclosure.
 
 A skill is a directory holding a SKILL.md (YAML frontmatter: name,
-description; body: the instructions). The system prompt carries only the
-one-liners; the agent pulls a skill's full body via the load_skill tool.
+description; body: the instructions). The system message's skills section
+carries only the one-liners; the agent pulls a skill's full body via the
+load_skill tool.
 """
 
 import logging
@@ -79,19 +80,16 @@ class SkillLibrary:
         return next((s for s in self.scan() if s.name == name), None)
 
     def prompt_lines(self) -> str:
-        """Build the progressive-disclosure index for the system prompt.
+        """Build the progressive-disclosure index for the ``<skills>`` section.
+
+        The section's intro line carries the instructions for using it, so this
+        is only the bare index.
 
         Returns:
-            One line per skill, or an empty string when there are none.
+            One ``- name: description`` line per skill, joined by newlines, or
+            an empty string when there are none.
         """
-        skills = self.scan()
-        if not skills:
-            return ""
-        lines = "\n".join(f"- {s.name}: {s.description}" for s in skills)
-        return (
-            "\n\nSkills (load the full instructions with the load_skill tool "
-            f"when one is relevant):\n{lines}"
-        )
+        return "\n".join(f"- {s.name}: {s.description}" for s in self.scan())
 
 
 def validate(root: Path) -> list[str]:

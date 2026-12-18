@@ -50,9 +50,7 @@ def test_library_scans_and_indexes(tmp_path: Path) -> None:
     skills = library.scan()
     assert [s.name for s in skills] == ["greet"]
     assert skills[0].description == "Greet someone warmly."
-    lines = library.prompt_lines()
-    assert "- greet: Greet someone warmly." in lines
-    assert "load_skill" in lines
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
 
 
 MALFORMED = {

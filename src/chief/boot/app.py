@@ -140,14 +140,16 @@ async def _build_agent_core(
 
     restart = RestartController(instance_dir=Path.cwd())
     inflight = InflightLog(config.db_path.parent)
+    # Computed once at boot, the same freshness the index had when it sat in
+    # the boot prompt; S7 (#395) adds refresh.
+    skills_index = skills.prompt_lines()
     manager = SessionManager(
         provider=provider,
         tools_factory=tools_factory,
         store=store,
         default_model=config.default_model,
-        system_prompt=await boot_prompt(
-            store, skills.prompt_lines() + shell_prompt_line() + PENDING_NOTE
-        ),
+        system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
+        skills_reader=lambda: skills_index,
         max_concurrent=config.max_concurrent_sessions,
         budget=budget,
         downgrade_model=config.models.get("downgrade"),
