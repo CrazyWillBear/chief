@@ -59,6 +59,15 @@ def test_prepare_read_only_keeps_what_is_there(
     assert not caplog.records
 
 
+def test_session_files_are_not_housekeeping(tmp_path: Path) -> None:
+    # Writes to a thread's own files are judged by the gate, so no path under
+    # data/sessions/ may be housekeeping (tests/test_gate_rules.py pins the gate).
+    rules = core_rules(Config(), tmp_path, (), (), shell_offline=False, mcp_servers={})
+    session = tmp_path / "data" / "sessions" / "web%3Amain"
+    for path in (session, session / "Instructions.md", session / "Settings.yaml"):
+        assert not any(path.is_relative_to(d) for d in rules.housekeeping), path
+
+
 def test_prepare_read_only_walls_a_git_file_as_it_is(tmp_path: Path) -> None:
     (tmp_path / ".git").write_text("gitdir: /elsewhere\n")
     assert tmp_path / ".git" in prepare_read_only(Config(), tmp_path)

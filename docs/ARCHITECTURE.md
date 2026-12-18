@@ -56,7 +56,7 @@ through the adapter named on the `Message` that started it.
   method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
   settings columns, its base class, in `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
-  Per-thread settings live in `data/sessions/<percent-encoded thread>/Settings.yaml` (capitals escaped too, so case-only differences stay distinct on macOS)
+  Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
   manager's live default. The directory follows its thread: `/clear` keeps it,
   deleting the thread removes it, and boot sweeps out any with no session row.
@@ -100,16 +100,23 @@ through the adapter named on the `Message` that started it.
   (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
   `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
   base plus origin note, then `<soul>` (`data/memory/Soul.md`), `<instructions>`
-  (`data/memory/Instructions.md`) and `<skills>` (the skills index, read from the
-  shared `SkillLibrary` cache), in that order. Each section is a one-line intro
-  and a tagged body, rendered by `render_section`; an empty or missing file or
-  index gives no section. `session_start` hook blocks follow the skills on a
-  thread's first turn; `pre_turn` blocks are not in it at all but ride as one
-  user-role message just before the user's (`assemble_hook_message`, never
-  saved). Section bodies have the
-  section tags and `hook` entity-escaped (`neutralize_tags`), so a file cannot
-  close or forge a section. **It is never persisted**, so prompt, soul,
-  instructions and package edits apply to existing threads on the next turn.
+  (`data/memory/Instructions.md`), `<session_instructions>` (the thread's own
+  `data/sessions/<thread>/Instructions.md`) and `<skills>` (the skills index, read
+  from the shared `SkillLibrary` cache), in that order, so a session's text wins a
+  conflict with the global text. The base also names that session file's path,
+  even before the file exists. The session file is capped at 8000 chars: a longer
+  one is cut and ends with `[truncated: this file is N chars; only the first 8000
+  are shown]`, and the owner is told once. Agent writes to it are judged, not
+  housekeeping, so they go to an approval card unless a saved rule or an approval
+  hook decides; `housekeeping` does not cover `data/sessions/`. Each section is a
+  one-line intro and a tagged body, rendered by `render_section`; an empty or
+  missing file or index gives no section. `session_start` hook blocks follow the
+  skills on a thread's first turn; `pre_turn` blocks are not in it at all but ride
+  as one user-role message just before the user's (`assemble_hook_message`, never
+  saved). Section bodies have the section tags and `hook` entity-escaped
+  (`neutralize_tags`), so a file cannot close or forge a section. **It is never
+  persisted**, so prompt, soul, instructions, session instructions and package
+  edits apply to existing threads on the next turn.
 - **Compaction** — the threshold and `Compactor` are `src/chief/agent/compaction.py`;
   what the compacted transcript keeps (a tail of chat messages, with long tool
   output trimmed) is `compaction_keep.py`; the note the thread's own model

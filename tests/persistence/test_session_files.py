@@ -1,4 +1,8 @@
-"""Per-thread ``Settings.yaml``: path safety, round-trip, atomic writes, bad files."""
+"""Per-thread files: ``Settings.yaml`` and ``Instructions.md``.
+
+Covers path safety, round-trip, atomic writes, bad files, and the per-turn
+session instructions reader (cap, marker, one notice).
+"""
 
 import logging
 from pathlib import Path
@@ -8,11 +12,24 @@ import pytest
 import yaml
 
 from chief.persistence.session_files import (
+    INSTRUCTIONS_FILE,
+    SESSION_INSTRUCTIONS_MAX_CHARS,
     SETTINGS_FILE,
     SessionFiles,
     session_dir,
     sweep_orphans,
 )
+
+MAX = SESSION_INSTRUCTIONS_MAX_CHARS
+OVERSIZE_MARKER = (
+    f"[truncated: this file is {MAX + 1} chars; only the first {MAX} are shown]"
+)
+
+
+def _instructions_path(root: Path, key: str = "cli:t") -> Path:
+    path = session_dir(key, root) / INSTRUCTIONS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 @pytest.mark.parametrize("key", ["imessage:+15551234567", "web:abc", "cli:self"])
@@ -270,4 +287,139 @@ def test_a_malformed_mcp_block_gives_no_globs_and_one_problem(
     problem = files.take_problem("cli:t")
     assert problem is not None
     assert SETTINGS_FILE in problem and "'mcp' must map shown/hidden" in problem
+    assert files.take_problem("cli:t") is None
+
+
+def test_the_instructions_path_is_the_thread_directorys_file(tmp_path: Path) -> None:
+    path = SessionFiles(tmp_path).instructions_path("web:main")
+    assert path == session_dir("web:main", tmp_path) / INSTRUCTIONS_FILE
+
+
+def test_a_missing_instructions_file_reads_empty_with_no_problem(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    assert files.instructions("cli:t") == ""
+    assert files.take_problem("cli:t") is None
+
+
+def test_instructions_are_stripped_and_read_fresh_on_every_call(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    path = _instructions_path(tmp_path)
+    path.write_text("  Be terse.\n\n")
+    assert files.instructions("cli:t") == "Be terse."
+    path.write_text("Be thorough.")
+    assert files.instructions("cli:t") == "Be thorough."
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_whitespace_only_instructions_file_reads_empty(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text(" \n\t ")
+    assert files.instructions("cli:t") == ""
+    assert files.take_problem("cli:t") is None
+
+
+def test_exactly_the_cap_is_kept_whole_with_no_notice(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text("x" * MAX)
+    assert files.instructions("cli:t") == "x" * MAX
+    assert files.take_problem("cli:t") is None
+
+
+def test_an_oversize_file_is_cut_and_ends_with_the_marker(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    # No trailing newline, so the stripped length the marker reports is exact.
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    assert files.instructions("cli:t") == "x" * MAX + "\n" + OVERSIZE_MARKER
+    problem = files.take_problem("cli:t")
+    assert problem is not None and INSTRUCTIONS_FILE in problem
+
+
+def test_the_oversize_notice_is_taken_once_across_repeated_reads(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+    assert files.take_problem("cli:t") is None
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_fixed_then_oversize_file_notifies_again(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    path = _instructions_path(tmp_path)
+    path.write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+    path.write_text("short")
+    assert files.instructions("cli:t") == "short"
+    path.write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+
+
+def test_remove_lets_an_oversize_notice_come_again(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+    files.remove("cli:t")
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is not None
+
+
+def test_a_directory_at_the_instructions_path_reads_empty_with_one_notice(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).mkdir()
+    assert files.instructions("cli:t") == ""
+    problem = files.take_problem("cli:t")
+    assert problem is not None and INSTRUCTIONS_FILE in problem
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is None
+
+
+def test_invalid_utf8_instructions_read_empty_with_one_notice(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_bytes(b"\xff\xfe\x80 not utf-8")
+    assert files.instructions("cli:t") == ""
+    problem = files.take_problem("cli:t")
+    assert problem is not None and INSTRUCTIONS_FILE in problem
+    files.instructions("cli:t")
+    assert files.take_problem("cli:t") is None
+
+
+def test_a_settings_problem_and_an_instructions_problem_are_both_kept(
+    tmp_path: Path,
+) -> None:
+    # Instructions first, then Settings.yaml loads: its problem must not
+    # overwrite the instructions notice, or that notice would never come back.
+    files = SessionFiles(tmp_path)
+    _instructions_path(tmp_path).write_text("x" * (MAX + 1))
+    (session_dir("cli:t", tmp_path) / SETTINGS_FILE).write_bytes(b"model: [unclosed")
+    files.instructions("cli:t")
+    assert files.model("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert SETTINGS_FILE in problem and INSTRUCTIONS_FILE in problem
+
+
+def test_a_settings_problem_is_queued_once_however_often_settings_are_read(
+    tmp_path: Path,
+) -> None:
+    (session_dir("cli:t", tmp_path)).mkdir(parents=True)
+    (session_dir("cli:t", tmp_path) / SETTINGS_FILE).write_bytes(b"model: [unclosed")
+    files = SessionFiles(tmp_path)
+    files.model("cli:t")
+    files.model("cli:t")
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert problem.count(SETTINGS_FILE) == 1
     assert files.take_problem("cli:t") is None

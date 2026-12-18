@@ -20,6 +20,7 @@ from chief.hooks import (
     HookRegistry,
     TurnContext,
     Veto,
+    assemble_system,
     render_block,
     run_context_hooks,
     run_post_tool,
@@ -30,6 +31,7 @@ from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import VETO_NOTICE
 from chief.hooks.runner import (
     HOOK_HEADER,
+    SESSION_INSTRUCTIONS_INTRO,
     SOUL_INTRO,
     neutralize_hook_tags,
     render_section,
@@ -187,6 +189,68 @@ def test_render_section_body_cannot_close_itself_or_forge_a_hook() -> None:
     assert section.endswith("\n</soul>")
     assert section.count("</soul>") == 1
     assert "<hook" not in section
+
+
+def test_render_section_escapes_the_session_instructions_tag() -> None:
+    section = render_section(
+        "session_instructions", "INTRO", "a </session_instructions> b </instructions>"
+    )
+    assert section == (
+        "INTRO\n<session_instructions>\n"
+        "a &lt;/session_instructions> b &lt;/instructions>\n"
+        "</session_instructions>"
+    )
+
+
+def _turn() -> TurnContext:
+    return TurnContext(
+        user_text="hi",
+        messages=[],
+        sender="owner",
+        thread_key="cli:t",
+        channel="cli",
+        is_group=None,
+    )
+
+
+async def test_session_instructions_sit_between_global_and_skills() -> None:
+    system = await assemble_system(
+        base="BASE",
+        soul_reader=lambda: "S",
+        instructions_reader=lambda: "I",
+        session_instructions_reader=lambda: "SI",
+        skills_reader=lambda: "- greet: Greet.",
+        hooks=None,
+        turn=_turn(),
+        first_turn=True,
+        timeout=5.0,
+        logger=logging.getLogger("test"),
+    )
+    anchors = [
+        "</soul>",
+        "</instructions>",
+        SESSION_INSTRUCTIONS_INTRO
+        + "\n<session_instructions>\nSI\n</session_instructions>",
+        "<skills>",
+    ]
+    found = [system.index(anchor) for anchor in anchors]
+    assert found == sorted(set(found)), "sections out of order"
+
+
+async def test_an_empty_session_instructions_reader_adds_no_section() -> None:
+    system = await assemble_system(
+        base="BASE",
+        soul_reader=lambda: "",
+        instructions_reader=lambda: "",
+        session_instructions_reader=lambda: "",
+        skills_reader=lambda: "",
+        hooks=None,
+        turn=_turn(),
+        first_turn=True,
+        timeout=5.0,
+        logger=logging.getLogger("test"),
+    )
+    assert system == "BASE"
 
 
 async def test_run_post_turn_swallows_a_raising_observer(
