@@ -541,7 +541,7 @@ async def test_model_global_rejects_unknown_name(
 
     reply = await commands.run(msg("/model-global sonnet"))
 
-    assert reply.startswith("error: ")
+    assert isinstance(reply, str) and reply.startswith("error: ")
     assert path.read_text() == original
     assert manager.default_model == "default-model"
 
@@ -562,7 +562,7 @@ async def test_model_global_config_error_changes_nothing(
 
     reply = await commands.run(msg("/model-global big/model"))
 
-    assert reply.startswith("error: ")
+    assert isinstance(reply, str) and reply.startswith("error: ")
     assert path.read_text() == original
     assert manager.default_model == "default-model"
 
