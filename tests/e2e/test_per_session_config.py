@@ -244,15 +244,19 @@ async def test_a_skill_added_mid_session_is_listed_next_turn(
 async def test_model_global_moves_default_threads_and_lists_pinned_ones(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    provider = FakeProvider([text_turn("b"), text_turn("a")])
+    provider = FakeProvider([text_turn("b0"), text_turn("b"), text_turn("a")])
     async with e2e_daemon(tmp_path, sock_path, monkeypatch, provider) as d:
         await say(d, "web:a", "/model vendor/x")
+        # web:b goes live on the old default before the switch, so the switch has
+        # to reach a session that already exists, not only a fresh one.
+        assert await say(d, "web:b", "hi") == "b0"
+        assert provider.models[0] != "vendor/y"
         reply = await say(d, "web:a", "/model-global vendor/y")
         assert "default model set to vendor/y" in reply
         assert "- web:a: vendor/x" in reply
         assert await say(d, "web:b", "hi") == "b"
         assert await say(d, "web:a", "hi") == "a"
-        assert provider.models == ["vendor/y", "vendor/x"]
+        assert provider.models[1:] == ["vendor/y", "vendor/x"]
         assert "vendor/y" in (tmp_path / "config.yaml").read_text()
 
 
