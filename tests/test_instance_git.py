@@ -532,3 +532,22 @@ async def test_the_browser_profile_is_never_in_history(
     write(tmp_path, "notes.md", "v2")
     await history.commit_turn("t1", "two")
     assert git(tmp_path, "ls-files", "data/playwright") == ""
+
+
+def test_untracking_many_files_stays_under_the_argument_limit() -> None:
+    # The mini tracked 47,864 profile files; one rm over all of them is E2BIG.
+    paths = [f"data/playwright/profile/f{i}" for i in range(5000)]
+    removed: list[str] = []
+
+    def fake(*args: str, **_: Any) -> "subprocess.CompletedProcess[str]":
+        out = ""
+        if "--ignored" in args:
+            out = "\0".join(paths) + "\0"
+        if "rm" in args:
+            batch = list(args[args.index("--") + 1 :])
+            assert len(batch) <= instance_repo.RM_BATCH
+            removed.extend(batch)
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    instance_repo.unstage_unsafe(fake)
+    assert removed == paths
