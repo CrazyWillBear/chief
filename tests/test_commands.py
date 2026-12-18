@@ -1,7 +1,9 @@
 """Slash commands: deterministic control plane, parsed before any model call."""
 
+from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
@@ -11,7 +13,7 @@ from chief.agent.manager import SessionManager
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.commands import CommandSet
-from chief.config import AliasSpec
+from chief.config import AliasSpec, load_config
 from chief.cron.service import CronService
 from chief.dispatch import Dispatcher
 from chief.monitors.service import MonitorService
@@ -476,3 +478,114 @@ async def test_package_commands_never_shadow_a_builtin(
     assert commands.register_package("pkg", "mine", mine) is True
     assert await commands.run(msg("/mine x")) == "mine:x"
     assert "/mine" in commands.palette()
+
+
+def in_thread(text: str, thread: str) -> Message:
+    return replace(msg(text), thread_key=thread)
+
+
+async def test_model_global_persists_keeps_comments_and_lists_overrides(
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "config.yaml"
+    path.write_text("# keep me\nmodels:\n  default: default-model  # inline\n")
+    provider = FakeProvider([text_turn("1"), text_turn("2")])
+    commands, manager, *_ = make_commands(provider, store, make_session_factory(engine))
+    await commands.run(msg("/model opus"))
+
+    reply = await commands.run(in_thread("/model-global big/model", "cli:u"))
+
+    assert reply == "default model set to big/model\non their own model:\n- cli:t: opus"
+    assert load_config(path).default_model == "big/model"
+    text = path.read_text()
+    assert "# keep me" in text and "# inline" in text
+    assert manager.default_model == "big/model"
+    for thread in ("cli:u", "cli:t"):
+        session = await manager.get_or_create(thread, "cli")
+        await session.run_turn("hi", _noop_delta, sender="owner")
+    assert provider.models == ["big/model", "opus"]
+
+
+async def test_model_global_with_no_overrides_says_all_follow(
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    commands, *_ = make_commands(FakeProvider([]), store, make_session_factory(engine))
+
+    reply = await commands.run(msg("/model-global big/model"))
+
+    assert reply == "default model set to big/model\nall sessions follow the default"
+    assert load_config(tmp_path / "config.yaml").default_model == "big/model"
+
+
+async def test_model_global_rejects_unknown_name(
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "config.yaml"
+    original = "models:\n  default: default-model\n"
+    path.write_text(original)
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+
+    reply = await commands.run(msg("/model-global sonnet"))
+
+    assert reply.startswith("error: ")
+    assert path.read_text() == original
+    assert manager.default_model == "default-model"
+
+
+async def test_model_global_config_error_changes_nothing(
+    engine: AsyncEngine,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "config.yaml"
+    original = "models:\n  default: a\nmodels:\n  default: b\n"
+    path.write_text(original)
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+
+    reply = await commands.run(msg("/model-global big/model"))
+
+    assert reply.startswith("error: ")
+    assert path.read_text() == original
+    assert manager.default_model == "default-model"
+
+
+async def test_model_global_write_error_changes_nothing(
+    engine: AsyncEngine, store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def disk_full(*_: object, **__: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("chief.commands.merge_config", disk_full)
+    commands, manager, *_ = make_commands(
+        FakeProvider([]), store, make_session_factory(engine)
+    )
+
+    reply = await commands.run(msg("/model-global big/model"))
+
+    assert reply == "error: disk full"
+    assert manager.default_model == "default-model"
+
+
+async def test_bare_model_global_shows_default(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    commands, *_ = make_commands(FakeProvider([]), store, make_session_factory(engine))
+    assert await commands.run(msg("/model-global")) == "default model: default-model"

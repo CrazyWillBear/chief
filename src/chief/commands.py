@@ -10,7 +10,7 @@ from dataclasses import replace
 
 from chief.adapters.base import Message
 from chief.agent.manager import SessionManager
-from chief.config import OFF, AliasSpec
+from chief.config import OFF, AliasSpec, ConfigError, merge_config
 from chief.cron.service import CronService
 from chief.idle_commands import IdleCompactCommand
 from chief.monitors.service import MonitorService
@@ -67,6 +67,7 @@ class CommandSet:
             "monitors": self._list_monitors,
             "schedules": self._list_schedules,
             "model": self._model,
+            "model-global": self._model_global,
             "effort": self._effort,
             "clear": self._clear,
             "prune": self._prune,
@@ -235,6 +236,34 @@ class CommandSet:
             return f"error: {exc}"
         await self._manager.set_model(message.thread_key, message.channel, name)
         return f"model set to {name} for this thread"
+
+    async def _model_global(self, args: str, message: Message) -> str:
+        """Change the default model, persisted to config.yaml and live."""
+        if not args:
+            return f"default model: {self._manager.default_model}"
+        try:
+            name = validate_model_name(
+                args,
+                aliases=self._model_aliases,
+                default_model=self._manager.default_model,
+            )
+        except UnknownModelError as exc:
+            return f"error: {exc}"
+        try:
+            merge_config({"models": {"default": name}})
+        except (ConfigError, OSError) as exc:
+            return f"error: {exc}"
+        self._manager.set_default_model(name)
+        pinned = sorted(
+            (row["thread"], row["model"])
+            for row in await self._manager.list_sessions()
+            if row["model"]
+        )
+        head = f"default model set to {name}"
+        if not pinned:
+            return f"{head}\nall sessions follow the default"
+        lines = "\n".join(f"- {thread}: {model}" for thread, model in pinned)
+        return f"{head}\non their own model:\n{lines}"
 
     async def _effort(self, args: str, message: Message) -> str:
         """Show or set THIS thread's reasoning effort.
