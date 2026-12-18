@@ -742,6 +742,29 @@ async def test_system_prompt_carries_the_pending_note(
     assert "approval_result" in prompt, "the outcome's one legitimate channel"
 
 
+async def test_skills_index_is_the_last_section(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # The index is no longer part of the boot prompt: it is the last section of
+    # the per-turn system message, after the base text and pending note.
+    skill_dir = tmp_path / "skills" / "greet"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: greet\ndescription: Greet someone warmly.\n---\nSay hi.\n"
+    )
+    provider = FakeProvider([text_turn("hi")])
+    config = make_config(tmp_path, sock_path, skills_dir=tmp_path / "skills")
+    app, streams = await boot(config, provider)
+    try:
+        send_frame(streams, "hello", thread="t1")
+        await read_finals(streams, 1)
+    finally:
+        await shutdown(app, streams)
+    prompt = provider.calls[0][0]["content"]
+    assert "<skills>\n- greet: Greet someone warmly.\n</skills>" in prompt
+    assert prompt.index(PENDING_NOTE.strip()) < prompt.index("<skills>")
+
+
 def command_create(command: str) -> ToolCall:
     return ToolCall(
         id="c1",
