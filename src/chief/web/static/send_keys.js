@@ -7,3 +7,9 @@ function composerKey(e, touch){
   if (e.shiftKey || e.altKey) return null;
   return touch ? "interrupt" : "send";
 }
+
+/* would accepting `match` change the composer? A command typed in full is
+   sent, not completed again, so "/model" + Enter runs /model */
+function completes(value, match){
+  return value.trim() !== match;
+}

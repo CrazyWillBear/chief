@@ -83,6 +83,7 @@ function moveSel(step){
 }
 function acceptCompletion(){
   if (pop.hidden || state.sel < 0) return false;
+  if (!completes(input.value, state.matches[state.sel])){ hidePop(); return false; }
   input.value = state.matches[state.sel] + " "; hidePop(); fitInput(); input.focus();
   return true;
 }
