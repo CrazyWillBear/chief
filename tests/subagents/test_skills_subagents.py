@@ -137,6 +137,17 @@ def test_restoring_an_older_state_is_a_change_after_a_refresh(tmp_path: Path) ->
     assert library.prompt_lines() == "- greet: Greet someone warmly."
 
 
+def test_a_skill_file_that_is_not_utf8_is_skipped_not_fatal(tmp_path: Path) -> None:
+    library = make_skills(tmp_path)
+    broken = tmp_path / "skills" / "broken" / "SKILL.md"
+    broken.parent.mkdir()
+    broken.write_bytes(b"\xff\xfe\x80 not utf-8")
+    assert library.refresh() is True
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
+    assert library.refresh() is False
+    assert [s.name for s in library.scan()] == ["greet"]
+
+
 def test_a_missing_root_refreshes_to_an_empty_index(tmp_path: Path) -> None:
     library = SkillLibrary(tmp_path / "nowhere")
     assert library.refresh() is True

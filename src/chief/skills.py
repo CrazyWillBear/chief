@@ -202,7 +202,8 @@ def _validate_skill(skill_file: Path) -> list[str]:
 def _parse(skill_file: Path) -> Skill | None:
     try:
         meta, _ = frontmatter.parse(skill_file.read_text())
-    except frontmatter.FrontmatterError as exc:
+    except (frontmatter.FrontmatterError, OSError, UnicodeDecodeError) as exc:
+        # Unreadable is skipped like malformed: one bad file must not blank the index.
         logger.warning("skill %s: %s; skipping", skill_file, exc)
         return None
     name = str(meta.get("name") or skill_file.parent.name)
