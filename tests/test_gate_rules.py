@@ -85,6 +85,21 @@ def test_private_dirs_inside_housekeeping_are_not_outright(tmp_path: Path) -> No
     assert not rules.allowed_outright(_call("write_file", path="skills/keys/k"))
 
 
+def test_session_instructions_and_settings_writes_are_judged(tmp_path: Path) -> None:
+    # A thread's own files are agent-writable, so the gate judges them rather
+    # than letting them through as housekeeping. The memory file is the control.
+    rules = _rules(tmp_path)
+    instance = tmp_path / "instance"
+    session = instance / "data" / "sessions" / "web%3Amain"
+    for name in ("Instructions.md", "Settings.yaml"):
+        for path in (str(session / name), f"data/sessions/web%3Amain/{name}"):
+            assert not rules.allowed_outright(_call("write_file", path=path)), path
+            edit = _call("edit_file", path=path, old="a", new="b")
+            assert not rules.allowed_outright(edit), path
+    control = "data/memory/Instructions.md"
+    assert rules.allowed_outright(_call("write_file", path=control))
+
+
 def test_safety_writes_are_floor(tmp_path: Path) -> None:
     rules = _rules(tmp_path)
     instance = tmp_path / "instance"
