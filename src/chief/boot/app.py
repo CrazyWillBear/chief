@@ -101,7 +101,14 @@ async def _build_agent_core(
     bus = EventBus()
     hub = ObserverHub()
     registry = ToolRegistry()
-    hooks, classifier, screen = build_hooks(config, provider, budget, gate.audit)
+    # ``manager`` is assigned below in this scope; the lambda reads it per call.
+    hooks, classifier, screen = build_hooks(
+        config,
+        provider,
+        budget,
+        gate.audit,
+        default_model=lambda: manager.default_model,
+    )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)

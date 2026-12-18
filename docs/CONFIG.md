@@ -145,10 +145,11 @@ Notes on specific keys:
 - **`models.default` changes live with `/model-global <model>`.** It validates
   the name like `/model`, writes `models.default` to `config.yaml` (comments
   kept) and updates the default at once, with no restart. Threads without their
-  own `/model` override, and subagents whose agent file names no model, use the
-  new default from their next call. The reply lists the threads that have their
-  own model. Bare `/model-global` shows the default. A failed write changes
-  nothing and replies `error: …`.
+  own `/model` override, subagents whose agent file names no model, and the
+  classifiers and tool screen (unless `default_classifier` or `screen_fallback`
+  pins them) use the new default from their next call. The reply lists the
+  threads that have their own model. Bare `/model-global` shows the default. A
+  failed write changes nothing and replies `error: …`.
 - **`temperature` is popped out of the `models` block**, not a sibling key.
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is
