@@ -50,6 +50,29 @@ def test_set_writes_and_clear_removes_the_key(tmp_path: Path) -> None:
     assert files.model("cli:t") is None
 
 
+def test_effort_round_trips_and_clears(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set("cli:t", "effort", "high")
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    assert yaml.safe_load(path.read_bytes()) == {"effort": "high"}
+    assert files.effort("cli:t") == "high"
+    files.set("cli:t", "effort", None)
+    assert (yaml.safe_load(path.read_bytes()) or {}) == {}
+    assert files.effort("cli:t") is None
+
+
+def test_a_bad_effort_is_ignored_with_one_problem(tmp_path: Path) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_bytes(b"effort: 3\n")
+    files = SessionFiles(tmp_path)
+    assert files.effort("cli:t") is None
+    # Match the reason, not just the word: tmp_path's name contains the test's.
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "'effort' must be a non-empty string" in problem
+    assert files.take_problem("cli:t") is None
+
+
 def test_clearing_with_no_file_creates_no_directory(tmp_path: Path) -> None:
     SessionFiles(tmp_path).set("cli:t", "model", None)
     assert not session_dir("cli:t", tmp_path).exists()

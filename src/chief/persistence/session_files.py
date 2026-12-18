@@ -21,7 +21,8 @@ logger = logging.getLogger(__name__)
 
 SESSIONS_DIR = Path("data/sessions")
 SETTINGS_FILE = "Settings.yaml"
-KNOWN_KEYS = frozenset({"model"})
+# Every known setting is a non-empty string; _load ignores any other value.
+KNOWN_KEYS = frozenset({"model", "effort"})
 
 # A percent escape (always upper-case hex) or a bare ASCII capital.
 _ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
@@ -81,8 +82,11 @@ class SessionFiles:
 
     def model(self, thread_key: str) -> str | None:
         """Return the thread's model override, or None."""
-        value = self._settings(thread_key).get("model")
-        return value if isinstance(value, str) else None
+        return self._string(thread_key, "model")
+
+    def effort(self, thread_key: str) -> str | None:
+        """Return the thread's ``/effort`` level, or None for the model's default."""
+        return self._string(thread_key, "effort")
 
     def set(self, thread_key: str, key: str, value: object | None) -> None:
         """Set a key (None clears it) and persist atomically.
@@ -120,6 +124,10 @@ class SessionFiles:
         self._cache.pop(thread_key, None)
         self._problems.pop(thread_key, None)
 
+    def _string(self, thread_key: str, key: str) -> str | None:
+        value = self._settings(thread_key).get(key)
+        return value if isinstance(value, str) else None
+
     def _settings(self, thread_key: str) -> dict[str, object]:
         if thread_key not in self._cache:
             self._cache[thread_key] = self._load(thread_key)
@@ -143,8 +151,8 @@ class SessionFiles:
             for key, value in raw.items():
                 if key not in KNOWN_KEYS:
                     reasons.append(f"unknown key {key!r}")
-                elif key == "model" and not (isinstance(value, str) and value):
-                    reasons.append("'model' must be a non-empty string")
+                elif not (isinstance(value, str) and value):
+                    reasons.append(f"{key!r} must be a non-empty string")
                 else:
                     loaded[key] = value
         if reasons:
