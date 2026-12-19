@@ -221,7 +221,10 @@ async def test_session_turn_assembles_tagged_prompt_and_ephemeral_hook(
         body = to_anthropic_request(provider.models[-1], second, [], max_tokens=10)
         last = body["messages"][-1]
         assert last["role"] == "user"
-        assert [block["text"] for block in last["content"]] == [RECALL_BLOCK, "again"]
+        assert [block["text"] for block in last["content"]] == [
+            RECALL_BLOCK,
+            "--- turn 2 ---\nagain",
+        ]
 
         assert provider.models[-1] == "vendor/x"
         assert disk_settings("web:a") == {"model": "vendor/x"}
