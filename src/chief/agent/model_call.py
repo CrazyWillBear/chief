@@ -37,6 +37,7 @@ async def stream_once(
     on_delta: OnDelta,
     on_reasoning: OnDelta | None,
     effort: str | None = None,
+    undelivered: bool = False,
 ) -> Completion:
     """Stream one model call, sending ``messages`` minus display-only keys.
 
@@ -54,6 +55,8 @@ async def stream_once(
         on_reasoning: Receives streamed reasoning text, if wanted.
         effort: Reasoning effort to ask for; None leaves it to the model's
             default (``chief.provider.sampling``).
+        undelivered: Text beside tool calls never reaches the user on this
+            channel, so the model is shown it tagged ``not-delivered``.
 
     Returns:
         The final completion.
@@ -73,6 +76,7 @@ async def stream_once(
         on_reasoning,
         started,
         Sampling(effort=effort),
+        undelivered,
     )
     try:
         return await attempt(images=True)
@@ -92,12 +96,15 @@ async def _stream(
     on_reasoning: OnDelta | None,
     started: list[bool],
     sampling: Sampling,
+    undelivered: bool,
     images: bool,
 ) -> Completion:
     completion: Completion | None = None
     stream = provider.stream(
         model=model,
-        messages=for_model(messages, images=images),
+        messages=for_model(
+            messages, images=images, marked=True, undelivered=undelivered
+        ),
         tools=tools.specs(),
         sampling=sampling,
     )

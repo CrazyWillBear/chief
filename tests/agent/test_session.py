@@ -27,9 +27,11 @@ from chief.persistence.session_files import (
 from chief.persistence.store import MessageStore
 from chief.provider.base import (
     DEFAULT_SAMPLING,
+    Completion,
     Provider,
     ProviderEvent,
     Sampling,
+    ToolCall,
     ToolSpec,
 )
 from chief.provider.sampling import SamplingPolicy
@@ -409,9 +411,9 @@ async def test_restart_resumes_history_from_disk(store: MessageStore) -> None:
     resumed = await manager2.get_or_create("cli:t", "cli")
     await resumed.run_turn("second", noop_delta, sender="owner")
     sent = provider2.calls[0]
-    assert sent[1] == {"role": "user", "content": "first"}
-    assert sent[2] == {"role": "assistant", "content": "first reply"}
-    assert sent[3] == {"role": "user", "content": "second"}
+    assert sent[1] == {"role": "user", "content": "--- turn 1 ---\nfirst"}
+    assert sent[2] == {"role": "assistant", "content": "first reply\n<chief:sent/>"}
+    assert sent[3] == {"role": "user", "content": "--- turn 2 ---\nsecond"}
 
 
 async def test_same_thread_turns_run_strictly_in_order(store: MessageStore) -> None:
@@ -423,7 +425,10 @@ async def test_same_thread_turns_run_strictly_in_order(store: MessageStore) -> N
         session.run_turn("two", noop_delta, sender="owner"),
     )
     # The second model call must already contain the whole first exchange.
-    assert {"role": "assistant", "content": "reply one"} in provider.calls[1]
+    assert {
+        "role": "assistant",
+        "content": "reply one\n<chief:sent/>",
+    } in provider.calls[1]
 
 
 async def test_semaphore_caps_concurrent_turns_across_threads(
@@ -1011,3 +1016,25 @@ async def test_a_resumed_outcome_turn_runs_past_a_saved_hook_message(
     result = await session.run_outcome_turn(noop_delta, "system", resume=True)
 
     assert result is not None and result.text == "noted"
+
+
+@pytest.mark.parametrize(
+    ("channel", "tagged"), [("imessage", True), ("web", False), ("cli", False)]
+)
+async def test_only_a_channel_that_drops_mid_turn_text_tags_it_not_delivered(
+    store: MessageStore, channel: str, tagged: bool
+) -> None:
+    call = ToolCall(id="c1", name="nope", arguments={})
+    provider = FakeProvider(
+        [
+            [Completion(text="looking", tool_calls=(call,))],
+            text_turn("done"),
+        ]
+    )
+    session = await make_manager(provider, store).get_or_create(f"{channel}:t", channel)
+    await session.run_turn("go", noop_delta, sender="owner")
+    seen = provider.calls[1][-2]["content"]
+    assert seen == ("<chief:not-delivered/> looking" if tagged else "looking")
+    stored = [m["content"] for m in await store.load(f"{channel}:t")]
+    assert "looking" in stored
+    assert not any("chief:" in str(c) or "--- turn" in str(c) for c in stored)

@@ -202,7 +202,7 @@ async def test_session_turn_assembles_tagged_prompt_and_ephemeral_hook(
         # The saved session_start block sits right after the system message.
         assert first[1]["role"] == "user" and BOOT_BLOCK in first[1]["content"]
         assert first[-2] == {"role": "user", "content": RECALL_BLOCK}
-        assert first[-1] == {"role": "user", "content": "hi"}
+        assert first[-1] == {"role": "user", "content": "--- turn 1 ---\nhi"}
 
         assert await say(d, "web:a", "again") == "second"
         second = provider.calls[-1]
@@ -221,7 +221,10 @@ async def test_session_turn_assembles_tagged_prompt_and_ephemeral_hook(
         body = to_anthropic_request(provider.models[-1], second, [], max_tokens=10)
         last = body["messages"][-1]
         assert last["role"] == "user"
-        assert [block["text"] for block in last["content"]] == [RECALL_BLOCK, "again"]
+        assert [block["text"] for block in last["content"]] == [
+            RECALL_BLOCK,
+            "--- turn 2 ---\nagain",
+        ]
 
         assert provider.models[-1] == "vendor/x"
         assert disk_settings("web:a") == {"model": "vendor/x"}

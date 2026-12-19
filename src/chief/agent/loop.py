@@ -24,6 +24,7 @@ from chief.hooks.context import TurnResult
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import CURRENT_TURN, Turn
 from chief.provider.base import Provider, ToolCall, Usage
+from chief.provider.markers import strip_tags
 from chief.tools import ToolDispatcher
 
 # Fires as each requested tool call fires, so an observer can emit a name-only
@@ -77,6 +78,7 @@ async def run_turn(
     on_usage: OnUsage | None = None,
     max_iterations: int = MAX_ITERATIONS,
     effort: str | None = None,
+    undelivered: bool = False,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
 
@@ -108,6 +110,9 @@ async def run_turn(
         max_iterations: Cap on model calls in the turn.
         effort: Reasoning effort each call asks for; None leaves it to the
             model's default.
+        undelivered: Text beside tool calls never reaches the user on this
+            channel (iMessage, a subagent's parent), so each call shows the
+            model that text tagged ``not-delivered``.
 
     Returns:
         The final text and summed usage, with what providers refused along
@@ -126,7 +131,8 @@ async def run_turn(
         text: str, *, silent: bool = False, prompt_tokens: int = 0
     ) -> TurnResult:
         return TurnResult(
-            text=text,
+            # A tag the model copied must never reach the user or the parent.
+            text=strip_tags(text),
             usage=usage,
             last_prompt_tokens=prompt_tokens,
             silent=silent,
@@ -136,7 +142,14 @@ async def run_turn(
 
     for iteration in range(max_iterations):
         completion = await stream_once(
-            provider, model, messages, tools, on_delta, on_reasoning, effort
+            provider,
+            model,
+            messages,
+            tools,
+            on_delta,
+            on_reasoning,
+            effort,
+            undelivered,
         )
         notes.extend(completion.notes)
         if completion.rejected_effort is not None:
@@ -162,7 +175,7 @@ async def run_turn(
             if inbox is None or not inbox.pending():
                 return finish(completion.text, prompt_tokens=last_prompt)
             if on_interim is not None and completion.text:
-                await on_interim(completion.text)
+                await on_interim(strip_tags(completion.text))
         elif await _dispatch_calls(
             completion.tool_calls,
             tools,

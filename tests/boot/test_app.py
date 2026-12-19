@@ -719,7 +719,7 @@ async def test_carded_call_parks_and_its_result_arrives_as_a_new_turn(
         assert call[-2]["tool_calls"][0]["function"]["name"] == "approval_result"
         assert call[-1]["role"] == "tool" and "approved #1:" in call[-1]["content"]
         assert [m["content"] for m in call if m["role"] == "user"] == [
-            "remind me daily"
+            "--- turn 1 ---\nremind me daily"
         ]
 
 

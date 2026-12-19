@@ -21,6 +21,7 @@ from chief.provider.images import (
     loadable,
     with_images,
 )
+from chief.provider.markers import mark
 
 
 class ProviderError(RuntimeError):
@@ -195,7 +196,11 @@ def neutralize_tags(text: str, tags: Iterable[str]) -> str:
 
 
 def for_model(
-    messages: list[dict[str, Any]], *, images: bool = False
+    messages: list[dict[str, Any]],
+    *,
+    images: bool = False,
+    marked: bool = False,
+    undelivered: bool = False,
 ) -> list[dict[str, Any]]:
     """Return ``messages`` as a model may see them; the stored dicts are untouched.
 
@@ -208,18 +213,19 @@ def for_model(
         images: Load stored photo paths as content parts (only the real model
             call does, and only for the turn they arrived on, older ones read as
             ``[photo, shown on an earlier turn]``); otherwise ``[photo]`` stubs.
+        marked: Add ``provider.markers`` turn markers and delivery tags.
+        undelivered: Text beside tool calls is lost (tag it, if ``marked``).
 
     Returns:
         The transcript to send or measure.
     """
-    # The stamp was formatted once, when its message arrived, and is only
-    # prefixed here, so a message reaches the model byte-identical on every call,
-    # which is what keeps provider prompt caches hitting.
+    # Stamps are formatted once and only prefixed here: byte-stable for caching.
     load = loadable(messages) if images else {}
-    return [
+    shaped = [
         _for_model(m, load.get(i, 0) if images else None)
         for i, m in enumerate(messages)
     ]
+    return mark(messages, shaped, undelivered=undelivered) if marked else shaped
 
 
 def _for_model(message: dict[str, Any], images: int | None) -> dict[str, Any]:

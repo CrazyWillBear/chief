@@ -397,7 +397,7 @@ async def test_a_user_turn_is_stored_raw_and_sent_to_the_model_stamped(
 
     assert provider.calls[0][1] == {
         "role": "user",
-        "content": f"{ARRIVED_STAMP} deploy it",
+        "content": f"--- turn 1 ---\n{ARRIVED_STAMP} deploy it",
     }
     user, reply = await store.load("cli:t")
     assert user == {
@@ -462,8 +462,8 @@ async def test_a_backlog_message_reaches_the_model_unchanged_on_every_later_call
     backlog = first.calls[0][1]
     assert backlog == {
         "role": "user",
-        "content": "[2026-11-12 17:28:02 EST, UTC-05:00; read 18:58:02] "
-        "remind me in an hour",
+        "content": "--- turn 1 ---\n"
+        "[2026-11-12 17:28:02 EST, UTC-05:00; read 18:58:02] remind me in an hour",
     }
     assert json.dumps(first.calls[1][1]) == json.dumps(backlog)
     assert json.dumps(after_restart.calls[0][1]) == json.dumps(backlog)
@@ -540,7 +540,9 @@ async def test_an_imessage_polled_after_downtime_says_when_it_was_sent_and_read(
     [user, _reply] = await store.load(OWNER)
     label = "[2026-11-12 22:28:02 UTC, UTC+00:00; read 23:58:02]"
     assert user[STAMP_KEY] == label
-    assert provider.calls[0][1]["content"] == f"{label} remind me in an hour"
+    assert provider.calls[0][1]["content"] == (
+        f"--- turn 1 ---\n{label} remind me in an hour"
+    )
 
 
 @pytest.mark.usefixtures("clock")
