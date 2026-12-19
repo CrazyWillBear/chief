@@ -440,7 +440,7 @@ Order of resort, one `Screen` for both entry points:
 1. **TypeSafe** (`typesafe_api_key`) — a Noul question; the answer is a 0-1
    number, so the content under judgment cannot talk the screen into a chosen
    reply (it can still try to push the score down). Text is chunked at ~60k
-   chars; the highest chunk score wins; `>= typesafe.screen_threshold` (0.5)
+   chars; the highest chunk score wins; `>= typesafe.screen_threshold` (0.85)
    flags. Monitor judges ride in the **same request** (`judge_<id>` Choices),
    so one event costs one call.
 2. **Fallback** — no key, or any TypeSafe error: the `injection-screen`

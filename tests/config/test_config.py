@@ -115,7 +115,7 @@ def test_typesafe_key_resolves_secret_then_env_and_block_defaults(
     (tmp_path / "secrets" / "typesafe_api_key").write_text("ts-secret\n")
     config = load_config(tmp_path / "missing.yaml")
     assert config.typesafe_api_key == "ts-secret"
-    assert config.typesafe_screen_threshold == 0.5
+    assert config.typesafe_screen_threshold == 0.85
     assert config.typesafe_model == "jev-latest"
     monkeypatch.setenv("TYPESAFE_API_KEY", "ts-env")
     assert load_config(tmp_path / "missing.yaml").typesafe_api_key == "ts-env"
