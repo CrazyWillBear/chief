@@ -345,7 +345,7 @@ async def test_replay_runs_commands_but_never_republishes(
     await dispatcher.replay(msg("plain"), NullTicket())
 
     assert adapter.sent == [("cli:t", "help text"), ("cli:t", "ok")]
-    assert [c[-1]["content"] for c in provider.calls] == ["plain"]
+    assert [c[-1]["content"] for c in provider.calls] == ["--- turn 1 ---\nplain"]
     assert events == []
     assert leftovers(tmp_path) == []
 

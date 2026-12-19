@@ -17,6 +17,7 @@ from chief.agent.turn_budget import SpendStop
 from chief.budget import Budget, BudgetState, BudgetStatus
 from chief.hooks.posttool import PostTool
 from chief.provider.base import Provider, Usage
+from chief.provider.markers import strip_tags
 from chief.subagents.run import SubagentRun
 from chief.tools import ToolDispatcher
 
@@ -104,11 +105,12 @@ async def drive(
                         injections=run,
                         stop=stop,
                         on_usage=spent,
+                        undelivered=True,  # the parent reads only the final reply
                     )
                 finally:
                     run.running = False
             if run.finished_result is not None:
-                return report(run, run.finished_result)
+                return report(run, strip_tags(run.finished_result))
             if spend.stop() and run.messages[-1].get("role") != "assistant":
                 # The stop cut the turn off after a tool batch (a final answer
                 # that spent the rest is still delivered): downgrade or stop.

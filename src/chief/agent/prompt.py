@@ -19,6 +19,7 @@ from pathlib import Path
 
 from chief.agent.timestamps import STAMP_NOTE
 from chief.persistence.store import MessageStore
+from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
 from chief.tools.nofollow import read_no_link
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ DEFAULT_SYSTEM_PROMPT = (
     "needs them; answer plainly when it doesn't. Before explaining a failure "
     "of your own tooling or behavior, verify the mechanism — read the "
     "relevant source or your audit log with your tools; never guess at how "
-    "your own system works."
+    "your own system works. " + TURN_END_NOTE
 )
 
 # The soul package seeds this; absent until it is installed.
@@ -64,7 +65,7 @@ def _warn_if_system_md_left() -> None:
 
 
 async def boot_prompt(store: MessageStore, extras: str) -> str:
-    """Build the boot-time prompt: base, stamp and hook-block notes, then extras.
+    """Build the boot-time prompt: base, then the host notes, then extras.
 
     The host's notes follow the built-in base. The onboarding suffix is
     added while no session exists yet.
@@ -77,7 +78,8 @@ async def boot_prompt(store: MessageStore, extras: str) -> str:
         The assembled prompt.
     """
     _warn_if_system_md_left()
-    prompt = f"{DEFAULT_SYSTEM_PROMPT}\n\n{STAMP_NOTE}\n\n{HOOK_NOTE}{extras}"
+    notes = (DEFAULT_SYSTEM_PROMPT, MARKERS_NOTE, STAMP_NOTE, HOOK_NOTE)
+    prompt = "\n\n".join(notes) + extras
     if not await store.has_sessions():
         prompt += ONBOARDING_SUFFIX
     return prompt

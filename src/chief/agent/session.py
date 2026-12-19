@@ -44,6 +44,7 @@ from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, for_model
 from chief.provider.images import HOOK_KEY, SYNTHETIC_KEY
+from chief.provider.markers import unstreamed
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -498,6 +499,7 @@ class Session:
                 stop=spend.stop,
                 on_usage=spend.on_usage,
                 effort=self.effort,
+                undelivered=unstreamed(self._origin_channel),
             )
         except BaseException:
             # A provider/network raise mid-turn must not orphan the turn: the

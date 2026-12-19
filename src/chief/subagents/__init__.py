@@ -19,6 +19,7 @@ from chief import frontmatter
 from chief.agent.timestamps import STAMP_NOTE
 from chief.config import OFF, ToolProfile
 from chief.provider.base import ToolSpec
+from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.subagents.tool_filter import (
     SUBAGENT_NEVER,
@@ -55,7 +56,12 @@ PREAMBLE = (
     "or acknowledgements. If you never message your parent, your final reply "
     "is your result. Once you have messaged your parent, you must call "
     "`finish(result)` when you are done; ending a reply without it leaves you "
-    "waiting for the parent's answer. " + STAMP_NOTE
+    "waiting for the parent's answer. "
+    + TURN_END_NOTE
+    + " "
+    + MARKERS_NOTE
+    + " "
+    + STAMP_NOTE
 )
 
 #: The definition a spawn with no ``name`` runs; seeded from ``core-agents/``.
