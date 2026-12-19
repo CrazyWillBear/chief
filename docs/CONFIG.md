@@ -80,7 +80,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | *(secret file)* | `typesafe_api_key` | `str` | `""` | `TYPESAFE_API_KEY` |
 | `typesafe.base_url` | `typesafe_base_url` | `str` | `https://api.typesafe.ai/v1` | — |
 | `typesafe.model` | `typesafe_model` | `str` | `jev-latest` | — |
-| `typesafe.screen_threshold` | `typesafe_screen_threshold` | `float` in `(0, 1]` | `0.5` | — |
+| `typesafe.screen_threshold` | `typesafe_screen_threshold` | `float` in `(0, 1]` | `0.85` | — |
 | `typesafe.usd_per_mtok` | `typesafe_usd_per_mtok` | `float` | `0.042` | — |
 | `typesafe.timeout_s` | `typesafe_timeout_s` | `float` | `10.0` | — |
 | `typesafe.screen_tools` | `typesafe_screen_tools` | `tuple[str]` (fnmatch globs) | `[shell, spawn_agent, "mcp_*"]` | — |

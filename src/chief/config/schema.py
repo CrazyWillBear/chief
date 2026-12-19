@@ -115,7 +115,7 @@ class Config:
     typesafe_api_key: str = ""
     typesafe_base_url: str = "https://api.typesafe.ai/v1"
     typesafe_model: str = "jev-latest"
-    typesafe_screen_threshold: Ratio = 0.5
+    typesafe_screen_threshold: Ratio = 0.85
     typesafe_usd_per_mtok: float = 0.042
     typesafe_timeout_s: float = 10.0
     # Tool-name globs the core tool screen covers (chief.screen.SCREENED_TOOLS).
