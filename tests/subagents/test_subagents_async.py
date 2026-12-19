@@ -513,7 +513,9 @@ async def test_idle_subagents_hold_no_slot(
 ) -> None:
     ids = iter(["sub:cli:a:first1", "sub:cli:a:second"])
     monkeypatch.setattr("chief.subagents.pool.new_run_id", lambda p: next(ids))
-    second_task = json.dumps({"role": "user", "content": "SECOND-JOB"})[1:-1]
+    second_task = json.dumps({"role": "user", "content": "--- turn 1 ---\nSECOND-JOB"})[
+        1:-1
+    ]
     provider = FakeProvider([])
     # Keyed on the second run's own task message: the parent's transcript also
     # names the task, but only inside the spawn call's json-encoded arguments.

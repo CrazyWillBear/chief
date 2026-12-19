@@ -202,7 +202,7 @@ async def test_session_turn_assembles_tagged_prompt_and_ephemeral_hook(
         # The saved session_start block sits right after the system message.
         assert first[1]["role"] == "user" and BOOT_BLOCK in first[1]["content"]
         assert first[-2] == {"role": "user", "content": RECALL_BLOCK}
-        assert first[-1] == {"role": "user", "content": "hi"}
+        assert first[-1] == {"role": "user", "content": "--- turn 1 ---\nhi"}
 
         assert await say(d, "web:a", "again") == "second"
         second = provider.calls[-1]
