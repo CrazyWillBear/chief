@@ -352,31 +352,73 @@ async def test_a_new_session_cannot_take_the_name_of_an_existing_chat(
     assert [s.name for s in await _squads(app).all()] == ["crew"]
 
 
+async def _tab_to(page: Page, target: Locator) -> None:
+    """Press Tab until ``target`` has focus; bounded, so a miss fails, not hangs."""
+    for _ in range(10):
+        if await target.evaluate("(el) => el === document.activeElement"):
+            return
+        await page.keyboard.press("Tab")
+    raise AssertionError(f"Tab never reached {target}")
+
+
+async def _choose(page: Page, title: str, label: str, *, keyboard: bool) -> None:
+    """Pick a row's menu item by its label: with the mouse, or from the keyboard alone
+    (Tab to the row's ⋯, Enter to open it, Tab to the item, Enter to take it)."""
+    if not keyboard:
+        menu = await _open_menu(page, title)
+        await menu.get_by_role("button", name=label).click()
+        return
+    await _row(page, title).locator(".open").focus()
+    await _tab_to(page, _row(page, title).locator(".more"))
+    await page.keyboard.press("Enter")
+    await _tab_to(page, page.locator("#rowmenu").get_by_role("button", name=label))
+    await page.keyboard.press("Enter")
+
+
+@pytest.mark.parametrize("keyboard", [False, True], ids=["mouse", "keyboard"])
 async def test_the_row_menu_makes_each_move_a_drag_makes(
-    live: tuple[App, str], browser: Browser
+    live: tuple[App, str], browser: Browser, keyboard: bool
 ) -> None:
     app, base_url = live
     await _seed(app, "web:alpha", "web:beta", "web:gamma")
     await _crew(app)
     page = await signed_in(browser, base_url)
 
-    menu = await _open_menu(page, "gamma")
-    await menu.get_by_role("button", name="Add to crew").click()
+    await _choose(page, "gamma", "Add to crew", keyboard=keyboard)
     await expect(page.locator("#buflist li.member", has_text="gamma")).to_have_count(1)
     [crew] = await _squads(app).all()
     assert list(crew.members) == ["web:alpha", "web:gamma"]
 
-    menu = await _open_menu(page, "alpha")
-    await menu.get_by_role("button", name="Take out of crew").click()
+    await _choose(page, "alpha", "Take out of crew", keyboard=keyboard)
     await expect(_row(page, "alpha")).not_to_have_class(re.compile("member"))
     [crew] = await _squads(app).all()
     assert list(crew.members) == ["web:gamma"]
 
-    menu = await _open_menu(page, "alpha")
-    await menu.get_by_role("button", name="Join a new squad led by Main").click()
+    await _choose(page, "alpha", "Join a new squad led by Main", keyboard=keyboard)
     await expect(page.locator("#buflist li.squad")).to_have_count(2)
     squads = {s.leader: list(s.members) for s in await _squads(app).all()}
     assert squads == {"web:beta": ["web:gamma"], "web:main": ["web:alpha"]}
+
+
+async def test_a_squad_change_from_another_client_shows_without_a_reload(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    watcher = await signed_in(browser, base_url)
+    await expect(watcher.locator("#conn-label")).to_have_text("Connected")
+    await watcher.evaluate("() => { window.loadedOnce = true; }")
+
+    sender = await signed_in(browser, base_url)
+    await sender.locator("#input").fill("/squad add crew gamma")
+    await sender.locator("#sendbtn").click()
+
+    gamma = watcher.locator("#buflist li.member", has_text="gamma")
+    await expect(gamma).to_have_count(1)
+    assert await watcher.evaluate("() => window.loadedOnce === true")
+    [crew] = await _squads(app).all()
+    assert list(crew.members) == ["web:alpha", "web:gamma"]
 
 
 @pytest.mark.parametrize("width", [1280, 390])
