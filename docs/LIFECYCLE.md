@@ -366,6 +366,7 @@ A gate card on a web or iMessage thread does not block: the call returns the
 pending notice, and once the card is answered, expired (48h) or withdrawn, `gate_surface.approval_parker` settles
 it outside the turn and delivers its outcome through
 `Dispatcher.deliver_outcome` as a tool result, never a user message. An
+squad member's card may first be held for its leader, with no card shown (SECURITY.md, "Held calls"). An
 approved `restart` therefore fires from that delivery, with the outcome already
 stored, and the boot replays the turn it still owes. Every other card (a gate card on cli,
 a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel, or, for a squad

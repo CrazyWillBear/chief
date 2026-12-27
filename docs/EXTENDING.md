@@ -248,7 +248,7 @@ have not touched is replaced when core ships a newer one. Delete it to get
 core's back on the next boot (until then a no-name spawn fails with the
 known-agents error).
 
-No profile and no lists grants every tool **minus `spawn_agent`, `restart` and
+No profile and no lists grants every tool **minus `spawn_agent`, `squad`, `restart` and
 `update`** — hardcoded ahead of the filters, so a subagent can never spawn another one, and
 never restart the daemon (a detached run has no turn boundary for the restart to
 fire at).
@@ -427,7 +427,8 @@ Rules that matter:
 - A `pre_tool` hook decides a call the gate would otherwise card — never one on
   `never`, the safety floor or `gate.always_ask`, one core allows outright, an
   approved one ("always" / `"*"`) or a `read_only` one. Return `Verdict.ALLOW`
-  (run, no card), `DENY` (refuse, no card), `ASK` (card), or None (no opinion:
+  (run, no card), `DENY` (refuse, no card), `ASK` (card; for a squad member, its
+  leader is told first and decides whether to ask the owner), or None (no opinion:
   the call is carded). To say why, return `Ruling(verdict, "reason")`: the
   owner sees the reason on the card (`why: …`) and the agent in its result, so
   write fixed text, never text from the call. The strictest verdict across

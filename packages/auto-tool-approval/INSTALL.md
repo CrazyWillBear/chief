@@ -33,7 +33,8 @@ approved and `read_only` tools. Off by default, except in squads.
 The owner answers a card as usual, or says so in chat first ("i approve"): the
 judge reads the owner's last 20 messages, and what the owner asked for is no risk.
 A squad member's judge also reads the last 5 messages from its leader, even after a
-compaction, and what they ask for is no risk either. It does not see a request that compaction has since folded into its note.
+compaction, and what they ask for is no risk either. When a check trips on a member's call, its
+leader hears first and decides whether to ask the owner. It does not see a request that compaction has since folded into its note.
 
 **Too strict or too loose?** Each check in `classifiers/tool-approval.md` has its
 own `threshold` (0 to 1). Raise it to be asked less about that

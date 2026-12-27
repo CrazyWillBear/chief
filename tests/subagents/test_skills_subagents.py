@@ -418,20 +418,21 @@ async def test_filtered_tools_layers_admit_only_what_every_layer_admits() -> Non
     assert refused == "error: tool 'hidden' not allowed for this agent"
 
 
-async def test_a_subagent_can_never_restart_or_revert_the_daemon() -> None:
+async def test_a_subagent_can_never_restart_the_daemon_or_act_for_a_squad() -> None:
     # A detached run has no turn boundary to fire the restart at: request()
     # would close turn admission and nothing would ever exec — a wedge.
+    # A member speaks for its own work, so its subagents get no squad tool.
     registry = echo_registry()
-    for name in ("restart", "update"):
+    for name in ("restart", "update", "squad"):
         registry.register(
             Tool(ToolSpec(name=name, description=".", parameters={}), _ok)
         )
     filtered = FilteredTools(registry, (), subagent=True)
     assert [s.name for s in filtered.specs()] == ["echo", "hidden"]
-    for name in ("restart", "update"):
+    for name in ("restart", "update", "squad"):
         refused = await filtered.dispatch(ToolCall(id="1", name=name, arguments={}))
         assert refused == f"error: tool '{name}' not allowed for this agent"
-    allowlisted = FilteredTools(registry, (only("restart", "update"),), subagent=True)
+    allowlisted = FilteredTools(registry, (only("restart", "squad"),), subagent=True)
     assert allowlisted.specs() == []
 
 

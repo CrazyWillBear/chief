@@ -1,4 +1,4 @@
-"""Boot phase for squads: the service, attached to the manager, and ``/squad``."""
+"""Boot phase for squads: the service, its tool, and ``/squad``."""
 
 import logging
 from functools import partial
@@ -16,6 +16,7 @@ from chief.squads.command import SquadCommand
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
 from chief.squads.text import short_name
+from chief.squads.tool import register_squad_tool
 
 logger = logging.getLogger(__name__)
 
@@ -32,13 +33,15 @@ def build_squads(
 ) -> SquadCommand:
     """Build the squad service and make the session manager obey it.
 
-    A member's approval cards show in its leader's thread from here on.
+    A member's approval cards show in its leader's thread from here on, and its
+    leader is told of its held calls.
 
     Args:
-        core: The core services; its manager and cards follow the squads.
+        core: The core services; its manager and cards follow the squads, and its
+            registry gets the ``squad`` tool.
         config: Supplies the owner's handles.
         factory: Opens the database the squads live in.
-        router: Delivers a new leader's first message.
+        router: Delivers chief's own messages to leaders.
         primary: The owner's primary thread.
         model_aliases: Model aliases a created session may use.
 
@@ -72,6 +75,7 @@ def build_squads(
     )
     core.manager.set_squads(service)
     core.cards.set_placer(place, tell)
+    register_squad_tool(core.registry, service, core.cards)
 
     async def carded_less(thread_key: str) -> bool:
         hooks, timeout = core.hooks.covers(), config.hooks_timeout_seconds
