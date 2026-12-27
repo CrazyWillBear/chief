@@ -12,7 +12,7 @@ from chief.agent.squad_link import DeleteRefusedError
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.link import SquadView
-from chief.squads.roster import check_free, find, free_name
+from chief.squads.roster import check_free, find, free_name, made_by
 from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
 from chief.squads.text import (
     WEB_PREFIX,
@@ -247,12 +247,7 @@ class SquadService(SquadView):
         """
         async with self._lock:
             found = find(await self._store.all(), squad)
-            roles = {found.leader: found.leader_made, **found.members}
-            made = [
-                key
-                for key, is_made in roles.items()
-                if is_made and sessions and key != keep
-            ]
+            made = [key for key in made_by(found) if sessions and key != keep]
             if busy := [short_name(key) for key in made if self._busy(key)]:
                 raise SquadError(
                     f"{', '.join(busy)} still working; try again once idle"

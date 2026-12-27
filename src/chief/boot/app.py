@@ -328,7 +328,13 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
     squads = build_squads(
-        core, config, factory, peers.router, primary[1], model_aliases
+        core,
+        config,
+        factory,
+        peers.router,
+        primary[1],
+        model_aliases,
+        gate.approvals,
     )
     commands.register("squad", squads.handle)
     for package, name, handler in core.hooks.commands():

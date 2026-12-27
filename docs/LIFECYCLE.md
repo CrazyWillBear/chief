@@ -180,7 +180,10 @@ places — iMessage's per-thread FIFO worker, `Session._lock` per thread, and
 `SessionManager._semaphore` globally (`max_concurrent_sessions`). Subagent
 turns take a separate semaphore (`subagents.max_concurrent`, held only while a
 subagent turn runs) and never call `enter_turn`, so a restart never waits on
-them.
+them. A squad member's turns take `squads.max_concurrent` (the member semaphore) in
+place of `SessionManager._semaphore`, so they never hold a global slot. A member's
+subagent turns take `squads.max_subagents` slots, at most 3 per member (`MemberSlots`),
+in place of `subagents.max_concurrent`.
 
 **Quiet turns:** in a thread `owner_audience` rejects, `_run_turn` sends nothing
 to the adapter — no deltas, final, notice, error — whoever triggered it (see

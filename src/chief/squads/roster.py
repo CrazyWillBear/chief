@@ -18,6 +18,16 @@ def squad_of(squads: Sequence[Squad], thread_key: str) -> Squad | None:
     )
 
 
+def made_by(squad: Squad) -> list[str]:
+    """The sessions in a squad that were created for it, leader first.
+
+    Args:
+        squad: The squad.
+    """
+    roles = {squad.leader: squad.leader_made, **squad.members}
+    return [key for key, is_made in roles.items() if is_made]
+
+
 def find(squads: Sequence[Squad], name: str) -> Squad:
     """Find a squad by name, ignoring case.
 

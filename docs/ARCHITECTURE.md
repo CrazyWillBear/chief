@@ -166,7 +166,9 @@ through the adapter named on the `Message` that started it.
   `/clear`, `/prune`, `/model` (`/model default` clears the override), `/model-global <model>` (the default for every thread), `/effort`, `/compact`, `/idle-compact`,
   `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, `/squad`, …). These run *before* a turn.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
-  every membership rule, `command.py` is `/squad`), rows in
+  every membership rule, `command.py` is `/squad`, `tools.py` is the `squad` agent
+  tool, schema in `tool_spec.py`, cards in `cards.py`, `report.py` for `members`),
+  rows in
   `src/chief/persistence/squads.py`, wired by `src/chief/boot/squads.py`. See
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads).
 - **Instance history** — `src/chief/instance_git.py` commits the instance per

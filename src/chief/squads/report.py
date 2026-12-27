@@ -1,0 +1,46 @@
+"""The ``members`` report: each session of a squad, and what it is doing now."""
+
+from chief.agent.manager import SessionManager
+from chief.approvals import ApprovalBroker
+from chief.persistence.squads import Squad
+from chief.squads.text import short_name
+
+
+async def member_report(
+    squad: Squad, manager: SessionManager, approvals: ApprovalBroker
+) -> str:
+    """One line per session of a squad, the leader first.
+
+    Args:
+        squad: The squad to report on.
+        manager: Supplies each session's model, last activity and turn.
+        approvals: Supplies the cards each session has open.
+
+    Returns:
+        The report, one line per session.
+    """
+    rows = {row["thread"]: row for row in await manager.list_sessions()}
+    roles = [(squad.leader, "leader"), *((key, "member") for key in squad.members)]
+    lines = []
+    for thread, role in roles:
+        row = rows.get(thread, {})
+        model = row.get("model") or manager.default_model
+        last = row.get("last") or "never"
+        state = _state(thread, manager, approvals)
+        lines.append(
+            f"- {short_name(thread)} ({role}, model {model}): {state}; "
+            f"last active {last}"
+        )
+    return "\n".join(lines)
+
+
+def _state(thread: str, manager: SessionManager, approvals: ApprovalBroker) -> str:
+    """Whether a session is idle, working (and on which tool) or waiting on cards."""
+    if cards := approvals.pending(thread):
+        return "waiting for approval " + ", ".join(f"#{card.id}" for card in cards)
+    session = manager.peek(thread)
+    if session is None or not session.busy:
+        return "idle"
+    if session.current_tool is None:
+        return "working"
+    return f"working, running {session.current_tool}"
