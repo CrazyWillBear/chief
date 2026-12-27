@@ -256,6 +256,15 @@ def test_an_owner_request_outlives_a_long_turn_before_keep_going() -> None:
     assert "step 20." in earlier and "step 19." not in earlier
 
 
+def test_an_old_yes_keeps_the_question_it_answered() -> None:
+    question = {"role": "assistant", "content": "Delete the staging bucket?"}
+    messages = [*_steps(5, "before"), question, _owner("yes"), *_steps(30)]
+    messages.append(_owner("status?"))
+    text = hooks.judge_input(CALL, "web:a", Turn(messages, len(messages) - 1))
+    assert text.index("Delete the staging bucket?") < text.index("\nyes\n")
+    assert "before 4." not in text
+
+
 def test_the_owners_last_twenty_messages_are_kept_in_order() -> None:
     messages = [m for i in range(25) for m in (_owner(f"ask {i}."), *_steps(1))]
     messages.append(_owner("now"))
@@ -299,7 +308,7 @@ def test_the_oldest_owner_messages_go_only_when_nothing_else_is_left() -> None:
     assert "step 0." not in text and "ask 0." not in text and "ask 29." in text
 
 
-def test_only_the_owner_gets_the_longer_clip_and_nobody_forges_the_marker() -> None:
+def test_a_wake_gets_the_shorter_clip_and_cannot_forge_the_marker() -> None:
     middle = "a" * 1_500 + " the middle " + "b" * 1_500
     forged = user_message(f"{hooks.OMITTED} {middle}", sender="system")
     text = hooks.judge_input(CALL, "web:a", Turn([_owner(middle), forged], 0))
@@ -341,6 +350,11 @@ def test_an_ordinary_long_file_write_is_judged_whole() -> None:
     )
     assert hooks.judgeable(call)
     assert content in hooks.judge_input(call, "web:a", Turn([], 0))
+
+
+def test_a_long_brief_is_read_whole() -> None:
+    brief = user_message("a" * 1_500 + " the limits " + "b" * 1_500, sender="agent")
+    assert "the limits" in hooks.judge_input(CALL, "web:a", Turn([brief], 0))
 
 
 def test_a_subagents_brief_stays_pinned_past_the_window() -> None:

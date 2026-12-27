@@ -34,11 +34,13 @@ from chief.tools import ToolContext
 
 CLASSIFIER = "tool-approval"
 # Before the current turn the judge reads the owner's last messages, however
-# many steps lie between, and the last few blocks from anyone else.
+# many steps lie between, each with the block it answers, and the last few
+# blocks from anyone else.
 OWNER_MESSAGES = 20
 CONTEXT_MESSAGES = 10
 # Per-message caps (head and tail kept), so a pasted file cannot flood the judge.
-OWNER_CHARS = 4_000
+# The larger is for whoever sets the task: the owner, or a subagent's parent.
+TASK_CHARS = 4_000
 MESSAGE_CHARS = 1_000
 # The whole input: TypeSafe takes 32k tokens for it plus one question.
 INPUT_CHARS = 80_000
@@ -94,7 +96,8 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _block(sender: str, text: str) -> str:
-    body = html.escape(_clip(text, OWNER_CHARS if sender == "owner" else MESSAGE_CHARS))
+    limit = TASK_CHARS if sender in ("owner", "agent") else MESSAGE_CHARS
+    body = html.escape(_clip(text, limit))
     return f'<message from="{sender}">\n{body}\n</message>'
 
 
@@ -129,10 +132,11 @@ Block = tuple[bool, str]
 
 def _recent(blocks: list[Block]) -> list[Block]:
     """Pick what the judge reads of the earlier turns, in order."""
-    owner = [i for i, (mine, _) in enumerate(blocks) if mine]
-    other = [i for i, (mine, _) in enumerate(blocks) if not mine]
-    keep = sorted(owner[-OWNER_MESSAGES:] + other[-CONTEXT_MESSAGES:])
-    return [blocks[i] for i in keep]
+    owner = [i for i, (mine, _) in enumerate(blocks) if mine][-OWNER_MESSAGES:]
+    other = [i for i, (mine, _) in enumerate(blocks) if not mine][-CONTEXT_MESSAGES:]
+    # "yes, do it" says nothing without the question before it.
+    answered = [i - 1 for i in owner if i > 0]
+    return [blocks[i] for i in sorted({*owner, *answered, *other})]
 
 
 def _fit(blocks: list[Block], room: int) -> list[str]:

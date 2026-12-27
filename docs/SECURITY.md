@@ -197,10 +197,10 @@ file. A call that reaches none runs; one that does raises a card naming it.
 The judge never refuses a call itself. What keeps it honest:
 
 - The judge sees user and assistant messages, never tool results: the current
-  turn, and from before it the owner's last 20 messages plus the last 10 other
-  blocks, within 80,000 characters (the oldest non-owner blocks go first, and a
-  marker says so). What a compaction folded into its note is not among them. It
-  labels each by its stored `sender` (`provider.base.SENDER_KEY`), set by code
+  turn, and from before it the owner's last 20 messages, each with the block it
+  answers, plus the last 10 other blocks, within 80,000 characters (the oldest
+  non-owner blocks go first, and a marker says so). What a compaction folded into
+  its note is not among them. It labels each by its stored `sender` (`provider.base.SENDER_KEY`), set by code
   where the message arrives — owner turns and owner injections are `owner`,
   wakes and messages from non-owner threads `system`, messages from the owner's
   other sessions `peer`, subagent briefs `agent`. Every body is HTML-escaped, so
