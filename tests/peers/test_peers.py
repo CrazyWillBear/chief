@@ -464,3 +464,44 @@ async def test_clearing_a_session_keeps_its_unread_mail_and_deleting_drops_it(
         assert app.peers is not None
         await asyncio.gather(*app.peers.router._tasks)
         assert await app.store.channel("cli:b") is None  # not brought back
+
+
+async def test_a_spare_wake_never_restarts_over_a_reply_still_being_sent(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sending, sent = asyncio.Event(), asyncio.Event()
+    fired: list[bool] = []
+
+    class Boundary:
+        async def fire_if_requested(self) -> None:
+            fired.append(sent.is_set())
+
+    provider = FakeProvider(sender_script("one", "two", "three"))
+    provider.route("from session cli:a", [text_turn("got all three")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        cli = app.dispatcher.adapter("cli")
+        send = cli.send
+
+        async def slow_send(thread: str, text: str) -> None:
+            if thread == "cli:b":
+                sending.set()
+                await sent.wait()
+            await send(thread, text)
+
+        monkeypatch.setattr(cli, "send", slow_send)
+        app.dispatcher.hold(["cli:b"])
+        await app.dispatcher.handle(owner("cli", "cli:a", "go"))
+        monkeypatch.setattr(app.dispatcher, "_restart", Boundary())
+        assert app.peers is not None
+        wakes = list(app.peers.router._tasks)
+        assert len(wakes) == 3
+        app.dispatcher.release("cli:b")
+        await asyncio.wait_for(sending.wait(), timeout=5)
+        spare = asyncio.as_completed(wakes, timeout=5)
+        for finished in (next(spare), next(spare)):  # the two that found nothing
+            await finished
+        assert fired == []
+
+        sent.set()
+        await asyncio.gather(*wakes)
+        assert fired == [True]
