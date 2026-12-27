@@ -226,6 +226,7 @@ def build_squads(
         max_members=config.squads_max_members,
         at_limit=stops.at_limit,
         keeps_cards=carded_by_choice,
+        covered=carded_less,
     )
 
     board = Board(BoardStore(factory, changed), service, router)

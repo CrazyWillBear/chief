@@ -34,6 +34,7 @@ async def create_led(
     message: str,
     model: str | None,
     effort: str | None,
+    covered: Callable[[str], Awaitable[bool]],
 ) -> str:
     """Create a squad led by a new session, which reaches the owner through this one.
 
@@ -45,6 +46,8 @@ async def create_led(
         message: The new leader's brief.
         model: The new leader's model.
         effort: The new leader's reasoning effort.
+        covered: Tells whether a package decides a thread's calls in place of
+            approval cards.
 
     Returns:
         What was created, how it reaches the owner, and how the brief went.
@@ -61,6 +64,9 @@ async def create_led(
         proxy=(context.thread_key, context.channel),
         origin=context.thread_key,
     )
+    # A package starts a squad on its chat's setting when first asked about it:
+    # ask now, before the owner can change that chat's.
+    await covered(made.leader)
     speaks = proxy_state(made.leader, await squads.proxy_of(made.leader))
     reply = await send(context.thread_key, made.leader, message)
     return (

@@ -4,6 +4,7 @@ The leader really sends, the member really wakes, and auto mode's real hook
 builds what the judge reads. Only the model and TypeSafe's transport are stubs.
 """
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -182,6 +183,26 @@ async def test_a_squad_an_agent_creates_starts_on_its_chats_setting(
         await box.app.store.ensure_session("web:boss", "web")
         await on_web(box.app, "/auto-mode-this-session off", "web:boss")
         await box.app.dispatcher.handle(owner("web", "web:boss", "BOSS-GO"))
+        await box.ticks.wait("web:shop-lead")
+        assert box.asked == [] and len(cards(box.app)) == 1
+        assert not box.target.exists()
+
+
+async def test_a_squad_keeps_the_setting_its_chat_had_when_it_was_created(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        create = {"action": "create", "name": "shop", "message": "SHOP-GO"}
+        box.provider.route("BOSS-GO", [tool_turn("squad", create), text_turn("made")])
+        leading = asyncio.Event()
+        script = [write(tmp_path / "out.txt"), text_turn("asked")]
+        box.provider.route("SHOP-GO", script, hold=leading)
+        await box.app.store.ensure_session("web:boss", "web")
+        await on_web(box.app, "/auto-mode-this-session off", "web:boss")
+        await box.app.dispatcher.handle(owner("web", "web:boss", "BOSS-GO"))
+        # Before the new leader's first judged call.
+        await on_web(box.app, "/auto-mode-this-session on", "web:boss")
+        leading.set()
         await box.ticks.wait("web:shop-lead")
         assert box.asked == [] and len(cards(box.app)) == 1
         assert not box.target.exists()

@@ -49,6 +49,7 @@ class SquadTool:
         max_members: int,
         at_limit: Callable[[Squad], Awaitable[bool]],
         keeps_cards: Callable[[str], Awaitable[bool]],
+        covered: Callable[[str], Awaitable[bool]],
     ) -> None:
         """Hold the services the actions use; ``max_members`` is the member limit."""
         self._squads = squads
@@ -58,6 +59,7 @@ class SquadTool:
         self._cards = cards
         self._adder = SquadAdder(squads, send, ask, max_members, keeps_cards)
         self._at_limit = at_limit
+        self._covered = covered
 
     async def squad(
         self,
@@ -154,7 +156,14 @@ class SquadTool:
         if not message:
             raise SquadError("create needs a message for the new leader")
         return await create_led(
-            self._squads, self._send, context, name, message, model, effort
+            self._squads,
+            self._send,
+            context,
+            name,
+            message,
+            model,
+            effort,
+            self._covered,
         )
 
     async def _members(self, context: ToolContext, name: str) -> str:
@@ -227,6 +236,7 @@ def register_squad_tool(
     max_members: int,
     at_limit: Callable[[Squad], Awaitable[bool]],
     keeps_cards: Callable[[str], Awaitable[bool]],
+    covered: Callable[[str], Awaitable[bool]],
 ) -> None:
     """Register the ``squad`` tool; the caller is the calling session.
 
@@ -242,8 +252,10 @@ def register_squad_tool(
             may leave only with the owner's approval.
         keeps_cards: Whether the owner took a thread out of auto mode; then it
             joins only with the owner's approval.
+        covered: Whether a package decides a thread's calls in place of approval
+            cards; asked of a new leader as its squad is made.
     """
     tool = SquadTool(
-        squads, manager, send, ask, cards, max_members, at_limit, keeps_cards
+        squads, manager, send, ask, cards, max_members, at_limit, keeps_cards, covered
     )
     registry.register(Tool(SQUAD_SPEC, tool.squad, wants_context=True))
