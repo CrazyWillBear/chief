@@ -14,6 +14,7 @@ from chief.agent.compaction import Compactor
 from chief.agent.manager import SessionManager
 from chief.approval_tools import outcome_pair
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
+from chief.budget import Budget
 from chief.bus import Event, EventBus
 from chief.dispatch import COMPACT_NOTICE, Dispatcher
 from chief.gate_outcomes import Outcome
@@ -27,6 +28,7 @@ from chief.provider.base import (
     ReasoningDelta,
     ToolCall,
     ToolSpec,
+    Usage,
 )
 from chief.restart.controller import RestartController
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
@@ -53,7 +55,9 @@ class RecordingAdapter(Adapter):
         self.sent.append((thread_key, text))
 
 
-def make_manager(provider: FakeProvider, store: MessageStore) -> SessionManager:
+def make_manager(
+    provider: FakeProvider, store: MessageStore, budget: Budget | None = None
+) -> SessionManager:
     return SessionManager(
         provider=provider,
         tools_factory=lambda thread, channel: ToolRegistry(),
@@ -61,6 +65,7 @@ def make_manager(provider: FakeProvider, store: MessageStore) -> SessionManager:
         default_model="m",
         system_prompt="s",
         max_concurrent=4,
+        budget=budget,
     )
 
 
@@ -404,6 +409,8 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
 
     adapters = {"cli": RecordingAdapter, "imessage": Phone, "web": _WebAdapter}
     owner_notes: list[str] = []
+    hub = ObserverHub()
+    cockpit = hub.listen("+1999")
 
     async def notify_owner(text: str) -> None:
         owner_notes.append(text)
@@ -422,7 +429,9 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
         )
         await store.ensure_session(thread, channel)
         await store.append(thread, chat(10))
-        dispatcher = Dispatcher(manager, audience=lambda _channel, key: key != "+1999")
+        dispatcher = Dispatcher(
+            manager, hub=hub, audience=lambda _channel, key: key != "+1999"
+        )
         dispatcher.set_owner_notice(notify_owner)
         adapter = adapters[channel]()
         dispatcher.register(adapter)
@@ -438,9 +447,34 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
     # The stranger's thread reaches someone else, so the owner is told instead.
     assert await run("owner", "+1999", "imessage") == []
     assert owner_notes == [f"thread +1999: {COMPACT_NOTICE}"]
+    # The open cockpit thread shows the notice too, where its owner can see it.
+    notice_frame = {"type": "final", "thread": "+1999", "text": COMPACT_NOTICE}
+    assert notice_frame in _drain(cockpit)
     # The web thread reaches only the owner, so its own adapter carries the notice.
     assert COMPACT_NOTICE in await run("owner", "web:a", "web")
     assert owner_notes == [f"thread +1999: {COMPACT_NOTICE}"]
+
+
+async def test_a_quiet_threads_budget_notice_follows_its_reply_in_the_cockpit(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    hub = ObserverHub()
+    cockpit = hub.listen("+1999")
+    budget = Budget(make_session_factory(engine), cap_usd=1.0)
+    provider = FakeProvider([[Completion(text="pricey", usage=Usage(cost=0.9))]])
+    dispatcher = Dispatcher(
+        make_manager(provider, store, budget),
+        hub=hub,
+        audience=lambda _channel, key: key != "+1999",
+    )
+    dispatcher.register(RecordingAdapter())
+    await dispatcher.handle(
+        Message(channel="cli", sender="owner", thread_key="+1999", text="hi")
+    )
+    finals = [f["text"] for f in _drain(cockpit) if f["type"] == "final"]
+    assert len(finals) == 2
+    assert finals[0] == "pricey"
+    assert finals[1].startswith("[budget warn")
 
 
 class _Exec(BaseException):

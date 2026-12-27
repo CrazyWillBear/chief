@@ -847,9 +847,9 @@ class Dispatcher:
         await self._stopped(tk, result.text, False)
         if not quiet and (speaks or result.from_host):
             await adapter.send(tk, result.text)
+        self._turn_end(message, result.text, unsent and not result.from_host)
         if result.notice:
             await self._send_notice(adapter, tk, quiet, result.notice)
-        self._turn_end(message, result.text, unsent and not result.from_host)
         return True
 
     async def _stopped(self, thread_key: str, text: str, failed: bool) -> None:
@@ -871,12 +871,15 @@ class Dispatcher:
     async def _send_notice(
         self, adapter: Adapter, thread_key: str, quiet: bool, text: str
     ) -> None:
-        """Send a notice on its thread, or to the owner's surfaces when it is quiet."""
+        """Send a notice on its thread, or to the owner and cockpit when it is quiet."""
         if not quiet:
             await adapter.send(thread_key, text)
-        elif self._owner_notice is not None:
-            # Every notice is the owner's, and a quiet thread can't carry it.
+            return
+        # Every notice is the owner's, and a quiet thread can't carry it; the tap
+        # shows it to the owner if their cockpit has that thread open.
+        if self._owner_notice is not None:
             await self._owner_notice(f"thread {thread_key}: {text}")
+        self.tapped(thread_key, {"type": "final", "thread": thread_key, "text": text})
 
     def _inbound(self, message: Message) -> None:
         tk = message.thread_key
