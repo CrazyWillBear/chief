@@ -448,3 +448,30 @@ async def test_a_held_call_escalated_before_its_turn_stops_reads_as_waiting(
 
         [notice] = await notices(box.app)
         assert "Member web:a stopped: waiting for approval #1." in notice
+
+
+async def test_a_board_post_that_does_not_wake_the_member_does_not_hold_back_its_notice(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    release = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route("from chief]", [text_turn("ok")])
+    provider.route("from session web:lead]", [text_turn("done")], hold=release)
+    provider.route(
+        "LEAD-FYI", [tool_turn("squad_post", {"text": "fyi"}), text_turn("posted")]
+    )
+    provider.route(GO, leader_task())
+    async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
+        app,
+        _client,
+    ):
+        ticks = Ticks(app)
+        await app.dispatcher.handle(lead_says(GO))
+        await called(provider, "from session web:lead]")  # the member is mid-turn
+        await app.dispatcher.handle(lead_says("LEAD-FYI"))
+        assert "fyi" in str(provider.calls)  # the post is stored, mid-turn
+        release.set()
+        await ticks.wait(MEMBER)
+
+        [notice] = await notices(app)
+        assert "Member web:a stopped: finished." in notice
