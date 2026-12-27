@@ -124,9 +124,11 @@ cockpit can watch a thread it isn't tapped into. The `WebAdapter` is now only th
 
 ### System wakes
 
-`MonitorService._fire` and `CronService._fire` construct
+`MonitorService._fire` and `Firing.run` (`cron/firing.py`) construct
 `Message(sender="system", ...)` and call `dispatcher.handle` directly. No channel
-ingress, no bus publish (§3).
+ingress, no bus publish (§3). Each due schedule runs as its own task, so a slow one
+delays only itself and others that wake the same thread. A failed run, or a reply
+that cannot be sent, is logged and never retried.
 
 ## 3. The bus — `bus.py`
 

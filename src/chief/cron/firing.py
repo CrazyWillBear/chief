@@ -1,6 +1,8 @@
 """What a schedule does when it fires: wake a session or run a command."""
 
+import asyncio
 import logging
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -36,6 +38,9 @@ class Firing:
         self._wake = wake
         self._run_command = run_command
         self._clear_session = clear_session
+        # Schedules that wake the same thread fire one at a time: a fresh one's
+        # wipe is refused while another's turn is running there.
+        self._threads: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def run(self, schedule: ScheduleRow) -> None:
         """Fire a schedule once; a failure is logged and never retried.
@@ -57,17 +62,18 @@ class Firing:
         if schedule.command:
             await self._run_scheduled_command(schedule.id, schedule.command)
             return
-        if schedule.fresh:
-            await self._refresh(schedule)
         text = f"[schedule #{schedule.id}: {schedule.description}]\n{schedule.prompt}"
-        await self._wake(
-            Message(
-                channel=schedule.wake_channel,
-                sender=SYSTEM,
-                thread_key=schedule.wake_thread,
-                text=text,
+        async with self._threads[schedule.wake_thread]:
+            if schedule.fresh:
+                await self._refresh(schedule)
+            await self._wake(
+                Message(
+                    channel=schedule.wake_channel,
+                    sender=SYSTEM,
+                    thread_key=schedule.wake_thread,
+                    text=text,
+                )
             )
-        )
 
     async def _refresh(self, schedule: ScheduleRow) -> None:
         """Wipe a fresh schedule's target transcript before it fires."""

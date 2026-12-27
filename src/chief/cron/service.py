@@ -2,7 +2,8 @@
 
 import asyncio
 import logging
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
@@ -18,6 +19,16 @@ logger = logging.getLogger(__name__)
 
 # How often the loop re-reads schedules while idle, so new ones are noticed.
 DEFAULT_POLL_SECONDS = 30.0
+
+
+@dataclass
+class _Clock:
+    """Where one schedule stands: when its next fire counts from, and its last run."""
+
+    # Last fire, or creation, or first sighting after a boot, so restarts don't
+    # replay missed fires.
+    anchor: datetime
+    run: asyncio.Task[None] | None = None
 
 
 class CronService:
@@ -48,23 +59,24 @@ class CronService:
         self._quiet = quiet
         self._poll = poll_seconds
         self._task: asyncio.Task[None] | None = None
-        # Per-schedule anchor: last fire (or creation, or first sighting after a
-        # boot); next-fire is computed from here so restarts don't replay missed
-        # fires.
-        self._anchor: dict[int, datetime] = {}
+        self._clocks: dict[int, _Clock] = {}
+        self._runs: set[asyncio.Task[None]] = set()
 
     def start(self) -> None:
         """Start the schedule loop."""
         self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
-        """Cancel the schedule loop and wait for it to end."""
+        """Cancel the schedule loop and every running schedule, and wait for them."""
         if self._task is not None:
             self._task.cancel()
             try:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        for run in self._runs:
+            run.cancel()
+        await asyncio.gather(*self._runs, return_exceptions=True)
 
     async def create(
         self,
@@ -111,7 +123,7 @@ class CronService:
             await db.flush()
             # sqlite hands a deleted schedule's id out again, and its clock would
             # come along. Set before the commit, so no tick sees the row without.
-            self._anchor[row.id] = utcnow()
+            self._clocks[row.id] = _Clock(utcnow())
             await db.commit()
             return row.id
 
@@ -191,17 +203,22 @@ class CronService:
                 # schedule until the daemon restarts. Log it and retry.
                 logger.exception("schedule tick failed; retrying")
                 delay = self._poll
-            await asyncio.sleep(min(delay, self._poll))
+            delay = min(delay, self._poll)
+            if self._runs:
+                # A run that ends may be due again already.
+                await asyncio.wait(
+                    self._runs, timeout=delay, return_when=asyncio.FIRST_COMPLETED
+                )
+            else:
+                await asyncio.sleep(delay)
 
     async def _tick(self) -> float:
-        """Fire everything due now; return seconds until the next fire."""
+        """Start everything due now; return seconds until the next fire."""
         now = utcnow()
         soonest = self._poll
         for schedule in await self.list_enabled():
             try:
-                fire = await self._advance(schedule, now)
-            except asyncio.CancelledError:
-                raise
+                fire = self._advance(schedule, now)
             except Exception:
                 # A row whose spec predates validation (or was written by hand)
                 # raises every tick. Skipping it keeps one poison row from
@@ -211,15 +228,20 @@ class CronService:
             soonest = min(soonest, (fire - now).total_seconds())
         return max(soonest, 0.01)
 
-    async def _advance(self, schedule: ScheduleRow, now: datetime) -> datetime:
-        """Fire ``schedule`` if it is due; return when it fires next."""
-        anchor = self._anchor.setdefault(schedule.id, now)
+    def _advance(self, schedule: ScheduleRow, now: datetime) -> datetime:
+        """Start ``schedule`` if it is due; return when to look at it next."""
+        clock = self._clocks.setdefault(schedule.id, _Clock(now))
         # Quiet hours protect the owner's attention; a silent command has none
         # to protect, so only prompt rows defer.
         quiet = None if schedule.command else self._quiet
-        fire = next_fire(schedule.spec, anchor, quiet)
-        if fire <= now:
-            self._anchor[schedule.id] = now
-            await self._firing.run(schedule)
-            fire = next_fire(schedule.spec, now, quiet)
-        return fire
+        fire = next_fire(schedule.spec, clock.anchor, quiet)
+        if fire > now:
+            return fire
+        if clock.run is not None and not clock.run.done():
+            # Still due when its last run ends, which wakes the loop.
+            return now + timedelta(seconds=self._poll)
+        clock.anchor = now
+        clock.run = asyncio.create_task(self._firing.run(schedule))
+        self._runs.add(clock.run)
+        clock.run.add_done_callback(self._runs.discard)
+        return next_fire(schedule.spec, now, quiet)

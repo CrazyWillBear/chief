@@ -17,7 +17,7 @@ from chief.adapters.base import Message
 from chief.approvals import Approval
 from chief.config import Config
 from chief.cron.service import CronService
-from chief.cron.timing import QuietHours, next_fire, parse_quiet_hours
+from chief.cron.timing import QuietHours, next_fire, parse_quiet_hours, utcnow
 from chief.cron.tools import register_cron_tools
 from chief.cron.updates import UPDATE_DESCRIPTION, ensure_update_schedule
 from chief.dispatch import Dispatcher
@@ -75,6 +75,8 @@ class Rig:
         self.cards: list[str] = []
         self.answer = Approval.ONCE
         self.failing: set[str] = set()  # threads whose wake raises
+        self.slow: dict[str, asyncio.Event] = {}  # threads whose wake waits
+        self.stopped: list[str] = []  # threads whose waiting wake was cancelled
         self.factory = make_session_factory(engine)
         self.store = MessageStore(self.factory)
         monkeypatch.setattr("chief.cron.service.utcnow", lambda: self.now)
@@ -91,6 +93,12 @@ class Rig:
         self.wakes.append(message)
         if message.thread_key in self.failing:
             raise RuntimeError("the turn failed")
+        if (finish := self.slow.get(message.thread_key)) is not None:
+            try:
+                await finish.wait()
+            except asyncio.CancelledError:
+                self.stopped.append(message.thread_key)
+                raise
 
     async def _ask(
         self, context: ToolContext, question: Callable[[int], str]
@@ -99,10 +107,17 @@ class Rig:
         return self.answer
 
     async def tick(self, **later: float) -> list[str]:
-        """Move the clock on, run one tick, and return the threads it woke."""
+        """Move the clock on, run one tick, and return the threads it woke.
+
+        Returns once its runs have ended, except one that ``slow`` holds up.
+        """
         self.now += timedelta(**later)
         before = len(self.wakes)
         await self.service._tick()
+        if self.slow and self.service._runs:
+            await asyncio.wait(self.service._runs, timeout=0.05)
+        else:
+            await asyncio.gather(*self.service._runs)
         return [message.thread_key for message in self.wakes[before:]]
 
     async def add(self, thread: str = "cli:home", **fields: Any) -> int:
@@ -258,6 +273,77 @@ async def test_a_reply_that_cannot_be_sent_does_not_rerun_the_turn(
     assert failure.exc_info is not None and "send failed" in str(failure.exc_info[1])
     await rig.tick(days=1)
     assert len(provider.calls) == 2
+
+
+async def test_a_slow_schedule_delays_no_other_and_never_overlaps_itself(
+    rig: Rig,
+) -> None:
+    finish = rig.slow["cli:slow"] = asyncio.Event()
+    await rig.add("cli:slow")
+    await rig.add("cli:quick")
+    assert await rig.tick(minutes=1) == ["cli:slow", "cli:quick"]
+    assert await rig.tick(minutes=1) == ["cli:quick"]
+    assert await rig.tick(minutes=1) == ["cli:quick"]
+    finish.set()
+    await asyncio.gather(*rig.service._runs)
+    # One wake for the two it slept through.
+    assert await rig.tick() == ["cli:slow"]
+    assert await rig.tick() == []
+
+
+async def test_a_schedule_with_a_running_ones_reused_id_still_fires(rig: Rig) -> None:
+    rig.slow["cli:slow"] = asyncio.Event()
+    old = await rig.add("cli:slow")
+    await rig.tick(minutes=1)
+    await rig.service.delete(old)
+    assert await rig.add("cli:quick") == old
+    assert await rig.tick(minutes=1) == ["cli:quick"]
+    await rig.service.stop()
+    assert rig.stopped == ["cli:slow"]
+
+
+async def test_the_live_loop_notices_a_run_end_and_stops_running_turns(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("chief.cron.service.utcnow", utcnow)
+    finish = rig.slow["cli:slow"] = asyncio.Event()
+    rig.boot(poll_seconds=30.0)
+    await rig.add("cli:slow", spec="@every 0.01")
+    rig.service.start()
+
+    async def woken(times: int) -> None:
+        async with asyncio.timeout(5):
+            while len(rig.wakes) < times:
+                await asyncio.sleep(0.01)
+
+    await woken(1)
+    await asyncio.sleep(0.05)  # it is due again, and the loop has seen it run
+    rig.slow["cli:slow"] = asyncio.Event()  # the second run waits too
+    finish.set()
+    await woken(2)  # long before the next poll
+    await rig.service.stop()
+    assert rig.stopped == ["cli:slow"]
+    assert len(rig.wakes) == 2
+
+
+async def test_schedules_of_one_thread_take_turns(rig: Rig) -> None:
+    # A clear is refused mid-turn, so a fresh one must wait for the turn before.
+    finish = rig.slow["briefs"] = asyncio.Event()
+    clears: list[int] = []
+
+    async def clear(thread: str) -> bool:
+        clears.append(len(rig.wakes))
+        return True
+
+    rig.boot(clear_session=clear)
+    await rig.add("briefs")
+    await rig.add("briefs", fresh=True)
+    assert await rig.tick(minutes=1) == ["briefs"]
+    assert clears == []
+    finish.set()
+    await asyncio.gather(*rig.service._runs)
+    assert clears == [1]
+    assert len(rig.wakes) == 2
 
 
 async def test_the_loop_survives_a_failing_tick(rig: Rig) -> None:
