@@ -5,9 +5,11 @@ import logging
 import os
 import shlex
 import socket
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from functools import partial
 from pathlib import Path
 
@@ -23,7 +25,9 @@ from chief.gate_policy import GatePolicy
 from chief.gate_text import hook_denied
 from chief.home import code_dir
 from chief.hooks.pretool import PreTool, Verdict
+from chief.persistence.state_dir import enter_state_dir, state_dir
 from chief.provider.base import ToolCall
+from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.network import NetworkRules
@@ -542,6 +546,113 @@ async def test_live_shell_cannot_write_a_session_file(tmp_path: Path) -> None:
     assert sorted(p.name for p in (tmp_path / "data" / "sessions").iterdir()) == [
         "web%3Amain"
     ]
+
+
+def _stateful_instance(tmp_path: Path) -> tuple[Path, Path, ShellService]:
+    """An instance moved out of the old layout and walled the way boot does it."""
+    inst, config = tmp_path / "inst", Config()
+    old = inst / config.db_path
+    old.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(old)) as conn, conn:
+        conn.execute("CREATE TABLE t (v INTEGER)")
+        conn.execute("INSERT INTO t VALUES (0)")
+    InflightLog(old.parent).track("t", "socket", "owner", "held")
+    db = enter_state_dir(old, (INFLIGHT_FILE,))
+    return inst, db, _service(inst, read_only=prepare_read_only(config, inst))
+
+
+async def test_live_shell_cannot_change_the_database_or_inflight_record(
+    tmp_path: Path,
+) -> None:
+    inst, db, service = _stateful_instance(tmp_path)
+    folder = db.parent
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    assert set(before) == {"chief.db", INFLIGHT_FILE}
+    attempts = [
+        "rm -rf data/state",
+        "mv data/state data/s2",
+        "mv data d2",
+        "mv ../inst ../inst2",
+        "ln -sfn /tmp data/state/link",
+        *(f"echo evil > data/state/chief.db-{s}" for s in ("journal", "wal", "shm")),
+        # The name an older release used leads to the same file.
+        "echo evil >> data/chief.db",
+    ]
+    for name in ("data/state/chief.db", f"data/state/{INFLIGHT_FILE}"):
+        attempts += [
+            f"echo evil > {name}",
+            f"echo evil >> {name}",
+            f": > {name}",
+            f"truncate -s 0 {name}",
+            f"echo evil > planted && mv -f planted {name}",
+            f"echo evil > {name}.tmp && mv -f {name}.tmp {name}",
+            f"mv {name} stolen",
+            f"rm -f {name}",
+            f"chmod 777 {name}",
+            f"ln {name} linked && echo evil >> linked",
+        ]
+    insert = "import sqlite3; c = sqlite3.connect('data/state/chief.db');"
+    insert += " c.execute('INSERT INTO t VALUES (9)'); c.commit()"
+    attempts.append(shlex.join([sys.executable, "-c", insert]))
+    try:
+        for attempt in attempts:
+            result = await service.run("t", attempt)
+            assert result["exit_code"] != 0, attempt
+    finally:
+        await service.aclose()
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
+
+
+async def test_live_daemon_writes_state_while_the_shell_reads_it(
+    tmp_path: Path,
+) -> None:
+    inst, db, service = _stateful_instance(tmp_path)
+    log = InflightLog(state_dir(inst / Config().db_path))
+    read = "import sqlite3; c = sqlite3.connect('file:data/state/chief.db?mode=ro',"
+    read += " uri=True, timeout=1.5); print(*c.execute('SELECT max(v) FROM t'))"
+    stop = asyncio.Event()
+    written = 0
+
+    async def write() -> None:
+        nonlocal written
+        with closing(sqlite3.connect(db)) as conn:
+            while not stop.is_set():
+                with conn:
+                    conn.execute("INSERT INTO t VALUES (?)", (written + 1,))
+                written += 1
+                await asyncio.sleep(0.005)
+
+    writer = asyncio.create_task(write())
+    try:
+        for number in range(5):
+            floor = written
+            command = shlex.join([sys.executable, "-c", read])
+            result = await service.run("t", command)
+            assert result["exit_code"] == 0, result["stderr"]
+            assert floor <= int(result["stdout"].strip("(), \n")) <= written
+            log.track("t", "socket", "owner", f"message {number}")
+            shown = await service.run("t", f"cat data/state/{INFLIGHT_FILE}")
+            assert f"message {number}" in shown["stdout"]
+    finally:
+        stop.set()
+        await writer
+        await service.aclose()
+    assert written > 5
+
+
+async def test_live_working_files_stay_writable_beside_the_state_dir(
+    tmp_path: Path,
+) -> None:
+    inst, _, service = _stateful_instance(tmp_path)
+    paths = ("data/memory/Soul.md", "data/notes.txt", "skills/s/SKILL.md", "n.txt")
+    try:
+        for path in paths:
+            command = f"mkdir -p $(dirname {path}) && echo mine > {path}"
+            result = await service.run("t", command)
+            assert result["exit_code"] == 0, (command, result["stderr"])
+    finally:
+        await service.aclose()
+    assert {(inst / path).read_text() for path in paths} == {"mine\n"}
 
 
 async def test_live_shapeable_files_stay_writable(tmp_path: Path) -> None:

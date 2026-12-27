@@ -8,8 +8,8 @@ inherits, whatever the gate has been told to allow. The walls:
   (macOS keeps names listable; Linux shows an empty read-only dir);
 - no network, DNS included (a call the gate grants one runs in a second argv
   that drops only this wall);
-- the code, installed packages and safety files are read-only, and the
-  directories above them can't be renamed;
+- the code, installed packages, safety files, database and in-flight record
+  are read-only, and the directories above them can't be renamed;
 - the core secret env vars are stripped and chief's owner socket is blocked;
   macOS denies signals to other processes, Linux gives the shell its own pid
   space and hides the user's D-Bus and systemd sockets (sudo stops working,

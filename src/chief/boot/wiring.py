@@ -47,12 +47,13 @@ from chief.persistence.db import (
     make_engine,
     make_session_factory,
 )
+from chief.persistence.state_dir import enter_state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
 from chief.restart.controller import RestartController
-from chief.restart.inflight import InflightLog
+from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.skills import SkillsPoller
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
@@ -115,13 +116,16 @@ async def build_persistence(
 ) -> tuple[AsyncEngine, SessionFactory, MessageStore]:
     """Build the durable layer: engine, schema, session factory, store.
 
+    An older release's database and in-flight record are moved into the state
+    dir first, so build this before anything that opens either.
+
     Args:
         config: Supplies the database path.
 
     Returns:
         The engine, session factory and message store.
     """
-    engine = make_engine(config.db_path)
+    engine = make_engine(enter_state_dir(config.db_path, (INFLIGHT_FILE,)))
     await init_schema(engine)
     factory = make_session_factory(engine)
     return engine, factory, MessageStore(factory)

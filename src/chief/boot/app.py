@@ -66,6 +66,7 @@ from chief.monitors.build import build_monitors
 from chief.owner import primary_target
 from chief.persistence.db import SessionFactory
 from chief.persistence.session_files import sweep_orphans
+from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
@@ -148,7 +149,7 @@ async def _build_agent_core(
         )
 
     restart = RestartController(instance_dir=Path.cwd())
-    inflight = InflightLog(config.db_path.parent)
+    inflight = InflightLog(state_dir(config.db_path))
     manager = SessionManager(
         provider=provider,
         tools_factory=tools_factory,

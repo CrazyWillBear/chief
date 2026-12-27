@@ -24,13 +24,16 @@ from chief.config import AliasSpec, BackendSpec, Config, load_config
 from chief.gate_text import pending_text
 from chief.home import code_dir
 from chief.mcpclient.manager import ServerConfig
+from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.store import MessageStore
 from chief.policy import RICH, StreamPolicy
 from chief.provider.anthropic import AnthropicProvider
 from chief.provider.base import Completion, Provider, ToolCall
 from chief.provider.openrouter import OpenRouterProvider
 from chief.provider.router import RouterProvider
 from chief.provider.sampling import SamplingPolicy
+from chief.restart.inflight import InflightLog
 from chief.tools.shell.service import GUARD_REFUSED_EXIT_CODE
 from tests.fakes import (
     CapturingAdapter,
@@ -100,6 +103,38 @@ async def test_boot_answers_a_turn_when_no_packages_declare_hooks(
         assert final["text"] == "hello from chief"
     finally:
         await shutdown(app, streams)
+
+
+async def test_boot_over_the_old_layout_keeps_everything(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # Before the state dir, both files sat in the data dir itself.
+    config = make_config(tmp_path, sock_path)
+    engine = make_engine(config.db_path)
+    await init_schema(engine)
+    old = MessageStore(make_session_factory(engine))
+    said = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}]
+    for thread in ("cli:t1", "cli:t2"):
+        await old.ensure_session(thread, "socket")
+        await old.append(thread, said)
+    await engine.dispose()
+    InflightLog(tmp_path).track("cli:t1", "socket", "owner", "unanswered")
+
+    provider = FakeProvider([text_turn("still here")])
+    app, streams = await boot(config, provider)
+    try:
+        assert app.inflight is not None
+        (held,) = app.inflight.take_interrupted()
+        assert held.text == "unanswered"
+        send_frame(streams, "again", thread="t1")
+        assert (await read_finals(streams, 1))[0]["text"] == "still here"
+        listed = {row["thread"] for row in await app.store.list_sessions()}
+        assert {"cli:t1", "cli:t2"} <= listed
+        assert await app.store.load("cli:t2") == said
+    finally:
+        await shutdown(app, streams)
+    for message, old_text in zip(provider.calls[0][1:3], ("hi", "yo"), strict=True):
+        assert old_text in message["content"]
 
 
 async def test_boot_sweeps_orphan_session_directories(

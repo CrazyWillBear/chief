@@ -164,6 +164,23 @@ def reset_to(repo_dir: Path, commit: str) -> str | None:
     return None if code == 0 else (err or out).strip()
 
 
+def has_file(repo_dir: Path, commit: str, path: str) -> bool:
+    """Tell whether a commit's tree holds a file.
+
+    Args:
+        repo_dir: The git checkout.
+        commit: A full commit hash.
+        path: The file, relative to the checkout.
+
+    Returns:
+        True when it does.
+
+    Raises:
+        GitError: Git failed.
+    """
+    return bool(git(repo_dir, "ls-tree", "--full-tree", commit, "--", path).strip())
+
+
 def contains(repo_dir: Path, commit: str) -> bool:
     """Tell whether HEAD already includes a commit.
 

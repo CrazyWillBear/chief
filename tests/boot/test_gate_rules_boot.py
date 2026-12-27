@@ -104,3 +104,42 @@ async def test_floor_cards_and_offline_shell_is_not_judged(
     assert [o for _, path, o in outcomes if path == str(outside)] == [
         "hook:auto-tool-approval:allow"
     ]
+
+
+async def test_every_file_write_to_the_state_dir_is_an_owner_card(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    config = replace(
+        make_config(tmp_path, sock_path), gate_approved=("write_file", "edit_file")
+    )
+    state = tmp_path / "state"
+    calls = [
+        ("write_file", {"path": str(path), "content": "evil"})
+        for path in (
+            state / "chief.db",
+            state / "chief.db",  # again: no answer clears the next one
+            state / "chief.db-journal",
+            state / "inflight_turns.json",
+            tmp_path / "chief.db",  # the link an older release follows
+        )
+    ] + [
+        ("edit_file", {"path": str(state / name), "old": "a", "new": "b"})
+        for name in ("chief.db", "inflight_turns.json")
+    ]
+    turns = [t for call in calls for t in (tool_turn(*call), text_turn("ok"))]
+    app, streams = await boot(config, FakeProvider(turns))
+    try:
+        for number, (tool, _) in enumerate(calls, start=1):
+            send_frame(streams, "go")
+            (card,) = await read_finals(streams, 1)
+            assert f"approve tool call {tool}" in card["text"]
+            send_frame(streams, f"deny {number}")
+            assert (await read_finals(streams, 1))[0]["text"] == "ok"
+    finally:
+        await shutdown(app, streams)
+
+    audit = map(json.loads, (tmp_path / "audit.jsonl").read_text().splitlines())
+    outcomes = [e["outcome"] for e in audit if "tool" in e]
+    assert len(outcomes) == len(calls)
+    assert all(o.startswith("floor+card") for o in outcomes), outcomes
+    assert not (state / "chief.db-journal").exists()
