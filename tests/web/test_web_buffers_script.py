@@ -131,10 +131,7 @@ def test_a_move_out_of_a_squad_removes_a_member_or_asks_its_leader() -> None:
         "path": "remove",
         "body": {"squad": "site", "session": "web:a"},
     }
-    assert move("web:shop", {"out": True}) == {
-        "path": "remove",
-        "body": {"squad": "shop", "session": "web:shop"},
-    }
+    assert move("web:shop", {"out": True}) == {"leaderLeaves": call(f"{SHOP}")}
     asked = move("web:lead", {"out": True})
     assert asked == {"leaderLeaves": call(f"{SITE}")}
     assert move("web:x", {"out": True}) is None

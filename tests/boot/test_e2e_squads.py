@@ -178,6 +178,78 @@ async def test_dragging_the_leader_out_asks_who_leads_the_rest(
     assert (squad.leader, list(squad.members)) == ("web:alpha", [])
 
 
+async def test_a_leader_with_no_one_else_is_asked_without_a_promotion(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:beta")
+    await _crew(app, member=None)
+    page = await signed_in(browser, base_url)
+    await _drop_on_take_out(page, _row(page, "beta"))
+
+    dialog = page.locator("#squad-ask")
+    await expect(dialog).to_be_visible()
+    await expect(dialog.locator("input[value=promote]")).to_be_disabled()
+    await expect(dialog.locator("input[value=create]")).to_be_checked()
+    await dialog.get_by_label("Name").fill("lead2")
+    await dialog.locator("#sq-ok").click()
+
+    await expect(dialog).not_to_be_visible()
+    await expect(_row(page, "lead2").locator(".sr")).to_contain_text("Squad leader")
+    [squad] = await _squads(app).all()
+    assert (squad.leader, list(squad.members)) == ("web:lead2", [])
+
+
+async def test_a_leader_can_be_replaced_by_a_new_session_with_no_model_or_effort(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _drop_on_take_out(page, _row(page, "beta"))
+
+    dialog = page.locator("#squad-ask")
+    await expect(dialog).to_be_visible()
+    await dialog.locator("input[value=create]").check()
+    await dialog.get_by_label("Name").fill("lead2")
+    await dialog.locator("#sq-ok").click()
+
+    await expect(dialog).not_to_be_visible()
+    await expect(_row(page, "lead2").locator(".sr")).to_contain_text("Squad leader")
+    [squad] = await _squads(app).all()
+    assert (squad.leader, list(squad.members)) == ("web:lead2", ["web:alpha"])
+    await expect(_row(page, "beta")).to_be_visible()
+
+
+async def test_cancelling_a_squad_dialog_changes_nothing_even_after_an_ok(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    dialog = page.locator("#squad-ask")
+
+    await _squad(page, "crew").locator(".add").click()
+    await dialog.get_by_label("Name").fill("delta")
+    await dialog.locator("#sq-ok").click()
+    await expect(page.locator("#buflist li.member", has_text="delta")).to_have_count(1)
+
+    await _squad(page, "crew").locator(".kill").click()
+    await expect(dialog).to_be_visible()
+    await dialog.locator("#sq-cancel").click()
+    await expect(dialog).not_to_be_visible()
+    assert [s.name for s in await _squads(app).all()] == ["crew"]
+
+    await _squad(page, "crew").locator(".kill").click()
+    await expect(dialog).to_be_visible()
+    await page.keyboard.press("Escape")
+    await expect(dialog).not_to_be_visible()
+    assert [s.name for s in await _squads(app).all()] == ["crew"]
+    await expect(_squad(page, "crew")).to_have_count(1)
+
+
 async def test_deleting_a_leader_with_members_asks_who_leads_the_rest(
     live: tuple[App, str], browser: Browser
 ) -> None:

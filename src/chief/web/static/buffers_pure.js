@@ -29,7 +29,7 @@ function squadMove(squads, from, to){
   const home = squadOf(squads, from);
   if (to.out){
     if (!home) return null;
-    if (home.leader === from && home.members.length) return {leaderLeaves: home};
+    if (home.leader === from) return {leaderLeaves: home};
     return {path: "remove", body: {squad: home.name, session: from}};
   }
   if (to.thread === from) return null;

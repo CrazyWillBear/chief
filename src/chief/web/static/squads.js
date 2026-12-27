@@ -5,13 +5,14 @@ const navEl = el("buffers"), dragout = el("dragout");
 const sqDialog = el("squad-ask"), sqForm = el("sq-form");
 let dragged = null;  /* the thread being dragged: dataTransfer can't be read in dragover */
 
-/* a squad request: a refusal's text is shown, else the chats the server deleted
-   (`gone`) leave the page and the sidebar refreshes. True when it went through */
+/* a squad request: a refusal's text is shown, and the chats the server may have
+   deleted (`gone`) leave the page. The sidebar then reloads, so it shows what stayed.
+   True when it went through */
 async function sendSquad(path, body, gone = []){
   const reason = await postJSON(path, body);
-  if (reason){ notice(reason, "bad"); return false; }
-  gone.forEach((tk) => forgetChat(tk));
-  await loadSessions(); return true;
+  if (reason) notice(reason, "bad");
+  else gone.forEach((tk) => forgetChat(tk));
+  await loadSessions(); return !reason;
 }
 
 /* the move a drag or a menu item asks for; a leader leaving asks first */
@@ -110,6 +111,9 @@ function askSquad(title, body, mode, members = []){
   sqForm.reset(); sqDialog.dataset.mode = mode;
   el("sq-member").replaceChildren(...members.map((tk) => new Option(threadTitle(tk), tk)));
   el("sq-models").replaceChildren(...state.models.map((m) => new Option(m)));
+  /* with no one else in the squad, only a new leader or the delete is left to choose */
+  sqForm.querySelector("input[value=promote]").disabled = !members.length;
+  if (!members.length) sqForm.elements.how.value = "create";
   syncSquadForm();
   sqDialog.returnValue = ""; sqDialog.showModal();
   return new Promise((done) => {
@@ -146,7 +150,7 @@ async function leaderOut(squad, erase){
   const who = threadTitle(squad.leader);
   const a = await askSquad(
     erase ? `Delete \u201c${who}\u201d?` : `Take \u201c${who}\u201d out of ${squad.name}?`,
-    `${who} leads ${squad.name}. Choose who leads the rest now.`, "leader", squad.members);
+    `${who} leads ${squad.name}. Choose what happens next.`, "leader", squad.members);
   if (!a) return;
   const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
