@@ -21,7 +21,13 @@ from chief.socket_client import send_once
 from chief.squads.service import SquadService
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
-from tests.squads.test_squad_daemon import on_web, squad_of_two, state, threads
+from tests.squads.test_squad_daemon import (
+    member_turns,
+    on_web,
+    squad_of_two,
+    state,
+    threads,
+)
 from tests.subagents.test_subagents_async import AGENT_MD, SUB_PROMPT, spawn
 
 TASKS = [f"task-{n}" for n in range(1, 9)]
@@ -692,6 +698,31 @@ async def test_with_every_member_slot_busy_the_owners_chat_still_runs(
         await asyncio.wait_for(ticks.wait("web:main"), 5)
         held.set()
         await member
+
+
+async def test_with_one_member_slot_a_second_members_turn_waits_for_the_first(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    held = asyncio.Event()
+    provider.route("A-HOLD", member_turns("a"), hold=held)
+    provider.route("B-GO", [text_turn("b done")])
+    async with squad_of_two(
+        tmp_path, sock_path, provider, squads_max_concurrent=1
+    ) as app:
+        await on_web(app, "/squad add site b")
+        first = wake(app, "web:a", "A-HOLD")
+        await until(lambda: bool(runs_of(provider, "A-HOLD")))
+        second = wake(app, "web:b", "B-GO")
+        slots = app.dispatcher._manager._member_semaphore
+        assert slots is not None
+        await until(lambda: bool(slots._waiters))  # web:b is queued for the slot
+        assert runs_of(provider, "B-GO") == []
+        held.set()
+        await asyncio.wait_for(asyncio.gather(first, second), 5)
+        # Both of web:a's calls came first: it keeps the slot for its whole turn.
+        order = ["B-GO" in json.dumps(call) for call in provider.calls]
+        assert order == [False, False, True]
 
 
 async def test_a_member_runs_three_subagents_at_a_time_and_others_keep_their_slots(
