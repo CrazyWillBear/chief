@@ -39,6 +39,7 @@ class Finishing:
         store: SquadStore,
         messenger: Messenger,
         cards: Callable[[str], Sequence[Card]],
+        unread: Callable[[str], Awaitable[bool]],
         tidy: Tidy,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -49,6 +50,7 @@ class Finishing:
             store: Saves each finish.
             messenger: Labels a session's words and wakes sessions.
             cards: Lists a session's cards that have no outcome yet.
+            unread: Tells whether a session has mail it has not read.
             tidy: Ends what the session leaves running; repeated by the cleanup.
             clock: Tells the time in epoch seconds.
         """
@@ -56,6 +58,7 @@ class Finishing:
         self._store = store
         self._messenger = messenger
         self._cards = cards
+        self._unread = unread
         self._tidy = tidy
         self._clock = clock
 
@@ -83,17 +86,30 @@ class Finishing:
                     "woken with the outcome, and can finish then"
                 )
             tasks, stored, wakes = await self._closing(squad, thread_key, result)
+            # Last, so little can still arrive: once finished, no turn acts on it.
+            if await self._unread(thread_key):
+                raise SquadError(
+                    "can't finish yet: you have unread messages, which follow this. "
+                    "Act on them, then call finish again"
+                )
             await self._store.finished.finish(
                 squad, thread_key, self._clock(), tasks, stored
             )
-        for row in wakes:
-            await self._messenger.announce(row.sender, row.id, [row.recipient])
+            # Inside, as leaving syncs the worktrees: git may take minutes, and must
+            # find no subagent still at work in the one it removes.
+            await self._follow_up(thread_key, wakes)
+        return f"finished; your result is with {short_name(squad.leader)}"
+
+    async def _follow_up(self, thread_key: str, wakes: list[PeerMessageRow]) -> None:
+        """Wake those with new mail and end what the session left running."""
         try:
+            for row in wakes:
+                await self._messenger.announce(row.sender, row.id, [row.recipient])
             await self._tidy(thread_key)
         except Exception:
-            # The finish is saved and can't be undone; the cleanup tidies again.
-            logger.exception("could not tidy up after finished %s", thread_key)
-        return f"finished; your result is with {short_name(squad.leader)}"
+            # The finish is saved and can't be undone. The cleanup tidies again, and
+            # unread mail is read at its receiver's next turn or the next boot.
+            logger.exception("could not follow up on finished %s", thread_key)
 
     async def _closing(
         self, squad: Squad, thread_key: str, result: str
@@ -102,9 +118,7 @@ class Finishing:
         before = {task.number: task for task in await self._squads.tasks(squad)}
         mine = [t for t in before.values() if t.open and thread_key in t.assignees]
         done = {
-            task.number: replace(
-                task, status="done", result=result[:RESULT_CHARS], reminded=False
-            )
+            task.number: replace(task, status="done", result=result[:RESULT_CHARS])
             for task in mine
         }
         after = settle({**before, **done})
@@ -122,6 +136,8 @@ class Finishing:
         ]
         label = await self._messenger.label(thread_key, squad.leader)
         report = board_row(thread_key, squad.leader, "\n".join(lines), label)
+        if done:  # the board changed, so a later stall is worth a new reminder
+            after = {n: replace(task, reminded=False) for n, task in after.items()}
         return list(after.values()), [*stored, report], [*wakes, report]
 
 

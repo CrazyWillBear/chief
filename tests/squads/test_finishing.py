@@ -1,7 +1,7 @@
 """Finishing a temporary session: what it needs, what it saves and whom it wakes."""
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pytest
 
@@ -34,6 +34,7 @@ class World:
     cards: list[Card] = field(default_factory=list)
     tidied: list[str] = field(default_factory=list)
     tidy_fails: bool = False
+    unread: bool = False
 
 
 @pytest.fixture
@@ -43,8 +44,11 @@ async def world(squads: SquadService, router: FakeRouter) -> World:
         if made.tidy_fails:
             raise RuntimeError("disk full")
 
+    async def unread(thread_key: str) -> bool:
+        return made.unread
+
     finishing = Finishing(
-        squads, squads._store, router, lambda _: made.cards, tidy, lambda: 7.0
+        squads, squads._store, router, lambda _: made.cards, unread, tidy, lambda: 7.0
     )
     made = World(finishing, squads)
     await squads.create("site", "lead")
@@ -161,3 +165,38 @@ async def test_finish_is_refused_beside_other_calls(world: World) -> None:
         CURRENT_TURN.reset(token)
     assert "call finish alone" in reply
     assert JOB in await world.squads.grouped()
+
+
+async def test_unread_mail_holds_the_finish(world: World) -> None:
+    world.unread = True
+    with pytest.raises(SquadError, match="unread messages"):
+        await world.finishing.finish(JOB, "done")
+    assert JOB in await world.squads.grouped() and world.tidied == []
+    world.unread = False
+    await world.finishing.finish(JOB, "done")
+
+
+async def test_a_finish_that_changes_the_board_allows_a_new_stall_reminder(
+    world: World, tasks: TaskBoard
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(JOB,)))
+    await tasks.create(LEAD, TaskChange(name="polish", assignees=(B,)))
+    [site] = await world.squads.all()
+    board = await world.squads.tasks(site)
+    await tasks._store.save(site.id, [replace(t, reminded=True) for t in board], [])
+    await world.finishing.finish(JOB, "sketch")
+    assert [t.reminded for t in await world.squads.tasks(site)] == [False, False]
+
+
+async def test_the_leader_is_woken_and_leftovers_end_before_the_worktree_sync(
+    world: World, router: FakeRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    router.woken.clear()
+    at_sync = []
+
+    async def sync(keys: set[str]) -> None:
+        at_sync.append((list(router.woken), list(world.tidied)))
+
+    monkeypatch.setattr(world.squads._lock, "_on_change", sync)
+    await world.finishing.finish(JOB, "done")
+    assert at_sync == [([(JOB, [LEAD])], [JOB])]

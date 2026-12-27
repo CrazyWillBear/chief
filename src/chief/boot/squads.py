@@ -226,7 +226,8 @@ def build_squads(
         cards = {card.id: card for card in (*outcomes.waiting(thread_key), *asked)}
         return [cards[number] for number in sorted(cards)]
 
-    finishing = Finishing(service, squads, router, open_cards, tidy)
+    unread = core.manager.has_unread_mail
+    finishing = Finishing(service, squads, router, open_cards, unread, tidy)
     register_finish_tool(core.registry, finishing)
     stall = StallReminder(
         service,

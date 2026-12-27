@@ -858,15 +858,16 @@ new session, and it counts toward `squads.max_members` until it finishes.
 - **`finish(result)`** (`finish_tool.py`) is offered only to it, never to another member,
   a chat outside squads or a subagent (`FinishScope`), and must be called alone in its
   message. `Finishing` (`finishing.py`) refuses while one of its cards is open or a call
-  is held, and names which.
+  is held, and names which, and while it has unread mail, which it then reads first.
 - **One commit** stores the `finished_sessions` row, takes it out of the squad, marks its
   open tasks done with the result, and saves the leader's mail and the mail to whoever
   waited on them. So a death leaves either a member still at work, which boot resumes, or
   a finished session whose unread result boot delivers; the job never runs twice.
 - **One message.** The leader gets the result as that mail and no stop notice for it. One
   that stops without finishing is still a member, and its leader hears of the stop.
-- **After it.** Its subagents are cancelled and the schedules and monitors that would wake
-  it deleted. Its worktree follows the usual rule: removed when clean and merged, else
+- **After it.** The leader is woken, its subagents are cancelled and the schedules and
+  monitors that would wake it deleted, all before the worktree sync, since git can be
+  slow. Its worktree follows the usual rule: removed when clean and merged, else
   kept and the leader told where. `SessionManager.stop_text` ends its running turn with no
   further model call and answers any later one with `FINISHED_TEXT`.
 - **Seven days later** `FinishedCleanup` (`cleanup.py`, an hourly `Periodic` loop) deletes

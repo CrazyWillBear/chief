@@ -274,3 +274,23 @@ async def test_the_daemon_deletes_the_chat_a_week_after_it_finished(
         await app.cleanup.tick(time.time() + KEEP_SECONDS)
         assert await app.store.load(JOB) == []
         assert await app.store.channel(JOB) is None
+
+
+async def test_a_message_that_lands_during_the_finish_call_is_read_first(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(IS_JOB, [finish("early"), finish("late")], hold=hold)
+    provider.route(IS_LEAD, OK)
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        assert app.peers is not None
+        await on_web(app, BY_OWNER)
+        await called(provider, IS_JOB)
+        await app.peers.router.send(LEAD, JOB, "COUNT-AGAIN")
+        hold.set()
+        await reported(app, "late")
+        assert "unread messages" in (await results(app, JOB))[0]
+        job_calls = [json.dumps(c) for c in provider.calls if IS_JOB in json.dumps(c)]
+        assert ["COUNT-AGAIN" in call for call in job_calls] == [False, True]
+        assert not [r for r in await reports(app) if "early" in r]
