@@ -12,6 +12,7 @@ from chief.card_surface import Tell
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
+from chief.squads.proxies import SquadProxies
 from chief.squads.roster import check_free, find, free_name, key_in, made_by
 from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
 from chief.squads.text import (
@@ -21,11 +22,10 @@ from chief.squads.text import (
     short_name,
     summary,
 )
-from chief.squads.view import SquadView
 
 
-class SquadService(SquadView):
-    """Owns squad membership; changes run one at a time."""
+class SquadService(SquadProxies):
+    """Owns squad membership and proxies; changes run one at a time."""
 
     def __init__(
         self,
@@ -35,6 +35,7 @@ class SquadService(SquadView):
         primary: str,
         model_aliases: frozenset[str],
         tell: Tell,
+        tell_owner: Callable[[str], Awaitable[None]],
         on_change: Callable[[], Awaitable[None]],
     ) -> None:
         """Wire the service; attach it with ``SessionManager.set_squads``.
@@ -43,17 +44,18 @@ class SquadService(SquadView):
             store: Holds the squads.
             manager: Finds, creates and deletes sessions.
             audience: Tells whether a thread's surface reaches only the owner.
-            primary: The owner's primary thread, which may lead but not join.
+            primary: The owner's primary thread, which may lead but not join;
+                the default proxy.
             model_aliases: Model aliases a created session may use.
             tell: Delivers a new leader's first message.
+            tell_owner: Tells the owner that sessions lost their proxy.
             on_change: Called after each change is stored, with the lock free.
         """
         # Held across every check and its write. Never call ``manager.delete``
         # under it: that takes it again, through ``deleting``.
         self._lock = ChangeLock(on_change)
-        super().__init__(store, self._lock)
-        self._manager = manager
-        self._seats = Seats(manager, audience, primary, model_aliases)
+        seats = Seats(manager, audience, primary, model_aliases, store.proxies)
+        super().__init__(store, self._lock, manager, seats, primary, tell_owner)
         self._tell = tell
 
     async def create(
@@ -65,6 +67,7 @@ class SquadService(SquadView):
         model: str | None = None,
         effort: str | None = None,
         member: str | None = None,
+        proxy: tuple[str, str] | None = None,
     ) -> Squad:
         """Create a squad, optionally with one member.
 
@@ -77,6 +80,8 @@ class SquadService(SquadView):
             model: A created leader's model.
             effort: A created leader's reasoning effort.
             member: A session to join it, created if it doesn't exist.
+            proxy: The thread, as (thread key, channel), to speak to the owner
+                for the leader; ignored if it may not be a proxy.
 
         Returns:
             The new squad.
@@ -102,6 +107,12 @@ class SquadService(SquadView):
             await self._seats.fill(seat, model, effort)
             if joining is not None:
                 await self._seats.fill(joining, None, None)
+            if proxy is not None:
+                through = Seat(*proxy, created=False)
+                proxies = await self._store.proxies()
+                key = seat.thread_key
+                if self._proxy_problem(key, through, squads, proxies) is None:
+                    await self._store_proxy(seat, through)
             joined = None if joining is None else (joining.thread_key, joining.made)
             return await self._store.insert(name, seat.thread_key, seat.made, joined)
 
@@ -222,7 +233,8 @@ class SquadService(SquadView):
             check_free([s for s in squads if s.id != found.id], key)
             self._seats.check_leader(seat)
             old_channel = await self._manager.channel(old) or ""
-            stays = not leaving and self._seats.member_problem(old, old_channel) is None
+            problem = await self._seats.member_problem(old, old_channel)
+            stays = not leaving and problem is None
             emptied = found.members and not stays and not set(found.members) - {key}
             if emptied and not leaving:
                 raise SquadError(

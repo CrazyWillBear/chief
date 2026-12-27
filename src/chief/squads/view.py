@@ -111,13 +111,24 @@ class SquadView:
         return leader_only(squad, thread_key)
 
     async def instructs(self, caller: str, target: str) -> bool:
-        """Report whether one session directs another: a leader, its own member.
+        """Report whether one session directs another.
+
+        A leader directs its own members, and a proxy the sessions it speaks for.
 
         Args:
             caller: The session writing.
             target: The session written to.
         """
-        return (await self.leaders()).get(target) == caller
+        directors = await self._store.proxies() | await self.leaders()
+        return directors.get(target) == caller
+
+    async def proxy_of(self, thread_key: str) -> str | None:
+        """Find the session that speaks to the owner for a thread; None for none.
+
+        Args:
+            thread_key: The thread.
+        """
+        return (await self._store.proxies()).get(thread_key)
 
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False

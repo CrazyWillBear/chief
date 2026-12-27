@@ -9,7 +9,9 @@ from chief.approvals import ApprovalBroker
 from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
+from chief.gate_surface import owner_notifier
 from chief.hooks.pretool import covered
+from chief.owner import primary_target
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
 from chief.persistence.db import SessionFactory
@@ -88,6 +90,7 @@ def build_squads(
         primary,
         model_aliases,
         tell,
+        owner_notifier(core.dispatcher, primary_target(config)),
         core.cards.refresh,
     )
     core.manager.set_squads(service)

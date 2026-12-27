@@ -30,7 +30,8 @@ async def escalate(
     """
     card = next((c for c in cards.approvals.open_cards() if c.id == card_id), None)
     # One answer for every miss, so it says nothing of another squad's calls.
-    if card is None or not await squads.instructs(context.thread_key, card.thread_key):
+    leaders = await squads.leaders()
+    if card is None or leaders.get(card.thread_key) != context.thread_key:
         return f"error: no held call #{card_id} by a member of a squad you lead"
     if not await cards.escalate(card, note):
         return f"error: #{card_id} is no longer held; the owner was asked or it closed"

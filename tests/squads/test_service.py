@@ -61,6 +61,9 @@ def make_service(
     async def tell(channel: str, thread_key: str, text: str) -> None:
         told.append((channel, thread_key, text))
 
+    async def to_owner(text: str) -> None:
+        told.append(("owner", "", text))
+
     service = SquadService(
         SquadStore(make_session_factory(engine)),
         manager,
@@ -68,6 +71,7 @@ def make_service(
         primary,
         frozenset({"opus"}),
         tell,
+        to_owner,
         on_change,
     )
     manager.set_squads(service)
