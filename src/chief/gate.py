@@ -38,7 +38,7 @@ from chief.gate_cards import (
 from chief.gate_policy import Decision, GatePolicy
 from chief.gate_text import announce_text, hook_denied, never_denied
 from chief.hooks.posttool import PostTool
-from chief.hooks.pretool import PreTool, Verdict
+from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.hooks.scope import ScopeReader
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
@@ -168,15 +168,16 @@ class GatedTools:
         if hooked is None:
             # The card already shows the call; a second line would double it.
             return await self._cards.raise_card(Carded(call, scope=scope))
-        package, verdict = hooked
+        package, ruling = hooked
+        verdict = ruling.verdict
         if verdict is Verdict.ASK:
-            carded = Carded(call, via=package, scope=scope)
+            carded = Carded(call, via=package, scope=scope, reason=ruling.reason)
             return await self._cards.raise_card(carded)
         self._record(call, f"hook:{package}:{verdict.value}")
         denied = verdict is Verdict.DENY
         await self._announce_call(call, denied=denied, by=package)
         if denied:
-            return hook_denied(call.name, package)
+            return hook_denied(call.name, package, ruling.reason)
         return await self._run(call)
 
     async def _clear(self, call: ToolCall, outcome: str) -> str:
@@ -211,16 +212,17 @@ class GatedTools:
             await self._announce_call(call, denied=False)
             return await self._run_networked(call, cwd)
         hooked = await self._ask_hooks(call)
-        if hooked is not None and hooked[1] is not Verdict.ASK:
-            package, verdict = hooked
+        package, ruling = hooked or (None, Ruling(Verdict.ASK))
+        verdict = ruling.verdict
+        if package is not None and verdict is not Verdict.ASK:
             self._record(call, f"network:hook:{package}:{verdict.value}")
             denied = verdict is Verdict.DENY
             await self._announce_call(call, denied=denied, by=package)
             if denied:
-                return hook_denied(call.name, package)
+                return hook_denied(call.name, package, ruling.reason)
             return await self._run_networked(call, cwd)
-        via = hooked[0] if hooked else None
-        return await self._cards.raise_card(Carded(call, via=via, network=cwd))
+        carded = Carded(call, via=package, network=cwd, reason=ruling.reason)
+        return await self._cards.raise_card(carded)
 
     async def _scope_value(self, call: ToolCall) -> str | None:
         """Read a hook-scoped tool's value; None for any other or a failure."""
@@ -229,7 +231,7 @@ class GatedTools:
             return None
         return await self._scope(entry.hook, call, self._context)
 
-    async def _ask_hooks(self, call: ToolCall) -> tuple[str, Verdict] | None:
+    async def _ask_hooks(self, call: ToolCall) -> tuple[str, Ruling] | None:
         """Ask the pre_tool hooks; None when there are none or all abstain."""
         if self._pre_tool is None:
             return None

@@ -9,7 +9,13 @@ from typing import Any
 from chief.agent.timestamps import user_message
 from chief.budget import Budget
 from chief.classifiers import Classifier, ClassifierRegistry, validate
-from chief.hooks import HookContext, HookRegistry, PackageHookRegistrar, Verdict
+from chief.hooks import (
+    HookContext,
+    HookRegistry,
+    PackageHookRegistrar,
+    Ruling,
+    Verdict,
+)
 from chief.hooks.pretool import Turn
 from chief.pkg import PackageLibrary
 from chief.provider.base import ToolCall
@@ -66,11 +72,13 @@ async def command(registry: HookRegistry, name: str, args: str, thread: str) -> 
 
 async def decide(
     registry: HookRegistry, thread: str, messages: list[dict[str, Any]]
-) -> Verdict | None:
+) -> Verdict | Ruling | None:
     ((_, judge),) = registry.pre_tool()
     turn = Turn(messages, max(0, len(messages) - 1))
-    verdict: Verdict | None = await judge(CALL, ToolContext(thread, "web"), turn)
-    return verdict
+    answer: Verdict | Ruling | None = await judge(
+        CALL, ToolContext(thread, "web"), turn
+    )
+    return answer
 
 
 def test_package_manifest_and_classifier_are_valid() -> None:

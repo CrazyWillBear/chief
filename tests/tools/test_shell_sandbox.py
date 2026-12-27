@@ -24,7 +24,7 @@ from chief.gate import GatedTools
 from chief.gate_policy import GatePolicy
 from chief.gate_text import hook_denied
 from chief.home import code_dir
-from chief.hooks.pretool import PreTool, Verdict
+from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.persistence.state_dir import enter_state_dir, state_dir
 from chief.provider.base import ToolCall
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
@@ -802,11 +802,9 @@ def probe_command(workspace: Path, port: int) -> str:
 def _judge(*verdicts: Verdict | None) -> PreTool:
     answers = iter(verdicts)
 
-    async def decide(
-        call: ToolCall, context: ToolContext
-    ) -> tuple[str, Verdict] | None:
+    async def decide(call: ToolCall, context: ToolContext) -> tuple[str, Ruling] | None:
         verdict = next(answers)
-        return None if verdict is None else ("judge", verdict)
+        return None if verdict is None else ("judge", Ruling(verdict))
 
     return decide
 

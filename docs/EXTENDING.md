@@ -347,7 +347,7 @@ PreTurnHook      = Callable[[TurnContext], Awaitable[str | None]]
 SessionStartHook = Callable[[TurnContext], Awaitable[str | None]]
 PostTurnHook     = Callable[[TurnResult, list[dict[str, Any]]], Awaitable[None]]
 PostToolHook     = Callable[[ToolCall, str], Awaitable[Annotate | Veto | None]]
-PreToolHook      = Callable[[ToolCall, ToolContext, Turn], Awaitable[Verdict | None]]
+PreToolHook      = Callable[[ToolCall, ToolContext, Turn], Awaitable[Verdict | Ruling | None]]
 ```
 
 A package can also add owner slash commands: `@hooks.command("name")` on an
@@ -421,7 +421,10 @@ Rules that matter:
   `never`, the safety floor or `gate.always_ask`, one core allows outright, an
   approved one ("always" / `"*"`) or a `read_only` one. Return `Verdict.ALLOW`
   (run, no card), `DENY` (refuse, no card), `ASK` (card), or None (no opinion:
-  the call is carded). The strictest verdict across packages wins; a raise,
+  the call is carded). To say why, return `Ruling(verdict, "reason")`: the
+  owner sees the reason on the card (`why: …`) and the agent in its result, so
+  write fixed text, never text from the call. The strictest verdict across
+  packages wins, and packages that tie have their reasons joined; a raise,
   timeout, or any other return counts as `ASK`. `turn.messages` is the live transcript
   and `turn.start` the index of the message that began the turn (messages
   injected mid-turn come after it); a user message's

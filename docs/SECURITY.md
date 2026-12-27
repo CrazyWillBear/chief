@@ -137,7 +137,9 @@ path the shell can write and then opens it must do the same, resolving with
    (`hook:<pkg>:allow`), DENY refuses it with `hook_denied` (`hook:<pkg>:deny`;
    its announce suffix names the package), ASK cards it
    (`hook:<pkg>:ask+card:<answer>`). Strictest verdict wins; a raising or slow
-   hook is ASK.
+   hook is ASK. A hook may return a reason with its verdict (`Ruling`): it is
+   shown on the card (last line of the text, the web card's note, never among
+   the arguments) and told to the agent. The audit does not record it.
 8. **Nothing decided** → approval card.
 9. **Network for `shell`** (#364). The shell has no network. The tool returns
    `NeedsNetwork` (a `str` subclass model output can't forge) in two cases: the
