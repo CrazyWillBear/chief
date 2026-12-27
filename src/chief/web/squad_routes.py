@@ -13,7 +13,7 @@ from starlette.routing import Route
 
 from chief.persistence.squads import Squad
 from chief.squads.service import SquadService
-from chief.squads.text import SquadError
+from chief.squads.text import SquadError, kept_notice
 
 Body = dict[str, Any]
 
@@ -56,7 +56,11 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
         )
 
     async def delete(body: Body) -> None:
-        await squads.delete(_text(body, "squad"), sessions=body.get("sessions") is True)
+        gone = await squads.delete(
+            _text(body, "squad"), sessions=body.get("sessions") is True
+        )
+        if gone.kept:  # the squad is deleted; these chats stayed, as they were busy
+            raise SquadError(kept_notice(gone.kept))
 
     return [
         Route("/squads", listing, methods=["GET"]),

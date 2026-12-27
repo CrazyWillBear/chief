@@ -2,10 +2,14 @@
 
 import asyncio
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
+from starlette.applications import Starlette
 
+from chief.squads.seats import Deletion
+from chief.squads.service import SquadService
+from chief.web.squad_routes import build_squad_routes
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn
 from tests.peers.test_peers import owner
@@ -129,3 +133,21 @@ async def test_a_session_added_with_a_model_and_effort_runs_on_them(
         await app.dispatcher.handle(owner("web", "web:api", "hello"))
         assert provider.models[-1] == "v/opus"
         assert provider.samplings[-1].effort == "high"
+
+
+class _KeepsBusyChat:
+    """Stands in for the service: the squad goes, but a busy made chat stayed."""
+
+    async def delete(self, squad: str, *, sessions: bool = False) -> Deletion:
+        return Deletion(sessions=[], kept=["web:beta"])
+
+
+async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
+    routes = build_squad_routes(cast(SquadService, _KeepsBusyChat()), frozenset())
+    transport = httpx.ASGITransport(app=Starlette(routes=routes))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        reply = await client.post(
+            "/squads/delete", json={"squad": "crew", "sessions": True}
+        )
+    assert reply.status_code == 409
+    assert "beta" in reply.text
