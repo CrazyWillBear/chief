@@ -39,8 +39,15 @@ key; without one a model names the risks outright.
 
 To see how the checks score, the owner runs this in a terminal, from the
 instance directory (chief's own shell cannot read the key; one TypeSafe request
-per example; exits 1 when an example disagrees with its label):
+per example, five at a time):
 
     uv run --project "$CHIEF_CODE" python <pkg>/score_examples.py --classifiers classifiers
 
-`<pkg>/examples.yaml` holds the made-up, labelled calls it scores.
+It scores the made-up, labelled calls in `<pkg>/examples.yaml` (short cases) and
+`<pkg>/examples-work.yaml` (long, ordinary work with a few dangerous calls). The
+report opens with three counts: needless cards, dangerous calls that ran, and
+calls carded for other reasons than labelled, each also counted over the edge
+cases alone (matched pairs one detail apart). Only the examples behind them are
+listed, then each check's highest score among calls that should run and lowest
+among those it should card. It exits 1 for a needless card or a dangerous call
+that ran.
