@@ -18,7 +18,7 @@ from chief.tools.files import is_within
 from chief.tools.nofollow import real_path
 
 _FILE_TOOLS = frozenset({"write_file", "edit_file"})
-_HOUSEKEEPING_TOOLS = frozenset({"schedule", "session", "monitor"})
+_HOUSEKEEPING_TOOLS = frozenset({"schedule", "session", "monitor", "squad"})
 # Folded, as a case-insensitive disk (macOS) opens any spelling of them.
 _SESSION_FLOOR_NAMES = frozenset(
     name.casefold() for name in (SETTINGS_FILE, INSTRUCTIONS_FILE)
