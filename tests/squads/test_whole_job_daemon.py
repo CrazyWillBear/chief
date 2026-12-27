@@ -413,9 +413,10 @@ async def test_a_departed_members_branch_still_reaches_the_task_that_waited_on_i
             tool("create", name="build", assignees=[B]),
             tool("create", name="review", assignees=[B], depends_on=[1, 2]),
             text_turn("assigned"),
-            text_turn("temp finished"),
-            text_turn("b built"),
-            # the leader's later wakes (b's done and stop notices) get plain replies
+            # one reply per later notice; which notice each answers varies, so all say
+            # the same
+            text_turn("noted"),
+            text_turn("noted"),
             text_turn("noted"),
             text_turn("noted"),
             text_turn("noted"),
@@ -428,7 +429,6 @@ async def test_a_departed_members_branch_still_reaches_the_task_that_waited_on_i
         "Task #2 is ready",
         [
             tool("update", number=2, status="done", result="built b.txt"),
-            text_turn("built"),
         ],
         hold=go_b,
     )
@@ -465,9 +465,17 @@ async def test_a_departed_members_branch_still_reaches_the_task_that_waited_on_i
         await until(lambda: len(router._tasks) == 1)  # only b's parked wake is left
         assert await state(app) == {"site": (LEAD, [B])}  # temp has left
         go_b.set()  # b finishes #2 only after the departure, so #3 is woken without it
-        await settled(app)  # b's update and the wake for #3, in one turn or two
+        # b's update; the mail for #3 came with it, so b's next call is its turn on #3
+        await settled(app)
         assert await state(app) == {"site": (LEAD, [B])}
         mail = " ".join(str(m["content"]) for m in await mail_in(app, B))
         assert "#1 draft (branch squad/site/temp): wrote a.txt" in mail
         assert "#2 build (branch squad/site/b): built b.txt" in mail
+        # Temp's and b's calls on their tasks: temp shell+finish, b update+review.
+        assert len(calls_with(provider, "Task #1 is ready")) == 2
+        assert len(calls_with(provider, "Task #2 is ready")) == 2
+        # Set-up is 5 calls, then at most one per notice: finished, worktree kept,
+        # #2 done, b stopped, idle with #3 open. Notices may share a turn, so the
+        # ceiling is a wake loop's tell, not an exact count.
+        assert len(calls_with(provider, "LEAD-GO")) <= 10
         assert "squad/site/temp" in git(repo, "branch", "--list")  # kept, as its own
