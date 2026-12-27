@@ -44,10 +44,10 @@ def provider_for(scripts: dict[str, Script]) -> FakeProvider:
 
 @asynccontextmanager
 async def squad_of_three(
-    tmp_path: Path, sock_path: Path, provider: FakeProvider
+    tmp_path: Path, sock_path: Path, provider: FakeProvider, **overrides: Any
 ) -> AsyncIterator[App]:
     """Squad ``site``: web:lead over web:a and web:b."""
-    async with squad_of_two(tmp_path, sock_path, provider) as app:
+    async with squad_of_two(tmp_path, sock_path, provider, **overrides) as app:
         await on_web(app, "/squad add site b")
         yield app
 
