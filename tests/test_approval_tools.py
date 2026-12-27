@@ -88,6 +88,22 @@ async def test_approval_result_needs_a_thread() -> None:
     )
 
 
+def test_a_parked_card_waits_in_its_own_thread_until_it_settles() -> None:
+    outcomes = CardOutcomes()
+    outcomes.parked("web:a", 3)
+    outcomes.parked("web:a", 1)
+    outcomes.parked("web:b", 2)
+    assert outcomes.waiting("web:a") == [1, 3]
+    assert outcomes.waiting("web:b") == [2]
+    assert outcomes.waiting("web:c") == []
+
+    outcomes.record("web:a", 1, "approved #1: ok")
+    outcomes.settled(3)
+    outcomes.settled(3)  # settling twice is harmless
+    assert outcomes.waiting("web:a") == []
+    assert outcomes.waiting("web:b") == [2]
+
+
 def test_outcome_pair_is_a_synthetic_call_and_its_result() -> None:
     asked, answer = outcome_pair(3, Outcome("approved", "approved #3: gray {}"))
 

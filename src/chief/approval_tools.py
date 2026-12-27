@@ -60,13 +60,43 @@ _RESULT_SPEC = ToolSpec(
 
 
 class CardOutcomes:
-    """What each closed card came to, by thread."""
+    """What each closed card came to, by thread, and which parked cards are open."""
 
     def __init__(self) -> None:
-        """Start with no outcomes."""
+        """Start with no outcomes and no open cards."""
         # ponytail: unbounded per process; cap or evict if cards ever run to
         # the thousands between restarts.
         self._texts: dict[int, tuple[str, str]] = {}
+        # Parked cards with no outcome yet, by card number, to their thread.
+        self._open: dict[int, str] = {}
+
+    def parked(self, thread_key: str, card_id: int) -> None:
+        """Note that a thread's turn is waiting on a card.
+
+        Args:
+            thread_key: The thread whose call is parked.
+            card_id: The card's number.
+        """
+        self._open[card_id] = thread_key
+
+    def settled(self, card_id: int) -> None:
+        """Note that a card has no outcome to wait for any more.
+
+        Args:
+            card_id: The card's number; an unknown one is ignored.
+        """
+        self._open.pop(card_id, None)
+
+    def waiting(self, thread_key: str) -> list[int]:
+        """List the parked cards of a thread that have no outcome yet.
+
+        Args:
+            thread_key: The thread asking.
+
+        Returns:
+            The card numbers, sorted.
+        """
+        return sorted(c for c, owner in self._open.items() if owner == thread_key)
 
     def record(self, thread_key: str, card_id: int, text: str) -> None:
         """Remember how a card closed.
@@ -77,6 +107,7 @@ class CardOutcomes:
             text: What the model is told about it.
         """
         self._texts[card_id] = (thread_key, text)
+        self.settled(card_id)
 
     def get(self, thread_key: str, card_id: int) -> str | None:
         """Look up a card's outcome.
