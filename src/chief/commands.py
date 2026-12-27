@@ -184,17 +184,21 @@ class CommandSet:
         return "cleared this thread's history"
 
     async def _prune(self, args: str, message: Message) -> str:
-        """Delete the disposable web scratch buffers, keeping real channels."""
-        targets = [
+        """Delete the web scratch buffers, keeping real channels and squads."""
+        scratch = {
             row["thread"]
             for row in await self._store.list_sessions()
             if row["channel"] == "web" and row["thread"] != "web:main"
-        ]
+        }
+        targets = scratch - await self._manager.grouped()
         pruned = sum([await self._manager.delete(t) for t in targets])
         skipped = len(targets) - pruned
+        reply = f"pruned {pruned} web buffer(s)"
         if skipped:
-            return f"pruned {pruned} web buffer(s), skipped {skipped} mid-turn"
-        return f"pruned {pruned} web buffer(s)"
+            reply += f", skipped {skipped} mid-turn"
+        if kept := len(scratch) - len(targets):
+            reply += f", kept {kept} in squads"
+        return reply
 
     async def _compact(self, args: str, message: Message) -> str:
         """Force-compact a thread now, bypassing the size threshold.

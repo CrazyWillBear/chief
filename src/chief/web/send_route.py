@@ -18,16 +18,12 @@ from starlette.routing import Route
 
 from chief.adapters.base import OWNER, HandleMessage, Inject, Message, SendNow
 from chief.agent.restart_gate import TurnTicket
-from chief.persistence.session_files import session_dir
+from chief.persistence.session_files import nameable
 from chief.persistence.store import MessageStore
 
 # An iMessage group's thread_key is an opaque 32-char hex chat id; a 1:1 key is
 # a phone/email handle. Groups have no core send path (imsg only).
 _GROUP_RE = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
-
-# The longest file name common disks allow, in bytes; a thread's folder is named
-# by its encoded key.
-_MAX_FOLDER_NAME = 255
 
 
 def build_send_routes(
@@ -60,7 +56,7 @@ def build_send_routes(
         # the store (the device that owns the thread), never trusted from the
         # client. An unknown thread is a fresh web scratch buffer.
         thread_key = str(body.get("thread") or "web:main")
-        if len(session_dir(thread_key).name) > _MAX_FOLDER_NAME:
+        if not nameable(thread_key):
             # Its first turn would fail to make the folder, losing the message.
             return PlainTextResponse("that chat's name is too long", status_code=400)
         channel = await store.channel(thread_key) or default_channel

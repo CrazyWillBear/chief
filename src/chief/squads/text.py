@@ -1,0 +1,117 @@
+"""What squads are called and what sessions are told about theirs."""
+
+from chief.hooks.runner import render_section
+from chief.persistence.session_files import nameable
+from chief.persistence.squads import Squad
+
+WEB_PREFIX = "web:"
+_INTRO = "This session is in a squad, a team of sessions with one leader:"
+
+
+class SquadError(ValueError):
+    """A squad change was refused; the message is for whoever asked."""
+
+
+def clean_name(name: str) -> str:
+    """Check a new squad's or session's name.
+
+    Args:
+        name: The name as asked for.
+
+    Returns:
+        It with runs of whitespace collapsed.
+
+    Raises:
+        SquadError: If a command could not name it later.
+    """
+    name = " ".join(name.split())
+    if not name:
+        raise SquadError("a name can't be empty")
+    if name.startswith("-") or ":" in name or '"' in name or not name.isprintable():
+        raise SquadError(
+            f"{name!r} can't be a new name: it may not start with '-' or contain "
+            "':' or '\"'"
+        )
+    if not nameable(WEB_PREFIX + name):
+        raise SquadError("that name is too long")
+    return name
+
+
+def short_name(thread_key: str) -> str:
+    """Name a session the way commands take it: its key without ``web:``.
+
+    Args:
+        thread_key: The session's thread key.
+    """
+    return thread_key.removeprefix(WEB_PREFIX)
+
+
+def as_argument(name: str) -> str:
+    """Quote a name for use in a ``/squad`` command, if it needs it.
+
+    Args:
+        name: A squad's or session's name.
+    """
+    return f'"{name}"' if " " in name else name
+
+
+def leader_choices(squad: Squad) -> str:
+    """Say why a leader can't go yet, and the three ways to settle it.
+
+    Args:
+        squad: A squad that still has members.
+    """
+    name = as_argument(squad.name)
+    member = as_argument(short_name(next(iter(squad.members))))
+    return (
+        f"it leads squad {squad.name}, which still has members. Choose one first: "
+        f"promote a member (/squad leader {name} {member}), "
+        f"create a new leader session (/squad leader {name} <new name>), "
+        f"or delete the squad (/squad delete {name})"
+    )
+
+
+def _listed(threads: list[str]) -> str:
+    return ", ".join(" ".join(thread.split()) for thread in threads) or "none yet"
+
+
+def prompt_block(squad: Squad, thread_key: str) -> str:
+    """Write the system-prompt section for one of a squad's sessions.
+
+    Args:
+        squad: The squad as it is now.
+        thread_key: The leader or member the prompt is for.
+
+    Returns:
+        The section: the squad, the session's role, its leader and members.
+    """
+    if thread_key == squad.leader:
+        role = "leader. You direct the members and speak to the owner for the squad"
+        members = list(squad.members)
+    else:
+        role = "member. You work for the leader"
+        members = [member for member in squad.members if member != thread_key]
+    label = "Members" if thread_key == squad.leader else "Other members"
+    return render_section(
+        "squad",
+        _INTRO,
+        f"Squad: {squad.name}\n"
+        f"Your role: {role}.\n"
+        f"Leader: {_listed([squad.leader])}\n"
+        f"{label}: {_listed(members)}",
+    )
+
+
+def summary(squad: Squad, old_leader: str) -> str:
+    """Write a new leader's first message.
+
+    Args:
+        squad: The squad as it is now.
+        old_leader: The session it replaces.
+    """
+    fate = "is now a member" if old_leader in squad.members else "has left the squad"
+    return (
+        f"You now lead squad {squad.name}.\n"
+        f"Members: {_listed(list(squad.members))}\n"
+        f"The leader before you, {_listed([old_leader])}, {fate}."
+    )

@@ -113,6 +113,7 @@ class Session:
         default_model: Callable[[], str] | None = None,
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
+        squad_reader: Callable[[], Awaitable[str]] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -155,12 +156,15 @@ class Session:
             settings_problem: Returns a pending settings-file problem to tell
                 the owner about (once), or None.
             clear_effort: Removes the thread's stored effort (a refused level).
+            squad_reader: Returns the text on the thread's squad for the prompt,
+                read fresh each turn; empty when it is in none.
         """
         self.thread_key = thread_key
         self.model_override = model
         self._default_model = default_model
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
+        self._read_squad = squad_reader
         self.effort = effort
         self._provider = provider
         self._tools = tools
@@ -645,8 +649,11 @@ class Session:
 
     async def _assemble_system(self, turn: TurnContext) -> str:
         """Compose the system prompt fresh each turn, never persisting it."""
+        base = self._base_system()
+        if self._read_squad is not None and (squad := await self._read_squad()):
+            base = f"{base}\n\n{squad}"
         return await assemble_system(
-            base=self._base_system(),
+            base=base,
             soul_reader=self._read_soul,
             instructions_reader=self._read_instructions,
             session_instructions_reader=self._read_session_instructions,
