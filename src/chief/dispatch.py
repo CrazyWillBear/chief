@@ -31,6 +31,9 @@ arrives through ``deliver_outcome``.
 Every owner/system message is recorded in flight (``chief.restart.inflight``)
 from ``handle`` (or the caller's enqueue) until it is answered, so a process
 death can't lose it; ``replay`` and ``hold`` serve the next boot's resume.
+Mail from another session or a subagent is a saved row instead: ``wake_mail``
+records only that a turn is owed, never the text, so one record at a time can
+replay a message (the row, then the started turn's).
 
 Non-owner output rule (PRD #308): a turn in a thread whose surface reaches a
 non-owner (``audience`` says no) is *quiet* — no deltas, final text, notice,
@@ -460,6 +463,27 @@ class Dispatcher:
         if self._restart is not None:
             await self._restart.fire_if_requested()
 
+    async def wake_mail(self, channel: str, thread_key: str) -> None:
+        """Run a turn on a thread's unread mail; do nothing if it has none.
+
+        A turn reads all the mail there is, so of several wakes the first runs
+        and the rest find nothing.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to wake.
+        """
+        if (resuming := self._held.get(thread_key)) is not None:
+            await resuming.wait()
+        # Checked before anything touches the thread: a deleted one lost its
+        # mail with it, and must not come back.
+        if not await self._manager.has_unread_mail(thread_key):
+            return
+        message = Message(channel, SYSTEM, thread_key, "")
+        await self._ended(message, self.track(message), outcome=True)
+        if self._restart is not None:
+            await self._restart.fire_if_requested()
+
     async def replay(self, message: Message, ticket: TurnTicket) -> None:
         """Run a message a death killed (see ``chief.restart.resume``).
 
@@ -479,8 +503,9 @@ class Dispatcher:
             ticket.done()
             return
         if message.sender == SYSTEM and not message.text:
-            # A recorded outcome: its pair is stored (or never was) and the turn
-            # it owes never ran; nothing else is ever recorded with no text.
+            # A recorded outcome or mail wake: what it is about is stored (or
+            # never was) and the turn it owes never ran; nothing else is ever
+            # recorded with no text.
             await self._ended(message, ticket, outcome=True, resume=True)
         elif (routed := await self._command(message, ticket)) is not None:
             await self._ended(*routed)
@@ -603,6 +628,9 @@ class Dispatcher:
             if not outcome:
                 self._inbound(message)
 
+        def on_mail(text: str) -> None:
+            self.tapped(tk, {"type": "inbound", "thread": tk, "text": text})
+
         async def on_delta(text: str) -> None:
             if not quiet:
                 await adapter.send_delta(tk, text)
@@ -652,6 +680,7 @@ class Dispatcher:
                     is_group=message.is_group,
                     ticket=ticket,
                     resume=resume,
+                    on_mail=on_mail,
                 )
             else:
                 result = await session.run_turn(
@@ -669,6 +698,7 @@ class Dispatcher:
                     ticket=ticket,
                     at=message.at,
                     images=message.attachments,
+                    on_mail=on_mail,
                 )
         except _TakenError:
             return
@@ -691,7 +721,7 @@ class Dispatcher:
         finally:
             if queued in self._queued:
                 self._queued.remove(queued)
-        if result is None:  # a concurrent delivery already took the outcomes
+        if result is None:  # an earlier turn already took the outcomes or mail
             return
         if not quiet:
             if not result.silent:

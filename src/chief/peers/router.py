@@ -2,39 +2,38 @@
 
 (PRD #308.)
 
-Delivery to a session is offered to its running turn through the same inbox
-as an owner's mid-turn message (``agent/inbox.py``: open only while a turn
-runs, read at its next tool step); a message the turn never reaches is handed
-back on close, and an idle receiver gets one either way: a system-sender turn,
-like a monitor or cron wake. The wake is a tracked background task, never
-awaited inline: inline would stall the sender's tool call for the receiver's
-whole turn, and deadlock outright on a message to a thread whose own lock the
-sender holds. A receiver keeps its own authority — the header only says who
+A message to a session is saved as a ``peer_messages`` row before anything is
+woken, so a process death loses none. The receiver's running turn is told
+through its inbox (``agent/inbox.py``) and reads it at its next tool step; an
+idle receiver, or one whose turn ended first, is woken with a system-sender
+turn that reads everything unread, and so is every thread with unread mail at
+boot (:meth:`PeerRouter.wake_unread`). A message to a subagent stays in memory,
+as the subagent does. The wake is a tracked background task, never awaited
+inline: inline would stall the sender's tool call for the receiver's whole
+turn, and deadlock outright on a message to a thread whose own lock the sender
+holds. A receiver keeps its own authority — the header only says who
 sent the message — and its turn's output follows the non-owner rule like any
 other turn's.
 """
 
 import asyncio
-import logging
+import time
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
-from chief.adapters.base import SYSTEM, HandleMessage, Message
-from chief.agent.inbox import Injected
+from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
 from chief.peers.envelope import PeerMessage, new_id, render, session_label
 from chief.peers.loopguard import LOOP_WARNING, PairCounter
+from chief.persistence.models import PeerMessageRow
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 
-logger = logging.getLogger(__name__)
-
 SUBAGENT_PREFIX = "sub:"
 
-
-async def _consumed() -> None:
-    """Do nothing: a peer message its turn takes is persisted with that turn."""
-    # System-sender text is never re-published to the bus, so no hook is needed.
+# (channel, thread): run a turn on the thread's unread mail, if it has any.
+WakeMail = Callable[[str, str], Awaitable[None]]
 
 
 class Run(Protocol):
@@ -55,7 +54,7 @@ class Subagents(Protocol):
         """Hand text to a live subagent."""
         ...
 
-    def report_to_parent(
+    async def report_to_parent(
         self, run_id: str, message: PeerMessage, warning: str | None
     ) -> None:
         """Send a subagent's message to its parent, with any loop warning."""
@@ -70,7 +69,7 @@ class PeerRouter:
         manager: SessionManager,
         store: MessageStore,
         audit: AuditLog,
-        wake: HandleMessage,
+        wake: WakeMail,
         counter: PairCounter,
         audience: Audience | None = None,
     ) -> None:
@@ -78,9 +77,9 @@ class PeerRouter:
 
         Args:
             manager: Finds a receiver's live session.
-            store: Resolves a thread's channel.
+            store: Resolves a thread's channel and holds the saved messages.
             audit: Records who messaged whom.
-            wake: Starts a turn for an idle receiver.
+            wake: Runs a turn on an idle receiver's unread mail.
             counter: Counts messages per pair for the loop warning.
             audience: Tells whether a thread's surface reaches only the owner;
                 None treats every sender as the owner.
@@ -91,7 +90,8 @@ class PeerRouter:
         self._audit = audit
         self._wake = wake
         self._counter = counter
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks: set[asyncio.Future[None]] = set()
+        self._closed = False
         self.pool: Subagents | None = None
 
     async def send(
@@ -129,10 +129,10 @@ class PeerRouter:
         message, warning, rendered = self._envelope(
             sender, to, text, reply_to, untrusted
         )
-        self.deliver(to, channel, rendered)
+        await self.deliver(message, channel, rendered)
         return self._sent(message, warning)
 
-    def send_from_subagent(
+    async def send_from_subagent(
         self, run_id: str, to: str | None, text: str, reply_to: str | None = None
     ) -> str:
         """Handle a subagent's ``send_msg``, which may only go to its parent.
@@ -157,36 +157,54 @@ class PeerRouter:
             )
         message = PeerMessage(new_id(), run_id, run.parent_key, text, reply_to)
         warning = self._note(message)
-        self.pool.report_to_parent(run_id, message, warning)
+        await self.pool.report_to_parent(run_id, message, warning)
         return self._sent(message, warning)
 
-    def deliver(self, to: str, channel: str, rendered: str) -> None:
-        """Inject into a session's in-flight turn, else wake it with a new turn.
+    async def deliver(self, message: PeerMessage, channel: str, rendered: str) -> None:
+        """Save a message to a session, then tell its running turn or wake it.
 
         Args:
-            to: Receiving thread_key.
+            message: The message; its ``to`` is the receiving thread.
             channel: The receiver's channel.
-            rendered: The enveloped message text.
+            rendered: The enveloped text the receiver reads.
         """
-        # Synchronous on purpose: the offer and the inbox's close can't
-        # interleave on the single event loop, so a message is either taken,
-        # handed back to _wake_later, or refused and woken now.
-        message = Message(channel, SYSTEM, to, rendered)
-        session = self._manager.peek(to)
-        item = Injected(
-            rendered, _consumed, lambda: self._wake_later(message), sender=SYSTEM
+        await self._store.save_mail(
+            PeerMessageRow(
+                id=message.id,
+                sender=message.sender,
+                recipient=message.to,
+                text=rendered,
+                reply_to=message.reply_to,
+                sender_label=SYSTEM,
+                created_at=time.time(),
+            )
         )
-        if session is None or not session.inject(item):
-            self._wake_later(message)
 
-    def _wake_later(self, message: Message) -> None:
-        """Wake the receiver as a tracked background task."""
-        task = asyncio.get_running_loop().create_task(self._wake(message))
+        def wake() -> None:
+            self._wake_later(channel, message.to)
+
+        # Nothing awaited from here on: a turn that closes its inbox either hands
+        # the message back to ``wake`` or refuses it, so one of the two runs.
+        session = self._manager.peek(message.to)
+        if session is None or not session.offer_mail(message.id, wake):
+            wake()
+
+    async def wake_unread(self) -> None:
+        """Wake every session with unread mail (once, at boot)."""
+        for thread_key, channel in await self._store.unread_threads():
+            self._wake_later(channel, thread_key)
+
+    def _wake_later(self, channel: str, thread_key: str) -> None:
+        """Wake a receiver as a tracked background task."""
+        if self._closed:  # going down: the next boot wakes it
+            return
+        task = asyncio.ensure_future(self._wake(channel, thread_key))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def aclose(self) -> None:
-        """Cancel wakes still in flight (daemon shutdown)."""
+        """Cancel wakes still in flight and start no more (daemon shutdown)."""
+        self._closed = True
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

@@ -14,6 +14,7 @@ from chief.bus import Event, EventBus
 from chief.dispatch import Dispatcher
 from chief.gate_outcomes import Outcome
 from chief.hub import ObserverHub
+from chief.persistence.models import PeerMessageRow
 from chief.persistence.store import MessageStore
 from chief.provider.base import (
     DEFAULT_SAMPLING,
@@ -148,6 +149,55 @@ async def test_a_raising_consume_hook_leaves_the_rest_for_close() -> None:
         pass
     inbox.close()
     assert log == ["leftover:good"]
+
+
+class Mailbox:
+    """Unread rows, as the store would hand them out."""
+
+    def __init__(self) -> None:
+        self.rows: list[PeerMessageRow] = []
+
+    def save(self, mail_id: str) -> None:
+        self.rows.append(
+            PeerMessageRow(
+                id=mail_id, text=mail_id, sender_label="system", created_at=1.0
+            )
+        )
+
+    async def load(self) -> list[PeerMessageRow]:
+        return list(self.rows)
+
+
+async def test_noted_mail_is_read_with_every_other_unread_message() -> None:
+    box, log = Mailbox(), list[str]()
+    inbox = Inbox(box.load)
+    assert inbox.offer_mail("m-1", lambda: log.append("m-1")) is False
+    inbox.open()
+    box.save("m-1")
+    box.save("m-2")
+    assert not inbox.pending()
+    assert inbox.offer_mail("m-1", lambda: log.append("m-1"))
+    assert inbox.pending()
+    taken = await inbox.take()
+    assert [(m["content"], m["mail_id"], m["injected"]) for m in taken] == [
+        ("m-1", "m-1", True),
+        ("m-2", "m-2", True),
+    ]
+    # Read before its own offer arrived: nothing is waiting, so a finished
+    # answer must not be held up for it.
+    assert inbox.offer_mail("m-2", lambda: log.append("m-2"))
+    assert not inbox.pending()
+    inbox.close()
+    assert log == []
+
+
+async def test_mail_the_turn_never_reads_is_handed_back() -> None:
+    log: list[str] = []
+    inbox = Inbox(Mailbox().load)
+    inbox.open()
+    inbox.offer_mail("m-1", lambda: log.append("m-1"))
+    inbox.close()
+    assert log == ["m-1"] and not inbox.pending()
 
 
 # ---- loop ----

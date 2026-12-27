@@ -493,6 +493,13 @@ Scope is code-enforced in `PeerRouter`: no self-sends; a target must be a known
 message only its parent. Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
 
+A message to a session is stored before it is delivered: the `peer_messages` table
+holds its rendered text and the sender label the transcript will carry, both set
+by code. The text is wiped with the transcript it was read into (`clear`,
+`delete`); an unread message outlives a `clear` but not a `delete`. The label is
+only as trustworthy as the database, which the shell can still write (see the
+shell's limits below).
+
 **Subagent tool calls are gated.** They go through `GatedTools` like any session's
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
@@ -784,7 +791,8 @@ never by reading `secrets/` from the shell.
 
 Limits:
 - **What the walls leave open.** The rest of `data/` is writable, including
-  the database (transcripts and schedules) and the in-flight message record,
+  the database (transcripts, schedules and unread session messages) and the
+  in-flight message record,
   so a shell can plant what a later turn reads as the owner's or the system's.
   Another local socket that reaches the network (`docker.sock`, say) is an exit
   unless its folder is in `blocked_paths`. On macOS, XPC services other than

@@ -5,6 +5,7 @@ import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -363,7 +364,7 @@ def spawn_registry(
     pool = SubagentPool(
         deps,
         lambda parent, channel, run: registry,
-        lambda to, channel, text: None,
+        AsyncMock(),
         AuditLog(tmp_path / "audit.jsonl"),
         60.0,
         lambda: "",

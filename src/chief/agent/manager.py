@@ -170,6 +170,14 @@ class SessionManager:
         """
         return self._sessions.get(thread_key)
 
+    async def has_unread_mail(self, thread_key: str) -> bool:
+        """Report whether a thread has mail it has not read.
+
+        Args:
+            thread_key: Thread to look up.
+        """
+        return bool(await self._store.unread_mail(thread_key))
+
     async def _repair_interrupted(
         self, thread_key: str, history: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:

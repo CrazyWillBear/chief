@@ -38,7 +38,7 @@ def build_peers(
     Args:
         core: The core services to wire into; needs a ``tools_factory``.
         config: Daemon config.
-        store: Resolves thread channels.
+        store: Resolves thread channels and holds sent messages.
         audit: Records peer messages.
         provider: Model provider subagents run on.
 
@@ -53,7 +53,7 @@ def build_peers(
     counter = PairCounter(config.peers_loop_warn_count, config.peers_loop_window_s)
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     router = PeerRouter(
-        core.manager, store, audit, core.dispatcher.handle, counter, audience
+        core.manager, store, audit, core.dispatcher.wake_mail, counter, audience
     )
     deps = RunDeps(
         provider=provider,

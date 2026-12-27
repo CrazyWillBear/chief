@@ -568,6 +568,7 @@ async def test_restart_kills_subagents_and_the_parent_hears_after_boot(
         await deliver_subagent_notices(app2, config.db_path.parent)
         await ticks.wait("cli:a")
         notice = (await user_texts(app2, "cli:a"))[-1]
+        assert "mail_id" in (await app2.store.load("cli:a"))[-2]  # a saved row
         assert f"from subagent {SUB} (researcher)]" in notice
         assert "killed by restart" in notice
         assert "task: the doomed job" in notice
