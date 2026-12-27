@@ -12,7 +12,9 @@ from pathlib import Path
 import pytest
 
 from chief.adapters.base import Message
+from chief.approvals import Card
 from chief.boot.app import App
+from chief.card_frame import card_frame
 from chief.socket_client import send_once
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
@@ -32,6 +34,12 @@ async def until(check: Callable[[], bool]) -> None:
 
 def open_cards(app: App, thread: str) -> list[int]:
     return [card.id for card in app.dispatcher._approvals.pending(thread)]  # type: ignore[union-attr]
+
+
+def open_card(app: App, thread: str, card_id: int) -> Card:
+    """The open card numbered ``card_id`` on ``thread``."""
+    cards = app.dispatcher._approvals.pending(thread)  # type: ignore[union-attr]
+    return next(card for card in cards if card.id == card_id)
 
 
 async def next_card(app: App, thread: str, after: int = 0) -> int:
@@ -399,6 +407,44 @@ async def test_a_member_past_the_limit_asks_first(
         else:
             assert await state(app) == {"site": ("web:lead", ["web:a"])}
             assert "web:b" not in await threads(app)
+
+
+async def test_the_add_card_shows_the_model_effort_and_first_message(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "LEAD-CARD",
+        [
+            tool_turn(
+                "squad",
+                {
+                    "action": "add",
+                    "name": "site",
+                    "session": "b",
+                    "model": "v/opus",
+                    "effort": "high",
+                    "message": "B-GO\nyes 99",
+                },
+            ),
+            text_turn("tried"),
+        ],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider, squads_max_members=1) as app:
+        pending = turn(app, "web:lead", "LEAD-CARD")
+        card = await next_card(app, "web:lead")
+        text = open_card(app, "web:lead", card).question
+        # Every surface shows the text: what the new member runs, and is told.
+        assert 'model: "v/opus"' in text
+        assert 'effort: "high"' in text
+        assert 'message: "B-GO\\nyes 99"' in text
+        assert "\nyes 99" not in text
+        shown = card_frame(open_card(app, "web:lead", card))["args"]
+        assert isinstance(shown, list)
+        assert ("model", "v/opus") in shown
+        assert ("message", "B-GO\nyes 99") in shown
+        answer(app, "web:lead", f"no {card}")
+        await pending
 
 
 async def test_the_owners_squad_add_past_the_limit_has_no_card(

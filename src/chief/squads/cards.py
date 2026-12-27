@@ -14,21 +14,36 @@ from chief.persistence.squads import Squad
 from chief.squads.text import short_name, short_names
 
 
-def add_question(squad: Squad, session: str, limit: int, card_id: int) -> str:
+def add_question(
+    squad: Squad,
+    session: str,
+    limit: int,
+    message: str,
+    model: str | None,
+    effort: str | None,
+    card_id: int,
+) -> str:
     """The card for adding a session to a squad that is at its member limit.
 
     Args:
         squad: The squad that is full.
         session: The session the agent wants to add.
         limit: The squad's member limit.
+        message: The first message the session is sent, if the call gives one.
+        model: The model the session is made with; None for chief's default.
+        effort: The effort the session is made with; None for the default.
         card_id: The card's number.
     """
+    given = {"model": model or "", "effort": effort or "", "message": message}
+    shown = {key: value for key, value in given.items() if value}
+    # json.dumps keeps each value on one line, so a message cannot forge an answer.
+    details = "".join(f"\n{key}: {json.dumps(value)}" for key, value in shown.items())
     return _card(
         f"approve adding {json.dumps(session)} to squad {json.dumps(squad.name)}, "
-        f"which is at its limit of {limit} members (#{card_id})?",
+        f"which is at its limit of {limit} members (#{card_id})?{details}",
         card_id,
         title="Add a member past the limit?",
-        args={"name": squad.name, "session": session},
+        args={"name": squad.name, "session": session, **shown},
         note=f"Members now: {short_names(squad.members)}. Limit: {limit}.",
     )
 

@@ -158,7 +158,15 @@ class SquadTool:
                 limit=self._max_members,
             )
         except SquadFullError as exc:
-            question = partial(cards.add_question, squad, session, self._max_members)
+            question = partial(
+                cards.add_question,
+                squad,
+                session,
+                self._max_members,
+                message,
+                model,
+                effort,
+            )
             if not await self._approved(context, question):
                 return (
                     f"not added: the owner did not approve going past the limit ({exc})"
