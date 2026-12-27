@@ -20,7 +20,7 @@ from chief.tools.nofollow import real_path
 
 FILE_TOOLS = frozenset({"write_file", "edit_file"})
 _HOUSEKEEPING_TOOLS = frozenset(
-    {"schedule", "session", "monitor", "squad", "squad_post", "squad_task"}
+    {"schedule", "session", "monitor", "squad", "squad_post", "squad_task", "finish"}
 )
 # Folded, as a case-insensitive disk (macOS) opens any spelling of them.
 _SESSION_FLOOR_NAMES = frozenset(

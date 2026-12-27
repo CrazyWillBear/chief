@@ -16,8 +16,8 @@ from chief.persistence.models import PeerMessageRow
 from chief.persistence.tasks import TaskStore
 from chief.squads.board import Messenger
 from chief.squads.roster import squad_of
+from chief.squads.task_mail import board_row
 from chief.squads.task_text import stall_text
-from chief.squads.tasks import board_row
 from chief.squads.text import CHIEF
 from chief.squads.view import SquadView
 

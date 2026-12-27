@@ -10,21 +10,15 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
-from chief.adapters.base import PEER, SYSTEM
-from chief.peers.envelope import PeerMessage, mail_row, new_id, render, session_label
+from chief.adapters.base import SYSTEM
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskStore
 from chief.squads.board import Messenger
 from chief.squads.roster import find, squad_for
-from chief.squads.task_rules import TaskChange, changed, listed, live, members_only
-from chief.squads.task_text import (
-    go_text,
-    outcome,
-    results_text,
-    task_detail,
-    task_line,
-)
+from chief.squads.task_mail import board_row, go_mail
+from chief.squads.task_rules import TaskChange, changed, listed, members_only
+from chief.squads.task_text import outcome, task_detail, task_line
 from chief.squads.text import CHIEF, SquadError, short_name
 from chief.squads.view import SquadView
 
@@ -179,15 +173,7 @@ class TaskBoard:
         change: TaskChange,
     ) -> tuple[list[PeerMessageRow], list[PeerMessageRow]]:
         """The mail a change causes: every row to store, and the rows that wake."""
-        stored: list[PeerMessageRow] = []
-        wakes: list[PeerMessageRow] = []
-        for task, key in _woken(before, after):
-            if results := results_text(task, after):
-                stored.append(board_row(CHIEF, key, results, PEER))
-            label = await self._messenger.label(squad.leader, key)
-            go = board_row(squad.leader, key, go_text(task), label)
-            stored.append(go)
-            wakes.append(go)
+        stored, wakes = await go_mail(self._messenger, squad, before, after)
         if note := await self._note(squad, actor, before, after, target, change):
             stored.append(note)
             wakes.append(note)
@@ -263,28 +249,8 @@ def _squad(squads: Sequence[Squad], actor: str | None, squad_name: str) -> Squad
     return find(squads, squad_name) if actor is None else squad_for(squads, actor)
 
 
-def _woken(
-    before: Mapping[int, SquadTask], after: Mapping[int, SquadTask]
-) -> list[tuple[SquadTask, str]]:
-    """Each task and assignee a change makes live: the pairs to wake."""
-    pairs: list[tuple[SquadTask, str]] = []
-    for number, task in sorted(after.items()):
-        prev = before.get(number)
-        fresh = live(task) - (live(prev) if prev is not None else set())
-        pairs += [(task, key) for key in sorted(fresh)]
-    return pairs
-
-
 def _gone(squad: Squad, task: SquadTask) -> list[str]:
     """The assignees of an open task who are no longer in its squad."""
     if not task.open:
         return []
     return [key for key in task.assignees if key not in squad.members]
-
-
-def board_row(sender: str, to: str, text: str, label: str) -> PeerMessageRow:
-    """Build a stored message from a task change, as its receiver will read it."""
-    message = PeerMessage(new_id(), sender, to, text)
-    source = sender if sender == CHIEF else session_label(sender)
-    rendered = render(message, source, untrusted=label == SYSTEM)
-    return mail_row(message, rendered, label)

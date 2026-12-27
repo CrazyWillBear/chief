@@ -1,0 +1,163 @@
+"""Finishing a temporary session: what it needs, what it saves and whom it wakes."""
+
+import asyncio
+from dataclasses import dataclass, field
+
+import pytest
+
+from chief.approvals import Card
+from chief.hooks.pretool import CURRENT_TURN, Turn
+from chief.persistence.store import MessageStore
+from chief.provider.base import ToolCall
+from chief.squads.finish_tool import FinishScope, register_finish_tool
+from chief.squads.finishing import Finishing
+from chief.squads.service import SquadService
+from chief.squads.task_rules import RESULT_CHARS, TaskChange
+from chief.squads.tasks import TaskBoard
+from chief.squads.text import SquadError
+from chief.tools import ToolContext, ToolRegistry
+from tests.squads.test_board import LEAD, B, FakeRouter, router
+from tests.squads.test_service import manager, squads, told, woken
+from tests.squads.test_tasks import task_store, tasks
+
+__all__ = ["manager", "router", "squads", "task_store", "tasks", "told", "woken"]
+
+JOB = "web:job"
+
+
+@dataclass
+class World:
+    """``site``: web:lead over the temporary web:job and the ordinary web:b."""
+
+    finishing: Finishing
+    squads: SquadService
+    cards: list[Card] = field(default_factory=list)
+    tidied: list[str] = field(default_factory=list)
+    tidy_fails: bool = False
+
+
+@pytest.fixture
+async def world(squads: SquadService, router: FakeRouter) -> World:
+    async def tidy(thread_key: str) -> None:
+        made.tidied.append(thread_key)
+        if made.tidy_fails:
+            raise RuntimeError("disk full")
+
+    finishing = Finishing(
+        squads, squads._store, router, lambda _: made.cards, tidy, lambda: 7.0
+    )
+    made = World(finishing, squads)
+    await squads.create("site", "lead")
+    await squads._manager.create(JOB, "web")
+    [site] = await squads.all()
+    await squads._store.add_member(site.id, JOB, made=True, temporary=True)
+    await squads.add("site", "b")
+    return made
+
+
+async def test_the_result_is_the_leaders_one_message(
+    world: World, tasks: TaskBoard, router: FakeRouter, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(JOB,)))
+    await tasks.create(LEAD, TaskChange(name="polish", assignees=(JOB, B)))
+    router.woken.clear()
+    long = "sketch " * RESULT_CHARS
+    await world.finishing.finish(JOB, long)
+    [report] = await store.unread_mail(LEAD)
+    assert (report.sender, report.sender_label) == (JOB, "peer")
+    assert long in report.text
+    assert "#1 is now done." in report.text and "#2 is now done." in report.text
+    assert router.woken == [(JOB, [LEAD])]
+    [site] = await world.squads.all()
+    board = await world.squads.tasks(site)
+    assert [(t.status, t.result) for t in board] == [("done", long[:RESULT_CHARS])] * 2
+    [done] = await world.squads._store.finished.all()
+    assert (done.thread_key, done.at) == (JOB, 7.0)
+    assert world.tidied == [JOB]
+    await tasks.sweep()  # nothing is left assigned to it
+    assert len(await store.unread_mail(LEAD)) == 1
+
+
+async def test_finishing_wakes_whoever_waited_on_its_task(
+    world: World, tasks: TaskBoard, router: FakeRouter, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(JOB,)))
+    await tasks.create(LEAD, TaskChange(name="review", assignees=(B,), depends_on=(1,)))
+    router.woken.clear()
+    await world.finishing.finish(JOB, "sketch")
+    results, go = await store.unread_mail(B)
+    assert "sketch" in results.text and "Task #2 is ready" in go.text
+    assert router.woken == [(LEAD, [B]), (JOB, [LEAD])]
+
+
+async def test_only_a_temporary_member_finishes_and_only_with_a_result(
+    world: World,
+) -> None:
+    for thread in (B, LEAD, "web:other"):
+        with pytest.raises(SquadError, match="only a temporary"):
+            await world.finishing.finish(thread, "done")
+    with pytest.raises(SquadError, match="needs a result"):
+        await world.finishing.finish(JOB, "  ")
+    await world.finishing.finish(JOB, "done")
+    with pytest.raises(SquadError, match="only a temporary"):
+        await world.finishing.finish(JOB, "done")
+
+
+async def test_open_cards_and_held_calls_hold_the_finish_and_are_named(
+    world: World,
+) -> None:
+    future: asyncio.Future[object] = asyncio.get_running_loop().create_future()
+    held = Card(3, JOB, "q", future, notice="held")  # type: ignore[arg-type]
+    asked = Card(5, JOB, "q", future)  # type: ignore[arg-type]
+    world.cards[:] = [held, asked]
+    with pytest.raises(SquadError) as refused:
+        await world.finishing.finish(JOB, "done")
+    assert "held call #3; waiting for approval #5" in str(refused.value)
+    assert JOB in await world.squads.grouped()
+    world.cards.clear()
+    await world.finishing.finish(JOB, "done")
+
+
+async def test_a_failed_tidy_does_not_undo_or_hide_the_finish(world: World) -> None:
+    world.tidy_fails = True
+    assert "finished" in await world.finishing.finish(JOB, "done")
+    assert await world.squads.finished() == {JOB}
+
+
+async def test_the_last_member_finishing_deletes_the_squad(
+    world: World, store: MessageStore
+) -> None:
+    await world.squads.remove("site", "b")
+    await world.finishing.finish(JOB, "done")
+    assert await world.squads.all() == []
+    [report] = await store.unread_mail(LEAD)
+    assert "the squad is deleted" in report.text
+
+
+async def test_only_a_temporary_member_is_offered_the_tool(world: World) -> None:
+    registry = ToolRegistry()
+    register_finish_tool(registry, world.finishing)
+    await world.squads.all()
+
+    def scope(thread: str) -> FinishScope:
+        return FinishScope(registry, lambda: world.squads.temporary(thread))
+
+    offered = {t: bool(scope(t).specs()) for t in (JOB, B, LEAD, "web:other")}
+    assert offered == {JOB: True, B: False, LEAD: False, "web:other": False}
+    call = ToolCall(id="1", name="finish", arguments={"result": "done"})
+    refused = await scope(B).dispatch(call, ToolContext(B, "web"))
+    assert refused == "error: tool 'finish' is not available here"
+
+
+async def test_finish_is_refused_beside_other_calls(world: World) -> None:
+    registry = ToolRegistry()
+    register_finish_tool(registry, world.finishing)
+    call = ToolCall(id="1", name="finish", arguments={"result": "done"})
+    batch = {"role": "assistant", "tool_calls": [{"id": "1"}, {"id": "2"}]}
+    token = CURRENT_TURN.set(Turn([batch], 0))
+    try:
+        reply = await registry.dispatch(call, ToolContext(JOB, "web"))
+    finally:
+        CURRENT_TURN.reset(token)
+    assert "call finish alone" in reply
+    assert JOB in await world.squads.grouped()

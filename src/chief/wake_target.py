@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.agent.squad_link import NoSquads, SquadLink
@@ -101,6 +102,26 @@ async def delete_row(
         await db.delete(row)
         await db.commit()
         return True
+
+
+async def waking(
+    factory: SessionFactory, model: type[WakeRow], thread_key: str
+) -> list[int]:
+    """List the rows that wake a session.
+
+    Args:
+        factory: Database session factory.
+        model: The rows' table.
+        thread_key: The session.
+
+    Returns:
+        Their ids. A command schedule is left out: it wakes no session.
+    """
+    query = select(model.id).where(model.wake_thread == thread_key)
+    if model is ScheduleRow:
+        query = query.where(ScheduleRow.command.is_(None))
+    async with factory() as db:
+        return list(await db.scalars(query))
 
 
 async def retarget_reply(

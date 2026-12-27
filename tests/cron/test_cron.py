@@ -787,3 +787,26 @@ def test_update_wakes_the_owners_primary_channel() -> None:
     assert primary_target(
         _update_config(imessage_enabled=True, imessage_owner_handles=("+1555",))
     ) == ("imessage", "+1555")
+
+
+async def test_only_the_prompt_schedules_of_a_session_are_deleted_with_its_wakes(
+    engine: AsyncEngine,
+) -> None:
+    service = CronService(make_session_factory(engine), WakeSink(), quiet=None)
+    for thread, prompt, command in (
+        ("web:job", "x", None),
+        ("web:job", "y", None),
+        ("web:job", "", "backup"),
+        ("web:other", "x", None),
+    ):
+        await service.create(
+            description="d",
+            spec="@every 90",
+            wake_channel="web",
+            wake_thread=thread,
+            prompt=prompt,
+            command=command,
+        )
+    await service.delete_waking("web:job")
+    left = [(row.wake_thread, row.command) for row in await service.list_enabled()]
+    assert left == [("web:job", "backup"), ("web:other", None)]

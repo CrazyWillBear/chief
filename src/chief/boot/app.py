@@ -80,6 +80,7 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
+from chief.squads.finish_tool import FinishScope
 from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
@@ -152,7 +153,11 @@ async def _build_agent_core(
         context = ToolContext(thread_key, channel, subagent)
         announce = channel_announcer(dispatcher, audience)
         gated = GatedTools(
-            registry=SubagentScope(registry) if subagent else registry,
+            registry=(
+                SubagentScope(registry)
+                if subagent
+                else FinishScope(registry, lambda: manager.squads.temporary(thread_key))
+            ),
             policy=gate.policy,
             audit=gate.audit,
             context=context,

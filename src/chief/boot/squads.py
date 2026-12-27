@@ -8,7 +8,7 @@ from pathlib import Path
 from starlette.routing import Route
 
 from chief.approval_tools import CardOutcomes
-from chief.approvals import ApprovalBroker
+from chief.approvals import ApprovalBroker, Card
 from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
@@ -27,6 +27,8 @@ from chief.policy import owner_audience
 from chief.squads.board import Board
 from chief.squads.board_tool import register_squad_post_tool
 from chief.squads.command import SquadCommand
+from chief.squads.finish_tool import register_finish_tool
+from chief.squads.finishing import Finishing
 from chief.squads.notices import StopNotices
 from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
@@ -75,8 +77,8 @@ def build_squads(
 
     Args:
         core: The core services; its manager, cards and dispatcher follow the
-            squads, and its registry gets the ``squad``, ``squad_post`` and
-            ``squad_task`` tools.
+            squads, and its registry gets the ``squad``, ``squad_post``,
+            ``squad_task`` and ``finish`` tools.
         config: Supplies the owner's handles and the member limit.
         factory: Opens the database the squads live in.
         store: The message store, which keeps the mail stop notices are sent as.
@@ -198,6 +200,20 @@ def build_squads(
     stops = SquadStops(squads, core.manager, tell, wake)
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
+
+    async def tidy(thread_key: str) -> None:
+        pool.cancel_children(thread_key)
+        await core.cron.delete_waking(thread_key)
+        await core.monitors.delete_waking(thread_key)
+
+    def open_cards(thread_key: str) -> list[Card]:
+        # Parked cards wait for an outcome after they close; asked ones only while open.
+        asked = [c for c in approvals.open_cards() if c.thread_key == thread_key]
+        cards = {card.id: card for card in (*outcomes.waiting(thread_key), *asked)}
+        return [cards[number] for number in sorted(cards)]
+
+    finishing = Finishing(service, squads, router, open_cards, tidy)
+    register_finish_tool(core.registry, finishing)
     stall = StallReminder(
         service,
         squads.tasks,
