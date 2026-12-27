@@ -82,10 +82,15 @@ function openRowMenu(tk, anchor){
   });
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
+  menu.showPopover();
+  /* under the button with its right edge on the button's, pulled back inside the
+     window when a long label or a low row would push it off the edge */
   const r = anchor.getBoundingClientRect();
-  Object.assign(menu.style, {inset: "auto", top: `${r.bottom + 4}px`,
-    right: `${innerWidth - r.right}px`});
-  menu.showPopover(); items[0]?.focus();
+  const fit = (at, size, room) => Math.max(8, Math.min(at, room - size - 8));
+  Object.assign(menu.style, {inset: "auto",  /* first: left and top below replace it */
+    left: `${fit(r.right - menu.offsetWidth, menu.offsetWidth, innerWidth)}px`,
+    top: `${fit(r.bottom + 4, menu.offsetHeight, innerHeight)}px`});
+  items[0]?.focus();
 }
 
 const SQ_OK = {new: "Create", delete: "Delete", leader: "Continue"};

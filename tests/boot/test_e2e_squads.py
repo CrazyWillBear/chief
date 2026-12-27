@@ -51,8 +51,10 @@ async def browser() -> AsyncIterator[Browser]:
             await chromium.close()
 
 
-async def signed_in(browser: Browser, base_url: str, width: int = 1280) -> Page:
-    page = await browser.new_page(viewport={"width": width, "height": 800})
+async def signed_in(
+    browser: Browser, base_url: str, width: int = 1280, height: int = 800
+) -> Page:
+    page = await browser.new_page(viewport={"width": width, "height": height})
     await login(page, base_url)
     return page
 
@@ -375,6 +377,30 @@ async def test_the_row_menu_makes_each_move_a_drag_makes(
     await expect(page.locator("#buflist li.squad")).to_have_count(2)
     squads = {s.leader: list(s.members) for s in await _squads(app).all()}
     assert squads == {"web:beta": ["web:gamma"], "web:main": ["web:alpha"]}
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_the_row_menu_stays_inside_the_window_on_a_low_row(
+    live: tuple[App, str], browser: Browser, width: int
+) -> None:
+    app, base_url = live
+    await _seed(app, *(f"web:chat{n}" for n in range(12)))
+    page = await signed_in(browser, base_url, width=width, height=500)
+    if width < 760:
+        await page.locator("#menu").click()
+        await expect(page.locator("#buffers")).to_be_visible()
+
+    await page.locator("#buflist li").last.locator(".more").click()
+    menu = page.locator("#rowmenu")
+    await expect(menu).to_be_visible()
+    box = await menu.bounding_box()
+    view = page.viewport_size
+    assert box
+    assert view
+    assert box["x"] >= 0
+    assert box["y"] >= 0
+    assert box["x"] + box["width"] <= view["width"]
+    assert box["y"] + box["height"] <= view["height"]
 
 
 async def test_the_main_chat_cannot_be_a_member_and_the_refusal_is_shown(
