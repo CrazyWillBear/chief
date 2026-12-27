@@ -772,7 +772,8 @@ tools are registered).
 - `instructs(caller, target)`: true only from a squad's current leader to its own member,
   and from a session's current proxy to it; it is what makes a message `lead`.
 - `seat(thread)`: the squad's name, leader and a `key` that survives a rename or a new
-  leader and is never reused, and its `origin`: the thread whose session made it, or None.
+  leader and is never reused, and its `origin`: the chat or leader whose
+  auto-mode setting it was made with.
   Package hooks read it as `HookContext.squads.seat`.
 
 - `worktree(thread)`: the folder a member's shell starts in, or None (a leader, no repo,
