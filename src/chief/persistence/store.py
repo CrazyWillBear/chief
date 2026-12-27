@@ -7,6 +7,7 @@ from sqlalchemy import ColumnElement, delete, func, literal_column, select, upda
 
 from chief.persistence.models import MessageRow, PeerMessageRow, SessionRow
 from chief.persistence.settings import SessionSettings
+from chief.persistence.squads import leave
 from chief.provider.images import MAIL_ID_KEY
 
 
@@ -214,7 +215,7 @@ class MessageStore(SessionSettings):
             await db.commit()
 
     async def delete_session(self, thread_key: str) -> None:
-        """Delete a thread's session row, its whole transcript and its mail.
+        """Delete a thread's session row, transcript, mail and place in a squad.
 
         Args:
             thread_key: The thread's key.
@@ -229,6 +230,7 @@ class MessageStore(SessionSettings):
             await db.execute(
                 delete(SessionRow).where(SessionRow.thread_key == thread_key)
             )
+            await leave(db, thread_key)
             await db.commit()
 
     async def load(self, thread_key: str) -> list[dict[str, Any]]:

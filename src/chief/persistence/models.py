@@ -70,6 +70,29 @@ class PeerMessageRow(Base):
     delivered_at: Mapped[float | None] = mapped_column(Float, default=None)
 
 
+class SquadRow(_Stamped, Base):
+    """A team of sessions led by one session, which is not one of its members."""
+
+    __tablename__ = "squads"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String, unique=True)
+    leader: Mapped[str] = mapped_column(String, unique=True)
+    # Whether the leader's session was created for this squad.
+    leader_made: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SquadMemberRow(_Stamped, Base):
+    """A session's place in a squad; the primary key allows it only one."""
+
+    __tablename__ = "squad_members"
+
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True)
+    squad_id: Mapped[int] = mapped_column(Integer, index=True)
+    # Whether the session was created for this squad.
+    made: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class MonitorRow(_Stamped, Base):
     """An agent-created event subscription that wakes a thread when it fires."""
 

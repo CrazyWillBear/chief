@@ -1,0 +1,82 @@
+"""Squad rows: what is stored, and what goes with a deleted session."""
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from chief.persistence.db import make_session_factory
+from chief.persistence.squads import SquadStore
+from chief.persistence.store import MessageStore
+
+
+@pytest.fixture
+def squads(engine: AsyncEngine) -> SquadStore:
+    return SquadStore(make_session_factory(engine))
+
+
+async def test_a_new_squad_has_no_members_and_persists(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=True)
+    assert await squads.all() == [squad]
+    assert (squad.name, squad.leader, squad.leader_made) == ("site", "web:lead", True)
+    assert squad.members == {}
+
+
+async def test_members_keep_their_join_order_and_made_mark(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    await squads.add_member(squad.id, "web:z", made=True)
+    await squads.add_member(squad.id, "web:a", made=False)
+    [stored] = await squads.all()
+    assert list(stored.members.items()) == [("web:z", True), ("web:a", False)]
+
+
+async def test_deleting_sessions_empties_then_drops_the_squad(
+    squads: SquadStore, store: MessageStore
+) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    for thread in ("web:a", "web:b"):
+        await store.ensure_session(thread, "web")
+        await squads.add_member(squad.id, thread, made=False)
+    await store.delete_session("web:a")
+    assert [list(s.members) for s in await squads.all()] == [["web:b"]]
+    await store.delete_session("web:b")
+    assert await squads.all() == []
+
+
+async def test_deleting_the_leader_of_an_empty_squad_drops_it(
+    squads: SquadStore, store: MessageStore
+) -> None:
+    await store.ensure_session("web:lead", "web")
+    await squads.insert("site", "web:lead", made=False)
+    await store.delete_session("web:lead")
+    assert await squads.all() == []
+
+
+async def test_a_new_leader_swaps_places_with_a_demoted_one(
+    squads: SquadStore,
+) -> None:
+    squad = await squads.insert("site", "web:old", made=True)
+    await squads.add_member(squad.id, "web:new", made=False)
+    await squads.set_leader(squad, "web:new", made=False, demote=True)
+    [stored] = await squads.all()
+    assert (stored.leader, stored.leader_made) == ("web:new", False)
+    assert stored.members == {"web:old": True}
+
+
+async def test_a_new_leader_can_replace_one_that_leaves(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "+1555", made=False)
+    await squads.add_member(squad.id, "web:a", made=False)
+    await squads.set_leader(squad, "web:new", made=True, demote=False)
+    [stored] = await squads.all()
+    assert (stored.leader, stored.leader_made) == ("web:new", True)
+    assert stored.members == {"web:a": False}
+
+
+async def test_rename_and_delete(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    await squads.add_member(squad.id, "web:a", made=False)
+    await squads.rename(squad.id, "shop")
+    assert [s.name for s in await squads.all()] == ["shop"]
+    await squads.delete(squad.id)
+    assert await squads.all() == []
+    # The member row went too: the session can join another squad.
+    other = await squads.insert("b", "web:lead", made=False)
+    await squads.add_member(other.id, "web:a", made=False)
