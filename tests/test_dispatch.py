@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -26,9 +25,7 @@ from chief.policy import RICH, StreamPolicy
 from chief.provider.base import (
     Completion,
     ProviderError,
-    ProviderEvent,
     ReasoningDelta,
-    TextDelta,
     ToolCall,
     ToolSpec,
 )
@@ -76,41 +73,16 @@ async def _no_card_send(card: Card) -> None:
     pass
 
 
-async def test_approval_answer_is_consumed_not_dispatched(
+async def test_a_numbered_yes_answers_its_card_and_runs_no_turn(
     store: MessageStore,
 ) -> None:
     provider = FakeProvider([])
     approvals = ApprovalBroker()
     dispatcher = Dispatcher(make_manager(provider, store), approvals=approvals)
-    adapter = RecordingAdapter()
-    dispatcher.register(adapter)
-    card = asyncio.create_task(
-        approvals.ask("cli:t", "ok?", lambda card: adapter.send("cli:t", card.question))
-    )
-    await asyncio.sleep(0.01)
+    assert dispatcher.resolve_approval(owner_message("yes 1")) is False  # no card
+    card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
     await dispatcher.handle(owner_message("yes 1"))
-    assert await card is Approval.ONCE
-    assert provider.calls == []  # the yes never became a turn
-
-
-async def test_resolve_approval_answers_pending_card_without_a_turn(
-    store: MessageStore,
-) -> None:
-    """The public resolver (used by iMessage's poll stage to bypass its FIFO
-    worker) consumes an answer to a pending card and reports True; with no
-    card pending it reports False so the message would run a turn."""
-    provider = FakeProvider([])
-    approvals = ApprovalBroker()
-    dispatcher = Dispatcher(make_manager(provider, store), approvals=approvals)
-    adapter = RecordingAdapter()
-    dispatcher.register(adapter)
-    assert dispatcher.resolve_approval(owner_message("yes")) is False  # no card
-    card = asyncio.create_task(
-        approvals.ask("cli:t", "ok?", lambda card: adapter.send("cli:t", card.question))
-    )
-    await asyncio.sleep(0.01)
-    assert dispatcher.resolve_approval(owner_message("yes 1")) is True
-    assert await card is Approval.ONCE
+    assert await card.future == Answer(Approval.ONCE)
     assert provider.calls == []
 
 
@@ -140,24 +112,7 @@ async def test_reply_to_card_resolves_it(store: MessageStore) -> None:
     assert await card.future == Answer(Approval.DENY, "not yet")
 
 
-async def test_stranger_is_logged_and_never_answered(
-    engine: AsyncEngine, store: MessageStore
-) -> None:
-    factory = make_session_factory(engine)
-    strangers = StrangerLog(factory)
-    provider = FakeProvider([])
-    dispatcher = Dispatcher(make_manager(provider, store), strangers=strangers)
-    adapter = RecordingAdapter()
-    dispatcher.register(adapter)
-    await dispatcher.handle(owner_message("hello?", sender="unknown-5551234"))
-    assert provider.calls == []
-    assert adapter.sent == []
-    rows = await strangers.list_recent()
-    assert len(rows) == 1
-    assert rows[0].sender == "unknown-5551234"
-
-
-async def test_stranger_is_published_for_monitors_but_runs_no_turn(
+async def test_a_stranger_is_logged_and_published_but_runs_no_turn(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     bus = EventBus()
@@ -166,15 +121,18 @@ async def test_stranger_is_published_for_monitors_but_runs_no_turn(
     async def collector(event: Event) -> None:
         seen.append(event)
 
-    bus.subscribe(collector)
+    bus.subscribe(collector)  # what monitors listen on
     strangers = StrangerLog(make_session_factory(engine))
     provider = FakeProvider([])
     dispatcher = Dispatcher(make_manager(provider, store), bus=bus, strangers=strangers)
-    dispatcher.register(RecordingAdapter())
-    await dispatcher.handle(owner_message("watch me", sender="+15559998888"))
-    assert provider.calls == []
-    assert [e.payload["sender"] for e in seen] == ["+15559998888"]
-    assert seen[0].payload["text"] == "watch me"
+    adapter = RecordingAdapter()
+    dispatcher.register(adapter)
+    await dispatcher.handle(owner_message("/clear", sender="+15559998888"))
+    assert (provider.calls, adapter.sent) == ([], [])
+    assert [(e.payload["sender"], e.payload["text"]) for e in seen] == [
+        ("+15559998888", "/clear")
+    ]
+    assert [row.sender for row in await strangers.list_recent()] == ["+15559998888"]
 
 
 async def test_restart_turn_fires_restart_after_reply_sent(
@@ -214,36 +172,26 @@ async def test_restart_turn_fires_restart_after_reply_sent(
     assert fired == [[("cli:t", "done")]]
 
 
-class _DownProvider:
-    """A backend whose every turn fails with a loud ProviderError."""
-
-    def __init__(self, message: str) -> None:
-        self._message = message
-
-    async def stream(self, **_: object) -> AsyncIterator[ProviderEvent]:
-        raise ProviderError(self._message)
-        yield  # pragma: no cover - marks this coroutine an async generator
-
-
-class _BoomProvider:
-    """A backend that fails with a non-provider exception (a real bug)."""
-
-    async def stream(self, **_: object) -> AsyncIterator[ProviderEvent]:
-        raise RuntimeError("kaboom: a secret traceback detail")
-        yield  # pragma: no cover - marks this coroutine an async generator
-
-
-async def test_provider_error_message_is_surfaced_to_owner(
-    store: MessageStore,
+@pytest.mark.parametrize(
+    ("failure", "told"),
+    [
+        (ProviderError("proxy down (http://p/v1)"), "error: proxy down (http://p/v1)"),
+        # Any other failure may carry internals, so the owner gets fixed text.
+        (
+            RuntimeError("a secret traceback detail"),
+            "error: something went wrong running that turn",
+        ),
+    ],
+    ids=["ProviderError", "RuntimeError"],
+)
+async def test_a_failed_turn_tells_the_owner(
+    store: MessageStore, failure: Exception, told: str
 ) -> None:
-    provider = _DownProvider("backend unreachable (http://proxy/v1, model m)")
-    dispatcher = Dispatcher(make_manager(provider, store))  # type: ignore[arg-type]
+    dispatcher = Dispatcher(make_manager(FakeProvider([failure]), store))
     adapter = RecordingAdapter()
     dispatcher.register(adapter)
     await dispatcher.handle(owner_message("hi"))
-    assert adapter.sent == [
-        ("cli:t", "error: backend unreachable (http://proxy/v1, model m)")
-    ]
+    assert adapter.sent == [("cli:t", told)]
 
 
 async def test_a_refused_setting_reaches_the_owner_after_the_reply(
@@ -256,15 +204,6 @@ async def test_a_refused_setting_reaches_the_owner_after_the_reply(
     dispatcher.register(adapter)
     await dispatcher.handle(owner_message("hi"))
     assert adapter.sent == [("cli:t", "done"), ("cli:t", note)]
-
-
-async def test_other_exceptions_keep_the_generic_text(store: MessageStore) -> None:
-    dispatcher = Dispatcher(make_manager(_BoomProvider(), store))  # type: ignore[arg-type]
-    adapter = RecordingAdapter()
-    dispatcher.register(adapter)
-    await dispatcher.handle(owner_message("hi"))
-    # The traceback detail never leaks; the owner gets the generic string.
-    assert adapter.sent == [("cli:t", "error: something went wrong running that turn")]
 
 
 async def test_owner_message_is_published_system_wake_is_not(
@@ -289,26 +228,6 @@ async def test_owner_message_is_published_system_wake_is_not(
     assert [m["sender"] for m in users] == ["owner", "system"]
 
 
-async def test_completed_turn_emits_one_tick(store: MessageStore) -> None:
-    """A completed non-web turn puts exactly one coarse ``tick`` on every hub
-    listener — and nothing else — while the reply still exits its own channel."""
-    hub = ObserverHub()
-    provider = FakeProvider([text_turn("hello back")])
-    dispatcher = Dispatcher(make_manager(provider, store), hub=hub)
-    adapter = RecordingAdapter()
-    dispatcher.register(adapter)
-    queue = hub.listen()
-    await dispatcher.handle(owner_message("hi"))
-    assert queue.get_nowait() == {
-        "type": "tick",
-        "thread": "cli:t",
-        "channel": "cli",
-        "preview": "hello back",
-    }
-    assert queue.empty()  # no delta/final/peer frames for an un-tapped thread
-    assert adapter.sent == [("cli:t", "hello back")]  # origin channel unaffected
-
-
 def _read_file_registry() -> ToolRegistry:
     registry = ToolRegistry()
 
@@ -328,21 +247,52 @@ def _drain(queue: asyncio.Queue[dict[str, Any]]) -> list[dict[str, Any]]:
     return frames
 
 
-async def _reasoning_frames(
-    store: MessageStore, policy: StreamPolicy
-) -> list[dict[str, Any]]:
-    """One reasoning + text turn on a tapped ``cli:t`` under ``policy``."""
-    manager = SessionManager(
-        provider=FakeProvider(
-            [
-                [
-                    ReasoningDelta("plan"),
-                    TextDelta("ok"),
-                    Completion(text="ok", reasoning="plan"),
-                ]
-            ]
+def _frame(type_: str, **fields: str) -> dict[str, Any]:
+    return {"type": type_, "thread": "cli:t", **fields}
+
+
+_INBOUND = _frame("inbound", text="hi")
+_THINKING = _frame("thinking", text="plan")
+_TOOL = _frame("tool", call_id="c1", name="read_file")
+_ENDING = [
+    _frame("final", text="done"),
+    _frame("tick", channel="cli", preview="done"),
+]
+_DELTAS = [_frame("delta", text="do"), _frame("delta", text="ne")]
+
+
+@pytest.mark.parametrize(
+    ("policy", "streamed"),
+    [
+        (RICH, [_THINKING, _TOOL, *_DELTAS]),
+        (StreamPolicy(deltas=True), [_THINKING, *_DELTAS]),
+        # The client loads a lazy result itself, by the call id.
+        (StreamPolicy(tools=True, results="lazy"), [_TOOL]),
+        (
+            StreamPolicy(tools=True, results="inline"),
+            [_TOOL, _frame("result", call_id="c1", result="file contents")],
         ),
-        tools_factory=lambda thread, channel: ToolRegistry(),
+        # With results off there is nothing to load, so no id either.
+        (
+            StreamPolicy(tools=True, results="off"),
+            [_frame("tool", name="read_file")],
+        ),
+        (StreamPolicy(), []),
+    ],
+    ids=["rich", "deltas", "tools-lazy", "tools-inline", "tools-off", "coarse"],
+)
+async def test_a_tapped_client_sees_exactly_what_the_policy_allows(
+    store: MessageStore, policy: StreamPolicy, streamed: list[dict[str, Any]]
+) -> None:
+    call = ToolCall(id="c1", name="read_file", arguments={})
+    script: list[Any] = [
+        [ReasoningDelta("plan"), Completion(text="", tool_calls=(call,))],
+        text_turn("done"),
+    ]
+    registry = _read_file_registry()
+    manager = SessionManager(
+        provider=FakeProvider(script),
+        tools_factory=lambda thread, channel: registry,
         store=store,
         default_model="m",
         system_prompt="s",
@@ -350,66 +300,13 @@ async def _reasoning_frames(
     )
     hub = ObserverHub()
     dispatcher = Dispatcher(manager, hub=hub, channel_defaults={"cli": policy})
-    dispatcher.register(RecordingAdapter())
-    queue = hub.listen("cli:t")
-    await dispatcher.handle(owner_message("hi"))
-    return _drain(queue)
-
-
-async def test_reasoning_streams_as_thinking_frames(store: MessageStore) -> None:
-    frames = await _reasoning_frames(store, RICH)
-    assert {"type": "thinking", "thread": "cli:t", "text": "plan"} in frames
-
-
-async def test_deltas_off_withholds_thinking_frames(store: MessageStore) -> None:
-    frames = await _reasoning_frames(store, StreamPolicy(tools=True))
-    assert all(f["type"] != "thinking" for f in frames)
-
-
-async def test_watched_thread_streams_rich_frames(store: MessageStore) -> None:
-    """A client tapped into a non-web thread receives that turn's inbound text,
-    the name-only tool tick as the call fires, the reply deltas, and the final
-    — while the reply still exits on its own channel."""
-    hub = ObserverHub()
-    registry = _read_file_registry()
-    manager = SessionManager(
-        provider=FakeProvider(
-            [tool_turn("read_file", {}, call_id="c1"), text_turn("done")]
-        ),
-        tools_factory=lambda thread, channel: registry,
-        store=store,
-        default_model="m",
-        system_prompt="s",
-        max_concurrent=4,
-    )
-    # cli defaults coarse now; opt this thread's channel into RICH so the rich
-    # frames still flow (the #262/#263 behavior, under the new policy gate).
-    dispatcher = Dispatcher(manager, hub=hub, channel_defaults={"cli": RICH})
     adapter = RecordingAdapter()
     dispatcher.register(adapter)
-    queue = hub.listen("cli:t")
-
+    tapped, other = hub.listen("cli:t"), hub.listen("cli:other")
     await dispatcher.handle(owner_message("hi"))
-
-    frames = _drain(queue)
-    assert frames[0] == {"type": "inbound", "thread": "cli:t", "text": "hi"}
-    # Name only — no args/result (they load via the lazy /history/tool fetch).
-    assert frames[1] == {
-        "type": "tool",
-        "thread": "cli:t",
-        "call_id": "c1",
-        "name": "read_file",
-    }
-    deltas = [f for f in frames if f["type"] == "delta"]
-    assert "".join(f["text"] for f in deltas) == "done"
-    assert frames[-2] == {"type": "final", "thread": "cli:t", "text": "done"}
-    assert frames[-1] == {
-        "type": "tick",
-        "thread": "cli:t",
-        "channel": "cli",
-        "preview": "done",
-    }
-    assert adapter.sent == [("cli:t", "done")]  # origin channel still delivered
+    assert _drain(tapped) == [_INBOUND, *streamed, *_ENDING]
+    assert _drain(other) == [_ENDING[-1]]  # tapped into another thread
+    assert adapter.sent == [("cli:t", "done")]  # the origin channel still delivers
 
 
 class _StubCommands:
@@ -450,162 +347,29 @@ async def test_tapped_client_sees_another_channels_command_answer(
     ]
 
 
-def _tool_manager(store: MessageStore) -> SessionManager:
-    registry = _read_file_registry()
-    return SessionManager(
-        provider=FakeProvider(
-            [tool_turn("read_file", {}, call_id="c1"), text_turn("done")]
-        ),
-        tools_factory=lambda thread, channel: registry,
-        store=store,
-        default_model="m",
-        system_prompt="s",
-        max_concurrent=4,
-    )
-
-
-async def _run_tapped(
-    store: MessageStore, policy: StreamPolicy
-) -> list[dict[str, Any]]:
-    """Run one tool+text turn on a tapped ``cli:t`` under ``policy`` for cli."""
-    hub = ObserverHub()
-    dispatcher = Dispatcher(
-        _tool_manager(store), hub=hub, channel_defaults={"cli": policy}
-    )
-    dispatcher.register(RecordingAdapter())
-    queue = hub.listen("cli:t")
-    await dispatcher.handle(owner_message("hi"))
-    return _drain(queue)
-
-
-async def test_deltas_off_keeps_tool_tick_and_final_but_no_delta(
-    store: MessageStore,
-) -> None:
-    frames = await _run_tapped(store, StreamPolicy(tools=True, results="lazy"))
-    types = [f["type"] for f in frames]
-    assert "delta" not in types
-    assert {
-        "type": "tool",
-        "thread": "cli:t",
-        "call_id": "c1",
-        "name": "read_file",
-    } in frames
-    assert any(f["type"] == "final" for f in frames)
-
-
-async def test_tools_off_drops_the_tool_frame(store: MessageStore) -> None:
-    frames = await _run_tapped(store, StreamPolicy(deltas=True))
-    types = [f["type"] for f in frames]
-    assert "tool" not in types
-    assert "delta" in types and "final" in types
-
-
-async def test_results_inline_emits_a_result_frame_with_the_body(
-    store: MessageStore,
-) -> None:
-    frames = await _run_tapped(store, StreamPolicy(tools=True, results="inline"))
-    tool_idx = next(i for i, f in enumerate(frames) if f["type"] == "tool")
-    result = next(f for f in frames if f["type"] == "result")
-    assert result == {
-        "type": "result",
-        "thread": "cli:t",
-        "call_id": "c1",
-        "result": "file contents",
-    }
-    # The result lands after its tool tick, as the call fires.
-    assert frames.index(result) > tool_idx
-
-
-async def test_results_off_drops_the_call_id_from_the_tool_frame(
-    store: MessageStore,
-) -> None:
-    frames = await _run_tapped(store, StreamPolicy(tools=True, results="off"))
-    tool = next(f for f in frames if f["type"] == "tool")
-    assert tool == {"type": "tool", "thread": "cli:t", "name": "read_file"}
-    assert "call_id" not in tool
-
-
-async def test_coarse_default_taps_only_inbound_final_tick(
-    store: MessageStore,
-) -> None:
-    frames = await _run_tapped(store, StreamPolicy())  # all off
-    assert [f["type"] for f in frames] == ["inbound", "final", "tick"]
-
-
-async def test_unwatched_thread_emits_only_the_coarse_tick(
-    store: MessageStore,
-) -> None:
-    """No subscriber tapped into the thread: the turn puts only the single
-    coarse tick on the wire — no inbound/tool/delta/final frames (AC2)."""
-    hub = ObserverHub()
-    registry = _read_file_registry()
-    manager = SessionManager(
-        provider=FakeProvider(
-            [tool_turn("read_file", {}, call_id="c1"), text_turn("done")]
-        ),
-        tools_factory=lambda thread, channel: registry,
-        store=store,
-        default_model="m",
-        system_prompt="s",
-        max_concurrent=4,
-    )
-    dispatcher = Dispatcher(manager, hub=hub)
-    dispatcher.register(RecordingAdapter())
-    queue = hub.listen()  # watches no thread
-
-    await dispatcher.handle(owner_message("hi"))
-
-    assert queue.get_nowait() == {
-        "type": "tick",
-        "thread": "cli:t",
-        "channel": "cli",
-        "preview": "done",
-    }
-    assert queue.empty()
-
-
-async def test_system_wake_ticks_like_owner(store: MessageStore) -> None:
-    """A system-sender (monitor/cron) turn ticks identically to an owner turn."""
-    hub = ObserverHub()
-    provider = FakeProvider([text_turn("hello back")])
-    dispatcher = Dispatcher(make_manager(provider, store), hub=hub)
-    dispatcher.register(RecordingAdapter())
-    queue = hub.listen()
-    await dispatcher.handle(owner_message("hi", sender="system"))
-    assert queue.get_nowait() == {
-        "type": "tick",
-        "thread": "cli:t",
-        "channel": "cli",
-        "preview": "hello back",
-    }
-    assert queue.empty()
-
-
 class _WebAdapter(RecordingAdapter):
     name = "web"
 
 
-async def test_web_origin_turn_still_emits_the_coarse_tick(
-    store: MessageStore,
+@pytest.mark.parametrize(
+    ("channel", "sender"), [("cli", "owner"), ("cli", "system"), ("web", "owner")]
+)
+async def test_a_turn_puts_only_one_tick_on_an_untapped_listener(
+    store: MessageStore, channel: str, sender: str
 ) -> None:
-    """A web-origin turn streams its own rich final through the adapter, but
-    still emits the one coarse tick so other tabs get the unread/reorder/
-    snippet (an un-focused or abandoned web buffer would go dark otherwise)."""
+    """Web turns tick too: a buffer nobody is looking at would go dark."""
     hub = ObserverHub()
-    provider = FakeProvider([text_turn("hello back")])
-    dispatcher = Dispatcher(make_manager(provider, store), hub=hub)
-    dispatcher.register(_WebAdapter())
-    queue = hub.listen()
-    await dispatcher.handle(
-        Message(channel="web", sender="owner", thread_key="web:main", text="hi")
+    provider = FakeProvider([text_turn("x" * 200)])
+    dispatcher = Dispatcher(
+        make_manager(provider, store), hub=hub, channel_defaults={"cli": RICH}
     )
-    assert queue.get_nowait() == {
-        "type": "tick",
-        "thread": "web:main",
-        "channel": "web",
-        "preview": "hello back",
-    }
-    assert queue.empty()
+    dispatcher.register(_WebAdapter() if channel == "web" else RecordingAdapter())
+    queue = hub.listen()
+    thread = f"{channel}:main"
+    await dispatcher.handle(Message(channel, sender, thread, "hi"))
+    assert _drain(queue) == [
+        {"type": "tick", "thread": thread, "channel": channel, "preview": "x" * 120}
+    ]
 
 
 async def test_web_origin_turn_omits_the_rich_final(store: MessageStore) -> None:
