@@ -19,17 +19,39 @@ let pageFlight = false, pageDirty = false;  /* one read at a time; a change mid-
 let taskNumber = null;   /* the task on the dialog; null for a new one */
 let taskSnap = null;     /* the task as its form opened: a save sends only what changed */
 
-/* shows one squad in place of the chat; its forms and dialog start empty */
+/* shows one squad in place of the chat, blank and locked until that squad is read */
 function openPage(name){
   if (state.page === name) return;
   closeDrawer();
   state.page = name; pageView = null; pageSig = {}; pagePosts = POST_STEP;
-  Object.values(spForm).forEach((f) => f.reset());
-  spForm.proxy.hidden = true;  /* the last squad's proxy row stays hidden until this one's is read */
-  taskDialog.close();
+  clearPage(); taskDialog.close();
   el("pane").classList.add("on-page"); el("squadpage").hidden = false;
   el("squadpage").scrollTop = 0;
   renderHeader(); renderBuffers(); refreshPage();
+}
+
+/* empties every section and locks the controls, so nothing of the last squad can show
+   on, or be saved to, the next one */
+function clearPage(){
+  for (const id of ["sp-spend", "sp-members", "sp-columns", "sp-posts"])
+    el(id).replaceChildren();
+  el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
+  for (const box of [el("sp-finished"), el("sp-older"), spForm.proxy]) box.hidden = true;
+  setSettings("", "", "");  /* before the reset, which goes back to these */
+  Object.values(spForm).forEach((f) => f.reset());
+  lockPage(true);
+}
+
+function lockPage(locked){
+  const fields = Object.values(spForm).flatMap((f) => [...f.elements]);
+  for (const c of [el("sp-stop"), el("sp-newtask"), ...fields]) c.disabled = locked;
+}
+
+/* the values the settings forms show until the owner types, and go back to on a reset */
+function setSettings(repo, landing, limit){
+  el("sp-repo").defaultValue = repo;
+  el("sp-landing").defaultValue = landing;
+  el("sp-limit").defaultValue = limit;
 }
 
 /* back to the chat in view: the page and its dialog go (switchTo redraws the chrome) */
@@ -61,7 +83,10 @@ async function refreshPage(thread){
       const name = state.page;
       const view = await getJSON(
         `/squads/page?squad=${encodeURIComponent(name)}&posts=${pagePosts}`);
-      if (view && state.page === name) paintPage(view);
+      if (state.page !== name) continue;
+      if (view) paintPage(view);
+      else if (!pageView)
+        notice("Couldn\u2019t load this squad. Close and reopen it to try again.", "bad");
     } while (pageDirty && state.page);
   } finally { pageFlight = false; }
 }
@@ -82,10 +107,10 @@ function paintPage(view){
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
   if (sectionChanged("posts", [view.posts, numbers, view.older])) paintPosts(view, numbers);
-  el("sp-repo").defaultValue = view.repo || "";
-  el("sp-landing").defaultValue = view.landing || "";
-  el("sp-limit").defaultValue = view.limit == null ? "" : String(view.limit);
+  setSettings(view.repo || "", view.landing || "",
+    view.limit == null ? "" : String(view.limit));
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
+  lockPage(false);
 }
 
 function paintHead(view){

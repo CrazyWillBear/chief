@@ -7,7 +7,7 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -890,3 +890,105 @@ async def test_the_page_shows_the_leaders_proxy_and_retries_a_failed_read(
         await page.locator("#sp-proxy-form button").click()
     await expect(proxy).to_have_value("web:main")
     assert await _squads(app).proxies() == {"web:beta": "web:main"}
+
+
+async def _open_docs_after_crew(
+    live: tuple[App, str],
+    browser: Browser,
+    docs_read: Callable[[Route], Awaitable[None]],
+) -> Page:
+    """Open the page of crew, which has every setting, a task and a post, then that of
+    docs, which has only a repo; `docs_read` handles each read of docs."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    crew = (await _squads(app).all())[0]
+    await _squads(app).set_repo(crew.id, "/repos/crew", "merge into dev")
+    await _squads(app).set_limit(crew.id, 12.5)
+    docs = await _squads(app).insert("docs", "web:gamma", made=False)
+    await _squads(app).set_repo(docs.id, "/repos/docs", None)
+    page = await signed_in(browser, base_url)
+    for path, change in (("tasks", {"name": "Ship it"}), ("post", {"text": "Go"})):
+        reply = await page.request.post(
+            f"{base_url}/squads/{path}", data={"squad": "crew", **change}
+        )
+        assert reply.ok
+    await page.route(lambda url: "/squads/page?squad=docs" in url, docs_read)
+
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#sp-repo")).to_have_value("/repos/crew")
+    await expect(page.locator("#sp-landing")).to_have_value("merge into dev")
+    await expect(page.locator("#sp-limit")).to_have_value("12.5")
+    await expect(page.locator("#sp-columns")).to_contain_text("Ship it")
+    await expect(page.locator("#sp-posts li")).to_have_count(1)
+    await expect(page.locator("#sp-proxy-form")).to_be_visible()
+
+    await _squad(page, "docs").locator(".squad-name").click()
+    await expect(page.locator("#title")).to_have_text("Squad docs")
+    return page
+
+
+async def _expect_blank_page(page: Page) -> None:
+    """The page shows nothing of any squad, and nothing on it can be changed."""
+    for field in ("#sp-post", "#sp-repo", "#sp-landing", "#sp-limit"):
+        await expect(page.locator(field)).to_have_value("")
+    for section in ("#sp-spend", "#sp-members", "#sp-columns", "#sp-posts"):
+        await expect(page.locator(section)).to_be_empty()
+    for part in ("#sp-finished", "#sp-older", "#sp-proxy-form"):
+        await expect(page.locator(part)).to_be_hidden()
+    controls = page.locator("#squadpage").locator("button, input, textarea, select")
+    await expect(controls.and_(page.locator(":enabled:not(#sp-older)"))).to_have_count(
+        0
+    )
+
+
+async def _expect_docs_page(page: Page) -> None:
+    """The page shows docs's own settings, and its controls work."""
+    await expect(page.locator("#sp-repo")).to_have_value("/repos/docs")
+    await expect(page.locator("#sp-landing")).to_have_value("")
+    await expect(page.locator("#sp-members")).to_contain_text("gamma")
+    await expect(page.locator("#sp-columns")).to_contain_text("No tasks yet.")
+    controls = page.locator("#squadpage").locator("button, input, textarea, select")
+    await expect(controls.and_(page.locator(":disabled"))).to_have_count(0)
+
+
+async def test_a_squads_page_is_blank_and_locked_until_that_squad_is_read(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """The last squad's settings never show while the next squad's read runs."""
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    read = asyncio.Event()
+
+    async def hold_read(route: Route) -> None:
+        await read.wait()
+        await route.continue_()
+
+    page = await _open_docs_after_crew(live, browser, hold_read)
+    await _expect_blank_page(page)
+
+    read.set()
+    await _expect_docs_page(page)
+
+
+async def test_a_squads_page_stays_blank_and_locked_when_its_read_fails(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A failed read says so and unlocks nothing; the next read that works does."""
+    app, base_url = live
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    failing = True
+
+    async def fail_read(route: Route) -> None:
+        await (route.abort() if failing else route.continue_())
+
+    page = await _open_docs_after_crew(live, browser, fail_read)
+    await expect(page.locator("#toast")).to_contain_text("load this squad")
+    await _expect_blank_page(page)
+
+    failing = False
+    reply = await page.request.post(
+        f"{base_url}/squads/limit", data={"squad": "docs", "limit": "7"}
+    )
+    assert reply.ok
+    await _expect_docs_page(page)
+    await expect(page.locator("#sp-limit")).to_have_value("7")

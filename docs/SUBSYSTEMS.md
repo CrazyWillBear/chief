@@ -133,7 +133,9 @@ how-work-lands note, spending limit, and the leader's proxy). The sidebar shows 
 "N waiting on you" badge on a squad while a card waits on the owner, and a "Stopped" tag.
 
 Each section repaints only when its data changed (`sectionChanged`), so a refresh never
-wipes a draft; a settings form resets only after its save succeeds. Posts and task text
+wipes a draft; a settings form resets only after its save succeeds. Opening another squad
+blanks the page and disables its controls until that squad has been read (`clearPage`), so
+one squad's settings can't be saved onto the next. Posts and task text
 go through `setMarkdown`, which builds nodes and never uses `innerHTML`, so HTML shows as
 text. A `#N` in a post or task links to task N (`taskRefs`, `static/squad_page_pure.js`).
 
