@@ -37,7 +37,8 @@ class Squad:
             to who is in the squad.
         limit_usd: Dollars its members may spend before it stops; None for none.
         temporary: The members that do one job, then finish.
-        origin: The thread whose session asked for it; None when the owner made it.
+        origin: The thread whose session asked for it through the ``squad`` tool;
+            None when it was made any other way: by ``/squad new`` or the web page.
     """
 
     id: int
