@@ -68,7 +68,9 @@ def build_squads(
         await router.deliver(message, channel, render(message, CHIEF_SENDER))
 
     async def announce(channel: str, thread_key: str, text: str) -> None:
-        await core.dispatcher.post_notice(channel, thread_key, text)
+        # A refused record still reaches the owner live; the notice is not kept.
+        if not await core.dispatcher.post_notice(channel, thread_key, text):
+            await core.dispatcher.send_notice(channel, thread_key, text)
 
     def alert(text: str) -> None:
         channel, thread = primary_target(config)

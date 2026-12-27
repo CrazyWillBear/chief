@@ -145,3 +145,42 @@ async def test_a_member_crossing_the_limit_does_not_wait_on_a_leader_mid_turn(
 
         assert len(calls_with(provider, "WORK-A")) == 2
         assert len(await alerts(app)) == 1
+
+
+async def test_the_owner_is_alerted_live_when_the_primary_thread_cannot_record_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(LEADER, leader_turns())
+    provider.route(
+        "WORK-A",
+        [
+            costed(0.6, "", read_file("r1")),
+            costed(0.6, "", read_file("r2")),
+            text_turn("never reached"),
+        ],
+    )
+    async with running(tmp_path, sock_path, provider) as (app, device, web):
+        for thread in ("web:lead", "web:a"):
+            await app.store.ensure_session(thread, "web")
+        await on_web(app, "/squad new site")
+        await on_web(app, "/squad add site a")
+        await on_web(app, "/squad limit site 1")
+        channel, primary = primary_target(app.config)
+        # Opening the session first keeps boot's repair from answering the call.
+        await app.dispatcher._manager.get_or_create(primary, channel)
+        call = {
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "x", "arguments": "{}"},
+        }
+        await app.store.append(
+            primary, [{"role": "assistant", "content": "", "tool_calls": [call]}]
+        )
+
+        await app.dispatcher.handle(from_chief("web:a", "WORK-A"))
+        await heard(app, "web:lead", "was stopped")
+        await wakes_done(app)
+
+        adapter = {"imessage": device, "web": web}[channel]
+        assert len([t for _, t in adapter.sent if "reached its" in t]) == 1

@@ -773,10 +773,10 @@ set or clear it. A limit the spend already reaches holds the squad at once, and 
 charge that brings it to the limit holds it through `SquadStops.charged`: the leader is
 told as for a stop, and the owner gets one notice on the primary channel, only when the
 squad was not already stopped. Raising the limit does not resume; `/squad resume` is
-refused while the spend is at or over it. The owner notice goes through
-`Dispatcher.post_notice`, so it is logged and dropped, not retried, while the owner's
-primary session has a tool call unanswered. The monthly budget still counts every call
-once, member or not.
+refused while the spend is at or over it. The owner notice is recorded through
+`Dispatcher.post_notice`; while the owner's primary session has a tool call unanswered
+it is sent live but not recorded (`Dispatcher.send_notice`), and a failed send is
+logged, not retried. The monthly budget still counts every call once, member or not.
 
 ### The squad board
 
