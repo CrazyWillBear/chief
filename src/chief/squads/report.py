@@ -32,7 +32,7 @@ async def member_report(
         row = rows.get(thread, {})
         model = row.get("model") or manager.default_model
         last = row.get("last") or "never"
-        state = _state(thread, manager, approvals)
+        state = state_of(squad, thread, manager, approvals)
         lines.append(
             f"- {short_name(thread)} ({role}, model {model}): {state}; "
             f"last active {last}{_open_tasks(thread, tasks)}"
@@ -65,17 +65,33 @@ def _open_tasks(thread: str, tasks: list[SquadTask]) -> str:
     return f"; open tasks: {named}"
 
 
-def _state(thread: str, manager: SessionManager, approvals: ApprovalBroker) -> str:
-    """Whether a session is idle, working (and on which tool) or waiting on cards."""
+def state_of(
+    squad: Squad, thread: str, manager: SessionManager, approvals: ApprovalBroker
+) -> str:
+    """Say whether a squad's session waits on cards, works, is stopped or is idle.
+
+    Args:
+        squad: The squad the session is in.
+        thread: The session's thread key.
+        manager: Supplies whether the session is busy, and on which tool.
+        approvals: Supplies the cards the session has open.
+
+    Returns:
+        ``waiting for approval #N``, ``working`` (``, running X`` on a tool),
+        ``stopped`` or ``idle``.
+    """
     # By who asked: a member's card is shown, and answered, in its leader's thread.
     if cards := [c for c in approvals.open_cards() if c.thread_key == thread]:
         return "waiting for approval " + ", ".join(f"#{card.id}" for card in cards)
     session = manager.peek(thread)
-    if session is None or not session.busy:
-        return "idle"
-    if session.current_tool is None:
-        return "working"
-    return f"working, running {session.current_tool}"
+    if session is not None and session.busy:
+        if session.current_tool is None:
+            return "working"
+        return f"working, running {session.current_tool}"
+    # Stopping a squad holds its members; the leader keeps answering the owner.
+    if squad.stopped and thread != squad.leader:
+        return "stopped"
+    return "idle"
 
 
 def squad_line(squad: Squad) -> str:

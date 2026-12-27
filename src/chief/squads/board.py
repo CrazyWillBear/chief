@@ -143,6 +143,22 @@ class Board:
             lines.append(f"older posts: squad_post with before={shown[0].key}")
         return "\n\n".join(lines)
 
+    async def recent(
+        self, squad_id: int, limit: int
+    ) -> tuple[list[SquadPostRow], bool]:
+        """Read the newest posts of a squad's board, for the squad page.
+
+        Args:
+            squad_id: The squad whose board it is.
+            limit: How many posts to return at most; at least 1.
+
+        Returns:
+            The posts, oldest first, and whether older posts are left.
+        """
+        # One more than the limit, to know whether an older post is left.
+        posts = await self._store.page(squad_id, limit + 1) or []
+        return posts[-limit:], len(posts) > limit
+
     async def _post(
         self, text: str, *, author: str | None = None, squad_name: str = ""
     ) -> str:
