@@ -1,13 +1,6 @@
 
-const pending = {};  /* thread -> [{text, mode, seen}] sent, not yet taken */
+const pending = {};  /* thread -> [{text, mode, seen, sent}] sent, not yet taken */
 const TOUCH = matchMedia("(pointer: coarse)").matches;
-const PENDING_TAG = {queued: "Waiting its turn", injected: "Chief will see this next"};
-
-/* only worth saying while a turn runs, when the two keys differ */
-function renderHint(busy){
-  el("hint").textContent = !busy || TOUCH ? ""
-    : "Enter sends after this reply. Ctrl+Enter gets chief\u2019s attention now.";
-}
 
 /* grow the textarea with its text, up to a cap; past that it scrolls */
 function fitInput(){
@@ -17,13 +10,32 @@ function fitInput(){
 input.addEventListener("input", fitInput);
 
 function renderPending(){
-  const box = el("queued"); box.replaceChildren();
-  (pending[state.current] || []).forEach((p) => {
+  const list = pending[state.current] || [], next = nextQueued(list);
+  el("queued").replaceChildren(...list.map((p) => {
     const d = make("div", "msg owner pending");
-    d.append(make("div", "body", p.text), span("ptag", PENDING_TAG[p.mode]));
-    box.appendChild(d);
-  });
-  follow();
+    d.append(make("div", "body", p.text), pendingTag(p, p === next)); return d;
+  }));
+  if (list.length) follow();
+}
+function pendingTag(p, isNext){
+  if (p.mode === "injected") return span("ptag", "Chief will see this next");
+  if (!isWorking()) return span("ptag", "Waiting its turn");
+  const b = make("button", "ptag",
+    isNext && !TOUCH ? "Ctrl+Enter to send now" : "Send now");
+  b.type = "button"; b.onclick = () => { sendNow(p); if (!TOUCH) input.focus(); };
+  return b;
+}
+
+/* hand a queued message to the running turn instead of leaving it to wait */
+async function sendNow(p){
+  const tk = state.current;
+  await p.sent;                       /* the server must have it queued first */
+  if (p.mode !== "queued" || !(pending[tk] || []).includes(p)) return;
+  p.mode = "injected"; renderPending();
+  /* refused: its own turn just began, or none can take it. It is still queued. */
+  if (await postJSON("/send/now", {thread: tk, text: p.text})){
+    p.mode = "queued"; renderPending();
+  }
 }
 
 /* stored owner rows only: reconcilePending compares against stored history */
@@ -56,7 +68,8 @@ async function send(interrupt){
     : {text, mode: interrupt ? "injected" : "queued", seen: ownerRows(text)};
   if (item){ (pending[tk] ||= []).push(item); renderPending(); }
   input.value = ""; fitInput(); hidePop(); toBottom();
-  let outcome = null, reason = "can't reach chief";
+  let outcome = null, reason = "can't reach chief", settled;
+  if (item) item.sent = new Promise((done) => { settled = done; });
   try {
     const r = await fetch("/send", {method: "POST",
       headers: {"content-type": "application/json"},
@@ -78,11 +91,15 @@ async function send(interrupt){
       notice(`Not sent: ${reason || "server error"}.`, "bad");
     }
   }
+  settled?.();
   if (tk === state.current) renderPending();
 }
 
 el("f").onsubmit = (e) => { e.preventDefault(); send(TOUCH); };
 input.addEventListener("keydown", (e) => {
   const act = composerKey(e, TOUCH); if (!act) return;
-  e.preventDefault(); send(act === "interrupt");
+  e.preventDefault();
+  if (act === "interrupt" && !TOUCH && !input.value.trim()){
+    const next = nextQueued(pending[state.current] || []); if (next) sendNow(next);
+  } else send(act === "interrupt");
 });

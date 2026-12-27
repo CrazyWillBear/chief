@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.applications import Starlette
 
-from chief.adapters.base import HandleMessage, Inject, Message, Requeue
+from chief.adapters.base import HandleMessage, Inject, Message, Requeue, SendNow
 from chief.agent.manager import SessionManager
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import EventBus
@@ -46,6 +46,10 @@ def inject(message: Message, requeue: Requeue) -> bool:
     return INJECT_TAKES[0]
 
 
+def send_now(thread_key: str, text: str) -> bool:
+    return (thread_key, text) == ("web:main", "waiting")
+
+
 async def _no_wake(message: Message) -> None:
     raise AssertionError("unexpected wake")
 
@@ -70,6 +74,7 @@ def build_app(
     oauth: OAuthBroker | None = None,
     handle: HandleMessage = handle,
     inject: Inject = inject,
+    send_now: SendNow = send_now,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it."""
     hub = ObserverHub()
@@ -97,6 +102,7 @@ def build_app(
         hub,
         handle,
         inject,
+        send_now,
         monitors,
         store,
         _palette,
@@ -190,6 +196,21 @@ async def test_interrupt_send_offers_the_message_to_the_running_turn(
     await asyncio.sleep(0)
     assert [m.text for m in INJECTED] == ["stop"]
     assert HANDLED == []  # the running turn took it — no second turn
+
+
+async def test_send_now_moves_a_queued_message_into_the_running_turn(
+    web: WebParts,
+) -> None:
+    client, *_ = web
+    body = {"thread": "web:main", "text": "waiting"}
+    assert (await client.post("/send/now", json=body)).status_code == 401
+    await login(client)
+    response = await client.post("/send/now", json=body)
+    assert (response.status_code, response.text) == (202, "injected")
+    # A turn has it by now: nothing is sent twice.
+    response = await client.post("/send/now", json={**body, "text": "gone"})
+    assert response.status_code == 409
+    assert HANDLED == INJECTED == []
 
 
 async def test_interrupt_send_on_an_idle_thread_runs_a_normal_turn(

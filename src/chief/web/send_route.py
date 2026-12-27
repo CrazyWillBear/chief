@@ -1,11 +1,12 @@
-"""The dashboard's ``/send`` route: queue a turn, or interrupt a running one.
+"""The dashboard's send routes: queue a turn, or interrupt a running one.
 
 The reply body names what became of the message, so the client knows when its
 pending bubble resolves: ``queued`` and ``injected`` both stream an ``inbound``
 frame once the agent actually takes the text; ``command`` (a slash command,
 answered without the text joining a turn verbatim) never does, so the client
 settles it itself. Sent text never answers an approval card here: the cockpit
-answers cards by their buttons (``/approve``).
+answers cards by their buttons (``/approve``). ``/send/now`` turns a message that
+was ``queued`` into an ``injected`` one.
 """
 
 import asyncio
@@ -15,7 +16,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
-from chief.adapters.base import OWNER, HandleMessage, Inject, Message
+from chief.adapters.base import OWNER, HandleMessage, Inject, Message, SendNow
 from chief.agent.restart_gate import TurnTicket
 from chief.persistence.store import MessageStore
 
@@ -24,13 +25,14 @@ from chief.persistence.store import MessageStore
 _GROUP_RE = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
 
 
-def build_send_route(
+def build_send_routes(
     store: MessageStore,
     default_channel: str,
     handle: HandleMessage,
     inject: Inject,
-) -> Route:
-    """Build the ``POST /send`` route.
+    send_now: SendNow,
+) -> list[Route]:
+    """Build the ``POST /send`` and ``POST /send/now`` routes.
 
     ``interrupt: true`` hands the text to the thread's in-flight turn (seen at
     its next tool boundary); without a running turn, or without the flag, it
@@ -41,9 +43,10 @@ def build_send_route(
         default_channel: Channel for a thread the store does not know.
         handle: Runs a queued message as a turn.
         inject: Offers text to a thread's running turn.
+        send_now: Moves a queued message into its thread's running turn.
 
     Returns:
-        The ``/send`` route.
+        The two routes.
     """
 
     async def send(request: Request) -> Response:
@@ -88,4 +91,13 @@ def build_send_route(
         queue(message)
         return PlainTextResponse("queued", status_code=202)
 
-    return Route("/send", send, methods=["POST"])
+    async def now(request: Request) -> Response:
+        body = await request.json()
+        if send_now(str(body.get("thread", "")), str(body.get("text", ""))):
+            return PlainTextResponse("injected", status_code=202)
+        return PlainTextResponse("that message is no longer waiting", status_code=409)
+
+    return [
+        Route("/send", send, methods=["POST"]),
+        Route("/send/now", now, methods=["POST"]),
+    ]

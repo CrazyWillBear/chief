@@ -23,8 +23,9 @@ function toBottom(){
 }
 /* what the running turn is doing, or null when none is */
 function working(label){
+  const changed = isWorking() !== !!label;
   el("working").hidden = !label; if (label) el("working-label").textContent = label;
-  renderHint(!!label);
+  if (changed) renderPending();  /* only a running turn can be interrupted */
 }
 const isWorking = () => !el("working").hidden;
 

@@ -58,7 +58,7 @@ function renderHeader(){
   document.title = threadTitle(state.current) + " \u2013 Chief";
   el("model").textContent = (s && s.model) || "Default model";
   el("policy-btn").hidden = !!(s && s.draft);
-  el("readonly").hidden = !ro; el("f").hidden = ro; el("hint").hidden = ro;
+  el("readonly").hidden = !ro; el("f").hidden = ro;
   input.disabled = ro;
 }
 

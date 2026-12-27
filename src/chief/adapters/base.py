@@ -60,6 +60,10 @@ HandleMessage = Callable[[Message], Coroutine[Any, Any, None]]
 Requeue = Callable[[Message, TurnTicket], None]
 Inject = Callable[[Message, Requeue], bool]
 
+# ``Dispatcher.send_now``: move a queued message, named by its thread and text,
+# into the turn it is waiting behind.
+SendNow = Callable[[str, str], bool]
+
 
 class Adapter(ABC):
     """A channel endpoint.

@@ -23,7 +23,7 @@ def build_policy_routes(
 
     Args:
         store: Holds each thread's channel and policy override.
-        channel_defaults: Per-Per-channel default stream policies.
+        channel_defaults: Per-channel default stream policies.
         default_channel: Channel for a thread the store does not know, which
             its first message will create there (as ``/send`` does).
 

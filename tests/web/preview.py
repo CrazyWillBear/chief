@@ -16,7 +16,7 @@ from typing import Any
 
 import uvicorn
 
-from chief.adapters.base import Message, Requeue
+from chief.adapters.base import Message
 from chief.approvals import Card
 from chief.gate_text import card_question
 from chief.persistence.db import init_schema, make_engine
@@ -111,12 +111,24 @@ async def main() -> None:
         engine = make_engine(Path(folder) / "preview.db")
         await init_schema(engine)
 
+        queued: list[Message] = []
+        moved: list[Message] = []  # sent now, not yet taken by the reply
+
         async def handle(message: Message) -> None:
             session = await manager.get_or_create(message.thread_key, message.channel)
+            queued.append(message)
             async with session.lock:
-                await reply(message)
+                for waiting in (queued, moved):
+                    if message in waiting:
+                        waiting.remove(message)
+                        await reply(message)
 
-        def inject(message: Message, requeue: Requeue) -> bool:
+        def send_now(thread: str, text: str) -> bool:
+            for message in queued:
+                if (message.thread_key, message.text) == (thread, text):
+                    queued.remove(message)
+                    moved.append(message)
+                    return True
             return False
 
         async def reply(message: Message) -> None:
@@ -141,6 +153,10 @@ async def main() -> None:
                 await store.append(tk, [call])
                 await asyncio.sleep(4 if "slow" in text else 0.8)
                 await store.append(tk, [result])
+                for taken in [m for m in moved if m.thread_key == tk]:
+                    moved.remove(taken)
+                    emit("inbound", text=taken.text)
+                    await store.append(tk, [{"role": "user", "content": taken.text}])
             if "approve" in text:
                 await approve(tk)
             for word in REPLY.split(" "):
@@ -168,7 +184,9 @@ async def main() -> None:
             resolved = {"type": "approval_resolved", "thread": tk, "id": card.id}
             hub.to_watchers(tk, resolved)
 
-        app, parts = build_app(engine, handle=handle, inject=inject)
+        app, parts = build_app(
+            engine, handle=handle, inject=lambda *_: False, send_now=send_now
+        )
         _, _, _, store, manager, hub, approvals = parts
         await seed(store)
         print(f"web UI preview: http://127.0.0.1:{PORT}")

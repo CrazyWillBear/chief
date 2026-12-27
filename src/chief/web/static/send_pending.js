@@ -7,6 +7,9 @@ function settlePending(list, text){
   list.splice(i, 1); return true;
 }
 
+/* the queued entry Ctrl+Enter sends now: the oldest, so order is kept */
+const nextQueued = (list) => list.find((p) => p.mode === "queued");
+
 /* drop entries history already shows — the backstop for an inbound frame this
    tab never saw (sent, then switched away; an SSE outage). Each entry noted how
    many owner rows carried its text when sent, so a higher count means it

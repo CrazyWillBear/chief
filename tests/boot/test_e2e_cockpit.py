@@ -18,7 +18,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from playwright.async_api import Dialog, Page, async_playwright, expect
+from playwright.async_api import Page, async_playwright, expect
 
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
@@ -52,9 +52,10 @@ async def _wait(pred: Callable[[], bool], timeout: float = 10.0) -> None:
 @pytest.fixture
 async def cockpit(
     tmp_path: Path, sock_path: Path
-) -> AsyncIterator[tuple[App, str, CapturingAdapter]]:
+) -> AsyncIterator[tuple[App, str, CapturingAdapter, FakeProvider]]:
     """A live daemon serving the web UI on localhost, with a scripted model and
-    a captured iMessage origin. Yields (app, base_url, imessage device)."""
+    a captured iMessage origin. Yields (app, base_url, imessage
+    device, model)."""
     port = _free_port()
     # cli/imessage both stream RICH so a tapped browser sees deltas + tool ticks;
     # imessage's RICH send_guard drives the reply-from-web confirm on PEER.
@@ -85,6 +86,8 @@ async def cockpit(
             text_turn("read the manifest"),
             text_turn("on my way"),  # the guarded reply-from-web send
             text_turn("will do"),  # the send after the guard is toggled off
+            text_turn("first answer"),  # a reply that a second message interrupts
+            text_turn("second answer"),
         ]
     )
     app = await build_app(config, provider=provider)
@@ -105,7 +108,7 @@ async def cockpit(
         else:
             raise AssertionError("web server never came up")
     try:
-        yield app, base_url, device
+        yield app, base_url, device, provider
     finally:
         await app.stop()
 
@@ -117,49 +120,45 @@ async def _login(page: Page, base_url: str) -> None:
     await expect(page.locator("#input")).to_be_visible()
 
 
-async def _focus(page: Page, app: App, thread: str) -> None:
-    """Click a buffer and wait until its SSE tap is live on the server."""
-    await page.locator("#buflist li", has_text=thread).first.click()
+async def _focus(page: Page, app: App, title: str) -> None:
+    """Click a chat and wait until its SSE tap is live on the server."""
+    await page.locator("#buflist li", has_text=title).first.click()
+    thread = "web:main" if title == "Main" else title
     await _wait(lambda: app.hub.is_watched(thread))
 
 
 async def test_cockpit_live_mirror_tools_and_controls(
-    cockpit: tuple[App, str, CapturingAdapter],
+    cockpit: tuple[App, str, CapturingAdapter, FakeProvider],
 ) -> None:
-    app, base_url, device = cockpit
+    app, base_url, device, provider = cockpit
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         page = await browser.new_page()
-        dialogs: list[str] = []
-
-        async def _on_dialog(dialog: Dialog) -> None:
-            dialogs.append(dialog.message)
-            await dialog.accept()
-
-        page.on("dialog", _on_dialog)
+        dialog = page.locator("#ask")
 
         # AC: login.
         await _login(page, base_url)
 
         # AC: a non-web turn mirrors live into the focused buffer, its tool tick
-        # renders, and load-result shows the args + output.
+        # renders as a step, and opening that shows the args + output.
         await _focus(page, app, "cli:home")
         await app.dispatcher.handle(
             Message(channel="cli", sender="system", thread_key="cli:home", text="ping")
         )
         log = page.locator("#log")
         await expect(log.locator(".msg.owner", has_text="ping")).to_be_visible()
-        tool_row = log.locator(".msg.tool", has_text="read_file")
-        await expect(tool_row).to_be_visible()
+        steps = log.locator(".steps", has_text="Read a file")
+        await expect(steps).to_be_visible()
         await expect(
             log.locator(".msg.chief", has_text="read the manifest")
         ).to_be_visible()
 
-        # Load-result: lazy-fetch the args + output off the row's click.
-        await tool_row.get_by_role("button", name="load result").click()
-        body = tool_row.locator(".toolbody")
-        await expect(body).to_contain_text("args:")
-        await expect(body).to_contain_text("build-imessage")
+        # A lone step opens with its group and lazy-fetches the args + output.
+        await steps.locator("summary").first.click()
+        await expect(steps.locator("dd")).to_have_text(
+            "packages/build-imessage/manifest.yaml"
+        )
+        await expect(steps.locator(".result")).not_to_be_empty()
 
         # AC: the reply-from-web send guard confirms before typing into a
         # non-owner thread — and the reply stays in the cockpit, never sent to
@@ -167,20 +166,44 @@ async def test_cockpit_live_mirror_tools_and_controls(
         await _focus(page, app, PEER)
         await page.fill("#input", "you around?")
         await page.press("#input", "Enter")
+        await expect(dialog).to_contain_text(PEER)
+        await expect(dialog).to_contain_text("iMessage")
+        await dialog.get_by_role("button", name="Send to chief").click()
         await expect(log.locator(".msg.chief", has_text="on my way")).to_be_visible()
         assert device.sent == []
-        assert len(dialogs) == 1
-        assert PEER in dialogs[0] and "imessage" in dialogs[0]
 
         # AC: a stream-policy toggle changes live behavior — turning the send
         # guard off means the next send dispatches with no confirm at all.
+        await page.click("#policy-btn")
         await page.uncheck("#pol-guard")
         await _wait_guard_cleared(page)
+        await page.keyboard.press("Escape")
         await page.fill("#input", "later then")
         await page.press("#input", "Enter")
         await expect(log.locator(".msg.chief", has_text="will do")).to_be_visible()
         assert device.sent == []
-        assert len(dialogs) == 1  # no second confirm — the guard is off
+        await expect(dialog).to_be_hidden()  # no second confirm: the guard is off
+
+        # A message sent during a reply waits its turn, until Ctrl+Enter hands it
+        # to the running reply.
+        await _focus(page, app, "Main")
+        provider.entered.clear()
+        provider.gate = asyncio.Event()
+        await page.fill("#input", "start")
+        await page.press("#input", "Enter")
+        await provider.entered.wait()
+        await page.fill("#input", "one more thing")
+        await page.press("#input", "Enter")
+        waiting = page.locator("#queued .pending")
+        await expect(waiting).to_contain_text("Ctrl+Enter to send now")
+        await page.press("#input", "Control+Enter")
+        await expect(waiting).to_contain_text("Chief will see this next")
+        provider.gate.set()
+        await expect(
+            log.locator(".msg.chief", has_text="second answer")
+        ).to_be_visible()
+        await expect(waiting).to_have_count(0)
+        await expect(log.locator(".msg.owner")).to_have_count(2)
 
         await browser.close()
 

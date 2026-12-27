@@ -152,8 +152,6 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 /* something to send: the circle stays filled, and still leans */
 #f:has(#input:not(:placeholder-shown)) #sendbtn::before{
   transform:translate(var(--x,0px),var(--y,0px)) scale(1);}
-#hint{min-height:1.6rem; padding-top:.35rem; text-align:center; font-size:.8rem;
-  line-height:1.2rem; color:var(--muted);}
 #readonly,#toast{padding:.55rem 1rem; margin-bottom:.5rem; border-radius:12px;
   border:2px solid var(--line); background:var(--page);}
 #toast.bad{color:var(--bad); border-color:currentColor;}
@@ -187,7 +185,7 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
     transition:transform .35s ease-out,visibility .35s;}
   .drawer #buffers{transform:none; visibility:visible;}
   .drawer #scrim{position:fixed; inset:0; z-index:9; background:rgb(20 10 14/.45);}
-  #dock{padding:0 .75rem .25rem;}
+  #dock{padding:0 .75rem .75rem;}
 }
 @media (hover:none){
   .kill{opacity:.75;}

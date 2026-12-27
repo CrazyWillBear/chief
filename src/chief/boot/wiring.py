@@ -276,6 +276,7 @@ def build_adapters(
             core.hub,
             dispatcher.handle,
             dispatcher.try_inject,
+            dispatcher.send_now,
             core.monitors,
             store,
             commands.palette,

@@ -13,7 +13,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from chief.adapters.base import HandleMessage, Inject
+from chief.adapters.base import HandleMessage, Inject, SendNow
 from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
 from chief.hub import ObserverHub
@@ -27,7 +27,7 @@ from chief.web.auth import COOKIE_NAME, Auth
 from chief.web.live import build_live_routes
 from chief.web.oauth_routes import build_oauth_routes
 from chief.web.policy_routes import build_policy_routes
-from chief.web.send_route import build_send_route
+from chief.web.send_route import build_send_routes
 from chief.web.status_routes import build_status_routes
 from chief.web.view import render_transcript, tool_call_response
 
@@ -40,6 +40,7 @@ def build_web_app(
     hub: ObserverHub,
     handle: HandleMessage,
     inject: Inject,
+    send_now: SendNow,
     monitors: MonitorService,
     store: MessageStore,
     palette: Callable[[], list[str]],
@@ -59,6 +60,8 @@ def build_web_app(
         handle: Runs a queued message as a turn.
         inject: Offers an interrupt-send to a thread's running turn
             (``Dispatcher.try_inject``).
+        send_now: Moves a queued message into the running turn
+            (``Dispatcher.send_now``).
         monitors: Source of the statusbar monitor list.
         store: Backs the session list and per-thread transcript history.
         palette: Yields the current ``/command`` names for input completion.
@@ -165,7 +168,7 @@ def build_web_app(
             Route("/login", login, methods=["POST"]),
             *auth.guard(
                 [
-                    build_send_route(store, adapter.name, handle, inject),
+                    *build_send_routes(store, adapter.name, handle, inject, send_now),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),
                     Route("/history", history),

@@ -44,6 +44,7 @@ message ever answers an approval card.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from chief.adapters.base import OWNER, SYSTEM, Adapter, Message, Requeue
@@ -120,6 +121,25 @@ PREVIEW_CHARS = 120
 COMPACT_NOTICE = "Compacting before getting back to you\u2026"
 
 
+@dataclass(eq=False)
+class _Queued:
+    """An owner message whose turn waits for its thread; see ``send_now``."""
+
+    message: Message
+    ticket: TurnTicket
+    waiting: bool = True  # False once a turn has it: its own, or a running one
+
+    def begin(self) -> None:
+        """Claim the message for its own turn, unless a running turn took it."""
+        if not self.waiting:
+            raise _TakenError
+        self.waiting = False
+
+
+class _TakenError(Exception):
+    """A queued message already joined the turn it was waiting behind."""
+
+
 class Dispatcher:
     """Connects adapters to sessions: one handle() per inbound message."""
 
@@ -162,6 +182,7 @@ class Dispatcher:
         self._commands: CommandRunner | None = None
         self._owner_notice: Callable[[str], Awaitable[None]] | None = None
         self._inflight = inflight
+        self._queued: list[_Queued] = []
         # Threads the boot is resuming: new messages wait behind the replay.
         self._held: dict[str, asyncio.Event] = {}
 
@@ -324,6 +345,48 @@ class Dispatcher:
             return True
         ticket.done()
         return False
+
+    def send_now(self, thread_key: str, text: str) -> bool:
+        """Move a queued owner message into the turn it is waiting behind.
+
+        It keeps its place in the queue until the turn takes it, so if the turn
+        ends first the message still runs as a turn of its own.
+
+        Args:
+            thread_key: The thread the message waits on.
+            text: The message's exact text; the oldest match moves.
+
+        Returns:
+            False if no such message is waiting, or no turn can take it.
+        """
+        session = self._manager.peek(thread_key)
+        queued = next(
+            (
+                q
+                for q in self._queued
+                if q.waiting
+                and q.message.thread_key == thread_key
+                and q.message.text == text
+            ),
+            None,
+        )
+        if session is None or queued is None:
+            return False
+        message = queued.message
+
+        async def consumed() -> None:
+            queued.ticket.done()
+            self._inbound(message)  # published already, when it was queued
+
+        def leftover() -> None:
+            queued.waiting = True
+
+        queued.waiting = not session.inject(
+            Injected(
+                message.text, consumed, leftover, message.at, sender=message.sender
+            )
+        )
+        return not queued.waiting
 
     async def handle(
         self,
@@ -563,6 +626,10 @@ class Dispatcher:
             if frame := thinking_frame(policy, tk, text):
                 self.tapped(tk, frame)
 
+        queued = _Queued(message, ticket)
+        # An injected turn carries text only, so a photo keeps its place.
+        if message.sender == OWNER and not message.attachments:
+            self._queued.append(queued)
         try:
             if outcome:
                 result = await session.run_outcome_turn(
@@ -589,11 +656,14 @@ class Dispatcher:
                     on_begin=on_begin,
                     on_interim=on_interim,
                     on_reasoning=on_reasoning,
+                    on_turn=queued.begin,
                     is_group=message.is_group,
                     ticket=ticket,
                     at=message.at,
                     images=message.attachments,
                 )
+        except _TakenError:
+            return
         except ProviderError as exc:
             # A backend failure is the owner's to see (e.g. proxy down, bad
             # key): surface its message so it's actionable, not a dead end.
@@ -610,6 +680,9 @@ class Dispatcher:
                 quiet,
             )
             return
+        finally:
+            if queued in self._queued:
+                self._queued.remove(queued)
         if result is None:  # a concurrent delivery already took the outcomes
             return
         if not quiet:
