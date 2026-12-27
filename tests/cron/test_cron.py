@@ -306,6 +306,10 @@ COMMAND = {"description": "d", "spec": "@every 60", "command": "ls"}
         ({**COMMAND, "spec": "@every 60\nyes / no\nnot a spec"}, "bad schedule spec"),
         ({**PROMPT, "spec": "@every soon"}, "bad schedule spec"),
         ({**PROMPT, "spec": "@every inf"}, "bad schedule spec"),
+        ({**PROMPT, "spec": "@every 0"}, "bad schedule spec"),
+        ({**PROMPT, "spec": "@every -5"}, "bad schedule spec"),
+        # Rounds to no time at all.
+        ({**PROMPT, "spec": "@every 0.0000001"}, "bad schedule spec"),
         ({**PROMPT, "spec": "61 9 * * *"}, "bad schedule spec"),
     ],
 )
@@ -321,9 +325,10 @@ async def test_the_tool_refuses_a_bad_create_before_any_card(
     assert await rig.store.channel("web:ghost") is None  # nor any orphan session
 
 
-async def test_the_service_itself_refuses_a_bad_spec(rig: Rig) -> None:
+@pytest.mark.parametrize("spec", ["not a spec", "@every 0", "@every -5"])
+async def test_the_service_itself_refuses_a_bad_spec(rig: Rig, spec: str) -> None:
     with pytest.raises(ValueError):
-        await rig.add(spec="not a spec")
+        await rig.add(spec=spec)
     assert await rig.service.list_enabled() == []
 
 
