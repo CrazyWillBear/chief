@@ -93,8 +93,10 @@ class SquadRow(_Stamped, Base):
     landing: Mapped[str | None] = mapped_column(String, default=None)
     # Dollars the squad's members may spend before it stops; None is no limit.
     limit_usd: Mapped[float | None] = mapped_column(Float, default=None)
-    # The thread whose session asked for it; None when the owner made it. Kept so a
-    # package whose read of that chat's setting failed at creation can tell later.
+    # The thread whose session asked for a new leader's squad; None for any other.
+    # Kept because the squad's auto mode is settled only after this row is saved. If
+    # chief stops in between, or that read fails, this is all that tells the package
+    # on a later read to start the squad off, not on the default or a changed pin.
     origin: Mapped[str | None] = mapped_column(String, default=None)
 
 

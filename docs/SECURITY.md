@@ -280,7 +280,8 @@ card per step, unless the owner had already pinned the leader's chat off. When a
 makes the squad with a new leader (`squad create`), the pin that counts is the one on
 the agent's chat (`squads.origin`); a chat already in a squad cannot make one. The
 setting is copied to the squad once, as it is made, so a later change of leader or of
-that chat's pin never changes it. If that copy fails, the agent's squad starts off.
+that chat's pin never changes it. If that copy fails, or chief stops between saving the
+squad and making it, the agent's squad starts off.
 `/squad new` warns when it is off or the package is missing. `/auto-mode off` leaves squads alone
 and says so; `/auto-mode off override` turns them off too.
 

@@ -15,8 +15,10 @@ import pytest
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.hooks.context import SquadSeat
 from chief.provider.base import SENDER_KEY, ProviderEvent
 from chief.squads.text import CARD_WARNING
+from chief.squads.view import SquadView
 from tests.boot.test_auto_mode_checks import LEAK, Cockpit, judged, write
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, mail_in, owner
@@ -206,6 +208,35 @@ async def test_a_squad_keeps_the_setting_its_chat_had_when_it_was_created(
         await box.ticks.wait("web:shop-lead")
         assert box.asked == [] and len(cards(box.app)) == 1
         assert not box.target.exists()
+
+
+async def test_a_squad_whose_setting_could_not_be_read_as_it_was_made_is_off(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read, asked = SquadView.seat, []
+
+    async def seat(view: SquadView, thread_key: str) -> SquadSeat | None:
+        asked.append(thread_key)
+        if asked.count("web:shop-lead") == 1:
+            raise OSError("disk I/O error")
+        return await read(view, thread_key)
+
+    monkeypatch.setattr(SquadView, "seat", seat)
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        create = {"action": "create", "name": "shop", "message": "SHOP-GO"}
+        box.provider.route("BOSS-GO", [tool_turn("squad", create), text_turn("made")])
+        script = [write(tmp_path / "out.txt"), text_turn("asked")]
+        box.provider.route("SHOP-GO", script)
+        await box.app.store.ensure_session("web:boss", "web")
+        # What a later read would start the squad on.
+        await on_web(box.app, "/auto-mode-this-session on", "web:boss")
+        await box.app.dispatcher.handle(owner("web", "web:boss", "BOSS-GO"))
+        await box.ticks.wait("web:shop-lead")
+        assert asked.count("web:shop-lead") > 1
+        assert box.asked == [] and len(cards(box.app)) == 1
+        assert not box.target.exists()
+        reply = await on_web(box.app, "/auto-mode-this-session", "web:shop-lead")
+        assert reply.startswith("auto mode is manual for squad shop")
 
 
 async def test_a_leader_change_keeps_the_setting_the_squad_started_with(
