@@ -20,6 +20,19 @@ async def test_a_new_squad_has_no_members_and_persists(squads: SquadStore) -> No
     assert squad.members == {}
 
 
+async def test_a_new_squad_is_running_and_stopped_round_trips(
+    squads: SquadStore,
+) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    assert squad.stopped is False
+    await squads.set_stopped(squad.id, True)
+    [stored] = await squads.all()
+    assert stored.stopped is True
+    await squads.set_stopped(squad.id, False)
+    [stored] = await squads.all()
+    assert stored.stopped is False
+
+
 async def test_members_keep_their_join_order_and_made_mark(squads: SquadStore) -> None:
     squad = await squads.insert("site", "web:lead", made=False)
     await squads.add_member(squad.id, "web:z", made=True)
