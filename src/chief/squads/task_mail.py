@@ -33,7 +33,7 @@ async def go_mail(
     stored: list[PeerMessageRow] = []
     wakes: list[PeerMessageRow] = []
     for task, key in _woken(before, after):
-        if results := results_text(task, after):
+        if results := results_text(task, after, squad.worktrees):
             stored.append(board_row(CHIEF, key, results, PEER))
         label = await messenger.label(squad.leader, key)
         go = board_row(squad.leader, key, go_text(task), label)
