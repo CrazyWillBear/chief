@@ -9,13 +9,27 @@ from typing import Any
 
 import pytest
 
+from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.persistence.squads import SquadStore
 from chief.provider.base import SENDER_KEY, ProviderEvent
-from tests.boot.test_auto_mode_checks import Cockpit, judged
+from tests.adapters.test_imessage import OWNER
+from tests.boot.test_app import DAILY_CHECKIN, boot, carding_config, shutdown
+from tests.boot.test_auto_mode_checks import LEAK, Cockpit, judged, write
+from tests.boot.test_imessage_approvals_boot import ONCE_TAPBACK, fake_messages
 from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import Ticks, mail_in, owner, running
+from tests.peers.test_peers import (
+    Ticks,
+    killed,
+    mail_in,
+    owner,
+    rebooted,
+    running,
+    said,
+)
+from tests.squads.test_lead_daemon import AS_LEAD, Squad, squad
 from tests.squads.test_squad_cards import cards, wake
+from tests.squads.test_squad_cards import results as outcomes
 from tests.squads.test_squad_daemon import on_web, squad_of_two, state
 from tests.squads.test_squad_tool import answer, next_card, results, turn
 
@@ -158,3 +172,225 @@ async def test_an_agents_add_says_that_the_new_member_lost_its_proxy(
         await on_web(app, "/proxy on", "web:b")
         await app.dispatcher.handle(owner("web", WORKER, "GO"))
         assert "b no longer has a proxy" in (await results(app, WORKER))[0]
+
+
+async def wake_worker(app: App, text: str) -> None:
+    """Run a turn in the proxied session that the owner didn't type."""
+    await app.dispatcher.handle(Message("web", SYSTEM, WORKER, text))
+
+
+def tells(to: str, text: str) -> list[list[ProviderEvent]]:
+    return [tool_turn("send_msg", {"to": to, "text": text}), text_turn("sent")]
+
+
+async def test_a_sessions_news_reaches_the_owner_in_the_proxys_own_words(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("WORK-GO", tells(MAIN, "NEWS the site is built"))
+    provider.route("NEWS", [text_turn("lead has built the site")])
+    async with running(tmp_path, sock_path, provider) as (app, _, web):
+        await sessions(app, WORKER)
+        await on_web(app, "/proxy on", WORKER)
+        ticks = Ticks(app)
+        await wake_worker(app, "WORK-GO")
+        await ticks.wait(MAIN)
+        assert (MAIN, "lead has built the site") in said(web)
+        prompts = [str(call[0]["content"]) for call in provider.calls]
+        assert "The owner is not reading this chat" in prompts[0]
+        assert "This session is a proxy" in prompts[-1]
+
+
+async def test_a_proxied_sessions_card_is_answered_by_tapback_on_the_proxys_phone(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, sent = fake_messages(tmp_path, monkeypatch)
+    config = carding_config(
+        tmp_path,
+        sock_path,
+        imessage_enabled=True,
+        imessage_owner_handles=(OWNER,),
+        imessage_db_path=store.path,
+        imessage_poll_seconds=0.05,
+        imessage_mode="dedicated",
+    )
+    script = [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked"), text_turn("ok")]
+    app, streams = await boot(config, FakeProvider(script))
+    try:
+        await sessions(app, WORKER)
+        assert OWNER in await on_web(app, "/proxy on", WORKER)
+        mark = len(sent)
+        ticks = Ticks(app)
+        await wake_worker(app, "go")
+        [card] = sent[mark:]
+        assert card.startswith("session lead: approve tool call schedule(")
+        assert [open_card.shown_in for open_card in cards(app)] == [OWNER]
+
+        store.add_message(
+            OWNER,
+            "Liked a message",
+            tapback=ONCE_TAPBACK,
+            target=f"p:0/SENT{len(sent)}",
+            chat=OWNER,
+        )
+        await ticks.wait(WORKER, 2)
+        assert len(await app.cron_service.list_enabled()) == 1
+        [outcome] = await outcomes(app, WORKER)
+        assert "approved #1:" in outcome
+        assert await app.store.load(OWNER) == []  # the proxy's agent saw nothing
+    finally:
+        await shutdown(app, streams)
+
+
+async def proxy_says(
+    box: Squad,
+    to: str,
+    text: str,
+    work: list[list[ProviderEvent]] | None = None,
+    chat: str = MAIN,
+) -> None:
+    """Have an owner's chat message a session, and wait out the turn it starts.
+
+    ``work`` is what the session does about it; None plays the shared script.
+    """
+    marker = f"private words for {to}"
+    box.provider.route(marker, tells(to, text))
+    if work is not None:
+        box.provider.route(text, work)
+    done = box.ticks.seen.get(to, 0)
+    # A route matches anything in the transcript, so start it over each time.
+    await on_web(box.app, "/clear", chat)
+    await box.app.dispatcher.handle(owner("web", chat, marker))
+    await box.ticks.wait(to, done + 1)
+
+
+async def test_a_proxys_message_is_the_task_the_judge_reads_and_nothing_else_is(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        await sessions(box.app, "web:boss")
+        await on_web(box.app, "/squad new shop --leader boss")
+        for thread, task in (
+            (WORKER, "TASK-ONE write the notes"),
+            ("web:boss", "TASK-TWO write the prices"),
+        ):
+            await on_web(box.app, "/proxy on", thread)
+            work = [write(tmp_path / "out.txt"), text_turn("done")]
+            await proxy_says(box, thread, task, work)
+
+        assert box.calls("send_msg") == ["core:allow"] * 2
+        assert box.calls("write_file") == ["hook:auto-tool-approval:allow"] * 2
+        assert cards(box.app) == []
+        first, second = box.read_by_judge()  # neither send was judged
+        assert AS_LEAD in first and "TASK-ONE write the notes" in first
+        assert AS_LEAD in second and "TASK-TWO write the prices" in second
+        assert "TASK-TWO" not in first and "TASK-ONE" not in second
+        assert "private words" not in first + second
+        for thread in (WORKER, "web:boss"):
+            [mail] = await mail_in(box.app, thread)
+            assert mail[SENDER_KEY] == "lead"
+
+
+async def test_an_owner_chat_that_is_not_the_proxy_writes_as_a_peer(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, [text_turn("ok")]) as box:
+        await sessions(box.app, OTHER)
+        await on_web(box.app, "/proxy on", WORKER)
+        await proxy_says(box, WORKER, "do it", chat=OTHER)
+        [mail] = await mail_in(box.app, WORKER)
+        assert mail[SENDER_KEY] == "peer"
+
+
+@pytest.mark.parametrize("stopped_by", ["a check", "the always-ask list"])
+async def test_a_risky_call_cards_in_the_proxys_thread_whatever_the_proxy_said(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, stopped_by: str
+) -> None:
+    check = stopped_by == "a check"
+    floor = {} if check else {"gate_always_ask": ("write_file",)}
+    script = [write(tmp_path / "out.txt"), text_turn("asked")]
+    async with squad(tmp_path, sock_path, monkeypatch, script, **floor) as box:
+        await on_web(box.app, "/proxy on", WORKER)
+        box.scores = {"leak": 0.9}
+        await proxy_says(box, WORKER, "read the notes")
+        [card] = cards(box.app)
+        assert not card.held and card.shown_in == MAIN
+        assert card.shown_as.startswith("session lead: ")
+        assert (LEAK in card.shown_as) is check
+        assert not box.target.exists()
+        assert await mail_in(box.app, MAIN) == []  # and its agent isn't asked
+
+
+async def test_a_members_held_call_is_escalated_into_its_leaders_proxy(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("asked")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        await on_web(box.app, "/proxy on", WORKER)
+        box.scores = {"leak": 0.9}
+        escalate = {"action": "escalate", "id": 1, "note": "it is fine"}
+        box.provider.route(
+            "A risk check stopped", [tool_turn("squad", escalate), text_turn("asked")]
+        )
+        await box.wake()
+        await box.ticks.wait(WORKER)
+        [card] = cards(box.app)
+        assert not card.held and card.shown_in == MAIN
+        assert card.shown_as.startswith("member a: ")
+        assert "leader's note: it is fine" in card.shown_as
+
+
+async def test_a_proxy_cannot_escalate_a_call_of_its_sessions_squad(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("asked"), text_turn("noted")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        await on_web(box.app, "/proxy on", WORKER)
+        box.scores = {"leak": 0.9}
+        await box.wake()
+        await box.ticks.wait(WORKER)
+        escalate = tool_turn("squad", {"action": "escalate", "id": 1})
+        box.provider.route("MAIN-GO", [escalate, text_turn("no")])
+        await box.app.dispatcher.handle(owner("web", MAIN, "MAIN-GO"))
+        assert (await results(box.app, MAIN))[0].startswith("error: no held call")
+        assert cards(box.app)[0].held
+
+
+async def test_the_owner_typing_in_a_proxied_session_is_answered_there(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("hello yourself")])
+    async with running(tmp_path, sock_path, provider) as (app, _, web):
+        await sessions(app, WORKER)
+        await on_web(app, "/proxy on", WORKER)
+        await app.dispatcher.handle(owner("web", WORKER, "hello"))
+        assert said(web) == [(WORKER, "hello yourself")]
+
+
+async def test_deleting_the_proxy_brings_the_cards_back_and_tells_the_owner(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([tool_turn("schedule", DAILY_CHECKIN), text_turn("asked")])
+    delete = {"action": "delete", "thread_key": OTHER}
+    provider.route("DELETE-GO", [tool_turn("session", delete), text_turn("done")])
+    floor = {"gate_always_ask": ("schedule",)}
+    async with running(tmp_path, sock_path, provider, **floor) as (app, _, web):
+        await sessions(app, WORKER, OTHER)
+        await on_web(app, "/proxy other", WORKER)
+        await wake_worker(app, "go")
+        assert [card.shown_in for card in cards(app)] == [OTHER]
+        await app.dispatcher.handle(owner("web", MAIN, "DELETE-GO"))
+        [card] = cards(app)
+        assert card.shown_in == WORKER and card.shown_as == card.question
+        assert await proxies(app) == {}
+        [notice, _done] = [text for thread, text in said(web) if thread == MAIN]
+        assert notice.startswith("other was deleted, and it spoke to you for lead")
+
+
+async def test_a_proxy_survives_a_restart(tmp_path: Path, sock_path: Path) -> None:
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _, _web):
+        await sessions(app, WORKER)
+        await on_web(app, "/proxy on", WORKER)
+        left = killed(tmp_path, "dead")
+    async with rebooted(left, sock_path, FakeProvider([])) as app:
+        assert "through main" in await on_web(app, "/proxy", WORKER)
