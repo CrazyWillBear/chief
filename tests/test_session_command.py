@@ -1,12 +1,13 @@
 """``/session``: words in, a plain reply out, over the real session manager."""
 
+import asyncio
 import json
-from dataclasses import dataclass, field
 
 import pytest
 
 from chief.adapters.base import OWNER, Message
 from chief.agent.manager import SessionManager
+from chief.agent.restart_gate import TurnTicket
 from chief.session_command import SessionCommand
 from chief.squads.service import SquadService
 from tests.fakes import disk_settings
@@ -15,16 +16,49 @@ from tests.squads.test_service import manager, squads, state, told
 __all__ = ["manager", "squads", "told"]  # fixtures
 
 
-@dataclass
+class FakeTicket:
+    """A message's in-flight record, which these tests only hand around."""
+
+    def started(self) -> None:
+        """Do nothing."""
+
+    def done(self) -> None:
+        """Do nothing."""
+
+
 class Turns:
-    """Records the messages a command runs as turns, in place of a dispatcher."""
+    """Records the turns a command starts, in place of a dispatcher.
 
-    sent: list[Message] = field(default_factory=list)
-    restarts: list[bool] = field(default_factory=list)
+    ``release`` holds each turn open until it is set; ``fail`` makes a turn raise.
+    """
 
-    async def handle(self, message: Message, *, fire_restart: bool = True) -> None:
-        self.sent.append(message)
-        self.restarts.append(fire_restart)
+    def __init__(self) -> None:
+        self.tracked: list[tuple[Message, FakeTicket]] = []
+        self.handled: list[tuple[Message, TurnTicket | None]] = []
+        self.release = asyncio.Event()
+        self.release.set()
+        self.finished = asyncio.Event()
+        self.cancelled = False
+        self.fail = False
+
+    def track(self, message: Message) -> TurnTicket:
+        ticket = FakeTicket()
+        self.tracked.append((message, ticket))
+        return ticket
+
+    async def handle(
+        self, message: Message, *, ticket: TurnTicket | None = None
+    ) -> None:
+        self.handled.append((message, ticket))
+        try:
+            await self.release.wait()
+            if self.fail:
+                raise RuntimeError("boom")
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        finally:
+            self.finished.set()
 
 
 @pytest.fixture
@@ -52,20 +86,55 @@ async def test_new_makes_a_web_session_on_the_asked_model(
     assert disk_settings("web:bob") == {"model": "opus", "effort": "high"}
 
 
-async def test_new_with_a_message_runs_a_turn_in_that_session(
+async def test_new_with_a_message_replies_before_its_turn_ends(
     command: SessionCommand, turns: Turns
 ) -> None:
-    reply = await run(command, 'new bob --message "hello there"')
-    assert reply == "session bob created; its reply is in its web chat"
-    [sent] = turns.sent
-    assert (sent.channel, sent.sender, sent.thread_key, sent.text) == (
+    turns.release.clear()
+    reply = await asyncio.wait_for(
+        run(command, 'new bob --message "hello there"'), timeout=2
+    )
+    assert reply == "session bob created; its reply will appear in its web chat"
+    [(message, ticket)] = turns.tracked
+    assert (message.channel, message.sender, message.thread_key, message.text) == (
         "web",
         OWNER,
         "web:bob",
         "hello there",
     )
-    # A restart the turn asks for waits for this /session reply to go out first.
-    assert turns.restarts == [False]
+    turns.release.set()
+    await asyncio.wait_for(turns.finished.wait(), timeout=2)
+    assert turns.handled == [(message, ticket)]
+
+
+async def test_a_turn_still_running_at_shutdown_is_cancelled(
+    command: SessionCommand, turns: Turns
+) -> None:
+    turns.release.clear()
+    await run(command, "new bob --message hi")
+    await asyncio.sleep(0)  # let the turn start and wait on ``release``
+    assert len(turns.handled) == 1
+    await asyncio.wait_for(command.aclose(), timeout=2)
+    assert turns.cancelled
+
+
+async def test_a_message_after_shutdown_is_tracked_but_no_turn_starts(
+    command: SessionCommand, turns: Turns
+) -> None:
+    await command.aclose()
+    reply = await run(command, "new bob --message hi")
+    assert reply == "session bob created; its message will run after the restart"
+    [(message, _)] = turns.tracked
+    assert message.text == "hi"
+    assert turns.handled == []
+
+
+async def test_a_turn_that_raises_is_logged(
+    command: SessionCommand, turns: Turns, caplog: pytest.LogCaptureFixture
+) -> None:
+    turns.fail = True
+    await run(command, "new bob --message hi")
+    await asyncio.wait_for(turns.finished.wait(), timeout=2)
+    assert "turn failed" in caplog.text
 
 
 async def test_new_in_a_squad_adds_the_session_to_it(

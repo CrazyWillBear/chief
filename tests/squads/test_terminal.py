@@ -12,8 +12,10 @@ from pathlib import Path
 
 from chief.home import code_dir
 from chief.install.launcher import BODY_SOURCE, refresh_launcher
+from chief.persistence.state_dir import state_dir
+from chief.restart.inflight import InflightLog
 from tests.fakes import FakeProvider, text_turn
-from tests.peers.test_peers import running, said
+from tests.peers.test_peers import Ticks, running, said
 
 REPO = code_dir()
 CURRENT = BODY_SOURCE.read_text()
@@ -127,14 +129,34 @@ async def test_session_new_with_a_message_runs_its_turn(
     launcher = _launcher(tmp_path, CURRENT)
     env = _env(tmp_path, sock_path)
     provider = FakeProvider([text_turn("hello back")])
-    async with running(tmp_path, sock_path, provider) as (_app, _device, web):
+    async with running(tmp_path, sock_path, provider) as (app, _device, web):
+        ticks = Ticks(app)
         code, out, err = await _chief(
             launcher, env, "session", "new", "notes", "--message", "hi there"
         )
+        await ticks.wait("web:notes")
 
     assert (code, err) == (0, "")
     assert "session notes created" in out
     assert ("web:notes", "hello back") in said(web)
+
+
+async def test_a_session_turn_still_running_at_shutdown_is_kept_for_the_next_boot(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    launcher = _launcher(tmp_path, CURRENT)
+    env = _env(tmp_path, sock_path)
+    provider = FakeProvider([text_turn("late")])
+    provider.gate = asyncio.Event()  # the turn never finishes before shutdown
+    async with running(tmp_path, sock_path, provider):
+        await _chief(launcher, env, "session", "new", "slow", "--message", "hi")
+        await asyncio.wait_for(provider.entered.wait(), timeout=5)
+    # A turn that was not cancelled would now run into the closed store and lose
+    # its message; a cancelled one keeps its record for the next boot.
+    provider.gate.set()
+    await asyncio.sleep(0.1)
+    leftovers = InflightLog(state_dir(tmp_path / "chief.db")).take_interrupted()
+    assert [i.thread_key for i in leftovers] == ["web:slow"]
 
 
 async def test_names_and_messages_arrive_intact(
@@ -148,6 +170,7 @@ async def test_names_and_messages_arrive_intact(
         code, _, err = await _chief(
             launcher, env, "session", "new", "two words", "--message", text
         )
+        await asyncio.wait_for(provider.entered.wait(), timeout=5)
 
     assert (code, err) == (0, "")
     # A turn prefixes its user message with a "--- turn N ---" line.

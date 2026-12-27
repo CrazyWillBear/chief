@@ -1,10 +1,13 @@
 """``/session``: the owner's terminal verbs for web sessions, over the manager."""
 
+import asyncio
 import json
+import logging
 from typing import Protocol
 
 from chief.adapters.base import OWNER, Message
 from chief.agent.manager import SessionManager
+from chief.agent.restart_gate import TurnTicket
 from chief.agent.seeding import create_seeded
 from chief.agent.session_tools import busy_error, session_line
 from chief.agent.squad_link import DeleteRefusedError
@@ -15,15 +18,19 @@ from chief.squads.service import SquadService
 from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
 from chief.verbs import Parsed, Verb, run_verb
 
+logger = logging.getLogger(__name__)
+
 
 class Turns(Protocol):
     """The dispatcher, as the command uses it: it runs one message as a turn."""
 
-    async def handle(self, message: Message, *, fire_restart: bool = True) -> None:
-        """Run the turn for ``message`` and send its reply.
+    def track(self, message: Message) -> TurnTicket:
+        """Record ``message`` as held until its turn ends (see ``handle``)."""
 
-        ``fire_restart=False`` leaves a restart the turn asks for to the caller.
-        """
+    async def handle(
+        self, message: Message, *, ticket: TurnTicket | None = None
+    ) -> None:
+        """Run the turn for ``message`` and send its reply."""
 
 
 class SessionCommand:
@@ -48,6 +55,8 @@ class SessionCommand:
         self._squads = squads
         self._turns = turns
         self._aliases = model_aliases
+        self._turns_running: set[asyncio.Task[None]] = set()
+        self._closed = False
         self._verbs = {
             "list": Verb(self._list, "list [--json]", 0, 0, {"json": False}),
             "new": Verb(
@@ -81,6 +90,16 @@ class SessionCommand:
             refusals=(SquadError, UnknownModelError, DeleteRefusedError),
         )
 
+    async def aclose(self) -> None:
+        """Cancel the turns still running and start no more (daemon shutdown).
+
+        A cancelled turn keeps its record, so the next boot runs it again.
+        """
+        self._closed = True
+        for task in list(self._turns_running):
+            task.cancel()
+        await asyncio.gather(*self._turns_running, return_exceptions=True)
+
     async def _list(self, parsed: Parsed, message: Message) -> str:
         rows = await self._manager.list_sessions()
         grouped = await self._squads.grouped()
@@ -113,11 +132,33 @@ class SessionCommand:
         if squad := parsed.values.get("squad"):
             reply += f" in squad {squad}"
         if text := parsed.values.get("message"):
-            await self._turns.handle(
-                Message(WEB_CHANNEL, OWNER, thread, text), fire_restart=False
+            started = self._start_turn(Message(WEB_CHANNEL, OWNER, thread, text))
+            reply += (
+                "; its reply will appear in its web chat"
+                if started
+                else "; its message will run after the restart"
             )
-            reply += "; its reply is in its web chat"
         return reply
+
+    def _start_turn(self, message: Message) -> bool:
+        """Run ``message`` as a turn in the background; False once shutting down.
+
+        It is recorded before anything else, so a shutdown or a death leaves it
+        for the next boot.
+        """
+        ticket = self._turns.track(message)
+        if self._closed:
+            return False
+        task = asyncio.get_running_loop().create_task(self._run_turn(message, ticket))
+        self._turns_running.add(task)
+        task.add_done_callback(self._turns_running.discard)
+        return True
+
+    async def _run_turn(self, message: Message, ticket: TurnTicket) -> None:
+        try:
+            await self._turns.handle(message, ticket=ticket)
+        except Exception:
+            logger.exception("a /session --message turn failed")
 
     async def _make(self, thread: str, parsed: Parsed) -> bool:
         """Create the session, in the squad it names; False if the name is taken."""

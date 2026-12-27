@@ -355,6 +355,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         engine=engine,
         store=store,
         dispatcher=core.dispatcher,
+        sessions=sessions,
         socket_adapter=adapters.socket,
         monitor_service=core.monitors,
         cron_service=core.cron,
