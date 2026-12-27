@@ -79,11 +79,38 @@ def tagged(question: str, member: str) -> str:
     text = f"member {name}: {question}"
     if not isinstance(question, CallQuestion):
         return text
-    # Not through the constructor: the parts already hold the arguments as text.
-    tagged_question = str.__new__(CallQuestion, text)
     title = f"Member {name}: {question.parts['title']}"
-    tagged_question.parts = question.parts | {"title": title}
-    return tagged_question
+    return _reworded(question, text, title=title)
+
+
+def noted(question: str, note: str) -> str:
+    """Add what a squad's leader says about a member's call to its question.
+
+    Args:
+        question: The question, with or without web parts.
+        note: The leader's words; blank adds nothing.
+
+    Returns:
+        The question with the note last in its text and in its web note.
+    """
+    note = " ".join(note.split())
+    if not note:
+        return question
+    # Last in the text: /approvals lists a card by its first line, the call.
+    line = f"leader's note: {note}"
+    text = f"{question}\n{line}"
+    if not isinstance(question, CallQuestion):
+        return text
+    earlier = question.parts["note"]
+    return _reworded(question, text, note=f"{earlier}\n{line}" if earlier else line)
+
+
+def _reworded(question: CallQuestion, text: str, **parts: str) -> CallQuestion:
+    """Copy a question with new text and parts; the call's own stay as they are."""
+    # Not through the constructor: the parts already hold the arguments as text.
+    copy = str.__new__(CallQuestion, text)
+    copy.parts = question.parts | parts
+    return copy
 
 
 def card_frame(card: Card) -> dict[str, object]:

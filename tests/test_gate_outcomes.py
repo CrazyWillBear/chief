@@ -47,7 +47,7 @@ def test_denied_keeps_the_reason_and_the_no_wording() -> None:
 
 def test_expired_and_withdrawn_say_the_call_did_not_run() -> None:
     assert pending_expired(3, CALL).text == (
-        'expired #3: gray {"text": "hi"} did not run: the owner did not answer '
+        'expired #3: gray {"text": "hi"} did not run: no owner approval came '
         "within 48h."
     )
     assert pending_withdrawn(4, CALL).verdict == "withdrawn"

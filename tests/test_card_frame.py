@@ -3,7 +3,7 @@
 import asyncio
 
 from chief.approvals import Card
-from chief.card_frame import card_frame, tagged
+from chief.card_frame import CallQuestion, card_frame, noted, tagged
 from chief.gate_text import card_question
 from chief.provider.base import ToolCall
 
@@ -29,3 +29,15 @@ async def test_a_tag_names_the_member_and_leaves_the_call_alone() -> None:
 
 def test_a_tag_cannot_break_out_of_its_line() -> None:
     assert tagged("ok?", "a\nmember  b") == "member a member b: ok?"
+
+
+def test_a_leaders_note_goes_last_and_never_into_the_arguments() -> None:
+    plain = card_question(CALL, 3, reason="leak: private data")
+    assert isinstance(plain, CallQuestion)
+    text = noted(plain, "needed for\nthe  release")
+    assert isinstance(text, CallQuestion)
+    assert text == f"{plain}\nleader's note: needed for the release"
+    note = "why: leak: private data\nleader's note: needed for the release"
+    assert text.parts == plain.parts | {"note": note}
+    assert noted(plain, " \n") is plain
+    assert noted("ok?", "go") == "ok?\nleader's note: go"
