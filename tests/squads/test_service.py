@@ -18,7 +18,7 @@ from chief.policy import owner_audience
 from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
-from chief.squads.text import SquadError, SquadFullError
+from chief.squads.text import KeepsCardsError, SquadError, SquadFullError
 from chief.squads.worktrees import Worktrees
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
@@ -517,6 +517,46 @@ async def test_an_invalid_add_on_a_full_squad_gets_its_own_error(
     await squads.add("site", "a", limit=1)
     with pytest.raises(SquadError, match="can't be a member"):
         await squads.add("site", STRANGER, limit=1)
+
+
+async def asked_first(thread_key: str) -> bool:
+    return True
+
+
+async def test_a_session_to_ask_about_first_is_refused_before_a_full_squad_is(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    with pytest.raises(KeepsCardsError) as refused:
+        await squads.add("site", "b", limit=1, ask_first=asked_first)
+    assert refused.value.thread_key == "web:b"
+    assert (await state(squads))["site"][1] == ["web:a"]
+
+
+async def test_a_session_yet_to_be_made_is_never_asked_about(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "new", ask_first=asked_first)
+    assert (await state(squads))["site"][1] == ["web:new"]
+
+
+@pytest.mark.parametrize("change", ["joined", "renamed", "deleted"])
+async def test_an_approved_add_to_a_squad_that_changed_since_is_refused(
+    squads: SquadService, change: str
+) -> None:
+    approved = await squads.create("site", "lead")
+    if change == "joined":
+        await squads.add("site", "a")
+    elif change == "renamed":
+        await squads.rename("site", "shop")
+    else:
+        await squads.delete("site")
+    before = await state(squads)
+    with pytest.raises(SquadError, match="changed while the owner decided"):
+        await squads.add("site", "b", approved=approved)
+    assert await state(squads) == before
 
 
 async def test_delete_can_keep_the_leader_it_is_asked_to(

@@ -3,9 +3,9 @@
 The owner's ``/squad`` command is the other way in. ``squad`` is housekeeping for
 the gate, so every session may call it and the checks here are its only gate:
 the caller must lead the squad for any change, and the risky steps (passing the
-member limit, taking out the last member or a member at the limit, deleting) raise
-the owner's cards here, as does a proxy change by anyone; no approved list or hook
-skips them.
+member limit, adding a chat the owner took out of auto mode, taking out the last
+member or a member at the limit, deleting) raise the owner's cards here, as does a
+proxy change by anyone; no approved list or hook skips them.
 """
 
 from collections.abc import Awaitable, Callable
@@ -17,13 +17,13 @@ from chief.card_surface import CardSurface
 from chief.gate_cards import AskApproval
 from chief.persistence.squads import Squad
 from chief.squads import cards
+from chief.squads.changes import unchanged
 from chief.squads.report import deletion_report, member_report
 from chief.squads.roster import find, key_in, made_by, squad_of
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError, short_name
 from chief.squads.tool import (
     Send,
-    check_unchanged,
     create_led,
     escalate,
     removal_question,
@@ -48,6 +48,7 @@ class SquadTool:
         cards: CardSurface,
         max_members: int,
         at_limit: Callable[[Squad], Awaitable[bool]],
+        keeps_cards: Callable[[str], Awaitable[bool]],
     ) -> None:
         """Hold the services the actions use; ``max_members`` is the member limit."""
         self._squads = squads
@@ -55,7 +56,7 @@ class SquadTool:
         self._send = send
         self._ask = ask
         self._cards = cards
-        self._adder = SquadAdder(squads, send, ask, max_members)
+        self._adder = SquadAdder(squads, send, ask, max_members, keeps_cards)
         self._at_limit = at_limit
 
     async def squad(
@@ -175,7 +176,7 @@ class SquadTool:
                     f"not removed: the owner did not approve removing "
                     f"{short_name(key)} from squad {squad.name}"
                 )
-            await check_unchanged(self._squads, context, squad)
+            unchanged(squad, await self._squads.all())
         return await remove_member(self._squads, squad, key)
 
     async def _delete(self, context: ToolContext, name: str) -> str:
@@ -187,7 +188,7 @@ class SquadTool:
         if made:
             question = partial(cards.sessions_question, squad, made)
             sessions = await self._approved(context, question)
-        await check_unchanged(self._squads, context, squad)
+        unchanged(squad, await self._squads.all())
         deletion = await self._squads.delete(
             squad.name, sessions=sessions, keep=context.thread_key
         )
@@ -225,6 +226,7 @@ def register_squad_tool(
     cards: CardSurface,
     max_members: int,
     at_limit: Callable[[Squad], Awaitable[bool]],
+    keeps_cards: Callable[[str], Awaitable[bool]],
 ) -> None:
     """Register the ``squad`` tool; the caller is the calling session.
 
@@ -238,6 +240,10 @@ def register_squad_tool(
         max_members: Most members a squad takes without the owner's approval.
         at_limit: Whether a squad's spend has reached its limit; then a member
             may leave only with the owner's approval.
+        keeps_cards: Whether the owner took a thread out of auto mode; then it
+            joins only with the owner's approval.
     """
-    tool = SquadTool(squads, manager, send, ask, cards, max_members, at_limit)
+    tool = SquadTool(
+        squads, manager, send, ask, cards, max_members, at_limit, keeps_cards
+    )
     registry.register(Tool(SQUAD_SPEC, tool.squad, wants_context=True))

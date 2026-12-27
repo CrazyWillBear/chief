@@ -1,11 +1,13 @@
 """Creating a squad, and adding sessions to one."""
 
+from collections.abc import Awaitable, Callable
+
 from chief.persistence.squads import Squad
 from chief.squads.proxies import SquadProxies
 from chief.squads.roster import check_free, free_name
 from chief.squads.seats import Seat
 from chief.squads.shared import make_shared_dir
-from chief.squads.text import SquadError, SquadFullError, short_name
+from chief.squads.text import KeepsCardsError, SquadError, SquadFullError, short_name
 
 
 class SquadCreation(SquadProxies):
@@ -85,6 +87,8 @@ class SquadCreation(SquadProxies):
         effort: str | None = None,
         limit: int | None = None,
         temporary: bool = False,
+        ask_first: Callable[[str], Awaitable[bool]] | None = None,
+        approved: Squad | None = None,
     ) -> Seat:
         """Add a session to a squad, creating it if it doesn't exist.
 
@@ -95,24 +99,31 @@ class SquadCreation(SquadProxies):
             effort: A created session's reasoning effort.
             limit: Most members the squad may have; None means no limit.
             temporary: Whether it does one job, then finishes; it must be new.
+            ask_first: Whether the owner must approve an existing session's
+                joining, by its thread key; None when they need not, or have.
+            approved: The squad as the owner's card showed it, if there was one.
 
         Returns:
             The session that joined.
 
         Raises:
+            KeepsCardsError: If ``ask_first`` says so of the session.
             SquadFullError: If the squad already has ``limit`` members.
-            SquadError: If there is no such squad or the session can't join.
+            SquadError: If there is no such squad, it is not as approved, or the
+                session can't join.
         """
-        async with self.changing(squad) as (squads, found):
+        async with self.changing(squad, approved) as (squads, found):
             seat = await self._seats.joining(squads, who, model, effort)
-            if limit is not None and len(found.members) >= limit:
-                raise SquadFullError(
-                    f"squad {found.name} is full: it has {limit} members"
-                )
             if temporary and not seat.created:
                 raise SquadError(
                     f"{short_name(seat.thread_key)} already exists; only a new "
                     "session can be temporary"
+                )
+            if ask_first and not seat.created and await ask_first(seat.thread_key):
+                raise KeepsCardsError(seat.thread_key)
+            if limit is not None and len(found.members) >= limit:
+                raise SquadFullError(
+                    f"squad {found.name} is full: it has {limit} members"
                 )
             await self._seats.fill(seat, model, effort)
             await self._store.add_member(

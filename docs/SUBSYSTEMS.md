@@ -802,14 +802,15 @@ put, and its prompt gives the path. A member's file tools may write in its own w
 with no card ([SECURITY.md](./SECURITY.md)).
 
 The `squad` tool (`squads/tools.py`; schema in `tool_spec.py`, owner cards in
-`cards.py`, `escalate`, `proxy` and `repo` in `tool.py`, the reports in `report.py`) runs the `/squad` actions for an
+`cards.py`, `add` in `tool_add.py`, `escalate`, `proxy` and `repo` in `tool.py`, the reports in `report.py`) runs the `/squad` actions for an
 agent. Any squad member or leader may call `members`. `create` needs a caller in no
 squad: with `lead_self` the caller leads the new squad; otherwise a new session leads
 it, gets the brief and runs its first turn, and the caller stays out of the squad.
 `add`, `remove`, `delete` and `repo` need the caller to lead the squad, and the tool
-checks that, not the gate. `squad` is housekeeping and allowed outright, but six steps raise
+checks that, not the gate. `squad` is housekeeping and allowed outright, but seven steps raise
 an owner card through the same `ask` path, and neither `approved` nor `"*"` skips
-them: passing `squads.max_members`, removing the last member, removing a member while
+them: passing `squads.max_members`, adding an existing chat the owner pinned off auto
+mode (the `keeps_cards` hook), removing the last member, removing a member while
 the squad is at its spend limit, deleting the squad, deleting the sessions made for it,
 and changing a proxy. Denying a card stops only that step, and a squad that changed
 while the owner decided is left as it is. Deleting a squad keeps the leader's own made

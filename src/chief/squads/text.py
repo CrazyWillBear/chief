@@ -24,6 +24,19 @@ class SquadFullError(SquadError):
     """A squad is at its member limit, so a new member was refused."""
 
 
+class KeepsCardsError(SquadError):
+    """A session needs the owner's approval to join: they took it out of auto mode."""
+
+    def __init__(self, thread_key: str) -> None:
+        """Name the session.
+
+        Args:
+            thread_key: Its thread key.
+        """
+        super().__init__(f"{short_name(thread_key)} joins only if the owner approves")
+        self.thread_key = thread_key
+
+
 def clean_name(name: str) -> str:
     """Check a new squad's or session's name.
 

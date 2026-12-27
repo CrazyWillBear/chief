@@ -28,6 +28,7 @@ approved and `read_only` tools. Off by default, except in squads.
    - `/auto-mode-this-session [on|off|clear]` — this thread only; beats global.
      In a squad it is one setting for the leader and every member, on by default,
      and is changed in the leader's chat. A member that leaves returns to its own.
+     An agent that adds a chat you set to `off` to its squad asks you first.
      Plain `/auto-mode off` leaves squads on; `/auto-mode off override` does not.
 
 The owner answers a card as usual, or says so in chat first ("i approve"): the

@@ -1,14 +1,14 @@
 """The lock squad changes hold, and what holds squads still under it."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from types import TracebackType
 
 from chief.agent.squad_link import DeleteRefusedError
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads.roster import find, squad_of
-from chief.squads.text import leader_choices
+from chief.squads.text import SquadError, leader_choices
 
 
 class ChangeLock:
@@ -46,6 +46,27 @@ class ChangeLock:
         self._lock.release()
         if error is None:
             await self._on_change(touched)
+
+
+def unchanged(approved: Squad, squads: Sequence[Squad]) -> Squad:
+    """Find a squad the owner decided about, refusing one that moved meanwhile.
+
+    Args:
+        approved: The squad as the owner's card showed it.
+        squads: Every squad as it is now.
+
+    Returns:
+        That squad as it is now.
+
+    Raises:
+        SquadError: If it has changed or gone.
+    """
+    if (found := next((s for s in squads if s == approved), None)) is None:
+        raise SquadError(
+            f"squad {approved.name} changed while the owner decided; "
+            "nothing was changed"
+        )
+    return found
 
 
 class HeldSquads:
@@ -88,20 +109,26 @@ class HeldSquads:
             yield await self._store.all()
 
     @asynccontextmanager
-    async def changing(self, squad: str) -> AsyncIterator[tuple[list[Squad], Squad]]:
+    async def changing(
+        self, squad: str, approved: Squad | None = None
+    ) -> AsyncIterator[tuple[list[Squad], Squad]]:
         """Hold squads still while one of them is changed.
 
         Args:
             squad: The name of the squad about to change.
+            approved: That squad as the owner's card showed it, if there was one.
 
         Yields:
             Every squad, and that one.
 
         Raises:
-            SquadError: If there is no such squad.
+            SquadError: If there is no such squad, or it is not as approved.
         """
         async with self._held as touched:
             squads = await self._store.all()
-            found = find(squads, squad)
+            if approved is None:
+                found = find(squads, squad)
+            else:
+                found = unchanged(approved, squads)
             touched.add(found.key)
             yield squads, found

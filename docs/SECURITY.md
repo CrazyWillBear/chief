@@ -283,6 +283,12 @@ setting is copied to the squad once, so a later change of leader never changes i
 `/squad new` warns when it is off or the package is missing. `/auto-mode off` leaves squads alone
 and says so; `/auto-mode off override` turns them off too.
 
+A member follows the squad's setting, not its own. So when an agent adds an existing chat
+that the owner pinned off (`/auto-mode-this-session off`), the owner gets a card first,
+which neither `approved` nor `"*"` skips. The package says which chats those are through
+the `keeps_cards` hook; one that fails counts as yes. No other add raises this card: a
+new session, a chat with no pin or pinned on, or the owner's own `/squad add`.
+
 Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
 included, and it leans to running: only a score at or over a check's threshold

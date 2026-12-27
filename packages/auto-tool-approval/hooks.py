@@ -294,6 +294,10 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     async def on(thread_key: str) -> bool:
         return modes.on(thread_key, await seat_of(thread_key))
 
+    @hooks.keeps_cards
+    async def pinned_off(thread_key: str) -> bool:
+        return modes.sessions.get(thread_key) is False
+
     @hooks.pre_tool
     async def judge(
         call: ToolCall, tool_context: ToolContext, turn: Turn

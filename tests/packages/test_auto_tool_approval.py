@@ -483,6 +483,20 @@ async def test_a_leader_already_pinned_off_starts_its_squad_off(
     assert await covers(registry, "web:a")
 
 
+async def test_only_a_chat_the_owner_pinned_off_keeps_its_cards(
+    tmp_path: Path,
+) -> None:
+    registry, _ = wire(tmp_path, [])
+    ((_, keeps),) = registry.keeps_cards()
+    assert not await keeps("web:x")  # off by the global default is no choice of its
+    await command(registry, "auto-mode-this-session", "on", "web:x")
+    assert not await keeps("web:x")
+    await command(registry, "auto-mode-this-session", "off", "web:x")
+    assert await keeps("web:x")
+    await command(registry, "auto-mode-this-session", "clear", "web:x")
+    assert not await keeps("web:x")
+
+
 @pytest.mark.parametrize("word", ["off", "on"])
 async def test_a_squad_made_from_a_chat_starts_on_that_chats_pin(
     tmp_path: Path, word: str

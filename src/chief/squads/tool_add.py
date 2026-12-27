@@ -1,5 +1,6 @@
 """The ``squad`` tool's ``add``: a session joins, and the owner's card it may need."""
 
+from collections.abc import Awaitable, Callable
 from functools import partial
 
 from chief.approvals import Approval
@@ -9,8 +10,8 @@ from chief.squads import cards
 from chief.squads.proxy_text import direct_note
 from chief.squads.service import SquadService
 from chief.squads.temporary import need_job
-from chief.squads.text import SquadError, SquadFullError, short_name
-from chief.squads.tool import Send, check_unchanged, introduce
+from chief.squads.text import KeepsCardsError, SquadError, SquadFullError, short_name
+from chief.squads.tool import Send, introduce
 from chief.tools import ToolContext
 
 
@@ -18,7 +19,12 @@ class SquadAdder:
     """Adds sessions to a squad for the agent that leads it."""
 
     def __init__(
-        self, squads: SquadService, send: Send, ask: AskApproval, max_members: int
+        self,
+        squads: SquadService,
+        send: Send,
+        ask: AskApproval,
+        max_members: int,
+        keeps_cards: Callable[[str], Awaitable[bool]],
     ) -> None:
         """Hold the services an add uses.
 
@@ -27,11 +33,14 @@ class SquadAdder:
             send: Delivers a session's first message.
             ask: The shared approval-card path.
             max_members: Most members a squad takes without the owner's approval.
+            keeps_cards: Whether the owner took a thread out of auto mode; then it
+                joins only with the owner's approval.
         """
         self._squads = squads
         self._send = send
         self._ask = ask
         self._max_members = max_members
+        self._keeps_cards = keeps_cards
 
     async def add(
         self,
@@ -63,34 +72,48 @@ class SquadAdder:
         if not session:
             raise SquadError("add needs a session")
         need_job(temporary, message)
-        add = partial(
-            self._squads.add,
-            squad.name,
-            session,
-            model=model,
-            effort=effort,
-            temporary=temporary,
-        )
+        add = partial(self._squads.add, model=model, effort=effort, temporary=temporary)
         before = await self._squads.proxies()
-        try:
-            seat = await add(limit=self._max_members)
-        except SquadFullError as exc:
-            question = partial(
-                cards.add_question,
-                squad,
-                session,
-                self._max_members,
-                message,
-                model,
-                effort,
-                temporary,
-            )
-            if await self._ask(context, question) is Approval.DENY:
-                return (
+        # Each card the owner approves lifts its own check for the next try.
+        who, approved = session, None
+        limit: int | None = self._max_members
+        ask_first: Callable[[str], Awaitable[bool]] | None = self._keeps_cards
+        while True:
+            try:
+                seat = await add(
+                    squad.name,
+                    who,
+                    limit=limit,
+                    ask_first=ask_first,
+                    approved=approved,
+                )
+                break
+            except KeepsCardsError as exc:
+                question = partial(cards.keeps_cards_question, squad, exc.thread_key)
+                refusal = (
+                    "not added: the owner did not approve adding "
+                    f"{short_name(exc.thread_key)}"
+                )
+                # The thread the owner decided about, whatever the name finds later.
+                who, ask_first = exc.thread_key, None
+            except SquadFullError as exc:
+                question = partial(
+                    cards.add_question,
+                    squad,
+                    session,
+                    self._max_members,
+                    message,
+                    model,
+                    effort,
+                    temporary,
+                )
+                refusal = (
                     f"not added: the owner did not approve going past the limit ({exc})"
                 )
-            await check_unchanged(self._squads, context, squad)
-            seat = await add()
+                limit = None
+            if await self._ask(context, question) is Approval.DENY:
+                return refusal
+            approved = squad
         done = f"added {short_name(seat.thread_key)} to squad {squad.name}"
         done += direct_note(before, await self._squads.proxies())
         return await introduce(self._send, context, seat, message, done)

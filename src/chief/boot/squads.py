@@ -15,7 +15,7 @@ from chief.card_surface import Elsewhere
 from chief.config import Config
 from chief.gate_surface import owner_notifier
 from chief.home import code_dir
-from chief.hooks.pretool import covered
+from chief.hooks.pretool import covered, keeps_cards
 from chief.owner import primary_target
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
@@ -208,6 +208,14 @@ def build_squads(
     core.cards.set_placer(place, tell, lambda key: seen(key, {"type": "squads"}))
     stops = SquadStops(squads, core.manager, tell, wake, core.budget, alert)
     core.budget.set_on_squad_spend(stops.charged)
+    timeout = config.hooks_timeout_seconds
+
+    async def carded_less(thread_key: str) -> bool:
+        return await covered(core.hooks.covers(), thread_key, timeout, logger)
+
+    async def carded_by_choice(thread_key: str) -> bool:
+        return await keeps_cards(core.hooks.keeps_cards(), thread_key, timeout, logger)
+
     register_squad_tool(
         core.registry,
         service,
@@ -217,14 +225,11 @@ def build_squads(
         cards=core.cards,
         max_members=config.squads_max_members,
         at_limit=stops.at_limit,
+        keeps_cards=carded_by_choice,
     )
 
     board = Board(BoardStore(factory, changed), service, router)
     register_squad_post_tool(core.registry, board)
-
-    async def carded_less(thread_key: str) -> bool:
-        hooks, timeout = core.hooks.covers(), config.hooks_timeout_seconds
-        return await covered(hooks, thread_key, timeout, logger)
 
     core.manager.set_on_wipe(lambda _: changed())
     core.manager.set_on_activity(

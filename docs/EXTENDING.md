@@ -442,6 +442,12 @@ Rules that matter:
 - A `covers` hook, `(thread_key) -> bool`, says whether your `pre_tool` hook
   decides that thread's calls right now. Core asks it only to warn the owner that a
   new squad will raise more cards; a raise or timeout counts as False.
+- A `keeps_cards` hook, `(thread_key) -> bool`, says whether the owner turned your
+  `pre_tool` hook off for that very thread, not by a default. Core then asks the
+  owner before an agent adds that chat to its squad, whose setting would replace
+  the chat's own. It is asked while squad changes wait, so keep it a cheap read. A
+  raise or timeout counts as True, so the owner is asked; with no such hook
+  installed nobody is.
 - A `scope` hook, `(call, context) -> str | None`, says what "always" covers for
   a tool that `gate.always_scope` maps to `{hook: <your package>}`: a browser
   package answers `site=<host>` for its click tool. One per package. A raise,

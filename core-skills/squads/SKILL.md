@@ -32,7 +32,8 @@ fewest sessions that fit: every message costs a turn.
 
 Set `model` and `effort` when you create or add a session: a cheaper model or low
 effort for mechanical work, a stronger one for design, debugging and review. Left out,
-it gets the default model. Going past 6 members asks the owner.
+it gets the default model. Going past 6 members asks the owner, and so does adding an
+existing chat in which the owner turned auto mode off.
 
 ## Running it
 
