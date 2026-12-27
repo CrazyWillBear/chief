@@ -483,15 +483,25 @@ def test_merge_config_keeps_every_comment(tmp_path: Path) -> None:
     assert loaded["web"] == 9
 
 
-def test_merge_config_writes_a_string_back_as_a_string(tmp_path: Path) -> None:
-    # The loader reads YAML 1.1, where a bare off or 9:30 is a bool or an int.
+@pytest.mark.parametrize(
+    "value",
+    # Bare, the loader's YAML 1.1 reads these as a bool, number, date or null...
+    ["off", "Yes", "true", "9:30", "1:2:3", "010", "0x1F", "1e3", "1_000", ".nan"]
+    + ["2026-01-01", "null", "~", "", "<<", "=", "+15551234567"]
+    # ...and these as YAML of their own.
+    + ["#x", "a #b", "a: b", "a:", "- x", "[a", "{a", "*a", "&a", "!t", "%d", "@x"]
+    + ["|", ">", "'", '"', "? a", "---", "...", " lead", "trail ", "\\n", "a\nb", "\n"]
+    + ["a\r\nb", "tab\tx", "\x07", "\u2028", "\ufeff", "é🎉", "x" * 300 + " y"],
+)
+def test_merge_config_writes_any_string_back_as_itself(
+    tmp_path: Path, value: str
+) -> None:
     path = tmp_path / "config.yaml"
-    merge_config({"pkg": {"mode": "off", "at": "9:30", "n": 3}}, path)
-    assert yaml.safe_load(path.read_text())["pkg"] == {
-        "mode": "off",
-        "at": "9:30",
-        "n": 3,
-    }
+    path.write_text("# top\nweb_port: 8130  # kept\n")
+    pkg = {"mode": value, "list": [value, {"nested": value}], "n": 3}
+    merge_config({"pkg": pkg}, path)
+    assert load_raw(path) == {"web_port": 8130, "pkg": pkg}
+    assert path.read_text().startswith("# top\nweb_port: 8130  # kept\n")
 
 
 def test_merge_config_refuses_a_write_that_would_not_load(tmp_path: Path) -> None:

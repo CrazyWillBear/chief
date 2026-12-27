@@ -18,11 +18,12 @@ import pytest
 from sse_starlette.sse import AppStatus
 
 from chief import entrypoint, stale_copies
-from chief.adapters.base import SYSTEM
+from chief.adapters.base import OWNER, SYSTEM, Message
 from chief.approval_tools import outcome_pair
 from chief.boot import app as boot_app
 from chief.gate_outcomes import Outcome
 from chief.home import code_dir
+from chief.restart.inflight import INFLIGHT_FILE
 from tests.boot.test_app import Streams, read_finals, send_frame
 from tests.fakes import FakeProvider, text_turn
 
@@ -306,3 +307,44 @@ async def test_an_owed_outcome_is_answered_before_the_stale_copy_notice(
     ]
     assert history[2]["content"] == "done"
     assert f"`{JUDGE}` differs from the shipped" in history[3]["content"]
+
+
+async def test_a_message_sent_during_boot_waits_behind_the_one_owed(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+
+    async def owe_a_turn(app: boot_app.App) -> None:
+        assert app.inflight is not None
+        app.inflight.track("web:main", "web", OWNER, "asked before the crash")
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, owe_a_turn)
+
+    early: list[asyncio.Task[None]] = []
+    real_report = entrypoint.report_restart
+
+    async def send_before_the_replay(app: boot_app.App, instance_dir: Path) -> None:
+        # The adapters are up and the owed message has not started yet.
+        message = Message("web", OWNER, "web:main", "sent while booting")
+        early.append(asyncio.create_task(app.dispatcher.handle(message)))
+        # Held, it is still waiting when this gives up. Were it not held, this
+        # is its chance to get ahead; a slow machine can only miss that.
+        await asyncio.wait(early, timeout=0.5)
+        await real_report(app, instance_dir)
+
+    monkeypatch.setattr(entrypoint, "report_restart", send_before_the_replay)
+    said: list[str] = []
+
+    async def read_history(app: boot_app.App) -> None:
+        await asyncio.wait_for(early[0], 10)
+        history = await app.store.load("web:main")
+        said.extend(m["content"] for m in history if m["role"] == "user")
+
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    await _daemon_up(
+        home, sock_path, tmp_path, monkeypatch, read_history, provider=provider
+    )
+
+    assert said == ["asked before the crash", "sent while booting"]
+    record = json.loads((home / "data" / INFLIGHT_FILE).read_text())
+    assert not record, "an answered message is still owed"

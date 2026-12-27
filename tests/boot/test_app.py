@@ -138,6 +138,30 @@ async def test_boot_over_the_old_layout_keeps_everything(
         assert old_text in message["content"]
 
 
+async def test_boot_disables_a_judge_written_before_scopes_were_required(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # Unscoped, it would send every thread's messages to a model (#285).
+    config = make_config(tmp_path, sock_path)
+    app, streams = await boot(config, FakeProvider([]))
+    for scope in ({}, {"scope": {"thread_key": "imessage:x"}}):
+        await app.monitor_service.create(
+            description="watch",
+            watch_channel="imessage",
+            wake_channel="cli",
+            wake_thread="cli:t",
+            predicate={"kind": "classifier", "classifier": "wake-judge", **scope},
+        )
+    await shutdown(app, streams)
+
+    app, streams = await boot(config, FakeProvider([]))
+    enabled = await app.monitor_service.list_monitors()
+    await shutdown(app, streams)
+    assert [row.predicate.get("scope") for row in enabled] == [
+        {"thread_key": "imessage:x"}
+    ]
+
+
 async def test_boot_sweeps_orphan_session_directories(
     tmp_path: Path, sock_path: Path
 ) -> None:

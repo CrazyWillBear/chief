@@ -233,6 +233,38 @@ async def test_rollback_restores_nothing_it_could_not_save(
     assert (tmp_path / "notes.md").read_text() == "unsaved"
 
 
+@pytest.mark.parametrize("how", ["exits 1", "times out"])
+@pytest.mark.parametrize("step", ["restore", "reset"])
+async def test_a_rollback_git_cannot_finish_says_so_and_loses_no_edit(
+    tmp_path: Path,
+    history: InstanceHistory,
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
+    how: str,
+) -> None:
+    write(tmp_path, "notes.md", "v1")
+    await history.commit_turn("t1", "one")
+    write(tmp_path, "notes.md", "v2")
+    sha = await history.commit_turn("t1", "two")
+    assert sha
+    write(tmp_path, "notes.md", "unsaved")
+
+    def failing(root: Path, *args: str, **kwargs: Any) -> Any:
+        if args[0] != step:
+            return run_git(root, *args, **kwargs)
+        if how == "times out":
+            raise subprocess.TimeoutExpired(args, 1)
+        return subprocess.CompletedProcess(args, 1, "", "no space left on device")
+
+    monkeypatch.setattr("chief.instance_git.run_git", failing)
+    assert (await history.rollback(sha)).startswith("error: ")
+    monkeypatch.undo()
+    # The edit was committed before anything was restored over it.
+    assert git(tmp_path, "show", "HEAD:notes.md") == "unsaved"
+    assert not (await history.rollback(sha)).startswith("error: ")
+    assert (tmp_path / "notes.md").read_text() == "v1"
+
+
 async def test_rollback_refuses_bad_input(history: InstanceHistory) -> None:
     head = (await history.recent(1))[0].split()[0]
     for commit, path in (
