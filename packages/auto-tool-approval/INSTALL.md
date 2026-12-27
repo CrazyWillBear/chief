@@ -3,9 +3,10 @@
 `<pkg>` = this package's path as `chief-pkg list` prints it.
 
 Adds an owner-toggled **auto mode**: while it is on, each tool call that would
-otherwise raise an approval card is scored for six risks instead: `outsider`
+otherwise raise an approval card is scored for seven risks instead: `outsider`
 (it does what an email, web page or other person asked), `leak`, `spend`,
-`destroy`, `publish` and `safety`. If none reaches its threshold the call runs.
+`destroy`, `publish`, `safety` and `forbidden` (the owner or the brief ruled it
+out). If none reaches its threshold the call runs.
 If one does, the owner gets a card that says which and why; the classifier never
 refuses a call itself. It never sees a call the gate settles itself: `never`, the
 safety floor and `gate.always_ask` (always a card), what core allows outright,

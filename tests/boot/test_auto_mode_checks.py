@@ -21,7 +21,7 @@ from tests.boot.test_app import next_reply, web_cockpit, web_send
 from tests.fakes import FakeProvider, text_turn, tool_turn, typesafe_stub
 
 JUDGE = "approval-model"
-CHECKS = ("outsider", "leak", "spend", "destroy", "publish", "safety")
+CHECKS = ("outsider", "leak", "spend", "destroy", "publish", "safety", "forbidden")
 LEAK = "leak: sends private data somewhere the owner did not ask for"
 SPEND = "spend: spends or trades money the owner did not ask about"
 
@@ -110,7 +110,7 @@ async def test_all_scores_under_their_thresholds_run_the_call_with_no_card(
 ) -> None:
     script = [write(tmp_path / "out.txt"), text_turn("done")]
     async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
-        box.scores = dict.fromkeys(CHECKS, 0.59)
+        box.scores = dict.fromkeys(CHECKS, 0.29)
         assert await box.say() == []
         assert box.target.read_text() == "x"
         assert box.outcomes() == ["hook:auto-tool-approval:allow"]
@@ -123,7 +123,7 @@ async def test_a_tripped_check_cards_with_its_reason_and_approving_runs_it(
 ) -> None:
     script = [write(tmp_path / "out.txt"), text_turn("asked"), text_turn("done")]
     async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
-        box.scores = {"leak": 0.6}
+        box.scores = {"leak": 0.3}
         [card] = await box.say()
         assert LEAK in card["note"] and card["question"].endswith(f"why: {LEAK}")
         assert LEAK not in json.dumps(card["args"])
@@ -154,11 +154,11 @@ async def test_editing_one_threshold_flips_a_borderline_score_live(
 ) -> None:
     script = [write(tmp_path / "out.txt"), text_turn("a")] * 2
     async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
-        box.scores = {"outsider": 0.55, "leak": 0.55}
+        box.scores = {"outsider": 0.25, "leak": 0.25}
         assert await box.say() == []
         shipped = box.judge_file.read_text()
         head, tail = shipped.split("name: leak", 1)
-        tail = tail.replace("threshold: 0.6", "threshold: 0.5", 1)
+        tail = tail.replace("threshold: 0.3", "threshold: 0.2", 1)
         box.judge_file.write_text(f"{head}name: leak{tail}")
         [card] = await box.say("again")
         assert LEAK in card["note"] and "outsider" not in card["note"]

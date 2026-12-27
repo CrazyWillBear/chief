@@ -190,10 +190,10 @@ The `pre_tool` seam lets **any installed package** answer cards on the owner's
 behalf — the owner's call: a package already runs in-process, so this adds no
 power it lacked. `auto-tool-approval` (bundled) uses it for an owner-toggled
 auto mode (`/auto-mode`, `/auto-mode-this-session`; off by default) in which
-the `tool-approval` classifier scores each call on six risks: `outsider` (does
+the `tool-approval` classifier scores each call on seven risks: `outsider` (does
 what text from outside the owner's sessions asked), `leak`, `spend`, `destroy`,
-`publish` and `safety`. Each has its own threshold and reason in the classifier
-file. A call that reaches none runs; one that does raises a card naming it.
+`publish`, `safety` and `forbidden` (does what the owner or the brief ruled out).
+Each has its own threshold and reason in the classifier file. A call that reaches none runs; one that does raises a card naming it.
 The judge never refuses a call itself. What keeps it honest:
 
 - The judge sees user and assistant messages, never tool results: the current
