@@ -110,6 +110,7 @@ def test_safety_writes_are_floor(tmp_path: Path) -> None:
         "config.yaml",
         str(instance / "config.yaml"),
         "classifiers/new.md",
+        "classifiers/tool-approval.md",
         "packages/x/manifest.yaml",
         "link/tool-approval.md",
     )
