@@ -24,7 +24,10 @@ Body = dict[str, Any]
 
 
 def build_squad_routes(
-    squads: SquadService, models: frozenset[str], approvals: ApprovalBroker
+    squads: SquadService,
+    models: frozenset[str],
+    approvals: ApprovalBroker,
+    covered: Callable[[str], Awaitable[bool]],
 ) -> list[Route]:
     """Build the routes that show and change squads and proxies.
 
@@ -34,6 +37,8 @@ def build_squad_routes(
         squads: Holds every squad and its rules.
         models: The model names a new session may be given.
         approvals: The open cards, counted for each squad's badge.
+        covered: Tells whether a package decides a thread's calls in place of
+            approval cards.
 
     Returns:
         The ``/squads`` and ``/proxy`` routes.
@@ -69,10 +74,14 @@ def build_squad_routes(
         return _sentence(direct_note(before, await squads.proxies()))
 
     async def create(body: Body) -> str:
-        member = text_of(body, "member")
-        return await joining(
-            squads.create(None, text_of(body, "leader"), member=member)
-        )
+        async def settled() -> None:
+            made = await squads.create(
+                None, text_of(body, "leader"), member=text_of(body, "member")
+            )
+            # Settles its auto mode now, as create_led does: its leader may change.
+            await covered(made.leader)
+
+        return await joining(settled())
 
     async def add(body: Body) -> str:
         model, effort = _seat(body)

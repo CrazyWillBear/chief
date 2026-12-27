@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
+import pytest
 from starlette.applications import Starlette
 
 from chief.adapters.base import SYSTEM, Message
@@ -15,8 +16,10 @@ from chief.squads.outcomes import Deletion
 from chief.squads.service import SquadService
 from chief.web.squad_routes import build_squad_routes
 from tests.boot.test_app import web_cockpit
+from tests.boot.test_auto_mode_checks import cockpit, write
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, owner
+from tests.squads.test_squad_cards import cards
 from tests.squads.test_squad_daemon import on_web, squad_of_two, state
 from tests.squads.test_squad_tool import answer, next_card, wake
 from tests.squads.test_temporary_daemon import finish, provider_for, reported
@@ -240,6 +243,31 @@ async def test_a_session_added_with_a_model_and_effort_runs_on_them(
         assert provider.samplings[-1].effort == "high"
 
 
+@pytest.mark.parametrize("pin, other", [("off", "on"), ("on", "off")])
+async def test_a_squad_made_on_the_page_keeps_its_setting_through_a_leader_change(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pin: str,
+    other: str,
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("stopped")]
+    async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
+        ticks = Ticks(box.app)
+        for thread, word in (("web:boss", pin), ("web:next", other)):
+            await box.app.store.ensure_session(thread, "web")
+            await on_web(box.app, f"/auto-mode-this-session {word}", thread)
+        made = {"leader": "boss", "member": "next"}
+        assert (await box.client.post("/squads/create", json=made)).status_code == 200
+        # Before any call the package would have to decide.
+        change = {"squad": "squad-1", "session": "next"}
+        assert (await box.client.post("/squads/leader", json=change)).status_code == 200
+        await ticks.wait("web:next")
+        assert box.target.exists() is (pin == "on")
+        assert len(box.asked) == (pin == "on")
+        assert len(cards(box.app)) == (pin == "off")
+
+
 class _KeepsBusyChat:
     """Stands in for the service: the squad goes, but a busy made chat stayed."""
 
@@ -248,8 +276,11 @@ class _KeepsBusyChat:
 
 
 async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
+    async def covered(thread_key: str) -> bool:
+        return True
+
     routes = build_squad_routes(
-        cast(SquadService, _KeepsBusyChat()), frozenset(), ApprovalBroker()
+        cast(SquadService, _KeepsBusyChat()), frozenset(), ApprovalBroker(), covered
     )
     transport = httpx.ASGITransport(app=Starlette(routes=routes))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

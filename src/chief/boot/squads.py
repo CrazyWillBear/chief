@@ -239,7 +239,7 @@ def build_squads(
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
     routes = [
-        *build_squad_routes(service, model_aliases, approvals),
+        *build_squad_routes(service, model_aliases, approvals, carded_less),
         *build_squad_page_routes(service, board, tasks, stops, core.manager, approvals),
     ]
 
