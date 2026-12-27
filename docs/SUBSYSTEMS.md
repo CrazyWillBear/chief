@@ -425,7 +425,8 @@ label can't shadow a longer one that starts with it. `None` drives the retry.
 
 A definition may declare `checks` instead of `labels`: a list of `name`,
 `question` (yes is the risk), `threshold` (0-1) and `reason`.
-`check(name, text, *, model=None)` returns the ones that trip. TypeSafe gets one
+`check(name, text, *, model=None)` returns a `Checked`: every check asked, the
+ones that trip, and each one's score (None when a model answered). TypeSafe gets one
 request with a Noul per check, the body plus that check's question; a score at
 or over the check's threshold trips it. Without TypeSafe, or on its failure, one
 model turn names the tripped checks or `NONE`, with the same model precedence

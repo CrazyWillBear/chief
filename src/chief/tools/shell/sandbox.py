@@ -4,7 +4,8 @@ The daemon reads its keys itself; the shells it spawns for the agent run inside
 an OS sandbox (``sandbox-exec`` on macOS, ``bwrap`` on Linux) that every child
 inherits, whatever the gate has been told to allow. The walls:
 
-- ``secrets/`` and the blocked paths can't be read, written or moved out
+- ``secrets/``, the blocked paths and auto mode's decision records can't be
+  read, written or moved out
   (macOS keeps names listable; Linux shows an empty read-only dir);
 - no network, DNS included (a call the gate grants one runs in a second argv
   that drops only this wall);

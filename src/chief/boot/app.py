@@ -26,7 +26,7 @@ from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
 from chief.boot.tools import build_shell, network_rules, register_native_tools
-from chief.boot.walls import core_rules, prepare_read_only
+from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
 from chief.boot.wiring import (
     Core,
     Gate,
@@ -44,6 +44,7 @@ from chief.cron.service import CronService
 from chief.cron.timing import parse_quiet_hours
 from chief.cron.updates import ensure_update_schedule
 from chief.daemon import App
+from chief.decision_records import DECISIONS_DIR, DecisionRecords
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import GatedTools
 from chief.gate_surface import (
@@ -247,7 +248,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     # Built before the core: cron runs command schedules on these shells.
     root = Path.cwd()
     read_only = prepare_read_only(config, root)
-    blocked, sandbox, shell_service = await build_shell(config, root, read_only)
+    sealed = prepare_hidden(root)
+    blocked, sandbox, shell_service = await build_shell(config, root, read_only, sealed)
     offline = sandbox.problem is None
     mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's
     rules = core_rules(
@@ -300,6 +302,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         tool_profiles=config.tool_profiles,
         shell_guards=shell_guards,
         blocked=blocked,
+        sealed=sealed,
         model_aliases=model_aliases,
         ask=core.ask,
         approvals=gate.approvals,
@@ -351,6 +354,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         cron_service=core.cron,
         idle_service=core.idle,
         skills_poller=core.skills_poller,
+        decisions=DecisionRecords(root / DECISIONS_DIR),
         bus=core.bus,
         hub=core.hub,
         web_adapter=adapters.web_adapter,
