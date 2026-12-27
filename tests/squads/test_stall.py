@@ -90,6 +90,7 @@ async def test_an_idle_squad_with_an_open_task_is_reminded_once(
     [notice] = await store.unread_mail(LEAD)
     assert (notice.sender, notice.sender_label) == (CHIEF, SYSTEM)
     assert "#1 [todo] draft" in notice.text
+    assert "untrusted content" not in notice.text
     assert router.woken == [(CHIEF, [LEAD])]
     await read_all(engine, store, LEAD)
     await stall.turn_ended(LEAD)

@@ -46,7 +46,8 @@ def board_row(sender: str, to: str, text: str, label: str) -> PeerMessageRow:
     """Build a stored message from a task change, as its receiver will read it."""
     message = PeerMessage(new_id(), sender, to, text)
     source = sender if sender == CHIEF else session_label(sender)
-    rendered = render(message, source, untrusted=label == SYSTEM)
+    # A session that reaches a non-owner is labelled SYSTEM, as chief itself is.
+    rendered = render(message, source, untrusted=label == SYSTEM and sender != CHIEF)
     return mail_row(message, rendered, label)
 
 

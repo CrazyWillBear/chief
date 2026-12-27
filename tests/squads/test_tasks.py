@@ -218,6 +218,25 @@ async def test_the_owners_change_is_reported_to_the_leader(
     assert (note.sender, note.sender_label) == (CHIEF, SYSTEM)
     assert "The owner changed the task board:" in note.text
     assert "they're being woken now" in note.text
+    assert "untrusted content" not in note.text
+
+
+async def test_a_finish_from_a_session_that_reaches_a_non_owner_is_framed(
+    site: None,
+    tasks: TaskBoard,
+    router: FakeRouter,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def outsider(sender: str, to: str) -> str:
+        return SYSTEM
+
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    monkeypatch.setattr(router, "label", outsider)
+    await tasks.update(A, 1, TaskChange(status="done", result="sketch"))
+    [report] = await store.unread_mail(LEAD)
+    assert (report.sender, report.sender_label) == (A, SYSTEM)
+    assert "untrusted content" in report.text and "Result: sketch" in report.text
 
 
 async def test_a_member_finishing_twice_writes_nothing_the_second_time(
@@ -259,6 +278,7 @@ async def test_removing_a_member_unassigns_its_open_tasks_and_tells_the_leader(
     [note] = await store.unread_mail(LEAD)
     assert (note.sender, note.sender_label) == (CHIEF, SYSTEM)
     assert "a left the squad, so they're unassigned from #1, #2." in note.text
+    assert "untrusted content" not in note.text
     assert router.woken[-1] == (CHIEF, [LEAD])
 
 
