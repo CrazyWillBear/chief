@@ -1,0 +1,319 @@
+"""``text_owner`` through the whole daemon (#429): on the owner's own iMessage
+thread it is the only way the agent's words reach the phone.
+
+Only the model and the phone are faked; the prompt, the gate, the tool, the
+turn, the store and the dispatcher are the real ones.
+"""
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from chief.adapters.base import Message
+from chief.agent.text_owner import REMINDER, TEXT_OWNER_RULE, TEXTED
+from chief.boot.app import App
+from chief.bus import Event
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.persistence.state_dir import state_dir
+from chief.provider.base import Completion, ProviderError, ProviderEvent, Usage
+from chief.restart.inflight import InflightLog
+from chief.restart.resume import resume_interrupted, resume_plan
+from tests.boot.test_app import DAILY_CHECKIN
+from tests.boot.test_owner_audience import (
+    OWNER_HANDLE,
+    STRANGER,
+    next_frame,
+    running,
+    wake,
+)
+from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
+from tests.peers.test_peers import Ticks
+
+Start = Callable[[App], Awaitable[None]]
+
+
+def texts(text: str, call_id: str = "t1") -> list[ProviderEvent]:
+    return tool_turn("text_owner", {"text": text}, call_id)
+
+
+def reminders(provider: FakeProvider) -> list[bool]:
+    """Whether each model call ended with the reminder."""
+    return [REMINDER["content"] in str(c[-1]["content"]) for c in provider.calls]
+
+
+async def test_texts_reach_the_phone_in_order_and_the_final_text_does_not(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            texts("on it"),
+            tool_turn("read_file", {"path": "README.md"}, "r1"),
+            texts("done", "t2"),
+            text_turn("told them"),
+        ]
+    )
+    async with running(tmp_path, sock_path, provider) as (app, device, web):
+        watcher = app.hub.listen(OWNER_HANDLE)
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        assert device.sent == [(OWNER_HANDLE, "on it"), (OWNER_HANDLE, "done")]
+        assert device.deltas == []
+        assert web.sent == []
+        frames = [watcher.get_nowait() for _ in range(watcher.qsize())]
+        assert "approval" not in {f["type"] for f in frames}
+        [final] = [f for f in frames if f["type"] == "final"]
+        assert final["text"] == "told them" and final["unsent"] is True
+        assert all(f["unsent"] for f in frames if f["type"] == "delta")
+        [*_, reply] = await app.store.load(OWNER_HANDLE)
+        assert reply["content"] == "told them" and reply["unsent"] is True
+    # Every scripted call was the thread's own: no judge ran for a text.
+    assert len(provider.calls) == 4
+    assert TEXT_OWNER_RULE in provider.calls[0][0]["content"]
+
+
+async def on_schedule(app: App) -> None:
+    await app.cron_service.create(
+        description="nudge",
+        spec="@every 0.05",
+        wake_channel="imessage",
+        wake_thread=OWNER_HANDLE,
+        prompt="check in",
+    )
+    # The loop slept a full poll on finding no schedule at boot.
+    await app.cron_service.stop()
+    app.cron_service.start()
+
+
+async def on_monitor(app: App) -> None:
+    await app.monitor_service.create(
+        description="urgent",
+        watch_channel="imessage",
+        wake_channel="imessage",
+        wake_thread=OWNER_HANDLE,
+        predicate={"kind": "code", "field": "text", "pattern": "urgent"},
+    )
+    payload = {"thread_key": STRANGER, "sender": STRANGER, "text": "urgent!"}
+    await app.bus.publish(Event("message.inbound", "imessage", payload))
+
+
+async def on_peer_message(app: App) -> None:
+    await app.dispatcher.handle(
+        Message(channel="cli", sender="owner", thread_key="cli:a", text="SENDER-GO")
+    )
+
+
+async def on_restart(app: App) -> None:
+    assert app.inflight is not None
+    plan = resume_plan(app.inflight.take_interrupted())
+    app.dispatcher.hold(list(plan))
+    await asyncio.gather(*resume_interrupted(app.dispatcher, app.inflight, plan))
+
+
+async def on_owner_message(app: App) -> None:
+    await app.dispatcher.handle(
+        Message(
+            channel="imessage", sender="owner", thread_key=OWNER_HANDLE, text="thanks"
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "start", [on_owner_message, on_schedule, on_monitor, on_peer_message, on_restart]
+)
+async def test_a_silent_turn_is_reminded_once_whatever_started_it(
+    tmp_path: Path, sock_path: Path, start: Start
+) -> None:
+    # Left by the last process, for the restart case; the others ignore it.
+    left = InflightLog(state_dir(tmp_path / "chief.db"))
+    left.track(OWNER_HANDLE, "imessage", "owner", "cut off").started()
+    provider = FakeProvider([])
+    # Only the owner's iMessage thread carries the rule. More than one turn's
+    # worth: the schedule may fire again before it is deleted.
+    provider.route(TEXT_OWNER_RULE, [text_turn("quiet"), text_turn("dropped")] * 20)
+    provider.route(
+        "SENDER-GO",
+        [
+            tool_turn("send_msg", {"to": OWNER_HANDLE, "text": "fyi"}),
+            text_turn("told them"),
+        ],
+    )
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        await app.store.ensure_session(OWNER_HANDLE, "imessage")
+        ticks = Ticks(app)
+        await start(app)
+        await ticks.wait(OWNER_HANDLE)
+        for schedule in await app.cron_service.list_enabled():
+            await app.cron_service.delete(schedule.id)
+        assert device.sent == []
+        stored = json.dumps(await app.store.load(OWNER_HANDLE))
+        assert "quiet" in stored and "dropped" not in stored
+    own = [
+        seen
+        for call, seen in zip(provider.calls, reminders(provider), strict=True)
+        if TEXT_OWNER_RULE in call[0]["content"]
+    ]
+    assert own[:2] == [False, True]
+    assert True not in own[2:3]  # the turn ended there
+
+
+async def test_an_approval_outcome_turn_is_reminded_once(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn("schedule", DAILY_CHECKIN),
+            texts("asked you"),
+            text_turn("waiting"),
+            text_turn("scheduled"),
+            text_turn("dropped"),
+        ]
+    )
+    carding: dict[str, Any] = {"gate_always_ask": ("schedule",)}
+    async with running(tmp_path, sock_path, provider, **carding) as (app, device, _w):
+        ticks = Ticks(app)
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        card, asked = [text for _thread, text in device.sent]
+        assert "(#1)" in card  # chief's own card still reaches the phone
+        assert asked == "asked you"
+        yes = Message(
+            channel="imessage", sender="owner", thread_key=OWNER_HANDLE, text="yes 1"
+        )
+        assert app.dispatcher.resolve_approval(yes)
+        await ticks.wait(OWNER_HANDLE, 2)
+        assert len(device.sent) == 2
+        assert "dropped" not in json.dumps(await app.store.load(OWNER_HANDLE))
+    assert reminders(provider) == [False, False, False, False, True]
+
+
+async def test_ten_silent_turns_leave_no_trace_of_a_reminder(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    turns = [text_turn(t) for n in range(10) for t in (f"reply {n}", f"dropped {n}")]
+    provider = FakeProvider([*turns, texts("hello"), text_turn("bye")])
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        for n in range(11):
+            await app.dispatcher.handle(wake(OWNER_HANDLE, f"wake {n}"))
+        assert device.sent == [(OWNER_HANDLE, "hello")]
+        stored = json.dumps(await app.store.load(OWNER_HANDLE))
+    for seen in (stored, json.dumps(provider.calls[20])):
+        assert "reply 9" in seen
+        assert REMINDER["content"] not in seen
+        assert "dropped" not in seen
+    # The next turn repeats the reminded request byte for byte up to the
+    # reminder, so the provider's prompt cache still holds.
+    *before, reminder = provider.calls[1]
+    assert REMINDER["content"] in reminder["content"]
+    assert json.dumps(provider.calls[2][: len(before)]) == json.dumps(before)
+
+
+async def test_a_reminder_answered_with_a_text_sends_it_once(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [text_turn("dinner is at 7"), texts("dinner is at 7"), text_turn("sent")]
+    )
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        assert device.sent == [(OWNER_HANDLE, "dinner is at 7")]
+        _wake, reply, call, result, last = await app.store.load(OWNER_HANDLE)
+    assert reply["content"] == "dinner is at 7"
+    assert call["tool_calls"][0]["id"] == result["tool_call_id"] == "t1"
+    assert result["content"] == TEXTED
+    assert last["content"] == "sent"
+    assert reminders(provider) == [False, True, False]
+
+
+async def test_an_empty_answer_is_silence_unless_the_backend_is_dead(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    empty: list[ProviderEvent] = [Completion(text="")]
+    provider = FakeProvider([empty, text_turn("nothing new"), empty, empty])
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        assert device.sent == []
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        [(_thread, error)] = device.sent
+    assert "empty reply" in error
+    assert reminders(provider) == [False, True, False, True]
+
+
+async def test_a_failed_send_is_an_error_and_counts_as_nothing_sent(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    class DeadPhone(CapturingAdapter):
+        async def send(self, thread_key: str, text: str) -> None:
+            raise RuntimeError("Messages is not running")
+
+    provider = FakeProvider([texts("hi"), text_turn("bye"), text_turn("bye")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        app.dispatcher.register(DeadPhone("imessage"))
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+    result = provider.calls[1][-1]["content"]
+    assert "error" in result and "Messages is not running" in result
+    assert reminders(provider) == [False, False, True]
+
+
+@pytest.mark.parametrize(
+    ("channel", "thread"),
+    [("web", "web:main"), ("cli", "cli:a"), ("imessage", STRANGER)],
+)
+async def test_the_tool_errors_in_every_other_thread(
+    tmp_path: Path, sock_path: Path, channel: str, thread: str
+) -> None:
+    provider = FakeProvider([texts("hi"), text_turn("bye")])
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        await app.dispatcher.handle(
+            Message(channel=channel, sender="system", thread_key=thread, text="go")
+        )
+        assert device.sent == []
+    assert "error: text_owner only works" in provider.calls[1][-1]["content"]
+    assert TEXT_OWNER_RULE not in provider.calls[0][0]["content"]
+    assert len(provider.calls) == 2  # and no reminder
+
+
+async def test_what_chief_itself_writes_still_reaches_the_phone(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    spends: list[ProviderEvent] = [Completion(text="hm", usage=Usage(cost=2.0))]
+    provider = FakeProvider([ProviderError("backend down"), spends])
+    async with running(tmp_path, sock_path, provider, budget_cap_usd=1.0) as (
+        app,
+        device,
+        _web,
+    ):
+
+        async def sent_by(text: str) -> str:
+            device.sent.clear()
+            await app.dispatcher.handle(
+                Message(
+                    channel="imessage",
+                    sender="owner",
+                    thread_key=OWNER_HANDLE,
+                    text=text,
+                )
+            )
+            return "\n".join(text for _thread, text in device.sent)
+
+        assert "backend down" in await sent_by("one")
+        folder = session_dir(OWNER_HANDLE)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / SETTINGS_FILE).write_text("model: [unclosed")
+        notices = await sent_by("two")
+        assert "[budget exhausted" in notices and SETTINGS_FILE in notices
+        assert "hm" not in notices.splitlines()
+        assert "not running this turn" in await sent_by("three")
+        assert "model" in await sent_by("/model")
+
+
+async def test_the_cockpit_frame_of_a_host_reply_is_not_marked_unsent(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([ProviderError("backend down")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        watcher = app.hub.listen(OWNER_HANDLE)
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        final = await next_frame(watcher, "final", OWNER_HANDLE)
+    assert "backend down" in final["text"] and "unsent" not in final

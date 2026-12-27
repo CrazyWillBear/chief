@@ -229,7 +229,6 @@ async def test_a_spawn_tool_profile_and_deny_shape_the_subagent_tools_through_bo
         "read_file",
         "load_skill",
         "approval_result",
-        "end_turn_silent",
     }
 
 

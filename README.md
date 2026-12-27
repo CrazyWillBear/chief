@@ -126,7 +126,7 @@ goes back out the channel it came in on.
 The agent loop is Chief's own, not a vendor SDK. The default tool set is small
 (`read_file`, `grep`, `write_file`, `edit_file`, `shell`, `restart`,
 `session`,
-`switch_model`, `end_turn_silent`, `monitor`, `schedule`, `load_skill`,
+`switch_model`, `text_owner`, `monitor`, `schedule`, `load_skill`,
 `spawn_agent`, `send_msg`); packages
 register anything else, and package install itself is document-driven through
 `shell` rather than a dedicated tool.

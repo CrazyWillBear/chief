@@ -15,15 +15,15 @@ from chief.agent.inbox import Injections, OnInterim
 from chief.agent.model_call import (
     OnDelta,
     assistant_message,
-    refuse_empty,
+    is_empty,
     stream_once,
 )
-from chief.agent.silent_tool import ACCEPTED, END_TURN_SILENT
+from chief.agent.text_owner import REMINDER, TEXT_OWNER, TEXTED
 from chief.agent.timestamps import tool_message
 from chief.hooks.context import TurnResult
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import CURRENT_TURN, Turn
-from chief.provider.base import Provider, ToolCall, Usage
+from chief.provider.base import Completion, Provider, ProviderError, ToolCall, Usage
 from chief.tools import ToolDispatcher
 
 # Fires as each requested tool call fires, so an observer can emit a name-only
@@ -79,6 +79,7 @@ async def run_turn(
     effort: str | None = None,
     undelivered: bool = False,
     start: int | None = None,
+    text_owner: bool = False,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
 
@@ -115,27 +116,39 @@ async def run_turn(
             model that text tagged ``not-delivered``.
         start: Index in ``messages`` of the message that started this turn;
             the last one by default.
+        text_owner: Only ``text_owner`` reaches the owner here: every message
+            is stored as unsent, and a turn about to end without one successful
+            call gets one :data:`REMINDER`. Neither the reminder nor a plain
+            text answer to it is stored or streamed, nor is an empty first
+            answer stored.
 
     Returns:
         The final text and summed usage, with what providers refused along
         the way; an error text on hitting the cap.
+
+    Raises:
+        ProviderError: The model answered with nothing at all, and again after
+            a reminder where one was due.
     """
     usage = Usage()
     last_prompt = 0
     seen_calls: dict[tuple[str, str], int] = {}
     turn = Turn(messages, max(0, len(messages) - 1) if start is None else start)
-    last_text = ""
+    reply = last_text = ""
     notes: list[str] = []
     rejected: str | None = None
 
+    answered = texted = reminded = False
+    reminder: list[dict[str, Any]] = []  # sent with the next call only
+
     def finish(
-        text: str, *, silent: bool = False, prompt_tokens: int = 0
+        text: str, *, from_host: bool = False, prompt_tokens: int = 0
     ) -> TurnResult:
         return TurnResult(
             text=text,
             usage=usage,
             last_prompt_tokens=prompt_tokens,
-            silent=silent,
+            from_host=from_host,
             notes=tuple(notes),
             rejected_effort=rejected,
         )
@@ -144,10 +157,11 @@ async def run_turn(
         completion = await stream_once(
             provider,
             model,
-            messages,
+            [*messages, *reminder],
             tools,
-            on_delta,
-            on_reasoning,
+            # Held back until it is clear whether the answer is kept.
+            _drop if reminder else on_delta,
+            None if reminder else on_reasoning,
             effort,
             undelivered,
         )
@@ -156,25 +170,44 @@ async def run_turn(
             # Refused once: the rest of the turn asks for the model's default.
             rejected, effort = completion.rejected_effort, None
         usage = usage + completion.usage
-        last_prompt = completion.usage.prompt_tokens
         if on_usage is not None:
             await on_usage(completion.usage)
-        if iteration == 0:
+        # A spent budget pays for no reminder, and the last iteration leaves no
+        # call to send one with.
+        can_remind = (
+            text_owner
+            and not (texted or reminded)
+            and iteration < max_iterations - 1
+            and not (stop is not None and stop())
+        )
+        nothing = not answered and is_empty(completion)
+        if nothing and not can_remind:
             # Answering a fresh message with nothing at all is a dead backend,
             # not a reply; raised after usage so a billed call is still counted.
-            refuse_empty(completion)
-        last_text = completion.text or last_text
-        message = assistant_message(completion)
-        messages.append(message)
-        if on_commit is not None:
-            await on_commit(message)
+            # Where a reminder can follow, silence may be meant: ask first.
+            raise ProviderError("the model returned an empty reply")
+        answered = answered or not nothing
+        dropped = nothing or (bool(reminder) and not completion.tool_calls)
+        if reminder and not dropped:
+            await _stream_held(completion, on_delta, on_reasoning)
+        reminder = []
+        if not dropped:
+            reply, last_text = completion.text, completion.text or last_text
+            last_prompt = completion.usage.prompt_tokens
+            message = assistant_message(completion, unsent=text_owner)
+            messages.append(message)
+            if on_commit is not None:
+                await on_commit(message)
         # Never take on the last iteration: the model could not see the text,
         # so leave it for the inbox's close to hand back for requeueing.
         inbox = injections if iteration < max_iterations - 1 else None
         if not completion.tool_calls:
             if inbox is None or not inbox.pending():
-                return finish(completion.text, prompt_tokens=last_prompt)
-            if on_interim is not None and completion.text:
+                if not can_remind:
+                    return finish(reply, prompt_tokens=last_prompt)
+                reminded, reminder = True, [REMINDER]
+                continue
+            if on_interim is not None and completion.text and not dropped:
                 await on_interim(completion.text)
         elif await _dispatch_calls(
             completion.tool_calls,
@@ -186,9 +219,7 @@ async def run_turn(
             on_tool,
             on_tool_result,
         ):
-            # Before the inbox is read: an owner message still waiting is
-            # handed back for its own turn rather than swallowed in silence.
-            return finish("", silent=True)
+            texted = True
         if inbox is not None:
             for user_message in await inbox.take():
                 messages.append(user_message)
@@ -197,7 +228,21 @@ async def run_turn(
             inbox.committed()
         if stop is not None and stop():
             return finish(last_text)
-    return finish("error: turn exceeded the tool-call iteration limit")
+    return finish("error: turn exceeded the tool-call iteration limit", from_host=True)
+
+
+async def _drop(text: str) -> None:
+    """Stream nothing."""
+
+
+async def _stream_held(
+    completion: Completion, on_delta: OnDelta, on_reasoning: OnDelta | None
+) -> None:
+    """Stream a kept answer that was held back while it was generated."""
+    if on_reasoning is not None and completion.reasoning:
+        await on_reasoning(completion.reasoning)
+    if completion.text:
+        await on_delta(completion.text)
 
 
 async def _dispatch_calls(
@@ -210,21 +255,14 @@ async def _dispatch_calls(
     on_tool: OnTool | None,
     on_tool_result: OnToolResult | None,
 ) -> bool:
-    """Run a tool batch; report whether it accepted ``end_turn_silent``."""
-    silent = False
+    """Run a tool batch; report whether it texted the owner."""
+    texted = False
     for call in calls:
         if on_tool is not None:
             await on_tool(call)
         key = (call.name, json.dumps(call.arguments, sort_keys=True))
-        # Checked first so a refused call is not counted as one that ran.
-        alone = call.name != END_TURN_SILENT or len(calls) == 1
-        seen_calls[key] = seen_calls.get(key, 0) + int(alone)
-        if not alone:
-            result = (
-                "error: call end_turn_silent alone, after you have seen every "
-                "other result"
-            )
-        elif seen_calls[key] > REPEAT_LIMIT:
+        seen_calls[key] = seen_calls.get(key, 0) + 1
+        if seen_calls[key] > REPEAT_LIMIT:
             result = (
                 f"error: this exact {call.name} call already ran "
                 f"{REPEAT_LIMIT} times this turn with identical arguments "
@@ -243,7 +281,7 @@ async def _dispatch_calls(
                 result = await tools.dispatch(call)
             finally:
                 CURRENT_TURN.reset(token)
-            silent = silent or (call.name, result) == (END_TURN_SILENT, ACCEPTED)
+            texted = texted or (call.name, result) == (TEXT_OWNER, TEXTED)
             if post_tool is not None:
                 result = await post_tool(call, result)
         message = tool_message(call.id, result)
@@ -252,4 +290,4 @@ async def _dispatch_calls(
             await on_commit(message)
         if on_tool_result is not None:
             await on_tool_result(call, result)
-    return silent
+    return texted

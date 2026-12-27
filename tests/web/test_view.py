@@ -81,6 +81,15 @@ def test_find_tool_call_none_when_call_id_unknown() -> None:
     assert find_tool_call(messages, "nope") is None
 
 
+def test_a_reply_that_was_sent_nowhere_is_marked() -> None:
+    sent = {"role": "assistant", "content": "before"}
+    unsent = {"role": "assistant", "content": "after", "unsent": True}
+    assert render_transcript([sent, unsent]) == [
+        {"role": "chief", "text": "before"},
+        {"role": "chief", "text": "after", "unsent": True},
+    ]
+
+
 def test_a_saved_hook_message_is_not_an_owner_row() -> None:
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": '<hook source="pkg">\nX\n</hook>', "hook": True},

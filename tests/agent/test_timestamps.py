@@ -529,7 +529,7 @@ async def test_an_imessage_polled_after_downtime_says_when_it_was_sent_and_read(
     harness.store.add_message(
         OWNER, "remind me in an hour", from_me=1, chat=OWNER, date=chat_db_date(sent)
     )
-    provider = FakeProvider([text_turn("will do")])
+    provider = FakeProvider([text_turn("will do"), text_turn("dropped")])
     dispatcher = Dispatcher(manager_for(provider, store))
     dispatcher.register(CapturingAdapter("imessage"))
     harness.on_deliver = lambda message: dispatcher.handle(message, fire_restart=False)
