@@ -1,5 +1,7 @@
 """``/squad``: the owner's commands over the squad service, on every channel."""
 
+import json
+
 from chief.adapters.base import Message
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
@@ -13,6 +15,14 @@ def _created(created: bool) -> str:
     return " (new session)" if created else ""
 
 
+def _members(text: str) -> list[str]:
+    """Split ``--members`` on commas, dropping blanks."""
+    members = [who.strip() for who in text.split(",") if who.strip()]
+    if not members:
+        raise SquadError("--members needs a value")
+    return members
+
+
 class SquadCommand:
     """Turns ``/squad ...`` into service calls and their results into replies."""
 
@@ -24,13 +34,14 @@ class SquadCommand:
         """
         self._squads = squads
         self._verbs = {
-            "list": Verb(self._list, "list", 0, 0),
+            "list": Verb(self._list, "list [--json]", 0, 0, {"json": False}),
             "new": Verb(
                 self._new,
-                "new [name] [--leader <session>] [--model <m>] [--effort <e>]",
+                "new [name] [--leader <session>] [--model <m>] [--effort <e>] "
+                "[--members <a,b>]",
                 0,
                 1,
-                {"leader": True, **_SEED},
+                {"leader": True, **_SEED, "members": True},
             ),
             "add": Verb(
                 self._add,
@@ -78,16 +89,25 @@ class SquadCommand:
         )
 
     async def _list(self, parsed: Parsed, message: Message) -> str:
+        squads = await self._squads.all()
+        if "json" in parsed.switches:
+            return json.dumps(
+                [
+                    {"name": s.name, "leader": s.leader, "members": list(s.members)}
+                    for s in squads
+                ]
+            )
         lines = []
-        for squad in await self._squads.all():
+        for squad in squads:
             members = ", ".join(map(short_name, squad.members)) or "none yet"
             leader = short_name(squad.leader)
-            lines.append(f"{squad.name}: led by {leader}; members: {members}")
+            lines.append(f"squad {squad.name}: led by {leader}; members: {members}")
         return "\n".join(lines) or "no squads"
 
     async def _new(self, parsed: Parsed, message: Message) -> str:
         name = parsed.words[0] if parsed.words else None
         model, effort = parsed.values.get("model"), parsed.values.get("effort")
+        members = _members(text) if (text := parsed.values.get("members")) else []
         channel = None
         if (leader := parsed.values.get("leader")) is None:
             if message.channel not in LEADER_CHANNELS:
@@ -98,10 +118,23 @@ class SquadCommand:
         squad = await self._squads.create(
             name, leader, channel=channel, model=model, effort=effort
         )
-        return (
+        seats = []
+        try:
+            for who in members:
+                seats.append(await self._squads.add(squad.name, who))
+        except SquadError:  # a bad member: undo the squad and the sessions it made
+            await self._squads.delete(squad.name, sessions=True)
+            raise
+        reply = (
             f"squad {squad.name} created, led by {short_name(squad.leader)}"
             f"{_created(squad.leader_made)}"
         )
+        if seats:
+            joined = ", ".join(
+                short_name(seat.thread_key) + _created(seat.created) for seat in seats
+            )
+            reply += f"; members: {joined}"
+        return reply
 
     async def _add(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
