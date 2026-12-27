@@ -86,7 +86,7 @@ async def drive(
                     await deps.budget.record(f"subagent:{run.agent.name}", usage.cost)
                 await spend.on_usage(usage)
 
-            def stop(spend: SpendStop = spend) -> bool:
+            async def stop(spend: SpendStop = spend) -> bool:
                 return run.finished_result is not None or spend.stop()
 
             if model is None:

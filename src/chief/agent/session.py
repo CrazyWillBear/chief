@@ -565,6 +565,10 @@ class Session:
         if not opening or opening[0].get(INJECTED_KEY):
             start -= 1
         spend = SpendStop(status)
+
+        async def stop() -> bool:
+            return spend.stop()
+
         try:
             result = await run_turn(
                 provider=self._provider,
@@ -582,7 +586,7 @@ class Session:
                 injections=self._inbox,
                 on_interim=on_interim,
                 on_reasoning=on_reasoning,
-                stop=spend.stop,
+                stop=stop,
                 on_usage=spend.on_usage,
                 effort=self.effort,
                 undelivered=unstreamed(self._origin_channel),

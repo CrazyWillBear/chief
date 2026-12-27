@@ -347,17 +347,41 @@ async def test_stop_ends_the_turn_after_the_tool_batch_without_a_model_call() ->
     call = ToolCall(id="c1", name="echo", arguments={"text": "hi"})
     provider = FakeProvider([[Completion(text="wrapping up", tool_calls=(call,))]])
     messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+
+    async def stop() -> bool:
+        return bool(messages[-1]["role"] == "tool")
+
     result = await run_turn(
         provider=provider,
         model="m",
         messages=messages,
         tools=echo_registry(),
         on_delta=DeltaSink(),
-        stop=lambda: True,
+        stop=stop,
     )
     assert result.text == "wrapping up"
     assert len(provider.calls) == 1
     assert messages[-1]["role"] == "tool"
+
+
+async def test_a_stop_already_set_makes_no_model_call() -> None:
+    provider = FakeProvider([text_turn("never sent")])
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+
+    async def stop() -> bool:
+        return True
+
+    result = await run_turn(
+        provider=provider,
+        model="m",
+        messages=messages,
+        tools=echo_registry(),
+        on_delta=DeltaSink(),
+        stop=stop,
+    )
+    assert provider.calls == []
+    assert result.text == ""
+    assert messages == [{"role": "user", "content": "go"}]
 
 
 async def test_end_turn_silent_ends_the_turn_with_nothing_to_send() -> None:
