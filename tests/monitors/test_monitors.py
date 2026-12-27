@@ -298,13 +298,19 @@ async def test_one_request_screens_and_judges_every_monitor(rig: Rig) -> None:
     assert rig.judge.models == [], "TypeSafe answered the judges"
 
 
-async def test_judges_fall_back_to_the_model_when_typesafe_fails(rig: Rig) -> None:
+@pytest.mark.parametrize("instruction", ["Is it about rent?", None])
+async def test_judges_fall_back_to_the_model_when_typesafe_fails(
+    rig: Rig, instruction: str | None
+) -> None:
     client, _ = typesafe_stub(lambda state, questions: 429)
     # The screen's fallback says CLEAN, then the judge says YES.
     rig.start(says("CLEAN", "YES"), typesafe=client, screened=True)
-    await rig.add(JUDGE)
+    # A classifier the owner wrote carries its own question.
+    asked = {"instruction": instruction} if instruction else {}
+    await rig.add({**UNSCOPED, "scope": {"sender": STRANGER}, **asked})
     await rig.hears("urgent?")
     assert rig.judge.models == ["haiku", "judge-model"]
+    assert ("Is it about rent?" in str(rig.judge.calls[1])) is bool(instruction)
     assert "urgent?" in rig.wakes[0].text
 
 
