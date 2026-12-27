@@ -7,6 +7,7 @@ checkout.
 """
 
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Collection, Mapping
@@ -132,12 +133,30 @@ def _seed_tree(
             f"{source_name}/{relative.as_posix()}",
             shipped_as,
         ):
-            if kept is not None:
+            # A package's install.sh pins ``model:``; that alone is not an edit.
+            if not _differs_only_in_model(target, original) and kept is not None:
                 kept.append((shipped_as, original))
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(original, target)
         seeded.append(shipped_as)
+
+
+_MODEL_LINE = re.compile(r"^model:.*$", re.MULTILINE)
+
+
+def _differs_only_in_model(copy: Path, shipped: Path) -> bool:
+    """Tell whether two classifier files differ only in their first ``model:``."""
+
+    def unpinned(path: Path) -> str | None:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return None
+        return _MODEL_LINE.sub("model:", text, count=1)
+
+    text = unpinned(copy)
+    return text is not None and text == unpinned(shipped)
 
 
 def _shipped_before(code: Path, copy: Path, *paths: str) -> bool:

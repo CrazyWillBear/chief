@@ -170,6 +170,40 @@ def test_seeding_keeps_an_edited_package_classifier_and_reports_it(
     assert kept == [("classifiers/j.md", code / "packages/p/classifiers/j.md")]
 
 
+def test_a_classifier_pinned_to_a_model_on_the_current_version_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    """A package's install.sh rewrites ``model:``; that alone is not an edit."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "packages/p/classifiers/j.md", "model: a\ncurrent\n")
+    pinned = "model: openai/gpt-4.1-nano\ncurrent\n"
+    _write(home / "classifiers/j.md", pinned)
+    kept: list[tuple[str, Path]] = []
+
+    assert seed_instance(code, home, packages=("p",), kept=kept) == []
+    assert (home / "classifiers/j.md").read_text() == pinned
+    assert kept == []
+
+
+def test_a_classifier_pinned_to_a_model_on_an_older_version_is_kept(
+    tmp_path: Path,
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "packages/p/classifiers/j.md", "model: a\nolder\n")
+    _commit(code, "packages/p/classifiers/j.md", "model: a\ncurrent\n")
+    pinned = "model: openai/gpt-4.1-nano\nolder\n"
+    _write(home / "classifiers/j.md", pinned)
+    kept: list[tuple[str, Path]] = []
+
+    assert seed_instance(code, home, packages=("p",), kept=kept) == []
+    assert (home / "classifiers/j.md").read_text() == pinned
+    assert kept == [("classifiers/j.md", code / "packages/p/classifiers/j.md")]
+
+
 def test_packages_not_listed_or_without_classifiers_seed_nothing(
     tmp_path: Path,
 ) -> None:
