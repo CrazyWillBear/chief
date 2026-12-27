@@ -137,7 +137,7 @@ def approval_parker(
     ) -> Parked:
         send = cards.sender(ctx, notice)
         card = await cards.approvals.park(ctx.thread_key, question, send)
-        outcomes.parked(ctx.thread_key, card.id)
+        outcomes.parked(card)
         task = asyncio.create_task(follow_up(ctx, card, settle))
         follow_ups.add(task)
         task.add_done_callback(follow_ups.discard)

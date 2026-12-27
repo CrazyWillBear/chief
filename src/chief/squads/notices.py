@@ -90,9 +90,14 @@ class StopNotices:
 
     def _open_items(self, thread_key: str) -> list[str]:
         items: list[str] = []
+        # Read now: a held call the leader has escalated is waiting on the owner.
         cards = self._outcomes.waiting(thread_key)
-        if cards:
-            items.append("waiting for approval " + ", ".join(f"#{n}" for n in cards))
+        held = [f"#{card.id}" for card in cards if card.held]
+        asked = [f"#{card.id}" for card in cards if not card.held]
+        if held:
+            items.append("held call " + ", ".join(held))
+        if asked:
+            items.append("waiting for approval " + ", ".join(asked))
         # Ending ones too: until its result is saved, unread mail can't show it.
         if self._pool.live(thread_key, ending=True):
             items.append("subagents still running")

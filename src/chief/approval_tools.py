@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from chief.agent.model_call import assistant_message
 from chief.agent.timestamps import tool_message
-from chief.approvals import ApprovalBroker
+from chief.approvals import ApprovalBroker, Card
 from chief.gate_held import held_still_pending
 from chief.gate_outcomes import Outcome, card_still_pending
 from chief.provider.base import Completion, ToolCall, ToolSpec
@@ -69,17 +69,16 @@ class CardOutcomes:
         # ponytail: unbounded per process; cap or evict if cards ever run to
         # the thousands between restarts.
         self._texts: dict[int, tuple[str, str]] = {}
-        # Parked cards with no outcome yet, by card number, to their thread.
-        self._open: dict[int, str] = {}
+        # Parked cards with no outcome yet, by card number.
+        self._open: dict[int, Card] = {}
 
-    def parked(self, thread_key: str, card_id: int) -> None:
+    def parked(self, card: Card) -> None:
         """Note that a thread's turn is waiting on a card.
 
         Args:
-            thread_key: The thread whose call is parked.
-            card_id: The card's number.
+            card: The parked card, held or not.
         """
-        self._open[card_id] = thread_key
+        self._open[card.id] = card
 
     def settled(self, card_id: int) -> None:
         """Note that a card has no outcome to wait for any more.
@@ -89,16 +88,19 @@ class CardOutcomes:
         """
         self._open.pop(card_id, None)
 
-    def waiting(self, thread_key: str) -> list[int]:
+    def waiting(self, thread_key: str) -> list[Card]:
         """List the parked cards of a thread that have no outcome yet.
 
         Args:
             thread_key: The thread asking.
 
         Returns:
-            The card numbers, sorted.
+            The cards, oldest first.
         """
-        return sorted(c for c, owner in self._open.items() if owner == thread_key)
+        return sorted(
+            (card for card in self._open.values() if card.thread_key == thread_key),
+            key=lambda card: card.id,
+        )
 
     def record(self, thread_key: str, card_id: int, text: str) -> None:
         """Remember how a card closed.

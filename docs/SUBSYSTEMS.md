@@ -697,10 +697,12 @@ with no card, so an action that needs the owner must raise its own. See "Held ca
 message from `chief`, saved as peer mail with the member's final text (cut at 2,000
 characters). It is owed only when the member has read something from the leader since
 the leader last heard from it: mail, or a board post of the leader's that woke the
-member. The leader hears from the member by a message, a notice, or any post of the
-member's. It is not sent while an outcome is queued or the member has unread mail.
-A stop with work still open (a card unanswered, a subagent running or its result not
-saved yet) says what it waits on; it is not the final report, which is `finished` or
+member. The leader hears from the member by a message or any post of the member's, or
+by a notice for the same open work. It is not sent while an outcome is queued or the
+member has unread mail.
+A stop with work still open says what it waits on: `held call #N` for a call the
+check held (no card yet), `waiting for approval #N` for a card the owner has not
+answered, `subagents still running`. It is not the final report, which is `finished` or
 `error` and comes when that work clears.
 
 **Members are view-only, and a squad's edge is closed.** `SquadView` (`view.py`)

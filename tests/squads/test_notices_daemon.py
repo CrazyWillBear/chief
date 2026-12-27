@@ -10,6 +10,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 
 from chief.adapters.base import SYSTEM, Message
@@ -20,6 +21,7 @@ from chief.provider.base import ProviderError
 from tests.boot.test_app import DAILY_CHECKIN
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, called, killed, mail_in, rebooted
+from tests.squads.test_held_calls import ASKED, escalate, tripping
 from tests.squads.test_squad_cards import press, wake, web_squad
 from tests.subagents.test_subagents_async import AGENT_MD, SPAWN_PASSES, SUB_PROMPT
 
@@ -47,7 +49,11 @@ async def notices(app: App) -> list[str]:
             .where(PeerMessageRow.recipient == LEAD)
             .order_by(PeerMessageRow.created_at)
         )
-        return [row.text for row in rows if "from chief]" in row.text]
+        return [
+            row.text
+            for row in rows
+            if "from chief]" in row.text and row.sender != "chief"
+        ]
 
 
 async def test_one_leader_message_and_one_member_turn_send_one_notice(
@@ -412,3 +418,33 @@ async def test_a_leaders_post_that_did_not_wake_the_member_owes_it_nothing(
 
         assert "fyi" in (await mail_in(app, MEMBER))[0]["content"]
         assert await notices(app) == []
+
+
+async def test_a_stopped_member_with_a_held_call_says_it_is_held(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with tripping(
+        tmp_path, sock_path, monkeypatch, [text_turn("noted") for _ in range(8)]
+    ) as box:
+        await box.lead_says()
+
+        [notice] = await notices(box.app)
+        assert "Member web:a stopped: held call #1." in notice
+
+
+async def test_a_held_call_escalated_before_its_turn_stops_reads_as_waiting(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = asyncio.Event()
+    async with tripping(
+        tmp_path, sock_path, monkeypatch, [text_turn("noted") for _ in range(8)]
+    ) as box:
+        box.provider.route("held (#1)", [text_turn("carrying on")], hold=release)
+        turn = asyncio.create_task(box.lead_says())
+        await called(box.provider, "held (#1)")
+        await escalate(box.app, LEAD, **ASKED)
+        release.set()
+        await turn
+
+        [notice] = await notices(box.app)
+        assert "Member web:a stopped: waiting for approval #1." in notice
