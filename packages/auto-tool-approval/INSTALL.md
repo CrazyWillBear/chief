@@ -12,9 +12,10 @@ safety floor and `gate.always_ask` (always a card), what core allows outright,
 approved and `read_only` tools. Off by default.
 
 1. Run `bash <pkg>/install.sh` with the `shell` tool. It
-   copies `classifiers/tool-approval.md` (never over an existing one) and
-   records the install. An existing copy is never overwritten: to move a box
-   onto a newer prompt, the owner replaces `classifiers/tool-approval.md` by
+   copies `classifiers/tool-approval.md` when it is missing and records the
+   install. From then on boot keeps an unedited copy current: a newer shipped
+   prompt replaces it. An edited copy is kept, and the owner is told once in the
+   primary thread that it is out of date; the owner merges the new prompt in by
    hand (`classifiers/` is a floor path).
 2. Optional: set a `models.approval` entry in `config.yaml` for the fallback
    model the judge uses when TypeSafe is unavailable. Without it the judge
@@ -30,8 +31,9 @@ judge reads the owner's recent messages, and what the owner asked for is no risk
 
 **Too strict or too loose?** Each check in `classifiers/tool-approval.md` has its
 own `threshold` (0 to 1, shipped at 0.85). Raise it to be asked less about that
-risk, lower it to be asked more; the next call uses it, with no restart. The file
-is a floor path, so chief's edits to it always raise a card. A malformed `checks`
+risk, lower it to be asked more; the next call uses it, with no restart. An edited
+copy, thresholds included, is kept across updates; boot tells the owner once when
+the shipped prompt has moved on. The file is a floor path, so chief's edits to it always raise a card. A malformed `checks`
 list cards every call until it is fixed. Thresholds only apply with a TypeSafe
 key; without one a model names the risks outright.
 

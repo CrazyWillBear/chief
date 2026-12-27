@@ -9,7 +9,7 @@ checkout.
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from chief.gitrun import run_git
@@ -66,8 +66,13 @@ def enter_home() -> Path:
     return home
 
 
-def seed_instance(code: Path, home: Path) -> list[str]:
-    """Lay out the instance and copy in core's skills, classifiers and agents.
+def seed_instance(
+    code: Path,
+    home: Path,
+    packages: Collection[str] = (),
+    kept: list[tuple[str, Path]] | None = None,
+) -> list[str]:
+    """Lay out the instance and copy in core's and the packages' classifiers.
 
     An existing file may be chief's own edit, so it is overwritten only when it
     is byte for byte an older version core shipped: nobody edited that, and it
@@ -76,6 +81,11 @@ def seed_instance(code: Path, home: Path) -> list[str]:
     Args:
         code: The checkout holding the source copies.
         home: The instance directory.
+        packages: Bundled packages installed here; their ``classifiers/`` are
+            seeded like core's.
+        kept: Collects ``(instance-relative path, shipped copy)`` for each
+            package classifier left alone because it was edited; None skips
+            the report.
 
     Returns:
         The instance-relative paths of the files copied.
@@ -84,29 +94,50 @@ def seed_instance(code: Path, home: Path) -> list[str]:
         (home / name).mkdir(parents=True, exist_ok=True, mode=mode)
     seeded: list[str] = []
     for source_name, target_name in _SEEDS:
-        source = code / source_name
-        # File by file: a skill dir that lost its SKILL.md still needs seeding.
-        for original in sorted(source.rglob("*")):
-            relative = original.relative_to(source)
-            # The top-level README documents the source side only.
-            if not original.is_file() or relative == Path("README.md"):
-                continue
-            target = home / target_name / relative
-            if target.exists() and (
-                target.read_bytes() == original.read_bytes()
-                # The second path is where these were tracked before the move.
-                or not _shipped_before(
-                    code,
-                    target,
-                    f"{source_name}/{relative.as_posix()}",
-                    f"{target_name}/{relative.as_posix()}",
-                )
-            ):
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(original, target)
-            seeded.append(f"{target_name}/{relative.as_posix()}")
+        _seed_tree(code, home, source_name, target_name, seeded, None)
+    for name in packages:
+        _seed_tree(
+            code, home, f"packages/{name}/classifiers", "classifiers", seeded, kept
+        )
     return seeded
+
+
+def _seed_tree(
+    code: Path,
+    home: Path,
+    source_name: str,
+    target_name: str,
+    seeded: list[str],
+    kept: list[tuple[str, Path]] | None,
+) -> None:
+    """Copy a checkout dir's files into the instance where missing or stale.
+
+    A checkout dir that is not there seeds nothing.
+    """
+    source = code / source_name
+    # File by file: a skill dir that lost its SKILL.md still needs seeding.
+    for original in sorted(source.rglob("*")):
+        relative = original.relative_to(source)
+        # The top-level README documents the source side only.
+        if not original.is_file() or relative == Path("README.md"):
+            continue
+        target = home / target_name / relative
+        shipped_as = f"{target_name}/{relative.as_posix()}"
+        if target.exists() and target.read_bytes() == original.read_bytes():
+            continue
+        if target.exists() and not _shipped_before(
+            code,
+            target,
+            # The second path is where these were tracked before the move.
+            f"{source_name}/{relative.as_posix()}",
+            shipped_as,
+        ):
+            if kept is not None:
+                kept.append((shipped_as, original))
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(original, target)
+        seeded.append(shipped_as)
 
 
 def _shipped_before(code: Path, copy: Path, *paths: str) -> bool:

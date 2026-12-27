@@ -397,8 +397,8 @@ point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 `CHIEF_CODE`; the instance dir is not a uv project, so commands run there name
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 `skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
-and `core-agents/`: where a file is missing, or is still an unedited older
-version of core's. `core-sessions/` is not boot-seeded: it is read when a new
+and `core-agents/`, and each installed bundled package's `classifiers/`: where a
+file is missing, or is still an unedited older version of its source's. `core-sessions/` is not boot-seeded: it is read when a new
 iMessage thread is created (see `sessions/<thread>/` under `data/`).
 
 ### `data/` — all daemon-written

@@ -365,9 +365,10 @@ Reach for `classifier` before `provider` for any categorical judgement: it is
 the same primitive monitors use, so you get label validation and retries, and —
 the point — the prompt lives in an owner-editable `classifiers/<name>.md`
 instead of a string constant inside your package. Ship the definition in your
-package and have `install.sh` copy it into `classifiers/` without overwriting an
-existing file. `obsidian-memory`'s `memory-relevance` gate is the worked
-example.
+package and have `install.sh` copy it into `classifiers/` when it is missing.
+Boot then replaces an unedited older copy with the shipped one; an edited copy is
+kept, and the owner is told once that it is out of date. `obsidian-memory`'s
+`memory-relevance` gate is the worked example.
 
 `TurnContext` carries `user_text`, `messages` (the transcript *before* the
 incoming turn, as a model is sent it: user and tool content lead with their

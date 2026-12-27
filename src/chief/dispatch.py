@@ -462,6 +462,20 @@ class Dispatcher:
             self.tapped(thread_key, frame)
         await self._run_owed(message, ticket, session=session)
 
+    async def record_notice(self, channel: str, thread_key: str, text: str) -> bool:
+        """Record a notice from chief in a thread, between its turns.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to record the notice in.
+            text: The notice's text.
+
+        Returns:
+            True once recorded; False when a tool call is still unanswered.
+        """
+        session = await self._manager.get_or_create(thread_key, channel)
+        return await session.record_notice(text)
+
     async def wake_mail(self, channel: str, thread_key: str) -> None:
         """Run a turn on a thread's unread mail; do nothing if it has none.
 

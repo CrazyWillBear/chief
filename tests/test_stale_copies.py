@@ -1,0 +1,218 @@
+"""The owner is told once about an edited classifier the release did not update."""
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+
+from chief.agent.manager import SessionManager
+from chief.config import Config
+from chief.daemon import App
+from chief.dispatch import Dispatcher
+from chief.entrypoint import tell_after_resumes
+from chief.persistence.store import MessageStore
+from chief.stale_copies import report_stale_copies
+from tests.fakes import CapturingAdapter, FakeProvider
+from tests.test_dispatch import make_manager
+
+NOTICE = (
+    "`classifiers/tool-approval.md` differs from the shipped copy, so this release "
+    "did not update it. Compare it with the shipped copy in the package and merge "
+    "by hand."
+)
+
+
+def _app(
+    store: MessageStore, web: CapturingAdapter, manager: SessionManager | None = None
+) -> App:
+    """A daemon-shaped app over the real session manager and dispatcher."""
+    dispatcher = Dispatcher(manager or make_manager(FakeProvider([]), store))
+    dispatcher.register(web)
+    return cast(App, SimpleNamespace(config=Config(), dispatcher=dispatcher))
+
+
+def _kept(tmp_path: Path, text: str) -> list[tuple[str, Path]]:
+    shipped = tmp_path / "shipped" / "tool-approval.md"
+    shipped.parent.mkdir(exist_ok=True)
+    shipped.write_text(text)
+    return [("classifiers/tool-approval.md", shipped)]
+
+
+async def test_an_edited_classifier_is_reported_once_and_recorded(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+
+    await report_stale_copies(app, tmp_path, kept)
+
+    assert web.sent == [("web:main", NOTICE)]
+    history = await store.load("web:main")
+    assert [(m["role"], m["content"]) for m in history] == [("assistant", NOTICE)]
+
+
+async def test_the_same_shipped_file_is_not_reported_again(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+    await report_stale_copies(app, tmp_path, kept)
+
+    await report_stale_copies(app, tmp_path, kept)
+
+    assert len(web.sent) == 1
+    assert len(await store.load("web:main")) == 1
+
+
+async def test_a_changed_shipped_file_is_reported_again(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+    await report_stale_copies(app, tmp_path, kept)
+
+    kept[0][1].write_text("shipped v2\n")
+    await report_stale_copies(app, tmp_path, kept)
+
+    assert [text for _, text in web.sent] == [NOTICE, NOTICE]
+
+
+async def test_a_notice_that_cannot_be_recorded_is_retried_next_time(
+    tmp_path: Path, store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+    real_append = store.append
+
+    async def disk_full(thread_key: str, messages: list[dict[str, Any]]) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "append", disk_full)
+    await report_stale_copies(app, tmp_path, kept)
+    assert web.sent == []
+
+    monkeypatch.setattr(store, "append", real_append)
+    await report_stale_copies(app, tmp_path, kept)
+    assert len(web.sent) == 1
+
+
+async def test_a_notice_waits_while_a_cached_thread_has_an_unanswered_call(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    # A turn that failed after its call was stored leaves the call unanswered in
+    # a session that is already cached, so no boot-time repair ran. A notice
+    # between the call and its result would break every later turn.
+    call = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "x", "arguments": "{}"},
+    }
+    manager = make_manager(FakeProvider([]), store)
+    await manager.get_or_create("web:main", "web")
+    await store.append(
+        "web:main", [{"role": "assistant", "content": "", "tool_calls": [call]}]
+    )
+    web = CapturingAdapter("web")
+    app = _app(store, web, manager)
+    kept = _kept(tmp_path, "shipped v1\n")
+
+    await report_stale_copies(app, tmp_path, kept)
+
+    assert web.sent == []
+    assert not (tmp_path / "stale-copies.json").exists()
+    assert len(await store.load("web:main")) == 1
+
+    await store.append(
+        "web:main",
+        [{"role": "tool", "tool_call_id": "c1", "content": "error: interrupted"}],
+    )
+    await report_stale_copies(app, tmp_path, kept)
+
+    history = await store.load("web:main")
+    assert [m["role"] for m in history] == ["assistant", "tool", "assistant"]
+    assert history[-1]["content"] == NOTICE
+    assert web.sent == [("web:main", NOTICE)]
+
+
+async def test_a_notice_waits_for_a_running_turn(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    manager = make_manager(FakeProvider([]), store)
+    session = await manager.get_or_create("web:main", "web")
+    app = _app(store, web, manager)
+    kept = _kept(tmp_path, "shipped v1\n")
+
+    async with session.lock:
+        telling = asyncio.create_task(report_stale_copies(app, tmp_path, kept))
+        await asyncio.sleep(0.05)
+        assert await store.load("web:main") == []
+
+    await telling
+    assert [m["content"] for m in await store.load("web:main")] == [NOTICE]
+
+
+async def test_the_notice_follows_the_resumed_turns(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+    gate = asyncio.Event()
+
+    async def resumed_turn() -> None:
+        await gate.wait()
+        await store.append("web:main", [{"role": "assistant", "content": "the reply"}])
+
+    resuming = [asyncio.create_task(resumed_turn())]
+    telling = asyncio.create_task(tell_after_resumes(app, tmp_path, kept, resuming))
+    await asyncio.sleep(0.05)
+    assert web.sent == []
+    assert await store.load("web:main") == []
+
+    gate.set()
+    await telling
+    history = await store.load("web:main")
+    assert [m["content"] for m in history] == ["the reply", NOTICE]
+
+
+async def test_a_notice_still_waiting_at_shutdown_is_never_written(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+    gate = asyncio.Event()
+
+    async def resumed_turn() -> None:
+        await gate.wait()
+        await store.append("web:main", [{"role": "assistant", "content": "the reply"}])
+
+    resuming = [asyncio.create_task(resumed_turn())]
+    telling = asyncio.create_task(tell_after_resumes(app, tmp_path, kept, resuming))
+    await asyncio.sleep(0.05)
+
+    # Shutdown order: the notice first, so a cancelled resume never lets it in.
+    telling.cancel()
+    resuming[0].cancel()
+    await asyncio.wait({telling, *resuming})
+
+    assert web.sent == []
+    assert await store.load("web:main") == []
+
+
+async def test_nothing_kept_touches_nothing(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+
+    await report_stale_copies(_app(store, web), tmp_path, [])
+
+    assert web.sent == []
+    assert not (tmp_path / "stale-copies.json").exists()

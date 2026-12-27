@@ -336,7 +336,8 @@ core skill into `skills/` when it is missing, and replaces a copy that is still
 byte for byte an older version core shipped (read from the checkout's git
 history). An edited copy is never overwritten; delete it to take core's again.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
-same way.
+same way, and so are installed bundled packages' `classifiers/`: an edited copy
+is kept, and the owner is told once in the primary thread that it is out of date.
 
 ### Autonomy and the schedule
 
