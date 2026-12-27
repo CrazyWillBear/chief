@@ -992,3 +992,45 @@ async def test_a_squads_page_stays_blank_and_locked_when_its_read_fails(
     assert reply.ok
     await _expect_docs_page(page)
     await expect(page.locator("#sp-limit")).to_have_value("7")
+
+
+async def test_a_proxy_saved_late_leaves_the_next_squads_page_alone(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A squad's save that ends once another's page is open never fills that page."""
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    await _squads(app).insert("docs", "web:gamma", made=False)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = asyncio.Event(), asyncio.Event()
+
+    async def hold_save(route: Route) -> None:
+        if route.request.method == "POST" and not save.is_set():
+            saving.set()
+            await save.wait()
+        await route.continue_()
+
+    await page.route(lambda url: url.endswith("/proxy"), hold_save)
+    proxy, submit = page.locator("#sp-proxy"), page.locator("#sp-proxy-form button")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await proxy.select_option("web:main")
+    await submit.click()
+    await asyncio.wait_for(saving.wait(), 5)
+
+    await _squad(page, "docs").locator(".squad-name").click()
+    await expect(page.locator("#sp-members")).to_contain_text("gamma")
+    await expect(proxy).to_be_visible()
+    await expect(proxy).to_have_value("")
+    async with page.expect_response(lambda r: r.url.endswith("/proxy")):
+        save.set()
+    # A round trip of the page's own, so what the late save started has ended.
+    await page.locator("#sp-limit").fill("5")
+    async with page.expect_response(lambda r: r.url.endswith("/squads/limit")):
+        await page.locator("#sp-limit-form button").click()
+
+    async with page.expect_response(lambda r: r.url.endswith("/proxy")):
+        await submit.click()
+    assert await _squads(app).proxies() == {"web:beta": "web:main"}
+    await expect(proxy).to_have_value("")

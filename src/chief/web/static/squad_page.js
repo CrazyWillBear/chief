@@ -286,12 +286,14 @@ async function saveTask(e){
 }
 
 /* a page form's save: a refusal's text is shown and what was typed is kept; a save
-   empties the form and reads the squad again */
+   empties the form and reads the squad again. True when it saved and that squad's page
+   is still open */
 async function savePage(form, path, body){
   const name = state.page;
   const reason = await postJSON(path, body);
   if (reason){ notice(reason, "bad"); return false; }
-  if (state.page === name){ form.reset(); refreshPage(); }
+  if (state.page !== name) return false;
+  form.reset(); refreshPage();
   return true;
 }
 
