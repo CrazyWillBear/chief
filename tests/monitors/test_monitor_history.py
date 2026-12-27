@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.adapters.base import Message
 from chief.bus import Event, EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.contacts import Roster
@@ -18,7 +19,7 @@ from chief.persistence.db import make_session_factory
 from chief.screen import Screen
 from tests.adapters.test_imessage import FakeStore
 from tests.fakes import FakeProvider, typesafe_stub
-from tests.monitors.test_monitors import REPO, WakeSink, ts_reply
+from tests.monitors.test_monitors import REPO, ts_reply
 
 OWNER, HENRY, BRADY = "+15550000001", "+15550000002", "+15550000003"
 GC = "chat123"
@@ -68,6 +69,14 @@ class FakeHistory:
 
     def photos(self, store: str, line: Line) -> tuple[str, ...]:
         return (f"/stash/{line.id}.jpg",) if line.owner_photos else ()
+
+
+class WakeSink:
+    def __init__(self) -> None:
+        self.messages: list[Message] = []
+
+    async def __call__(self, message: Message) -> None:
+        self.messages.append(message)
 
 
 def roster(tmp_path: Path) -> Roster:
