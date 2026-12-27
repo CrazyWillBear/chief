@@ -299,3 +299,42 @@ async def test_overlapping_sweeps_tell_the_leader_once(
     await asyncio.gather(tasks.sweep(), tasks.sweep())
     [note] = await store.unread_mail(LEAD)
     assert "unassigned from #1" in note.text
+
+
+@pytest.mark.parametrize(
+    "close",
+    [TaskChange(status="done", result="sketch"), TaskChange(status="cancelled")],
+)
+async def test_reopening_a_task_never_wakes_an_assignee_who_left(
+    site: None,
+    tasks: TaskBoard,
+    squads: SquadService,
+    router: FakeRouter,
+    store: MessageStore,
+    close: TaskChange,
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await tasks.update(LEAD, 1, close)
+    await squads.remove("site", "a")
+    woken = list(router.woken)
+    assert await tasks.update(LEAD, 1, TaskChange(status="todo")) == "#1 is now todo."
+    assert router.woken == woken
+    assert len(await store.unread_mail(A)) == 1  # only the go from when A was assigned
+    await tasks.sweep()
+    assert await tasks.listing(LEAD) == "#1 [todo] draft"
+    [note] = await store.unread_mail(LEAD)
+    assert "a left the squad, so they're unassigned from #1" in note.text
+
+
+async def test_a_dependent_released_after_its_assignee_left_wakes_nobody(
+    site: None, tasks: TaskBoard, squads: SquadService, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    await tasks.create(LEAD, TaskChange(name="review", assignees=(A,), depends_on=(1,)))
+    await squads.remove("site", "a")
+    reply = await tasks.update(LEAD, 1, TaskChange(status="done", result="sketch"))
+    assert reply == "#1 is now done. #2 is ready; nobody is assigned to it."
+    assert await store.unread_mail(A) == []
+    await tasks.sweep()
+    [note] = await store.unread_mail(LEAD)
+    assert "a left the squad, so they're unassigned from #2" in note.text

@@ -149,8 +149,12 @@ class TaskBoard:
             if after == before:
                 return "nothing changed."
             target = max(after) if number is None else number
+            # Judged as the members see the board: an assignee who has left is
+            # neither woken nor named here, and the sweep below drops them.
+            seen_before = _members_only(squad, before)
+            seen_after = _members_only(squad, after)
             stored, wakes = await self._mail(
-                squad, actor, before, after, target, change
+                squad, actor, seen_before, seen_after, target, change
             )
             await self._store.save(
                 squad.id, [replace(t, reminded=False) for t in after.values()], stored
@@ -162,7 +166,7 @@ class TaskBoard:
                 await self._messenger.announce(row.sender, row.id, [row.recipient])
                 or warning
             )
-        reply = outcome(before, after, target)
+        reply = outcome(seen_before, seen_after, target)
         return f"{reply}\n{warning}" if warning and actor is not None else reply
 
     async def _mail(
@@ -276,6 +280,17 @@ def _gone(squad: Squad, task: SquadTask) -> list[str]:
     if not task.open:
         return []
     return [key for key in task.assignees if key not in squad.members]
+
+
+def _members_only(squad: Squad, board: Mapping[int, SquadTask]) -> dict[int, SquadTask]:
+    """The board with departed assignees dropped from every task."""
+    return {
+        number: replace(
+            task,
+            assignees=tuple(key for key in task.assignees if key in squad.members),
+        )
+        for number, task in board.items()
+    }
 
 
 def board_row(sender: str, to: str, text: str, label: str) -> PeerMessageRow:
