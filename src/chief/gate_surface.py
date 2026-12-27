@@ -17,6 +17,7 @@ from chief.approvals import Answer, Approval, Card, Settled
 from chief.card_surface import CardSurface
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import Announce, AskApproval, ParkApproval, Settle
+from chief.gate_cards import Parked
 from chief.policy import Audience
 from chief.tools import ToolContext
 
@@ -92,7 +93,8 @@ def approval_parker(
     The card reaches the owner as :func:`approval_asker`'s does. When it closes,
     the call is settled, its outcome recorded for ``approval_result`` and
     delivered into the calling thread (a subagent's card: its parent's) as a
-    synthetic tool result, never as a message the owner could have typed.
+    synthetic tool result, never as a message the owner could have typed. A held
+    card that closes was never on a page, and its leader is told if it expired.
 
     Args:
         cards: Shows the card to the owner.
@@ -100,7 +102,7 @@ def approval_parker(
         deliver: Stores the outcome pair in the thread and runs the turn it owes.
 
     Returns:
-        An async callable that parks a card and returns its number.
+        An async callable that parks a card; see ``gate_cards.ParkApproval``.
     """
     # Referenced here so a follow-up isn't collected while its card is open.
     follow_ups: set[asyncio.Task[None]] = set()
@@ -111,7 +113,10 @@ def approval_parker(
             closed = (
                 resolution.verdict if isinstance(resolution, Answer) else resolution
             )
-            cards.closed(card, closed.value)
+            if not card.held:
+                cards.closed(card, closed.value)
+            elif resolution is Settled.EXPIRED:
+                await cards.lapsed(card)
             outcome = await settle(card.id, resolution)
             outcomes.record(ctx.thread_key, card.id, outcome.text)
             # A withdrawn card is chief's own doing: nothing to tell its thread.
@@ -125,13 +130,14 @@ def approval_parker(
             )
 
     async def park(
-        ctx: ToolContext, question: Callable[[int], str], settle: Settle
-    ) -> int:
-        card = await cards.approvals.park(ctx.thread_key, question, cards.sender(ctx))
+        ctx: ToolContext, question: Callable[[int], str], settle: Settle, notice: str
+    ) -> Parked:
+        send = cards.sender(ctx, notice)
+        card = await cards.approvals.park(ctx.thread_key, question, send)
         task = asyncio.create_task(follow_up(ctx, card, settle))
         follow_ups.add(task)
         task.add_done_callback(follow_ups.discard)
-        return card.id
+        return Parked(card.id, card.held)
 
     return park
 

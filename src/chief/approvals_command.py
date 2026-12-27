@@ -8,7 +8,7 @@ from chief.commands import CommandHandler
 
 
 def approvals_command(broker: ApprovalBroker) -> CommandHandler:
-    """Build ``/approvals``: every card still waiting, on any thread.
+    """Build ``/approvals``: every card waiting on the owner, on any thread.
 
     List-only on purpose: a command can arrive as a SYSTEM message whose text
     the agent wrote (a cron prompt), so answering stays on the card's thread.
@@ -21,7 +21,7 @@ def approvals_command(broker: ApprovalBroker) -> CommandHandler:
     """
 
     async def approvals(args: str, message: Message) -> str:
-        cards = broker.open_cards()
+        cards = [card for card in broker.open_cards() if not card.held]
         if not cards:
             return "no approvals waiting"
         now = time.monotonic()

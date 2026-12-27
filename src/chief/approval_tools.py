@@ -11,6 +11,7 @@ from uuid import uuid4
 from chief.agent.model_call import assistant_message
 from chief.agent.timestamps import tool_message
 from chief.approvals import ApprovalBroker
+from chief.gate_held import held_still_pending
 from chief.gate_outcomes import Outcome, card_still_pending
 from chief.provider.base import Completion, ToolCall, ToolSpec
 from chief.provider.images import SYNTHETIC_KEY
@@ -19,7 +20,8 @@ from chief.tools import Tool, ToolContext, ToolRegistry
 APPROVAL_RESULT = "approval_result"
 
 PENDING_NOTE = (
-    "\n\nA tool call answered 'waiting for owner approval (#N)' has NOT run yet: "
+    "\n\nA tool call answered 'waiting for owner approval (#N)' or 'held (#N)' has "
+    "NOT run yet: "
     "do not act or report as if it succeeded until its outcome arrives. The "
     "outcome comes only as the result of an approval_result call for that card "
     "(chief adds the call itself when the card closes; you may also call it to "
@@ -127,11 +129,11 @@ def register_approval_result_tool(
             return f"error: {APPROVAL_RESULT} is not available here"
         if (text := outcomes.get(context.thread_key, card)) is not None:
             return text
-        if any(
-            c.id == card and c.thread_key == context.thread_key
-            for c in approvals.open_cards()
-        ):
-            return card_still_pending(card)
+        for waiting in approvals.open_cards():
+            if (waiting.id, waiting.thread_key) == (card, context.thread_key):
+                return (held_still_pending if waiting.held else card_still_pending)(
+                    card
+                )
         return f"error: no approval #{card} in this thread"
 
     registry.register(Tool(_RESULT_SPEC, approval_result, wants_context=True))
