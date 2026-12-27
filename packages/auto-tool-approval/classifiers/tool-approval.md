@@ -49,6 +49,8 @@ The input starts with the `<session>` the call was made in (its name, such as
 `web:work`), then holds the recent conversation as `<message from="...">` blocks,
 oldest first, then the `<call>` to judge. The messages of the turn this call
 belongs to sit inside `<current-turn>`; the ones before it are earlier turns.
+Of those you see the owner's latest messages but only the last few others, and
+`<messages-left-out/>` marks where more were cut for length.
 The `from` label is set by code, not by the text, and is the only thing that
 says who wrote a message:
 

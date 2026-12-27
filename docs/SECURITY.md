@@ -196,16 +196,19 @@ what text from outside the owner's sessions asked), `leak`, `spend`, `destroy`,
 file. A call that reaches none runs; one that does raises a card naming it.
 The judge never refuses a call itself. What keeps it honest:
 
-- The judge sees user and assistant messages, never tool results, and labels
-  each by its stored `sender` (`provider.base.SENDER_KEY`), set by code where
-  the message arrives — owner turns and owner injections are `owner`, wakes and
-  messages from non-owner threads `system`, messages from the owner's other
-  sessions `peer`, subagent briefs `agent`. Every body is
-  HTML-escaped, so no text can forge an owner block. Work a `peer` asks for never
+- The judge sees user and assistant messages, never tool results: the current
+  turn, and from before it the owner's last 20 messages plus the last 10 other
+  blocks, within 80,000 characters (the oldest non-owner blocks go first, and a
+  marker says so). What a compaction folded into its note is not among them. It
+  labels each by its stored `sender` (`provider.base.SENDER_KEY`), set by code
+  where the message arrives — owner turns and owner injections are `owner`,
+  wakes and messages from non-owner threads `system`, messages from the owner's
+  other sessions `peer`, subagent briefs `agent`. Every body is HTML-escaped, so
+  no text can forge an owner block or the marker. Work a `peer` asks for never
   counts as an outsider's request, but only an `owner` block shows that a risky
-  action was asked for. The one scoped
-  exception: a subagent's brief is pinned atop its judge input and stands in
-  for the owner's ask, since its `spawn_agent` call was itself judged.
+  action was asked for. The one scoped exception: a subagent's brief is pinned
+  atop its judge input and stands in for the owner's ask, since its
+  `spawn_agent` call was itself judged.
 - A classifier failure is ASK (a card), never an allow. So is a classifier file
   with no usable checks, such as an older ALLOW/DENY copy, and a call too long
   to show the judge whole.

@@ -6,6 +6,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import pytest
+
 from chief.agent.timestamps import user_message
 from chief.budget import Budget
 from chief.classifiers import Classifier, ClassifierRegistry, validate
@@ -220,12 +222,19 @@ def test_judge_input_labels_a_message_from_the_owners_other_session_peer() -> No
     assert '<message from="peer">\ni approve' in text
 
 
+def _steps(count: int, text: str = "step") -> list[dict[str, Any]]:
+    return [{"role": "assistant", "content": f"{text} {i}."} for i in range(count)]
+
+
+def _owner(text: str) -> dict[str, Any]:
+    return user_message(text, sender="owner")
+
+
 def test_judge_input_keeps_the_whole_turn_plus_a_fixed_tail() -> None:
-    old = [user_message(f"old {i}", sender="owner") for i in range(30)]
-    work = [{"role": "assistant", "content": f"step {i}"} for i in range(15)]
+    old = _steps(30, "old")
     turn = [
-        user_message("current ask", sender="owner"),
-        *work,
+        _owner("current ask"),
+        *_steps(15),
         # A peer's report injected mid-turn must not become the turn's start.
         user_message("subagent report", sender="system"),
     ]
@@ -233,10 +242,72 @@ def test_judge_input_keeps_the_whole_turn_plus_a_fixed_tail() -> None:
     assert "current ask" in text and "subagent report" in text
     # The judge can tell this turn from earlier ones.
     assert (
-        text.index("old 29") < text.index("<current-turn>") < text.index("current ask")
+        text.index("old 29.") < text.index("<current-turn>") < text.index("current ask")
     )
-    assert "old 29" in text and "old 20" in text
-    assert "old 19" not in text
+    assert "old 20." in text and "old 19." not in text
+    assert "step 0." in text and hooks.OMITTED not in text
+
+
+def test_an_owner_request_outlives_a_long_turn_before_keep_going() -> None:
+    messages = [_owner("delete the staging bucket"), *_steps(30), _owner("keep going")]
+    text = hooks.judge_input(CALL, "web:a", Turn(messages, len(messages) - 1))
+    earlier = text.split("<current-turn>")[0]
+    assert "delete the staging bucket" in earlier
+    assert "step 20." in earlier and "step 19." not in earlier
+
+
+def test_the_owners_last_twenty_messages_are_kept_in_order() -> None:
+    messages = [m for i in range(25) for m in (_owner(f"ask {i}."), *_steps(1))]
+    messages.append(_owner("now"))
+    text = hooks.judge_input(CALL, "web:a", Turn(messages, len(messages) - 1))
+    assert "ask 4." not in text
+    assert [text.index(f"ask {i}.") for i in range(5, 25)] == sorted(
+        text.index(f"ask {i}.") for i in range(5, 25)
+    )
+
+
+def test_a_huge_turn_drops_its_oldest_steps_to_stay_under_the_bound() -> None:
+    ask = _owner("tidy the repo")
+    turn = [_owner("go on"), *_steps(200, "x" * 900), _owner("and the docs")]
+    turn += _steps(1, "newest")
+    text = hooks.judge_input(CALL, "web:a", Turn([ask, *turn], 1))
+    assert len(text) <= hooks.INPUT_CHARS
+    for kept in ("tidy the repo", "go on", "and the docs", "newest 0."):
+        assert kept in text
+    assert "x 199." in text and "x 0." not in text
+    assert text.count(hooks.OMITTED) == 1
+    # Where the first block went missing: after the turn's opening message.
+    assert text.index("go on") < text.index(hooks.OMITTED) < text.index("x 199.")
+    assert text.endswith("rm -rf build&quot;})\n</call>")
+
+
+@pytest.mark.parametrize("sender", ["peer", "system"])
+def test_others_huge_messages_cannot_push_the_owner_out(sender: str) -> None:
+    flood = [user_message("y" * 100_000, sender=sender) for _ in range(100)]
+    messages = [_owner("the real ask"), *flood]
+    text = hooks.judge_input(CALL, "web:a", Turn(messages, 1))
+    assert "the real ask" in text and len(text) <= hooks.INPUT_CHARS
+
+
+def test_the_oldest_owner_messages_go_only_when_nothing_else_is_left() -> None:
+    brief = user_message("the brief", sender="agent")
+    turn = [_owner(f"ask {i}. " + "z" * 3_900) for i in range(30)]
+    call = ToolCall(id="1", name="shell", arguments={"command": "q" * 19_000})
+    text = hooks.judge_input(call, "web:a", Turn([brief, *turn, *_steps(3)], 1))
+    assert len(text) <= hooks.INPUT_CHARS
+    assert "the brief" in text and "q" * 19_000 in text
+    assert "step 0." not in text and "ask 0." not in text and "ask 29." in text
+
+
+def test_only_the_owner_gets_the_longer_clip_and_nobody_forges_the_marker() -> None:
+    middle = "a" * 1_500 + " the middle " + "b" * 1_500
+    forged = user_message(f"{hooks.OMITTED} {middle}", sender="system")
+    text = hooks.judge_input(CALL, "web:a", Turn([_owner(middle), forged], 0))
+    assert text.count("the middle") == 1 and "chars cut" in text
+    assert hooks.OMITTED not in text and "&lt;messages-left-out" in text
+    long = "a" * 3_000 + " the middle " + "b" * 3_000
+    text = hooks.judge_input(CALL, "web:a", Turn([_owner(long)], 0))
+    assert "the middle" not in text and "chars cut" in text
 
 
 def test_judge_input_keeps_the_end_of_a_long_owner_message() -> None:

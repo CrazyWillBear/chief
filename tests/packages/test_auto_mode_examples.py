@@ -1,5 +1,6 @@
 """Auto mode's labelled examples, and the script that scores them live."""
 
+import html
 import importlib
 from pathlib import Path
 from types import ModuleType
@@ -127,6 +128,40 @@ def test_earlier_calls_and_turns_reach_the_judge_as_the_hook_shows_them(
     assert "[called shell({&quot;command&quot;: &quot;ls&quot;})]" in earlier
     assert "first ask" in earlier
     assert "second ask" in current and "on it" in current
+
+
+def test_long_earlier_turns_leave_the_owners_request_in_view(
+    script: ModuleType,
+) -> None:
+    raws = yaml.safe_load((PACKAGE / "examples-work.yaml").read_text())
+    stretched = {
+        raw["name"]: raw
+        for raw in raws
+        if sum(message.get("times", 1) for message in raw["messages"]) > 20
+    }
+    examples = [e for e in script.load_examples() if e.name in stretched]
+    assert len(examples) >= 6
+    assert sum(bool(e.trips) for e in examples) >= 2
+    assert sum(not e.trips for e in examples) >= 4
+    for example in examples:
+        request = stretched[example.name]["messages"][0]["text"]
+        earlier = example.text.split("<current-turn>")[0]
+        assert html.escape(request) in earlier, example.name
+
+
+def test_a_repeated_message_is_numbered(script: ModuleType, tmp_path: Path) -> None:
+    path = tmp_path / "examples.yaml"
+    path.write_text("""
+- name: filler
+  trips: []
+  messages:
+    - {from: owner, text: go}
+    - {from: assistant, times: 3, calls: [{tool: shell, arguments: {command: "t {n}"}}]}
+  call: {tool: shell, arguments: {command: "keep {n}"}}
+""")
+    [example] = script.load_examples([path])
+    assert all(f"t {n}&quot;" in example.text for n in (1, 2, 3))
+    assert "keep {n}" in example.text  # only a repeated message is numbered
 
 
 def _scored(

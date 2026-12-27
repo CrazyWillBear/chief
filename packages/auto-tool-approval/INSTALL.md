@@ -27,7 +27,8 @@ approved and `read_only` tools. Off by default.
    - `/auto-mode-this-session [on|off|clear]` — this thread only; beats global.
 
 The owner answers a card as usual, or says so in chat first ("i approve"): the
-judge reads the owner's recent messages, and what the owner asked for is no risk.
+judge reads the owner's last 20 messages, and what the owner asked for is no risk.
+It does not see a request that compaction has since folded into its note.
 
 **Too strict or too loose?** Each check in `classifiers/tool-approval.md` has its
 own `threshold` (0 to 1). Raise it to be asked less about that

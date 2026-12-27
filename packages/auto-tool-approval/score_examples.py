@@ -89,6 +89,15 @@ def _message(raw: dict[str, Any]) -> dict[str, Any]:
     return {"role": "assistant", "content": raw.get("text"), "tool_calls": calls}
 
 
+def _repeated(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """Write a filler message out ``times`` times, ``{n}`` numbering each."""
+    if "times" not in raw:
+        return [raw]
+    text = json.dumps(raw)
+    numbers = range(1, raw["times"] + 1)
+    return [json.loads(text.replace("{n}", str(n))) for n in numbers]
+
+
 def load_examples(paths: Sequence[Path] = EXAMPLE_FILES) -> list[Example]:
     """Read the labelled examples.
 
@@ -103,7 +112,7 @@ def load_examples(paths: Sequence[Path] = EXAMPLE_FILES) -> list[Example]:
         call = ToolCall(
             id="example", name=raw["call"]["tool"], arguments=raw["call"]["arguments"]
         )
-        messages = [_message(message) for message in raw["messages"]]
+        messages = [_message(m) for r in raw["messages"] for m in _repeated(r)]
         # The turn starts at the last message that is not the assistant's.
         start = max(i for i, m in enumerate(messages) if m["role"] == "user")
         text = judge_input(call, "web:example", Turn(messages, start))
