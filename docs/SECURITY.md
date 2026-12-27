@@ -211,6 +211,12 @@ The judge never refuses a call itself. What keeps it honest:
   to show the judge whole.
 - A reason is fixed text from the classifier file, which is on the floor, so
   nothing under judgment can word its own card.
+- Not caught: if an outsider's request gets past one session and that session
+  passes it on, the receiving session's `outsider` check does not catch it, since
+  the `peer` label says "not an outsider". What still guards it: outside text is
+  screened by the injection screen before the first session reads it; the
+  `leak`, `spend`, `destroy`, `publish` and `safety` checks still need an `owner`
+  block to show the risky action was asked for; and floor calls always raise a card.
 
 The judge never sees an owner-only, allowed-outright or approved call, so it
 cannot loosen the safety floor. Accepted by the owner, not defended: in auto
