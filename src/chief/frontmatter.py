@@ -29,17 +29,11 @@ def parse(text: str, loader: type = yaml.SafeLoader) -> tuple[dict[str, Any], st
     parts = text.split("---", 2)
     if len(parts) < 3:
         raise FrontmatterError("frontmatter has no closing '---'")
-    # PyYAML leaks ValueError, LookupError, AttributeError and RecursionError,
-    # not just YAMLError, on malformed values such as bad dates or deep nesting.
+    # PyYAML's constructors leak many error types on malformed values, not just
+    # YAMLError; each one still means the file is not valid YAML.
     try:
         meta = yaml.load(parts[1], Loader=loader)
-    except (
-        yaml.YAMLError,
-        ValueError,
-        LookupError,
-        AttributeError,
-        RecursionError,
-    ) as exc:
+    except Exception as exc:
         raise FrontmatterError(f"frontmatter is not valid yaml ({exc})") from exc
     if meta is None:
         meta = {}

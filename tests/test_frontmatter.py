@@ -23,6 +23,8 @@ def test_empty_frontmatter_is_an_empty_mapping() -> None:
         ("---\njust a string\n---\nbody", "mapping"),
         ("---\nlabels: [!!bool maybe]\n---\nbody", "valid yaml"),
         ("---\nd: !!timestamp x\n---\nbody", "valid yaml"),
+        ("---\nd: !!timestamp {=: 2026-01-01}\n---\nbody", "valid yaml"),
+        ("---\nx: 1" + ":1" * 200 + ".5\n---\nbody", "valid yaml"),
         ("---\n" + "[" * 3000 + "\n---\nbody", "valid yaml"),
     ],
 )
