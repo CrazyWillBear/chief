@@ -104,3 +104,22 @@ async def test_only_a_member_is_view_only_and_only_while_it_is_one(
     }
     await two.remove("site", "a")
     assert await two.view_only("web:a") is None
+
+
+async def test_a_seats_key_outlives_a_rename_and_a_new_leader_but_not_the_squad(
+    two: SquadService,
+) -> None:
+    before = await two.seat("web:c")
+    assert before is not None
+    assert (before.name, before.leader) == ("shop", "web:boss")
+    assert await two.seat("web:boss") == before
+    assert await two.seat("web:other") is None
+    await two.rename("shop", "store")
+    await two.set_leader("store", "c")
+    after = await two.seat("web:boss")
+    assert after is not None and after.leader == "web:c" and after.key == before.key
+    # SQLite gives the next squad the deleted one's row id.
+    await two.delete("store")
+    await two.create("next", "boss")
+    fresh = await two.seat("web:boss")
+    assert fresh is not None and fresh.key != before.key

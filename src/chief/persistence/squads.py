@@ -17,10 +17,11 @@ class Squad:
     """One squad as stored.
 
     Attributes:
-        id: Its row id.
+        id: Its row id; SQLite may give a deleted squad's to the next one.
         name: Its unique name.
         leader: The leading thread's key; never among ``members``.
         leader_made: Whether the leader's session was created for the squad.
+        key: Its identity, which no other squad ever gets.
         members: Each member's thread key, in join order, mapped to whether its
             session was created for the squad.
     """
@@ -29,7 +30,14 @@ class Squad:
     name: str
     leader: str
     leader_made: bool
+    key: str
     members: dict[str, bool] = field(default_factory=dict)
+
+
+def _squad(row: SquadRow) -> Squad:
+    # SQLite drops the zone, so a row just made must be written without it too.
+    created = row.created_at.replace(tzinfo=None).isoformat()
+    return Squad(row.id, row.name, row.leader, row.leader_made, f"{row.id}@{created}")
 
 
 async def leave(db: AsyncSession, thread_key: str) -> None:
@@ -82,9 +90,7 @@ class SquadStore:
                 )
             )
             for row, member in rows:
-                squad = squads.setdefault(
-                    row.id, Squad(row.id, row.name, row.leader, row.leader_made)
-                )
+                squad = squads.setdefault(row.id, _squad(row))
                 if member is not None:
                     squad.members[member.thread_key] = member.made
         return list(squads.values())
@@ -104,7 +110,7 @@ class SquadStore:
             row = SquadRow(name=name, leader=leader, leader_made=made)
             db.add(row)
             await db.commit()
-            return Squad(row.id, name, leader, made)
+            return _squad(row)
 
     async def add_member(self, squad_id: int, thread_key: str, made: bool) -> None:
         """Add a thread to a squad.

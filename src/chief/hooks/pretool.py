@@ -70,6 +70,8 @@ PreToolHook = Callable[
     [ToolCall, ToolContext, Turn], Awaitable[Verdict | Ruling | None]
 ]
 PreToolEntry = tuple[str, PreToolHook]
+# (thread_key): whether the package decides that thread's undecided calls now.
+CoversHook = Callable[[str], Awaitable[bool]]
 # What the gate calls: the deciding ``(package, ruling)``, or None.
 PreTool = Callable[[ToolCall, ToolContext], Awaitable[tuple[str, Ruling] | None]]
 
@@ -127,6 +129,29 @@ async def run_pre_tool(
         if ruling.verdict is Verdict.DENY:
             break  # nothing outranks it
     return strictest
+
+
+async def covered(
+    entries: list[tuple[str, CoversHook]],
+    thread_key: str,
+    timeout: float,
+    logger: logging.Logger,
+) -> bool:
+    """Report whether any package decides a thread's calls in place of cards.
+
+    Args:
+        entries: The ``(package, hook)`` pairs, in registry order.
+        thread_key: The thread.
+        timeout: Seconds each hook may take.
+        logger: Where failed hooks are logged; a failed one covers nothing.
+    """
+    for name, fn in entries:
+        try:
+            if await asyncio.wait_for(fn(thread_key), timeout):
+                return True
+        except Exception:
+            logger.error("covers hook %r failed", name, exc_info=True)
+    return False
 
 
 def _ruling(answer: object) -> Ruling | None:

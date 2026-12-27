@@ -663,3 +663,5 @@ tools are registered).
   (`PeerRouter.deliver`) is not scoped.
 - `instructs(caller, target)`: true only from a squad's current leader to its own member;
   it is what makes a message `lead`.
+- `seat(thread)`: the squad's name, leader and a `key` that survives a rename or a new
+  leader and is never reused. Package hooks read it as `HookContext.squads.seat`.

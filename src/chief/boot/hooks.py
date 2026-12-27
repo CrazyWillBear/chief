@@ -13,6 +13,7 @@ from chief.budget import Budget
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config import Config, load_raw
 from chief.home import chief_home, code_dir
+from chief.hooks.context import NO_SQUADS, SquadFacts
 from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import FailClosed
 from chief.hooks.registry import HookRegistry
@@ -41,6 +42,7 @@ def build_hooks(
     audit: AuditLog | None = None,
     *,
     default_model: Callable[[], str],
+    squads: SquadFacts = NO_SQUADS,
 ) -> tuple[HookRegistry, Classifier, Screen]:
     """Build the hook registry, the classifier, and the tool screen.
 
@@ -56,6 +58,7 @@ def build_hooks(
         budget: Spend tracker shared with TypeSafe and the classifier.
         audit: Log the screen records its verdicts to, if any.
         default_model: Reads the live default model on each call.
+        squads: What package hooks may read about squads.
 
     Returns:
         The registry with every installed package's hooks, the shared
@@ -103,6 +106,7 @@ def build_hooks(
         disabled=config.hooks_disabled,
         data_root=Path("data/hooks"),
         classifier=classifier,
+        squads=squads,
     )
     # Core registers under a package name like anyone else; accessors sort by it.
     # Git runs in the checkout; the cached verdict is instance data.

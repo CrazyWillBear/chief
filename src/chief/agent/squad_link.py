@@ -8,6 +8,8 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Protocol
 
+from chief.hooks.context import SquadSeat
+
 
 class DeleteRefusedError(Exception):
     """A session can't be deleted yet; the message says what to do first."""
@@ -33,6 +35,10 @@ class SquadLink(Protocol):
 
     async def leaders(self) -> dict[str, str]:
         """Map each member's thread to its leader's."""
+        ...
+
+    async def seat(self, thread_key: str) -> SquadSeat | None:
+        """Look up the squad a thread leads or belongs to."""
         ...
 
     async def view_only(self, thread_key: str) -> str | None:
@@ -69,6 +75,10 @@ class NoSquads:
     async def leaders(self) -> dict[str, str]:
         """Return no members."""
         return {}
+
+    async def seat(self, thread_key: str) -> SquadSeat | None:
+        """Return no squad."""
+        return None
 
     async def view_only(self, thread_key: str) -> str | None:
         """Refuse nothing."""

@@ -2,13 +2,13 @@
 
 A hook is handed exactly this — its provider, the model roster, its own sliced
 config, a private data dir, a package-scoped logger, the budget, and the
-classifier primitive. There is deliberately no access to sessions, the gate, or
-the restart: hooks contribute per-turn context and observe finished
-turns, they do not steer the daemon.
+classifier primitive, plus read-only facts about squads. There is deliberately
+no access to sessions, the gate, or the restart: hooks contribute per-turn
+context and observe finished turns, they do not steer the daemon.
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -49,6 +49,50 @@ class TurnResult:
 
 
 @dataclass(frozen=True)
+class SquadSeat:
+    """The squad a thread leads or belongs to.
+
+    Attributes:
+        key: The squad's identity, never reused and kept through a rename or a
+            new leader: what a package stores a squad's setting under.
+        name: Its name now.
+        leader: The leading thread's key now.
+    """
+
+    key: str
+    name: str
+    leader: str
+
+
+async def _no_seat(thread_key: str) -> SquadSeat | None:
+    return None
+
+
+async def _no_instructions(thread_key: str, limit: int) -> list[dict[str, Any]]:
+    return []
+
+
+@dataclass(frozen=True)
+class SquadFacts:
+    """What core tells packages about squads; by default, that there are none.
+
+    Attributes:
+        seat: ``(thread_key)``: the thread's squad, or None.
+        instructions: ``(thread_key, limit)``: the last ``lead`` messages the
+            thread has read, oldest first, as its transcript held them. Read from
+            the saved messages, so a compaction loses none.
+    """
+
+    seat: Callable[[str], Awaitable[SquadSeat | None]] = _no_seat
+    instructions: Callable[[str, int], Awaitable[list[dict[str, Any]]]] = (
+        _no_instructions
+    )
+
+
+NO_SQUADS = SquadFacts()
+
+
+@dataclass(frozen=True)
 class HookContext:
     """Immutable per-package handle passed to a package's ``register``.
 
@@ -66,6 +110,7 @@ class HookContext:
     logger: logging.Logger
     budget: Budget
     classifier: Classifier
+    squads: SquadFacts = NO_SQUADS
 
 
 @dataclass(frozen=True)
