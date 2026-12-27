@@ -4,8 +4,9 @@ import pytest
 
 from chief.agent.squad_link import FINISHED_TEXT
 from chief.persistence.tasks import SquadTask, TaskStore
+from chief.squads.prompt import prompt_block
 from chief.squads.service import SquadService
-from chief.squads.text import SquadError, prompt_block
+from chief.squads.text import SquadError
 from tests.squads.test_service import manager, squads, told, woken
 from tests.squads.test_tasks import task_store
 

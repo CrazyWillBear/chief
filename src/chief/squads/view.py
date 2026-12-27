@@ -13,6 +13,7 @@ from chief.persistence.finished import Finished
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.squads.changes import HeldSquads
+from chief.squads.prompt import prompt_block
 from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
 from chief.squads.task_text import open_section
@@ -21,7 +22,6 @@ from chief.squads.text import (
     finished_only,
     inside_only,
     leader_only,
-    prompt_block,
     wipe_refusal,
 )
 from chief.tools.nofollow import real_path
