@@ -1,6 +1,6 @@
-"""Squad rows: who leads each squad and which sessions are in it.
+"""Squad rows: who leads each squad, who is in it, and who speaks for whom.
 
-Storage only: who may lead or join is decided in ``chief.squads.service``.
+Storage only: who may lead, join or be a proxy is decided in ``chief.squads.service``.
 """
 
 from collections.abc import Callable
@@ -10,7 +10,7 @@ from sqlalchemy import delete, exists, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import SquadMemberRow, SquadRow
+from chief.persistence.models import SessionRow, SquadMemberRow, SquadRow
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,14 @@ async def leave(db: AsyncSession, thread_key: str) -> None:
             (SquadRow.id == squad_id) | (SquadRow.leader == thread_key),
             ~exists().where(SquadMemberRow.squad_id == SquadRow.id),
         )
+    )
+
+
+async def _join(db: AsyncSession, squad_id: int, thread_key: str, made: bool) -> None:
+    db.add(SquadMemberRow(thread_key=thread_key, squad_id=squad_id, made=made))
+    # A member reaches the owner through its leader, so its own proxy goes.
+    await db.execute(
+        update(SessionRow).where(SessionRow.thread_key == thread_key).values(proxy=None)
     )
 
 
@@ -124,11 +132,7 @@ class SquadStore:
             await db.flush()
             if member is not None:
                 thread_key, member_made = member
-                db.add(
-                    SquadMemberRow(
-                        thread_key=thread_key, squad_id=row.id, made=member_made
-                    )
-                )
+                await _join(db, row.id, thread_key, member_made)
                 members[thread_key] = member_made
             await db.commit()
             squad = _squad(row)
@@ -145,7 +149,7 @@ class SquadStore:
             made: Whether its session was created for the squad.
         """
         async with self._factory() as db:
-            db.add(SquadMemberRow(thread_key=thread_key, squad_id=squad_id, made=made))
+            await _join(db, squad_id, thread_key, made)
             await db.commit()
         self._changed()
 
@@ -190,13 +194,7 @@ class SquadStore:
                 delete(SquadMemberRow).where(SquadMemberRow.thread_key == leader)
             )
             if demote:
-                db.add(
-                    SquadMemberRow(
-                        thread_key=squad.leader,
-                        squad_id=squad.id,
-                        made=squad.leader_made,
-                    )
-                )
+                await _join(db, squad.id, squad.leader, squad.leader_made)
             await db.execute(
                 update(SquadRow)
                 .where(SquadRow.id == squad.id)
@@ -216,5 +214,31 @@ class SquadStore:
                 delete(SquadMemberRow).where(SquadMemberRow.squad_id == squad_id)
             )
             await db.execute(delete(SquadRow).where(SquadRow.id == squad_id))
+            await db.commit()
+        self._changed()
+
+    async def proxies(self) -> dict[str, str]:
+        """Map each session that reaches the owner through another to that one."""
+        async with self._factory() as db:
+            rows = await db.execute(
+                select(SessionRow.thread_key, SessionRow.proxy).where(
+                    SessionRow.proxy.is_not(None)
+                )
+            )
+            return {thread_key: proxy for thread_key, proxy in rows if proxy}
+
+    async def set_proxy(self, thread_key: str, proxy: str | None) -> None:
+        """Set the session that speaks to the owner for another.
+
+        Args:
+            thread_key: The session; one with no row is ignored.
+            proxy: The session to speak for it, or None for none.
+        """
+        async with self._factory() as db:
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.thread_key == thread_key)
+                .values(proxy=proxy)
+            )
             await db.commit()
         self._changed()

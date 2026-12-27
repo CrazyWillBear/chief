@@ -247,6 +247,8 @@ class MessageStore(SessionSettings):
     async def delete_session(self, thread_key: str) -> None:
         """Delete a thread's session row, transcript, mail and place in a squad.
 
+        Sessions that reached the owner through it do so themselves again.
+
         Args:
             thread_key: The thread's key.
         """
@@ -259,6 +261,11 @@ class MessageStore(SessionSettings):
             )
             await db.execute(
                 delete(SessionRow).where(SessionRow.thread_key == thread_key)
+            )
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.proxy == thread_key)
+                .values(proxy=None)
             )
             await leave(db, thread_key)
             await db.commit()

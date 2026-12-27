@@ -39,6 +39,9 @@ class SessionRow(_Stamped, Base):
         DateTime(timezone=True), default=None
     )
     idle_compacted: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # The thread that speaks to the owner for this one; None = it does so itself.
+    # Nullable for the same reason.
+    proxy: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class MessageRow(_Stamped, Base):
