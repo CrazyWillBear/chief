@@ -151,7 +151,8 @@ through the adapter named on the `Message` that started it.
   `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
   seeded on boot when missing or an unedited older version) and
-  `packages/*/skills/`.
+  `packages/*/skills/`. A core skill no longer shipped is removed if unedited, else
+  kept and reported to the owner once.
 - **Native tools** — registry and dispatch in `src/chief/tools/registry.py`
   (re-exported from `src/chief/tools/`). The default set is assembled by
   `register_native_tools` in `src/chief/boot/tools.py` and wired at boot in
@@ -182,7 +183,9 @@ through the adapter named on the `Message` that started it.
   it, `cleanup.py` deletes its chat a week later; rows in `persistence/finished.py`.
   Wired by `src/chief/boot/squads.py`, sidebar
   routes in `src/chief/web/squad_routes.py`. See
-  [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads).
+  [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads). The `squads` skill
+  (`core-skills/squads/SKILL.md`) teaches agents to use it; `tests/squads/test_skill.py`
+  checks the names it uses against the live specs.
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
   and the `rollback` tool; `src/chief/instance_repo.py` lists what history never

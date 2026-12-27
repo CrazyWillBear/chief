@@ -317,6 +317,11 @@ Notes on specific keys:
   default (`chief.policy.resolve`). It governs the **live stream only** — a bad
   `results` mode is refused at boot; `/history` always renders the full
   transcript regardless of policy.
+- **`squads.*` caps a squad.** `max_members` is how many members a squad takes
+  before an agent's add raises a card for the owner; the owner's own adds are not
+  capped. `max_concurrent` caps member turns, apart from `max_concurrent_sessions`.
+  `max_subagents` is the members' own pool for subagents, and one member holds at
+  most 3 of it.
 
 ### The owner_handles coercion trap
 
@@ -390,7 +395,8 @@ chief is two directories:
   `config.default.yaml` and these docs.
 - **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
   0700). It holds everything that makes this install itself: `config.yaml`,
-  `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `packages/` (one
+  `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `worktrees/<squad>/<name>`
+  (a squad member's git worktree, kept out of the instance history), `packages/` (one
   Python environment per package that has dependencies).
 
 Every `chief` process moves into the instance dir as it starts
@@ -401,7 +407,9 @@ point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 `skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
 and `core-agents/`, and each installed bundled package's `classifiers/`: where a
-file is missing, or is still an unedited older version of its source's. `core-sessions/` is not boot-seeded: it is read when a new
+file is missing, or is still an unedited older version of its source's. A core file
+no longer shipped (the `swarm` skill, now `squads`) is removed when it is still an
+unedited copy; an edited one is kept, and the owner is told once. `core-sessions/` is not boot-seeded: it is read when a new
 iMessage thread is created (see `sessions/<thread>/` under `data/`).
 
 ### `data/` — all daemon-written

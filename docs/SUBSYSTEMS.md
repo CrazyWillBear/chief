@@ -662,6 +662,10 @@ schedule's or a peer's text can reach a command too, and gets `list` alone. Agen
 change squads through the `squad` tool, described below. `/squad new` ends with a
 warning to expect more cards when no package's `covers` hook answers for the leader.
 
+The `squads` skill (`core-skills/squads/SKILL.md`) is guidance: when to use a squad and
+how to run one. The rules above are enforced in code, not by that skill, and
+`tests/squads/test_skill.py` checks that every tool, action and command it names exists.
+
 **A squad with members always has a leader.** `SessionManager.delete` runs inside
 `SquadService.deleting` (the `SquadLink` seam, `agent/squad_link.py`), which raises
 `DeleteRefusedError` for a leader with members, so the web route, the `session` tool
