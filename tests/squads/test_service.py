@@ -21,10 +21,16 @@ HANDLE = "+15550000001"
 STRANGER = "+15559990000"
 GROUP = "0123456789abcdef0123456789abcdef"
 Told = list[tuple[str, str, str]]
+Woken = list[tuple[str, str]]
 
 
 @pytest.fixture
 def told() -> Told:
+    return []
+
+
+@pytest.fixture
+def woken() -> Woken:
     return []
 
 
@@ -47,7 +53,11 @@ async def manager(store: MessageStore) -> SessionManager:
 
 
 def make_service(
-    engine: AsyncEngine, manager: SessionManager, told: Told, primary: str = "web:main"
+    engine: AsyncEngine,
+    manager: SessionManager,
+    told: Told,
+    woken: Woken,
+    primary: str = "web:main",
 ) -> SquadService:
     async def tell(channel: str, thread_key: str, text: str) -> None:
         told.append((channel, thread_key, text))
@@ -59,14 +69,17 @@ def make_service(
         primary,
         frozenset({"opus"}),
         tell,
+        lambda channel, thread_key: woken.append((channel, thread_key)),
     )
     manager.set_squads(service)
     return service
 
 
 @pytest.fixture
-def squads(engine: AsyncEngine, manager: SessionManager, told: Told) -> SquadService:
-    return make_service(engine, manager, told)
+def squads(
+    engine: AsyncEngine, manager: SessionManager, told: Told, woken: Woken
+) -> SquadService:
+    return make_service(engine, manager, told, woken)
 
 
 async def state(squads: SquadService) -> dict[str, tuple[str, list[str]]]:
@@ -333,7 +346,7 @@ async def test_web_main_is_never_counted_as_made_for_a_squad(
     engine: AsyncEngine, manager: SessionManager, told: Told
 ) -> None:
     # With an iMessage primary, web:main is an ordinary chat that may not exist yet.
-    squads = make_service(engine, manager, told, primary=HANDLE)
+    squads = make_service(engine, manager, told, [], primary=HANDLE)
     assert await manager.delete("web:main")
     await squads.create("site", "lead")
     await squads.add("site", "main")

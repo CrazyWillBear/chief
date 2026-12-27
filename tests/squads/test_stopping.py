@@ -9,16 +9,9 @@ from chief.persistence.squads import SquadStore
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
 from chief.squads.text import SquadError
-from tests.squads.test_service import Told, manager, squads, told
+from tests.squads.test_service import Told, Woken, manager, squads, told, woken
 
-__all__ = ["manager", "squads", "told"]  # fixtures
-
-Woken = list[tuple[str, str]]
-
-
-@pytest.fixture
-def woken() -> Woken:
-    return []
+__all__ = ["manager", "squads", "told", "woken"]  # fixtures
 
 
 @pytest.fixture
@@ -137,6 +130,33 @@ async def test_resume_of_a_running_squad_only_wakes_its_members(
     assert changed is False
     assert told == []
     assert sorted(woken) == [("web", "web:a"), ("web", "web:b")]
+
+
+async def test_leaving_a_stopped_squad_wakes_only_who_was_held(
+    squads: SquadService, stops: SquadStops, woken: Woken
+) -> None:
+    await _site(squads)
+    await squads.add("site", "made-here")
+    await stops.stop("site", "web:lead")
+
+    await squads.remove("site", "a")
+    assert woken == [("web", "web:a")]
+
+    woken.clear()
+    gone = await squads.delete("site", sessions=True)
+    assert gone.sessions == ["web:made-here"]
+    assert woken == [("web", "web:b")]
+
+
+async def test_leaving_a_running_squad_wakes_nobody(
+    squads: SquadService, woken: Woken
+) -> None:
+    await _site(squads)
+
+    await squads.remove("site", "a")
+    await squads.delete("site")
+
+    assert woken == []
 
 
 async def test_a_thread_with_no_channel_is_neither_told_nor_woken(

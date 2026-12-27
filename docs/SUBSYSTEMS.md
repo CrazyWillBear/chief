@@ -646,4 +646,6 @@ answered. Resume also reruns any member whose transcript ends unanswered, which
 includes a turn that ended on the budget cap, the iteration limit or a provider
 error, so it can run a turn nobody held. The flag is stored, so a restart makes no
 call for a stopped member until `/squad resume`. `/squad list` shows `(stopped)`, and
-the leader's `<squad>` section says so.
+the leader's `<squad>` section says so. A member removed from a stopped squad, or left
+by deleting it, is woken the same way (`wake_held`); one promoted to leader is woken
+by its summary.

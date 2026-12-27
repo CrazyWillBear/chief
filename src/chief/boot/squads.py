@@ -30,7 +30,7 @@ def build_squads(
         core: The core services; its manager gets the service.
         config: Supplies the owner's handles.
         factory: Opens the database the squads live in.
-        router: Delivers a leader's notices and wakes a resumed member.
+        router: Delivers a leader's notices and wakes a released member.
         primary: The owner's primary thread.
         model_aliases: Model aliases a created session may use.
 
@@ -42,6 +42,9 @@ def build_squads(
         message = PeerMessage(new_id(), _SENDER, thread_key, text)
         await router.deliver(message, channel, render(message, _SENDER))
 
+    def wake(channel: str, thread_key: str) -> None:
+        router.wake_later(channel, thread_key, core.dispatcher.wake_owed)
+
     store = SquadStore(factory)
     service = SquadService(
         store,
@@ -50,14 +53,8 @@ def build_squads(
         primary,
         model_aliases,
         tell,
+        wake,
     )
     core.manager.set_squads(service)
-    stops = SquadStops(
-        store,
-        core.manager,
-        tell,
-        lambda channel, thread_key: router.wake_later(
-            channel, thread_key, core.dispatcher.wake_owed
-        ),
-    )
+    stops = SquadStops(store, core.manager, tell, wake)
     return SquadCommand(service, stops)

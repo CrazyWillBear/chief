@@ -14,7 +14,7 @@ from chief.agent.squad_link import DeleteRefusedError
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.roster import check_free, find, free_name, squad_of
-from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
+from chief.squads.seats import Deletion, LeaderChange, Seat, Seats, Wake
 from chief.squads.text import (
     WEB_PREFIX,
     SquadError,
@@ -39,6 +39,7 @@ class SquadService:
         primary: str,
         model_aliases: frozenset[str],
         tell: Tell,
+        wake: Wake,
     ) -> None:
         """Wire the service; attach it with ``SessionManager.set_squads``.
 
@@ -49,10 +50,11 @@ class SquadService:
             primary: The owner's primary thread, which may lead but not join.
             model_aliases: Model aliases a created session may use.
             tell: Delivers a new leader's first message.
+            wake: Runs the held input of a session leaving a stopped squad.
         """
         self._store = store
         self._manager = manager
-        self._seats = Seats(manager, audience, primary, model_aliases)
+        self._seats = Seats(manager, audience, primary, model_aliases, wake)
         self._tell = tell
         # Held across every check and its write. Never call ``manager.delete``
         # under it: that takes it again, through ``deleting``.
@@ -188,7 +190,9 @@ class SquadService:
                     f"can't remove {short_name(key)}: {leader_choices(found)}"
                 )
             await self._store.remove(key)
-            return not set(found.members) - {key}
+        if found.stopped and key in found.members:
+            await self._seats.wake([key])
+        return not set(found.members) - {key}
 
     async def rename(self, squad: str, name: str) -> str:
         """Rename a squad.
@@ -281,11 +285,9 @@ class SquadService:
                     f"{', '.join(busy)} still working; try again once idle"
                 )
             await self._store.delete(found.id)
-        result = Deletion([], [])
-        for key in made:
-            (result.sessions if await self._seats.delete(key) else result.kept).append(
-                key
-            )
+        result = await self._seats.delete(made)
+        if found.stopped:
+            await self._seats.wake(found.members)
         return result
 
     async def stopped(self, thread_key: str) -> bool:

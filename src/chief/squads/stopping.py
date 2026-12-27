@@ -1,14 +1,11 @@
 """Stop and resume a whole squad: hold its members, tell its leader, wake them."""
 
-from collections.abc import Callable
-
 from chief.agent.manager import SessionManager
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads.roster import find, squad_of
+from chief.squads.seats import Wake, wake_held
 from chief.squads.service import Tell
 from chief.squads.text import SquadError
-
-Wake = Callable[[str, str], None]
 
 
 class SquadStops:
@@ -78,10 +75,7 @@ class SquadStops:
                 f"Squad {squad.name} was resumed. Its members get what was held "
                 "and carry on.",
             )
-        for member in squad.members:
-            channel = await self._manager.channel(member)
-            if channel is not None:
-                self._wake(channel, member)
+        await wake_held(self._manager, self._wake, squad.members)
         return squad, changed
 
     async def _pick(self, name: str | None, thread_key: str) -> Squad:

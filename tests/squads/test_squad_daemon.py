@@ -383,6 +383,42 @@ async def test_messages_schedules_and_owner_text_wait_for_the_resume(
             assert note in json.dumps(call)
 
 
+@pytest.mark.parametrize("release", ["/squad remove site a", "/squad delete site"])
+async def test_leaving_a_stopped_squad_answers_what_was_held(
+    tmp_path: Path, sock_path: Path, release: str
+) -> None:
+    provider = FakeProvider([])
+    provider.route(LEADER, leader_turns())
+    provider.route("HELD-NOTE", [text_turn("answered it")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        assert app.peers is not None
+        await on_web(app, "/squad stop site")
+        await app.dispatcher.handle(owner("web", "web:a", "HELD-NOTE"))
+        await app.peers.router.send("web:lead", "web:a", "HELD-MAIL")
+        await heard(app, "web:a", "HELD-MAIL")
+        assert calls_with(provider, "HELD-NOTE") == []
+
+        await on_web(app, release)
+        await settled(app, "web:a", "answered it")
+        [call] = calls_with(provider, "HELD-NOTE")
+        assert "HELD-MAIL" in json.dumps(call)
+
+
+async def test_a_held_member_promoted_to_leader_answers_what_was_held(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(LEADER, leader_turns())
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad stop site")
+        await app.dispatcher.handle(owner("web", "web:a", "HELD-NOTE"))
+        assert calls_with(provider, "HELD-NOTE") == []
+
+        await on_web(app, "/squad leader site a")
+        await settled(app, "web:a", "leader ok")
+        assert len(calls_with(provider, "HELD-NOTE")) == 1
+
+
 async def test_a_fresh_schedule_leaves_a_stopped_members_transcript(
     tmp_path: Path, sock_path: Path
 ) -> None:
