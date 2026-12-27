@@ -170,6 +170,21 @@ async def test_a_new_squad_warns_only_when_auto_mode_does_not_cover_it(
         assert CARD_WARNING in await on_web(box.app, f"{new} pinned")
 
 
+async def test_a_leader_change_keeps_the_setting_the_squad_started_with(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [text_turn("leading"), write(tmp_path / "out.txt"), text_turn("asked")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        await on_web(box.app, "/squad delete site")
+        await on_web(box.app, "/auto-mode-this-session off")
+        await on_web(box.app, "/squad new site")
+        await on_web(box.app, "/squad add site a")
+        await on_web(box.app, "/squad leader site a")
+        await box.ticks.wait(MEMBER)
+        await box.wake()
+        assert box.asked == [] and len(cards(box.app)) == 1
+
+
 async def test_a_new_squad_warns_without_the_package(
     tmp_path: Path, sock_path: Path
 ) -> None:

@@ -83,8 +83,10 @@ class Modes:
             str(k): bool(v) for k, v in data.get("sessions", {}).items()
         }
         self.squads_on: bool = bool(data.get("squads_on", True))
-        self.squads: dict[str, bool] = {  # by SquadSeat.key
-            str(k): bool(v) for k, v in data.get("squads", {}).items()
+        # By SquadSeat.key; None is a squad seen before that follows squads_on.
+        self.squads: dict[str, bool | None] = {
+            str(k): None if v is None else bool(v)
+            for k, v in data.get("squads", {}).items()
         }
 
     def on(self, thread_key: str, seat: SquadSeat | None = None) -> bool:
@@ -96,9 +98,20 @@ class Modes:
         """
         if seat is None:
             return self.sessions.get(thread_key, self.global_on)
-        # A leader the owner pinned before it led anyone keeps that choice.
-        leader = self.sessions.get(seat.leader, self.squads_on)
-        return self.squads.get(seat.key, leader)
+        chosen = self.squads.get(seat.key)
+        return self.squads_on if chosen is None else chosen
+
+    def adopt(self, seat: SquadSeat) -> None:
+        """Start a squad not seen before on its leader's own pin, if it has one.
+
+        Only once: a later leader's pin must not change the squad's setting.
+
+        Args:
+            seat: The squad.
+        """
+        if seat.key not in self.squads:
+            self.squads[seat.key] = self.sessions.get(seat.leader)
+            self.save()
 
     def save(self) -> None:
         """Write the modes back to disk."""
@@ -252,9 +265,15 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     modes = Modes(context.data_dir / "modes.json")
     model = context.models.get("approval")
 
+    async def seat_of(thread_key: str) -> SquadSeat | None:
+        seat = await context.squads.seat(thread_key)
+        if seat is not None:
+            modes.adopt(seat)
+        return seat
+
     @hooks.covers
     async def on(thread_key: str) -> bool:
-        return modes.on(thread_key, await context.squads.seat(thread_key))
+        return modes.on(thread_key, await seat_of(thread_key))
 
     @hooks.pre_tool
     async def judge(
@@ -289,7 +308,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 
     @hooks.command("auto-mode-this-session")
     async def auto_mode_session(args: str, message: Any) -> str:
-        seat = await context.squads.seat(message.thread_key)
+        seat = await seat_of(message.thread_key)
         return session_command(modes, message.thread_key, args, seat)
 
 
@@ -318,7 +337,7 @@ def global_command(modes: Modes, args: str) -> str:
         if words[1:]:
             wiped = sorted(modes.sessions)
             modes.sessions.clear()
-            modes.squads.clear()
+            modes.squads = dict.fromkeys(modes.squads)
             modes.save()
             if wiped:
                 lines.append("cleared session overrides: " + ", ".join(wiped))
@@ -329,7 +348,8 @@ def global_command(modes: Modes, args: str) -> str:
     for on in (False, True):
         if pinned := _pins(modes, on):
             lines.append(f"still on {_label(on)}: " + ", ".join(pinned))
-    if modes.squads or modes.squads_on != modes.global_on:
+    chosen = any(on is not None for on in modes.squads.values())
+    if chosen or modes.squads_on != modes.global_on:
         default = _label(modes.squads_on)
         lines.append(f"squads are on {default} unless set in their leader's chat")
     return "\n".join(lines)
@@ -359,15 +379,17 @@ def session_command(
             f"error: squad {seat.name} has one auto mode setting; change it in its "
             f"leader's chat, {seat.leader}"
         )
-    pins, key = (modes.squads, seat.key) if seat else (modes.sessions, thread_key)
-    if word == "clear":
-        pins.pop(key, None)
+    if word and seat is not None:
+        modes.squads[seat.key] = None if word == "clear" else word == "on"
+        modes.save()
+    elif word == "clear":
+        modes.sessions.pop(thread_key, None)
         modes.save()
     elif word:
-        pins[key] = word == "on"
+        modes.sessions[thread_key] = word == "on"
         modes.save()
     if seat is not None:
-        chosen = seat.key in modes.squads or seat.leader in modes.sessions
+        chosen = modes.squads.get(seat.key) is not None
         source = "set in its leader's chat" if chosen else "squad default"
         label = _label(modes.on(thread_key, seat))
         return f"auto mode is {label} for squad {seat.name} ({source})"

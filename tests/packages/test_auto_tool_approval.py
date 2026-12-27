@@ -476,6 +476,27 @@ async def test_a_leader_already_pinned_off_starts_its_squad_off(
     await command(registry, "auto-mode-this-session", "off", "web:lead")
     site.threads |= {"web:lead", "web:a"}
     assert not await covers(registry, "web:a")
+    # The owner can still undo it, and it stays undone.
+    reply = await command(registry, "auto-mode-this-session", "clear", "web:lead")
+    assert reply == "auto mode is auto for squad site (squad default)"
+    assert await covers(registry, "web:a")
+
+
+@pytest.mark.parametrize("pinned", ["web:lead", "web:a"])
+async def test_a_new_leader_never_changes_the_squads_setting(
+    tmp_path: Path, pinned: str
+) -> None:
+    site = Site()
+    registry, _ = wire(tmp_path, [], squads=site.facts)
+    site.threads.clear()
+    await command(registry, "auto-mode-this-session", "off", pinned)
+    site.threads |= {"web:lead", "web:a"}
+    before = await covers(registry, "web:lead")  # as /squad new asks
+    assert before is (pinned != "web:lead")
+    site.seat = SquadSeat("1@then", "site", "web:a")
+    assert await covers(registry, "web:a") is before
+    registry, _ = wire(tmp_path, [], squads=site.facts)  # nor after a restart
+    assert await covers(registry, "web:a") is before
 
 
 async def test_the_global_switch_leaves_squads_alone_unless_it_overrides(
@@ -489,7 +510,7 @@ async def test_the_global_switch_leaves_squads_alone_unless_it_overrides(
     await command(registry, "auto-mode-this-session", "on", "web:lead")
     await command(registry, "auto-mode", "off override", "web:z")
     assert not await covers(registry, "web:a")
-    assert not hooks.Modes(tmp_path / "modes.json").squads
+    assert not any(hooks.Modes(tmp_path / "modes.json").squads.values())
     await command(registry, "auto-mode", "on", "web:z")
     assert await covers(registry, "web:a")
 
