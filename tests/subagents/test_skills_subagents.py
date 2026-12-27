@@ -436,7 +436,7 @@ async def test_a_subagent_can_never_restart_the_daemon_or_act_for_a_squad() -> N
     assert allowlisted.specs() == []
 
 
-async def test_subagent_scope_hands_the_run_context_to_mcp_and_send_msg_only() -> None:
+async def test_subagent_scope_hands_the_run_context_only_where_it_is_needed() -> None:
     contexts: list[ToolContext | None] = []
 
     async def whoami(context: ToolContext | None = None) -> str:
@@ -444,7 +444,7 @@ async def test_subagent_scope_hands_the_run_context_to_mcp_and_send_msg_only() -
         return context.thread_key if context is not None else "none"
 
     registry = ToolRegistry()
-    for name in ("mcp_srv_whoami", "send_msg", "native_whoami"):
+    for name in ("mcp_srv_whoami", "send_msg", "shell", "native_whoami"):
         registry.register(
             Tool(
                 ToolSpec(name=name, description=".", parameters={}),
@@ -456,9 +456,9 @@ async def test_subagent_scope_hands_the_run_context_to_mcp_and_send_msg_only() -
     run = ToolContext("+15551234567", "imessage", subagent="sub:+15551234567:abc")
     seen = [
         await scope.dispatch(ToolCall(id="1", name=n, arguments={}), run)
-        for n in ("mcp_srv_whoami", "send_msg", "native_whoami")
+        for n in ("mcp_srv_whoami", "send_msg", "shell", "native_whoami")
     ]
-    assert seen == ["+15551234567", "+15551234567", "none"]
+    assert seen == ["+15551234567"] * 3 + ["none"]
     # A network grant reaches a native tool without the parent's thread.
     granted = replace(run, network_cwd="/w")
     for name in ("native_whoami", "send_msg"):

@@ -3,15 +3,20 @@
 Storage only: who may lead, join or be a proxy is decided in ``chief.squads.service``.
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, exists, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.board import drop_orphans, give_up_seat, take_seat
-from chief.persistence.db import SessionFactory
-from chief.persistence.models import SessionRow, SquadMemberRow, SquadRow
+from chief.persistence.models import (
+    SessionRow,
+    SquadMemberRow,
+    SquadRow,
+    SquadWorktreeRow,
+)
+from chief.persistence.proxies import ProxyStore
+from chief.persistence.worktrees import Worktree, worktree_of
 
 
 @dataclass(frozen=True)
@@ -27,6 +32,10 @@ class Squad:
         members: Each member's thread key, in join order, mapped to whether its
             session was created for the squad.
         stopped: Whether ``/squad stop`` holds its members (not its leader).
+        repo: The git repo the squad works on, if it has one.
+        landing: The owner's note on how the squad's work lands.
+        worktrees: Each session's worktree. Not compared: making one is no change
+            to who is in the squad.
     """
 
     id: int
@@ -36,6 +45,9 @@ class Squad:
     key: str
     members: dict[str, bool] = field(default_factory=dict)
     stopped: bool = False
+    repo: str | None = None
+    landing: str | None = None
+    worktrees: dict[str, Worktree] = field(default_factory=dict, compare=False)
 
 
 def _squad(row: SquadRow) -> Squad:
@@ -48,6 +60,8 @@ def _squad(row: SquadRow) -> Squad:
         row.leader_made,
         f"{row.id}@{created}",
         stopped=bool(row.stopped),
+        repo=row.repo,
+        landing=row.landing,
     )
 
 
@@ -85,22 +99,8 @@ async def _join(db: AsyncSession, squad_id: int, thread_key: str, made: bool) ->
     )
 
 
-class SquadStore:
+class SquadStore(ProxyStore):
     """Reads and writes squads, one commit per operation."""
-
-    def __init__(
-        self,
-        session_factory: SessionFactory,
-        changed: Callable[[], None] = lambda: None,
-    ) -> None:
-        """Bind the store to a session factory.
-
-        Args:
-            session_factory: Opens one database session per operation.
-            changed: Called after each write has committed.
-        """
-        self._factory = session_factory
-        self._changed = changed
 
     async def all(self) -> list[Squad]:
         """List every squad with its members, oldest squad first."""
@@ -120,6 +120,10 @@ class SquadStore:
                 squad = squads.setdefault(row.id, _squad(row))
                 if member is not None:
                     squad.members[member.thread_key] = member.made
+            keyed = {squad.key: squad for squad in squads.values()}
+            for made in await db.scalars(select(SquadWorktreeRow)):
+                if (owner := keyed.get(made.squad_key)) is not None:
+                    owner.worktrees[made.thread_key] = worktree_of(made)
         return list(squads.values())
 
     async def insert(
@@ -193,6 +197,25 @@ class SquadStore:
             await db.commit()
         self._changed()
 
+    async def set_repo(
+        self, squad_id: int, repo: str | None, landing: str | None
+    ) -> None:
+        """Set the repo a squad works on and how its work lands.
+
+        Args:
+            squad_id: The squad.
+            repo: The repository's top folder.
+            landing: The note on how work lands.
+        """
+        async with self._factory() as db:
+            await db.execute(
+                update(SquadRow)
+                .where(SquadRow.id == squad_id)
+                .values(repo=repo, landing=landing)
+            )
+            await db.commit()
+        self._changed()
+
     async def set_leader(
         self, squad: Squad, leader: str, made: bool, demote: bool
     ) -> None:
@@ -250,31 +273,5 @@ class SquadStore:
             )
             await db.execute(delete(SquadRow).where(SquadRow.id == squad_id))
             await drop_orphans(db)
-            await db.commit()
-        self._changed()
-
-    async def proxies(self) -> dict[str, str]:
-        """Map each session that reaches the owner through another to that one."""
-        async with self._factory() as db:
-            rows = await db.execute(
-                select(SessionRow.thread_key, SessionRow.proxy).where(
-                    SessionRow.proxy.is_not(None)
-                )
-            )
-            return {thread_key: proxy for thread_key, proxy in rows if proxy}
-
-    async def set_proxy(self, thread_key: str, proxy: str | None) -> None:
-        """Set the session that speaks to the owner for another.
-
-        Args:
-            thread_key: The session; one with no row is ignored.
-            proxy: The session to speak for it, or None for none.
-        """
-        async with self._factory() as db:
-            await db.execute(
-                update(SessionRow)
-                .where(SessionRow.thread_key == thread_key)
-                .values(proxy=proxy)
-            )
             await db.commit()
         self._changed()

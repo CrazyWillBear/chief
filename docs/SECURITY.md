@@ -148,9 +148,13 @@ path the shell can write and then opens it must do the same, resolving with
    `agents/` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A session in a squad may also
    write in its own squad's shared folder, `data/squads/<squad key>/`
-   (`squads/shared.py`; a symlink in place of the folder widens nothing). A write
-   anywhere else is gray. `data/sessions/` is not housekeeping either: an agent write there is
-   judged, and a session's own files are on the floor (above). An unsandboxed shell is gated like any tool.
+   (`squads/shared.py`; a symlink in place of the folder widens nothing). A squad
+   member's (or its subagent's) file write in **its own git worktree** is allowed
+   too while the shell is sandboxed (`CoreRules.writes_into`), since its shell can
+   write there anyway; in another member's worktree it is judged. A write
+   anywhere else is gray. `data/sessions/` is not housekeeping either: an agent
+   write there is judged, and a session's own files are on the floor (above). An
+   unsandboxed shell is gated like any tool.
    `squad` raises its own owner cards for the risky steps (SUBSYSTEMS.md, Squads),
    and neither `approved` nor `"*"` skips them.
 5. **Approved** (`list:approved`, no hook) — `"*"` or an exact name in
@@ -878,6 +882,11 @@ does not keep the model out, so two mechanisms do:
   helper in the code checkout's own `.git/config`. The update's `uv sync`
   runs with `--no-config`, so no shell-written `uv.toml` can point it at
   another package index.
+- **Squad git is boxed** (`squads/repo_git.py`): a squad's repo has its own config,
+  filters and hooks, which members can edit, so every git command the daemon runs there
+  goes through the shell's offline sandbox, with hooks and fsmonitor off. With no
+  working sandbox it does not run at all. What it prints is capped (git is killed past
+  4 MB), and an error repeats only the last 500 characters, framed as untrusted.
 - **The instance git is boxed** (`GitBox`, `tools/shell/sandbox.py`): it works
   on files the shell can swap under it, so it runs inside the shell's sandbox.
   `secrets/` and the blocked paths are hidden, there is no network and the

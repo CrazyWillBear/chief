@@ -1,7 +1,9 @@
 """Boot phase for squads: the service, its tool, ``/squad`` and the web routes."""
 
 import logging
+from collections.abc import Sequence
 from functools import partial
+from pathlib import Path
 
 from starlette.routing import Route
 
@@ -11,6 +13,7 @@ from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
 from chief.gate_surface import owner_notifier
+from chief.home import code_dir
 from chief.hooks.pretool import covered
 from chief.owner import primary_target
 from chief.peers.envelope import PeerMessage, new_id, render
@@ -19,16 +22,20 @@ from chief.persistence.board import BoardStore
 from chief.persistence.db import SessionFactory
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
+from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
 from chief.squads.board import Board
 from chief.squads.board_tool import register_squad_post_tool
 from chief.squads.command import SquadCommand
 from chief.squads.notices import StopNotices
+from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
 from chief.squads.text import short_name
 from chief.squads.tools import register_squad_tool
+from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
+from chief.tools.shell.service import ShellService
 from chief.web.squad_routes import build_squad_routes
 
 logger = logging.getLogger(__name__)
@@ -47,12 +54,17 @@ def build_squads(
     primary: str,
     model_aliases: frozenset[str],
     approvals: ApprovalBroker,
-) -> tuple[SquadService, SquadCommand, list[Route]]:
+    root: Path,
+    blocked: Sequence[Path],
+    git: RepoGit,
+    shells: ShellService,
+) -> tuple[SquadService, SquadCommand, list[Route], Worktrees]:
     """Build the squad service, attach it to the manager, and give agents the tools.
 
     A member's approval cards show in its leader's thread from here on, and its
     leader is told of its held calls and hears when it stops. The cards of a session
-    with a proxy, and of the members it leads, show in the proxy's thread.
+    with a proxy, and of the members it leads, show in the proxy's thread. A member
+    with a worktree has its shell start there.
 
     Args:
         core: The core services; its manager, cards and dispatcher follow the
@@ -67,10 +79,15 @@ def build_squads(
         primary: The owner's primary thread.
         model_aliases: Model aliases a created session may use.
         approvals: The open approval cards, which the tool's cards join.
+        root: The instance dir, which holds the worktrees.
+        blocked: ``shell.blocked_paths`` dirs, where no squad's repo may be.
+        git: Runs the squads' git in the shell's sandbox.
+        shells: The agents' shells.
 
     Returns:
-        The squad service, the ``/squad`` and ``/proxy`` commands over it, and
-        the web sidebar's routes.
+        The squad service, the ``/squad`` and ``/proxy`` commands over it, the
+        web sidebar's routes, and the squads' worktrees, to start and close with
+        the daemon.
 
     Raises:
         ValueError: If the core has no approval-card path; the tool's risky
@@ -112,6 +129,25 @@ def build_squads(
                 return Elsewhere(channel, proxy, name, leader)
         return Elsewhere(*leader, name, leader) if leader else None
 
+    async def tell_leader(leader: str, text: str) -> None:
+        # A leader deleted along with its squad leaves the owner's chat to tell.
+        thread = leader if await core.manager.channel(leader) else primary
+        await tell(await core.manager.channel(thread) or "", thread, text)
+
+    worktrees = Worktrees(
+        squads,
+        WorktreeStore(factory),
+        git,
+        root,
+        (code_dir(), root, *blocked),
+        tell_leader,
+    )
+
+    async def resync(squad_keys: set[str]) -> None:
+        await core.cards.refresh()
+        for key in squad_keys:
+            await worktrees.sync(key)
+
     service = SquadService(
         squads,
         core.manager,
@@ -120,12 +156,14 @@ def build_squads(
         model_aliases,
         tell,
         owner_notifier(core.dispatcher, primary_target(config)),
-        core.cards.refresh,
+        resync,
         wake,
+        worktrees,
     )
     notices = StopNotices(squads, store, core.manager, router, pool, outcomes)
     core.dispatcher.set_on_stop(notices.stopped)
     core.manager.set_squads(service)
+    shells.start_dir = service.worktree
     core.cards.set_placer(place, tell)
     register_squad_tool(
         core.registry,
@@ -148,4 +186,4 @@ def build_squads(
     routes = build_squad_routes(service, model_aliases)
     stops = SquadStops(squads, core.manager, tell, wake)
     command = SquadCommand(service, carded_less, board, stops)
-    return service, command, routes
+    return service, command, routes, worktrees

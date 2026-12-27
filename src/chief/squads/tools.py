@@ -7,7 +7,7 @@ member limit, taking out the last member, deleting) raise the owner's cards here
 as does a proxy change by anyone; no approved list or hook skips them.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from functools import partial
 
 from chief.agent.manager import SessionManager
@@ -16,18 +16,15 @@ from chief.card_surface import CardSurface
 from chief.gate_cards import AskApproval
 from chief.persistence.squads import Squad
 from chief.squads import cards
-from chief.squads.proxy_text import direct_note, proxy_state
+from chief.squads.proxy_text import direct_note
 from chief.squads.report import deletion_report, member_report
 from chief.squads.roster import find, key_in, made_by, squad_of
 from chief.squads.seats import Seat
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError, SquadFullError, short_name
-from chief.squads.tool import escalate, squad_proxy
+from chief.squads.tool import Send, create_led, escalate, set_repo, squad_proxy
 from chief.squads.tool_spec import SQUAD_SPEC
 from chief.tools import Tool, ToolContext, ToolRegistry
-
-# (sender, to, text) -> the router's reply: "sent <id> ..." or "error: ...".
-Send = Callable[[str, str, str], Awaitable[str]]
 
 
 class SquadTool:
@@ -63,12 +60,14 @@ class SquadTool:
         id: int | None = None,  # noqa: A002 - tool arg
         note: str = "",
         proxy: str = "",
+        path: str = "",
+        landing: str = "",
     ) -> str:
         """Run one action; a refused one returns ``error: ...`` instead of raising.
 
         Args:
             context: The calling session.
-            action: create, add, remove, delete, members, escalate or proxy.
+            action: create, add, remove, delete, members, escalate, proxy or repo.
             name: The squad's name; only proxy takes one that isn't the caller's.
             session: The session an add or remove names.
             message: The first message a session created or added gets.
@@ -78,6 +77,8 @@ class SquadTool:
             id: For escalate: the held call's number.
             note: For escalate: what the owner should know.
             proxy: For proxy: ``on``, ``off`` or a session; empty only reports.
+            path: For repo: a folder in the git repo the squad works on.
+            landing: For repo: how the squad's work lands.
 
         Returns:
             What happened, or the refusal.
@@ -103,11 +104,14 @@ class SquadTool:
                 return await squad_proxy(self._squads, self._ask, context, name, proxy)
             if action == "escalate":
                 return await escalate(self._squads, self._cards, context, id, note)
+            if action == "repo":
+                squad = await self._led(context, name, "set its repo")
+                return await set_repo(self._squads, squad, path, landing)
         except SquadError as exc:
             return f"error: {exc}"
         return (
             f"error: unknown action {action!r}; "
-            "use create, add, remove, delete, members, escalate or proxy"
+            "use create, add, remove, delete, members, escalate, proxy or repo"
         )
 
     async def _create(
@@ -135,19 +139,8 @@ class SquadTool:
             return f"created squad {made.name}; you lead it"
         if not message:
             raise SquadError("create needs a message for the new leader")
-        # Stored before the brief is sent, so the brief counts as an instruction.
-        made = await self._squads.create(
-            name or None,
-            None,
-            model=model,
-            effort=effort,
-            proxy=(context.thread_key, context.channel),
-        )
-        speaks = proxy_state(made.leader, await self._squads.proxy_of(made.leader))
-        reply = await self._send(context.thread_key, made.leader, message)
-        return (
-            f"created squad {made.name}, led by {short_name(made.leader)}; "
-            f"{speaks}; {reply}"
+        return await create_led(
+            self._squads, self._send, context, name, message, model, effort
         )
 
     async def _members(self, context: ToolContext, name: str) -> str:

@@ -22,7 +22,10 @@ SQUAD_SPEC = ToolSpec(
         "is told the result. Only the owner approves. `proxy` sets which session "
         "speaks to the owner for the leader of squad `name` (default: yours): "
         "`proxy` is on (the owner's primary thread), off (the leader's own chat) or "
-        "a session; omitted reports it. A change asks the owner first."
+        "a session; omitted reports it. A change asks the owner first. `repo` "
+        "(leader only) sets the git repo the squad works on (`path`) and how its "
+        "work lands (`landing`); each session then gets its own worktree and "
+        "branch. With neither it shows them."
     ),
     parameters={
         "type": "object",
@@ -37,6 +40,7 @@ SQUAD_SPEC = ToolSpec(
                     "members",
                     "escalate",
                     "proxy",
+                    "repo",
                 ],
             },
             "id": {"type": "integer", "description": "escalate: the N in #N"},
@@ -44,6 +48,17 @@ SQUAD_SPEC = ToolSpec(
             "proxy": {
                 "type": "string",
                 "description": "proxy: on, off, or a session's name or thread key",
+            },
+            "path": {
+                "type": "string",
+                "description": "repo: the full path of a git repo with a commit",
+            },
+            "landing": {
+                "type": "string",
+                "description": (
+                    "repo: how work lands, as the owner decided, e.g. 'open a pull "
+                    "request' or 'merge into dev'"
+                ),
             },
             "name": {
                 "type": "string",

@@ -175,17 +175,69 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
         if squad.stopped and thread_key == squad.leader
         else ""
     )
+    work = _work_lines(squad, thread_key) if squad.repo is not None else []
+    repo = "".join(f"\n{line}" for line in work)
     return render_section(
         "squad",
         _INTRO,
         f"Squad: {squad.name}\n"
         f"Your role: {role}.\n"
         f"Leader: {listed([squad.leader])}\n"
-        f"{label}: {listed(members)}{state}\n"
+        f"{label}: {listed(members)}{state}{repo}\n"
         f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
         "write files there without approval; use it for anything too long to post.\n"
         f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}",
     )
+
+
+def _work_lines(squad: Squad, thread_key: str) -> list[str]:
+    """Tell a session where it works, and the leader how that work lands."""
+    lines = [f"Repo: {squad.repo}"]
+    leads = thread_key == squad.leader
+    if (made := squad.worktrees.get(thread_key)) is None:
+        lines.append("Your git worktree: none; do not work in the repo itself.")
+    elif leads:
+        lines.append(
+            f"Your git worktree: {made.path} (branch {made.branch}). Your shell does "
+            "not start there."
+        )
+    else:
+        lines.append(
+            f"Your git worktree: {made.path} (branch {made.branch}). Your shell and "
+            "your subagents' shells start there; give the file tools full paths in "
+            "it. Commit your work on this branch."
+        )
+    if leads:
+        lines.append(
+            "Each member works in its own worktree and branch. Nothing is merged or "
+            "pushed for you."
+        )
+        lines.append(
+            f"How work lands: {squad.landing}"
+            if squad.landing
+            else "How work lands: not decided. Ask the owner before you merge or "
+            "push, then record the answer with squad action=repo landing=..."
+        )
+    return lines
+
+
+def repo_text(squad: Squad) -> str:
+    """Describe a squad's repo and worktrees, for a reply.
+
+    Args:
+        squad: The squad as it is now.
+    """
+    if squad.repo is None:
+        return f"squad {squad.name} has no repo"
+    lines = [
+        f"squad {squad.name} works on {squad.repo}",
+        f"how work lands: {squad.landing or 'not decided'}",
+    ]
+    for key in (squad.leader, *squad.members):
+        made = squad.worktrees.get(key)
+        where = f"{made.path} (branch {made.branch})" if made else "no worktree"
+        lines.append(f"{short_name(key)}: {where}")
+    return "\n".join(lines)
 
 
 def summary(squad: Squad, old_leader: str) -> str:

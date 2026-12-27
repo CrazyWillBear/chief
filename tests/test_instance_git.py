@@ -552,3 +552,12 @@ def test_untracking_many_files_stays_under_the_argument_limit() -> None:
 
     instance_repo.unstage_unsafe(fake)
     assert removed == paths
+
+
+async def test_squad_worktrees_stay_out_of_history(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, "worktrees/site/a/f.txt")
+    write(tmp_path, "skills/worktrees/SKILL.md")  # only the top folder is left out
+    assert await history.commit_turn("t", "work")
+    assert git(tmp_path, "ls-files").splitlines() == ["skills/worktrees/SKILL.md"]

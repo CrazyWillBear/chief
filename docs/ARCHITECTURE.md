@@ -171,10 +171,11 @@ through the adapter named on the `Message` that started it.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
   every membership rule with `creation.py`, `proxies.py` who speaks to the owner for whom, `view.py` who may type to, message or wipe a member,
   `command.py` is `/squad` and `/proxy`, `session_command.py` is `/session`, `tools.py` is the `squad` agent tool, schema in
-  `tool_spec.py`, cards in `cards.py`, `report.py` for `members`;
+  `tool_spec.py`, cards in `cards.py`, `report.py` for `members`, `worktrees.py` and
+  `repo_git.py` for each session's git worktree;
   `board.py` is the message board, `board_tool.py` its `squad_post` tool, `shared.py`
-  the shared folder), rows in `src/chief/persistence/squads.py` and
-  `src/chief/persistence/board.py`, wired by `src/chief/boot/squads.py`, sidebar
+  the shared folder), rows in `src/chief/persistence/squads.py`, `board.py` and
+  `worktrees.py`, wired by `src/chief/boot/squads.py`, sidebar
   routes in `src/chief/web/squad_routes.py`. See
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads).
 - **Instance history** — `src/chief/instance_git.py` commits the instance per

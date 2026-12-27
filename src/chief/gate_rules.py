@@ -125,6 +125,24 @@ class CoreRules:
             target, self.private
         )
 
+    def writes_into(self, call: ToolCall, folder: Path) -> bool:
+        """Say whether a call only writes a file its session's shell could write.
+
+        Args:
+            call: The tool call; :meth:`owner_only` must have passed it first.
+            folder: The session's own worktree, already resolved.
+
+        Returns:
+            True for a file write in ``folder``, outside ``private``, while the
+            shell is sandboxed.
+        """
+        target = self._target(call)
+        if target is None or not self.shell_offline:
+            return False
+        # By path alone: ``is_within`` would follow a link swapped in for folder.
+        inside = real_path(target).is_relative_to(folder)
+        return inside and not is_within(target, self.private)
+
     def _is_session_file(self, target: Path) -> bool:
         """Whether a write lands on a session's settings or instructions."""
         return (

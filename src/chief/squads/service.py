@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
 from chief.card_surface import Tell
-from chief.persistence.squads import SquadStore
+from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
 from chief.squads.creation import SquadCreation
@@ -23,6 +23,7 @@ from chief.squads.text import (
     summary,
 )
 from chief.squads.wake import Wake
+from chief.squads.worktrees import Worktrees, landing_note
 
 
 class SquadService(SquadCreation):
@@ -37,8 +38,9 @@ class SquadService(SquadCreation):
         model_aliases: frozenset[str],
         tell: Tell,
         tell_owner: Callable[[str], Awaitable[None]],
-        on_change: Callable[[], Awaitable[None]],
+        on_change: Callable[[set[str]], Awaitable[None]],
         wake: Wake,
+        worktrees: Worktrees,
     ) -> None:
         """Wire the service; attach it with ``SessionManager.set_squads``.
 
@@ -52,7 +54,9 @@ class SquadService(SquadCreation):
             tell: Delivers chief's own mail: a new session's first message.
             tell_owner: Tells the owner that sessions lost their proxy.
             wake: Runs the held input of a session leaving a stopped squad.
-            on_change: Called after each change is stored, with the lock free.
+            on_change: Called after each change is stored, with the lock free and
+                the keys of the squads that were changed.
+            worktrees: Vets a squad's repo; its ``sync`` belongs in ``on_change``.
         """
         # Held across every check and its write. Never call ``manager.delete``
         # under it: that takes it again, through ``deleting``.
@@ -60,6 +64,8 @@ class SquadService(SquadCreation):
         seats = Seats(manager, audience, primary, model_aliases, wake, store.proxies)
         super().__init__(store, self._lock, manager, seats, primary, tell_owner)
         self._tell = tell
+        self._primary = primary
+        self._worktrees = worktrees
 
     async def add(
         self,
@@ -86,9 +92,7 @@ class SquadService(SquadCreation):
             SquadFullError: If the squad already has ``limit`` members.
             SquadError: If there is no such squad or the session can't join.
         """
-        async with self._lock:
-            squads = await self._store.all()
-            found = find(squads, squad)
+        async with self.changing(squad) as (squads, found):
             seat = await self._seats.joining(squads, who, model, effort)
             if limit is not None and len(found.members) >= limit:
                 raise SquadFullError(
@@ -111,8 +115,7 @@ class SquadService(SquadCreation):
         Raises:
             SquadError: If it isn't in the squad, or leads one with members.
         """
-        async with self._lock:
-            found = find(await self._store.all(), squad)
+        async with self.changing(squad) as (_, found):
             key = key_in(found, who)
             if key == found.leader and found.members:
                 raise SquadError(
@@ -136,12 +139,37 @@ class SquadService(SquadCreation):
         Raises:
             SquadError: If there is no such squad or the new name can't be used.
         """
-        async with self._lock:
-            squads = await self._store.all()
-            found = find(squads, squad)
+        async with self.changing(squad) as (squads, found):
             name = free_name([s for s in squads if s.id != found.id], name)
             await self._store.rename(found.id, name)
             return name
+
+    async def set_repo(
+        self, squad: str, path: str | None, landing: str | None
+    ) -> Squad:
+        """Set a squad's repo, its note on how work lands, or both.
+
+        Args:
+            squad: The squad's name.
+            path: A folder in the repo; None keeps the one it has.
+            landing: The note; None keeps the one it has.
+
+        Returns:
+            The squad, once each session's worktree is made or has failed.
+
+        Raises:
+            SquadError: If the repo can't be used, or a note comes with none.
+        """
+        # Before the lock: git can hang, and other squads must not wait.
+        checked = await self._worktrees.check(path) if path else None
+        async with self.changing(squad) as (_, found):
+            if (repo := checked or found.repo) is None:
+                raise SquadError(f"squad {found.name} has no repo; give its path")
+            note = landing_note(landing) if landing else found.landing
+            await self._store.set_repo(found.id, repo, note)
+            if checked:
+                self._worktrees.retry(found.key)
+        return find(await self._store.all(), found.name)
 
     async def set_leader(
         self,
@@ -170,9 +198,7 @@ class SquadService(SquadCreation):
         Raises:
             SquadError: If it can't lead the squad, or no member would be left.
         """
-        async with self._lock:
-            squads = await self._store.all()
-            found = find(squads, squad)
+        async with self.changing(squad) as (squads, found):
             seat = await self._seats.find(who, model, effort)
             key, old = seat.thread_key, found.leader
             if key == old:
@@ -213,13 +239,15 @@ class SquadService(SquadCreation):
             SquadError: If there is no such squad, or a session to delete is
                 mid-turn; nothing is deleted then.
         """
-        async with self._lock:
-            found = find(await self._store.all(), squad)
+        async with self.changing(squad) as (_, found):
             made = [key for key in made_by(found) if sessions and key != keep]
             if busy := [short_name(key) for key in made if self._seats.busy(key)]:
                 raise SquadError(
                     f"{', '.join(busy)} still working; try again once idle"
                 )
+            if found.leader in made:
+                # News of a kept worktree would wake the leader about to go.
+                await self._worktrees.hand_over(found.key, self._primary)
             await self._store.delete(found.id)
         result = await self._seats.delete(made)
         if found.stopped:

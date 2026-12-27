@@ -316,6 +316,8 @@ def test_build_sandbox_wraps_a_network_argv(tmp_path: Path) -> None:
 
     assert build(True).network_argv == ("net", "/bin/sh")
     assert build(False).network_argv is None
+    assert build(True).wrapper == ("/usr/bin/true",)
+    assert build(False).wrapper == ()
 
 
 def test_a_sandbox_that_does_not_hide_is_a_problem(tmp_path: Path) -> None:

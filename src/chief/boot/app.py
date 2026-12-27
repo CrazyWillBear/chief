@@ -80,6 +80,7 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
+from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
@@ -133,9 +134,12 @@ async def _build_agent_core(
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
-        return in_shared_folder(
-            await seat(context.thread_key), call
-        ) or await between_owner_threads(store, audience, call, context)
+        if in_shared_folder(await seat(context.thread_key), call):
+            return True
+        if await between_owner_threads(store, audience, call, context):
+            return True
+        folder = await manager.squads.worktree(context.thread_key)
+        return folder is not None and gate.policy.rules.writes_into(call, folder)
 
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
@@ -342,7 +346,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
-    squads, squad_command, squad_routes = build_squads(
+    squads, squad_command, squad_routes, worktrees = build_squads(
         core,
         config,
         factory,
@@ -353,6 +357,10 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         primary[1],
         model_aliases,
         gate.approvals,
+        root,
+        blocked,
+        RepoGit(sandbox.wrapper),
+        shell_service,
     )
     commands.register("squad", squad_command.handle)
     commands.register("proxy", squad_command.proxy)
@@ -400,6 +408,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         mcp_configs=mcp_configs,
         imessage_adapter=adapters.imessage,
         shell_service=shell_service,
+        worktrees=worktrees,
         peers=peers,
         history=history,
         inflight=core.inflight,

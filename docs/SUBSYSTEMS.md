@@ -644,7 +644,7 @@ owner-audience threads `(owner)` (`policy.owner_audience`) and the primary one
 ## Squads — `src/chief/squads/`
 
 A squad is a named team of sessions with exactly one leader, which is not counted
-as a member. The rows are `squads` (name, leader) and `squad_members`, whose primary
+as a member. The rows are `squads` (name, leader, repo, landing note) and `squad_members`, whose primary
 key is the thread, so a session is in one squad at most. Both also record whether a
 session was made for the squad.
 
@@ -731,13 +731,42 @@ tools are registered).
 - `seat(thread)`: the squad's name, leader and a `key` that survives a rename or a new
   leader and is never reused. Package hooks read it as `HookContext.squads.seat`.
 
+- `worktree(thread)`: the folder a member's shell starts in, or None (a leader, no repo,
+  or a folder that is gone or is now a symlink).
+
+**A squad can have a git repo.** `/squad repo <squad> [path] [--land <note>]`, or the
+leader's `squad` `action=repo`, sets `squads.repo` and `squads.landing`, the note on how
+work lands. The leader and each member then get a worktree at
+`worktrees/<squad>/<name>` in the instance, on a new branch `squad/<squad>/<name>` from
+the repo's last commit; a taken name gets `-2`. `Worktrees.sync` (`worktrees.py`) runs
+for a squad after every change to it, before the change returns, and compares its
+`squad_worktrees` rows with who is in it, so a join, a leave, a new repo and a deleted session or
+squad need no code of their own. It tells the leader about uncommitted changes in the
+repo, a worktree it could not make, and one it kept. A failure is told once and tried
+again only when the repo is set again, the session rejoins or chief restarts; after a
+git timeout (300 s) the squad's other sessions are not tried either. Each
+squad has its own lock: a change waits for git in its own squad's repo, never for
+another's (`ChangeLock` hands on the keys of the squads changed). Boot starts one sync
+per squad in the background for what the last process left undone. A worktree nobody uses any more is
+removed only when it is clean and another branch, local or remote, holds its commits;
+ignored files go with it. Code never merges or pushes. The git itself is in
+`repo_git.py`: always in the shell's sandbox, so with no working sandbox a repo is
+refused. A repo may not overlap chief's code, the instance or a blocked path. A repo
+can be changed but not cleared.
+
+`ShellService.start_dir` asks `worktree` on every call. A shell whose start dir changed,
+or was removed and made again at the same path, is replaced, losing its variables and jobs. Subagents of a member with a worktree share
+one shell that starts there; all others share the `default` one. The leader's shell stays
+put, and its prompt gives the path. A member's file tools may write in its own worktree
+with no card ([SECURITY.md](./SECURITY.md)).
+
 The `squad` tool (`squads/tools.py`; schema in `tool_spec.py`, owner cards in
-`cards.py`, `escalate` and `proxy` in `tool.py`, the reports in `report.py`) runs the `/squad` actions for an
+`cards.py`, `escalate`, `proxy` and `repo` in `tool.py`, the reports in `report.py`) runs the `/squad` actions for an
 agent. Any squad member or leader may call `members`. `create` needs a caller in no
 squad: with `lead_self` the caller leads the new squad; otherwise a new session leads
 it, gets the brief and runs its first turn, and the caller stays out of the squad.
-`add`, `remove` and `delete` need the caller to lead the squad, and the tool checks
-that, not the gate. `squad` is housekeeping and allowed outright, but five steps raise
+`add`, `remove`, `delete` and `repo` need the caller to lead the squad, and the tool
+checks that, not the gate. `squad` is housekeeping and allowed outright, but five steps raise
 an owner card through the same `ask` path, and neither `approved` nor `"*"` skips
 them: passing `squads.max_members`, removing the last member, deleting the squad,
 deleting the sessions made for it, and changing a proxy. Denying a card stops only that step, and a squad

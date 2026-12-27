@@ -169,3 +169,20 @@ def test_agent_writes_to_a_sessions_own_files_are_floor(tmp_path: Path) -> None:
     notes = _call("write_file", path="data/sessions/cli%3Aself/notes.md")
     assert rules.owner_only(notes) is None
     assert rules.owner_only(_call("write_file", path="config.yaml")) == FLOOR
+
+
+def test_a_write_into_the_sessions_own_worktree(tmp_path: Path) -> None:
+    rules = _rules(tmp_path, shell_offline=True)
+    own, other = (tmp_path / "instance" / "worktrees" / n for n in ("a", "b"))
+    for folder in (own, other):
+        folder.mkdir(parents=True)
+    (own / "out").symlink_to(other)
+    assert rules.writes_into(_call("write_file", path=str(own / "x/f")), own)
+    assert rules.writes_into(_call("edit_file", path="worktrees/a/f"), own)
+    for path in (other / "f", own / "../b/f", own / "out/f", tmp_path / "f"):
+        assert not rules.writes_into(_call("write_file", path=str(path)), own), path
+    call = _call("write_file", path=str(own / "f"))
+    assert not rules.writes_into(_call("read_file", path=str(own / "f")), own)
+    assert not _rules(tmp_path).writes_into(call, own)  # the shell is not walled
+    private = _rules(tmp_path, shell_offline=True, private=(own,))
+    assert not private.writes_into(call, own)

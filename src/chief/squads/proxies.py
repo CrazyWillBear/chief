@@ -26,7 +26,7 @@ class SquadProxies(SquadView):
     def __init__(
         self,
         store: SquadStore,
-        lock: AbstractAsyncContextManager[None],
+        lock: AbstractAsyncContextManager[set[str]],
         manager: SessionManager,
         seats: Seats,
         primary: str,

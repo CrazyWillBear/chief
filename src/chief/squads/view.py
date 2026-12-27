@@ -8,12 +8,13 @@ The dispatcher, the message router, the web page and the tools reach it through
 
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 
 from chief.agent.squad_link import DeleteRefusedError
 from chief.hooks.context import SquadSeat
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads.proxy_text import proxy_section
-from chief.squads.roster import squad_of
+from chief.squads.roster import find, squad_of
 from chief.squads.text import (
     inside_only,
     leader_choices,
@@ -21,19 +22,20 @@ from chief.squads.text import (
     prompt_block,
     wipe_refusal,
 )
+from chief.tools.nofollow import real_path
 
 
 class SquadView:
     """Answers questions about the squads as they are stored now."""
 
     def __init__(
-        self, store: SquadStore, lock: AbstractAsyncContextManager[None]
+        self, store: SquadStore, lock: AbstractAsyncContextManager[set[str]]
     ) -> None:
         """Bind to the stored squads.
 
         Args:
             store: Holds the squads.
-            lock: The lock squad changes hold.
+            lock: The lock squad changes hold; it takes the keys of those changed.
         """
         self._store = store
         self._held = lock
@@ -48,10 +50,12 @@ class SquadView:
         Raises:
             DeleteRefusedError: If it leads a squad that still has members.
         """
-        async with self._held:
+        async with self._held as touched:
             squad = squad_of(await self._store.all(), thread_key)
             if squad and squad.leader == thread_key and squad.members:
                 raise DeleteRefusedError(leader_choices(squad))
+            if squad:
+                touched.add(squad.key)
             yield
 
     @asynccontextmanager
@@ -59,6 +63,25 @@ class SquadView:
         """Hold squads still, handing out every squad, oldest first."""
         async with self._held:
             yield await self._store.all()
+
+    @asynccontextmanager
+    async def changing(self, squad: str) -> AsyncIterator[tuple[list[Squad], Squad]]:
+        """Hold squads still while one of them is changed.
+
+        Args:
+            squad: The name of the squad about to change.
+
+        Yields:
+            Every squad, and that one.
+
+        Raises:
+            SquadError: If there is no such squad.
+        """
+        async with self._held as touched:
+            squads = await self._store.all()
+            found = find(squads, squad)
+            touched.add(found.key)
+            yield squads, found
 
     async def all(self) -> list[Squad]:
         """List every squad, oldest first."""
@@ -115,6 +138,25 @@ class SquadView:
         """
         squad = squad_of(await self._store.all(), thread_key)
         return SquadSeat(squad.key, squad.name, squad.leader) if squad else None
+
+    async def worktree(self, thread_key: str) -> Path | None:
+        """Find the worktree a member works in.
+
+        Args:
+            thread_key: The thread.
+
+        Returns:
+            Its folder; None for a leader, whose shell is not moved, a thread
+            with none, and a folder that is gone.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        if squad is None or thread_key not in squad.members:
+            return None
+        if (made := squad.worktrees.get(thread_key)) is None:
+            return None
+        folder = Path(made.path)
+        # Any member's shell could swap in a link that leads somewhere else.
+        return folder if folder.is_dir() and real_path(folder) == folder else None
 
     async def view_only(self, thread_key: str) -> str | None:
         """Say why the owner can't type to a thread.

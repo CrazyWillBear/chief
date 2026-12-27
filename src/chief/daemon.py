@@ -22,6 +22,7 @@ from chief.persistence.store import MessageStore
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillsPoller
+from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
 from chief.tools.shell.service import ShellService
 from chief.web.adapter import WebAdapter
@@ -70,6 +71,7 @@ class App:
     imessage_adapter: IMessageAdapter | None
     shell_service: ShellService
     sessions: SessionCommand
+    worktrees: Worktrees
     peers: Peers | None = None
     history: InstanceHistory | None = None
     inflight: InflightLog | None = None
@@ -92,6 +94,7 @@ class App:
         self.skills_poller.start()
         if self.web_server is not None:
             await self.web_server.start()
+        await self.worktrees.start()
         for check in self.boot_checks:
             await check()
         for server in self.mcp_configs:
@@ -106,6 +109,7 @@ class App:
         # First: a /session --message turn still needs the MCP servers, the
         # adapters and the store, so it is cancelled before any of them close.
         await self.sessions.aclose()
+        await self.worktrees.aclose()  # it writes to leaders through the peers
         await self.mcp_manager.stop()
         # End every web UI /events stream BEFORE stopping the web server: its
         # graceful shutdown waits for open connections, and those streams only

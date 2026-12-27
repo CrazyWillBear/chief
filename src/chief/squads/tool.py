@@ -1,16 +1,68 @@
-"""The ``squad`` tool's ``escalate`` and ``proxy``, which ask the owner.
+"""The ``squad`` tool's ``escalate``, ``proxy`` and ``repo``, and a led ``create``.
 
-Core allows ``squad`` with no card (``gate_rules``), so these raise their own:
-``escalate`` the one for a member's held call, ``proxy`` one for the change.
+Core allows ``squad`` with no card (``gate_rules``), so ``escalate`` raises the
+owner's card for a member's held call and ``proxy`` one for the change. ``repo``
+needs none: git runs in the shell's sandbox, and members gain only their own
+worktrees.
 """
+
+from collections.abc import Awaitable, Callable
 
 from chief.card_surface import CardSurface
 from chief.gate_cards import AskApproval
+from chief.persistence.squads import Squad
 from chief.squads.proxies import SquadProxies
+from chief.squads.proxy_text import proxy_state
 from chief.squads.roster import find, squad_of
-from chief.squads.text import SquadError
+from chief.squads.service import SquadService
+from chief.squads.text import SquadError, repo_text, short_name
 from chief.squads.view import SquadView
 from chief.tools import ToolContext
+
+# (sender, to, text) -> the router's reply: "sent <id> ..." or "error: ...".
+Send = Callable[[str, str, str], Awaitable[str]]
+
+
+async def create_led(
+    squads: SquadService,
+    send: Send,
+    context: ToolContext,
+    name: str,
+    message: str,
+    model: str | None,
+    effort: str | None,
+) -> str:
+    """Create a squad led by a new session, which reaches the owner through this one.
+
+    Args:
+        squads: Creates the squad.
+        send: Delivers the brief to the new leader.
+        context: The calling session.
+        name: The squad's name; empty generates one.
+        message: The new leader's brief.
+        model: The new leader's model.
+        effort: The new leader's reasoning effort.
+
+    Returns:
+        What was created, how it reaches the owner, and how the brief went.
+
+    Raises:
+        SquadError: If the squad can't be created.
+    """
+    # Stored before the brief is sent, so the brief counts as an instruction.
+    made = await squads.create(
+        name or None,
+        None,
+        model=model,
+        effort=effort,
+        proxy=(context.thread_key, context.channel),
+    )
+    speaks = proxy_state(made.leader, await squads.proxy_of(made.leader))
+    reply = await send(context.thread_key, made.leader, message)
+    return (
+        f"created squad {made.name}, led by {short_name(made.leader)}; "
+        f"{speaks}; {reply}"
+    )
 
 
 async def escalate(
@@ -72,3 +124,23 @@ async def squad_proxy(
     if squad is None:
         raise SquadError("this session is not in a squad")
     return await squads.ask_proxy(ask, context, squad.leader, proxy)
+
+
+async def set_repo(squads: SquadService, squad: Squad, path: str, landing: str) -> str:
+    """Set the repo of a squad the caller leads, or show it when nothing is given.
+
+    Args:
+        squads: Holds the rules.
+        squad: The caller's squad.
+        path: A folder in the repo; empty keeps the one it has.
+        landing: How the squad's work lands; empty keeps the note it has.
+
+    Returns:
+        The repo, the note and each session's worktree.
+
+    Raises:
+        SquadError: If the repo can't be used.
+    """
+    if path or landing:
+        squad = await squads.set_repo(squad.name, path or None, landing or None)
+    return repo_text(squad)

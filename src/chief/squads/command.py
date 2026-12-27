@@ -10,7 +10,7 @@ from chief.squads.roster import find
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
-from chief.squads.text import CARD_WARNING, SquadError, short_name
+from chief.squads.text import CARD_WARNING, SquadError, repo_text, short_name
 from chief.verbs import Parsed, UsageError, Verb, run_verb, split_words
 
 _SEED = {"model": True, "effort": True}
@@ -80,6 +80,13 @@ class SquadCommand:
             ),
             "post": Verb(self._post, "post <squad> <text>", 2, 2, prose=True),
             "proxy": Verb(self._squad_proxy, f"proxy <squad> {_PROXY_USAGE}", 1, 2),
+            "repo": Verb(
+                self._repo,
+                "repo <squad> [path] [--land <how work lands>]",
+                1,
+                2,
+                {"land": True},
+            ),
             "delete": Verb(
                 self._delete,
                 "delete <squad> [--sessions]",
@@ -247,6 +254,14 @@ class SquadCommand:
     async def _post(self, parsed: Parsed, message: Message) -> str:
         squad, text = parsed.words
         return await self._board.post_as_owner(squad, text)
+
+    async def _repo(self, parsed: Parsed, message: Message) -> str:
+        squad, *path = parsed.words
+        landing = parsed.values.get("land")
+        if not path and landing is None:
+            return repo_text(find(await self._squads.all(), squad))
+        where = path[0] if path else None
+        return repo_text(await self._squads.set_repo(squad, where, landing))
 
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [squad] = parsed.words

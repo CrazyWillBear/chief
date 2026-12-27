@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from functools import partial
+from pathlib import Path
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -12,10 +13,13 @@ from chief.agent.squad_link import DeleteRefusedError
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
+from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
+from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
 from chief.squads.text import SquadError, SquadFullError
+from chief.squads.worktrees import Worktrees
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
 
@@ -54,7 +58,7 @@ async def manager(store: MessageStore) -> SessionManager:
     return manager
 
 
-async def no_change() -> None:
+async def no_change(squad_keys: set[str]) -> None:
     pass
 
 
@@ -64,7 +68,7 @@ def make_service(
     told: Told,
     woken: Woken,
     primary: str = "web:main",
-    on_change: Callable[[], Awaitable[None]] = no_change,
+    on_change: Callable[[set[str]], Awaitable[None]] = no_change,
 ) -> SquadService:
     async def tell(channel: str, thread_key: str, text: str) -> None:
         told.append((channel, thread_key, text))
@@ -72,8 +76,17 @@ def make_service(
     async def to_owner(text: str) -> None:
         told.append(("owner", "", text))
 
+    async def no_news(leader: str, text: str) -> None:
+        raise AssertionError(text)
+
+    factory = make_session_factory(engine)
+    store = SquadStore(factory)
+    # No sandbox, so any git these tests ran by mistake would be refused.
+    worktrees = Worktrees(
+        store, WorktreeStore(factory), RepoGit(()), Path("/nowhere"), (), no_news
+    )
     service = SquadService(
-        SquadStore(make_session_factory(engine)),
+        store,
         manager,
         partial(owner_audience, owner_handles=(HANDLE,)),
         primary,
@@ -82,6 +95,7 @@ def make_service(
         to_owner,
         on_change,
         lambda channel, thread_key: woken.append((channel, thread_key)),
+        worktrees,
     )
     manager.set_squads(service)
     return service
@@ -421,17 +435,21 @@ async def test_every_change_is_announced_once_it_is_stored_and_unlocked(
     engine: AsyncEngine, manager: SessionManager, told: Told
 ) -> None:
     seen: list[dict[str, tuple[str, list[str]]]] = []
+    touched: list[set[str]] = []
 
-    async def record() -> None:
+    async def record(squad_keys: set[str]) -> None:
         seen.append(await state(service))
+        touched.append(squad_keys)
 
     service = make_service(engine, manager, told, [], on_change=record)
-    await service.create("site", "lead")
+    site = await service.create("site", "lead")
     await service.add("site", "a")
     await service.add("site", "b")
     await service.set_leader("site", "a")
     await service.remove("site", "b")
     assert await manager.delete("web:lead")
+    # A squad just made has nothing to follow up; each other change names its own.
+    assert touched == [set(), *[{site.key}] * 5]
     assert seen == [
         {"site": ("web:lead", [])},
         {"site": ("web:lead", ["web:a"])},
@@ -454,7 +472,7 @@ async def test_what_hears_of_a_change_may_change_squads_itself(
 ) -> None:
     grouped: list[set[str]] = []
 
-    async def on_change() -> None:
+    async def on_change(squad_keys: set[str]) -> None:
         if not grouped:
             grouped.append(await service.grouped())
             await service.create("second", "b")
