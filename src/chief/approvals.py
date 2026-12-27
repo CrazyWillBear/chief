@@ -5,6 +5,9 @@ awaits ``card.future`` later; it expires after 48h and can be withdrawn) or
 asked (:meth:`ApprovalBroker.ask`: the caller blocks and a timeout denies).
 Cards live in memory only.
 
+A held card (``Card.held``) is one the owner has not been asked yet: it takes no
+answer until :meth:`ApprovalBroker.release`, but expires and is withdrawn as usual.
+
 Typed text answers a card only when it is numbered (``yes 2``) or is a reply to
 the card itself; ordinary text never does. The dispatcher offers an inbound
 message here before starting a turn, so an answer is consumed even while the
@@ -36,7 +39,6 @@ __all__ = [
     "Settled",
 ]
 
-
 # Fail closed: an unanswered asked card denies after this long.
 APPROVAL_TIMEOUT_SECONDS = 600.0
 # A parked card blocks nobody, so the owner gets two days to find it.
@@ -67,6 +69,7 @@ class Card:
 
     The call and its outcome are ``thread_key``'s, on ``channel``. The owner sees and
     answers it in ``shown_in``, worded ``shown_as``; ``placing`` guards showing it.
+    While ``notice``, what the squad leader is told of the call, is set, it is held.
     """
 
     id: int
@@ -78,11 +81,18 @@ class Card:
     shown_in: str = field(init=False)
     shown_as: str = field(init=False)
     placing: asyncio.Lock = field(default_factory=asyncio.Lock)
+    notice: str = ""
+    timer: asyncio.TimerHandle | None = None
 
     def __post_init__(self) -> None:
         """Show the card in its own thread until it is placed elsewhere."""
         self.shown_in = self.thread_key
         self.shown_as = self.question
+
+    @property
+    def held(self) -> bool:
+        """Whether the owner has not been asked yet, and so can't answer it."""
+        return bool(self.notice)
 
 
 SendCard = Callable[[Card], Awaitable[None]]
@@ -128,10 +138,11 @@ class ApprovalBroker:
         card_id = next(self._ids)
         card = Card(card_id, thread_key, question(card_id), loop.create_future())
         self._cards[card_id] = card
-        timer = loop.call_later(self._expiry, self._settle, card_id, Settled.EXPIRED)
+        self._start_expiry(card)
 
         def closed(_future: asyncio.Future[Resolution]) -> None:
-            timer.cancel()
+            if card.timer is not None:
+                card.timer.cancel()
             self._cards.pop(card_id, None)
 
         card.future.add_done_callback(closed)
@@ -179,8 +190,12 @@ class ApprovalBroker:
             reason: Why, when the owner said.
 
         Returns:
-            True when this answer closed the card; False when it is not open.
+            True when this answer closed the card; False when it is not open or
+            still held.
         """
+        card = self._cards.get(card_id)
+        if card is not None and card.held:
+            return False
         return self._settle(card_id, Answer(parse_answer(text), reason))
 
     def resolve(self, thread_key: str, text: str) -> bool:
@@ -223,6 +238,15 @@ class ApprovalBroker:
             reason = ""
         return self._settle(card.id, Answer(verdict, reason))
 
+    def release(self, card: Card) -> None:
+        """Let the owner answer a held card, with the whole expiry ahead of it.
+
+        Args:
+            card: The open card.
+        """
+        card.notice = ""
+        self._start_expiry(card)
+
     def withdraw(self, card_id: int, thread_key: str) -> bool:
         """Close a card its own thread no longer wants.
 
@@ -245,17 +269,23 @@ class ApprovalBroker:
             thread_key: Thread to look up.
 
         Returns:
-            The open cards, oldest first.
+            The open cards that are not held, oldest first.
         """
-        return [c for c in self._cards.values() if c.shown_in == thread_key]
+        return [
+            c for c in self._cards.values() if c.shown_in == thread_key and not c.held
+        ]
 
     def open_cards(self) -> list[Card]:
-        """List every open card, on any thread, oldest first.
-
-        Returns:
-            The open cards.
-        """
+        """List every open card, held ones too, on any thread, oldest first."""
         return list(self._cards.values())
+
+    def _start_expiry(self, card: Card) -> None:
+        """Expire a card a full wait from now, whatever it had left."""
+        if card.timer is not None:
+            card.timer.cancel()
+        card.timer = asyncio.get_running_loop().call_later(
+            self._expiry, self._settle, card.id, Settled.EXPIRED
+        )
 
     def _settle(self, card_id: int, resolution: Resolution) -> bool:
         """Close a card with ``resolution``; False when it was already closed."""

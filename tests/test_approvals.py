@@ -221,3 +221,41 @@ async def test_approvals_command_says_where_a_card_shown_elsewhere_is_answered()
     owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
     out = await approvals_command(broker)("", owner)
     assert "#1 web:a (answer in web:lead) · 0m · Run it?" in out
+
+
+async def holding(card: Card) -> None:
+    card.notice = "tripped"
+
+
+async def test_a_held_card_takes_no_answer_but_can_be_withdrawn() -> None:
+    broker = ApprovalBroker()
+    card = await broker.park("web:a", lambda n: "ok?", holding)
+    assert card.held
+    assert broker.pending("web:a") == [] and broker.open_cards() == [card]
+    assert broker.answer(card.id, "yes") is False
+    assert broker.resolve("web:a", "yes 1") is False
+    assert broker.answer_card("web:a", "ok?", "yes") is False
+    assert not card.future.done()
+    assert broker.withdraw(card.id, "web:a") is True
+    assert await card.future is Settled.WITHDRAWN
+
+
+async def test_a_held_card_expires() -> None:
+    broker = ApprovalBroker(expiry=0.01)
+    card = await broker.park("web:a", lambda n: "ok?", holding)
+    assert await asyncio.wait_for(card.future, 1) is Settled.EXPIRED
+    assert card.held
+
+
+async def test_a_released_card_is_answerable_for_the_whole_time_again() -> None:
+    broker = ApprovalBroker()
+    card = await broker.park("web:a", lambda n: "ok?", holding)
+    old = card.timer
+    assert old is not None
+    broker.release(card)
+    assert old.cancelled()
+    assert card.timer is not None and card.timer.when() >= old.when()
+    assert not card.timer.cancelled()
+    assert broker.pending("web:a") == [card] and not card.held
+    assert broker.answer(card.id, "yes") is True
+    assert await card.future == Answer(Approval.ONCE)
