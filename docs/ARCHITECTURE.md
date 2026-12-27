@@ -42,7 +42,8 @@ adapters ──→ Dispatcher ──→ Session ──→ agent loop ──→ t
 ```
 
 Every inbound path converges on `Dispatcher.handle`, and every reply leaves
-through the adapter named on the `Message` that started it.
+through the adapter named on the `Message` that started it (on the owner's own
+iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7).
 
 ## Where things live
 
