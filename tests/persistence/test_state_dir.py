@@ -8,7 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from chief.persistence.state_dir import database_file, enter_state_dir, state_dir
+from chief.persistence.state_dir import (
+    adopt_old_records,
+    database_file,
+    enter_state_dir,
+    state_dir,
+)
 
 RECORD = "inflight.json"
 
@@ -159,3 +164,57 @@ def test_a_linked_state_dir_stops_boot(old: Path, tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="symlink"):
         enter_state_dir(old)
     assert _values(old) == ["kept"]
+
+
+def test_records_an_older_release_saved_replace_the_stale_ones(old: Path) -> None:
+    new = enter_state_dir(old, (RECORD,))
+    record = old.parent / RECORD
+    # The older release renames a new file over the link.
+    (old.parent / "tmp").write_text('{"newer": 1}')
+    os.replace(old.parent / "tmp", record)
+
+    for _ in range(2):  # a crash after it can repeat it
+        adopt_old_records(old, (RECORD,))
+        assert (new.parent / RECORD).read_text() == '{"newer": 1}'
+        assert record.is_symlink()
+    assert _values(new) == ["kept"]
+
+
+@pytest.mark.parametrize("found", ["link", "missing", "folder", "foreign link"])
+def test_with_no_file_from_an_older_release_the_record_stands(
+    old: Path, found: str
+) -> None:
+    new = enter_state_dir(old, (RECORD,))
+    record = old.parent / RECORD
+    if found != "link":
+        record.unlink()
+    if found == "folder":
+        record.mkdir()
+    if found == "foreign link":
+        (old.parent / "other").write_text("other")
+        record.symlink_to("other")
+
+    adopt_old_records(old, (RECORD,))
+
+    assert (new.parent / RECORD).read_text() == "{}"
+
+
+def test_an_unreadable_old_record_does_not_stop_boot(
+    old: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    new = enter_state_dir(old, (RECORD,))
+    (old.parent / RECORD).unlink()
+    (old.parent / RECORD).write_text("theirs")
+
+    def refuse(*_: object) -> None:
+        raise PermissionError("no")
+
+    monkeypatch.setattr(shutil, "copy", refuse)
+    adopt_old_records(old, (RECORD,))
+    assert (new.parent / RECORD).read_text() == "{}"
+    assert "could not take in" in caplog.text
+
+
+def test_before_the_move_there_is_nothing_to_adopt(old: Path) -> None:
+    adopt_old_records(old, (RECORD,))
+    assert not state_dir(old).exists()

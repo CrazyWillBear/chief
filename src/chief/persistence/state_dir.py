@@ -85,6 +85,34 @@ def enter_state_dir(db_path: Path, records: Sequence[str] = ()) -> Path:
     return new
 
 
+def adopt_old_records(db_path: Path, records: Sequence[str]) -> None:
+    """Take in the records an older release saved after a revert.
+
+    That release renames its file over the link, so its copy is newer than the
+    one here. Call it only when such a release is known to have run: at any
+    other time a file at the old path may be the shell's. Never raises.
+
+    Args:
+        db_path: ``config.db_path``.
+        records: Names of the files, as given to :func:`enter_state_dir`.
+    """
+    if not database_file(db_path).exists():
+        return  # never moved: enter_state_dir brings everything in
+    for name in records:
+        old, new = db_path.parent / name, state_dir(db_path) / name
+        if old.is_symlink() or not old.is_file():
+            continue
+        partial = new.with_name(f"{name}-new")
+        try:
+            shutil.copy(old, partial)
+            os.replace(partial, new)
+        except OSError:
+            logger.exception("could not take in %s", old)
+            continue
+        _link(old)
+        logger.info("took in %s, saved by an older release", old)
+
+
 def _leads_to(link: Path, target: Path) -> bool:
     return os.path.realpath(link) == os.path.realpath(target)
 

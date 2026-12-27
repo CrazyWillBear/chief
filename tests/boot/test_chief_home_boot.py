@@ -92,6 +92,10 @@ async def test_the_daemon_boots_from_chief_home(
     # The SIGTERM below latches this process-wide flag, which would end every
     # later SSE response; monkeypatch puts it back.
     monkeypatch.setattr(AppStatus, "should_exit", False)
+    # An older release ran since the last boot of this one.
+    note = tmp_path / "note"
+    note.touch()
+    monkeypatch.setattr(entrypoint, "old_layout_note", lambda repo_dir: note)
     code_before = sorted(code_dir().iterdir())
 
     daemon = asyncio.create_task(entrypoint.amain())
@@ -109,6 +113,7 @@ async def test_the_daemon_boots_from_chief_home(
     assert config.web_password == "from-the-instance"
     assert config.max_concurrent_sessions == 3
     assert (home / "data/state/chief.db").exists()
+    assert not note.exists()
     assert (home / "skills/self-edit/SKILL.md").is_file()
     assert (home / "classifiers/injection-screen.md").is_file()
     assert "e2e-probe" in json.dumps(provider.calls[0])

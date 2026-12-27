@@ -7,8 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from chief.config import Config
+from chief.entrypoint import bring_back_records
+from chief.home import code_dir
 from chief.install import checkout, update_guard
 from chief.install.update import update
+from chief.persistence.state_dir import database_file, enter_state_dir
+from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.restart.notice import (
     NOTICE_TTL_SECONDS,
     RestartNotice,
@@ -103,6 +108,66 @@ def test_a_boot_that_never_got_healthy_reverts_to_the_previous_tag(
     assert not switched.marker.exists()
     # Cancels the first boot's timer.
     update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def _fail_twice(switched: Switched) -> None:
+    switched.boot()
+    switched.boot()
+    assert _head(switched.box) == switched.previous
+    update_guard.mark_healthy(switched.instance, switched.box)  # stops the timer
+
+
+def test_messages_held_across_a_revert_and_a_new_upgrade_are_kept(
+    switched: Switched,
+) -> None:
+    config = Config(db_path=switched.instance / "data" / "chief.db")
+    data = config.db_path.parent
+    state = enter_state_dir(config.db_path, (INFLIGHT_FILE,)).parent
+    database_file(config.db_path).touch()
+    InflightLog(state).track("t", "socket", "owner", "answered by the old release")
+    _fail_twice(switched)
+
+    # The older release knows only the data dir: it finishes one, holds another.
+    older = InflightLog(data)
+    (first,) = older.take_interrupted()
+    older.forget(first.turn_id)
+    older.track("t", "socket", "owner", "still held")
+    bring_back_records(config, switched.box)
+
+    held = [m.text for m in InflightLog(state).take_interrupted()]
+    assert held == ["still held"]
+
+    # Only once: what turns up there under this release may be the shell's.
+    (data / INFLIGHT_FILE).unlink()
+    InflightLog(data).track("t", "socket", "owner", "planted")
+    bring_back_records(config, switched.box)
+    held = [m.text for m in InflightLog(state).take_interrupted()]
+    assert held == ["still held"]
+
+
+def test_a_revert_to_a_release_with_the_state_dir_leaves_no_note(
+    box: Path, upstream: Path, tmp_path: Path
+) -> None:
+    # That release never writes the old paths, so a file there is planted.
+    module = update_guard.STATE_DIR_MODULE
+    assert (code_dir() / module).is_file()
+    (upstream / module).parent.mkdir(parents=True)
+    _release(upstream, "0.4.0", upstream / module, "")
+
+    def move() -> int:
+        return update(
+            repo_dir=box, source=str(upstream), say=lambda _: None, sync=SyncSpy()
+        )
+
+    assert move() == 0
+    update_guard.mark_healthy(tmp_path, box)
+    previous = _head(box)
+    target = _release(upstream, "0.5.0", upstream / "README.md", "five\n")
+    assert move() == 0
+
+    _fail_twice(Switched(box, tmp_path / "instance", previous, target))
+
+    assert update_guard.old_layout_note(box) is None
 
 
 def test_a_hung_boot_reverts_after_the_timeout(switched: Switched) -> None:

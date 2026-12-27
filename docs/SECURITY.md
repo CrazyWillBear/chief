@@ -680,7 +680,9 @@ does not keep the model out, so two mechanisms do:
   planted beside its file). The shell can still read them. An older release
   kept both in `data/` itself: boot moves them while `data/state/` has no
   database, and never reads the old paths after that, since the shell can
-  write there. It also covers the
+  write there. The one exception is the in-flight record after a failed update
+  reverted to such a release: the revert leaves a note in the checkout's git
+  directory, and the next boot of a newer release takes the record in once. It also covers the
   **code the daemon runs from the instance**: each installed package's
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own

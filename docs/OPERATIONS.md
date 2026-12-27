@@ -290,7 +290,10 @@ or that is booted a second time without ever having been up, is reverted: reset
 to the previous commit, `uv sync --frozen`, re-exec. The restart notice then
 says it reverted. If that sync fails (no safe `uv`, say), the notice and log say
 so: run `uv sync --frozen` in the code dir from a terminal and restart, or
-install `uv` in a root-owned directory beforehand.
+install `uv` in a root-owned directory beforehand. A revert to a release from
+before `data/state/` also leaves `chief-old-layout-ran` beside the marker, so the
+next update takes in the unanswered messages that release held. Moving the
+checkout back by hand leaves no such note, and those messages are not taken in.
 
 The marker names where core is reset to, so it lives in the checkout's git
 directory (`git rev-parse --git-path chief-update-pending.json`), behind the

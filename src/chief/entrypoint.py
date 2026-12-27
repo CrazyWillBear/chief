@@ -11,15 +11,22 @@ from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.home import code_dir, enter_home, seed_instance
 from chief.install.update import sync_deps
-from chief.install.update_guard import check_pending, mark_healthy
+from chief.install.update_guard import (
+    check_pending,
+    mark_healthy,
+    old_layout_note,
+)
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.jsonlog import JsonFormatter
+from chief.persistence.state_dir import adopt_old_records
 from chief.restart.controller import restart_daemon
+from chief.restart.inflight import INFLIGHT_FILE
 from chief.restart.notice import take_restart_notice
 from chief.restart.resume import resume_interrupted, resume_plan
 from chief.subagents.notices import take_notices
 
 if TYPE_CHECKING:  # the runtime import is lazy, inside amain.
+    from chief.config import Config
     from chief.daemon import App
 
 logger = logging.getLogger(__name__)
@@ -109,6 +116,19 @@ def accept_boot(app: "App", instance_dir: Path) -> "asyncio.Task[None]":
     return asyncio.create_task(_pack_history(app))
 
 
+def bring_back_records(config: "Config", repo_dir: Path) -> None:
+    """After a revert to a release without the state dir, take in what it saved.
+
+    Args:
+        config: Supplies the database path.
+        repo_dir: The box's git checkout, holding the revert's note.
+    """
+    note = old_layout_note(repo_dir)
+    if note is not None:
+        adopt_old_records(config.db_path, (INFLIGHT_FILE,))
+        note.unlink()
+
+
 async def _pack_history(app: "App") -> None:
     if app.history is not None:
         await app.history.pack()
@@ -145,6 +165,7 @@ async def amain() -> None:
         # One daemon per data dir: a stray second instance would double-poll
         # chat.db and answer every iMessage twice. Held for the whole process.
         _lock = acquire_instance_lock(config.db_path.parent / "chief.lock")
+        bring_back_records(config, code_dir())
         app = await build_app(config)
         # The messages the last process died holding. Their threads are held
         # before any adapter starts, so nothing sent since overtakes them.
