@@ -80,3 +80,28 @@ async def test_rename_and_delete(squads: SquadStore) -> None:
     # The member row went too: the session can join another squad.
     other = await squads.insert("b", "web:lead", made=False)
     await squads.add_member(other.id, "web:a", made=False)
+
+
+async def test_each_write_notifies_once_and_the_notice_follows_its_commit(
+    engine: AsyncEngine,
+) -> None:
+    seen: list[int] = []
+    squads = SquadStore(make_session_factory(engine), lambda: seen.append(0))
+
+    squad = await squads.insert("site", "web:lead", made=False)
+    assert len(seen) == 1
+    await squads.add_member(squad.id, "web:a", made=False)
+    await squads.rename(squad.id, "site2")
+    await squads.set_leader(squad, "web:a", made=False, demote=True)
+    await squads.remove("web:lead")
+    await squads.delete(squad.id)
+    assert len(seen) == 6
+
+
+async def test_a_member_given_at_insert_joins_the_new_squad(
+    squads: SquadStore,
+) -> None:
+    squad = await squads.insert("site", "web:lead", made=True, member=("web:a", False))
+    assert squad.members == {"web:a": False}
+    [stored] = await squads.all()
+    assert stored.members == {"web:a": False}
