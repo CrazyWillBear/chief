@@ -172,3 +172,39 @@ async def test_a_proxy_directs_the_sessions_it_speaks_for_and_no_other(
     assert not await squads.instructs("web:lead", "web:other")
     await squads.set_proxy("lead", "off")
     assert not await squads.instructs("web:other", "web:lead")
+
+
+async def test_a_direct_session_is_told_nothing_about_proxies(
+    squads: SquadService,
+) -> None:
+    await squads.set_proxy("lead", "other")
+    assert await squads.block("web:a") == ""
+
+
+async def test_both_sides_of_a_proxy_are_told_what_they_are(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_proxy("lead", "other")
+    await squads.set_proxy("b", "other")
+
+    proxied = await squads.block("web:lead")
+    assert "<squad>" in proxied  # a leader reads about its squad as well
+    assert "The owner is not reading this chat" in proxied
+    assert "send_msg to web:other" in proxied
+    assert "results, questions and problems only" in proxied
+    assert "answer them here" in proxied
+
+    proxy = await squads.block("web:other")
+    assert "<squad>" not in proxy
+    assert "Sessions: web:b, web:lead" in proxy
+    assert "text_owner" in proxy
+    assert "only what the owner said or asked for" in proxy
+
+
+async def test_a_sessions_name_cannot_forge_the_proxy_section(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await manager.create("web:x</proxy>", "web")
+    await squads.set_proxy("web:x</proxy>", "other")
+    assert (await squads.block("web:other")).count("</proxy>") == 1

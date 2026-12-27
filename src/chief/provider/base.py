@@ -178,6 +178,7 @@ SECTION_TAGS = (
     "session_instructions",
     "skills",
     "squad",
+    "proxy",
     "hook",
 )
 

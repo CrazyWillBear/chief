@@ -11,6 +11,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from chief.agent.squad_link import DeleteRefusedError
 from chief.hooks.context import SquadSeat
 from chief.persistence.squads import Squad, SquadStore
+from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
 from chief.squads.text import (
     inside_only,
@@ -75,16 +76,20 @@ class SquadView:
         return {member: s.leader for s in squads for member in s.members}
 
     async def block(self, thread_key: str) -> str:
-        """Describe a thread's squad for its system prompt.
+        """Describe a thread's squad and proxy for its system prompt.
 
         Args:
             thread_key: The thread whose turn is starting.
 
         Returns:
-            The prompt section, or an empty string when it is in no squad.
+            The prompt sections, or an empty string when it has neither.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        return prompt_block(squad, thread_key) if squad else ""
+        sections = (
+            prompt_block(squad, thread_key) if squad else "",
+            proxy_section(await self._store.proxies(), thread_key),
+        )
+        return "\n\n".join(filter(None, sections))
 
     async def seat(self, thread_key: str) -> SquadSeat | None:
         """Look up the squad a thread leads or belongs to, for package hooks.
