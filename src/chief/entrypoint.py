@@ -104,6 +104,34 @@ async def resume_messages(
     return resuming
 
 
+async def tell_after_resumes(
+    app: "App",
+    data_dir: Path,
+    kept: list[tuple[str, Path]],
+    resuming: list[asyncio.Task[None]],
+) -> None:
+    """Tell the owner about edited classifiers once the resumed turns are done.
+
+    A resumed turn answers an outcome or mail the last process died holding, so
+    the notice must not land before it. ``wait`` rather than ``gather``: a
+    cancel here must not reach the resumes.
+
+    Args:
+        app: The running daemon.
+        data_dir: Directory holding the stale-copy marker.
+        kept: ``(instance-relative path, shipped copy)`` for each edited copy.
+        resuming: The resume tasks from ``resume_messages``.
+    """
+    from chief.stale_copies import report_stale_copies
+
+    if resuming:
+        await asyncio.wait(resuming)
+    try:
+        await report_stale_copies(app, data_dir, kept)
+    except Exception:
+        logger.exception("could not report the edited classifiers")
+
+
 def record_config(config_path: Path, data_dir: Path) -> None:
     """Keep a copy of the config this boot came up on; failures are logged only.
 
@@ -179,7 +207,6 @@ async def amain() -> None:
         from chief.boot.app import build_app
         from chief.config import load_config
         from chief.registry_apply import INSTALLED_REGISTRY, load_installed
-        from chief.stale_copies import report_stale_copies
 
         # Core's skills and classifiers, and each bundled package's classifiers:
         # missing ones, and stale unedited ones. ``kept`` lists the edited ones.
@@ -209,7 +236,6 @@ async def amain() -> None:
     # Held on to until shutdown.
     packing = accept_boot(app, instance_dir)  # noqa: F841
     await report_restart(app, instance_dir)
-    await report_stale_copies(app, config.db_path.parent, kept)
     await deliver_subagent_notices(app, config.db_path.parent)
     logger.info("chief up — socket at %s", config.socket_path)
 
@@ -219,11 +245,19 @@ async def amain() -> None:
         loop.add_signal_handler(sig, stop.set)
     # Held on to until shutdown; each releases its thread when done.
     resuming = await resume_messages(app, plan)
+    # Held on to until shutdown: the stale-copy notice follows the resumed turns.
+    telling = asyncio.create_task(
+        tell_after_resumes(app, config.db_path.parent, kept, resuming)
+    )
     await stop.wait()
-    # A resumed turn still running is cut off like any other; its record
-    # survives the cancel, and the next boot gives up on it (one retry).
+    # The notice goes first: a cancelled resume counts as finished, and the
+    # notice must not follow it. A resumed turn still running is cut off like
+    # any other; its record survives the cancel, and the next boot gives up on
+    # it (one retry).
+    telling.cancel()
     for task in resuming:
         task.cancel()
+    await asyncio.wait({telling})
     await app.stop()
     logger.info("chief stopped")
 

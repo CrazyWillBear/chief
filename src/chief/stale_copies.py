@@ -25,12 +25,12 @@ async def report_stale_copies(
 ) -> None:
     """Tell the owner each edited classifier that this release did not update.
 
-    A copy is reported once per shipped version: the marker records the hash of
-    the shipped file each was last reported at. A copy is marked only once its
-    notice is in the primary thread's history. A failure there is logged, and a
-    thread with a tool call still unanswered (a turn a crash cut off) waits for
-    a boot where it has none, so the notice never lands between a call and its
-    result. Either way the notice is retried on the next boot.
+    Called once the boot's resumed turns have finished, so a resumed reply never
+    follows the notice. A copy is reported once per shipped version: the marker
+    records the hash of the shipped file each was last reported at. A copy is
+    marked only once its notice is in the primary thread's history. A failure
+    there is logged, and a thread the session refuses (a tool call still
+    unanswered) gets the notice on a later boot. Either way it is retried then.
 
     Args:
         app: The running daemon, whose store and adapters carry the notice.
@@ -63,19 +63,18 @@ async def _tell(app: "App", text: str) -> bool:
 
     Returns:
         True once the notice is recorded; a live send that fails is logged only.
-        False when the thread has an unanswered tool call, or the record fails.
+        False when the thread's session refuses (a tool call is unanswered), or
+        the record fails.
     """
-    from chief.agent.manager import unanswered_calls
     from chief.owner import primary_target
 
     channel, thread = primary_target(app.config)
     try:
-        if unanswered_calls(await app.store.load(thread)):
+        if not await app.dispatcher.record_notice(channel, thread, text):
             logger.info(
                 "%s has an unanswered tool call; the stale-copy notice waits", thread
             )
             return False
-        await app.store.append(thread, [{"role": "assistant", "content": text}])
     except Exception:
         logger.exception("could not record the stale-copy notice in %s", thread)
         return False

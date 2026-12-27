@@ -17,8 +17,11 @@ from typing import Any
 import pytest
 from sse_starlette.sse import AppStatus
 
-from chief import entrypoint
+from chief import entrypoint, stale_copies
+from chief.adapters.base import SYSTEM
+from chief.approval_tools import outcome_pair
 from chief.boot import app as boot_app
+from chief.gate_outcomes import Outcome
 from chief.home import code_dir
 from tests.boot.test_app import Streams, read_finals, send_frame
 from tests.fakes import FakeProvider, text_turn
@@ -127,7 +130,7 @@ async def test_the_daemon_boots_from_chief_home(
 
 #: The real functions, captured before any test patches them: a test may boot twice.
 _REAL_BUILD_APP = boot_app.build_app
-_REAL_RESUME = entrypoint.resume_messages
+_REAL_REPORT = stale_copies.report_stale_copies
 JUDGE = "classifiers/tool-approval.md"
 SHIPPED_JUDGE = "packages/auto-tool-approval/classifiers/tool-approval.md"
 #: The judge before #426: ALLOW/DENY, and the last version that predates it.
@@ -152,11 +155,13 @@ async def _daemon_up(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     look: Callable[[boot_app.App], Awaitable[None]] | None = None,
+    provider: FakeProvider | None = None,
 ) -> None:
     """Boot the real ``amain`` over ``home``, let ``look`` see it, then stop it.
 
-    The stop waits until boot has installed its signal handlers, so the SIGTERM
-    never reaches the default handler and kills the test process.
+    ``look`` runs once boot-time work is done: the resumed turns have finished
+    and the stale-copy report has run. The stop waits for that too, so the
+    SIGTERM never reaches the default handler and kills the test process.
     """
     monkeypatch.setenv("CHIEF_HOME", str(home))
     for name in ("CHIEF_WEB_PASSWORD", "OPENROUTER_API_KEY", "TYPESAFE_API_KEY"):
@@ -168,7 +173,8 @@ async def _daemon_up(
         f"web_port: {_free_port()}\nmax_concurrent_sessions: 3\n",
     )
     _write(home / "secrets/web_password", "from-the-instance\n")
-    provider = FakeProvider([])
+    if provider is None:
+        provider = FakeProvider([])
     booted: list[boot_app.App] = []
 
     async def build_with_fake(config: Any) -> boot_app.App:
@@ -182,23 +188,25 @@ async def _daemon_up(
     )
     monkeypatch.setattr(entrypoint, "old_layout_note", lambda repo_dir: None)
     monkeypatch.setattr(AppStatus, "should_exit", False)
-    ready = asyncio.Event()
+    reported = asyncio.Event()
 
-    async def resume_then_ready(app: boot_app.App, plan: Any) -> Any:
-        ready.set()
-        return await _REAL_RESUME(app, plan)
+    async def report_then_set(app: boot_app.App, data_dir: Path, kept: Any) -> None:
+        try:
+            await _REAL_REPORT(app, data_dir, kept)
+        finally:
+            reported.set()
 
-    monkeypatch.setattr(entrypoint, "resume_messages", resume_then_ready)
+    monkeypatch.setattr(stale_copies, "report_stale_copies", report_then_set)
 
     daemon = asyncio.create_task(entrypoint.amain())
-    waiting = asyncio.create_task(ready.wait())
+    waiting = asyncio.create_task(reported.wait())
     done, _ = await asyncio.wait(
         {daemon, waiting}, timeout=60, return_when=asyncio.FIRST_COMPLETED
     )
     waiting.cancel()
     if daemon in done:
         daemon.result()
-    assert ready.is_set(), "the daemon never started serving"
+    assert reported.is_set(), "the daemon never finished booting"
     try:
         if look is not None:
             await look(booted[0])
@@ -265,3 +273,40 @@ async def test_an_edited_judge_is_kept_and_the_owner_told_once(
     assert told == [1, 1]
     assert (home / JUDGE).read_text() == "the owner's own threshold\n"
     assert (home / "data/stale-copies.json").is_file()
+
+
+async def test_an_owed_outcome_is_answered_before_the_stale_copy_notice(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An approval's outcome the last process died before answering. The resumed
+    # turn must see the pair last, so the notice waits until it has replied.
+    home = tmp_path / "home"
+
+    async def owe_an_outcome(app: boot_app.App) -> None:
+        assert app.inflight is not None
+        pair = outcome_pair(1, Outcome("approved", "approved #1: shell ls: done"))
+        await app.store.append("web:main", pair)
+        app.inflight.track("web:main", "web", SYSTEM, "")
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, owe_an_outcome)
+
+    _write(home / "data/installed.yaml", "auto-tool-approval:\n  source: bundled\n")
+    _write(home / JUDGE, "the owner's own threshold\n")
+    history: list[dict[str, Any]] = []
+
+    async def read_history(app: boot_app.App) -> None:
+        history.extend(await app.store.load("web:main"))
+
+    provider = FakeProvider([text_turn("done")])
+    await _daemon_up(
+        home, sock_path, tmp_path, monkeypatch, read_history, provider=provider
+    )
+
+    assert [m["role"] for m in history] == [
+        "assistant",
+        "tool",
+        "assistant",
+        "assistant",
+    ]
+    assert history[2]["content"] == "done"
+    assert f"`{JUDGE}` differs from the shipped" in history[3]["content"]

@@ -59,6 +59,29 @@ logger = logging.getLogger(__name__)
 COMPACT_BACKOFF_TURNS = 5
 
 
+def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
+    """List the tool calls of the last call message that have no result yet.
+
+    Args:
+        history: The thread's wire messages, oldest first.
+
+    Returns:
+        The unanswered calls; empty when every call has its result.
+    """
+    # Find the last assistant tool_calls message by role, not tail position:
+    # a parallel call can crash after only some results land, tailing on a
+    # tool-role message.
+    last_call = None
+    for m in history:
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            last_call = m
+    if last_call is None:
+        return []
+    calls = last_call.get("tool_calls") or []
+    seen = {m.get("tool_call_id") for m in history if m.get("role") == "tool"}
+    return [call for call in calls if call.get("id") not in seen]
+
+
 class Session:
     """One conversation thread, whose turns run strictly one at a time."""
 
@@ -765,6 +788,25 @@ class Session:
     async def _commit(self, new_messages: list[dict[str, Any]]) -> None:
         self._messages.extend(new_messages)
         await self._store.append(self.thread_key, new_messages)
+
+    async def record_notice(self, text: str) -> bool:
+        """Record a notice from chief as an assistant message, between turns.
+
+        Waits for a running turn, so the notice never lands between a call and
+        its result. Refuses while the store holds an unanswered call, such as
+        one a failed turn left; the caller tries again on a later boot.
+
+        Args:
+            text: The notice's text.
+
+        Returns:
+            True once recorded; False when a call is still unanswered.
+        """
+        async with self._lock:
+            if unanswered_calls(await self._store.load(self.thread_key)):
+                return False
+            await self._commit([{"role": "assistant", "content": text}])
+            return True
 
     async def _live_append(self, message: dict[str, Any]) -> None:
         """Persist one turn message the instant the loop produces it."""
