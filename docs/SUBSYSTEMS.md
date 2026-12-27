@@ -648,9 +648,9 @@ open cards moved after every change, once it is stored and the lock is free. See
 message from `chief`, saved as peer mail with the member's final text (cut at 2,000
 characters). It is owed only when the member has read the leader's mail since the
 leader last heard from it, and it is not sent while an outcome is queued or the member
-has unread mail. A stop with work still open (a card unanswered, a subagent running)
-says what it waits on; it is not the final report, which is `finished` or `error` and
-comes when that work clears.
+has unread mail. A stop with work still open (a card unanswered, a subagent running or
+its result not saved yet) says what it waits on; it is not the final report, which is
+`finished` or `error` and comes when that work clears.
 
 **Members are view-only, and a squad's edge is closed.** `SquadView` (`view.py`)
 answers both questions from the stored rows, and everything outside `squads/` asks it

@@ -245,17 +245,6 @@ async def test_a_member_with_subagents_still_running_reports_again_when_done(
         gate_approved=APPROVED,
         **SPAWN_PASSES,
     ) as (app, _client):
-        assert app.peers is not None
-        pool_ = app.peers.pool
-        real_deliver = pool_._deliver
-        release = asyncio.Event()
-
-        async def held(message: PeerMessage, channel: str, rendered: str) -> None:
-            # Saved and the member woken, but the run stays ending until released.
-            await real_deliver(message, channel, rendered)
-            await release.wait()
-
-        pool_._deliver = held
         ticks = Ticks(app)
         await app.dispatcher.handle(lead_says(GO))
         await ticks.wait(MEMBER)
@@ -266,8 +255,59 @@ async def test_a_member_with_subagents_still_running_reports_again_when_done(
         async with asyncio.timeout(5):
             while len(await notices(app)) < 2:
                 await asyncio.sleep(0.02)
-        assert "stopped: finished." in (await notices(app))[1]
+        finished = (await notices(app))[1]
+        assert "stopped: finished." in finished and "member finished" in finished
+
+
+async def test_a_member_that_stops_while_a_result_is_saved_still_reports_its_final_text(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "researcher.md").write_text(AGENT_MD)
+    hold = asyncio.Event()
+    spawned = "its result will arrive as a message"
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [text_turn("sub findings")])
+    provider.route("from chief]", [text_turn("ok")] * 2)
+    provider.route(
+        spawned, [text_turn("spawned"), text_turn("member finished")], hold=hold
+    )
+    provider.route(
+        "from session web:lead]",
+        [tool_turn("spawn_agent", {"name": "researcher", "task": "dig"})],
+    )
+    provider.route(GO, leader_task())
+    async with web_squad(
+        tmp_path,
+        sock_path,
+        provider,
+        agents_dir=tmp_path / "agents",
+        gate_approved=APPROVED,
+        **SPAWN_PASSES,
+    ) as (app, _client):
+        assert app.peers is not None
+        real_deliver = app.peers.pool._deliver
+        saving, release = asyncio.Event(), asyncio.Event()
+
+        async def held(message: PeerMessage, channel: str, rendered: str) -> None:
+            saving.set()
+            await release.wait()
+            await real_deliver(message, channel, rendered)
+
+        app.peers.pool._deliver = held
+        ticks = Ticks(app)
+        await app.dispatcher.handle(lead_says(GO))
+        await called(provider, spawned)
+        await asyncio.wait_for(saving.wait(), timeout=5)
+        hold.set()
+        await ticks.wait(MEMBER)
+        [paused] = await notices(app)
+        assert "stopped: subagents still running." in paused
+
         release.set()
+        await ticks.wait(MEMBER, 2)
+        [_, finished] = await notices(app)
+        assert "stopped: finished." in finished and "member finished" in finished
 
 
 async def test_a_notice_saved_before_a_death_is_read_once_after_it(
