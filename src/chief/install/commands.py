@@ -18,6 +18,7 @@ from chief.home import chief_home, code_dir, enter_home
 from chief.install.account_steps import record_path
 from chief.install.cli import FORWARDED, parse_args
 from chief.install.dedicated import setup_account
+from chief.install.launcher import refresh_launcher
 from chief.install.lifecycle import (
     uninstall,
     wait_for_health,
@@ -254,6 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         enter_home()
+        refresh_launcher()
         return _dispatch(args)
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)

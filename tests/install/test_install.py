@@ -39,6 +39,7 @@ from chief.install.commands import ensure_config, main
 from chief.install.dedicated import existing_home, setup_account, tree_belongs_to
 from chief.install.dedicated_ask import ask
 from chief.install.grant_check import grant_reason
+from chief.install.launcher import BODY_SOURCE
 from chief.install.lifecycle import uninstall
 from chief.install.posture import ON, UNKNOWN, Posture, chief_account, read_posture
 from chief.install.service import ServiceManager
@@ -2359,9 +2360,15 @@ def test_update_step_edits_only_the_update_blocks_schedule(tmp_path: Path) -> No
 
 def test_the_launcher_never_rewrites_the_lockfile() -> None:
     """A rewritten uv.lock dirties the tree and blocks `chief update` (#157)."""
-    launcher = (Path(__file__).parents[2] / "install.sh").read_text()
-    runs = re.findall(r'"\\\$UV_BIN" run( --frozen)?', launcher)
+    runs = re.findall(r'"\$UV_BIN" run( --frozen)?', BODY_SOURCE.read_text())
     assert runs and all(runs), "every launcher `uv run` must pass --frozen"
+
+
+def _copy_checkout(checkout: Path) -> None:
+    """Copy install.sh and the launcher body it appends, as a clone has them."""
+    (checkout / "src/chief/install").mkdir(parents=True)
+    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    shutil.copy(BODY_SOURCE, checkout / "src/chief/install/launcher.sh")
 
 
 def test_install_sh_scaffolds_the_instance_outside_the_checkout(
@@ -2375,7 +2382,7 @@ def test_install_sh_scaffolds_the_instance_outside_the_checkout(
     )
     for made in (checkout, user_home, bin_dir):
         made.mkdir()
-    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    _copy_checkout(checkout)
     uv = bin_dir / "uv"
     uv.write_text("#!/bin/sh\nexit 0\n")
     uv.chmod(0o755)
@@ -2390,9 +2397,11 @@ def test_install_sh_scaffolds_the_instance_outside_the_checkout(
     instance = user_home / ".chief"
     assert (instance / "data").is_dir() and (instance / "secrets").is_dir()
     assert instance.stat().st_mode & 0o777 == 0o700
-    assert [p.name for p in checkout.iterdir()] == ["install.sh"]
+    copied = {checkout / "install.sh", checkout / "src/chief/install/launcher.sh"}
+    assert {p for p in checkout.rglob("*") if p.is_file()} == copied
     launcher = (user_home / ".local/bin/chief").read_text()
     assert f'export CHIEF_HOME="${{CHIEF_HOME:-{instance}}}"' in launcher
+    assert launcher.endswith(BODY_SOURCE.read_text())
 
 
 @pytest.mark.skipif(not hasattr(os, "openpty"), reason="needs a terminal")
@@ -2407,7 +2416,7 @@ def test_a_dedicated_install_points_launcher_and_service_at_chiefs_instance(
     )
     for made in (checkout, user_home, bin_dir):
         made.mkdir()
-    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    _copy_checkout(checkout)
     calls = tmp_path / "sudo-calls"
     stubs = {
         "sudo": f'#!/bin/sh\necho "$@" >> {calls}\n',
