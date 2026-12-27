@@ -84,7 +84,16 @@ class Firing:
                 "schedule %s is fresh but no session clearer is wired", schedule.id
             )
             return
-        if not await self._clear_session(schedule.wake_thread):
+        try:
+            cleared = await self._clear_session(schedule.wake_thread)
+        except Exception:
+            logger.exception(
+                "schedule %s: clearing %s failed, firing without a refresh",
+                schedule.id,
+                schedule.wake_thread,
+            )
+            return
+        if not cleared:
             logger.warning(
                 "schedule %s: %s is busy or stopped, firing without a refresh",
                 schedule.id,

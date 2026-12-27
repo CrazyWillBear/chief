@@ -368,16 +368,22 @@ async def test_the_loop_survives_a_failing_tick(rig: Rig) -> None:
     await service.stop()
 
 
-@pytest.mark.parametrize("clears", [True, False], ids=["idle", "mid-turn"])
+@pytest.mark.parametrize(
+    "clears",
+    [True, False, RuntimeError("database is locked")],
+    ids=["idle", "mid-turn", "raising"],
+)
 async def test_a_fresh_schedule_clears_its_thread_before_waking_it(
-    rig: Rig, clears: bool
+    rig: Rig, caplog: pytest.LogCaptureFixture, clears: bool | Exception
 ) -> None:
-    # A refused clear still wakes: a brief on stale context beats none.
+    # A refused or failed clear still wakes: a brief on stale context beats none.
     woken_before_clear: list[int] = []
 
     async def clear(thread: str) -> bool:
         assert thread == "briefs"
         woken_before_clear.append(len(rig.wakes))
+        if isinstance(clears, Exception):
+            raise clears
         return clears
 
     rig.boot(clear_session=clear)
@@ -386,6 +392,10 @@ async def test_a_fresh_schedule_clears_its_thread_before_waking_it(
     await rig.tick()
     assert await rig.tick(minutes=1) == ["briefs", "plain"]
     assert woken_before_clear == [0]
+    if isinstance(clears, Exception):
+        [failure] = [r for r in caplog.records if r.levelname == "ERROR"]
+        assert failure.getMessage().startswith("schedule 1: clearing briefs failed")
+        assert failure.exc_info is not None and failure.exc_info[1] is clears
 
 
 async def test_the_tool_creates_lists_and_deletes(rig: Rig) -> None:
