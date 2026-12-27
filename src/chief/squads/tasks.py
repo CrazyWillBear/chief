@@ -17,7 +17,7 @@ from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskStore
 from chief.squads.board import Messenger
 from chief.squads.roster import find, squad_for
-from chief.squads.task_rules import TaskChange, changed, listed, live
+from chief.squads.task_rules import TaskChange, changed, listed, live, members_only
 from chief.squads.task_text import (
     go_text,
     outcome,
@@ -151,8 +151,8 @@ class TaskBoard:
             target = max(after) if number is None else number
             # Judged as the members see the board: an assignee who has left is
             # neither woken nor named here, and the sweep below drops them.
-            seen_before = _members_only(squad, before)
-            seen_after = _members_only(squad, after)
+            seen_before = members_only(squad, before)
+            seen_after = members_only(squad, after)
             stored, wakes = await self._mail(
                 squad, actor, seen_before, seen_after, target, change
             )
@@ -280,17 +280,6 @@ def _gone(squad: Squad, task: SquadTask) -> list[str]:
     if not task.open:
         return []
     return [key for key in task.assignees if key not in squad.members]
-
-
-def _members_only(squad: Squad, board: Mapping[int, SquadTask]) -> dict[int, SquadTask]:
-    """The board with departed assignees dropped from every task."""
-    return {
-        number: replace(
-            task,
-            assignees=tuple(key for key in task.assignees if key in squad.members),
-        )
-        for number, task in board.items()
-    }
 
 
 def board_row(sender: str, to: str, text: str, label: str) -> PeerMessageRow:

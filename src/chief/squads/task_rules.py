@@ -73,6 +73,28 @@ def live(task: SquadTask) -> set[str]:
     return set(task.assignees) if task.status in READY else set()
 
 
+def members_only(squad: Squad, board: Mapping[int, SquadTask]) -> dict[int, SquadTask]:
+    """The board with departed assignees dropped from every task.
+
+    A change is judged on this board, so a departed assignee is never woken or named.
+    The sweep drops them from the stored board.
+
+    Args:
+        squad: The squad, with its current members.
+        board: The tasks to judge.
+
+    Returns:
+        The same tasks, each with only the assignees still in the squad.
+    """
+    return {
+        number: replace(
+            task,
+            assignees=tuple(key for key in task.assignees if key in squad.members),
+        )
+        for number, task in board.items()
+    }
+
+
 def changed(
     squad: Squad,
     tasks: Mapping[int, SquadTask],
