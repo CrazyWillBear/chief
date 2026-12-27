@@ -125,83 +125,51 @@ def test_seeding_replaces_an_unedited_older_copy(tmp_path: Path) -> None:
     assert (home / "skills/self-edit/SKILL.md").read_text() == "current\n"
 
 
-def test_seeding_replaces_an_unedited_older_general_agent(tmp_path: Path) -> None:
-    code, home = tmp_path / "code", tmp_path / "home"
-    code.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
-    _commit(code, "core-agents/general.md", "older\n")
-    _commit(code, "core-agents/general.md", "current\n")
-    _write(home / "agents/general.md", "older\n")
-
-    assert seed_instance(code, home) == ["agents/general.md"]
-    assert (home / "agents/general.md").read_text() == "current\n"
-
-    _write(home / "agents/general.md", "edited\n")
-
-    assert seed_instance(code, home) == []
-    assert (home / "agents/general.md").read_text() == "edited\n"
+_OLDER, _CURRENT = "model: a\nolder\n", "model: a\ncurrent\n"
 
 
-def test_seeding_replaces_an_unedited_older_package_classifier(tmp_path: Path) -> None:
-    code, home = tmp_path / "code", tmp_path / "home"
-    code.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
-    _commit(code, "packages/p/classifiers/j.md", "older\n")
-    _commit(code, "packages/p/classifiers/j.md", "current\n")
-    _write(home / "classifiers/j.md", "older\n")
-
-    assert seed_instance(code, home, packages=("p",)) == ["classifiers/j.md"]
-    assert (home / "classifiers/j.md").read_text() == "current\n"
-
-
-def test_seeding_keeps_an_edited_package_classifier_and_reports_it(
+@pytest.mark.parametrize(
+    ("held", "ends_as", "reported"),
+    [
+        (_OLDER, _CURRENT, False),
+        ("model: a\nedited\n", None, True),
+        # A package's install.sh rewrites ``model:``; that alone is not an edit.
+        ("model: openai/gpt-4.1-nano\ncurrent\n", None, False),
+        ("model: openai/gpt-4.1-nano\nolder\n", None, True),
+    ],
+    ids=["older", "edited", "current-pinned", "older-pinned"],
+)
+@pytest.mark.parametrize(
+    ("source", "copy"),
+    [
+        ("core-agents/general.md", "agents/general.md"),
+        ("packages/p/classifiers/j.md", "classifiers/j.md"),
+    ],
+    ids=["agent", "judge"],
+)
+def test_seeding_updates_only_an_unedited_copy(
     tmp_path: Path,
+    source: str,
+    copy: str,
+    held: str,
+    ends_as: str | None,
+    reported: bool,
 ) -> None:
     code, home = tmp_path / "code", tmp_path / "home"
     code.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=code, check=True)
-    _commit(code, "packages/p/classifiers/j.md", "older\n")
-    _commit(code, "packages/p/classifiers/j.md", "current\n")
-    _write(home / "classifiers/j.md", "edited\n")
+    _commit(code, source, _OLDER)
+    _commit(code, source, _CURRENT)
+    _write(home / copy, held)
     kept: list[tuple[str, Path]] = []
 
-    assert seed_instance(code, home, packages=("p",), kept=kept) == []
-    assert (home / "classifiers/j.md").read_text() == "edited\n"
-    assert kept == [("classifiers/j.md", code / "packages/p/classifiers/j.md")]
+    seeded = seed_instance(code, home, packages=("p",), kept=kept)
 
-
-def test_a_classifier_pinned_to_a_model_on_the_current_version_is_left_alone(
-    tmp_path: Path,
-) -> None:
-    """A package's install.sh rewrites ``model:``; that alone is not an edit."""
-    code, home = tmp_path / "code", tmp_path / "home"
-    code.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
-    _commit(code, "packages/p/classifiers/j.md", "model: a\ncurrent\n")
-    pinned = "model: openai/gpt-4.1-nano\ncurrent\n"
-    _write(home / "classifiers/j.md", pinned)
-    kept: list[tuple[str, Path]] = []
-
-    assert seed_instance(code, home, packages=("p",), kept=kept) == []
-    assert (home / "classifiers/j.md").read_text() == pinned
-    assert kept == []
-
-
-def test_a_classifier_pinned_to_a_model_on_an_older_version_is_kept(
-    tmp_path: Path,
-) -> None:
-    code, home = tmp_path / "code", tmp_path / "home"
-    code.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
-    _commit(code, "packages/p/classifiers/j.md", "model: a\nolder\n")
-    _commit(code, "packages/p/classifiers/j.md", "model: a\ncurrent\n")
-    pinned = "model: openai/gpt-4.1-nano\nolder\n"
-    _write(home / "classifiers/j.md", pinned)
-    kept: list[tuple[str, Path]] = []
-
-    assert seed_instance(code, home, packages=("p",), kept=kept) == []
-    assert (home / "classifiers/j.md").read_text() == pinned
-    assert kept == [("classifiers/j.md", code / "packages/p/classifiers/j.md")]
+    assert seeded == ([copy] if ends_as else [])
+    assert (home / copy).read_text() == (ends_as or held)
+    # Only a held package judge is reported: it decides on approvals.
+    judge = source.startswith("packages/")
+    assert kept == ([(copy, code / source)] if reported and judge else [])
 
 
 def test_packages_not_listed_or_without_classifiers_seed_nothing(

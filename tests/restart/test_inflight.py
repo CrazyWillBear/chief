@@ -9,9 +9,15 @@ fresh ``InflightLog`` on the same directory plays the next boot.
 """
 
 import asyncio
+import contextlib
 import json
+import os
 import time
 from pathlib import Path
+
+import httpx
+import pytest
+from starlette.applications import Starlette
 
 from chief.adapters.base import Message
 from chief.adapters.imessage_fifo import ThreadFifo
@@ -20,10 +26,12 @@ from chief.agent.restart_gate import NullTicket, TurnTicket
 from chief.bus import Event, EventBus
 from chief.dispatch import Dispatcher
 from chief.persistence.store import MessageStore
+from chief.provider.base import ProviderError
 from chief.restart.controller import RestartController
 from chief.restart.inflight import INFLIGHT_FILE, STALE_SECONDS, InflightLog
 from chief.restart.resume import RESUME_NOTE, resume_interrupted, resume_plan
 from chief.tools import ToolRegistry
+from chief.web.send_route import build_send_routes
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn
 
 
@@ -96,6 +104,66 @@ def test_leftovers_stay_recorded_until_their_resume_ends_them(
 
     reboot.adopt(taken[0].turn_id).done()
     assert leftovers(tmp_path) == [("mid-turn", True)]
+
+
+class _Killed(BaseException):
+    """The process dies here: nothing after this line runs."""
+
+
+@pytest.mark.parametrize(
+    ("died_at", "owed"),
+    [
+        # Each message writes three times: taken, started, done.
+        (0, {}),  # never accepted, so nobody was told chief had it
+        (1, {"cli:a": ["first"]}),
+        (2, {"cli:a": [RESUME_NOTE]}),
+        (3, {}),
+        (4, {"cli:b": ["second"]}),
+        (5, {"cli:b": [RESUME_NOTE]}),
+        (6, {}),
+    ],
+)
+async def test_a_death_at_any_write_owes_exactly_the_unfinished_message(
+    store: MessageStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    died_at: int,
+    owed: dict[str, list[str]],
+) -> None:
+    replace, writes = os.replace, 0
+
+    def dying(source: Path, target: Path) -> None:
+        nonlocal writes
+        if Path(target).name == INFLIGHT_FILE:
+            writes += 1
+            if writes > died_at:
+                Path(source).write_text('{"torn')  # half-written scratch file
+                raise _Killed
+        replace(source, target)
+
+    dispatcher, _ = make_dispatcher(
+        FakeProvider([text_turn("one"), text_turn("two")]),
+        store,
+        InflightLog(tmp_path),
+    )
+    monkeypatch.setattr("chief.restart.inflight.os.replace", dying)
+    with contextlib.suppress(_Killed):
+        await dispatcher.handle(msg("first", thread="cli:a"))
+        await dispatcher.handle(msg("second", thread="cli:b"))
+    monkeypatch.undo()
+
+    log = InflightLog(tmp_path)
+    plan = resume_plan(log.take_interrupted())
+    texts = {thread: [r.message.text for r in turns] for thread, turns in plan.items()}
+    assert texts == owed
+    # The next boot settles it, and the boot after that owes nothing.
+    dispatcher, adapter = make_dispatcher(
+        FakeProvider([text_turn("answered")]), store, log
+    )
+    dispatcher.hold(list(plan))
+    await asyncio.gather(*resume_interrupted(dispatcher, log, plan))
+    assert adapter.sent == [(thread, "answered") for thread in owed]
+    assert leftovers(tmp_path) == []
 
 
 def test_a_resume_that_dies_too_is_given_up_on(tmp_path: Path) -> None:
@@ -426,3 +494,32 @@ class RecordingCommands:
     async def run(self, message: Message) -> str | Message | None:
         self.seen.append(message.text)
         return "help text" if message.text == "/help" else None
+
+
+async def test_a_web_message_the_failed_turn_hands_back_is_answered_once(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([ProviderError("backend down"), text_turn("late reply")])
+    provider.gate = asyncio.Event()
+    dispatcher, adapter = make_dispatcher(provider, store, InflightLog(tmp_path))
+    routes = build_send_routes(
+        store, "cli", dispatcher.handle, dispatcher.try_inject, dispatcher.send_now
+    )
+    transport = httpx.ASGITransport(Starlette(routes=routes))
+    turn = asyncio.create_task(dispatcher.handle(msg("start")))
+    await provider.entered.wait()
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://web") as web:
+        body = {"thread": "cli:t", "text": "one more thing", "interrupt": True}
+        assert (await web.post("/send", json=body)).text == "injected"
+    # A death now owes both messages; the new one never reached the transcript.
+    assert leftovers(tmp_path) == [("start", True), ("one more thing", False)]
+    provider.gate.set()
+    await turn
+    async with asyncio.timeout(10):
+        while len(adapter.sent) < 2 or leftovers(tmp_path):
+            await asyncio.sleep(0)
+
+    assert [text for _, text in adapter.sent] == ["error: backend down", "late reply"]
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "one more thing"]

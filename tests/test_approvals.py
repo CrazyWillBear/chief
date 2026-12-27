@@ -1,6 +1,7 @@
 """Approval broker: numbered cards, first answer wins, expiry, withdraw."""
 
 import asyncio
+import random
 
 import pytest
 
@@ -19,10 +20,6 @@ async def send(card: Card) -> None:
     pass
 
 
-def asking(broker: ApprovalBroker, thread_key: str = "cli:t") -> asyncio.Task[Approval]:
-    return asyncio.create_task(broker.ask(thread_key, "ok?", send))
-
-
 def test_parse_answer_maps_verdicts() -> None:
     assert parse_answer(" YES ") is Approval.ONCE
     assert parse_answer("always allow") is Approval.ALWAYS
@@ -30,20 +27,44 @@ def test_parse_answer_maps_verdicts() -> None:
     assert parse_answer("hmm let me think") is Approval.DENY
 
 
-async def test_yes_answer_approves_once() -> None:
+@pytest.mark.parametrize(
+    ("text", "verdict"),
+    [
+        (" YES 1 ", Approval.ONCE),
+        ("always 1", Approval.ALWAYS),
+        ("no 1", Approval.DENY),
+    ],
+)
+async def test_ask_returns_the_owners_verdict(text: str, verdict: Approval) -> None:
+    # The owner can be quicker than the channel: the answer lands while the card
+    # is still being sent, before ``ask`` starts to wait.
     broker = ApprovalBroker()
-    task = asking(broker)
-    await asyncio.sleep(0.01)
-    assert broker.resolve("cli:t", " YES 1 ") is True
-    assert await task is Approval.ONCE
+
+    async def answered_mid_send(card: Card) -> None:
+        assert broker.resolve("cli:t", text) is True
+        assert broker.resolve("cli:t", "always 1") is False  # the first one wins
+
+    assert await broker.ask("cli:t", "ok?", answered_mid_send) is verdict
+    assert broker.pending("cli:t") == []
 
 
-async def test_always_answer_is_carried_through() -> None:
+async def test_a_burst_of_cards_each_gets_its_own_answer() -> None:
     broker = ApprovalBroker()
-    task = asking(broker)
-    await asyncio.sleep(0.01)
-    assert broker.resolve("cli:t", "always 1") is True
-    assert await task is Approval.ALWAYS
+    threads = [f"cli:{n % 3}" for n in range(12)]
+    asks = [
+        asyncio.create_task(broker.ask(thread, lambda n: f"ok #{n}?", send))
+        for thread in threads
+    ]
+    while len(broker.open_cards()) < len(asks):
+        await asyncio.sleep(0)
+    words = ["yes", "no", "always"]
+    for card in random.Random(7).sample(broker.open_cards(), len(asks)):
+        assert broker.resolve(card.thread_key, f"{words[card.id % 3]} {card.id}")
+    verdicts = [Approval.ONCE, Approval.DENY, Approval.ALWAYS]
+    # Cards are numbered from 1 in the order they were asked.
+    expected = [verdicts[n % 3] for n in range(1, 13)]
+    assert await asyncio.gather(*asks) == expected
+    assert broker.open_cards() == []
 
 
 async def test_ordinary_text_never_resolves_a_card() -> None:
@@ -91,25 +112,26 @@ async def test_ask_times_out_closed_and_drops_the_card() -> None:
     broker = ApprovalBroker(timeout=0.02)
     assert await broker.ask("cli:t", "ok?", send) is Approval.DENY
     assert broker.pending("cli:t") == []
+    assert broker.resolve("cli:t", "yes 1") is False  # too late to approve it
 
 
-async def test_a_cancelled_ask_leaves_no_card_behind() -> None:
+@pytest.mark.parametrize("sent", [False, True], ids=["mid-send", "waiting"])
+async def test_a_cancelled_ask_leaves_no_card_behind(sent: bool) -> None:
     broker = ApprovalBroker()
-    task = asking(broker)
-    await asyncio.sleep(0.01)
+    sending = asyncio.Event()
+
+    async def slow(card: Card) -> None:
+        sending.set()
+        if not sent:
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(broker.ask("cli:t", "ok?", slow))
+    await sending.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     assert broker.pending("cli:t") == []
-
-
-async def test_unrelated_thread_is_not_consumed() -> None:
-    broker = ApprovalBroker(timeout=0.05)
-    task = asking(broker)
-    await asyncio.sleep(0.01)
-    assert broker.resolve("cli:other", "yes 1") is False
-    assert broker.resolve("cli:t", "yes 1") is True
-    assert await task is Approval.ONCE
+    assert broker.resolve("cli:t", "yes 1") is False
 
 
 async def test_park_returns_a_numbered_card_and_answer_by_id_resolves_it() -> None:
@@ -120,15 +142,6 @@ async def test_park_returns_a_numbered_card_and_answer_by_id_resolves_it() -> No
     assert broker.answer(1, "no", "not now") is True
     assert broker.answer(1, "yes") is False  # first answer wins
     assert await card.future == Answer(Approval.DENY, "not now")
-
-
-async def test_resolve_answers_the_card_it_numbers() -> None:
-    broker = ApprovalBroker()
-    first = await broker.park("cli:t", lambda n: "a", send)
-    second = await broker.park("cli:t", lambda n: "b", send)
-    assert broker.resolve("cli:t", f"yes {first.id}") is True
-    assert await first.future == Answer(Approval.ONCE)
-    assert broker.pending("cli:t") == [second]
 
 
 async def test_withdraw_only_from_the_owning_thread() -> None:

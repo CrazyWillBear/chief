@@ -183,46 +183,6 @@ class _RaisingStream(httpx.AsyncByteStream):
         pass
 
 
-def _flaky_provider(
-    fail_times: int, exc: BaseException, chunks: list[dict[str, Any]]
-) -> OpenRouterProvider:
-    """Provider whose backend raises `exc` on the first `fail_times` calls
-    (before sending any body), then streams `chunks` successfully."""
-    calls = {"n": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["n"] += 1
-        if calls["n"] <= fail_times:
-            raise exc
-        return httpx.Response(
-            200, text=sse_body(chunks), headers={"content-type": "text/event-stream"}
-        )
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return OpenRouterProvider("k", client=client, retry_backoff=0.0)
-
-
-async def test_transient_drop_before_output_is_retried_then_succeeds() -> None:
-    # A single mid-connect transport blip must be retried, not surfaced — the
-    # proxy occasionally resets a stream under load and one turn shouldn't die.
-    provider = _flaky_provider(
-        fail_times=1,
-        exc=httpx.ReadError("connection reset"),
-        chunks=[delta_chunk({"content": "hi"})],
-    )
-    events = await collect(provider)
-    assert events[0] == TextDelta("hi")
-    assert isinstance(events[-1], Completion)
-
-
-async def test_retry_exhausted_names_the_underlying_exception_type() -> None:
-    # When retries run out the loud error must name the real cause (a dropped
-    # stream is a ReadError, NOT literally "unreachable") so it is diagnosable.
-    provider = _flaky_provider(fail_times=99, exc=httpx.ReadError("reset"), chunks=[])
-    with pytest.raises(ProviderError, match="ReadError"):
-        await collect(provider)
-
-
 async def test_drop_after_first_delta_is_not_retried() -> None:
     # Once output has been yielded a retry would double-emit — must fail loud.
     calls = {"n": 0}

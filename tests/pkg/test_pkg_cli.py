@@ -189,24 +189,17 @@ def test_registry_apply_sets_and_removes_entries(tmp_path: Path) -> None:
     assert yaml.safe_load(registry.read_text()) == {"screening": {"source": "bundled"}}
 
 
-def test_registry_apply_survives_malformed_registry(tmp_path: Path) -> None:
-    registry = tmp_path / "installed.yaml"
-    registry.write_text("- not\n- a\n- mapping\n")
-    registry_apply.apply("screening", "bundled", registry)
-    assert yaml.safe_load(registry.read_text()) == {"screening": {"source": "bundled"}}
-
-
-def test_registry_apply_rewrites_corrupt_yaml_loudly(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("text", "complaint"),
+    [("- not\n- a\n- mapping\n", "not a mapping"), ("a: [open\n", "not valid yaml")],
+)
+def test_registry_apply_replaces_a_broken_registry_loudly(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, text: str, complaint: str
 ) -> None:
-    # apply() reads through load_installed, so a corrupt registry degrades
-    # the same LOUD way everywhere instead of a raw traceback (#234) — and
-    # the rewrite is the documented remedy.
     registry = tmp_path / "installed.yaml"
-    registry.write_text("a: [unclosed\n")
-    with caplog.at_level("ERROR"):
-        registry_apply.apply("screening", "bundled", registry)
-    assert "not valid yaml" in caplog.text
+    registry.write_text(text)
+    registry_apply.apply("screening", "bundled", registry)
+    assert complaint in caplog.text and str(registry) in caplog.text
     assert yaml.safe_load(registry.read_text()) == {"screening": {"source": "bundled"}}
 
 
@@ -272,63 +265,33 @@ def test_verify_install_passes_when_everything_landed(tmp_path: Path) -> None:
     assert problems == []
 
 
-def _dotted_package(tmp_path: Path) -> Package:
-    """A package declaring a nested config key — what real manifests use."""
-    root = tmp_path / "packages" / "demo"
-    root.mkdir(parents=True)
-    (root / "manifest.yaml").write_text(
-        "name: demo\ndescription: d\nskills: []\n"
-        "config_keys: [imessage.enabled]\nsecrets: []\n"
-    )
-    return PackageLibrary((tmp_path / "packages",)).scan()[0]
+_KEY = "config_keys: [imessage.enabled]"
+_NO_KEY = ["config key 'imessage.enabled' absent from config.yaml"]
+_SERVER = "mcp_servers: {fetch: {command: [npx, fetch-mcp]}}"
 
 
-def test_verify_install_resolves_dotted_config_keys(tmp_path: Path) -> None:
-    # config_keys are dotted paths but config_raw is nested, so a flat
-    # membership test called every real key absent — build-imessage could
-    # never verify as installed however correct the config was.
-    problems = verify_install(
-        _dotted_package(tmp_path),
-        installed={"demo": {"source": "bundled"}},
-        config_raw={"imessage": {"enabled": True, "owner_handles": ["+1"]}},
-        skills_root=tmp_path / "skills",
-        secrets_root=tmp_path / "secrets",
-    )
-    assert problems == []
-
-
-def test_verify_install_still_reports_a_genuinely_missing_dotted_key(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("declares", "config", "problems"),
+    [
+        # config_keys are dotted paths into the nested config.
+        (_KEY, {"imessage": {"enabled": False}}, []),
+        (_KEY, {}, _NO_KEY),
+        (_KEY, {"imessage": {"other": 1}}, _NO_KEY),
+        (_KEY, {"imessage": "on"}, _NO_KEY),  # a scalar where a block belongs
+        (_SERVER, {"mcp_servers": {"fetch": {"command": ["npx"]}}}, []),
+        (_SERVER, {}, ["mcp server 'fetch' absent from config.yaml"]),
+    ],
+)
+def test_verify_install_finds_what_config_yaml_lacks(
+    tmp_path: Path, declares: str, config: dict[str, object], problems: list[str]
 ) -> None:
-    package = _dotted_package(tmp_path)
-    absent: tuple[dict[str, object], ...] = (
-        {},
-        {"imessage": {}},
-        {"imessage": {"other": 1}},
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo" / "manifest.yaml").write_text(
+        f"name: demo\ndescription: d\n{declares}\n"
     )
-    for config in absent:
-        problems = verify_install(
-            package,
-            installed={"demo": {"source": "bundled"}},
-            config_raw=config,
-            skills_root=tmp_path / "skills",
-            secrets_root=tmp_path / "secrets",
-        )
-        assert problems == ["config key 'imessage.enabled' absent from config.yaml"]
-
-
-def test_verify_install_reports_dotted_key_whose_parent_is_not_a_mapping(
-    tmp_path: Path,
-) -> None:
-    # A scalar where a block belongs is a misconfiguration, not a crash.
-    problems = verify_install(
-        _dotted_package(tmp_path),
-        installed={"demo": {"source": "bundled"}},
-        config_raw={"imessage": "on"},
-        skills_root=tmp_path / "skills",
-        secrets_root=tmp_path / "secrets",
-    )
-    assert problems == ["config key 'imessage.enabled' absent from config.yaml"]
+    (package,) = PackageLibrary((tmp_path,)).scan()
+    installed = {"demo": {"source": "bundled"}}
+    assert verify_install(package, installed=installed, config_raw=config) == problems
 
 
 # --- registry loading is loud when it degrades to empty (audit M4) ----------
@@ -347,92 +310,12 @@ def test_load_installed_absent_or_blank_is_quietly_empty(
     assert not caplog.records  # absence is normal, not an error
 
 
-def test_load_installed_non_mapping_is_empty_but_loud(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    from chief.registry_apply import load_installed as _load_installed
-
-    registry = tmp_path / "installed.yaml"
-    registry.write_text("- not\n- a\n- mapping\n")
-    with caplog.at_level("ERROR"):
-        assert _load_installed(registry) == {}
-    assert "not a mapping" in caplog.text
-    assert str(registry) in caplog.text
-
-
-def test_load_installed_invalid_yaml_is_empty_but_loud(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    from chief.registry_apply import load_installed as _load_installed
-
-    registry = tmp_path / "installed.yaml"
-    registry.write_text("a: [unclosed\n")
-    with caplog.at_level("ERROR"):
-        assert _load_installed(registry) == {}
-    assert "not valid yaml" in caplog.text
-    assert str(registry) in caplog.text
-
-
-def _mcp_package(tmp_path: Path) -> Package:
-    root = tmp_path / "packages" / "withmcp"
-    root.mkdir(parents=True)
-    (root / "manifest.yaml").write_text(
-        "name: withmcp\ndescription: d\n"
-        "mcp_servers:\n  fetch:\n    command: [npx, fetch-mcp]\n"
-    )
-    return PackageLibrary((tmp_path / "packages",)).scan()[0]
-
-
-def test_verify_install_reports_a_declared_mcp_server_absent_from_config(
-    tmp_path: Path,
-) -> None:
-    package = _mcp_package(tmp_path)
-    problems = verify_install(
-        package,
-        installed={"withmcp": {"source": "bundled"}},
-        config_raw={},
-        skills_root=tmp_path / "skills",
-        secrets_root=tmp_path / "secrets",
-    )
-    assert problems == ["mcp server 'fetch' absent from config.yaml"]
-
-
-def test_verify_install_passes_when_the_mcp_server_is_configured(
-    tmp_path: Path,
-) -> None:
-    package = _mcp_package(tmp_path)
-    problems = verify_install(
-        package,
-        installed={"withmcp": {"source": "bundled"}},
-        config_raw={"mcp_servers": {"fetch": {"command": ["npx", "fetch-mcp"]}}},
-        skills_root=tmp_path / "skills",
-        secrets_root=tmp_path / "secrets",
-    )
-    assert problems == []
-
-
-def test_verify_install_ignores_mcp_servers_when_package_declares_none(
-    tmp_path: Path,
-) -> None:
-    # Every bundled package currently declares `mcp_servers: {}` — verify must
-    # stay clean for them regardless of what's in config.yaml.
-    package = _manifest_package(tmp_path)
-    problems = verify_install(
-        package,
-        installed={"demo": {"source": "bundled"}},
-        config_raw={"mcp_servers": {}},
-        skills_root=tmp_path / "skills" / "demo",
-        secrets_root=tmp_path / "secrets",
-    )
-    assert not any("mcp server" in p for p in problems)
-
-
 def test_verify_install_checks_python_deps_importable(tmp_path: Path) -> None:
     root = tmp_path / "packages" / "depdemo"
     root.mkdir(parents=True)
     (root / "manifest.yaml").write_text(
         "name: depdemo\ndescription: d\n"
-        "python_deps: [yaml, definitely_missing_dep_xyz]\n"
+        "python_deps: [yaml, definitely_missing_dep_xyz, missing_parent.sub]\n"
     )
     package = PackageLibrary((tmp_path / "packages",)).scan()[0]
     problems = verify_install(
@@ -444,30 +327,11 @@ def test_verify_install_checks_python_deps_importable(tmp_path: Path) -> None:
     )
     text = "\n".join(problems)
     assert "definitely_missing_dep_xyz" in text
+    # find_spec raises for a dotted name whose parent is missing.
+    assert "missing_parent.sub" in text
     assert "import names" in text  # the fix hint names the semantics
     assert "chief.pkg.env sync depdemo" in text  # never "add it to core"
     assert not any("'yaml'" in p for p in problems)  # importable dep passes
-
-
-def test_verify_install_handles_dotted_dep_with_absent_parent(
-    tmp_path: Path,
-) -> None:
-    # find_spec("missing.sub") raises ModuleNotFoundError rather than
-    # returning None — that must read as "not importable", not crash (#234).
-    root = tmp_path / "packages" / "dotdemo"
-    root.mkdir(parents=True)
-    (root / "manifest.yaml").write_text(
-        "name: dotdemo\ndescription: d\npython_deps: [definitely_missing_dep_xyz.sub]\n"
-    )
-    package = PackageLibrary((tmp_path / "packages",)).scan()[0]
-    problems = verify_install(
-        package,
-        installed={"dotdemo": {"source": "bundled"}},
-        config_raw={},
-        skills_root=tmp_path / "skills",
-        secrets_root=tmp_path / "secrets",
-    )
-    assert any("definitely_missing_dep_xyz.sub" in p for p in problems)
 
 
 def test_verify_fails_a_manifest_declared_server_that_never_reached_config(

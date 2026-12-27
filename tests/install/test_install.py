@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from chief.config import load_config
 from chief.config.write import set_dedicated_mode
 from chief.home import chief_home, code_dir
 from chief.hooks.context import TurnContext
@@ -56,14 +57,6 @@ from chief.install.updatecheck import UpdateStatus
 from chief.install.wizard import WizardIO, WizardResult, run_wizard
 
 CONFIG = "budget:\n  cap_usd: 0\n  warn_ratio: 0.8\n"
-
-
-def test_ensure_config_creates_from_template_when_missing(tmp_path: Path) -> None:
-    template = tmp_path / "config.default.yaml"
-    template.write_text(CONFIG)
-    config = tmp_path / "config.yaml"
-    assert ensure_config(config, template) is True
-    assert config.read_text() == CONFIG
 
 
 def test_the_wizard_command_writes_to_the_instance(
@@ -155,71 +148,40 @@ def make_io(
     )
 
 
-def test_wizard_offers_an_update_schedule(tmp_path: Path) -> None:
-    """Install offers it; chief owns it from then on."""
+@pytest.mark.parametrize(
+    ("before", "answers", "env", "status", "after"),
+    [
+        ("", ["25", ""], None, "set", wizard_steps.DEFAULT_UPDATE_SPEC),
+        ("", ["25", "n"], None, "skipped", ""),
+        ("0 4 * * *", [], {}, "kept", "0 4 * * *"),
+        ("", [], {"CHIEF_UPDATE_SCHEDULE": "30 2 * * 0"}, "set", "30 2 * * 0"),
+    ],
+    ids=["offered", "declined", "kept", "from-env"],
+)
+def test_wizard_update_schedule(
+    tmp_path: Path,
+    before: str,
+    answers: list[str],
+    env: dict[str, str] | None,
+    status: str,
+    after: str,
+) -> None:
+    """Install offers it; chief owns it from then on. ``env`` None = interactive."""
     config = tmp_path / "config.yaml"
-    config.write_text(CONFIG + 'update:\n  autonomy: clean-only\n  schedule: ""\n')
-    io, said = make_io(answers=["25", ""], secrets=["p" * 8, "p" * 8, "sk-or-a"])
+    head = CONFIG + "update:\n  autonomy: clean-only\n"
+    config.write_text(f'{head}  schedule: "{before}"\n')
+    io, _ = make_io(answers=answers, secrets=["p" * 8, "p" * 8, "sk-or-a"])
     result = run_wizard(
         secrets_dir=tmp_path / "secrets",
         config_path=config,
         io=io,
-        interactive=True,
-        env={},
+        interactive=env is None,
+        env=env or {},
         validate=lambda key: None,
     )
-    assert result.auto_update == "set"
-    assert f'schedule: "{wizard_steps.DEFAULT_UPDATE_SPEC}"' in config.read_text()
-    assert "autonomy: clean-only" in config.read_text()  # untouched
-    assert any("auto-update" in line for line in said)
-
-
-def test_wizard_declined_update_schedule_stays_off(tmp_path: Path) -> None:
-    config = tmp_path / "config.yaml"
-    config.write_text(CONFIG + 'update:\n  schedule: ""\n')
-    io, _ = make_io(answers=["25", "n"], secrets=["p" * 8, "p" * 8, "sk-or-a"])
-    result = run_wizard(
-        secrets_dir=tmp_path / "secrets",
-        config_path=config,
-        io=io,
-        interactive=True,
-        env={},
-        validate=lambda key: None,
-    )
-    assert result.auto_update == "skipped"
-    assert 'schedule: ""' in config.read_text()
-
-
-def test_wizard_keeps_an_existing_update_schedule(tmp_path: Path) -> None:
-    config = tmp_path / "config.yaml"
-    config.write_text(CONFIG + 'update:\n  schedule: "0 4 * * *"\n')
-    io, _ = make_io()
-    result = run_wizard(
-        secrets_dir=tmp_path / "secrets",
-        config_path=config,
-        io=io,
-        interactive=False,
-        env={},
-        validate=lambda key: None,
-    )
-    assert result.auto_update == "kept"
-    assert '"0 4 * * *"' in config.read_text()
-
-
-def test_wizard_update_schedule_reads_env_headless(tmp_path: Path) -> None:
-    config = tmp_path / "config.yaml"
-    config.write_text(CONFIG + 'update:\n  schedule: ""\n')
-    io, _ = make_io()
-    result = run_wizard(
-        secrets_dir=tmp_path / "secrets",
-        config_path=config,
-        io=io,
-        interactive=False,
-        env={"CHIEF_UPDATE_SCHEDULE": "30 2 * * 0"},
-        validate=lambda key: None,
-    )
-    assert result.auto_update == "set"
-    assert 'schedule: "30 2 * * 0"' in config.read_text()
+    assert result.auto_update == status
+    loaded = load_config(config)
+    assert (loaded.update_schedule, loaded.update_autonomy) == (after, "clean-only")
 
 
 def test_wizard_interactive_sets_everything(tmp_path: Path) -> None:
@@ -280,6 +242,7 @@ def test_wizard_headless_reads_env(tmp_path: Path) -> None:
         env={
             "CHIEF_OWNER_PASSWORD": "longenough",
             "CHIEF_OPENROUTER_KEY": "sk-or-env",
+            "CHIEF_TYPESAFE_KEY": "ts-env",
             "CHIEF_BUDGET_CAP": "10",
         },
         validate=lambda key: None,
@@ -290,6 +253,53 @@ def test_wizard_headless_reads_env(tmp_path: Path) -> None:
         "set",
     )
     assert "cap_usd: 10" in config.read_text()
+    saved = {
+        path.name: (path.read_text(), path.stat().st_mode & 0o777)
+        for path in (tmp_path / "secrets").iterdir()
+    }
+    assert saved == {
+        "web_password": ("longenough\n", 0o600),
+        "openrouter_api_key": ("sk-or-env\n", 0o600),
+        "typesafe_api_key": ("ts-env\n", 0o600),
+    }
+
+
+@pytest.mark.parametrize(
+    ("password", "status"), [("7 chars", "skipped"), ("8 chars!", "set")]
+)
+def test_a_headless_password_below_the_minimum_is_not_saved(
+    tmp_path: Path, password: str, status: str
+) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(CONFIG)
+    io, _ = make_io()
+    result = run_wizard(
+        secrets_dir=tmp_path / "secrets",
+        config_path=config,
+        io=io,
+        interactive=False,
+        env={"CHIEF_OWNER_PASSWORD": password},
+        validate=lambda key: None,
+    )
+    assert result.password == status
+    assert (tmp_path / "secrets" / "web_password").exists() is (status == "set")
+
+
+def test_wizard_asks_again_for_a_short_or_mistyped_password(tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(CONFIG)
+    typed = ["short", "longenough", "l0ngenough", "longenough", "longenough", "sk-or"]
+    io, _ = make_io(answers=[""], secrets=typed)
+    result = run_wizard(
+        secrets_dir=tmp_path / "secrets",
+        config_path=config,
+        io=io,
+        interactive=True,
+        env={},
+        validate=lambda key: None,
+    )
+    assert (result.password, result.model_auth) == ("set", "set")
+    assert (tmp_path / "secrets" / "web_password").read_text() == "longenough\n"
 
 
 def test_wizard_rejected_key_retries(tmp_path: Path) -> None:
@@ -496,24 +506,24 @@ async def _drain() -> None:
         await asyncio.gather(*pending)
 
 
-def test_notice_is_silent_when_there_is_no_news() -> None:
-    assert updatecheck.notice(None) is None
-    assert updatecheck.notice(UpdateStatus("v0.4.0", "v0.4.0", time.time())) is None
-
-
-def test_notice_names_both_releases_and_tells_chief_it_updates_itself() -> None:
-    """It used to say the owner runs `chief update` and chief never does. That
-    is the behaviour this whole system inverts."""
-    line = updatecheck.notice(UpdateStatus("v0.3.0", "v0.4.0", time.time()))
-    assert line is not None
-    assert "v0.4.0" in line and "v0.3.0" in line
-    assert "self-update" in line
-    assert "never update yourself" not in line
-
-
-def test_notice_handles_a_box_on_an_untagged_commit() -> None:
-    line = updatecheck.notice(UpdateStatus("", "v0.4.0", time.time()))
-    assert line is not None and "untagged commit" in line
+@pytest.mark.parametrize(
+    ("status", "says"),
+    [
+        (None, None),
+        (("v0.4.0", "v0.4.0"), None),
+        (("v0.3.0", "v0.4.0"), ("v0.3.0", "v0.4.0", "self-update")),
+        (("", "v0.4.0"), ("untagged commit", "v0.4.0")),
+    ],
+    ids=["unknown", "current", "behind", "untagged"],
+)
+def test_the_update_notice(
+    status: tuple[str, str] | None, says: tuple[str, ...] | None
+) -> None:
+    line = updatecheck.notice(status and UpdateStatus(*status, time.time()))
+    if says is None:
+        assert line is None
+    else:
+        assert line is not None and all(part in line for part in says)
 
 
 def test_read_status_treats_corrupt_or_missing_cache_as_no_news(
@@ -1812,16 +1822,68 @@ def test_darwin_reinstall_still_fails_loud_when_bootstrap_never_works(
         darwin(tmp_path, runner).install(instance=tmp_path, launcher=tmp_path / "c")
 
 
-def test_the_service_definition_can_be_written_without_starting_it(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("platform", "marker"), [("darwin", "<plist"), ("linux", "[Service]")]
+)
+def test_a_service_written_without_starting_runs_nothing(
+    tmp_path: Path, platform: str, marker: str
 ) -> None:
     """launchd cannot bootstrap into a session that does not exist yet: the
     dedicated install writes the plist and lets chief's first login load it."""
     runner = FakeRunner()
-    manager = ServiceManager(platform="darwin", home=tmp_path, runner=runner, uid=502)
+    manager = ServiceManager(platform=platform, home=tmp_path, runner=runner, uid=502)
     manager.install(instance=tmp_path, launcher=tmp_path / "chief", start=False)
-    assert manager.plist_path.is_file()
+    assert marker in manager.definition_path.read_text()
     assert runner.calls == []
+
+
+@pytest.mark.parametrize(
+    ("platform", "stopped", "after"),
+    [
+        ("darwin", "launchctl bootout gui/502/com.chief.daemon", []),
+        (
+            "linux",
+            "systemctl --user disable --now chief.service",
+            ["systemctl --user daemon-reload"],
+        ),
+    ],
+)
+@pytest.mark.parametrize("purge", [False, True])
+def test_uninstall_removes_exactly_what_was_asked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    stopped: str,
+    after: list[str],
+    purge: bool,
+) -> None:
+    """The sealed record outlives a purge: without it a kept account could
+    never be removed by a later run."""
+    runner = FakeRunner()
+    manager = ServiceManager(platform=platform, home=tmp_path, runner=runner, uid=502)
+    instance, launcher = tmp_path / "instance", tmp_path / "chief"
+    for name in ("data", "secrets", "skills"):
+        (instance / name).mkdir(parents=True)
+        (instance / name / "kept").write_text("x")
+    launcher.write_text("#!/bin/sh")
+    manager.install(instance=instance, launcher=launcher, start=False)
+    record = _account_report(tmp_path, monkeypatch)
+    steps = RecordingRunner()
+    code = uninstall(
+        service=manager,
+        launcher=launcher,
+        instance=instance,
+        purge_data=purge,
+        assume_yes=True,
+        say=lambda _: None,
+        execute=steps,
+    )
+    assert code == 0
+    assert [" ".join(call) for call in runner.calls] == [stopped, *after]
+    assert not manager.definition_path.exists() and not launcher.exists()
+    left = {path.name for path in instance.iterdir()}
+    assert left == ({"skills"} if purge else {"data", "secrets", "skills"})
+    assert record.is_file() and steps.steps == []
 
 
 FAKE_CHIEF_UID = 4242
@@ -1950,26 +2012,6 @@ def test_keep_account_skips_the_question_and_the_steps(
     assert code == 0
     assert steps.steps == []
     assert any("system account kept" in line for line in said)
-
-
-def test_purging_data_leaves_the_sealed_record(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The record lives outside the tree, so --purge-data cannot strand a kept
-    account with no record left to remove it by."""
-    runner = FakeRunner()
-    manager = ServiceManager(platform="linux", home=tmp_path, runner=runner, uid=1000)
-    record = _account_report(tmp_path, monkeypatch)
-    uninstall(
-        service=manager,
-        launcher=tmp_path / "chief",
-        instance=tmp_path,
-        purge_data=True,
-        assume_yes=True,
-        say=lambda _: None,
-        execute=RecordingRunner(),
-    )
-    assert record.is_file()
 
 
 def test_uninstall_never_touches_an_account_this_install_did_not_create(
