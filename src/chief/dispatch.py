@@ -313,8 +313,8 @@ class Dispatcher:
         Args:
             message: The inbound message.
             requeue: Called with the message and its ticket if the turn finishes
-                before taking it; the caller's normal queue path (e.g. the
-                iMessage FIFO) then owns it.
+                before taking it, or the squad lookup fails; the caller's normal
+                queue path (e.g. the iMessage FIFO) then owns it.
 
         Returns:
             True if the turn took it (or will hand it back through ``requeue``).
@@ -331,12 +331,21 @@ class Dispatcher:
         session = self._manager.peek(message.thread_key)
         if session is None or not session.busy:
             return False
-        if await self._manager.squads.view_only(message.thread_key):
-            return False  # ``handle`` answers with the refusal
         # Waiting in the inbox it is in no transcript yet: recorded until the
         # loop has stored it, or handed back with the message to the caller's queue
         # (a cancelled turn hands it back too, so the record must go along).
+        # Before the lookup: the caller may hold the only copy (iMessage's cursor
+        # is already past it), so a shutdown during it must not lose the message.
         ticket = self.track(message)
+        try:
+            refusal = await self._manager.squads.view_only(message.thread_key)
+        except Exception:
+            logger.exception("squad lookup failed for %s", message.thread_key)
+            requeue(message, ticket)
+            return True
+        if refusal:
+            ticket.done()
+            return False  # ``handle`` answers with the refusal
 
         async def consumed() -> None:
             self._inbound(message)
