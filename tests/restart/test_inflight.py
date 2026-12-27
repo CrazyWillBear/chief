@@ -243,7 +243,7 @@ async def test_a_message_injected_into_a_cut_off_turn_is_recorded(
     turn = asyncio.create_task(dispatcher.handle(msg("long job")))
     await provider.entered.wait()
     handed_back: list[Message] = []
-    assert dispatcher.try_inject(
+    assert await dispatcher.try_inject(
         msg("also this"), lambda message, ticket: handed_back.append(message)
     )
     turn.cancel()
@@ -400,9 +400,9 @@ async def test_a_resumed_thread_takes_no_injections(
     dispatcher.hold(["cli:t"])
     wake = asyncio.create_task(dispatcher.replay(msg("x", "system"), NullTicket()))
     await provider.entered.wait()
-    assert not dispatcher.try_inject(msg("never mind"), lambda m, t: None)
+    assert not await dispatcher.try_inject(msg("never mind"), lambda m, t: None)
     dispatcher.release("cli:t")
-    assert dispatcher.try_inject(msg("never mind"), lambda m, t: None)
+    assert await dispatcher.try_inject(msg("never mind"), lambda m, t: None)
     provider.gate.set()
     await wake
 

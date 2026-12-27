@@ -90,7 +90,7 @@ def build_send_routes(
         if text.startswith("/"):
             queue(message)
             return PlainTextResponse("command", status_code=202)
-        if body.get("interrupt") is True and inject(message, queue):
+        if body.get("interrupt") is True and await inject(message, queue):
             return PlainTextResponse("injected", status_code=202)
         queue(message)
         return PlainTextResponse("queued", status_code=202)

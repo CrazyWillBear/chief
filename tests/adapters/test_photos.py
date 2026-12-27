@@ -421,7 +421,7 @@ async def test_a_photo_turn_is_never_injected_and_keeps_its_photo(
     async def run_jxa(script: str, argv: tuple[str, ...]) -> str:
         return "sent"
 
-    def inject(message: Message, requeue: object) -> bool:
+    async def inject(message: Message, requeue: object) -> bool:
         injected.append(message)
         return True
 

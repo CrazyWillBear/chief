@@ -6,7 +6,7 @@ channel-specific lives outside the adapter itself.
 
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -62,7 +62,7 @@ HandleMessage = Callable[[Message], Coroutine[Any, Any, None]]
 # the caller's own queue path to hand it back through if the turn ends first —
 # along with its in-flight record, which the queue path must keep alive.
 Requeue = Callable[[Message, TurnTicket], None]
-Inject = Callable[[Message, Requeue], bool]
+Inject = Callable[[Message, Requeue], Awaitable[bool]]
 
 # ``Dispatcher.send_now``: move a queued message, named by its thread and text,
 # into the turn it is waiting behind.

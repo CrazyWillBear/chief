@@ -9,9 +9,11 @@ approval card would deadlock behind the session lock otherwise); an owner
 message sent as an interrupt is offered to the thread's running turn
 (``try_inject``) instead of queuing behind it; strangers
 are logged and published to the bus but never run a turn, owner messages go on
-the event bus and run a turn. ``system`` senders (monitor/cron wakes) and
-``peer`` ones (the owner's other sessions) run a turn but are never published —
-that would let monitors trigger themselves.
+the event bus and run a turn, except in a squad member's thread, where only a
+slash command works and anything else is answered with a pointer to its leader.
+``system`` senders (monitor/cron wakes) and ``peer`` ones (the owner's other
+sessions) run a turn but are never published — that would let monitors trigger
+themselves.
 
 Every completed turn emits one coarse ``tick`` to the observer hub so the
 cockpit can watch a thread it isn't tapped into (other tabs' unread/reorder/
@@ -302,7 +304,7 @@ class Dispatcher:
             message.thread_key, message.replying_to, message.text
         )
 
-    def try_inject(self, message: Message, requeue: Requeue) -> bool:
+    async def try_inject(self, message: Message, requeue: Requeue) -> bool:
         """Offer an owner message to its thread's in-flight turn.
 
         The agent sees it at the turn's next tool boundary, where it streams as
@@ -316,8 +318,9 @@ class Dispatcher:
 
         Returns:
             True if the turn took it (or will hand it back through ``requeue``).
-            False if no turn is running, the sender is a stranger, or it is a
-            slash command (those always route through :meth:`handle`).
+            False if no turn is running, the sender is a stranger, the thread
+            is a squad member's, or it is a slash command (those always route
+            through :meth:`handle`).
         """
         if message.sender != OWNER or message.text.startswith("/"):
             return False
@@ -326,8 +329,10 @@ class Dispatcher:
         if message.thread_key in self._held:
             return False  # queue behind the boot's replays, never overtake them
         session = self._manager.peek(message.thread_key)
-        if session is None:
+        if session is None or not session.busy:
             return False
+        if await self._manager.squads.view_only(message.thread_key):
+            return False  # ``handle`` answers with the refusal
         # Waiting in the inbox it is in no transcript yet: recorded until the
         # loop has stored it, or handed back with the message to the caller's queue
         # (a cancelled turn hands it back too, so the record must go along).
@@ -557,16 +562,22 @@ class Dispatcher:
     async def _command(
         self, message: Message, ticket: TurnTicket
     ) -> tuple[Message, TurnTicket] | None:
-        """Run the slash-command stage; None when a command answered."""
-        # A skill rewrite swaps in a fresh record, so a replay runs the rewritten
-        # turn, not the command again.
-        if self._commands is None:
-            return message, ticket
-        outcome = await self._commands.run(message)
+        """Run the slash-command stage; None when it answered or refused."""
+        outcome = await self._commands.run(message) if self._commands else None
         if isinstance(outcome, str):
             await self._answer_command(message, outcome)
             ticket.done()
             return None
+        # After the commands, which still work in a squad member's thread; a
+        # skill is a turn, so it is refused with the rest of the owner's text.
+        if message.sender == OWNER and (
+            refusal := await self._manager.squads.view_only(message.thread_key)
+        ):
+            await self._answer_command(message, f"not sent: {refusal}")
+            ticket.done()
+            return None
+        # A skill rewrite swaps in a fresh record, so a replay runs the rewritten
+        # turn, not the command again.
         if isinstance(outcome, Message):
             rewritten = self.track(outcome)
             ticket.done()
@@ -585,7 +596,7 @@ class Dispatcher:
         return ran
 
     async def _answer_command(self, message: Message, answer: str) -> None:
-        """Deliver a slash command's answer; it is never stored and not a turn."""
+        """Deliver a command's answer or a refusal; never stored, and not a turn."""
         # The origin channel replies, except web (its client gets only a
         # ``command`` frame, so it is never mistaken for a streaming reply) and a
         # quiet non-owner thread (cockpit only). Tapped clients get the frame.

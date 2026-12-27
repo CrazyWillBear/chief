@@ -403,11 +403,16 @@ async def test_try_inject_refuses_strangers_commands_and_unknown_threads(
     manager = manager_for(FakeProvider([]), store)
     dispatcher = Dispatcher(manager)
     requeued: list[Message] = []
-    assert dispatcher.try_inject(owner("hi"), back(requeued)) is False  # no session
+    assert (
+        await dispatcher.try_inject(owner("hi"), back(requeued)) is False
+    )  # no session
     await manager.get_or_create("cli:t", "cli")
-    assert dispatcher.try_inject(owner("hi"), back(requeued)) is False  # idle
-    assert dispatcher.try_inject(owner("hi", sender="+1555"), back(requeued)) is False
-    assert dispatcher.try_inject(owner("/stop"), back(requeued)) is False
+    assert await dispatcher.try_inject(owner("hi"), back(requeued)) is False  # idle
+    assert (
+        await dispatcher.try_inject(owner("hi", sender="+1555"), back(requeued))
+        is False
+    )
+    assert await dispatcher.try_inject(owner("/stop"), back(requeued)) is False
     assert requeued == []
 
 
@@ -431,7 +436,7 @@ async def test_injected_message_streams_inbound_and_publishes_on_consume(
     turn = asyncio.create_task(dispatcher.handle(owner("start")))
     await gate.entered.wait()
     requeued: list[Message] = []
-    assert dispatcher.try_inject(owner("also this"), back(requeued)) is True
+    assert await dispatcher.try_inject(owner("also this"), back(requeued)) is True
     gate.release.set()
     await turn
     inbound = []
@@ -496,7 +501,7 @@ async def test_an_overtaken_answer_is_sent_before_the_final(
     turn = asyncio.create_task(dispatcher.handle(owner("start")))
     await provider.entered.wait()
     requeued: list[Message] = []
-    assert dispatcher.try_inject(owner("wait, also"), back(requeued)) is True
+    assert await dispatcher.try_inject(owner("wait, also"), back(requeued)) is True
     provider.gate.set()
     await turn
     assert adapter.sent == [("cli:t", "answer one"), ("cli:t", "answer two")]
@@ -514,7 +519,7 @@ async def test_leftover_injection_is_requeued_through_the_callback(
     await provider.entered.wait()
     requeued: list[Message] = []
     late = owner("late")
-    assert dispatcher.try_inject(late, back(requeued)) is True
+    assert await dispatcher.try_inject(late, back(requeued)) is True
     provider.gate.set()
     await turn
     assert requeued == [late]

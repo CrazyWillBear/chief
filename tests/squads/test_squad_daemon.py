@@ -204,7 +204,7 @@ async def test_the_prompt_follows_roles_and_members_without_a_wake(
     provider = FakeProvider([text_turn(str(n)) for n in range(6)])
 
     async def prompt(app: App, thread: str) -> str:
-        await app.dispatcher.handle(owner("web", thread, "hi"))
+        await app.dispatcher.handle(Message("web", "system", thread, "hi"))
         return str(provider.calls[-1][0]["content"])
 
     async with squad_of_two(tmp_path, sock_path, provider) as app:

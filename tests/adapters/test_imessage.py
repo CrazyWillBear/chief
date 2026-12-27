@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 
 from chief.adapters import imessage, imessage_store
-from chief.adapters.base import Message, Requeue
+from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import BOT_PREFIX, IMessageAdapter
 from chief.adapters.imessage_send import owner_send_guard
 from chief.adapters.imessage_store import open_ro
@@ -157,7 +157,7 @@ class Harness:
         # Optional poll-stage approval resolver (dispatcher.resolve_approval).
         self.resolve_approval: Callable[[Message], bool] | None = None
         # Optional poll-stage mid-turn injector (dispatcher.try_inject).
-        self.inject: Callable[[Message, Requeue], bool] | None = None
+        self.inject: Inject | None = None
         # imessage.mode = dedicated: chief on its own Apple ID, so the four
         # self-DM compensations are off.
         self.dedicated = False
@@ -725,7 +725,7 @@ async def test_owner_text_mid_turn_injects_ahead_of_the_busy_worker(
     async def on_deliver(message: Message) -> None:
         await release.wait()  # the first turn is still running
 
-    def inject(message: Message, back: Requeue) -> bool:
+    async def inject(message: Message, back: Requeue) -> bool:
         if message.text == "start":
             return False  # idle thread: no turn to take it, runs normally
         offered.append(message.text)
