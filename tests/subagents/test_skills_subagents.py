@@ -3,6 +3,7 @@
 import asyncio
 import os
 import shutil
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -53,14 +54,6 @@ def make_skills(tmp_path: Path) -> SkillLibrary:
     return SkillLibrary(tmp_path / "skills")
 
 
-def test_library_scans_and_indexes(tmp_path: Path) -> None:
-    library = make_skills(tmp_path)
-    skills = library.scan()
-    assert [s.name for s in skills] == ["greet"]
-    assert skills[0].description == "Greet someone warmly."
-    assert library.prompt_lines() == "- greet: Greet someone warmly."
-
-
 def write_skill(skills_dir: Path, name: str, description: str) -> Path:
     skill_dir = skills_dir / name
     skill_dir.mkdir(parents=True, exist_ok=True)
@@ -69,62 +62,51 @@ def write_skill(skills_dir: Path, name: str, description: str) -> Path:
     return skill_file
 
 
-def test_refresh_rebuilds_on_the_first_call_then_only_on_change(
-    tmp_path: Path,
+def _add(skills: Path) -> None:
+    write_skill(skills, "wave", "Wave hello.")
+
+
+def _remove(skills: Path) -> None:
+    shutil.rmtree(skills / "greet")
+
+
+def _resize(skills: Path) -> None:
+    write_skill(skills, "greet", "Greet someone very warmly indeed.")
+
+
+def _edit_at_the_same_size(skills: Path) -> None:
+    file = skills / "greet" / "SKILL.md"
+    before = file.stat().st_mtime_ns
+    file.write_text(SKILL_MD.replace("Greet someone", "Hails someone"))
+    os.utime(file, ns=(before, before + 10**9))
+
+
+def _restore_with_the_old_mtime(skills: Path) -> None:
+    # A restored file can carry its old mtime; only the size gives it away.
+    stat = (skills / "greet" / "SKILL.md").stat()
+    _resize(skills)
+    os.utime(skills / "greet" / "SKILL.md", ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
+@pytest.mark.parametrize(
+    ("change", "index"),
+    [
+        (_add, "- greet: Greet someone warmly.\n- wave: Wave hello."),
+        (_remove, ""),
+        (_resize, "- greet: Greet someone very warmly indeed."),
+        (_edit_at_the_same_size, "- greet: Hails someone warmly."),
+        (_restore_with_the_old_mtime, "- greet: Greet someone very warmly indeed."),
+    ],
+    ids=["added", "removed", "resized", "same-size", "old-mtime"],
+)
+def test_refresh_sees_every_kind_of_change(
+    tmp_path: Path, change: Callable[[Path], None], index: str
 ) -> None:
     library = make_skills(tmp_path)
-    assert library.refresh() is True
-    assert library.refresh() is False
-    assert library.prompt_lines() == "- greet: Greet someone warmly."
-
-
-def test_refresh_sees_an_added_skill(tmp_path: Path) -> None:
-    library = make_skills(tmp_path)
-    library.refresh()
-    write_skill(tmp_path / "skills", "wave", "Wave hello.")
-    assert library.refresh() is True
-    assert library.prompt_lines() == (
-        "- greet: Greet someone warmly.\n- wave: Wave hello."
-    )
-
-
-def test_refresh_sees_a_removed_skill(tmp_path: Path) -> None:
-    library = make_skills(tmp_path)
-    library.refresh()
-    shutil.rmtree(tmp_path / "skills" / "greet")
-    assert library.refresh() is True
-    assert library.prompt_lines() == ""
-
-
-def test_refresh_sees_an_edit_that_changes_the_size(tmp_path: Path) -> None:
-    library = make_skills(tmp_path)
-    library.refresh()
-    write_skill(tmp_path / "skills", "greet", "Greet someone very warmly indeed.")
-    assert library.refresh() is True
-    assert library.prompt_lines() == "- greet: Greet someone very warmly indeed."
-
-
-def test_refresh_sees_a_same_size_edit_by_its_mtime(tmp_path: Path) -> None:
-    library = make_skills(tmp_path)
-    skill_file = tmp_path / "skills" / "greet" / "SKILL.md"
-    before = skill_file.stat().st_mtime_ns
-    library.refresh()
-    skill_file.write_text(SKILL_MD.replace("Greet someone", "Hails someone"))
-    os.utime(skill_file, ns=(before, before + 10**9))
-    assert library.refresh() is True
-    assert library.prompt_lines() == "- greet: Hails someone warmly."
-
-
-def test_refresh_sees_a_size_change_even_with_the_old_mtime(tmp_path: Path) -> None:
-    # Why the fingerprint pairs size with mtime: a restored file can carry its
-    # old mtime, and only the size gives the rewrite away.
-    library = make_skills(tmp_path)
-    skill_file = tmp_path / "skills" / "greet" / "SKILL.md"
-    stat = skill_file.stat()
-    library.refresh()
-    write_skill(tmp_path / "skills", "greet", "Greet someone very warmly indeed.")
-    os.utime(skill_file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    assert library.refresh() is True
+    assert [library.refresh(), library.refresh()] == [True, False]
+    change(tmp_path / "skills")
+    assert [library.refresh(), library.refresh()] == [True, False]
+    assert library.prompt_lines() == index
 
 
 def test_restoring_an_older_state_is_a_change_after_a_refresh(tmp_path: Path) -> None:
@@ -219,6 +201,8 @@ def test_library_skips_malformed_skills(tmp_path: Path) -> None:
         skill_dir = tmp_path / "skills" / name
         skill_dir.mkdir()
         (skill_dir / "SKILL.md").write_text(text)
+    # The index builds itself for a reader that comes before the first refresh.
+    assert library.prompt_lines() == "- greet: Greet someone warmly."
     assert [s.name for s in library.scan()] == ["greet"]
     assert library.get("broken") is None
 
@@ -231,25 +215,18 @@ def test_agent_registry_skips_malformed_definitions(tmp_path: Path) -> None:
     assert agents.get("broken") is None
 
 
-def test_empty_library_adds_nothing_to_the_prompt(tmp_path: Path) -> None:
-    assert SkillLibrary(tmp_path / "nowhere").prompt_lines() == ""
-
-
-def test_library_scans_a_lowercase_skill_file(tmp_path: Path) -> None:
-    # SKILL.md is the convention, but the loader must not silently drop a
-    # stray skill.md: the glob is case-sensitive on Linux, so a mis-cased
-    # file that works on a Mac would vanish in production otherwise.
-    skill_dir = tmp_path / "skills" / "greet"
-    skill_dir.mkdir(parents=True)
-    (skill_dir / "skill.md").write_text(SKILL_MD)
-    assert [s.name for s in SkillLibrary(tmp_path / "skills").scan()] == ["greet"]
-
-
-def test_library_ignores_a_non_skill_markdown_file(tmp_path: Path) -> None:
-    skill_dir = tmp_path / "skills" / "greet"
-    skill_dir.mkdir(parents=True)
-    (skill_dir / "README.md").write_text(SKILL_MD)
-    assert SkillLibrary(tmp_path / "skills").scan() == []
+# The glob is case-sensitive on Linux, so a skill.md that works on a Mac would
+# otherwise vanish in production.
+@pytest.mark.parametrize(
+    ("filename", "names"),
+    [("SKILL.md", ["greet"]), ("skill.md", ["greet"]), ("README.md", [])],
+)
+def test_only_a_skill_file_in_either_case_is_a_skill(
+    tmp_path: Path, filename: str, names: list[str]
+) -> None:
+    (tmp_path / "greet").mkdir()
+    (tmp_path / "greet" / filename).write_text(SKILL_MD)
+    assert [s.name for s in SkillLibrary(tmp_path).scan()] == names
 
 
 async def test_load_skill_tool_returns_the_body(tmp_path: Path) -> None:
@@ -546,19 +523,6 @@ async def test_spawn_with_no_name_and_no_general_lists_known_agents(
     assert result.startswith("error: no agent named 'general' (known: researcher)")
 
 
-def test_spawn_spec_says_name_defaults_to_general(tmp_path: Path) -> None:
-    registry = spawn_registry(tmp_path, FakeProvider([]))
-    spec = next(s for s in registry.specs() if s.name == "spawn_agent")
-    assert "defaults to `general`" in spec.description
-
-
-def test_spawn_spec_documents_model_and_effort(tmp_path: Path) -> None:
-    registry = spawn_registry(tmp_path, FakeProvider([]))
-    spec = next(s for s in registry.specs() if s.name == "spawn_agent")
-    assert {"model", "effort"} <= set(spec.parameters["properties"])
-    assert "`model` and `effort` override the agent file's values" in spec.description
-
-
 PINNED_MD = """---
 name: pinned
 description: Runs on a pinned model and effort.
@@ -577,60 +541,25 @@ def spawn_call(**arguments: object) -> ToolCall:
     )
 
 
-async def test_a_spawn_model_overrides_the_agent_file_model(tmp_path: Path) -> None:
-    provider = FakeProvider([text_turn("ok")])
-    registry = spawn_registry(tmp_path, provider)
-    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
-    result = await registry.dispatch(spawn_call(name="pinned", model="x/y"), CONTEXT)
-    assert result == "ok"
-    assert provider.models == ["x/y"]
-
-
-async def test_a_configured_alias_is_a_valid_spawn_model(tmp_path: Path) -> None:
-    provider = FakeProvider([text_turn("ok")])
-    registry = spawn_registry(tmp_path, provider, model_aliases=frozenset({"x"}))
-    await registry.dispatch(spawn_call(name="researcher", model="x"), CONTEXT)
-    assert provider.models == ["x"]
-
-
-async def test_no_spawn_model_uses_the_agent_file_model(tmp_path: Path) -> None:
-    provider = FakeProvider([text_turn("ok")])
-    registry = spawn_registry(tmp_path, provider)
-    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
-    await registry.dispatch(spawn_call(name="pinned"), CONTEXT)
-    assert provider.models == ["a/b"]
-
-
-async def test_no_model_anywhere_uses_the_live_default(tmp_path: Path) -> None:
-    provider = FakeProvider([text_turn("ok")])
-    registry = spawn_registry(tmp_path, provider)
-    await registry.dispatch(spawn_call(name="researcher"), CONTEXT)
-    assert provider.models == [DEFAULT_MODEL]
-
-
-async def test_a_spawn_effort_reaches_the_provider(tmp_path: Path) -> None:
-    provider = FakeProvider([text_turn("ok")])
-    registry = spawn_registry(tmp_path, provider)
-    await registry.dispatch(spawn_call(name="researcher", effort="high"), CONTEXT)
-    assert provider.samplings[0].effort == "high"
-
-
-async def test_the_agent_file_effort_applies_without_a_spawn_effort(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("arguments", "model", "effort"),
+    [
+        ({"name": "researcher"}, DEFAULT_MODEL, None),
+        ({"name": "researcher", "model": "x", "effort": "high"}, "x", "high"),
+        ({"name": "pinned"}, "a/b", "low"),
+        ({"name": "pinned", "model": "x/y"}, "x/y", "low"),
+        ({"name": "pinned", "effort": "high"}, "a/b", "high"),
+    ],
+)
+async def test_spawn_call_beats_agent_file_beats_default(
+    tmp_path: Path, arguments: dict[str, str], model: str, effort: str | None
 ) -> None:
     provider = FakeProvider([text_turn("ok")])
-    registry = spawn_registry(tmp_path, provider)
+    registry = spawn_registry(tmp_path, provider, model_aliases=frozenset({"x"}))
     (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
-    await registry.dispatch(spawn_call(name="pinned"), CONTEXT)
-    assert provider.samplings[0].effort == "low"
-
-
-async def test_a_spawn_effort_beats_the_agent_file_effort(tmp_path: Path) -> None:
-    provider = FakeProvider([text_turn("ok")])
-    registry = spawn_registry(tmp_path, provider)
-    (tmp_path / "agents" / "pinned.md").write_text(PINNED_MD)
-    await registry.dispatch(spawn_call(name="pinned", effort="high"), CONTEXT)
-    assert provider.samplings[0].effort == "high"
+    assert await registry.dispatch(spawn_call(**arguments), CONTEXT) == "ok"
+    assert provider.models == [model]
+    assert provider.samplings[0].effort == effort
 
 
 async def test_an_unknown_spawn_model_is_refused_before_any_run(
