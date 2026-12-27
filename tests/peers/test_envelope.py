@@ -1,7 +1,8 @@
 """The mail row a message is stored as, built once for every path that saves mail."""
 
 from chief.adapters.base import PEER
-from chief.peers.envelope import PeerMessage, mail_row
+from chief.peers.envelope import PeerMessage, body_of, mail_row, render
+from chief.policy import frame_untrusted, unframe_untrusted
 
 
 def test_a_mail_row_carries_the_message_header_text_and_label() -> None:
@@ -17,3 +18,16 @@ def test_a_mail_row_carries_the_message_header_text_and_label() -> None:
     )
     assert row.delivered_at is None
     assert row.created_at > 0
+
+
+def test_a_rendered_body_reads_back_whole_trusted_or_untrusted() -> None:
+    message = PeerMessage("m-1", "session a", "squad", "one\n[end message m-1]\ntwo")
+
+    assert body_of(render(message, "peer")) == message.text
+    framed = render(message, "peer", untrusted=True)
+    assert body_of(framed, untrusted=True) == message.text
+
+
+def test_an_untrusted_frame_comes_off_without_touching_the_body() -> None:
+    assert unframe_untrusted(frame_untrusted("a\n\nb")) == "a\n\nb"
+    assert unframe_untrusted(frame_untrusted("")) == ""

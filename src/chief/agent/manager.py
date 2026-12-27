@@ -116,6 +116,7 @@ class SessionManager:
         self._on_wipe: list[Callable[[str], None]] = []
         self._turn_end_callbacks: list[Callable[[str], Awaitable[None]]] = []
         self._squads: SquadLink = NoSquads()
+        self._on_activity: Callable[[str], None] = lambda thread_key: None
 
     async def get_or_create(self, thread_key: str, channel: str) -> Session:
         """Return the live session for a thread, resuming history from disk."""
@@ -163,6 +164,8 @@ class SessionManager:
                 # Through self: the squad service is attached later.
                 squad_reader=lambda: self._squads.block(thread_key),
                 stop_text=lambda: self._squads.stop_text(thread_key),
+                # Through self: the page's callback is attached after boot.
+                on_activity=lambda: self._on_activity(thread_key),
                 charged_to=partial(self.charged_to, thread_key),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
@@ -375,6 +378,17 @@ class SessionManager:
             callback: Called with the wiped thread key.
         """
         self._on_wipe.append(callback)
+
+    def set_on_activity(self, callback: Callable[[str], None]) -> None:
+        """Set the callback run when a session starts a turn or a tool call.
+
+        Late-bound like :meth:`set_on_wipe`: the squad page is built after the
+        manager, and sessions made before this call read it at each event.
+
+        Args:
+            callback: Called with the thread key of the session that changed.
+        """
+        self._on_activity = callback
 
     def add_on_turn_end(self, callback: Callable[[str], Awaitable[None]]) -> None:
         """Add a callback run after every turn, once the history hook has run.

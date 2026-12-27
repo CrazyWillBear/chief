@@ -87,6 +87,9 @@ function ago(iso, now){
   return Math.floor(min / 1440) + "d";
 }
 
+/* the same, for a time in epoch seconds, as the squad page's posts and finished sessions give it */
+function agoAt(seconds, now){ return ago(new Date(seconds * 1000).toISOString(), now); }
+
 /* a reply preview for the sidebar: markdown marks and line breaks dropped */
 function plainSnippet(text){
   return text

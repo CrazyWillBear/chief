@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 
 from chief.persistence.models import PeerMessageRow
-from chief.policy import frame_untrusted
+from chief.policy import frame_untrusted, unframe_untrusted
 
 
 @dataclass(frozen=True)
@@ -76,6 +76,20 @@ def subagent_label(run_id: str, agent_name: str) -> str:
         The header label.
     """
     return f"subagent {run_id} ({agent_name})"
+
+
+def body_of(rendered: str, untrusted: bool = False) -> str:
+    """Read a rendered message's body back, without its header and end lines.
+
+    Args:
+        rendered: What :func:`render` returned, with no warning appended.
+        untrusted: Whether it was rendered ``untrusted``, so its frame comes off too.
+
+    Returns:
+        The body the sender wrote.
+    """
+    body = rendered.split("\n", 1)[1].rsplit("\n", 1)[0]
+    return unframe_untrusted(body) if untrusted else body
 
 
 def render(

@@ -2,7 +2,7 @@ const el = (id) => document.getElementById(id);
 const log = el("log"), scroller = el("scroll"), input = el("input"),
   pop = el("complete");
 const state = {current: null, sessions: [], squads: [], models: [], finished: [],
-  commands: [],
+  commands: [], page: null,  /* the squad whose page is open in place of the chat */
   matches: [], sel: -1};
 const unread = new Set();
 const snippets = {};  /* thread -> last reply preview, shown in the sidebar */
@@ -59,6 +59,7 @@ function ask(title, body, action){
 }
 
 function renderHeader(){
+  if (state.page) return pageHeader();
   const s = sessionOf(state.current), done = finishedOf(state.current);
   const group = isGroup(s), ro = group || !!done;
   el("title").textContent = threadTitle(state.current);
@@ -78,6 +79,7 @@ function renderHeader(){
 el("to-leader").onclick = () => switchTo(sessionOf(state.current).leader);
 
 function switchTo(tk){
+  closePage();
   state.current = tk; unread.delete(tk);
   renderHeader(); renderBuffers(); closeDrawer(); openThread(tk);
   if (!sessionOf(tk)?.draft) loadPolicy(tk);

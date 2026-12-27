@@ -28,7 +28,7 @@ CSS into `/app.css`, served as separate assets so the HTML stays cacheable.
 
 Routes, assembled in one `Starlette(routes=[...])` block in `app.py` — `/approve`
 and `/events` are built by `web/live.py`, `/policy` by `web/policy_routes.py`,
-`/squads*` and `/proxy` by `web/squad_routes.py`, all spliced in (#267, #265, keeps `app.py`
+`/squads*` and `/proxy` by `web/squad_routes.py`, the squad page's read and writes by `web/squad_page_routes.py`, all spliced in (#267, #265, keeps `app.py`
 under the file-length cap):
 
 | Route | Purpose |
@@ -40,12 +40,18 @@ under the file-length cap):
 | `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; finished sessions are left out |
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
-| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{name, leader, members, made}], finished: [{thread, squad, at}]}`, `at` in epoch seconds |
+| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at}]}`, `at` in epoch seconds; `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
+| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, repo, landing, limit, `spent`, proxy, members, tasks, posts, finished sessions; `posts` sets how many posts show, up to `POSTS_MAX` |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it |
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
 | `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it |
+| `POST /squads/post` | `{squad, text}`: the owner's post to the board; it wakes the leader and the members it names |
+| `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
+| `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note |
+| `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
+| `POST /squads/stop`, `POST /squads/resume` | `{squad}`: stop the squad's turns, or resume them |
 | `GET /proxy` | `?thread=`: `{proxy, choices}`, who speaks to the owner for a chat and who may; no choices when it can't have a proxy |
 | `POST /proxy` | `{thread, proxy}`: set the chat's proxy, empty for none; 409 with the reason when refused |
 | `GET /history` | transcript for one thread — tool calls collapsed to name + call id |
@@ -91,7 +97,7 @@ checking them, so the server can still refuse one (Main as a member, say) and th
 notice says why. Dragging a leader out, or deleting its chat, opens a dialog:
 promote a member (only when one is left), create a new leader, or delete the squad.
 Every squad change broadcasts a `squads` frame, and the page reloads the list on it
-and on reconnect.
+and on reconnect; an open [squad page](#squad-page) re-reads on it too.
 
 A squad's `+` dialog can make the new session temporary, which needs a first message.
 Finished sessions leave the list for a folded "Finished" one under it, newest first,
@@ -112,6 +118,24 @@ thread is mid-turn, surfacing as **409**. `_wipe` holds the session lock across
 the store write to close a delete/clear TOCTOU, and is the single guard shared by
 the `session` tool, `/prune`, and the web console. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
+
+### Squad page
+
+Opening a squad's name in the sidebar (`openPage`, `static/squad_page.js`) shows its
+page in place of the chat; `switchTo` returns to the chat, which stays under the page.
+The page reads `GET /squads/page` and re-reads on the `squads` frame, on a member's
+`activity` and `tick`. Its sections: the state line (Stopped, with Stop or Resume);
+Members (idle, working with the tool it runs, waiting for approval, or stopped; each
+links to its thread; finished temporary sessions are folded below, read-only); Tasks
+(columns by status, Waiting shown once there are tasks, Cancelled only when one exists);
+Board (posts, the owner's post form, older posts 50 at a time); Settings (repo,
+how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
+"N waiting on you" badge on a squad while a card waits on the owner, and a "Stopped" tag.
+
+Each section repaints only when its data changed (`sectionChanged`), so a refresh never
+wipes a draft; a settings form resets only after its save succeeds. Posts and task text
+go through `setMarkdown`, which builds nodes and never uses `innerHTML`, so HTML shows as
+text. A `#N` in a post or task links to task N (`taskRefs`, `static/squad_page_pure.js`).
 
 ### Live stream
 
@@ -146,6 +170,10 @@ Two frame shapes reach the browser:
 A `tick` bumps the thread to the top of the sidebar, marks it unread, and shows
 the reply preview as a snippet; a `tick` for an unknown thread triggers a
 session reload.
+
+A squad's own sessions also send an `activity` frame (`{type, thread}`) when a turn
+or a tool call starts or ends, so an open squad page re-reads. The hub sends it only
+for squad sessions (`boot/squads.py` `seen`): any other would reach every client.
 
 ### Approvals surface
 

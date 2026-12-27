@@ -181,8 +181,10 @@ through the adapter named on the `Message` that started it.
   `task_command.py` (`/squad tasks`) and `stall.py` (the leader's reminder).
   Temporary sessions: `temporary.py` adds one, `finishing.py` and `finish_tool.py` end
   it, `cleanup.py` deletes its chat a week later; rows in `persistence/finished.py`.
-  Wired by `src/chief/boot/squads.py`, sidebar
-  routes in `src/chief/web/squad_routes.py`. See
+  Wired by `src/chief/boot/squads.py`; sidebar
+  routes in `src/chief/web/squad_routes.py`, the squad page's read and writes in
+  `src/chief/web/squad_page_routes.py`, its UI in `src/chief/web/static/squad_page.js`
+  (pure helpers in `squad_page_pure.js`). See
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads). The `squads` skill
   (`core-skills/squads/SKILL.md`) teaches agents to use it; `tests/squads/test_skill.py`
   checks the names it uses against the live specs.

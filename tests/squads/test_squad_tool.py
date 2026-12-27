@@ -507,6 +507,24 @@ async def test_members_shows_a_member_on_its_tool_and_one_waiting_on_a_card(
         await pending
 
 
+async def test_members_shows_a_stopped_members_as_stopped_and_not_the_leader(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # The leader's turn on the stop notice has no route; it takes this reply.
+    provider = FakeProvider([text_turn("noted")])
+    provider.route(
+        "LEAD-LOOK",
+        [tool_turn("squad", {"action": "members"}), text_turn("saw it")],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad stop site")
+        await wake(app, "web:lead", "LEAD-LOOK")
+        [report] = await results(app, "web:lead")
+        lead, member = report.splitlines()[1:]
+        assert ": stopped; last active " in member
+        assert "stopped" not in lead
+
+
 async def test_members_lists_each_members_open_tasks(
     tmp_path: Path, sock_path: Path
 ) -> None:

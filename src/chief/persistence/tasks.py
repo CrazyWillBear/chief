@@ -4,7 +4,7 @@ The rules that decide what a change does live in ``chief.squads.task_rules``;
 this module only stores the board as the rules leave it.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -100,13 +100,19 @@ async def save_tasks(
 class TaskStore:
     """Reads and writes a squad's task board, one commit per save."""
 
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        changed: Callable[[], None] = lambda: None,
+    ) -> None:
         """Bind the store to a session factory.
 
         Args:
             session_factory: Opens one database session per operation.
+            changed: Called after each save has committed.
         """
         self._factory = session_factory
+        self._changed = changed
 
     async def all(self, squad_id: int) -> list[SquadTask]:
         """List a squad's tasks by number.
@@ -138,3 +144,4 @@ class TaskStore:
         async with self._factory() as db:
             await save_tasks(db, squad_id, tasks, mail)
             await db.commit()
+        self._changed()

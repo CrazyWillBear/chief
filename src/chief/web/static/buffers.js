@@ -27,9 +27,12 @@ function chatRow(thread){
   li.dataset.thread = thread; li.append(open, acts); return li;
 }
 
-/* a squad's header: its name, then its new-session and delete-squad controls */
+/* a squad's header: its name opens the squad's page, a badge counts the cards waiting on
+   the owner, then its new-session and delete-squad controls */
 function squadRow(name){
   const li = make("li", "squad"), acts = make("div", "acts");
+  const open = make("button", "squad-name", name); open.type = "button";
+  open.onclick = () => openPage(li.dataset.squad);
   const add = make("button", "add"); add.type = "button"; add.innerHTML = PLUS_ICON;
   const del = make("button", "kill", "\u00d7"); del.type = "button";
   add.title = "New session in " + name; del.title = "Delete squad " + name;
@@ -37,13 +40,23 @@ function squadRow(name){
   add.onclick = () => newInSquad(li.dataset.squad);
   del.onclick = () => deleteSquad(li.dataset.squad);
   acts.append(add, del);
-  li.dataset.squad = name; li.append(span("squad-name", name), acts); return li;
+  li.dataset.squad = name;
+  li.append(open, span("squad-badge"), span("squad-stopped", "Stopped"), acts);
+  return li;
+}
+
+/* the header's badge and stopped mark, as the squad's latest state says */
+function squadHead(li, squad){
+  const [, badge, stopped] = li.children;
+  badge.hidden = !squad.waiting;
+  badge.textContent = `${squad.waiting} waiting on you`;
+  stopped.hidden = !squad.stopped;
 }
 
 function renderRow(s, squad){
   const li = rowOf[s.thread] ||= chatRow(s.thread), [open, acts] = li.children;
   const [x, pin, more] = acts.children;
-  const title = threadTitle(s.thread), here = s.thread === state.current;
+  const title = threadTitle(s.thread), here = s.thread === state.current && !state.page;
   const snip = snippets[s.thread], isNew = unread.has(s.thread);
   const member = !!squad && squad.leader !== s.thread;
   const role = squad ? (member ? "Squad member" : "Squad leader") : "";
@@ -72,7 +85,10 @@ function renderBuffers(){
   let home;  /* the squad the row before was in */
   for (const s of sidebarOrder(state.sessions, state.squads)){
     const squad = squadOf(state.squads, s.thread);
-    if (squad && squad !== home) rows.push(headOf[squad.name] ||= squadRow(squad.name));
+    if (squad && squad !== home){
+      const head = headOf[squad.name] ||= squadRow(squad.name);
+      squadHead(head, squad); rows.push(head);
+    }
     home = squad; rows.push(renderRow(s, squad));
   }
   const list = el("buflist");
@@ -100,8 +116,8 @@ function renderFinished(){
   summary.textContent = `Finished (${state.finished.length})`;
   placeRows(list, state.finished.map((f) => {
     const li = doneOf[f.thread] ||= finishedRow(f.thread), [open] = li.children;
-    const here = f.thread === state.current;
-    [threadTitle(f.thread), ago(new Date(f.at * 1000).toISOString(), Date.now()), f.squad]
+    const here = f.thread === state.current && !state.page;
+    [threadTitle(f.thread), agoAt(f.at, Date.now()), f.squad]
       .forEach((text, i) => { open.children[i].textContent = text; });
     markOpen(open, here); return li;
   }));
@@ -166,6 +182,10 @@ async function fetchSessions(){
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;
+    /* a squad deleted under the open page: its page goes, and the chat shows */
+    if (state.page && !state.squads.some((g) => g.name === state.page)){
+      notice(`${state.page} was deleted.`); closePage();
+    }
   }
   const rows = fetched || [...state.sessions];
   if (!rows.some((s) => s.thread === "web:main"))

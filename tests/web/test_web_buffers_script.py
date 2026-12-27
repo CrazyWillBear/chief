@@ -56,6 +56,12 @@ def test_sidebar_times_read_the_servers_naive_utc() -> None:
     assert call(f'ago("2025-12-30T12:00:00", {now})') == "3d"
 
 
+def test_a_time_in_epoch_seconds_reads_as_its_iso_time_does() -> None:
+    now = 'Date.parse("2026-01-02T12:00:00Z")'
+    assert call(f"agoAt({now} / 1000 - 10800, {now})") == "3h"
+    assert call(f"agoAt({now} / 1000 - 10800.5, {now})") == "3h"
+
+
 def test_page_has_a_drawer_toggle_and_working_line() -> None:
     assert 'id="menu"' in CHAT_PAGE
     assert 'id="working"' in CHAT_PAGE

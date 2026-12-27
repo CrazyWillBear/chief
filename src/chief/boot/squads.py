@@ -43,6 +43,7 @@ from chief.squads.tools import register_squad_tool
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
 from chief.tools.shell.service import ShellService
+from chief.web.squad_page_routes import build_squad_page_routes
 from chief.web.squad_routes import build_squad_routes
 
 logger = logging.getLogger(__name__)
@@ -141,6 +142,11 @@ def build_squads(
     changed = partial(core.hub.broadcast, {"type": "squads"})
     squads = SquadStore(factory, changed)
 
+    def seen(thread_key: str, frame: dict[str, str]) -> None:
+        # Only a squad's own sessions move its page; any other would flood every client.
+        if thread_key in squads.inside:
+            core.hub.broadcast(frame)
+
     def wake(channel: str, thread_key: str) -> None:
         router.wake_later(channel, thread_key, core.dispatcher.wake_owed)
 
@@ -200,7 +206,7 @@ def build_squads(
     core.dispatcher.set_on_stop(notices.stopped)
     core.manager.set_squads(service)
     shells.start_dir = service.worktree
-    core.cards.set_placer(place, tell)
+    core.cards.set_placer(place, tell, lambda key: seen(key, {"type": "squads"}))
     stops = SquadStops(squads, core.manager, tell, wake, core.budget, alert)
     core.budget.set_on_squad_spend(stops.charged)
     register_squad_tool(
@@ -214,7 +220,7 @@ def build_squads(
         at_limit=stops.at_limit,
     )
 
-    board = Board(BoardStore(factory), service, router)
+    board = Board(BoardStore(factory, changed), service, router)
     register_squad_post_tool(core.registry, board)
 
     async def carded_less(thread_key: str) -> bool:
@@ -222,9 +228,15 @@ def build_squads(
         return await covered(hooks, thread_key, timeout, logger)
 
     core.manager.set_on_wipe(lambda _: changed())
-    routes = build_squad_routes(service, model_aliases)
+    core.manager.set_on_activity(
+        lambda key: seen(key, {"type": "activity", "thread": key})
+    )
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
+    routes = [
+        *build_squad_routes(service, model_aliases, approvals),
+        *build_squad_page_routes(service, board, tasks, stops, core.manager, approvals),
+    ]
 
     async def tidy(thread_key: str) -> None:
         pool.cancel_children(thread_key)

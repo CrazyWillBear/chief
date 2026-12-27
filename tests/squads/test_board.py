@@ -6,9 +6,10 @@ from dataclasses import dataclass, field
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.peers.envelope import body_of
 from chief.persistence.board import BoardStore
 from chief.persistence.db import make_session_factory
-from chief.persistence.squads import Squad
+from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.board import PAGE_POSTS, Board, mentioned
 from chief.squads.service import SquadService
@@ -159,3 +160,18 @@ async def test_older_posts_read_back_a_page_at_a_time(board: Board) -> None:
         await board.page(B, "p-nope")
     with pytest.raises(SquadError, match="not in a squad"):
         await board.page("web:other")
+
+
+async def test_recent_gives_the_newest_posts_oldest_first_and_whether_older_are_left(
+    board: Board, engine: AsyncEngine
+) -> None:
+    [squad] = await SquadStore(make_session_factory(engine)).all()
+    for n in range(3):
+        await board.post(A, f"post {n}.")
+
+    posts, older = await board.recent(squad.id, 2)
+    assert [body_of(post.text) for post in posts] == ["post 1.", "post 2."]
+    assert older is True
+
+    posts, older = await board.recent(squad.id, 3)
+    assert len(posts) == 3 and older is False

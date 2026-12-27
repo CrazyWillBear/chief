@@ -64,6 +64,42 @@
         ><span id="working-label"></span></div>
       <div id="queued"></div>
     </div>
+    <section id="squadpage" hidden aria-label="Squad page">
+      <div class="sp-stop"><p id="sp-spend"></p>
+        <button id="sp-stop" class="box" type="button"></button></div>
+      <section class="sp-part"><h3>Members</h3><ul id="sp-members" class="sp-list"></ul>
+        <details id="sp-finished" hidden><summary></summary><ul class="sp-list"></ul></details>
+      </section>
+      <section class="sp-part">
+        <div class="sp-bar"><h3>Tasks</h3>
+          <button id="sp-newtask" class="box" type="button">New task</button></div>
+        <div id="sp-columns"></div>
+      </section>
+      <section class="sp-part"><h3>Board</h3>
+        <ol id="sp-posts" class="sp-list"></ol>
+        <button id="sp-older" class="link" type="button" hidden>Show older posts</button>
+        <form id="sp-post-form" class="sp-form">
+          <label>Post to the squad <textarea id="sp-post" rows="2"></textarea></label>
+          <button class="box on" type="submit">Post</button>
+        </form>
+      </section>
+      <section class="sp-part"><h3>Settings</h3>
+        <form id="sp-repo-form" class="sp-form">
+          <label>Repo folder <input id="sp-repo" autocomplete="off"></label>
+          <label>How work lands <input id="sp-landing" autocomplete="off"></label>
+          <button class="box" type="submit">Save repo</button>
+        </form>
+        <form id="sp-limit-form" class="sp-form">
+          <label>Spending limit in dollars <input id="sp-limit" inputmode="decimal"
+            autocomplete="off"></label>
+          <button class="box" type="submit">Save limit</button>
+        </form>
+        <form id="sp-proxy-form" class="sp-form" hidden>
+          <label>Reach me through <select id="sp-proxy"></select></label>
+          <button class="box" type="submit">Save proxy</button>
+        </form>
+      </section>
+    </section>
     <div id="dock">
       <button id="jump" class="box" type="button" hidden>New messages below</button>
       <div id="toast" role="status" aria-live="polite" hidden></div>
@@ -118,5 +154,37 @@
   <div class="row"><button class="box" type="button" id="sq-cancel">Cancel</button>
     <button class="box on" value="ok" id="sq-ok">OK</button></div>
 </form></dialog>
+<dialog id="task-dialog" aria-labelledby="task-title">
+  <form id="task-form">
+    <h2 id="task-title"></h2>
+    <div id="task-read" hidden>
+      <div id="task-desc" class="md"></div>
+      <dl class="args">
+        <dt>Status</dt><dd id="task-status"></dd>
+        <dt>For</dt><dd id="task-for"></dd>
+        <dt>Waits on</dt><dd id="task-waits"></dd>
+        <dt>Result</dt><dd id="task-result" class="md"></dd>
+      </dl>
+    </div>
+    <div id="task-edit" hidden>
+      <label>Name <input name="name" required autocomplete="off"></label>
+      <label>Description <textarea name="description" rows="3"></textarea></label>
+      <label>Status <select name="status">
+        <option value="todo">To do</option>
+        <option value="in_progress">In progress</option>
+        <option value="done">Done</option>
+        <option value="cancelled">Cancelled</option>
+        <option value="waiting" disabled>Waiting</option></select></label>
+      <fieldset><legend>For</legend><div id="task-assignees" class="checks"></div></fieldset>
+      <fieldset><legend>Waits on</legend><div id="task-deps" class="checks"></div></fieldset>
+      <label>Result <textarea name="result" rows="2"></textarea></label>
+    </div>
+    <div class="row">
+      <button class="box" type="button" id="task-close">Close</button>
+      <button class="box" type="button" id="task-edit-btn">Edit</button>
+      <button class="box on" type="submit" id="task-save">Save</button>
+    </div>
+  </form>
+</dialog>
 <script src="/app.js"></script>
 </body></html>

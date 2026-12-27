@@ -51,6 +51,8 @@ class Elsewhere(NamedTuple):
 Placer = Callable[[str], Awaitable[Elsewhere | None]]
 # (channel, thread, text): deliver a message from chief to a session.
 Tell = Callable[[str, str, str], Awaitable[None]]
+# Says a card of this thread changed where it shows or whether it is open.
+Changed = Callable[[str], None]
 
 
 async def _own_thread(thread_key: str) -> Elsewhere | None:
@@ -58,6 +60,10 @@ async def _own_thread(thread_key: str) -> Elsewhere | None:
 
 
 async def _tell_nobody(channel: str, thread_key: str, text: str) -> None:
+    return None
+
+
+def _no_change(thread_key: str) -> None:
     return None
 
 
@@ -116,16 +122,20 @@ class CardSurface:
         self._pointer = pointer
         self._placer: Placer = _own_thread
         self._tell: Tell = _tell_nobody
+        self._changed: Changed = _no_change
 
-    def set_placer(self, placer: Placer, tell: Tell) -> None:
+    def set_placer(self, placer: Placer, tell: Tell, changed: Changed) -> None:
         """Attach what decides where cards show, which is built later.
 
         Args:
             placer: Says where a thread's cards show.
             tell: Reaches a leader about a held call.
+            changed: Told the thread of a card whenever its card shows, moves,
+                is held or closes, so a page can show the card's state.
         """
         self._placer = placer
         self._tell = tell
+        self._changed = changed
 
     def sender(self, ctx: ToolContext, notice: str = "") -> SendCard:
         """Build the delivery of one call's card.
@@ -161,6 +171,7 @@ class CardSurface:
                 "verdict": verdict,
             },
         )
+        self._changed(card.thread_key)
 
     async def escalate(self, card: Card, note: str) -> bool:
         """Ask the owner about a held call.
@@ -246,6 +257,7 @@ class CardSurface:
         card.shown_in = thread
         card.shown_as = tagged(card.question, place.name) if place else card.question
         self._dispatcher.tapped(thread, card_frame(card))
+        self._changed(card.thread_key)
         await self._send(card, place.channel if place else card.channel)
 
     async def _hold(self, card: Card, channel: str, leader: str) -> None:
@@ -256,6 +268,7 @@ class CardSurface:
         await self._tell(channel, leader, text)
         # Only now: a leader that could not be told is tried again on a refresh.
         card.shown_in = leader
+        self._changed(card.thread_key)
 
     async def _send(self, card: Card, channel: str) -> None:
         """Send a card on its thread's channel, or point the owner to it."""

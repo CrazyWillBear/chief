@@ -84,10 +84,12 @@ class SquadStore(SquadSettings):
             changed: Called after each write has committed.
         """
         super().__init__(session_factory, changed)
-        self.tasks = TaskStore(session_factory)
+        self.tasks = TaskStore(session_factory, changed)
         self.finished = FinishedStore(session_factory, changed)
         # As of the last ``all()``: a turn's tool list can't wait for a query.
         self.temporary: frozenset[str] = frozenset()
+        # Likewise: which sessions a card or a member's activity may reach the page for.
+        self.inside: frozenset[str] = frozenset()
 
     async def all(self) -> list[Squad]:
         """List every squad with its members, oldest squad first."""
@@ -114,6 +116,9 @@ class SquadStore(SquadSettings):
                 if (owner := keyed.get(made.squad_key)) is not None:
                     owner.worktrees[made.thread_key] = worktree_of(made)
         self.temporary = frozenset().union(*(s.temporary for s in squads.values()))
+        self.inside = frozenset(
+            thread for s in squads.values() for thread in (s.leader, *s.members)
+        )
         return list(squads.values())
 
     async def insert(
