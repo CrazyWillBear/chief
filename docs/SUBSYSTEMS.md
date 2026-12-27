@@ -685,7 +685,10 @@ the repo's last commit; a taken name gets `-2`. `Worktrees.sync` (`worktrees.py`
 after every squad change, before the change returns, and compares the `squad_worktrees`
 rows with who is in each squad, so a join, a leave, a new repo and a deleted session or
 squad need no code of their own. It tells the leader about uncommitted changes in the
-repo, a worktree it could not make, and one it kept. A worktree nobody uses any more is
+repo, a worktree it could not make, and one it kept. A failure is told once and tried
+again only when the repo is set again, the session rejoins or chief restarts; after a
+git timeout (300 s) the squad's other sessions are not tried either. Git on one squad's
+repo holds up no other squad's changes. A worktree nobody uses any more is
 removed only when it is clean and another branch, local or remote, holds its commits;
 ignored files go with it. Code never merges or pushes. The git itself is in
 `repo_git.py`: always in the shell's sandbox, so with no working sandbox a repo is

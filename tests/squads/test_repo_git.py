@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from chief.persistence.worktrees import Worktree
-from chief.squads.repo_git import RepoGit
+from chief.squads import repo_git
+from chief.squads.repo_git import GitTimeoutError, RepoGit
 from chief.squads.text import SquadError
 from chief.tools.shell.sandbox import build_sandbox, sandbox_prefix
 from tests.tools.test_shell_sandbox import PROBE, require_sandbox
@@ -198,4 +199,30 @@ def test_a_failed_checkout_leaves_nothing_behind(
     with pytest.raises(SquadError):
         boxed.add(repo, tmp_path / "w" / "a", BRANCH)
     assert not (tmp_path / "w" / "a").exists()
+    assert not boxed.has_branch(repo, BRANCH)
+
+
+def test_a_checkout_that_hangs_leaves_nothing_behind(
+    tmp_path: Path, repo: Path, boxed: RepoGit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repo_git, "_TIMEOUT_SECONDS", 3.0)
+    (repo / ".gitattributes").write_text("*.txt filter=slow\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "attributes")
+    git(repo, "config", "filter.slow.smudge", "sleep 1000")
+    with pytest.raises(GitTimeoutError):
+        boxed.add(repo, tmp_path / "w" / "a", BRANCH)
+    assert not (tmp_path / "w" / "a").exists()
+    assert not boxed.has_branch(repo, BRANCH)
+    assert git(repo, "worktree", "list").count("\n") == 0
+
+
+def test_a_failed_add_leaves_a_folder_it_did_not_make(
+    tmp_path: Path, repo: Path, boxed: RepoGit
+) -> None:
+    taken = tmp_path / "taken"
+    make_repo(taken)
+    with pytest.raises(SquadError):
+        boxed.add(repo, taken, BRANCH)
+    assert (taken / "f.txt").exists()
     assert not boxed.has_branch(repo, BRANCH)

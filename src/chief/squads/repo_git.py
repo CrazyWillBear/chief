@@ -25,6 +25,10 @@ _SETTINGS = (
 )
 
 
+class GitTimeoutError(SquadError):
+    """Git ran out of time, as it would again on the same repo."""
+
+
 class RepoGit:
     """Runs git in an owner's repo, walled off like the agent's shell."""
 
@@ -77,6 +81,7 @@ class RepoGit:
             branch: The new branch.
 
         Raises:
+            GitTimeoutError: If the checkout takes too long.
             SquadError: If git refuses.
         """
         # Two steps, so a failed checkout deletes only a branch made here.
@@ -84,6 +89,7 @@ class RepoGit:
         try:
             self._out(repo, "worktree", "add", str(folder), branch)
         except SquadError:
+            self._drop_partial(repo, folder)
             self._drop_branch(repo, branch)
             raise
 
@@ -136,6 +142,17 @@ class RepoGit:
         self._out(repo, "worktree", "remove", worktree.path)
         self._drop_branch(repo, worktree.branch)
 
+    def _drop_partial(self, repo: Path, folder: Path) -> None:
+        """Remove what a killed checkout left; git refuses a folder not its own."""
+        if not folder.exists():
+            return
+        try:
+            # Forced twice: git keeps a worktree locked until it is complete.
+            force = ("--force", "--force")
+            self._out(repo, "worktree", "remove", *force, str(folder))
+        except SquadError:
+            logger.warning("could not remove %s", folder, exc_info=True)
+
     def _drop_branch(self, repo: Path, branch: str) -> None:
         """Delete a branch; one that has to stay is only logged."""
         try:
@@ -168,6 +185,11 @@ class RepoGit:
             done = run_git(
                 folder, *settings, *args, timeout=_TIMEOUT_SECONDS, wrap=self._wrap
             )
+        except subprocess.TimeoutExpired as error:
+            logger.warning("git %s timed out in %s", args, folder)
+            raise GitTimeoutError(
+                f"git in {folder} took over {_TIMEOUT_SECONDS:.0f} seconds"
+            ) from error
         except (OSError, UnicodeDecodeError, subprocess.SubprocessError) as error:
             logger.exception("git %s failed in %s", args, folder)
             raise SquadError(f"git could not run in {folder}") from error

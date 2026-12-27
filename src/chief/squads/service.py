@@ -195,18 +195,21 @@ class SquadService(SquadView):
             landing: The note; None keeps the one it has.
 
         Returns:
-            The squad, once its sessions have their worktrees.
+            The squad, once each session's worktree is made or has failed.
 
         Raises:
             SquadError: If the repo can't be used, or a note comes with none.
         """
+        # Before the lock: git can hang, and other squads must not wait.
+        checked = await self._worktrees.check(path) if path else None
         async with self._lock:
             found = find(await self._store.all(), squad)
-            repo = await self._worktrees.check(path) if path else found.repo
-            if repo is None:
+            if (repo := checked or found.repo) is None:
                 raise SquadError(f"squad {found.name} has no repo; give its path")
             note = landing_note(landing) if landing else found.landing
             await self._store.set_repo(found.id, repo, note)
+            if checked:
+                self._worktrees.retry(found.key)
         return find(await self._store.all(), found.name)
 
     async def set_leader(

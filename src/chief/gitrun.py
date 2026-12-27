@@ -35,7 +35,9 @@ def run_git(
             worktree's ``.git`` file still names its common dir. Submodules
             are never looked into and signatures never checked.
         index: The index file to use instead of the repository's own.
-        wrap: Argv prefix git runs under, such as a sandbox wrapper.
+        wrap: Argv prefix git runs under, such as a sandbox wrapper. Such a git
+            also gets no stdin and a session of its own: a program the repository
+            names must not reach the terminal chief runs in.
 
     Returns:
         The completed process; a non-zero exit is the caller's to handle.
@@ -79,4 +81,6 @@ def run_git(
         text=True,
         timeout=timeout,
         env=env,
+        stdin=subprocess.DEVNULL if wrap else None,
+        start_new_session=bool(wrap),
     )

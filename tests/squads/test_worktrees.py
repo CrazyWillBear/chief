@@ -1,5 +1,7 @@
 """Which worktrees a squad's sessions have, on the real service, git and sandbox."""
 
+import asyncio
+import os
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -13,6 +15,7 @@ from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
 from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
+from chief.squads import repo_git
 from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
@@ -252,16 +255,114 @@ async def test_what_cannot_be_a_repo_is_refused(box: Box, tmp_path: Path) -> Non
     assert squad.repo is None
 
 
-async def test_a_failure_for_one_session_is_told_and_retried(site: Box) -> None:
+async def test_a_failure_is_told_once_and_retried_when_asked(site: Box) -> None:
     # A file where the folder of a new squad's worktrees would go.
-    (site.instance / "worktrees" / "shop").write_text("")
+    block = site.instance / "worktrees" / "shop"
+    block.write_text("")
     await site.squads.create("shop", "other")
+    await site.squads.add("shop", "d")
     await site.squads.set_repo("shop", str(site.repo), None)
     [(leader, text)] = site.news
-    assert leader == "web:other" and "no worktree" in text
-    (site.instance / "worktrees" / "shop").unlink()
-    await site.squads.rename("shop", "store")
+    assert leader == "web:other" and "no worktree" in text and "again" in text
+    await site.squads.rename("site", "place")  # nothing to do with it
+    await site.squads.add("shop", "c")  # only the newcomer is tried
+    assert len(site.news) == 2 and "other" not in site.news[1][1]
+    block.unlink()
+    await site.squads.remove("shop", "c")
+    await site.squads.add("shop", "c")
+    assert (await site.folder("web:c")).exists()
+    await site.squads.set_repo("shop", str(site.repo), None)
     assert (await site.folder("web:other")).exists()
+    assert len(site.news) == 2
+
+
+def slow_filter(repo: Path, script: str) -> None:
+    """Commit a filter that runs ``script`` whenever ``f.txt`` is checked out."""
+    (repo / ".gitattributes").write_text("*.txt filter=slow\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "attributes")
+    git(repo, "config", "filter.slow.smudge", script)
+
+
+async def until(path: Path) -> None:
+    """Wait for a file to appear."""
+    async with asyncio.timeout(20):
+        while not path.exists():
+            await asyncio.sleep(0.02)
+
+
+async def test_a_slow_repo_holds_up_no_other_squad(site: Box, tmp_path: Path) -> None:
+    slow, began, go = make_repo(tmp_path / "slow"), tmp_path / "began", tmp_path / "go"
+    wait = f"touch {began}; while [ ! -e {go} ]; do sleep 0.05; done; cat"
+    slow_filter(slow, wait)
+    await site.squads.create("shop", "other")
+    await site.squads.add("shop", "c")
+    await site.squads.add("shop", "d")
+    setting = asyncio.create_task(site.squads.set_repo("shop", str(slow), None))
+    await until(began)
+    async with asyncio.timeout(20):
+        await site.squads.add("site", "new")
+        await site.squads.remove("site", "a")
+        await site.squads.remove("shop", "d")  # queued behind the slow one
+    assert (await site.folder("web:new")).exists()
+    assert "squad/site/a" not in await site.branches()
+    assert not setting.done()
+    go.touch()
+    await setting
+    assert (await site.folder("web:c")).exists()
+    assert "squad/shop/d" not in git(slow, "branch")
+    assert site.news == []
+
+
+async def test_one_who_leaves_while_its_worktree_is_made_is_settled(
+    site: Box, tmp_path: Path
+) -> None:
+    began, go = tmp_path / "began", tmp_path / "go"
+    wait = f"touch {began}; while [ ! -e {go} ]; do sleep 0.05; done; cat"
+    slow_filter(site.repo, wait)
+    joining = asyncio.create_task(site.squads.add("site", "new"))
+    await until(began)
+    await site.squads.remove("site", "new")
+    go.touch()
+    await joining
+    assert "squad/site/new" not in await site.branches()
+    assert not (site.instance / "worktrees" / "site" / "new").exists()
+
+
+async def test_a_repo_that_hangs_is_tried_once(
+    box: Box, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repo_git, "_TIMEOUT_SECONDS", 3.0)
+    runs = tmp_path / "runs"
+    slow_filter(box.repo, f"echo x >> {runs}; sleep 1000")
+    await box.squads.create("site", "lead")
+    await box.squads.add("site", "a")
+    await box.squads.set_repo("site", str(box.repo), None)
+    await box.squads.rename("site", "shop")
+    await box.squads.create("other", "z")
+    assert runs.read_text().split() == ["x"]  # not once per session, nor again
+    [(_, text)] = box.news
+    assert "lead" in text and "a" in text and "3 seconds" in text
+    assert await box.branches() == []
+    assert git(box.repo, "worktree", "list").count("\n") == 0
+    git(box.repo, "config", "filter.slow.smudge", "cat")
+    await box.squads.set_repo("shop", str(box.repo), None)
+    assert (await box.folder("web:a")).name == "a"
+
+
+async def test_vetting_a_repo_that_hangs_holds_up_no_squad(
+    site: Box, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repo_git, "_TIMEOUT_SECONDS", 5.0)
+    stuck = make_repo(tmp_path / "stuck")
+    os.mkfifo(tmp_path / "fifo")
+    git(stuck, "config", "include.path", str(tmp_path / "fifo"))
+    setting = asyncio.create_task(site.squads.set_repo("site", str(stuck), None))
+    await asyncio.sleep(0.2)
+    await site.squads.rename("site", "place")
+    assert not setting.done()
+    with pytest.raises(SquadError, match="5 seconds"):
+        await setting
 
 
 async def test_the_repo_command_sets_and_shows(box: Box) -> None:
