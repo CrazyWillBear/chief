@@ -1,6 +1,7 @@
 """``/squad``: the owner's commands over the squad service, on every channel."""
 
 import json
+import math
 from collections.abc import Awaitable, Callable
 
 from chief.adapters.base import Message
@@ -8,7 +9,7 @@ from chief.squads.board import Board
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
-from chief.squads.text import CARD_WARNING, SquadError, short_name
+from chief.squads.text import CARD_WARNING, SquadError, short_name, spend_text
 from chief.verbs import Parsed, Verb, run_verb
 
 _SEED = {"model": True, "effort": True}
@@ -24,6 +25,19 @@ def _members(text: str) -> list[str]:
     if not members:
         raise SquadError("--members needs a value")
     return members
+
+
+def _limit_value(text: str) -> float | None:
+    """Read a squad's limit in dollars; ``off`` means none."""
+    if text == "off":
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not 0 < value < math.inf:
+        raise SquadError("the limit is dollars above zero, like 5 or 2.50, or off")
+    return value
 
 
 class SquadCommand:
@@ -85,6 +99,7 @@ class SquadCommand:
             ),
             "stop": Verb(self._stop, "stop [squad]", 0, 1),
             "resume": Verb(self._resume, "resume [squad]", 0, 1),
+            "limit": Verb(self._limit, "limit <squad> <usd|off>", 2, 2),
         }
 
     async def handle(self, args: str, message: Message) -> str:
@@ -109,19 +124,28 @@ class SquadCommand:
 
     async def _list(self, parsed: Parsed, message: Message) -> str:
         squads = await self._squads.all()
+        spends = [await self._stops.spend(squad) for squad in squads]
         if "json" in parsed.switches:
             return json.dumps(
                 [
-                    {"name": s.name, "leader": s.leader, "members": list(s.members)}
-                    for s in squads
+                    {
+                        "name": s.name,
+                        "leader": s.leader,
+                        "members": list(s.members),
+                        "spent": spend.spent,
+                        "limit": s.limit_usd,
+                        "uncosted": spend.uncosted,
+                    }
+                    for s, spend in zip(squads, spends, strict=True)
                 ]
             )
         lines = []
-        for squad in squads:
+        for squad, spend in zip(squads, spends, strict=True):
             members = ", ".join(map(short_name, squad.members)) or "none yet"
             leader = short_name(squad.leader)
             name = f"{squad.name} (stopped)" if squad.stopped else squad.name
-            lines.append(f"squad {name}: led by {leader}; members: {members}")
+            cost = spend_text(spend, squad.limit_usd)
+            lines.append(f"squad {name}: led by {leader}; members: {members}; {cost}")
         return "\n".join(lines) or "no squads"
 
     async def _new(self, parsed: Parsed, message: Message) -> str:
@@ -186,6 +210,17 @@ class SquadCommand:
         if not changed:
             return f"squad {squad.name} is not stopped"
         return f"squad {squad.name} resumed"
+
+    async def _limit(self, parsed: Parsed, message: Message) -> str:
+        name, text = parsed.words
+        limit = _limit_value(text)
+        squad, held = await self._stops.set_limit(name, limit, message.thread_key)
+        if limit is None:
+            return f"squad {squad.name} has no spend limit"
+        reply = f"squad {squad.name} limit set to ${limit:.2f}"
+        if held:
+            reply += "; its spend already reaches it, so it is stopped"
+        return reply
 
     async def _rename(self, parsed: Parsed, message: Message) -> str:
         squad, name = parsed.words

@@ -511,7 +511,8 @@ async def test_a_stopped_member_makes_no_call_after_a_restart_until_resume(
     async with rebooted(left, sock_path, second) as app:
         assert calls_with(second, MEMBER) == []
         assert await on_web(app, "/squad list") == (
-            "squad site (stopped): led by lead; members: a"
+            "squad site (stopped): led by lead; members: a; spent $0.00, no limit; "
+            "some calls report no cost"
         )
         await on_web(app, "/squad resume site")
         await settled(app, "web:a", "WORK-A done")

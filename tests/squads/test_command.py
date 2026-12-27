@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
 from chief.agent.manager import SessionManager
+from chief.budget import Budget
 from chief.persistence.board import BoardStore
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
@@ -69,7 +70,10 @@ async def test_the_whole_family(command: SquadCommand, squads: SquadService) -> 
         == "api joined squad site (new session)"
     )
     assert disk_settings("web:api") == {"model": "opus", "effort": "high"}
-    assert await run(command, "list") == "squad site: led by lead; members: a, api"
+    assert (
+        await run(command, "list")
+        == "squad site: led by lead; members: a, api; spent $0.00, no limit"
+    )
     assert await run(command, "rename site shop") == "squad site is now called shop"
     assert (
         await run(command, "leader shop a")
@@ -133,7 +137,14 @@ async def test_list_json_is_the_squads_as_data(
     assert await run(command, "list --json") == "[]"
     await run(command, "new site --members a")
     assert json.loads(await run(command, "list --json")) == [
-        {"name": "site", "leader": "web:lead", "members": ["web:a"]}
+        {
+            "name": "site",
+            "leader": "web:lead",
+            "members": ["web:a"],
+            "spent": 0.0,
+            "limit": None,
+            "uncosted": False,
+        }
     ]
     peer = json.loads(await run(command, "list --json", sender="peer"))
     assert [squad["name"] for squad in peer] == ["site"]
@@ -191,6 +202,8 @@ async def test_flag_spellings_a_phone_produces(
         ("new x --members ,", "--members needs a value"),
         ("list --json=yes", "--json takes no value"),
         ("list --sessions", "the valid ones are --json"),
+        ("limit site", "usage: /squad limit"),
+        ("limit site 5 6", "usage: /squad limit"),
         ("", "/squad new"),
     ],
 )
@@ -268,10 +281,16 @@ async def test_stop_and_resume_a_squad_and_list_it(
         await run(command, "stop")
         == "squad site stopped; its members are held until /squad resume"
     )
-    assert await run(command, "list") == "squad site (stopped): led by lead; members: a"
+    assert (
+        await run(command, "list")
+        == "squad site (stopped): led by lead; members: a; spent $0.00, no limit"
+    )
     assert await run(command, "stop") == "squad site is already stopped"
     assert await run(command, "resume") == "squad site resumed"
-    assert await run(command, "list") == "squad site: led by lead; members: a"
+    assert (
+        await run(command, "list")
+        == "squad site: led by lead; members: a; spent $0.00, no limit"
+    )
     assert await run(command, "resume") == "squad site is not stopped"
 
 
@@ -310,3 +329,65 @@ async def test_only_the_owner_stops_or_resumes_a_squad(
             assert reply == "error: only the owner can change squads"
     assert await state(squads) == {"site": ("web:lead", [])}
     assert [s.stopped for s in await squads.all()] == [False]
+
+
+async def test_limit_sets_shows_and_clears_the_squads_spend_limit(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await run(command, "new site")
+    assert await run(command, "limit site 5") == "squad site limit set to $5.00"
+    assert (
+        await run(command, "list")
+        == "squad site: led by lead; members: none yet; spent $0.00, limit $5.00"
+    )
+    assert await run(command, "limit site off") == "squad site has no spend limit"
+    assert [s.limit_usd for s in await squads.all()] == [None]
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "1e400", "five", "$5"])
+async def test_a_bad_limit_is_refused_and_changes_nothing(
+    command: SquadCommand, squads: SquadService, value: str
+) -> None:
+    await run(command, "new site")
+    reply = await run(command, f"limit site {value}")
+    assert reply.startswith("error: ") and "or off" in reply
+    assert [s.limit_usd for s in await squads.all()] == [None]
+
+
+async def test_only_the_owner_sets_a_limit(command: SquadCommand) -> None:
+    await run(command, "new site")
+    for sender in ("system", "peer"):
+        reply = await run(command, "limit site 5", sender=sender)
+        assert reply == "error: only the owner can change squads"
+
+
+async def test_a_limit_the_spend_already_reaches_stops_the_squad(
+    command: SquadCommand, squads: SquadService, budget: Budget
+) -> None:
+    await run(command, "new site")
+    [squad] = await squads.all()
+    await budget.record("web:lead", 3.0, squad.key)
+
+    assert await run(command, "limit site 2") == (
+        "squad site limit set to $2.00; its spend already reaches it, so it is stopped"
+    )
+    assert await run(command, "resume") == (
+        "error: squad site is at its $2.00 limit: raise it with "
+        "/squad limit site <usd|off> first"
+    )
+
+
+async def test_list_totals_each_squads_spend_and_notes_uncosted_calls(
+    command: SquadCommand, squads: SquadService, budget: Budget
+) -> None:
+    await run(command, "new site --members a")
+    [squad] = await squads.all()
+    await budget.record("web:a", 1.25, squad.key)
+    await budget.record("web:a", 0.0, squad.key)
+
+    assert await run(command, "list") == (
+        "squad site: led by lead; members: a; spent $1.25, no limit; "
+        "some calls report no cost"
+    )
+    [row] = json.loads(await run(command, "list --json"))
+    assert (row["spent"], row["limit"], row["uncosted"]) == (1.25, None, True)
