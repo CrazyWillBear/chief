@@ -282,9 +282,15 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     model = context.models.get("approval")
     records = DecisionRecords(context.data_dir / Path(DECISIONS_DIR).name)
 
-    async def seat_of(thread_key: str) -> SquadSeat | None:
+    async def seat_of(thread_key: str, made_now: bool = False) -> SquadSeat | None:
         seat = await context.squads.seat(thread_key)
-        if seat is not None and seat.key not in modes.squads:
+        if seat is None or seat.key in modes.squads:
+            return seat
+        if seat.origin and not made_now:
+            # The read as it was made failed, and its chat's pin may have changed.
+            modes.squads[seat.key] = False
+            modes.save()
+        else:
             origin = await context.squads.seat(seat.origin) if seat.origin else None
             leads = origin is not None and origin.leader == seat.origin
             modes.adopt(seat, origin if leads else None)
@@ -292,7 +298,8 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 
     @hooks.covers
     async def on(thread_key: str) -> bool:
-        return modes.on(thread_key, await seat_of(thread_key))
+        # Core asks this of a new leader as an agent's squad is made.
+        return modes.on(thread_key, await seat_of(thread_key, made_now=True))
 
     @hooks.keeps_cards
     async def pinned_off(thread_key: str) -> bool:
@@ -302,16 +309,15 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     async def judge(
         call: ToolCall, tool_context: ToolContext, turn: Turn
     ) -> Verdict | Ruling | None:
-        if not await on(tool_context.thread_key):
+        thread_key = tool_context.thread_key
+        if not modes.on(thread_key, await seat_of(thread_key)):
             return None
         if not judgeable(call):
             return Ruling(Verdict.ASK, TOO_LONG)
         if tool_context.subagent is None:  # one works from its brief instead
-            told = await context.squads.instructions(
-                tool_context.thread_key, LEAD_MESSAGES
-            )
+            told = await context.squads.instructions(thread_key, LEAD_MESSAGES)
             turn = _restore(turn, told)
-        text = judge_input(call, tool_context.thread_key, turn)
+        text = judge_input(call, thread_key, turn)
         checked = None
         try:
             checked = await context.classifier.check(CLASSIFIER, text, model=model)

@@ -514,6 +514,30 @@ async def test_a_squad_made_from_a_chat_starts_on_that_chats_pin(
     assert await covers(registry, "web:a") is (word == "on")
 
 
+async def test_a_chats_squad_whose_setting_was_not_read_when_made_starts_off(
+    tmp_path: Path,
+) -> None:
+    site = Site()
+    site.seat = SquadSeat("1@then", "site", "web:lead", origin="web:chat")
+    failed: list[str] = []
+
+    async def seat(thread: str) -> SquadSeat | None:
+        if not failed:
+            failed.append(thread)
+            raise OSError("disk I/O error")
+        return await site.facts.seat(thread)
+
+    squads = SquadFacts(seat, site.facts.instructions)
+    registry, provider = wire(tmp_path, [], squads=squads)
+    with pytest.raises(OSError, match="disk I/O error"):
+        await covers(registry, "web:lead")  # what core asks as the squad is made
+    # Too late to be what the chat was on then.
+    await command(registry, "auto-mode-this-session", "on", "web:chat")
+    assert await decide(registry, "web:lead", []) is None
+    assert await decide(registry, "web:a", []) is None
+    assert provider.calls == []
+
+
 async def test_a_squad_made_from_a_chat_with_no_pin_follows_the_squad_default(
     tmp_path: Path,
 ) -> None:
