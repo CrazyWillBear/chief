@@ -254,6 +254,24 @@ async def test_a_message_injected_into_a_cut_off_turn_is_recorded(
     assert leftovers(tmp_path) == [("long job", True), ("also this", False)]
 
 
+async def test_a_queued_message_sent_now_is_recorded_until_the_turn_takes_it(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("never arrives")])
+    provider.gate = asyncio.Event()
+    dispatcher, _ = make_dispatcher(provider, store, InflightLog(tmp_path))
+    turns = [asyncio.create_task(dispatcher.handle(msg("long job")))]
+    await provider.entered.wait()
+    turns.append(asyncio.create_task(dispatcher.handle(msg("also this"))))
+    async with asyncio.timeout(2):
+        while not dispatcher.send_now("cli:t", "also this"):
+            await asyncio.sleep(0)
+    for turn in turns:
+        turn.cancel()
+    await asyncio.gather(*turns, return_exceptions=True)
+    assert leftovers(tmp_path) == [("long job", True), ("also this", False)]
+
+
 async def test_answered_failed_stranger_and_command_messages_are_not_kept(
     store: MessageStore, tmp_path: Path
 ) -> None:

@@ -237,6 +237,39 @@ async def test_the_last_iteration_leaves_injections_for_requeue() -> None:
     assert log == ["leftover:too late"]
 
 
+async def test_a_message_counts_as_stored_only_after_its_commit() -> None:
+    log: list[str] = []
+    inbox = Inbox()
+    inbox.open()
+
+    async def consumed() -> None:
+        log.append("taken")
+
+    async def commit(message: dict[str, Any]) -> None:
+        if message["role"] == "user":
+            log.append("stored")
+
+    inbox.offer(
+        Injected(
+            "more",
+            consumed,
+            lambda: None,
+            on_committed=lambda: log.append("done"),
+            sender="owner",
+        )
+    )
+    await run_turn(
+        provider=FakeProvider([text_turn("one"), text_turn("two")]),
+        model="m",
+        messages=[{"role": "user", "content": "go"}],
+        tools=ToolRegistry(),
+        on_delta=noop_delta,
+        injections=inbox,
+        on_commit=commit,
+    )
+    assert log == ["taken", "stored", "done"]
+
+
 # ---- session ----
 
 
@@ -435,6 +468,89 @@ async def test_leftover_injection_is_requeued_through_the_callback(
     provider.gate.set()
     await turn
     assert requeued == [late]
+
+
+async def _until_queued(dispatcher: Dispatcher, text: str) -> None:
+    """Wait for a handled message to reach its thread's queue, then send it now."""
+    async with asyncio.timeout(2):
+        while not dispatcher.send_now("cli:t", text):
+            await asyncio.sleep(0)
+
+
+async def test_a_queued_message_sent_now_joins_the_running_turn_once(
+    store: MessageStore,
+) -> None:
+    gate = Gate()
+    provider = FakeProvider(
+        [tool_turn("wait", {}), text_turn("noted"), text_turn("then first")]
+    )
+    hub, bus = ObserverHub(), EventBus()
+    published: list[str] = []
+
+    async def record(event: Event) -> None:
+        published.append(event.payload["text"])
+
+    bus.subscribe(record)
+    dispatcher = Dispatcher(
+        manager_for(provider, store, gate.registry()), hub=hub, bus=bus
+    )
+    adapter = RecordingAdapter()
+    dispatcher.register(adapter)
+    frames = hub.listen("cli:t")
+    turns = [asyncio.create_task(dispatcher.handle(owner("start")))]
+    await gate.entered.wait()
+    turns += [
+        asyncio.create_task(dispatcher.handle(owner(text)))
+        for text in ("first", "urgent")
+    ]
+    await _until_queued(dispatcher, "urgent")
+    assert dispatcher.send_now("cli:t", "urgent") is False  # already on its way
+    gate.release.set()
+    await asyncio.gather(*turns)
+
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "urgent", "first"]
+    assert sorted(published) == ["first", "start", "urgent"]
+    assert adapter.sent == [("cli:t", "noted"), ("cli:t", "then first")]
+    inbound = []
+    while not frames.empty():
+        frame = frames.get_nowait()
+        if frame["type"] == "inbound":
+            inbound.append(frame["text"])
+    assert inbound == ["start", "urgent", "first"]
+    assert dispatcher.send_now("cli:t", "urgent") is False
+
+
+async def test_a_message_sent_now_but_never_taken_runs_as_its_own_turn(
+    store: MessageStore,
+) -> None:
+    provider = FailingProvider([])
+    provider.gate = asyncio.Event()
+    dispatcher = Dispatcher(manager_for(provider, store))
+    dispatcher.register(RecordingAdapter())
+    turns = [asyncio.create_task(dispatcher.handle(owner("start")))]
+    await provider.entered.wait()
+    turns.append(asyncio.create_task(dispatcher.handle(owner("late"))))
+    await _until_queued(dispatcher, "late")
+    provider.gate.set()
+    await asyncio.gather(*turns)
+    assert [call[-1]["content"][-4:] for call in provider.calls] == ["tart", "late"]
+
+
+async def test_send_now_refuses_what_is_not_queued(store: MessageStore) -> None:
+    provider = FakeProvider([text_turn("ok"), text_turn("ok")])
+    provider.gate = asyncio.Event()
+    dispatcher = Dispatcher(manager_for(provider, store))
+    dispatcher.register(RecordingAdapter())
+    assert dispatcher.send_now("cli:t", "start") is False  # no session
+    turns = [asyncio.create_task(dispatcher.handle(owner("start")))]
+    await provider.entered.wait()
+    assert dispatcher.send_now("cli:t", "start") is False  # it is the running turn
+    turns.append(asyncio.create_task(dispatcher.handle(owner("wake", "system"))))
+    await asyncio.sleep(0.05)
+    assert dispatcher.send_now("cli:t", "wake") is False  # not the owner's
+    provider.gate.set()
+    await asyncio.gather(*turns)
 
 
 async def test_web_turn_streams_its_inbound_when_the_turn_begins(

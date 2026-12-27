@@ -1,114 +1,138 @@
 
-/* approval card: mirrors a tool call's card to this dashboard — the buttons
-   answer it by number; typed text never does */
-function addApproval(thread, id, question){
+/* approval card: mirrors a tool call's card to this page — the buttons answer
+   it by number; typed text never does */
+function addApproval(frame){
+  const id = frame.id;
   dropEmpty(); resolveApproval(id);        /* a replay never doubles a card */
-  const d = document.createElement("div"); d.className = "msg approval";
-  d.dataset.thread = thread; d.dataset.id = id;
-  const reason = document.createElement("input");
-  reason.className = "approval-reason"; reason.placeholder = "reason (optional)";
-  const btns = document.createElement("div"); btns.className = "approval-btns";
-  [["yes", "approve"], ["always", "always allow"], ["no", "deny"]].forEach(
-    ([answer, label]) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.textContent = label;
-      b.onclick = async () => {
-        [...btns.children].forEach((x) => x.disabled = true);
-        await fetch("/approve", {method: "POST",
-          headers: {"content-type": "application/json"},
-          body: JSON.stringify({id, answer, reason: reason.value})});
-      };
-      btns.appendChild(b);
-    }
-  );
-  d.append(span("who", `approval #${id}`), span(null, question), reason, btns);
-  log.appendChild(d); follow();
+  const card = make("div", "approval"), parts = cardParts(frame);
+  const detail = make("div", "detail"); detail.append(argList(parts.detail));
+  card.dataset.id = id;
+  const reason = make("input", "reason");
+  reason.placeholder = "Add a note (optional)"; reason.setAttribute("aria-label", "Note");
+  const btns = make("div", "row");
+  const answers = [["yes", "Allow", "box on"], ["always", "Always allow", "box"],
+    ["no", "Don\u2019t allow", "box"]].filter(([a]) => a !== "always" || parts.always);
+  answers.forEach(([answer, label, cls]) => {
+    const b = make("button", cls, label); b.type = "button";
+    b.onclick = () => answerCard(card, {id, answer, reason: reason.value});
+    btns.appendChild(b);
+  });
+  card.append(make("h2", null, parts.title), make("p", "ref", parts.ref),
+    detail);
+  if (parts.note) card.append(make("p", "note", parts.note));
+  card.append(reason, btns);
+  log.appendChild(card);
+  if (detail.scrollHeight > detail.clientHeight)
+    detail.after(make("p", "note", "Scroll inside to see all of it."));
+  follow();
+}
+
+async function answerCard(card, body){
+  const btns = [...card.querySelectorAll("button")];
+  btns.forEach((b) => { b.disabled = true; });
+  const failed = await postJSON("/approve", body);
+  if (!failed) return;                      /* approval_resolved removes the card */
+  if (failed === "no pending card"){
+    card.remove(); notice("That request was already answered or has expired."); return;
+  }
+  btns.forEach((b) => { b.disabled = false; });
+  notice(`Answer not sent: ${failed}.`, "bad");
 }
 
 function resolveApproval(id){
-  const card = log.querySelector(`.approval[data-id="${CSS.escape(String(id))}"]`);
-  if (card) card.remove();
+  log.querySelector(`.approval[data-id="${CSS.escape(String(id))}"]`)?.remove();
 }
 
-/* ---- activity groups ---- */
+/* ---- steps: a run of tool calls and thinking, folded to one line ---- */
 const openCalls = new Set();   /* call ids the owner expanded */
 const openGroups = new Set();  /* groups left open, keyed by their first call id */
 const callCache = {};          /* call id -> a settled /history/tool answer */
 
 const details = (cls, label) => {
-  const d = document.createElement("details"); d.className = cls;
-  const s = document.createElement("summary"); s.textContent = label;
-  d.appendChild(s); return d;
+  const d = make("details", cls), s = make("summary");
+  s.append(span("label", label), span("hint")); d.appendChild(s); return d;
 };
-const pre = (cls, text) => {
-  const p = document.createElement("pre"); p.className = cls;
-  p.textContent = text; return p;
-};
+const setLabel = (d, text) => { d.querySelector(".label").textContent = text; };
+const pre = (cls, text) => make("pre", cls, text);
+function argList(pairs){
+  const list = make("dl", "args");
+  pairs.forEach(([k, v]) => {
+    if (k) list.append(make("dt", null, k)); list.append(make("dd", k ? null : "only", v));
+  });
+  return list;
+}
 
-/* the open group at the transcript's tail, or a new one */
-function activityGroup(){
+/* the group at the transcript's tail, or a new one */
+function stepGroup(){
   const last = log.lastElementChild;
-  if (last && last.classList.contains("activity")) return last;
+  if (last && last.classList.contains("steps")) return last;
   dropEmpty();
-  const g = details("msg activity solo", "");
-  const list = document.createElement("div"); list.className = "act-list";
-  g.appendChild(list); g.tools = []; g.key = null;
+  const g = details("steps", ""); g.append(make("div", "step-list"));
+  g.tools = []; g.key = null;
   g.ontoggle = () => {
     if (g.key) g.open ? openGroups.add(g.key) : openGroups.delete(g.key);
+    if (g.open) openedGroup(g);
   };
   log.appendChild(g); return g;
 }
 
-/* thinking alone shows as its own collapsed row (the group is held open, its
-   header hidden); once a tool call joins, the group collapses to one row */
-function relabel(g){
-  const solo = !g.tools.length;
-  if (solo) g.open = true;
-  else if (g.classList.contains("solo")) g.open = !!g.key && openGroups.has(g.key);
-  g.classList.toggle("solo", solo);
-  g.firstChild.textContent = groupLabel(g.tools);
+/* say what each step was about; a lone step opens with its group */
+// ponytail: one request per step, each loading the thread; send hints with
+// /history if groups of dozens of steps feel slow.
+async function openedGroup(g){
+  const steps = [...g.lastChild.children];
+  if (steps.length === 1) steps[0].open = true;
+  for (const d of steps) if (d.showHint) await d.showHint();
 }
 
-/* one tool step: name only; args + result load on its expand */
+/* one tool step; args and result load when it is opened */
 function addTool(callId, name){
-  const g = activityGroup(), d = details("act tool", name);
-  const body = document.createElement("div"); body.className = "act-body";
-  d.appendChild(body); g.tools.push(name);
-  if (!g.key && callId) g.key = callId;
+  const g = stepGroup(), d = details("step", capital(doneLabel(name, 1)));
+  const body = make("div", "step-body"); d.appendChild(body);
+  g.tools.push(name); if (!g.key && callId) g.key = callId;
   if (!callId){             /* results=off: the live view withholds the handle */
-    d.classList.add("noresult"); d.firstChild.title = "result hidden by stream policy";
-    d.firstChild.onclick = (e) => e.preventDefault();
+    body.append(make("p", "quiet", "Results are hidden while live in this chat\u2019s " +
+      "settings. Reload to see this one."));
   } else {
+    const tk = state.current;
+    d.showHint = async () => {
+      const r = await fetchCall(tk, callId);
+      if (r?.status === "ok") d.querySelector(".hint").textContent = callHint(r.args);
+    };
     d.ontoggle = () => {
       if (!d.open){ openCalls.delete(callId); return; }
-      openCalls.add(callId); loadCall(callId, body);
+      openCalls.add(callId); loadCall(tk, callId, body);
     };
     if (openCalls.has(callId)) d.open = true;   /* toggle fires: reloads it */
   }
-  g.lastChild.appendChild(d); relabel(g); follow();
+  g.lastChild.appendChild(d); setLabel(g, groupLabel(g.tools));
+  if (g.open) d.showHint?.(); else if (g.key && openGroups.has(g.key)) g.open = true;
+  follow();
 }
 
-async function loadCall(callId, body){
-  let r = callCache[callId];
-  if (!r){
-    body.replaceChildren(span("act-note", "loading\u2026"));
-    const t = encodeURIComponent(state.current), c = encodeURIComponent(callId);
-    r = await getJSON(`/history/tool?thread=${t}&call_id=${c}`);
-    if (r && r.status !== "pending") callCache[callId] = r;
-  }
-  const note = (t) => body.replaceChildren(span("act-note", t));
-  if (!r || r.status === "pending") note("result pending \u2014 reopen to retry");
-  else if (r.status !== "ok") note("unavailable \u2014 folded away by compaction");
+async function fetchCall(tk, callId){
+  if (callCache[callId]) return callCache[callId];
+  const t = encodeURIComponent(tk), c = encodeURIComponent(callId);
+  const r = await getJSON(`/history/tool?thread=${t}&call_id=${c}`);
+  if (r && r.status !== "pending") callCache[callId] = r;
+  return r;
+}
+
+async function loadCall(tk, callId, body){
+  const say = (t) => body.replaceChildren(make("p", "quiet", t));
+  if (!callCache[callId]) say("Loading\u2026");
+  const r = await fetchCall(tk, callId);
+  if (!r) say("Couldn\u2019t load this step. Close and reopen it to try again.");
+  else if (r.status === "pending") say("Still running. Reopen this to see the result.");
+  else if (r.status !== "ok") say("No longer available: chief condensed this part of the chat.");
   else {
-    body.replaceChildren(pre("act-args", JSON.stringify(r.args, null, 2)),
-      pre("act-result", r.result));
+    body.replaceChildren(argList(argPairs(r.args)), pre("result", r.result || "(no output)"));
   }
 }
 
 /* one thinking step; returns its text node's holder for live deltas */
 function addThinking(text){
-  const g = activityGroup(), d = details("act thinking", "thinking");
-  const body = document.createElement("div"); body.className = "think-text";
-  body.textContent = text; d.appendChild(body);
-  g.lastChild.appendChild(d); relabel(g); follow(); return body;
+  const g = stepGroup(), d = details("step", "Thinking");
+  const body = make("div", "step-body thought", text); d.appendChild(body);
+  g.lastChild.appendChild(d); setLabel(g, groupLabel(g.tools)); follow(); return body;
 }

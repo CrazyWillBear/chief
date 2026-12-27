@@ -13,7 +13,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from chief.adapters.base import HandleMessage, Inject
+from chief.adapters.base import HandleMessage, Inject, SendNow
 from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
 from chief.hub import ObserverHub
@@ -22,14 +22,16 @@ from chief.monitors.service import MonitorService
 from chief.persistence.store import MessageStore
 from chief.policy import StreamPolicy, guard_audience
 from chief.web.adapter import WebAdapter
-from chief.web.assets import CHAT_PAGE, LOGIN_PAGE, SCRIPT, STYLES
+from chief.web.assets import CHAT_PAGE, FONTS, LOGIN_PAGE, SCRIPT, STYLES, THEME_SCRIPT
 from chief.web.auth import COOKIE_NAME, Auth
 from chief.web.live import build_live_routes
 from chief.web.oauth_routes import build_oauth_routes
 from chief.web.policy_routes import build_policy_routes
-from chief.web.send_route import build_send_route
+from chief.web.send_route import build_send_routes
 from chief.web.status_routes import build_status_routes
 from chief.web.view import render_transcript, tool_call_response
+
+_WRONG_PASSWORD = '<p class="err" role="alert">Wrong password. Try again.</p>'
 
 
 def build_web_app(
@@ -38,6 +40,7 @@ def build_web_app(
     hub: ObserverHub,
     handle: HandleMessage,
     inject: Inject,
+    send_now: SendNow,
     monitors: MonitorService,
     store: MessageStore,
     palette: Callable[[], list[str]],
@@ -57,7 +60,9 @@ def build_web_app(
         handle: Runs a queued message as a turn.
         inject: Offers an interrupt-send to a thread's running turn
             (``Dispatcher.try_inject``).
-        monitors: Source of the statusbar monitor list.
+        send_now: Moves a queued message into the running turn
+            (``Dispatcher.send_now``).
+        monitors: Source of the sidebar monitor list.
         store: Backs the session list and per-thread transcript history.
         palette: Yields the current ``/command`` names for input completion.
         manager: Deletes buffers (row and live session) for the sidebar.
@@ -70,7 +75,7 @@ def build_web_app(
         oauth: Mounts the password-free ``/oauth/callback`` an MCP login ends
             on; omitted when there is no broker.
         shell_problem: Why the shell is unsandboxed (None = sandboxed); shown
-            in the statusbar's boot-check segment.
+            in the sidebar's boot check.
 
     Returns:
         The ASGI app.
@@ -85,9 +90,7 @@ def build_web_app(
         form = await request.form()
         if not auth.check_password(str(form.get("password", ""))):
             return HTMLResponse(
-                LOGIN_PAGE.replace(
-                    "{error}", '<span class="err">wrong password</span>'
-                ),
+                LOGIN_PAGE.replace("{error}", _WRONG_PASSWORD),
                 status_code=401,
             )
         response = RedirectResponse("/", status_code=303)
@@ -117,24 +120,27 @@ def build_web_app(
             return JSONResponse([])
         return JSONResponse(render_transcript(await store.load(thread)))
 
+    def busy(thread: str) -> bool:
+        session = manager.peek(thread)
+        return session is not None and session.busy
+
     async def history_tool(request: Request) -> Response:
         """Return one tool call's args and result, fetched on a row click."""
         thread = request.query_params.get("thread", "")
         call_id = request.query_params.get("call_id", "")
         if not thread or not call_id:
             return JSONResponse({"status": "compacted"})
-        session = manager.peek(thread)
-        busy = session is not None and session.busy
+        running = busy(thread)
         messages = await store.load(thread)
-        return JSONResponse(tool_call_response(messages, call_id, busy))
+        return JSONResponse(tool_call_response(messages, call_id, running))
 
     async def delete(request: Request) -> Response:
         thread = str((await request.json()).get("thread", ""))
         # Only disposable web scratch buffers; never the primary or a real channel.
         if not thread.startswith("web:") or thread == "web:main":
-            return PlainTextResponse("cannot delete this buffer", status_code=400)
+            return PlainTextResponse("this chat can't be deleted", status_code=400)
         if not await manager.delete(thread):
-            return PlainTextResponse("buffer is mid-turn", status_code=409)
+            return PlainTextResponse("chief is still working in it", status_code=409)
         return PlainTextResponse("", status_code=200)
 
     async def commands(request: Request) -> Response:
@@ -146,25 +152,37 @@ def build_web_app(
     async def app_js(request: Request) -> Response:
         return Response(SCRIPT, media_type="application/javascript")
 
+    async def theme_js(request: Request) -> Response:
+        return Response(THEME_SCRIPT, media_type="application/javascript")
+
+    async def font(request: Request) -> Response:
+        return Response(
+            FONTS[request.url.path.removeprefix("/")],
+            media_type="font/woff2",
+            headers={"cache-control": "max-age=604800"},
+        )
+
     return Starlette(
         routes=[
             Route("/", index),
             Route("/login", login, methods=["POST"]),
             *auth.guard(
                 [
-                    build_send_route(store, adapter.name, handle, inject),
+                    *build_send_routes(store, adapter.name, handle, inject, send_now),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),
                     Route("/history", history),
                     Route("/history/tool", history_tool),
                     Route("/commands", commands),
-                    *build_live_routes(hub, approvals),
-                    *build_policy_routes(store, channel_defaults),
+                    *build_live_routes(hub, approvals, busy),
+                    *build_policy_routes(store, channel_defaults, adapter.name),
                     *build_status_routes(monitors, shell_problem),
                 ]
             ),
             *(build_oauth_routes(oauth) if oauth is not None else []),
             Route("/app.css", app_css),
             Route("/app.js", app_js),
+            Route("/theme.js", theme_js),
+            *(Route(f"/{name}", font) for name in FONTS),
         ]
     )

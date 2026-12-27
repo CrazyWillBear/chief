@@ -24,6 +24,7 @@ from chief.approvals import (
     SendCard,
     Settled,
 )
+from chief.card_frame import card_frame
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import Announce, AskApproval, ParkApproval, Settle
 from chief.policy import Audience
@@ -114,15 +115,7 @@ def _card_sender(
     owner_surface = audience is None or audience(ctx.channel, tk)
 
     async def send_and_card(card: Card) -> None:
-        dispatcher.tapped(
-            tk,
-            {
-                "type": "approval",
-                "thread": tk,
-                "id": card.id,
-                "question": card.question,
-            },
-        )
+        dispatcher.tapped(tk, card_frame(card))
         if not owner_surface:
             if pointer is not None:
                 await pointer(tk)
@@ -264,8 +257,9 @@ def channel_announcer(dispatcher: Dispatcher, audience: Audience) -> Announce:
     async def announce(ctx: ToolContext, text: str) -> None:
         # An iMessage thread is a phone's text thread: a "⚙ tool args" text per
         # call is noise there. It shows only approval cards (#367), refusals
-        # included; the cockpit's tool ticks still show the work.
-        if ctx.channel == IMESSAGE_CHANNEL:
+        # included; the cockpit's tool ticks still show the work. They do on a web
+        # thread too, where the text would read as one of chief's replies.
+        if ctx.channel in (IMESSAGE_CHANNEL, WEB_CHANNEL):
             return
         # Never on a non-owner surface: it would leak the agent's work to a stranger.
         if audience(ctx.channel, ctx.thread_key):

@@ -1,54 +1,84 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>chief</title>
+<html lang="en"><head><meta charset="utf-8"><title>Chief</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/app.css">
 </head><body>
-<header id="statusbar">
-  <button class="seg" id="menu" type="button" aria-label="buffers">&#9776;</button>
-  <span class="seg brand">chief</span>
-  <span class="seg" id="conn"><i class="dot"></i
-    ><span id="conn-label">connecting</span></span>
-  <span class="seg buf" id="buf-seg">&mdash;</span>
-  <span class="seg" id="model-seg">model &mdash;</span>
-  <span class="seg grow"></span>
-  <span class="seg" id="mon-seg">mon &hellip;</span>
-  <span class="seg" id="posture-seg">&hellip;</span>
-</header>
 <div id="main">
-  <nav id="buffers">
-    <div class="panel-label">buffers</div>
+  <nav id="buffers" aria-label="Chats">
+    <div class="wordmark">Chief</div>
+    <button id="newbuf" class="box" type="button">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+      New chat</button>
     <ul id="buflist"></ul>
-    <button id="newbuf">+ new</button>
+    <footer id="status">
+      <p id="posture" hidden></p>
+      <details id="monitors" hidden><summary></summary><ul></ul></details>
+      <p id="conn"><i class="dot"></i><span id="conn-label">Connecting</span></p>
+    </footer>
   </nav>
+  <div id="scrim"></div>
   <section id="pane">
-    <div id="policy">
-      <span class="plabel">stream policy <span id="pol-src" class="psrc"></span></span>
-      <label><input type="checkbox" id="pol-deltas"> deltas</label>
-      <label><input type="checkbox" id="pol-tools"> tools</label>
-      <label>results
+    <header id="topbar">
+      <button class="magnet" id="menu" type="button" aria-label="Chats">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>
+      </button>
+      <div class="heading"><h1 id="title"></h1><p id="model"></p>
+        <p id="offline" hidden>Reconnecting…</p></div>
+      <button class="magnet" id="theme" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="orb"/><g class="rays"
+          ><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.28 5.28l1.42 1.42M17.3 17.3l1.42 1.42M5.28 18.72l1.42-1.42M17.3 6.7l1.42-1.42"/></g></svg>
+      </button>
+      <button class="magnet" id="policy-btn" type="button" popovertarget="policy"
+        aria-label="Chat settings" title="Chat settings">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path
+          d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle
+          cx="8" cy="14" r="2"/></svg>
+      </button>
+    </header>
+    <div id="policy" popover>
+      <h2>Chat settings</h2>
+      <label>Show replies as they are written
+        <input type="checkbox" class="switch" id="pol-deltas"></label>
+      <label>Show steps while chief works
+        <input type="checkbox" class="switch" id="pol-tools"></label>
+      <label>Step results
         <select id="pol-results">
-          <option value="off">off</option>
-          <option value="lazy">lazy</option>
-          <option value="inline">inline</option>
-        </select>
-      </label>
-      <label><input type="checkbox" id="pol-guard"> send guard</label>
-      <button id="pol-reset" type="button" hidden>reset to default</button>
+          <option value="off">Hidden while live</option>
+          <option value="lazy">When opened</option>
+          <option value="inline">Sent right away</option>
+        </select></label>
+      <label>Ask before messaging in someone else's chat
+        <input type="checkbox" class="switch" id="pol-guard"></label>
+      <p class="pol-foot"><span id="pol-src"></span>
+        <button id="pol-reset" class="link" type="button" hidden>Use the defaults</button></p>
     </div>
-    <div id="log"></div>
-    <button id="jump" type="button" hidden>&darr; latest</button>
-    <div id="working" hidden><i class="spin"></i>chief is working&hellip;</div>
-    <div id="queued"></div>
-    <div id="toast" role="status" aria-live="polite" hidden></div>
-    <div id="readonly" hidden>group thread &mdash; view only; send with imsg.</div>
-    <form id="f" autocomplete="off">
-      <span class="sigil" id="sigil">owner&gt;</span>
-      <textarea id="input" name="text" rows="1"
-        placeholder="message chief   &middot;   / for commands" autofocus></textarea>
-      <button id="sendbtn" type="submit" title="send (enter)">send</button>
-      <ul id="complete" hidden></ul>
-    </form>
+    <div id="scroll">
+      <div id="log"></div>
+      <div id="working" role="status" hidden><i class="spin"></i
+        ><span id="working-label"></span></div>
+      <div id="queued"></div>
+    </div>
+    <div id="dock">
+      <button id="jump" class="box" type="button" hidden>New messages below</button>
+      <div id="toast" role="status" aria-live="polite" hidden></div>
+      <div id="readonly" hidden>You can read this group chat here, but not reply.
+        Ask chief to message it for you.</div>
+      <form id="f" autocomplete="off">
+        <ul id="complete" hidden></ul>
+        <textarea id="input" name="text" rows="1" aria-label="Message"
+          placeholder="Message chief" autofocus></textarea>
+        <button id="sendbtn" class="magnet" type="submit" aria-label="Send" title="Send">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path
+            d="M10 16V4M5 9l5-5 5 5"/></svg></button>
+      </form>
+    </div>
   </section>
 </div>
+<dialog id="ask"><form method="dialog">
+  <h2 id="ask-title"></h2><p id="ask-body"></p>
+  <div class="row"><button class="box" value="">Cancel</button>
+    <button value="ok" class="box on" id="ask-ok"></button></div>
+</form></dialog>
 <script src="/app.js"></script>
 </body></html>

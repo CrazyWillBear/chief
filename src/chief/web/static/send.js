@@ -1,12 +1,6 @@
 
-const pending = {};  /* thread -> [{text, mode, seen}] sent, not yet taken */
+const pending = {};  /* thread -> [{text, mode, seen, sent}] sent, not yet taken */
 const TOUCH = matchMedia("(pointer: coarse)").matches;
-const PENDING_TAG = {queued: "queued", injected: "interrupt \u2014 next step"};
-input.placeholder = matchMedia("(max-width: 640px)").matches
-  ? "message chief \u00b7 / for commands"
-  : "message chief   \u00b7   / for commands   \u00b7   " +
-    (TOUCH ? "enter interrupts"
-      : "shift+enter newline   \u00b7   ctrl+enter interrupts");
 
 /* grow the textarea with its text, up to a cap; past that it scrolls */
 function fitInput(){
@@ -16,19 +10,36 @@ function fitInput(){
 input.addEventListener("input", fitInput);
 
 function renderPending(){
-  const box = el("queued"); box.replaceChildren();
-  (pending[state.current] || []).forEach((p) => {
-    const d = document.createElement("div"); d.className = "msg owner pending";
-    d.append(span("who"), span(null, p.text), span("ptag", PENDING_TAG[p.mode]));
-    box.appendChild(d);
-  });
+  const list = pending[state.current] || [], next = nextQueued(list);
+  el("queued").replaceChildren(...list.map((p) => {
+    const d = make("div", "msg owner pending");
+    d.append(make("div", "body", p.text), pendingTag(p, p === next)); return d;
+  }));
+  if (list.length) follow();
+}
+function pendingTag(p, isNext){
+  if (p.mode === "injected") return span("ptag", "Chief will see this next");
+  if (!isWorking()) return span("ptag", "Waiting its turn");
+  const b = make("button", "ptag",
+    isNext && !TOUCH ? "Ctrl+Enter to send now" : "Send now");
+  b.type = "button"; b.onclick = () => { sendNow(p); if (!TOUCH) input.focus(); };
+  return b;
 }
 
-/* stored owner rows only: reconcilePending compares against stored history */
-function ownerRows(text){
-  return [...log.querySelectorAll(".msg.owner:not(.eph)")]
-    .filter((d) => d.lastChild.textContent === text).length;
+/* hand a queued message to the running turn instead of leaving it to wait */
+async function sendNow(p){
+  const tk = state.current;
+  await p.sent;                       /* the server must have it queued first */
+  if (p.mode !== "queued" || !(pending[tk] || []).includes(p)) return;
+  p.mode = "injected"; renderPending();
+  /* refused: its own turn just began, or none can take it. It is still queued. */
+  if (await postJSON("/send/now", {thread: tk, text: p.text})){
+    p.mode = "queued"; renderPending();
+  }
 }
+
+/* the owner's stored messages on screen */
+const ownerRows = () => [...log.querySelectorAll(".msg.owner:not(.eph)")];
 
 /* an inbound frame: the turn took the text, so it moves into the transcript */
 function onInbound(thread, text){
@@ -39,22 +50,24 @@ function onInbound(thread, text){
 async function send(interrupt){
   if (acceptCompletion()) return;
   const text = input.value.trim(); if (!text || input.disabled) return;
-  const tk = state.current;
-  const s = state.sessions.find((x) => x.thread === tk);
-  if (s && s.send_guard &&
-      !confirm(`This thread reaches ${label(tk)} on ${s.channel} — not you. `
-        + `Chief's reply stays here in the cockpit; nothing is sent to them `
-        + `unless chief uses a gated tool. Send it?`))
-    return;
+  const s = sessionOf(state.current);
+  if (s && s.send_guard && !await ask(
+    `Send in ${threadTitle(s.thread)}\u2019s chat?`,
+    `This is a chat with someone else on ${CHANNEL_NAMES[s.channel] || s.channel}. ` +
+    "Your message goes to chief, and chief\u2019s reply shows only here. Nothing " +
+    "reaches them unless chief messages them itself.", "Send to chief")) return;
+  const tk = nameDraft(text);
   /* a slash command is answered at once and never stored: show it now (its
      answer can beat this request's reply) as a client-only row */
   const cmd = text.startsWith("/") ? addEph("owner", text) : null;
   if (cmd) (sentCmds[tk] ||= []).push(cmd);
   const item = cmd ? null
-    : {text, mode: interrupt ? "injected" : "queued", seen: ownerRows(text)};
+    : {text, mode: interrupt ? "injected" : "queued", 
+      seen: ownerRows().filter((d) => d.raw === text).length};
   if (item){ (pending[tk] ||= []).push(item); renderPending(); }
-  input.value = ""; fitInput(); hidePop();
-  let outcome = null, reason = "network error";
+  input.value = ""; fitInput(); hidePop(); toBottom();
+  let outcome = null, reason = "can't reach chief", settled;
+  if (item) item.sent = new Promise((done) => { settled = done; });
   try {
     const r = await fetch("/send", {method: "POST",
       headers: {"content-type": "application/json"},
@@ -73,14 +86,18 @@ async function send(interrupt){
     if (!outcome){                              /* failed: keep the draft */
       if (cmd) dropEph(tk, cmd);
       if (!input.value){ input.value = text; fitInput(); }
-      notice("not sent \u2014 " + (reason || "server error"), "bad");
+      notice(`Not sent: ${reason || "server error"}.`, "bad");
     }
   }
+  settled?.();
   if (tk === state.current) renderPending();
 }
 
 el("f").onsubmit = (e) => { e.preventDefault(); send(TOUCH); };
 input.addEventListener("keydown", (e) => {
   const act = composerKey(e, TOUCH); if (!act) return;
-  e.preventDefault(); send(act === "interrupt");
+  e.preventDefault();
+  if (act === "interrupt" && !TOUCH && !input.value.trim()){
+    const next = nextQueued(pending[state.current] || []); if (next) sendNow(next);
+  } else send(act === "interrupt");
 });

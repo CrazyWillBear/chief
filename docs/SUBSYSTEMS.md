@@ -34,7 +34,8 @@ both spliced in (#267, #265, keeps `app.py` under the file-length cap):
 |---|---|
 | `GET /` | login page or chat page |
 | `POST /login` | sets cookie, 303 to `/` |
-| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `answered` (an approval card), `command` (slash command) |
+| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command) |
+| `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
 | `GET /sessions` | JSON buffer list |
 | `POST /delete` | buffer deletion |
 | `GET /history` | transcript for one thread — tool calls collapsed to name + call id |
@@ -45,7 +46,7 @@ both spliced in (#267, #265, keeps `app.py` under the file-length cap):
 | `GET /policy` | a thread's resolved stream policy + provenance (override vs channel default) |
 | `POST /policy` | set (or, with `policy: null`, clear) the thread's override |
 | `GET /monitors` | plaintext monitor list |
-| `GET /app.css`, `GET /app.js` | static assets, unauthenticated |
+| `GET /app.css`, `GET /app.js`, `GET /theme.js`, `GET /lato-*.woff2` | static assets, unauthenticated |
 | `GET /oauth/callback` | where an MCP login's browser redirect lands (`web/oauth_routes.py`), unauthenticated — the link's `state` is the check, see [SECURITY.md](./SECURITY.md) |
 
 Auth is covered in [SECURITY.md](./SECURITY.md) — the short version is that it
@@ -57,12 +58,12 @@ Server side, `manager.list_sessions()` returns `{thread, channel, model, count,
 last}` per thread, newest-activity first, falling back to creation time for empty
 threads. `model` is the thread's override, null on the default.
 
-Client side: buffers get an index number and a channel badge for non-web threads.
-A `×` kill control appears **only** for web buffers that aren't `web:main`.
-`Alt+0..9` jumps to buffer N. A buffer whose channel isn't `web` is attached
-**read-only** — input disabled, banner shown — because typing into an iMessage
-thread from the web console would send as the owner on a channel the console
-doesn't own.
+Client side: a chat from another channel names it under the title. A `×` delete
+control appears **only** for web chats that aren't `web:main`. `Alt+1..9` opens
+the Nth chat from the top. A new chat is named by its first message and exists
+only in the page until then. An iMessage group is **read-only** (input hidden,
+banner shown), having no core send path; sending in any other chat whose surface
+reaches a non-owner asks first (`send_guard`).
 
 Deletion is guarded twice: the route rejects anything not prefixed `web:` and
 rejects `web:main` outright (400), then `manager.delete()` returns `False` if the
@@ -108,7 +109,8 @@ session reload.
 
 Cards mirror to the dashboard (#267). `gate_surface` sends the question on the
 origin channel *and* calls `dispatcher.tapped()` with an `approval` frame (with
-the card's `id`), so a client tapped into that thread renders it as a card with
+the card's `id` and, from `card_frame.py`, the parts the web card shows: `tool`, `title`, `args`
+as name and text pairs, `note`, `always`), so a client tapped into that thread renders it as a card with
 approve/always/deny buttons and a reason field — not as ordinary chat text. A
 button `POST`s `/approve` (`{id, answer, reason}`), which calls
 `ApprovalBroker.answer`: first answer wins and the loser gets a no-op (409).
@@ -134,14 +136,19 @@ preceded by a `{role: thinking, text}` row when the message stored reasoning
 (sent inline, so a reasoning model's rows do grow with its thinking). System
 prompts and empty turns drop out.
 
-Client side, a run of tool calls and thinking renders as one collapsed
-activity group labelled with the latest call's name. The transcript re-renders
-from `/history` only on a buffer switch, an SSE reconnect, or a command answer
-while idle (`/clear`, `/compact` rewrite what is stored) — never per frame. A
-slash command and its answer are never stored, so the client keeps them as
-client-only rows marked "not saved", anchored by stored-row count and
-re-placed after each re-render (dropped once the transcript shrinks past
-them). `find_tool_call` looks
+Client side, a run of tool calls and thinking renders as one folded line saying
+what was done ("Read a file, ran 2 commands"); it opens into its steps, and each
+step into its arguments and result. The transcript on screen is a copy of
+`/history`: the client subscribes to `/events` first and loads history once the
+stream is open, holding frames back until it is painted, and compares the two
+again after every turn's tick, repainting only when they differ. `/events` opens a
+thread's stream with a `status` frame (is a turn running?) and repeats it when
+quiet; a client that hears nothing for several beats reconnects. A slash command,
+its answer, and an error or notice are never stored, so the client keeps them as
+client-only rows, anchored by stored-row count and re-placed after each repaint
+(dropped once the transcript shrinks past them). `uv run python -m
+tests.web.preview` serves the UI on scripted data, with no daemon or model.
+`find_tool_call` looks
 up one call's args + result on demand for `GET /history/tool`; a result that
 hasn't landed yet (call committed, its tool-role message not — mid-turn, or a
 crash `SessionManager` hasn't repaired yet) reports `pending`, and a call id

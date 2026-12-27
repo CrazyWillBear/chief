@@ -1,32 +1,43 @@
 
-let es = null, wasDown = false, liveThink = null, pinned = true;
-const ephemeral = {};  /* thread -> [{anchor, role, text, node}] never stored */
+/* The transcript on screen is a copy of what the server stored. Frames keep it
+   current; resync() compares it with history and repaints when they differ: on
+   every (re)connect, and after each turn, so a frame lost on the way costs
+   nothing. While history loads, frames wait in `held`. */
+let es = null, lastFrame = 0, held = null, resyncSeq = 0, retry = null;
+let live = null, liveThink = null, pinned = true;
+let finals = [];       /* rows made by final frames since the last resync */
+const ephemeral = {};  /* thread -> [{after, role, text, node}] never stored */
 const sentCmds = {};   /* thread -> this tab's command rows awaiting answers */
+const STALE_MS = 40000;  /* well above HEARTBEAT_SECONDS in live.py */
 
-log.addEventListener("scroll", () => {
-  pinned = nearBottom(log); if (pinned) el("jump").hidden = true;
+scroller.addEventListener("scroll", () => {
+  pinned = nearBottom(scroller); if (pinned) el("jump").hidden = true;
 });
 el("jump").onclick = () => toBottom();
 function follow(){
-  if (pinned) log.scrollTop = log.scrollHeight; else el("jump").hidden = false;
+  if (pinned) scroller.scrollTop = scroller.scrollHeight;
+  else el("jump").hidden = false;
 }
 function toBottom(){
-  pinned = true; log.scrollTop = log.scrollHeight; el("jump").hidden = true;
+  pinned = true; scroller.scrollTop = scroller.scrollHeight; el("jump").hidden = true;
 }
-/* a turn is running on the focused thread: from its inbound frame to its final */
-const working = (on) => { el("working").hidden = !on; };
+/* what the running turn is doing, or null when none is */
+function working(label){
+  const changed = isWorking() !== !!label;
+  el("working").hidden = !label; if (label) el("working-label").textContent = label;
+  if (changed) renderPending();  /* only a running turn can be interrupted */
+}
+const isWorking = () => !el("working").hidden;
 
-const storedRows = () => [...log.children].filter(
-  (n) => !["eph", "empty", "approval"].some((c) => n.classList.contains(c)));
-
-/* a row the server never stores: shown now, re-placed after each re-render */
+/* a row the server never stores: shown now, re-placed after each repaint. Its
+   place is the end of the turn it was made in: `after` that many of the owner's
+   messages, which live frames and history always agree on */
 function addEph(role, text){
-  const e = {anchor: storedRows().length, role, text};
+  const e = {after: ownerRows().length, role, text};
   (ephemeral[state.current] ||= []).push(e); e.node = ephNode(e); return e;
 }
 function ephNode(e){
-  const body = addMsg(e.role, e.text), row = body.parentNode;
-  row.classList.add("eph"); return row;
+  const row = addMsg(e.role, e.text); row.classList.add("eph"); return row;
 }
 function dropEph(tk, e){
   const list = ephemeral[tk] || [], i = list.indexOf(e);
@@ -34,103 +45,193 @@ function dropEph(tk, e){
   if (e.node) e.node.remove();
 }
 function placeEphemeral(tk){
-  const base = storedRows();
-  ephemeral[tk] = liveEphemeral(ephemeral[tk] || [], base.length);
+  const owners = ownerRows();
+  ephemeral[tk] = liveEphemeral(ephemeral[tk] || [], owners.length);
   ephemeral[tk].forEach((e) => {
     e.node = ephNode(e);
-    const ref = base[e.anchor]; if (ref) log.insertBefore(e.node, ref);
+    const ref = owners[e.after]; if (ref) log.insertBefore(e.node, ref);
   });
+}
+/* an error or notice arrives like a reply but is never stored: keep its row */
+function keepUnstored(tk, rows){
+  const stored = rows.filter((r) => r.role === "chief").map((r) => squash(r.text));
+  finals.forEach(({row, text}) => {
+    if (!row.isConnected || stored.some((s) => s.includes(squash(text)))) return;
+    const after = ownerRows().filter((o) =>
+      o.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).length;
+    row.classList.add("eph");
+    (ephemeral[tk] ||= []).push({after, role: "chief", text, node: row});
+  });
+  finals = [];
 }
 
 function bumpThread(thread, preview){
   if (preview != null) snippets[thread] = preview;
   const i = state.sessions.findIndex((s) => s.thread === thread);
   if (i < 0){ loadSessions(); return; }            /* unknown thread: refetch */
-  state.sessions.unshift(state.sessions.splice(i, 1)[0]);  /* newest-first */
+  const [s] = state.sessions.splice(i, 1);
+  s.last = new Date().toISOString(); state.sessions.unshift(s);  /* newest first */
   if (thread !== state.current) unread.add(thread);
   renderBuffers();
 }
 
-/* canonical re-render of a thread from stored history; only the newest call
-   may paint, so a slow fetch can't overwrite a later one */
-let reloadSeq = 0;
-async function reloadHistory(tk, keepScroll){
-  const seq = ++reloadSeq;
-  const rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
-  if (seq !== reloadSeq || tk !== state.current) return;
-  const top = log.scrollTop;
+function paint(tk, rows){
+  const top = scroller.scrollTop, wasPinned = pinned;
   /* an open card outlives turns and is not in history: carry it over */
-  const cards = [...log.querySelectorAll(".approval")]
-    .filter((c) => c.dataset.thread === tk);
-  live = null; liveThink = null; log.replaceChildren(); working(false);
-  (rows || []).forEach((r) => {
+  const cards = [...log.querySelectorAll(".approval")];
+  live = null; liveThink = null; log.replaceChildren();
+  rows.forEach((r) => {
     if (r.role === "tool") addTool(r.call_id, r.name);
     else if (r.role === "thinking") addThinking(r.text);
     else addMsg(r.role, r.text);
   });
   placeEphemeral(tk);
   log.append(...cards);
-  if (!log.children.length)
-    log.appendChild(span("empty", "no messages yet \u2014 type below to start."));
-  reconcilePending(pending[tk] || [],
-    (rows || []).filter((r) => r.role === "owner").map((r) => r.text));
-  renderPending();
-  if (keepScroll && !pinned) log.scrollTop = top; else toBottom();
+  if (!log.children.length) showEmpty();
+  if (wasPinned) toBottom(); else scroller.scrollTop = top;
 }
 
+const shownRows = () => [...log.querySelectorAll(".msg.owner, .msg.chief")]
+  .filter((n) => !n.classList.contains("eph"))
+  .map((n) => ({role: n.classList.contains("owner") ? "owner" : "chief", text: n.raw}));
+
+/* only the newest call may act, so a slow fetch can't overwrite a later one */
+async function resync(tk, repaint){
+  const seq = ++resyncSeq; held ||= [];
+  const rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
+  if (seq !== resyncSeq) return;
+  const frames = held, shown = ownerRows().length; held = null;
+  if (rows){
+    keepUnstored(tk, rows);
+    if (repaint || !sameTranscript(shownRows(), rows)) paint(tk, rows);
+    reconcilePending(pending[tk] || [],
+      rows.filter((r) => r.role === "owner").map((r) => r.text));
+    renderPending();
+  } else notice("Couldn\u2019t load this chat. Chief may be restarting.", "bad");
+  const from = rows ? firstUnstored(frames, rows, shown) : 0;
+  frames.forEach((f, i) => { track(f); if (i >= from) render(f); });
+  /* a turn ended meanwhile: this history may predate it */
+  if (frames.some((f) => f.type === "tick")) resync(tk);
+}
+
+/* subscribe first, then load history (in onopen): nothing falls between them */
 function connect(tk){
-  es = new EventSource("/events?thread=" + encodeURIComponent(tk));
-  const conn = el("conn"), lbl = el("conn-label");
-  es.onopen = () => {
-    conn.className = "seg live"; lbl.textContent = "live";
-    if (wasDown){ wasDown = false; reloadHistory(state.current, true); }
+  if (es) es.close();
+  clearTimeout(retry); lastFrame = Date.now(); resyncSeq++;
+  const draft = !!sessionOf(tk)?.draft;  /* nothing stored, but other chats move */
+  held = draft ? null : [];
+  const src = es = new EventSource(
+    "/events" + (draft ? "" : "?thread=" + encodeURIComponent(tk)));
+  src.onopen = () => {
+    if (src !== es) return;
+    setConn("live", "Connected"); lastFrame = Date.now();
+    if (draft) return;
+    /* the server replays every open card, so one answered meanwhile goes */
+    log.querySelectorAll(".approval").forEach((c) => c.remove());
+    resync(tk, true);
   };
-  es.onerror = () => {
-    conn.className = "seg down"; lbl.textContent = "offline"; wasDown = true;
+  src.onerror = () => {
+    if (src !== es) return;
+    setConn("down", "Reconnecting\u2026");
+    /* a refused stream is not retried by the browser */
+    if (src.readyState === EventSource.CLOSED){
+      getJSON("/commands");   /* an expired login goes to the login page */
+      retry = setTimeout(() => { if (src === es) connect(tk); }, 3000);
+    }
   };
-  es.onmessage = onFrame;
+  src.onmessage = (e) => { if (src === es) onFrame(JSON.parse(e.data)); };
+}
+function setConn(cls, text){
+  el("conn").className = cls; el("conn-label").textContent = text;
+  el("offline").hidden = cls !== "down";
 }
 
-/* switch the subscription to the newly focused thread */
-function subscribe(tk){ if (es) es.close(); connect(tk); }
+/* a sleeping laptop leaves a socket that looks open and says nothing */
+function checkStale(){
+  if (es && !document.hidden && Date.now() - lastFrame > STALE_MS)
+    connect(state.current);
+}
+setInterval(checkStale, 5000);
+document.addEventListener("visibilitychange", checkStale);
+addEventListener("online", checkStale);
 
-function onFrame(e){
-  const f = JSON.parse(e.data);
-  if (f.type === "tick"){ bumpThread(f.thread, f.preview); return; }
-  if (f.thread !== state.current) return;   /* rich frame racing a buffer switch */
+function openThread(tk){
+  log.replaceChildren(); finals = []; live = null; liveThink = null; pinned = true;
+  working(null); renderPending();
+  if (sessionOf(tk)?.draft) showEmpty();
+  connect(tk);
+}
+
+function onFrame(f){
+  lastFrame = Date.now();
+  if (f.type === "tick") bumpThread(f.thread, f.preview);
+  if (f.thread !== state.current) return;
+  /* cards are never in history, so they don't wait for it */
+  if (f.type === "approval"){
+    addApproval(f);
+    if (isWorking()) working("Waiting for your answer");
+  } else if (f.type === "approval_resolved"){
+    resolveApproval(f.id); if (isWorking()) working("Working");
+  }
+  else if (held) held.push(f);
+  else {
+    track(f); render(f);
+    /* a turn ended, or chief said something outside one: is it stored? */
+    if (f.type === "tick" || (f.type === "final" && !isWorking())) resync(f.thread);
+  }
+}
+
+/* the "chief is ..." line follows every frame, drawn or not */
+function track(f){
+  if (f.type === "tick") working(null);
+  else if (f.type === "status"){
+    if (!f.busy) working(null); else if (!isWorking()) working("Working");
+  }
+  else if (f.type === "inbound" || f.type === "thinking") working("Thinking");
+  else if (f.type === "tool") working(liveLabel(f.name));
+  else if (f.type === "delta") working("Writing");
+}
+
+function render(f){
   if (f.type === "command"){ onCommand(f); return; }  /* beside a turn, not in it */
+  if (!["inbound", "tool", "thinking", "delta", "final"].includes(f.type)) return;
   /* any frame but more thinking ends the thinking block; inbound/tool/thinking
      close the streaming bubble, so later text lands below them as history has it */
   if (f.type !== "thinking") liveThink = null;
-  if (["inbound", "tool", "thinking", "delta"].includes(f.type)) working(true);
   if (f.type === "inbound"){ live = null; onInbound(f.thread, f.text); }
   else if (f.type === "tool"){ live = null; addTool(f.call_id, f.name); }
   else if (f.type === "thinking"){
     live = null; if (!liveThink) liveThink = addThinking("");
     liveThink.textContent += f.text;
   }
-  else if (f.type === "approval") addApproval(f.thread, f.id, f.question);
-  else if (f.type === "approval_resolved") resolveApproval(f.id);
   else if (f.type === "delta"){
-    if (!live){ live = addMsg("chief", ""); liveText = ""; }
-    liveText += f.text; setMarkdown(live, liveText);  /* re-parse: marks span deltas */
-  } else if (f.type === "final") onFinal(f);
+    if (!live) live = addMsg("chief", "");
+    setBody(live, live.raw + f.text);  /* re-parse: marks span deltas */
+  } else onFinal(f);
   follow();
 }
 
 function onFinal(f){
-  if (live){ setMarkdown(live, finalText(liveText, f.text)); live = null; }
-  else addMsg("chief", f.text);
-  working(false); bumpThread(f.thread, f.text);
+  if (!f.text.trim()){ live = null; return; }
+  const text = live && finalText(live.raw, f.text);
+  if (text != null) setBody(live, text);
+  else {
+    /* cut off by an error: what had streamed may not be stored either */
+    if (live) finals.push({row: live, text: live.raw});
+    live = addMsg("chief", f.text);
+  }
+  finals.push({row: live, text: f.text}); live = null;
 }
 
 /* a slash command's answer: never stored, so the command and its answer are
-   client-only rows. Idle, the thread re-renders first — /clear and /compact
+   client-only rows. Idle, the thread repaints first — /clear and /compact
    rewrite what is stored. A command sent from elsewhere arrives the same way. */
 async function onCommand(f){
-  const tk = f.thread, mine = (sentCmds[tk] || []).shift();
-  if (mine) dropEph(tk, mine);
-  if (!live && el("working").hidden) await reloadHistory(tk, true);
+  const tk = f.thread, sent = sentCmds[tk] || [];
+  /* by text: one that runs a skill starts a turn and never gets an answer */
+  const i = sent.findIndex((e) => e.text === f.command);
+  if (i >= 0) dropEph(tk, sent.splice(i, 1)[0]);
+  if (!live && !isWorking()) await resync(tk, true);
   if (tk !== state.current) return;
   addEph("owner", f.command); addEph("chief", f.text); follow();
 }

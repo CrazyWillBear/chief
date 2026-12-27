@@ -6,8 +6,8 @@ const polDeltas = el("pol-deltas"), polTools = el("pol-tools"),
 function renderPolicy(p, isOverride){
   polDeltas.checked = p.deltas; polTools.checked = p.tools;
   polResults.value = p.results; polGuard.checked = p.send_guard;
-  polSrc.textContent = isOverride ? "override" : "default";
-  polSrc.className = "psrc " + (isOverride ? "override" : "default");
+  polSrc.textContent = isOverride ? "Changed for this chat."
+    : "These are the defaults.";
   polReset.hidden = !isOverride;
 }
 
@@ -17,11 +17,15 @@ async function loadPolicy(tk){
   renderPolicy(p.resolved, p.override != null);
 }
 
+/* a new chat has no stored settings until its first turn: read them on opening */
+el("policy").addEventListener("beforetoggle", (e) => {
+  if (e.newState === "open") loadPolicy(state.current);
+});
+
 async function savePolicy(policy){
   const tk = state.current;
-  await fetch("/policy", {method: "POST",
-    headers: {"content-type": "application/json"},
-    body: JSON.stringify({thread: tk, policy})});
+  const reason = await postJSON("/policy", {thread: tk, policy});
+  if (reason) notice(`Settings not saved: ${reason}.`, "bad");
   loadPolicy(tk);
   // Refresh the cached send_guard so the send confirm honors the just-saved
   // policy — /sessions recomputes it server-side (guard_audience).

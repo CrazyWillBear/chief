@@ -217,6 +217,7 @@ class Session:
         on_begin: Callable[[], Awaitable[None]] | None = None,
         on_interim: OnInterim | None = None,
         on_reasoning: OnDelta | None = None,
+        on_turn: Callable[[], None] | None = None,
         ticket: TurnTicket | None = None,
         at: float | None = None,
         images: tuple[str, ...] = (),
@@ -240,6 +241,8 @@ class Session:
             on_interim: Delivers an answer an injected message overtook (see
                 :func:`chief.agent.loop.run_turn`).
             on_reasoning: Streams the model's thinking, display only.
+            on_turn: Called when the message reaches the front of the thread's
+                queue, before anything runs; raising gives the turn up.
             ticket: The message's in-flight record; the caller owns and ends
                 it, the session only marks it started once the text is stored.
             at: When the text arrived (epoch seconds; now by default). The
@@ -258,6 +261,8 @@ class Session:
         # The per-thread lock is taken before the global semaphore so queued
         # turns on one busy thread can't starve every concurrency slot.
         async with self._lock:
+            if on_turn is not None:
+                on_turn()
             return await self._admitted(
                 lambda: [user_message(user_text, at, images, sender)],
                 user_text,

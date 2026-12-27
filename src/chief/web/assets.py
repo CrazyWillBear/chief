@@ -9,16 +9,18 @@ can run them under node on their own.
 from importlib import resources
 
 SCRIPT_PARTS = (
-    "main.js",  # core helpers, status bar, readline completion, boot
     "buffers_pure.js",
-    "buffers.js",  # the buffer sidebar: list, delete, new-buffer field, drawer
+    "main.js",  # core helpers, header, slash-command completion, boot
+    "buffers.js",  # the chat sidebar: list, delete, new chat, drawer
     "send_pending.js",
     "send_keys.js",
     "send.js",  # sending: the queued/interrupt pending list and keybinds
-    "policy.js",  # the focused buffer's stream-policy panel
+    "policy.js",  # the open chat's stream-policy panel
     "stream_pure.js",
-    "stream.js",  # the SSE stream client
-    "tools.js",  # activity groups and approval cards
+    "stream.js",  # the SSE stream client, kept in step with history
+    "pointer.js",  # the ripple and magnet hover effects
+    "tools_pure.js",
+    "tools.js",  # expandable steps and approval cards
     "markdown.js",  # the markdown renderer
 )
 
@@ -32,10 +34,26 @@ def read(name: str) -> str:
     Returns:
         The file's contents.
     """
-    return (resources.files("chief.web") / "static" / name).read_text()
+    return read_bytes(name).decode()
+
+
+def read_bytes(name: str) -> bytes:
+    """Return one static file's raw bytes (fonts).
+
+    Args:
+        name: File name under ``web/static/``.
+
+    Returns:
+        The file's contents.
+    """
+    return (resources.files("chief.web") / "static" / name).read_bytes()
 
 
 SCRIPT = "".join(read(name) for name in SCRIPT_PARTS)
 STYLES = read("app.css") + read("chat.css")
 LOGIN_PAGE = read("login.html")
 CHAT_PAGE = read("chat.html")
+THEME_SCRIPT = read("theme.js")
+# Lato, under the SIL Open Font License (its notice is in each file's metadata);
+# served from here so opening the page contacts nobody else.
+FONTS = {name: read_bytes(name) for name in ("lato-regular.woff2", "lato-bold.woff2")}

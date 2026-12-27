@@ -1,0 +1,75 @@
+
+/* tool -> [while it runs, once done, done several times] */
+const TOOL_WORDS = {
+  shell: ["Running a command", "ran a command", "ran % commands"],
+  read_file: ["Reading a file", "read a file", "read % files"],
+  write_file: ["Writing a file", "wrote a file", "wrote % files"],
+  edit_file: ["Editing a file", "edited a file", "made % edits"],
+  load_skill: ["Looking up how to do this", "loaded a skill", "loaded % skills"],
+  spawn_agent: ["Starting a helper", "started a helper", "started % helpers"],
+  send_msg: ["Messaging another chat", "messaged another chat",
+    "sent % messages to other chats"],
+  session: ["Looking through chats", "looked through chats", "looked through chats"],
+  monitor: ["Checking monitors", "worked on monitors", "worked on monitors"],
+  schedule: ["Checking the schedule", "worked on the schedule",
+    "worked on the schedule"],
+};
+
+/* "mcp_google_list_events" -> "google list events" */
+const plainName = (name) => name.replace(/^mcp_+/, "").replace(/_+/g, " ").trim();
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function liveLabel(name){
+  return TOOL_WORDS[name]?.[0] ?? (/\s/.test(name) ? name : "Using " + plainName(name));
+}
+function doneLabel(name, times){
+  const words = TOOL_WORDS[name];
+  if (words) return times > 1 ? words[2].replace("%", times) : words[1];
+  /* a name with spaces is a label chief wrote, like an approval's verdict */
+  const base = /\s/.test(name) ? name : "used " + plainName(name);
+  return times > 1 ? `${base} (${times} times)` : base;
+}
+
+/* a folded group's one line: what was done, in the order it was first done */
+function groupLabel(tools){
+  if (!tools.length) return "Thought it through";
+  const times = new Map();
+  tools.forEach((t) => times.set(t, (times.get(t) || 0) + 1));
+  const parts = [...times].map(([name, n]) => doneLabel(name, n));
+  const more = parts.length - 3;
+  return capital(parts.slice(0, 3).join(", ")) + (more > 0 ? `, and ${more} more` : "");
+}
+
+/* the one argument that says what a call was about, on one line */
+function callHint(args){
+  const keys = ["command", "path", "file_path", "query", "url", "name", "description"];
+  const key = keys.find((k) => typeof args[k] === "string" && args[k].trim());
+  const text = key ? args[key] : Object.values(args).find((v) => typeof v === "string");
+  return (text || "").replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+/* text shown for approval, with nothing in it able to hide what is there:
+   characters that print as nothing or as odd blanks become their codes (the CSS
+   keeps right-to-left letters from reordering the rest) */
+const UNSEEN = /(?![\n\t ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const plainly = (text) => text.replace(UNSEEN,
+  (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+
+/* a lone command needs no label */
+const unlabelled = (pairs) =>
+  pairs.length === 1 && pairs[0][0] === "command" ? [["", pairs[0][1]]] : pairs;
+
+/* a tool step's arguments -> [label, text] pairs */
+const argPairs = (args) => unlabelled(Object.entries(args).map(([k, v]) =>
+  [plainName(k), typeof v === "string" ? v : JSON.stringify(v, null, 2)]));
+
+/* an approval card split for display. The server sends the parts, with argument
+   names exact; a card without them shows its whole question. */
+function cardParts({id, question, tool, title, args, note, always}){
+  if (!args)
+    return {title: "Chief needs your OK", ref: `Request #${id}`,
+      detail: [["", plainly(question)]], note: "", always: true};
+  return {title: plainly(title), ref: `Request #${id}, ${plainly(tool)}`,
+    detail: unlabelled(args).map((pair) => pair.map(plainly)),
+    note: plainly(note), always};
+}

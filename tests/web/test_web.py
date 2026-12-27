@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.applications import Starlette
 
-from chief.adapters.base import Message, Requeue
+from chief.adapters.base import HandleMessage, Inject, Message, Requeue, SendNow
 from chief.agent.manager import SessionManager
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import EventBus
@@ -46,6 +46,10 @@ def inject(message: Message, requeue: Requeue) -> bool:
     return INJECT_TAKES[0]
 
 
+def send_now(thread_key: str, text: str) -> bool:
+    return (thread_key, text) == ("web:main", "waiting")
+
+
 async def _no_wake(message: Message) -> None:
     raise AssertionError("unexpected wake")
 
@@ -66,7 +70,11 @@ WebParts = tuple[
 
 
 def build_app(
-    engine: AsyncEngine, oauth: OAuthBroker | None = None
+    engine: AsyncEngine,
+    oauth: OAuthBroker | None = None,
+    handle: HandleMessage = handle,
+    inject: Inject = inject,
+    send_now: SendNow = send_now,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it."""
     hub = ObserverHub()
@@ -94,6 +102,7 @@ def build_app(
         hub,
         handle,
         inject,
+        send_now,
         monitors,
         store,
         _palette,
@@ -126,21 +135,21 @@ async def login(client: httpx.AsyncClient) -> None:
 async def test_unauthed_root_shows_login(web: WebParts) -> None:
     client, *_ = web
     response = await client.get("/")
-    assert "owner password" in response.text
+    assert 'action="/login"' in response.text
 
 
 async def test_wrong_password_is_rejected(web: WebParts) -> None:
     client, *_ = web
     response = await client.post("/login", data={"password": "nope"})
     assert response.status_code == 401
-    assert "wrong password" in response.text
+    assert "Wrong password" in response.text
 
 
 async def test_login_then_chat_page(web: WebParts) -> None:
     client, *_ = web
     await login(client)
     response = await client.get("/")
-    assert "message chief" in response.text
+    assert "Message chief" in response.text
 
 
 async def test_send_requires_auth(web: WebParts) -> None:
@@ -162,6 +171,16 @@ async def test_send_dispatches_an_owner_message(web: WebParts) -> None:
     assert message.sender == "owner"
     assert message.thread_key == "web:main"
     assert message.text == "hi"
+
+
+async def test_a_chat_name_too_long_to_store_is_refused(web: WebParts) -> None:
+    client, *_ = web
+    await login(client)
+    body = {"thread": "web:" + "会" * 40, "text": "hi"}
+    response = await client.post("/send", json=body)
+    assert response.status_code == 400
+    await asyncio.sleep(0)
+    assert HANDLED == []
 
 
 async def test_plain_send_queues_and_never_injects(web: WebParts) -> None:
@@ -187,6 +206,21 @@ async def test_interrupt_send_offers_the_message_to_the_running_turn(
     await asyncio.sleep(0)
     assert [m.text for m in INJECTED] == ["stop"]
     assert HANDLED == []  # the running turn took it — no second turn
+
+
+async def test_send_now_moves_a_queued_message_into_the_running_turn(
+    web: WebParts,
+) -> None:
+    client, *_ = web
+    body = {"thread": "web:main", "text": "waiting"}
+    assert (await client.post("/send/now", json=body)).status_code == 401
+    await login(client)
+    response = await client.post("/send/now", json=body)
+    assert (response.status_code, response.text) == (202, "injected")
+    # A turn has it by now: nothing is sent twice.
+    response = await client.post("/send/now", json={**body, "text": "gone"})
+    assert response.status_code == 409
+    assert HANDLED == INJECTED == []
 
 
 async def test_interrupt_send_on_an_idle_thread_runs_a_normal_turn(
@@ -405,8 +439,36 @@ async def test_events_thread_param_subscribes_to_that_thread(
     finally:
         await feeder
     assert frames == [
+        {"type": "status", "thread": "cli:home", "busy": False},
         {"type": "final", "thread": "cli:home", "text": "done"},
     ]
+
+
+async def test_a_quiet_stream_keeps_beating_with_the_threads_busy_state(
+    web: WebParts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A silent socket is how a client tells a dead stream from an idle one."""
+    client, _, _, _, manager, hub, _ = web
+    await login(client)
+    session = await manager.get_or_create("web:main", "web")
+    monkeypatch.setattr("chief.web.live.HEARTBEAT_SECONDS", 0.01)
+
+    async def feed() -> None:
+        while not hub._watchers:
+            await asyncio.sleep(0)
+        async with session.lock:
+            await asyncio.sleep(0.05)
+            hub.close()
+
+    feeder = asyncio.create_task(feed())
+    response = await client.get("/events?thread=web:main")
+    await feeder
+    beats = [
+        json.loads(line.removeprefix("data: "))["busy"]
+        for line in response.text.splitlines()
+        if line
+    ]
+    assert beats[:2] == [False, True]
 
 
 async def _noop_send(_: Card) -> None:
@@ -503,7 +565,7 @@ async def test_events_replays_every_open_card_to_a_late_joiner(
             ]
     finally:
         await feeder
-    assert frames == [
+    assert frames[1:] == [
         {
             "type": "approval",
             "thread": "cli:home",
@@ -899,6 +961,15 @@ async def test_policy_resolves_the_channel_default_absent_an_override(
     assert data["resolved"] == RICH.to_dict()
 
 
+async def test_policy_of_a_chat_not_yet_stored_is_the_web_default(
+    web: WebParts,
+) -> None:
+    client, *_ = web
+    await login(client)
+    body = (await client.get("/policy?thread=web:unsent")).json()
+    assert body["resolved"] == RICH.to_dict()
+
+
 async def test_policy_post_sets_an_override_that_get_reflects(
     web: WebParts,
 ) -> None:
@@ -979,9 +1050,14 @@ async def test_assets_are_served(web: WebParts) -> None:
     client, *_ = web
     css = await client.get("/app.css")
     assert css.headers["content-type"].startswith("text/css")
-    assert "--orange" in css.text
+    assert "--ink" in css.text
     js = await client.get("/app.js")
     assert "javascript" in js.headers["content-type"]
     assert "EventSource" in js.text
     assert "/approve" in js.text
     assert "addApproval" in js.text
+    # The login page needs these too, so they are served without a session.
+    assert "dataset.theme" in (await client.get("/theme.js")).text
+    font = await client.get("/lato-bold.woff2")
+    assert font.content.startswith(b"wOF2")
+    assert "url(/lato-bold.woff2)" in css.text

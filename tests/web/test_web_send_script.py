@@ -46,6 +46,18 @@ process.stdout.write(JSON.stringify(list.map((p) => p.text)));
     assert out == ["ok", "new"]
 
 
+def test_ctrl_enter_sends_the_oldest_queued_message() -> None:
+    out = run(
+        read("send_pending.js")
+        + """
+const list = [{text: "a", mode: "injected"}, {text: "b", mode: "queued"},
+  {text: "c", mode: "queued"}];
+process.stdout.write(JSON.stringify([nextQueued(list).text, nextQueued([]) ?? null]));
+"""
+    )
+    assert out == ["b", None]
+
+
 def test_page_has_the_pending_container() -> None:
     assert '<div id="queued"></div>' in CHAT_PAGE
 

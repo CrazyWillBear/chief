@@ -1,4 +1,4 @@
-"""Read-only status routes for the statusbar: monitors, and the boot check.
+"""Read-only status routes for the sidebar: monitors, and the boot check.
 
 ``/posture`` is the web half of the boot check (#286) — automatic login is
 documented to break silently after an OS update, so the owner must be able to
@@ -44,7 +44,7 @@ def build_status_routes(
         platform = "darwin" if sys.platform == "darwin" else "linux"
         # getpass, not os.getlogin(): a daemon has no controlling terminal.
         # Off the loop: three subprocesses, one of them `fdesetup status`, and
-        # the statusbar polls this every 10s per open tab.
+        # the page polls this every 10s per open tab.
         state = await asyncio.to_thread(
             read_posture, platform=platform, user=getpass.getuser(), uid=os.getuid()
         )

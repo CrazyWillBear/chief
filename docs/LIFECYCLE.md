@@ -338,9 +338,10 @@ briefing); what is stored stays as said.
    `post_tool` hooks screen the result — annotate or veto — before step 5
    appends it. The repeat-limit refusal is not screened.
 5. Appends the tool result (stamped as it lands), then any messages injected
-   since — owner messages (`Dispatcher.try_inject`: a web interrupt, or an
-   iMessage text taken at its poll stage while the thread's turn runs) and peer
-   messages (`PeerRouter.deliver`) share the session's inbox — as user messages,
+   since — owner messages (`Dispatcher.try_inject`: a web interrupt; `send_now`: a
+   queued message the web UI moves into the running turn, which gives up its own
+   turn once taken; or an iMessage text taken at its poll stage while the
+   thread's turn runs) and peer messages (`PeerRouter.deliver`) share the session's inbox — as user messages,
    each stamped with its own arrival time (`Injected.at`), not the tool
    boundary's (which it adds as its read time when the tool call kept it waiting
    past `BACKLOG_SECONDS`). The Anthropic wire folds such a user message into
@@ -398,8 +399,8 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
    recorded in `data/inflight_turns.json` (`restart/inflight.py`) by whoever
    first holds them: the iMessage FIFO at enqueue (the cursor is already
-   saved), `Dispatcher.handle` at entry, `try_inject` while a message waits in
-   a running turn's inbox (an inbox leftover hands its record to the requeue
+   saved), `Dispatcher.handle` at entry, `try_inject` until the running turn it was
+   offered to has stored it (an inbox leftover hands its record to the requeue
    path). A record is flagged `started` once its user message is stored and
    ends once the reply is sent, or on failure; a cancel keeps it. The next
    boot (`restart/resume.py`) holds each affected thread on the dispatcher

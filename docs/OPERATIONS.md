@@ -115,7 +115,7 @@ is reported rather than inferred from chief going quiet. `read_posture()`
 (`install/posture.py`) probes the encryption setting, the automatic-login
 setting and whether a GUI domain exists for the uid, and names the failure
 modes. It surfaces in exactly two places, both required and neither a push
-channel: `chief status`, and the web statusbar (polling `/posture` every 10s,
+channel: `chief status`, and the web sidebar (polling `/posture` every 10s,
 red when not `ok`).
 
 ## Commands
