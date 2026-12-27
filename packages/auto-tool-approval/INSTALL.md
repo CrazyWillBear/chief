@@ -39,6 +39,31 @@ the shipped prompt has moved on. The file is a floor path, so chief's edits to i
 list cards every call until it is fixed. Thresholds only apply with a TypeSafe
 key; without one a model names the risks outright.
 
+**What is kept.** For each call the judge scores, one file in
+`data/hooks/auto-tool-approval/records/`: the time, session, tool and its
+arguments, the judge's input as it read it (the recent conversation, private text
+included), each check's score and threshold, what tripped, and whether TypeSafe
+or the fallback model answered. Calls the judge never sees, those too long for it
+included, leave nothing. A file is deleted within an hour of turning 7 days old,
+and at the next start if chief was down; this goes on with auto mode off and
+after an uninstall. Only chief's user can read the folder, and chief's shell and
+file tools cannot see it (with the shell sandbox off, the shell can). To delete
+it all at once, the owner runs this in a terminal, keeping the folder itself:
+
+    rm -f ~/.chief/data/hooks/auto-tool-approval/records/*
+
+To see what auto mode decided, the owner runs this in a terminal as chief's user
+(on a dedicated-account install, after `sudo -u chief -i`):
+
+    uv run --project <code> python <pkg>/report_decisions.py
+
+`<code>` is chief's checkout (`~/.local/share/chief`, or `/opt/chief` with a
+dedicated account). It prints the calls judged, the cards raised, those the owner
+approved (likely needless) and refused, failures, and calls that ran with a score
+within 0.1 of a threshold, one short line each. Add a line's id to the command to
+see that record whole. The owner's answers are read from `data/audit.jsonl`,
+which has no card numbers: of identical calls, an answer counts for the latest.
+
 To see how the checks score, the owner runs this in a terminal, from the
 instance directory (chief's own shell cannot read the key; one TypeSafe request
 per example, five at a time):
