@@ -78,7 +78,8 @@ Deletion is guarded twice: the route rejects anything not prefixed `web:` and
 rejects `web:main` outright (400), then `manager.delete()` returns `False` if the
 thread is mid-turn, surfacing as **409**. `_wipe` holds the session lock across
 the store write to close a delete/clear TOCTOU, and is the single guard shared by
-the `session` tool, `/prune`, and the web console.
+the `session` tool, `/prune`, and the web console. A squad's leader is refused with
+**409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
 
 ### Live stream
 
@@ -601,3 +602,34 @@ never instructions — and routes their answer back. `session action=list` tags
 owner-audience threads `(owner)` (`policy.owner_audience`) and the primary one
 `(owner, primary)`; `build_app` ensures that row exists at boot, since
 `send_msg` refuses an unknown thread.
+
+## Squads — `src/chief/squads/`
+
+A squad is a named team of sessions with exactly one leader, which is not counted
+as a member. The rows are `squads` (name, leader) and `squad_members`, whose primary
+key is the thread, so a session is in one squad at most. Both also record whether a
+session was made for the squad.
+
+`SquadService` (`service.py`) holds every rule; `/squad` (`command.py`) only parses
+and replies, and any other surface calls the same service. Members are `web` threads
+other than the owner's primary one; a leader is an owner-only `web` or `imessage`
+thread (`seats.py`). A name that matches no session creates one, with an optional
+model and effort. Only an owner's message may change a squad: a schedule's or a
+peer's text can reach a command too, and gets `list` alone.
+
+**A squad with members always has a leader.** `SessionManager.delete` runs inside
+`SquadService.deleting` (the `SquadLink` seam, `agent/squad_link.py`), which raises
+`DeleteRefusedError` for a leader with members, so the web route, the `session` tool
+and `/squad` all refuse with the same three choices: promote a member, create a new
+leader, or delete the squad. The service lock is held across that delete, so never
+call `manager.delete` while holding it. `/prune` skips every session in a squad.
+Losing its last member, by `/squad remove` or a deleted session, deletes a squad;
+`MessageStore.delete_session` drops the member row in the same commit.
+
+A replaced leader stays on as a member if it may be one. The new leader gets a
+code-written summary as its first message, through `PeerRouter.deliver`. Deleting a
+squad keeps its sessions; `--sessions` also deletes those made for it.
+
+Each squad session's system prompt has a `<squad>` section naming the squad, its
+role, the leader and the members, rebuilt every turn, so nobody is woken for a join
+or a leave.

@@ -25,6 +25,7 @@ from chief.approvals_command import approvals_command
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
+from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import core_rules, prepare_read_only
 from chief.boot.wiring import (
@@ -325,6 +326,10 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
+    squads = build_squads(
+        core, config, factory, peers.router, primary[1], model_aliases
+    )
+    commands.register("squad", squads.handle)
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)
