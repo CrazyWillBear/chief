@@ -23,7 +23,7 @@ export UV_PROJECT="$here/../.."
 
 # imsg — the CLI chief drives (via the shell tool) to send outbound iMessages
 # to any recipient and read/search conversations on demand; the core adapter
-# only polls inbound + auto-replies to the owner's self-chat. Idempotent:
+# only polls inbound and sends `text_owner` texts to the owner. Idempotent:
 # skip if already on PATH. Requires Homebrew (macOS-only package).
 if ! command -v imsg >/dev/null 2>&1; then
   brew install steipete/tap/imsg
