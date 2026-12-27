@@ -41,6 +41,18 @@ def read_file(call_id: str) -> ToolCall:
     return ToolCall(id=call_id, name="read_file", arguments={"path": "README.md"})
 
 
+def route_crossing(provider: FakeProvider) -> None:
+    """Script WORK-A to cross a $1 limit on its second call; no third is due."""
+    provider.route(
+        "WORK-A",
+        [
+            costed(0.6, "", read_file("r1")),
+            costed(0.6, "", read_file("r2")),
+            text_turn("never reached"),
+        ],
+    )
+
+
 async def alerts(app: App) -> list[str]:
     """What the owner was told that a squad reached its limit."""
     thread = primary_target(app.config)[1]
@@ -99,14 +111,7 @@ async def test_reaching_the_limit_holds_the_squad_and_alerts_the_owner_once(
 ) -> None:
     provider = FakeProvider([])
     provider.route(LEADER, leader_turns())
-    provider.route(
-        "WORK-A",
-        [
-            costed(0.6, "", read_file("r1")),
-            costed(0.6, "", read_file("r2")),
-            text_turn("never reached"),
-        ],
-    )
+    route_crossing(provider)
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         assert (
             await on_web(app, "/squad limit site 1") == "squad site limit set to $1.00"
@@ -125,14 +130,7 @@ async def test_a_web_main_leader_is_held_without_deadlock_and_alerted_once(
 ) -> None:
     provider = FakeProvider([])
     provider.route(LEADER, leader_turns())
-    provider.route(
-        "WORK-A",
-        [
-            costed(0.6, "", read_file("r1")),
-            costed(0.6, "", read_file("r2")),
-            text_turn("never reached"),
-        ],
-    )
+    route_crossing(provider)
     async with running(tmp_path, sock_path, provider) as (app, _, _web):
         await app.store.ensure_session("web:a", "web")
         await on_web(app, "/squad new site", thread="web:main")
@@ -154,14 +152,7 @@ async def test_a_member_crossing_the_limit_does_not_wait_on_a_leader_mid_turn(
     hold_leader = asyncio.Event()
     provider = FakeProvider([])
     provider.route(LEADER, leader_turns(), hold=hold_leader)
-    provider.route(
-        "WORK-A",
-        [
-            costed(0.6, "", read_file("r1")),
-            costed(0.6, "", read_file("r2")),
-            text_turn("never reached"),
-        ],
-    )
+    route_crossing(provider)
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         assert (
             await on_web(app, "/squad limit site 1") == "squad site limit set to $1.00"
@@ -187,14 +178,7 @@ async def test_the_owner_is_alerted_live_when_the_primary_thread_cannot_record_i
 ) -> None:
     provider = FakeProvider([])
     provider.route(LEADER, leader_turns())
-    provider.route(
-        "WORK-A",
-        [
-            costed(0.6, "", read_file("r1")),
-            costed(0.6, "", read_file("r2")),
-            text_turn("never reached"),
-        ],
-    )
+    route_crossing(provider)
     async with running(tmp_path, sock_path, provider) as (app, device, web):
         for thread in ("web:lead", "web:a"):
             await app.store.ensure_session(thread, "web")
