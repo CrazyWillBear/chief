@@ -71,7 +71,7 @@ def build_squads(
         core.cards.refresh,
     )
     core.manager.set_squads(service)
-    core.cards.set_placer(place)
+    core.cards.set_placer(place, tell)
 
     async def carded_less(thread_key: str) -> bool:
         hooks, timeout = core.hooks.covers(), config.hooks_timeout_seconds
