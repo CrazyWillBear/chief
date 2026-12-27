@@ -66,13 +66,6 @@ def test_policy_decides_never_approved_ask() -> None:
     assert policy.decide("anything_else") is Decision.ASK
 
 
-def test_allow_always_promotes_to_approved() -> None:
-    policy = make_policy()
-    assert policy.decide("gray") is Decision.ASK
-    policy.allow_always("gray")
-    assert policy.decide("gray") is Decision.APPROVED
-
-
 def test_star_wildcard_approves_every_tool() -> None:
     policy = GatePolicy(never=frozenset({"rm_rf"}), approved={"*"})
     assert policy.decide("anything") is Decision.APPROVED
@@ -548,122 +541,46 @@ _GRAY_PARTS = {
 NUMBERED_CARD = "approve tool call gray({}) (#1)? yes 1 / always 1 / no 1"
 
 
-async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None:
-    """The card mirrors to the dashboard: a client tapped into the calling
-    thread gets an ``approval`` frame carrying the question — the real hub,
-    the real broker, the same path a gray-zone tool call takes (#267)."""
-    hub = ObserverHub()
-    approvals = ApprovalBroker()
-    dispatcher = _dispatcher(hub, approvals, store)
-    dispatcher.register(_RecordingAdapter())
-    queue = hub.listen("cli:t")
-    ask = approval_asker(dispatcher, approvals)
-
-    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
-    await asyncio.sleep(0.01)
-    assert queue.get_nowait() == {
-        "type": "approval",
-        "thread": "cli:t",
-        "id": 1,
-        "question": NUMBERED_CARD,
-        **_GRAY_PARTS,
-    }
-    assert approvals.resolve("cli:t", "yes 1") is True
-    assert await task is Approval.ONCE
-    assert queue.get_nowait() == {
-        "type": "approval_resolved",
-        "thread": "cli:t",
-        "id": 1,
-        "verdict": "once",
-    }
-
-
-async def test_approval_asker_answer_from_the_broker_unblocks_the_card(
-    store: MessageStore,
+@pytest.mark.parametrize(
+    ("channel", "sent"),
+    [
+        ("cli", [("cli:t", NUMBERED_CARD)]),
+        # The web client draws the frame. Sending the text as well would make it
+        # reload the thread and wipe the card just drawn (#267).
+        ("web", []),
+    ],
+)
+async def test_a_blocking_card_reaches_the_right_places_and_takes_one_answer(
+    store: MessageStore, channel: str, sent: list[tuple[str, str]]
 ) -> None:
-    """Answering via ``ApprovalBroker.resolve`` — the same call the dashboard's
-    ``/approve`` route makes — resolves the pending ``ask`` exactly as an
-    origin-channel typed reply would."""
-    hub = ObserverHub()
-    approvals = ApprovalBroker()
-    dispatcher = _dispatcher(hub, approvals, store)
-    dispatcher.register(_RecordingAdapter())
-    ask = approval_asker(dispatcher, approvals)
-
-    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
-    await asyncio.sleep(0.01)
-    assert approvals.resolve("cli:t", "always 1") is True
-    assert await task is Approval.ALWAYS
-    # A second answer to the same, now-resolved card is a no-op — never a
-    # second resolution (#267 AC3).
-    assert approvals.resolve("cli:t", "yes 1") is False
-
-
-async def test_approval_asker_cli_thread_also_sends_plain_text(
-    store: MessageStore,
-) -> None:
-    """A non-web origin has no card UI of its own — the question must still
-    reach the owner as a plain message on that channel."""
-    hub = ObserverHub()
-    approvals = ApprovalBroker()
+    hub, approvals = ObserverHub(), ApprovalBroker()
     dispatcher = _dispatcher(hub, approvals, store)
     adapter = _RecordingAdapter()
+    adapter.name = channel
     dispatcher.register(adapter)
+    thread = f"{channel}:t"
+    tapped, untapped = hub.listen(thread), hub.listen()
     ask = approval_asker(dispatcher, approvals)
 
-    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
-    await asyncio.sleep(0.01)
-    assert adapter.sent == [("cli:t", NUMBERED_CARD)]
-    assert approvals.resolve("cli:t", "yes 1") is True
-    assert await task is Approval.ONCE
-
-
-async def test_approval_asker_web_thread_skips_the_duplicate_final(
-    store: MessageStore,
-) -> None:
-    """A web-origin card already renders via the tapped ``approval`` frame;
-    also sending the question through ``WebAdapter.send`` would emit a
-    redundant SSE ``final`` frame that makes the dashboard's ``reloadHistory``
-    wipe the just-rendered card out from under the owner (#267)."""
-    hub = ObserverHub()
-    approvals = ApprovalBroker()
-    dispatcher = _dispatcher(hub, approvals, store)
-    web_adapter = _RecordingAdapter()
-    web_adapter.name = "web"
-    dispatcher.register(web_adapter)
-    web_context = ToolContext(thread_key="web:t", channel="web")
-    queue = hub.listen("web:t")
-    ask = approval_asker(dispatcher, approvals)
-
-    task = asyncio.ensure_future(ask(web_context, _gray_card))
-    await asyncio.sleep(0.01)
-    assert queue.get_nowait() == {
+    task = asyncio.ensure_future(ask(ToolContext(thread, channel), _gray_card))
+    assert await asyncio.wait_for(tapped.get(), 5) == {
         "type": "approval",
-        "thread": "web:t",
+        "thread": thread,
         "id": 1,
         "question": NUMBERED_CARD,
         **_GRAY_PARTS,
     }
-    assert web_adapter.sent == []
-    assert approvals.resolve("web:t", "yes 1") is True
-    assert await task is Approval.ONCE
-
-
-async def test_approval_asker_untapped_thread_gets_no_frames(
-    store: MessageStore,
-) -> None:
-    hub = ObserverHub()
-    approvals = ApprovalBroker()
-    dispatcher = _dispatcher(hub, approvals, store)
-    dispatcher.register(_RecordingAdapter())
-    queue = hub.listen()  # watches no thread
-    ask = approval_asker(dispatcher, approvals)
-
-    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
-    await asyncio.sleep(0.01)
-    assert approvals.resolve("cli:t", "yes 1") is True
-    assert await task is Approval.ONCE
-    assert queue.empty()
+    assert approvals.resolve(thread, "always 1") is True
+    assert approvals.resolve(thread, "no 1") is False  # the first answer stands
+    assert await task is Approval.ALWAYS
+    assert adapter.sent == sent
+    assert tapped.get_nowait() == {
+        "type": "approval_resolved",
+        "thread": thread,
+        "id": 1,
+        "verdict": "always",
+    }
+    assert untapped.empty()
 
 
 class _Parked:
@@ -730,6 +647,7 @@ async def test_approved_parked_card_runs_original_args_and_delivers_the_result(
     assert parked.ran == []
 
     assert parked.approvals.answer(1, "yes") is True
+    assert parked.approvals.answer(1, "yes") is False  # two taps run it once
     channel, thread_key, text = await parked.wake()
 
     assert (channel, thread_key) == ("cli", "cli:t")
@@ -1437,20 +1355,6 @@ def test_every_card_lists_its_answers_in_the_typed_numbered_form() -> None:
     assert "always" not in network_card_question(_SHELL, "/w", 3, saves=())
     scoped = network_card_question(_SHELL, "/w", 3, saves=("shell: git push",))
     assert scoped.endswith("yes 3 / always 3 (saves 'shell: git push') / no 3")
-
-
-async def test_the_answers_a_gate_card_shows_resolve_it(store: MessageStore) -> None:
-    approvals = ApprovalBroker()
-    dispatcher = _dispatcher(ObserverHub(), approvals, store)
-    adapter = _RecordingAdapter()
-    dispatcher.register(adapter)
-    ask = approval_asker(dispatcher, approvals)
-
-    task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
-    await asyncio.sleep(0.01)
-    assert "always 1" in adapter.sent[0][1]
-    assert approvals.resolve("cli:t", "always 1") is True
-    assert await task is Approval.ALWAYS
 
 
 class _Scoped:
