@@ -17,6 +17,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
 from chief.agent.session_tools import register_session_tools
 from chief.agent.silent_tool import register_end_turn_silent_tool
+from chief.agent.squad_link import SquadLink
 from chief.approval_tools import (
     CardOutcomes,
     register_approval_result_tool,
@@ -169,8 +170,12 @@ def register_native_tools(
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
     register_end_turn_silent_tool(registry)
-    register_monitor_tools(registry, monitor_service)
-    register_cron_tools(registry, cron_service, ask=ask)
+
+    def squads() -> SquadLink:
+        return manager.squads  # attached after the tools are registered
+
+    register_monitor_tools(registry, monitor_service, squads)
+    register_cron_tools(registry, cron_service, ask=ask, squads=squads)
     register_file_tools(registry, root, blocked)
     register_shell_tool(registry, shell_service, guards=shell_guards, network=network)
     register_restart_tool(registry, restart_request, audit)
