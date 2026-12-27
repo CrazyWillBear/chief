@@ -77,7 +77,8 @@ def move(frm: str, to: dict[str, Any]) -> Any:
 
 
 def order(rows: str, squads: str = SQUADS) -> list[str]:
-    return call(f"sidebarOrder({rows}, {squads}).map((s) => s.thread)")
+    threads: list[str] = call(f"sidebarOrder({rows}, {squads}).map((s) => s.thread)")
+    return threads
 
 
 def test_a_squad_lists_its_leader_first_then_members_in_join_order() -> None:
