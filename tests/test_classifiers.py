@@ -185,6 +185,34 @@ def test_registry_skips_malformed_definitions(tmp_path: Path) -> None:
     assert registry.get("broken") is None
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        b"---\nname: x\ndescription: d\nlabels: true\n---\nb\n",
+        b"---\nname: x\ndescription: d\nlabels: A\n---\nb\n",
+        b"---\nname: x\ndescription: 2026-13-01\nlabels: [A]\n---\nb\n",
+        b"\xff\xfe\x80",
+        b"no frontmatter",
+        None,  # a directory named like a definition
+    ],
+    ids=["labels-true", "labels-string", "bad-date", "not-utf8", "no-head", "dir"],
+)
+def test_one_bad_file_is_skipped_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, bad: bytes | None
+) -> None:
+    registry = make_classifiers(
+        tmp_path, **{"wake-judge": WAKE_JUDGE, "README": "about\n"}
+    )
+    bad_file = tmp_path / "classifiers" / "a-bad.md"
+    if bad is None:
+        bad_file.mkdir()
+    else:
+        bad_file.write_bytes(bad)
+    assert [d.name for d in registry.scan()] == ["wake-judge"]
+    assert str(bad_file) in caplog.text
+    assert "README.md" not in caplog.text
+
+
 WITH_SCORES = """---
 name: graded
 description: Declares its own label scores.

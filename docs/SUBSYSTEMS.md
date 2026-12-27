@@ -451,7 +451,9 @@ there is no agent-facing tool.** Core services call one by name.
 Monitors are the canonical consumer.
 
 `ClassifierDef` is a frozen dataclass: `name`, `description`, `labels`, `prompt`,
-`model | None`, `scores`, `checks`.
+`model | None`, `scores`, `checks`. A file that cannot be read or parsed (a non-list
+`labels` included) is skipped with a warning naming it; asking for it by name then
+finds nothing, so the screen and auto mode fail closed.
 
 ### The YES/NO YAML trap
 

@@ -19,6 +19,7 @@ def test_empty_frontmatter_is_an_empty_mapping() -> None:
         ("no head", "missing"),
         ("---\nname: x\n", "closing"),
         ("---\n[unclosed\n---\nbody", "valid yaml"),
+        ("---\nwhen: 2026-13-01\n---\nbody", "valid yaml"),
         ("---\njust a string\n---\nbody", "mapping"),
     ],
 )
