@@ -5,6 +5,8 @@ import json
 import time
 from pathlib import Path
 
+import pytest
+
 from chief.audit import AuditLog
 from chief.config import ConfigError
 from chief.provider.base import ToolCall
@@ -138,6 +140,29 @@ async def test_restart_controller_drains_active_turns_before_firing() -> None:
     controller.leave_turn()
     await asyncio.wait_for(fire, 1)
     assert fired == [True]
+
+
+async def test_restart_controller_fires_once_for_turns_that_end_together() -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    await controller.enter_turn()
+    controller.request()
+    fires = [asyncio.create_task(controller.fire_if_requested()) for _ in range(2)]
+    await asyncio.sleep(0)  # both are draining
+    controller.leave_turn()
+    await asyncio.wait_for(asyncio.gather(*fires), 1)
+    assert fired == [True]
+
+
+async def test_restart_controller_admits_turns_again_when_the_exec_fails() -> None:
+    def failing_exec() -> None:
+        raise OSError("exec failed")
+
+    controller = RestartController(failing_exec)
+    controller.request()
+    with pytest.raises(OSError, match="exec failed"):
+        await controller.fire_if_requested()
+    await asyncio.wait_for(controller.enter_turn(), 1)
 
 
 async def test_restart_controller_holds_new_turns_once_requested() -> None:

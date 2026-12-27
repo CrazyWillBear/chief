@@ -6,7 +6,8 @@ the turn path stays focused on assembling and running turns.
 ``NullGate`` is the no-op used by tests and non-daemon runs.
 """
 
-from typing import Protocol
+from types import TracebackType
+from typing import Protocol, Self
 
 
 class RestartGate(Protocol):
@@ -39,6 +40,44 @@ class RestartBoundary(Protocol):
 
     async def fire_if_requested(self) -> None:
         """Restart now if one is pending."""
+
+
+class RestartAfter:
+    """Async context that fires a pending restart once the turn inside it is over.
+
+    A turn that raises an ``Exception`` still fires it, and the error propagates;
+    a cancelled one does not.
+    """
+
+    def __init__(self, restart: RestartBoundary | None) -> None:
+        """Set up the context.
+
+        Args:
+            restart: The boundary to fire; None fires nothing.
+        """
+        self._restart = restart
+
+    def skip(self) -> None:
+        """Leave the restart to another turn."""
+        self._restart = None
+
+    async def __aenter__(self) -> Self:
+        """Start the turn."""
+        return self
+
+    async def __aexit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Fire the restart unless the turn was cancelled."""
+        # A request holds every new turn, so an error must not leave it unfired.
+        # A cancel is the daemon going down, which restarts nothing.
+        if self._restart is not None and (
+            error is None or isinstance(error, Exception)
+        ):
+            await self._restart.fire_if_requested()
 
 
 class NullGate:

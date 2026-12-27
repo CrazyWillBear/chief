@@ -156,7 +156,8 @@ additionally early-returns on `sender == "owner"` to avoid double-waking.
    a command.
 4. Owner → `_publish`.
 5. `_run_turn`.
-6. `fire_restart and restart` → `fire_if_requested()`, after the reply is sent.
+6. `fire_restart and restart` → `fire_if_requested()`, after the reply is sent,
+   or once the turn or its send has failed (a cancel never fires it).
    iMessage passes `fire_restart=False` and fires in its own worker instead.
 
 `Dispatcher.deliver_outcome` is how a parked approval's outcome reaches its

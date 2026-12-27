@@ -15,7 +15,12 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from chief.adapters.base import Message
-from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
+from chief.agent.restart_gate import (
+    NullTicket,
+    RestartAfter,
+    RestartBoundary,
+    TurnTicket,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,11 +77,14 @@ class ThreadFifo:
         while True:
             message, ticket = await queue.get()
             try:
-                await self._handle(message, ticket)
-                if self._restart is not None:
-                    await self._restart.fire_if_requested()
+                async with RestartAfter(self._restart):
+                    try:
+                        await self._handle(message, ticket)
+                    except Exception:
+                        # Logged in here: the restart ends the process.
+                        logger.exception("imessage turn failed for %s", thread_key)
             except Exception:
-                logger.exception("imessage turn failed for %s", thread_key)
+                logger.exception("restart failed after a turn on %s", thread_key)
             finally:
                 queue.task_done()
 

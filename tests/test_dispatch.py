@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import Adapter, Message
 from chief.agent.compaction import Compactor
 from chief.agent.manager import SessionManager
+from chief.agent.restart_gate import NullTicket
 from chief.approval_tools import outcome_pair
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.budget import Budget
@@ -36,7 +38,7 @@ from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
-from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
+from tests.fakes import CapturingAdapter, FakeProvider, Turn, text_turn, tool_turn
 from tests.restart.test_inflight import boot
 
 
@@ -67,6 +69,30 @@ def make_manager(
         system_prompt="s",
         max_concurrent=4,
         budget=budget,
+    )
+
+
+def make_restarting_manager(
+    controller: RestartController, store: MessageStore, *turns: Turn
+) -> SessionManager:
+    """A manager whose first turn calls ``restart``; ``turns`` script the rest."""
+    registry = ToolRegistry()
+
+    async def fake_restart() -> str:
+        controller.request()
+        return "restarting"
+
+    registry.register(
+        Tool(ToolSpec(name="restart", description="", parameters={}), fake_restart)
+    )
+    return SessionManager(
+        provider=FakeProvider([tool_turn("restart", {}), *turns]),
+        tools_factory=lambda thread, channel: registry,
+        store=store,
+        default_model="m",
+        system_prompt="s",
+        max_concurrent=4,
+        restart_gate=controller,
     )
 
 
@@ -149,26 +175,10 @@ async def test_restart_turn_fires_restart_after_reply_sent(
     fired: list[list[tuple[str, str]]] = []
     controller = RestartController(lambda: fired.append(list(adapter.sent)))
 
-    registry = ToolRegistry()
-
-    async def fake_restart() -> str:
-        controller.request()
-        return "restarting"
-
-    registry.register(
-        Tool(ToolSpec(name="restart", description="", parameters={}), fake_restart)
+    dispatcher = Dispatcher(
+        make_restarting_manager(controller, store, text_turn("done")),
+        restart=controller,
     )
-    provider = FakeProvider([tool_turn("restart", {}), text_turn("done")])
-    manager = SessionManager(
-        provider=provider,
-        tools_factory=lambda thread, channel: registry,
-        store=store,
-        default_model="m",
-        system_prompt="s",
-        max_concurrent=4,
-        restart_gate=controller,
-    )
-    dispatcher = Dispatcher(manager, restart=controller)
     dispatcher.register(adapter)
 
     await dispatcher.handle(owner_message("restart please"))
@@ -552,25 +562,10 @@ async def test_a_restart_requested_during_an_outcome_turn_fires(
 ) -> None:
     fired: list[bool] = []
     controller = RestartController(lambda: fired.append(True))
-    registry = ToolRegistry()
-
-    async def fake_restart() -> str:
-        controller.request()
-        return "restarting"
-
-    registry.register(
-        Tool(ToolSpec(name="restart", description="", parameters={}), fake_restart)
+    dispatcher = Dispatcher(
+        make_restarting_manager(controller, store, text_turn("done")),
+        restart=controller,
     )
-    manager = SessionManager(
-        provider=FakeProvider([tool_turn("restart", {}), text_turn("done")]),
-        tools_factory=lambda thread, channel: registry,
-        store=store,
-        default_model="m",
-        system_prompt="s",
-        max_concurrent=4,
-        restart_gate=controller,
-    )
-    dispatcher = Dispatcher(manager, restart=controller)
     dispatcher.register(RecordingAdapter())
 
     await dispatcher.deliver_outcome("cli", "cli:t", _outcome())
@@ -616,6 +611,96 @@ async def test_a_finished_outcome_leaves_no_record(
 class FailingSend(RecordingAdapter):
     async def send(self, thread_key: str, text: str) -> None:
         raise RuntimeError("send failed")
+
+
+class HangingSend(RecordingAdapter):
+    def __init__(self) -> None:
+        super().__init__()
+        self.sending = asyncio.Event()
+
+    async def send(self, thread_key: str, text: str) -> None:
+        self.sending.set()
+        await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        lambda d: d.handle(owner_message("update", sender="system")),
+        lambda d: d.deliver_outcome("cli", "cli:t", _outcome()),
+        lambda d: d.replay(owner_message("update"), NullTicket()),
+    ],
+    ids=["handle", "owed", "replay"],
+)
+async def test_a_failed_send_still_fires_the_pending_restart_once(
+    store: MessageStore,
+    caplog: pytest.LogCaptureFixture,
+    run: Callable[[Dispatcher], Awaitable[None]],
+) -> None:
+    logged_at_exec: list[bool] = []
+    controller = RestartController(
+        lambda: logged_at_exec.append("send failed" in caplog.text)
+    )
+    dispatcher = Dispatcher(
+        make_restarting_manager(
+            controller, store, text_turn("restarting"), text_turn("hello")
+        ),
+        restart=controller,
+    )
+    dispatcher.register(FailingSend())
+    other = CapturingAdapter("other")
+    dispatcher.register(other)
+
+    with pytest.raises(RuntimeError, match="send failed"):
+        await run(dispatcher)
+    # The exec ends the process, so no caller could log the error after it.
+    assert logged_at_exec == [True]
+
+    await asyncio.wait_for(
+        dispatcher.handle(Message("other", "owner", "other:x", "hi")), 3
+    )
+    assert other.sent == [("other:x", "hello")]
+    assert len(logged_at_exec) == 1
+
+
+async def test_a_cancelled_turn_leaves_its_restart_unfired(
+    store: MessageStore,
+) -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    dispatcher = Dispatcher(
+        make_restarting_manager(controller, store, text_turn("restarting")),
+        restart=controller,
+    )
+    adapter = HangingSend()
+    dispatcher.register(adapter)
+    turn = asyncio.create_task(dispatcher.handle(owner_message("update")))
+    await asyncio.wait_for(adapter.sending.wait(), 3)
+
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+
+    assert fired == []
+
+
+async def test_a_failed_turn_leaves_the_restart_to_a_caller_that_fires_it(
+    store: MessageStore,
+) -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    dispatcher = Dispatcher(
+        make_restarting_manager(controller, store, text_turn("restarting")),
+        restart=controller,
+    )
+    dispatcher.register(FailingSend())
+
+    with pytest.raises(RuntimeError, match="send failed"):
+        await dispatcher.handle(owner_message("update"), fire_restart=False)
+    assert fired == []
+
+    await controller.fire_if_requested()  # still pending
+    assert fired == [True]
 
 
 async def test_a_failed_outcome_turn_ends_its_record(

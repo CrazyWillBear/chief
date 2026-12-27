@@ -61,7 +61,12 @@ from typing import Any, Protocol
 from chief.adapters.base import OWNER, SYSTEM, TURN_SENDERS, Adapter, Message, Requeue
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
-from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
+from chief.agent.restart_gate import (
+    NullTicket,
+    RestartAfter,
+    RestartBoundary,
+    TurnTicket,
+)
 from chief.agent.session import Session
 from chief.agent.text_owner import only_text_owner
 from chief.approvals import ApprovalBroker
@@ -441,8 +446,9 @@ class Dispatcher:
         """Run one turn for an inbound message and send the reply back.
 
         A ``restart`` call asks for the exec mid-turn; the execv fires here,
-        after the reply is sent, so it's never lost. Every outcome but a cancel
-        (the daemon going down) ends the message's in-flight record.
+        after the reply is sent, so it's never lost, or once the turn or its send
+        has failed. Every outcome but a cancel (the daemon going down) ends the
+        message's in-flight record.
 
         Args:
             message: The inbound message.
@@ -453,13 +459,12 @@ class Dispatcher:
                 iMessage FIFO, at enqueue); otherwise it is recorded here.
         """
         ticket = ticket or self.track(message)
-        try:
-            await self._route(message, ticket)
-        except Exception:
-            ticket.done()
-            raise
-        if fire_restart and self._restart is not None:
-            await self._restart.fire_if_requested()
+        async with RestartAfter(self._restart if fire_restart else None):
+            try:
+                await self._route(message, ticket)
+            except Exception:
+                ticket.done()
+                raise
 
     async def deliver_outcome(
         self, channel: str, thread_key: str, pair: list[dict[str, Any]]
@@ -588,13 +593,14 @@ class Dispatcher:
         resume: bool = False,
     ) -> None:
         """Run the turn an outcome or mail is owed, then any restart it left due."""
-        ran = await self._ended(
-            message, ticket, outcome=True, resume=resume, session=session
-        )
-        # With nothing left to run, another turn took it and may still be sending
-        # its reply; that turn fires the restart once the reply is out.
-        if ran and self._restart is not None:
-            await self._restart.fire_if_requested()
+        async with RestartAfter(self._restart) as restart:
+            ran = await self._ended(
+                message, ticket, outcome=True, resume=resume, session=session
+            )
+            # With nothing left to run, another turn took it and may still be sending
+            # its reply; that turn fires the restart once the reply is out.
+            if not ran:
+                restart.skip()
 
     async def replay(self, message: Message, ticket: TurnTicket) -> None:
         """Run a message a death killed (see ``chief.restart.resume``).
@@ -614,15 +620,14 @@ class Dispatcher:
             )
             ticket.done()
             return
-        if message.sender != OWNER and not message.text:
-            # A recorded outcome or mail wake: what it is about is stored (or
-            # never was) and the turn it owes never ran; nothing else is ever
-            # recorded with no text.
-            await self._ended(message, ticket, outcome=True, resume=True)
-        elif (routed := await self._command(message, ticket)) is not None:
-            await self._ended(*routed)
-        if self._restart is not None:
-            await self._restart.fire_if_requested()
+        async with RestartAfter(self._restart):
+            if message.sender != OWNER and not message.text:
+                # A recorded outcome or mail wake: what it is about is stored (or
+                # never was) and the turn it owes never ran; nothing else is ever
+                # recorded with no text.
+                await self._ended(message, ticket, outcome=True, resume=True)
+            elif (routed := await self._command(message, ticket)) is not None:
+                await self._ended(*routed)
 
     async def _route(self, message: Message, ticket: TurnTicket) -> None:
         if self.resolve_approval(message):

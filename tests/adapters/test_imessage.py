@@ -21,11 +21,17 @@ from chief.agent.squad_link import NoSquads
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.dispatch import Dispatcher
 from chief.persistence.store import MessageStore
+from chief.provider.base import ProviderError
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import CapturingAdapter, FakeProvider, text_turn
 from tests.restart.test_inflight import leftovers, make_dispatcher, msg
-from tests.test_dispatch import make_manager
+from tests.test_dispatch import (
+    FailingSend,
+    HangingSend,
+    make_manager,
+    make_restarting_manager,
+)
 
 OWNER = "+15550001111"
 CHIEF = "chief@example.com"  # chief's own Apple ID handle (dedicated mode)
@@ -638,6 +644,101 @@ async def test_restart_row_saves_cursor_before_restart_no_double_send(
     await reborn.poll_once()
     await reborn.drain()
     assert [m.text for m in harness.delivered] == ["restart please"]
+
+
+def restarting_harness(
+    tmp_path: Path, store: MessageStore, restart: Callable[[], None]
+) -> tuple[Harness, Dispatcher]:
+    """The real dispatcher behind the FIFO; the first turn asks for a restart.
+
+    It then fails, as chief itself texts the owner's thread only its own notices.
+    """
+    harness = Harness(tmp_path)
+    harness.dedicated = True
+    harness.restart = controller = RestartController(restart)
+    dispatcher = Dispatcher(
+        make_restarting_manager(
+            controller, store, ProviderError("proxy down"), text_turn("hello")
+        ),
+        restart=controller,
+    )
+    harness.on_deliver = lambda message: dispatcher.handle(message, fire_restart=False)
+    harness.store.add_message(OWNER, "update", chat=OWNER)
+    return harness, dispatcher
+
+
+async def test_a_failed_send_still_fires_the_pending_restart_once(
+    tmp_path: Path, store: MessageStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    logged_at_exec: list[bool] = []
+    harness, dispatcher = restarting_harness(
+        tmp_path,
+        store,
+        lambda: logged_at_exec.append(
+            f"imessage turn failed for {OWNER}" in caplog.text
+            and "send failed" in caplog.text
+        ),
+    )
+    failing = FailingSend()
+    failing.name = "imessage"
+    dispatcher.register(failing)
+    adapter = harness.adapter()
+    await adapter.poll_once()
+    await asyncio.wait_for(adapter.drain(), 3)
+    assert logged_at_exec == [True]
+
+    other = CapturingAdapter("other")
+    dispatcher.register(other)
+    await asyncio.wait_for(
+        dispatcher.handle(Message("other", "owner", "other:x", "hi")), 3
+    )
+    await adapter.stop()
+    assert other.sent == [("other:x", "hello")]
+    assert len(logged_at_exec) == 1
+
+
+async def test_stopping_mid_turn_leaves_its_restart_unfired(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    fired: list[bool] = []
+    harness, dispatcher = restarting_harness(
+        tmp_path, store, lambda: fired.append(True)
+    )
+    hanging = HangingSend()
+    hanging.name = "imessage"
+    dispatcher.register(hanging)
+    adapter = harness.adapter()
+    await adapter.poll_once()
+    await asyncio.wait_for(hanging.sending.wait(), 3)
+
+    await adapter.stop()
+
+    assert fired == []
+
+
+async def test_a_restart_that_fails_leaves_the_worker_running(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    harness.dedicated = True
+
+    def failing_exec() -> None:
+        raise OSError("exec failed")
+
+    harness.restart = controller = RestartController(failing_exec)
+
+    async def request_restart(message: Message) -> None:
+        controller.request()
+
+    harness.on_deliver = request_restart
+    adapter = harness.adapter()
+    for text in ("first", "second"):
+        harness.store.add_message(OWNER, text, chat=OWNER)
+        await adapter.poll_once()
+        await asyncio.wait_for(adapter.drain(), 3)
+    await adapter.stop()
+
+    assert [m.text for m in harness.delivered] == ["first", "second"]
 
 
 async def test_slow_thread_does_not_block_other_thread(tmp_path: Path) -> None:
