@@ -800,12 +800,16 @@ class _SlowLookup(NoSquads):
 
 
 async def _behind_a_running_turn(
-    provider: FakeProvider, store: MessageStore, squads: _SlowLookup, bus: EventBus
+    provider: FakeProvider,
+    store: MessageStore,
+    squads: _SlowLookup,
+    bus: EventBus,
+    inflight: InflightLog | None = None,
 ) -> tuple[Dispatcher, RecordingAdapter, asyncio.Task[None], asyncio.Task[None]]:
     """Send "urgent" behind a turn held at the model, up to its squad lookup."""
     provider.gate = asyncio.Event()
     manager = make_manager(provider, store)
-    dispatcher = Dispatcher(manager, bus=bus)
+    dispatcher = Dispatcher(manager, bus=bus, inflight=inflight)
     adapter = RecordingAdapter()
     dispatcher.register(adapter)
     running = asyncio.create_task(dispatcher.handle(owner_message("start")))
@@ -916,3 +920,42 @@ async def test_a_message_refused_after_it_was_sent_now_never_runs_if_untaken(
         "not sent: write to its leader",
         "woken",
     ]
+
+
+async def test_a_lookup_that_fails_after_send_now_does_not_lose_the_message(
+    store: MessageStore,
+) -> None:
+    """The turn that had it dies, so its own turn is the only one left to run it."""
+    provider = FakeProvider([ProviderError("down"), text_turn("ran")])
+    squads = _SlowLookup(OSError("disk I/O error"))
+    dispatcher, adapter, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    squads.release.set()  # the lookup fails while the running turn has the message
+    assert provider.gate is not None
+    provider.gate.set()
+    await asyncio.gather(running, urgent)
+
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "urgent"]
+    assert adapter.sent[-1] == ("cli:t", "ran")
+
+
+async def test_a_message_sent_now_is_replayed_if_chief_stops_during_its_lookup(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("never")])
+    dispatcher, _, running, urgent = await _behind_a_running_turn(
+        provider, store, _SlowLookup(), EventBus(), InflightLog(tmp_path)
+    )
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    urgent.cancel()
+    running.cancel()
+    await asyncio.gather(running, urgent, return_exceptions=True)
+
+    assert urgent.cancelled()
+    held = InflightLog(tmp_path).take_interrupted()
+    assert [turn.text for turn in held] == ["start", "urgent"]

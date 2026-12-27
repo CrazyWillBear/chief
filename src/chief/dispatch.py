@@ -667,9 +667,12 @@ class Dispatcher:
                 queued.refusal = await self._manager.squads.view_only(
                     message.thread_key
                 )
-            except BaseException:
-                self._leave(queued)
-                raise
+            except BaseException as exc:
+                if queued.waiting or not isinstance(exc, Exception):
+                    self._leave(queued)
+                    raise
+                # A running turn has it, and may still hand it back to be run.
+                logger.exception("squad lookup failed for %s", message.thread_key)
             # One that a running turn already has is refused only if it comes back.
             if queued.refusal and queued.waiting:
                 self._leave(queued)
