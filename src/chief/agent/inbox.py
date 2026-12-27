@@ -45,6 +45,20 @@ async def _no_mail() -> list[PeerMessageRow]:
     return []
 
 
+def mail_message(row: PeerMessageRow) -> dict[str, Any]:
+    """Build the user message a transcript holds for a saved message.
+
+    Args:
+        row: The saved message.
+    """
+    return {
+        **user_message(
+            row.text, row.created_at, sender=row.sender_label, injected=True
+        ),
+        MAIL_ID_KEY: row.id,
+    }
+
+
 class Injections(Protocol):
     """What the tool loop needs of an inbox (:class:`Inbox` satisfies it)."""
 
@@ -175,15 +189,7 @@ class Inbox:
         self._mail_read.update(read)
         for mail_id in (*noted, *read):
             self._mail.pop(mail_id, None)
-        return [
-            {
-                **user_message(
-                    row.text, row.created_at, sender=row.sender_label, injected=True
-                ),
-                MAIL_ID_KEY: row.id,
-            }
-            for row in rows
-        ]
+        return [mail_message(row) for row in rows]
 
     def committed(self) -> None:
         """Fire the stored hook of every message taken so far."""
