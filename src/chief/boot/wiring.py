@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.routing import Route
 
 from chief.adapters.imessage import IMessageAdapter
 from chief.adapters.socket import SocketAdapter
@@ -227,6 +228,7 @@ def build_adapters(
     commands: CommandSet,
     approvals: ApprovalBroker,
     broker: OAuthBroker,
+    squad_routes: list[Route],
     shell_problem: str | None = None,
 ) -> Adapters:
     """Register the socket, darwin-gated iMessage and web adapters, and the web server.
@@ -238,6 +240,7 @@ def build_adapters(
         commands: Command set whose palette feeds the web UI.
         approvals: Broker the web UI answers cards through.
         broker: OAuth broker for the web UI's MCP logins.
+        squad_routes: The web sidebar's squad routes.
         shell_problem: Why the shell is unsandboxed (None = sandboxed), for
             the web sidebar.
 
@@ -290,6 +293,7 @@ def build_adapters(
             config.imessage_owner_handles,
             broker,
             shell_problem,
+            squad_routes,
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)
     return Adapters(socket_adapter, imessage_adapter, web_adapter, web_server)

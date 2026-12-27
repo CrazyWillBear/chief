@@ -326,7 +326,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
-    squads = build_squads(
+    squads, squad_routes = build_squads(
         core, config, factory, peers.router, primary[1], model_aliases
     )
     commands.register("squad", squads.handle)
@@ -337,7 +337,14 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         config, core, commands, gate.audit, mcp_servers
     )
     adapters = build_adapters(
-        config, core, store, commands, gate.approvals, broker, sandbox.problem
+        config,
+        core,
+        store,
+        commands,
+        gate.approvals,
+        broker,
+        squad_routes,
+        sandbox.problem,
     )
 
     async def tell_owner(text: str) -> None:
