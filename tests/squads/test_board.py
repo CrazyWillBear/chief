@@ -14,9 +14,9 @@ from chief.squads.board import PAGE_POSTS, POST_CHARS, Board, mentioned
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
 from chief.squads.text import SquadError
-from tests.squads.test_service import manager, squads, told
+from tests.squads.test_service import manager, squads, told, woken
 
-__all__ = ["manager", "squads", "told"]  # the service fixtures
+__all__ = ["manager", "squads", "told", "woken"]  # the service fixtures
 
 LEAD, A, B, SPACED = "web:lead", "web:a", "web:b", "web:a team"
 SITE = Squad(1, "site", LEAD, False, "1@x", {A: False, B: False, SPACED: False})

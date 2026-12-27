@@ -1,5 +1,6 @@
 """Each squad's shared folder, which its sessions write with no card."""
 
+import logging
 import re
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from chief.provider.base import ToolCall
 from chief.tools.nofollow import real_path
 
 SHARED_DIR = Path("data/squads")
+logger = logging.getLogger(__name__)
 
 
 def _folder_name(squad_key: str) -> str:
@@ -23,6 +25,19 @@ def shared_dir(squad_key: str) -> Path:
         squad_key: The squad's ``Squad.key``.
     """
     return chief_home() / SHARED_DIR / _folder_name(squad_key)
+
+
+def make_shared_dir(squad_key: str) -> None:
+    """Make a squad's shared folder; a failure only logs.
+
+    Args:
+        squad_key: The squad's ``Squad.key``.
+    """
+    folder = shared_dir(squad_key)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:  # a write there makes it too, or shows the agent why not
+        logger.exception("could not make squad folder %s", folder)
 
 
 def in_shared_folder(seat: SquadSeat | None, call: ToolCall) -> bool:

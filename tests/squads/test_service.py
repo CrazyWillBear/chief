@@ -23,10 +23,16 @@ HANDLE = "+15550000001"
 STRANGER = "+15559990000"
 GROUP = "0123456789abcdef0123456789abcdef"
 Told = list[tuple[str, str, str]]
+Woken = list[tuple[str, str]]
 
 
 @pytest.fixture
 def told() -> Told:
+    return []
+
+
+@pytest.fixture
+def woken() -> Woken:
     return []
 
 
@@ -56,6 +62,7 @@ def make_service(
     engine: AsyncEngine,
     manager: SessionManager,
     told: Told,
+    woken: Woken,
     primary: str = "web:main",
     on_change: Callable[[], Awaitable[None]] = no_change,
 ) -> SquadService:
@@ -70,14 +77,17 @@ def make_service(
         frozenset({"opus"}),
         tell,
         on_change,
+        lambda channel, thread_key: woken.append((channel, thread_key)),
     )
     manager.set_squads(service)
     return service
 
 
 @pytest.fixture
-def squads(engine: AsyncEngine, manager: SessionManager, told: Told) -> SquadService:
-    return make_service(engine, manager, told)
+def squads(
+    engine: AsyncEngine, manager: SessionManager, told: Told, woken: Woken
+) -> SquadService:
+    return make_service(engine, manager, told, woken)
 
 
 async def state(squads: SquadService) -> dict[str, tuple[str, list[str]]]:
@@ -344,7 +354,7 @@ async def test_web_main_is_never_counted_as_made_for_a_squad(
     engine: AsyncEngine, manager: SessionManager, told: Told
 ) -> None:
     # With an iMessage primary, web:main is an ordinary chat that may not exist yet.
-    squads = make_service(engine, manager, told, primary=HANDLE)
+    squads = make_service(engine, manager, told, [], primary=HANDLE)
     assert await manager.delete("web:main")
     await squads.create("site", "lead")
     await squads.add("site", "main")
@@ -411,7 +421,7 @@ async def test_every_change_is_announced_once_it_is_stored_and_unlocked(
     async def record() -> None:
         seen.append(await state(service))
 
-    service = make_service(engine, manager, told, on_change=record)
+    service = make_service(engine, manager, told, [], on_change=record)
     await service.create("site", "lead")
     await service.add("site", "a")
     await service.add("site", "b")
@@ -445,7 +455,7 @@ async def test_what_hears_of_a_change_may_change_squads_itself(
             grouped.append(await service.grouped())
             await service.create("second", "b")
 
-    service = make_service(engine, manager, told, on_change=on_change)
+    service = make_service(engine, manager, told, [], on_change=on_change)
     async with asyncio.timeout(5):
         await service.create("first", "a")
     assert set(await state(service)) == {"first", "second"}
@@ -566,3 +576,18 @@ async def test_leaving_while_promoting_the_only_member_leaves_a_leader_only_squa
     await squads.add("site", "a")
     await squads.set_leader("site", "a", leaving=True)
     assert await state(squads) == {"site": ("web:a", [])}
+
+
+async def test_only_the_members_of_a_stopped_squad_are_held(
+    engine: AsyncEngine, squads: SquadService
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "b")
+    [site] = await squads.all()
+    await SquadStore(make_session_factory(engine)).set_stopped(site.id, True)
+    assert await squads.stopped("web:a")
+    assert not await squads.stopped("web:lead")
+    assert not await squads.stopped("web:other")
+    await squads.remove("site", "a")
+    assert not await squads.stopped("web:a")

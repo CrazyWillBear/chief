@@ -103,7 +103,8 @@ SPAWN_PASSES: dict[str, Any] = {"typesafe_screen_tools": ("shell", "mcp_*")}
 async def until(predicate: Any) -> None:
     async def loop() -> None:
         while not predicate():
-            await asyncio.sleep(0)
+            # Not 0: spinning starves the database's worker thread.
+            await asyncio.sleep(0.001)
 
     await asyncio.wait_for(loop(), timeout=5)
 

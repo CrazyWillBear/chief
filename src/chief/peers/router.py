@@ -231,7 +231,7 @@ class PeerRouter:
         """Note a stored message with the receiver's running turn, or wake it."""
 
         def wake() -> None:
-            self._wake_later(channel, thread_key)
+            self.wake_later(channel, thread_key)
 
         # Never awaits: a turn that closes its inbox either hands the message
         # back to ``wake`` or refuses it, so one of the two runs.
@@ -242,13 +242,15 @@ class PeerRouter:
     async def wake_unread(self) -> None:
         """Wake every session with unread mail (once, at boot)."""
         for thread_key, channel in await self._store.unread_threads():
-            self._wake_later(channel, thread_key)
+            self.wake_later(channel, thread_key)
 
-    def _wake_later(self, channel: str, thread_key: str) -> None:
-        """Wake a receiver as a tracked background task."""
+    def wake_later(
+        self, channel: str, thread_key: str, wake: WakeMail | None = None
+    ) -> None:
+        """Run a wake (the router's mail wake by default) as a tracked task."""
         if self._closed:  # going down: the next boot wakes it
             return
-        task = asyncio.ensure_future(self._wake(channel, thread_key))
+        task = asyncio.ensure_future((wake or self._wake)(channel, thread_key))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 

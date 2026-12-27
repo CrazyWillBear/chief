@@ -26,6 +26,7 @@ class Squad:
         key: Its identity, which no other squad ever gets.
         members: Each member's thread key, in join order, mapped to whether its
             session was created for the squad.
+        stopped: Whether ``/squad stop`` holds its members (not its leader).
     """
 
     id: int
@@ -34,12 +35,20 @@ class Squad:
     leader_made: bool
     key: str
     members: dict[str, bool] = field(default_factory=dict)
+    stopped: bool = False
 
 
 def _squad(row: SquadRow) -> Squad:
     # SQLite drops the zone, so a row just made must be written without it too.
     created = row.created_at.replace(tzinfo=None).isoformat()
-    return Squad(row.id, row.name, row.leader, row.leader_made, f"{row.id}@{created}")
+    return Squad(
+        row.id,
+        row.name,
+        row.leader,
+        row.leader_made,
+        f"{row.id}@{created}",
+        stopped=bool(row.stopped),
+    )
 
 
 async def leave(db: AsyncSession, thread_key: str) -> None:
@@ -213,6 +222,20 @@ class SquadStore:
                 update(SquadRow)
                 .where(SquadRow.id == squad.id)
                 .values(leader=leader, leader_made=made)
+            )
+            await db.commit()
+        self._changed()
+
+    async def set_stopped(self, squad_id: int, stopped: bool) -> None:
+        """Hold a squad's members, or let them run again.
+
+        Args:
+            squad_id: The squad.
+            stopped: Whether its members are held.
+        """
+        async with self._factory() as db:
+            await db.execute(
+                update(SquadRow).where(SquadRow.id == squad_id).values(stopped=stopped)
             )
             await db.commit()
         self._changed()

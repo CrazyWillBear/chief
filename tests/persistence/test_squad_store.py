@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.persistence.db import make_session_factory
+from chief.persistence.models import SquadRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 
@@ -18,6 +19,30 @@ async def test_a_new_squad_has_no_members_and_persists(squads: SquadStore) -> No
     assert await squads.all() == [squad]
     assert (squad.name, squad.leader, squad.leader_made) == ("site", "web:lead", True)
     assert squad.members == {}
+
+
+async def test_a_new_squad_is_running_and_stopped_round_trips(
+    squads: SquadStore,
+) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    assert squad.stopped is False
+    await squads.set_stopped(squad.id, True)
+    [stored] = await squads.all()
+    assert stored.stopped is True
+    await squads.set_stopped(squad.id, False)
+    [stored] = await squads.all()
+    assert stored.stopped is False
+
+
+async def test_a_squad_from_before_the_stopped_column_is_running(
+    engine: AsyncEngine, squads: SquadStore
+) -> None:
+    # _reconcile_columns adds the column as NULL to an existing squads table.
+    async with make_session_factory(engine)() as db:
+        db.add(SquadRow(name="old", leader="web:lead", leader_made=False, stopped=None))
+        await db.commit()
+    [squad] = await squads.all()
+    assert squad.stopped is False
 
 
 async def test_members_keep_their_join_order_and_made_mark(squads: SquadStore) -> None:

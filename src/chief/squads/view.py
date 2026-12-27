@@ -81,6 +81,15 @@ class SquadView:
         squads = await self._store.all()
         return {member: s.leader for s in squads for member in s.members}
 
+    async def stopped(self, thread_key: str) -> bool:
+        """Whether a thread is held by a stopped squad: a member, not its leader.
+
+        Args:
+            thread_key: The thread whose turn is about to make a model call.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        return squad is not None and squad.stopped and thread_key != squad.leader
+
     async def block(self, thread_key: str) -> str:
         """Describe a thread's squad for its system prompt.
 

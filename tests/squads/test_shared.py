@@ -10,9 +10,9 @@ from chief.hooks.context import SquadSeat
 from chief.provider.base import ToolCall
 from chief.squads.service import SquadService
 from chief.squads.shared import in_shared_folder, shared_dir
-from tests.squads.test_service import manager, squads, told
+from tests.squads.test_service import manager, squads, told, woken
 
-__all__ = ["manager", "squads", "told"]  # the service fixtures
+__all__ = ["manager", "squads", "told", "woken"]  # the service fixtures
 
 SEAT = SquadSeat("1@2026-12-27T03:37:20.000001", "site", "web:lead")
 

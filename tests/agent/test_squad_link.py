@@ -20,6 +20,9 @@ MEMBERS = frozenset({"web:a", "web:c"})
 class Link(NoSquads):
     text = "BLOCK-ONE"
 
+    def __init__(self) -> None:
+        self.held: set[str] = set()
+
     @asynccontextmanager
     async def deleting(self, thread_key: str) -> AsyncIterator[None]:
         if thread_key == "web:lead":
@@ -34,6 +37,9 @@ class Link(NoSquads):
 
     async def is_member(self, thread_key: str) -> bool:
         return thread_key in MEMBERS
+
+    async def stopped(self, thread_key: str) -> bool:
+        return thread_key in self.held
 
 
 def make_manager(
@@ -172,3 +178,19 @@ async def test_current_tool_clears_when_a_turn_is_cancelled_mid_call(
     with pytest.raises(asyncio.CancelledError):
         await turn
     assert session.current_tool is None
+
+
+async def test_a_fresh_schedule_leaves_a_stopped_members_transcript(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store, FakeProvider([]))
+    link = Link()
+    link.held.add("web:a")
+    manager.set_squads(link)
+    for thread in ("web:a", "web:b"):
+        await store.append(thread, [{"role": "user", "content": "old"}])
+
+    assert await manager.refresh("web:a") is False
+    assert await store.load("web:a") == [{"role": "user", "content": "old"}]
+    assert await manager.refresh("web:b") is True
+    assert await store.load("web:b") == []

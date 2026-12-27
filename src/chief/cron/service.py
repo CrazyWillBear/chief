@@ -248,7 +248,7 @@ class CronService:
             return
         if not await self._clear_session(schedule.wake_thread):
             logger.warning(
-                "schedule %s: %s is mid-turn, firing without a refresh",
+                "schedule %s: %s is busy or stopped, firing without a refresh",
                 schedule.id,
                 schedule.wake_thread,
             )

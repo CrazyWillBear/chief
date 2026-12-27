@@ -1,0 +1,196 @@
+"""Stopping and resuming a squad: members held, leader told, members woken."""
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from chief.agent.manager import SessionManager
+from chief.persistence.db import make_session_factory
+from chief.persistence.squads import SquadStore
+from chief.squads.service import SquadService
+from chief.squads.stopping import SquadStops
+from chief.squads.text import SquadError
+from tests.squads.test_service import Told, Woken, manager, squads, told, woken
+
+__all__ = ["manager", "squads", "told", "woken"]  # fixtures
+
+
+@pytest.fixture
+def stops(
+    engine: AsyncEngine, manager: SessionManager, told: Told, woken: Woken
+) -> SquadStops:
+    async def tell(channel: str, thread_key: str, text: str) -> None:
+        told.append((channel, thread_key, text))
+
+    return SquadStops(
+        SquadStore(make_session_factory(engine)),
+        manager,
+        tell,
+        lambda channel, thread_key: woken.append((channel, thread_key)),
+    )
+
+
+async def _site(squads: SquadService) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "b")
+
+
+async def test_stop_holds_the_squad_and_tells_its_leader(
+    squads: SquadService, stops: SquadStops, told: Told
+) -> None:
+    await _site(squads)
+
+    squad, changed = await stops.stop("site", "web:lead")
+
+    assert (squad.name, changed) == ("site", True)
+    assert await squads.stopped("web:a") is True
+    assert await squads.stopped("web:lead") is False
+    assert told == [
+        (
+            "web",
+            "web:lead",
+            "Squad site was stopped. Its members' turns end at their next tool "
+            "step and anything sent to them is held until /squad resume. "
+            "You keep working.",
+        )
+    ]
+
+
+async def test_stopping_a_stopped_squad_changes_nothing(
+    squads: SquadService, stops: SquadStops, told: Told
+) -> None:
+    await _site(squads)
+    await stops.stop("site", "web:lead")
+    told.clear()
+
+    _, changed = await stops.stop("site", "web:lead")
+
+    assert changed is False
+    assert told == []
+
+
+async def test_no_name_means_the_squad_this_thread_is_in(
+    squads: SquadService, stops: SquadStops
+) -> None:
+    await _site(squads)
+
+    squad, _ = await stops.stop(None, "web:a")
+
+    assert squad.name == "site"
+    assert await squads.stopped("web:b") is True
+
+
+async def test_no_name_from_a_thread_in_no_squad_is_refused(
+    squads: SquadService, stops: SquadStops
+) -> None:
+    await _site(squads)
+
+    with pytest.raises(SquadError, match="name a squad: this chat is in none"):
+        await stops.stop(None, "web:other")
+
+
+async def test_an_unknown_squad_is_refused(
+    squads: SquadService, stops: SquadStops
+) -> None:
+    await _site(squads)
+
+    with pytest.raises(SquadError, match="no squad called 'nope'"):
+        await stops.stop("nope", "web:lead")
+
+
+async def test_resume_releases_the_members_wakes_them_and_tells_the_leader(
+    squads: SquadService, stops: SquadStops, told: Told, woken: Woken
+) -> None:
+    await _site(squads)
+    await stops.stop("site", "web:lead")
+    told.clear()
+
+    _, changed = await stops.resume("site", "web:lead")
+
+    assert changed is True
+    assert await squads.stopped("web:a") is False
+    assert sorted(woken) == [("web", "web:a"), ("web", "web:b")]
+    assert told == [
+        (
+            "web",
+            "web:lead",
+            "Squad site was resumed. Its members get what was held and carry on.",
+        )
+    ]
+
+
+async def test_resume_of_a_running_squad_only_wakes_its_members(
+    squads: SquadService, stops: SquadStops, told: Told, woken: Woken
+) -> None:
+    await _site(squads)
+    told.clear()
+
+    _, changed = await stops.resume("site", "web:a")
+
+    assert changed is False
+    assert told == []
+    assert sorted(woken) == [("web", "web:a"), ("web", "web:b")]
+
+
+async def test_leaving_a_stopped_squad_wakes_only_who_was_held(
+    squads: SquadService, stops: SquadStops, woken: Woken
+) -> None:
+    await _site(squads)
+    await squads.add("site", "made-here")
+    await stops.stop("site", "web:lead")
+
+    await squads.remove("site", "a")
+    assert woken == [("web", "web:a")]
+
+    woken.clear()
+    gone = await squads.delete("site", sessions=True)
+    assert gone.sessions == ["web:made-here"]
+    assert woken == [("web", "web:b")]
+
+
+async def test_leaving_a_running_squad_wakes_nobody(
+    squads: SquadService, woken: Woken
+) -> None:
+    await _site(squads)
+
+    await squads.remove("site", "a")
+    await squads.delete("site")
+
+    assert woken == []
+
+
+async def test_a_thread_with_no_channel_is_neither_told_nor_woken(
+    squads: SquadService,
+    stops: SquadStops,
+    manager: SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+    told: Told,
+    woken: Woken,
+) -> None:
+    await _site(squads)
+
+    async def no_channel(thread_key: str) -> None:
+        return None
+
+    monkeypatch.setattr(manager, "channel", no_channel)
+
+    _, changed = await stops.stop("site", "web:lead")
+    await stops.resume("site", "web:lead")
+
+    assert changed is True
+    assert told == []
+    assert woken == []
+
+
+async def test_a_stopped_leaders_prompt_says_its_members_are_held(
+    squads: SquadService, stops: SquadStops
+) -> None:
+    await _site(squads)
+    assert "State:" not in await squads.block("web:lead")
+
+    await stops.stop("site", "web:lead")
+
+    assert "State: stopped; members are held until /squad resume" in await squads.block(
+        "web:lead"
+    )
+    assert "State:" not in await squads.block("web:a")

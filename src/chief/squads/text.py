@@ -165,13 +165,18 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
         )
         members = [member for member in squad.members if member != thread_key]
     label = "Members" if leads else "Other members"
+    state = (
+        "\nState: stopped; members are held until /squad resume"
+        if squad.stopped and thread_key == squad.leader
+        else ""
+    )
     return render_section(
         "squad",
         _INTRO,
         f"Squad: {squad.name}\n"
         f"Your role: {role}.\n"
         f"Leader: {_listed([squad.leader])}\n"
-        f"{label}: {_listed(members)}\n"
+        f"{label}: {_listed(members)}{state}\n"
         f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
         "write files there without approval; use it for anything too long to post.\n"
         f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}",

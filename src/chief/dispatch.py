@@ -509,11 +509,33 @@ class Dispatcher:
         message = Message(channel, SYSTEM, thread_key, "")
         await self._run_owed(message, self.track(message))
 
+    async def wake_owed(self, channel: str, thread_key: str) -> None:
+        """Run the turn a thread's transcript still owes, once its squad resumes.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to wake.
+        """
+        if (resuming := self._held.get(thread_key)) is not None:
+            await resuming.wait()
+        # Checked before anything touches the thread: a deleted one must not come
+        # back, and a session created for it would recreate it.
+        if await self._manager.channel(thread_key) is None:
+            return
+        message = Message(channel, SYSTEM, thread_key, "")
+        await self._run_owed(message, self.track(message), resume=True)
+
     async def _run_owed(
-        self, message: Message, ticket: TurnTicket, session: Session | None = None
+        self,
+        message: Message,
+        ticket: TurnTicket,
+        session: Session | None = None,
+        resume: bool = False,
     ) -> None:
         """Run the turn an outcome or mail is owed, then any restart it left due."""
-        ran = await self._ended(message, ticket, outcome=True, session=session)
+        ran = await self._ended(
+            message, ticket, outcome=True, resume=resume, session=session
+        )
         # With nothing left to run, another turn took it and may still be sending
         # its reply; that turn fires the restart once the reply is out.
         if ran and self._restart is not None:

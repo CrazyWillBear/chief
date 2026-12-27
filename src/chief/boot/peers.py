@@ -66,6 +66,7 @@ def build_peers(
         member_slots=MemberSlots(
             config.squads_max_subagents, MEMBER_SUBAGENTS, core.manager.is_member
         ),
+        stopped=core.manager.stopped,
     )
     pool = SubagentPool(
         deps,

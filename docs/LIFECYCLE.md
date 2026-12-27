@@ -167,8 +167,9 @@ requested a restart, and the next turn's admission would otherwise block on it
 forever. A death after the pair is stored but before the turn runs leaves the
 record behind: the next boot's `replay` sees a system message with no text and
 runs the owed turn (`Session.run_outcome_turn(resume=True)`, which does nothing
-unless the transcript still ends on a synthetic pair). A death before the pair
-was stored loses the outcome (the queue is in memory); the record is dropped.
+unless the transcript still ends on a message no turn has answered). A death
+before the pair was stored loses the outcome (the queue is in memory); the record
+is dropped.
 
 `_run_turn` resolves the adapter from `message.channel`, gets or creates the
 session, wires `on_delta` → `adapter.send_delta`, and runs the turn. Error

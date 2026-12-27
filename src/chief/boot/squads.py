@@ -21,6 +21,7 @@ from chief.squads.board_tool import register_squad_post_tool
 from chief.squads.command import SquadCommand
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
+from chief.squads.stopping import SquadStops
 from chief.squads.text import short_name
 from chief.squads.tools import register_squad_tool
 from chief.web.squad_routes import build_squad_routes
@@ -76,6 +77,9 @@ def build_squads(
     changed = partial(core.hub.broadcast, {"type": "squads"})
     store = SquadStore(factory, changed)
 
+    def wake(channel: str, thread_key: str) -> None:
+        router.wake_later(channel, thread_key, core.dispatcher.wake_owed)
+
     async def place(thread_key: str) -> Elsewhere | None:
         squad = squad_of(await store.all(), thread_key)
         if squad is None or squad.leader == thread_key:
@@ -93,6 +97,7 @@ def build_squads(
         model_aliases,
         tell,
         core.cards.refresh,
+        wake,
     )
     core.manager.set_squads(service)
     core.cards.set_placer(place, tell)
@@ -115,4 +120,6 @@ def build_squads(
 
     core.manager.set_on_wipe(lambda _: changed())
     routes = build_squad_routes(service, model_aliases)
-    return service, SquadCommand(service, carded_less, board), routes
+    stops = SquadStops(store, core.manager, tell, wake)
+    command = SquadCommand(service, carded_less, board, stops)
+    return service, command, routes

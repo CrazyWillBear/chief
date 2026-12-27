@@ -161,6 +161,7 @@ class SessionManager:
                 ),
                 # Through self: the squad service is attached later.
                 squad_reader=lambda: self._squads.block(thread_key),
+                stopped=partial(self.stopped, thread_key),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),
@@ -391,6 +392,21 @@ class SessionManager:
         if self._member_semaphore is None or not await self.is_member(thread_key):
             return None
         return self._member_semaphore
+
+    async def stopped(self, thread_key: str) -> bool:
+        """Whether a thread is held by a stopped squad (see ``SquadLink``)."""
+        return await self._squads.stopped(thread_key)
+
+    async def refresh(self, thread_key: str) -> bool:
+        """Wipe a thread for a fresh schedule, unless a stopped squad holds it.
+
+        Args:
+            thread_key: Thread to refresh.
+
+        Returns:
+            False when held (stopped or mid-turn), else True once wiped.
+        """
+        return not await self.stopped(thread_key) and await self.clear(thread_key)
 
     async def clear(self, thread_key: str) -> bool:
         """Wipe a thread's transcript, keeping its row.

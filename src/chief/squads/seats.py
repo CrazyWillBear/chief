@@ -1,6 +1,6 @@
 """Which sessions may lead or join a squad, and creating one that is missing."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 from chief.agent.manager import SessionManager
@@ -17,6 +17,25 @@ WEB_CHANNEL = "web"
 LEADER_CHANNELS = (WEB_CHANNEL, IMESSAGE_CHANNEL)
 # The web page's permanent chat: made on demand, but never disposable.
 _WEB_MAIN = "web:main"
+
+# (channel, thread): run the turn a session's transcript still owes.
+Wake = Callable[[str, str], None]
+
+
+async def wake_held(
+    manager: SessionManager, wake: Wake, threads: Iterable[str]
+) -> None:
+    """Wake sessions a stopped squad no longer holds, skipping any that is gone.
+
+    Args:
+        manager: Finds each session's channel.
+        wake: Runs a session's held input.
+        threads: The sessions' thread keys.
+    """
+    for thread_key in threads:
+        channel = await manager.channel(thread_key)
+        if channel is not None:
+            wake(channel, thread_key)
 
 
 @dataclass(frozen=True)
@@ -51,7 +70,7 @@ class Deletion:
 
 
 class Seats:
-    """Resolves the sessions squad changes name; holds no state of its own."""
+    """Resolves and deletes the sessions squad changes name; holds no state."""
 
     def __init__(
         self,
@@ -59,6 +78,7 @@ class Seats:
         audience: Audience,
         primary: str,
         model_aliases: frozenset[str],
+        wake: Wake,
     ) -> None:
         """Bind to the sessions.
 
@@ -67,11 +87,13 @@ class Seats:
             audience: Tells whether a thread's surface reaches only the owner.
             primary: The owner's primary thread, which may lead but not join.
             model_aliases: Model aliases a created session may use.
+            wake: Runs the held input of a session leaving a stopped squad.
         """
         self._manager = manager
         self._audience = audience
         self._primary = primary
         self._aliases = model_aliases
+        self._wake = wake
 
     async def find(
         self,
@@ -157,6 +179,41 @@ class Seats:
         if seat.created and not created:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
 
+    async def delete(self, threads: Iterable[str]) -> Deletion:
+        """Delete sessions a squad made, except any that has become a leader.
+
+        Args:
+            threads: The sessions' thread keys.
+
+        Returns:
+            Which sessions went, and which could not be deleted.
+        """
+        result = Deletion([], [])
+        for thread_key in threads:
+            try:
+                gone = await self._manager.delete(thread_key)
+            except DeleteRefusedError:  # it began leading another squad just now
+                gone = False
+            (result.sessions if gone else result.kept).append(thread_key)
+        return result
+
+    async def wake(self, threads: Iterable[str]) -> None:
+        """Wake sessions that left a stopped squad (see :func:`wake_held`).
+
+        Args:
+            threads: The sessions' thread keys.
+        """
+        await wake_held(self._manager, self._wake, threads)
+
+    def busy(self, thread_key: str) -> bool:
+        """Whether a session is mid-turn.
+
+        Args:
+            thread_key: The session.
+        """
+        session = self._manager.peek(thread_key)
+        return session is not None and session.busy
+
     def check_leader(self, seat: Seat) -> None:
         """Refuse a session that can't lead a squad.
 
@@ -205,29 +262,6 @@ class Seats:
         if seat.thread_key == leader:
             raise SquadError(f"{short_name(leader)} can't join the squad it leads")
         return seat
-
-    def busy(self, thread_key: str) -> bool:
-        """Tell whether a session is mid-turn.
-
-        Args:
-            thread_key: The session.
-        """
-        session = self._manager.peek(thread_key)
-        return session is not None and session.busy
-
-    async def discard(self, thread_key: str) -> bool:
-        """Delete a session, unless it is mid-turn or leads a squad with members.
-
-        Args:
-            thread_key: The session.
-
-        Returns:
-            Whether it was deleted.
-        """
-        try:
-            return await self._manager.delete(thread_key)
-        except DeleteRefusedError:  # it began leading another squad just now
-            return False
 
     def member_problem(self, thread_key: str, channel: str) -> str | None:
         """Say why a thread can't be a member; None when it can.

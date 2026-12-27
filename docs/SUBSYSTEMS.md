@@ -744,6 +744,22 @@ message goes as chief's own saved mail instead) and `delete <name>`. It refuses 
 `web:main` and a leader with members, through the same rules as the web route.
 Both commands parse their words with the shared `verbs.py`.
 
+**Stop and resume.** `/squad stop [name]` sets the squad's `stopped` flag
+(`SquadStops`, `stopping.py`). Each member's running turn ends at its next tool step,
+through the loop's stop hook, and a subagent of a stopped member ends as stopped too,
+so no further model call is made. Nothing is cancelled. A message, board post or
+schedule sent to a stopped member stays in its transcript, and its turn replies
+`STOPPED_TEXT` without a call. `SessionManager.refresh` leaves a stopped member's
+transcript alone. The leader is never held and is told of the stop. Resume clears the
+flag, tells the leader, and wakes each member that has a channel, so held input is
+answered. Resume also reruns any member whose transcript ends unanswered, which
+includes a turn that ended on the budget cap, the iteration limit or a provider
+error, so it can run a turn nobody held. The flag is stored, so a restart makes no
+call for a stopped member until `/squad resume`. `/squad list` shows `(stopped)`, and
+the leader's `<squad>` section says so. A member removed from a stopped squad, or left
+by deleting it, is woken the same way (`wake_held`); one promoted to leader is woken
+by its summary.
+
 ### The squad board
 
 Each squad has one message board, which every one of its sessions reads.

@@ -11,9 +11,9 @@ from chief.agent.restart_gate import TurnTicket
 from chief.session_command import SessionCommand
 from chief.squads.service import SquadService
 from tests.fakes import disk_settings
-from tests.squads.test_service import Told, manager, squads, state, told
+from tests.squads.test_service import Told, manager, squads, state, told, woken
 
-__all__ = ["manager", "squads", "told"]  # fixtures
+__all__ = ["manager", "squads", "told", "woken"]  # fixtures
 
 
 class FakeTicket:

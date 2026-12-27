@@ -80,6 +80,8 @@ class SquadRow(_Stamped, Base):
     leader: Mapped[str] = mapped_column(String, unique=True)
     # Whether the leader's session was created for this squad.
     leader_made: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Nullable so an older database gets the column from _reconcile_columns.
+    stopped: Mapped[bool | None] = mapped_column(Boolean, default=False)
 
 
 class SquadMemberRow(_Stamped, Base):

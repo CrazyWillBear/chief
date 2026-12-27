@@ -7,6 +7,7 @@ from chief.adapters.base import Message
 from chief.squads.board import Board
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
+from chief.squads.stopping import SquadStops
 from chief.squads.text import CARD_WARNING, SquadError, short_name
 from chief.verbs import Parsed, Verb, run_verb
 
@@ -33,18 +34,21 @@ class SquadCommand:
         squads: SquadService,
         covered: Callable[[str], Awaitable[bool]],
         board: Board,
+        stops: SquadStops,
     ) -> None:
-        """Bind the command to the service.
+        """Bind the command to the service and the stops.
 
         Args:
             squads: Holds every rule; the command only parses and replies.
             covered: Tells whether a package decides a thread's calls in place of
                 approval cards.
             board: Takes the owner's posts.
+            stops: Stops and resumes a squad's members.
         """
         self._squads = squads
         self._board = board
         self._covered = covered
+        self._stops = stops
         self._verbs = {
             "list": Verb(self._list, "list [--json]", 0, 0, {"json": False}),
             "new": Verb(
@@ -79,6 +83,8 @@ class SquadCommand:
                 1,
                 {"sessions": False},
             ),
+            "stop": Verb(self._stop, "stop [squad]", 0, 1),
+            "resume": Verb(self._resume, "resume [squad]", 0, 1),
         }
 
     async def handle(self, args: str, message: Message) -> str:
@@ -114,7 +120,8 @@ class SquadCommand:
         for squad in squads:
             members = ", ".join(map(short_name, squad.members)) or "none yet"
             leader = short_name(squad.leader)
-            lines.append(f"squad {squad.name}: led by {leader}; members: {members}")
+            name = f"{squad.name} (stopped)" if squad.stopped else squad.name
+            lines.append(f"squad {name}: led by {leader}; members: {members}")
         return "\n".join(lines) or "no squads"
 
     async def _new(self, parsed: Parsed, message: Message) -> str:
@@ -165,6 +172,20 @@ class SquadCommand:
         if deleted:
             reply += "; it had no members left, so it is deleted"
         return reply
+
+    async def _stop(self, parsed: Parsed, message: Message) -> str:
+        name = parsed.words[0] if parsed.words else None
+        squad, changed = await self._stops.stop(name, message.thread_key)
+        if not changed:
+            return f"squad {squad.name} is already stopped"
+        return f"squad {squad.name} stopped; its members are held until /squad resume"
+
+    async def _resume(self, parsed: Parsed, message: Message) -> str:
+        name = parsed.words[0] if parsed.words else None
+        squad, changed = await self._stops.resume(name, message.thread_key)
+        if not changed:
+            return f"squad {squad.name} is not stopped"
+        return f"squad {squad.name} resumed"
 
     async def _rename(self, parsed: Parsed, message: Message) -> str:
         squad, name = parsed.words

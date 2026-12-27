@@ -10,6 +10,10 @@ from typing import Protocol
 
 from chief.hooks.context import SquadSeat
 
+STOPPED_TEXT = (
+    "held: this session's squad is stopped; it carries on after /squad resume"
+)
+
 
 class DeleteRefusedError(Exception):
     """A session can't be deleted yet; the message says what to do first."""
@@ -59,6 +63,10 @@ class SquadLink(Protocol):
         """Tell whether a thread is a squad's member; its leader is not."""
         ...
 
+    async def stopped(self, thread_key: str) -> bool:
+        """Whether a thread is a member of a stopped squad (its leader is not)."""
+        ...
+
 
 class NoSquads:
     """The link before a squad service is attached: no thread is in a squad."""
@@ -100,4 +108,8 @@ class NoSquads:
 
     async def is_member(self, thread_key: str) -> bool:
         """Return False: no thread is a member."""
+        return False
+
+    async def stopped(self, thread_key: str) -> bool:
+        """Return that nothing is stopped."""
         return False

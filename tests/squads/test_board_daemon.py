@@ -116,6 +116,8 @@ async def test_posts_are_read_once_across_a_restart_and_only_mentions_wake(
         app.dispatcher.hold([A])  # it dies before the wake's turn runs
         await app.dispatcher.handle(Message("web", SYSTEM, LEAD, "go"))
         left = killed(tmp_path, "dead")
+        assert app.peers is not None
+        await app.peers.router.aclose()  # the held wake dies with the daemon
 
     second = provider_for({A: [text_turn("starting")], B: [text_turn("read")]})
     async with rebooted(left, sock_path, second) as app:
