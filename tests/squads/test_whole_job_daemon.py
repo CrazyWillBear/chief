@@ -149,7 +149,8 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
                 },
             ),
             text_turn("asked the owner"),
-            text_turn("the researcher finished its notes"),
+            text_turn("waiting on the owner"),  # answers the researcher's held notice
+            text_turn("the researcher finished its notes"),  # and its finished one
         ],
     )
     first.route(
@@ -162,20 +163,29 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
             text_turn("started"),
         ],
     )
-    first.route(
-        RESEARCH_GO,
-        [write(box.target), text_turn("carrying on"), text_turn("notes saved")],
+    go = asyncio.Event()  # the researcher's write waits until the leader's turn ends
+    released = asyncio.Event()  # its reply waits until the owner is asked
+    first.route(  # first: the researcher's calls after the held write carry this line
+        "Your squad's leader was notified",
+        [text_turn("carrying on"), text_turn("notes saved")],
+        hold=released,
     )
+    first.route(RESEARCH_GO, [write(box.target)], hold=go)
     first.route(WRITE_GO, [finish("notes published")], hold=parked)
     async with running(tmp_path, sock_path, first, **settings) as (app, _, _web):
         ticks = Ticks(app)
         await on_web(app, "/auto-mode-this-session on", MAIN)
         await app.dispatcher.handle(owner("web", MAIN, MAIN_ASK))
-        await ticks.wait(SITE_LEAD, 2)
+        await ticks.wait(SITE_LEAD)  # the leader has recruited both
+        go.set()
+        await ticks.wait(SITE_LEAD, 2)  # the researcher's held call; the owner is asked
         assert len(box.asked) == 1
         assert await next_card(app, MAIN) == 1
+        released.set()
+        await ticks.wait(SITE_LEAD, 3)  # the leader hears the researcher's held notice
         answer(app, MAIN, "yes 1")
         await ticks.wait(RESEARCHER, 2)
+        await ticks.wait(SITE_LEAD, 4)  # and the leader hears the finished one
         assert app.peers is not None
         router = app.peers.router
         await until(lambda: len(router._tasks) == 1)
@@ -183,13 +193,14 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
         assert first.models.count("v/one") == 3
         assert first.models.count("v/two") == 1
         assert len(calls_with(first, MAIN_ASK)) == 2
-        assert len(calls_with(first, IS_LEAD)) == 6
-        assert len(first.calls) == 12  # every call is one of the sessions above
+        assert len(calls_with(first, IS_LEAD)) == 7
+        assert len(first.calls) == 13  # every call is one of the sessions above
         assert box.target.read_text() == "x"
-        assert any(
-            r.startswith("approved #1: write_file")
-            for r in await results(app, RESEARCHER)
-        )
+        [outcome] = await results(app, RESEARCHER)
+        assert outcome.startswith("approved #1: write_file")
+        held, finished = await notices(app, SITE_LEAD)
+        assert "Member web:researcher stopped: waiting for approval #1." in held
+        assert "Member web:researcher stopped: finished." in finished
         left = killed(tmp_path, "dead")
         await app.peers.router.aclose()
 
@@ -290,7 +301,34 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         assert len(first.calls) == 10  # every call is one of the sessions above
         await app.peers.router.aclose()
 
+    go_b = asyncio.Event()  # b's write returns only after the leader's publish turn
+    released = asyncio.Event()  # b's reply to its held write waits until it is asked
     second = FakeProvider([])
+    second.route(  # first: the leader's history also names PUBLISH-GO
+        IS_LEAD,
+        [
+            text_turn("the review is merged"),
+            tool_turn("send_msg", {"to": B, "text": "PUBLISH-GO write the page"}),
+            text_turn("sent"),
+            tool_turn(
+                "squad",
+                {
+                    "action": "escalate",
+                    "id": 1,
+                    "note": "the owner should see the publish",
+                },
+            ),
+            text_turn("asked the owner"),
+            text_turn("waiting on the owner"),  # answers b's held notice
+            text_turn("the owner has the publish"),  # answers b's finished notice
+        ],
+    )
+    second.route(  # b's calls after its held write carry this line too
+        "Your squad's leader was notified",
+        [text_turn("held; waiting for the owner"), text_turn("published")],
+        hold=released,
+    )
+    second.route("PUBLISH-GO", [write(box.target)], hold=go_b)
     second.route(
         B_MARK,
         [
@@ -303,24 +341,6 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
             ),
             tool("update", number=2, status="done", result="merged the draft"),
             text_turn("merged"),
-            write(box.target),
-            text_turn("held; waiting for the owner"),
-            text_turn("published"),  # told the owner approved it
-        ],
-    )
-    second.route(
-        IS_LEAD,
-        [
-            text_turn("the review is merged"),
-            tool_turn(
-                "squad",
-                {
-                    "action": "escalate",
-                    "id": 1,
-                    "note": "the owner should see the publish",
-                },
-            ),
-            text_turn("asked the owner"),
         ],
     )
     async with rebooted(
@@ -333,16 +353,28 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         assert [t.status for t in await store.tasks.all(squad.id)] == ["done", "done"]
         box.scores = {"leak": 0.9}
         ticks = Ticks(app)
-        await app.dispatcher.handle(from_chief(B, "PUBLISH-GO write the page"))
+        await app.dispatcher.handle(from_chief(LEAD, "PUBLISH-GO write the page"))
+        await ticks.wait(LEAD)  # the leader has sent the publish
+        go_b.set()  # b's write returns now, so the risk note comes after that turn
+        await ticks.wait(LEAD, 2)  # the risk note, then the escalate asks the owner
         assert await next_card(app, LEAD) == 1
         assert len(box.asked) == 1
+        released.set()  # b's held reply comes only once the card is asked
+        await ticks.wait(B)  # b's held turn ends, with its notice to the leader
+        await ticks.wait(LEAD, 3)  # the leader reads b's held notice
         answer(app, LEAD, "yes 1")
-        await ticks.wait(B, 2)  # the held turn ends, then the approval wakes B again
+        await ticks.wait(B, 2)  # the approval wakes B again, and it says so
         await settled(app)
+        await ticks.wait(LEAD, 4)  # the leader reads b's finished notice
         assert box.target.read_text() == "x"
+        waiting, finished = await notices(app, LEAD)
+        assert "Member web:b stopped: waiting for approval #1." in waiting
+        assert "Member web:b stopped: finished." in finished
+        [outcome] = await results(app, B)
+        assert outcome.startswith("approved #1: write_file")
         # b: resumed shell, task update, merge reply, write, held reply, approval reply
         assert len(calls_with(second, B_MARK)) == 6
-        # leader: done wake, risk notice (escalates), escalate result
-        assert len(calls_with(second, IS_LEAD)) == 3
-        assert len(second.calls) == 9  # every call is one of the sessions above
+        # leader: done wake, send to b, escalate, reply to each of b's two notices
+        assert len(calls_with(second, IS_LEAD)) == 7
+        assert len(second.calls) == 13  # every call is one of the sessions above
         assert await state(app) == {"site": (LEAD, [A, B])}
