@@ -351,7 +351,7 @@ Cloned packages update separately via `chief-pkg update`, which restarts nothing
 ### There are no migrations — new columns are a manual deploy step
 
 The schema is created at boot, so an update that adds a column leaves an existing
-`data/chief.db` without it, and every read of that table raises `no such column`.
+`data/state/chief.db` without it, and every read of that table raises `no such column`.
 Run the `ALTER TABLE` by hand at deploy; each such commit says which one in its
 message.
 

@@ -89,7 +89,8 @@ path the shell can write and then opens it must do the same, resolving with
      the classifiers, the package dirs, `packages_dir`, the "always" file, the
      config history, the audit log, `data/installed.yaml`, auto mode's state,
      the instance's whole `.git` (#372), each session's `Settings.yaml` and
-     `Instructions.md` under `data/sessions/`, and the code the daemon runs
+     `Instructions.md` under `data/sessions/`, `data/state/` (the database and
+     the in-flight record), and the code the daemon runs
      from the instance. The paths are the shell's read-only list
      (`boot/walls.py`), compared by identity as well as by text, so the
      sandboxed shell cannot write them either; the file tools hit the floor.
@@ -672,8 +673,14 @@ does not keep the model out, so two mechanisms do:
   blocked paths, update source), `data/gate_approved.json`,
   `data/config-history/` (the snapshots the owner restores config from),
   `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load),
-  `data/hooks/auto-tool-approval/` (auto mode's on/off) and `data/sessions/`
-  (each thread's `Settings.yaml` and `Instructions.md`). It also covers the
+  `data/hooks/auto-tool-approval/` (auto mode's on/off), `data/sessions/`
+  (each thread's `Settings.yaml` and `Instructions.md`) and `data/state/` (the
+  database and the in-flight message record, so a shell can't plant a message
+  labelled as the owner's; the whole folder, since sqlite replays a journal
+  planted beside its file). The shell can still read them. An older release
+  kept both in `data/` itself: boot moves them while `data/state/` has no
+  database, and never reads the old paths after that, since the shell can
+  write there. It also covers the
   **code the daemon runs from the instance**: each installed package's
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own
@@ -783,10 +790,7 @@ secret gets it daemon-side (a `${secret:name}` header, or its own MCP server),
 never by reading `secrets/` from the shell.
 
 Limits:
-- **What the walls leave open.** The rest of `data/` is writable, including
-  the database (transcripts and schedules) and the in-flight message record,
-  so a shell can plant what a later turn reads as the owner's or the system's.
-  Another local socket that reaches the network (`docker.sock`, say) is an exit
+- **What the walls leave open.** The rest of `data/` is writable. Another local socket that reaches the network (`docker.sock`, say) is an exit
   unless its folder is in `blocked_paths`. On macOS, XPC services other than
   DNS are not covered. A git worktree's config lives outside the code dir, so
   only a plain clone's `.git/config` is protected (the daemon's isolated git

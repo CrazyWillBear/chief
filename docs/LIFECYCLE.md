@@ -397,7 +397,7 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    `fire_if_requested` waits on idle, bounded by `DRAIN_TIMEOUT_SECONDS`, then
    `os.execv`. See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
-   recorded in `data/inflight_turns.json` (`restart/inflight.py`) by whoever
+   recorded in `data/state/inflight_turns.json` (`restart/inflight.py`) by whoever
    first holds them: the iMessage FIFO at enqueue (the cursor is already
    saved), `Dispatcher.handle` at entry, `try_inject` until the running turn it was
    offered to has stored it (an inbox leftover hands its record to the requeue

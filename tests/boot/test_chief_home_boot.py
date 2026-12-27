@@ -108,7 +108,7 @@ async def test_the_daemon_boots_from_chief_home(
     config = booted[0].config
     assert config.web_password == "from-the-instance"
     assert config.max_concurrent_sessions == 3
-    assert (home / "data/chief.db").exists()
+    assert (home / "data/state/chief.db").exists()
     assert (home / "skills/self-edit/SKILL.md").is_file()
     assert (home / "classifiers/injection-screen.md").is_file()
     assert "e2e-probe" in json.dumps(provider.calls[0])

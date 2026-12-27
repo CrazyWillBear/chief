@@ -28,6 +28,8 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
         data / "hooks" / "auto-tool-approval",
         # Each session's Settings.yaml and Instructions.md.
         tmp_path / SESSIONS_DIR,
+        # The database and the in-flight record.
+        data / "state",
     )
     assert set(paths) == {
         code_dir(),
@@ -173,6 +175,7 @@ def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
         tmp_path / "data" / "audit.jsonl",
         tmp_path / "data" / "installed.yaml",
         tmp_path / "data" / "hooks" / "auto-tool-approval",
+        tmp_path / "data" / "state",
         code_dir(),
         code_dir() / "packages",
     } <= set(rules.floor_paths)
