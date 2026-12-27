@@ -101,7 +101,7 @@ async def send_once(
         )
     except OSError as exc:
         raise ConnectionError(
-            f"cannot reach daemon at {socket_path} — is chief running? ({exc})"
+            f"can't reach daemon at {socket_path} — is chief running? ({exc})"
         ) from exc
     try:
         writer.write(encode(thread, text))
