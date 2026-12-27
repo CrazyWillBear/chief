@@ -109,6 +109,8 @@ def build_squads(
     )
     core.manager.set_squads(service)
     core.cards.set_placer(place, tell)
+    stops = SquadStops(store, core.manager, tell, wake, core.budget, alert)
+    core.budget.set_on_squad_spend(stops.charged)
     register_squad_tool(
         core.registry,
         service,
@@ -117,6 +119,7 @@ def build_squads(
         ask=core.ask,
         cards=core.cards,
         max_members=config.squads_max_members,
+        at_limit=stops.at_limit,
     )
 
     board = Board(BoardStore(factory), service, router)
@@ -128,7 +131,5 @@ def build_squads(
 
     core.manager.set_on_wipe(lambda _: changed())
     routes = build_squad_routes(service, model_aliases)
-    stops = SquadStops(store, core.manager, tell, wake, core.budget, alert)
-    core.budget.set_on_squad_spend(stops.charged)
     command = SquadCommand(service, carded_less, board, stops)
     return service, command, routes

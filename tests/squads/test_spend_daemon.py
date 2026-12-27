@@ -7,10 +7,12 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from chief.boot.app import App
 from chief.owner import primary_target
 from chief.provider.base import Completion, ToolCall, Usage
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import called, owner, running
 from tests.squads.test_squad_daemon import (
     LEADER,
@@ -20,8 +22,12 @@ from tests.squads.test_squad_daemon import (
     leader_turns,
     on_web,
     squad_of_two,
+    state,
     wakes_done,
 )
+from tests.squads.test_squad_tool import answer, next_card, open_cards, results, turn
+
+REMOVE_B = {"action": "remove", "name": "site", "session": "b"}
 
 
 def costed(cost: float, text: str = "", *calls: ToolCall) -> list[Any]:
@@ -184,3 +190,53 @@ async def test_the_owner_is_alerted_live_when_the_primary_thread_cannot_record_i
 
         adapter = {"imessage": device, "web": web}[channel]
         assert len([t for _, t in adapter.sent if "reached its" in t]) == 1
+
+
+@pytest.mark.parametrize(
+    ("verdict", "members", "outcome"),
+    [
+        ("no", ["web:a", "web:b"], "not removed"),
+        ("yes", ["web:a"], "removed b from squad site"),
+    ],
+)
+async def test_removing_a_member_of_a_squad_at_its_limit_asks_the_owner_first(
+    tmp_path: Path, sock_path: Path, verdict: str, members: list[str], outcome: str
+) -> None:
+    provider = FakeProvider([])
+    provider.route("REMOVE-GO", [tool_turn("squad", REMOVE_B), text_turn("done")])
+    provider.route(LEADER, leader_turns())
+    provider.route("WORK-A", [costed(1.0, "WORK-A done")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await app.store.ensure_session("web:b", "web")
+        await on_web(app, "/squad add site b")
+        assert (
+            await on_web(app, "/squad limit site 1") == "squad site limit set to $1.00"
+        )
+        await app.dispatcher.handle(from_chief("web:a", "WORK-A"))
+        await heard(app, "web:lead", "was stopped")
+        await wakes_done(app)
+
+        pending = turn(app, "web:lead", "REMOVE-GO")
+        card = await next_card(app, "web:lead")
+        answer(app, "web:lead", f"{verdict} {card}")
+        await pending
+
+        assert await state(app) == {"site": ("web:lead", members)}
+        assert any(outcome in r for r in await results(app, "web:lead"))
+
+
+async def test_removing_a_member_under_the_limit_asks_nothing(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("REMOVE-GO", [tool_turn("squad", REMOVE_B), text_turn("done")])
+    provider.route(LEADER, leader_turns())
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await app.store.ensure_session("web:b", "web")
+        await on_web(app, "/squad add site b")
+        await on_web(app, "/squad limit site 1")
+
+        await app.dispatcher.handle(owner("web", "web:lead", "REMOVE-GO"))
+
+        assert open_cards(app, "web:lead") == []
+        assert await state(app) == {"site": ("web:lead", ["web:a"])}

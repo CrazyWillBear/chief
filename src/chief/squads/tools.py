@@ -3,8 +3,8 @@
 The owner's ``/squad`` command is the other way in. ``squad`` is housekeeping for
 the gate, so every session may call it and the checks here are its only gate:
 the caller must lead the squad for any change, and the risky steps (passing the
-member limit, taking out the last member, deleting) raise the owner's cards
-here, which no approved list or hook skips.
+member limit, taking out the last member or a member at the limit, deleting)
+raise the owner's cards here, which no approved list or hook skips.
 """
 
 from collections.abc import Awaitable, Callable
@@ -40,6 +40,7 @@ class SquadTool:
         ask: AskApproval,
         cards: CardSurface,
         max_members: int,
+        at_limit: Callable[[Squad], Awaitable[bool]],
     ) -> None:
         """Hold the services the actions use; ``max_members`` is the member limit."""
         self._squads = squads
@@ -48,6 +49,7 @@ class SquadTool:
         self._ask = ask
         self._cards = cards
         self._max_members = max_members
+        self._at_limit = at_limit
 
     async def squad(
         self,
@@ -187,12 +189,16 @@ class SquadTool:
         key = key_in(squad, session)
         if key == squad.leader:
             raise SquadError("the leader can't be removed; use action=delete instead")
+        question: Callable[[int], str] | None = None
         if list(squad.members) == [key]:
             question = partial(cards.remove_question, squad, key)
+        elif await self._at_limit(squad):
+            question = partial(cards.remove_at_limit_question, squad, key)
+        if question is not None:
             if not await self._approved(context, question):
                 return (
-                    "not removed: the owner did not approve removing the last "
-                    f"member of squad {squad.name}"
+                    f"not removed: the owner did not approve removing "
+                    f"{short_name(key)} from squad {squad.name}"
                 )
             await self._unchanged(context, squad)
         if await self._squads.remove(squad.name, key):
@@ -274,6 +280,7 @@ def register_squad_tool(
     ask: AskApproval,
     cards: CardSurface,
     max_members: int,
+    at_limit: Callable[[Squad], Awaitable[bool]],
 ) -> None:
     """Register the ``squad`` tool; the caller is the calling session.
 
@@ -285,6 +292,8 @@ def register_squad_tool(
         ask: The shared approval-card path for the risky steps.
         cards: Holds the cards open on each session, held calls among them.
         max_members: Most members a squad takes without the owner's approval.
+        at_limit: Whether a squad's spend has reached its limit; then a member
+            may leave only with the owner's approval.
     """
-    tool = SquadTool(squads, manager, send, ask, cards, max_members)
+    tool = SquadTool(squads, manager, send, ask, cards, max_members, at_limit)
     registry.register(Tool(SQUAD_SPEC, tool.squad, wants_context=True))

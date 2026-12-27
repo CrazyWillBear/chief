@@ -717,13 +717,14 @@ agent. Any squad member or leader may call `members`. `create` needs a caller in
 squad: with `lead_self` the caller leads the new squad; otherwise a new session leads
 it, gets the brief and runs its first turn, and the caller stays out of the squad.
 `add`, `remove` and `delete` need the caller to lead the squad, and the tool checks
-that, not the gate. `squad` is housekeeping and allowed outright, but four steps raise
+that, not the gate. `squad` is housekeeping and allowed outright, but five steps raise
 an owner card through the same `ask` path, and neither `approved` nor `"*"` skips
-them: passing `squads.max_members`, removing the last member, deleting the squad, and
-deleting the sessions made for it. Denying a card stops only that step, and a squad
-that changed while the owner decided is left as it is. Deleting a squad keeps the
-leader's own made session, and the reply says so. A stranger's message gets no turn,
-and a terminal or group session cannot lead.
+them: passing `squads.max_members`, removing the last member, removing a member while
+the squad is at its spend limit, deleting the squad, and deleting the sessions made for
+it. Denying a card stops only that step, and a squad that changed while the owner
+decided is left as it is. Deleting a squad keeps the leader's own made session, and
+the reply says so. A stranger's message gets no turn, and a terminal or group session
+cannot lead.
 
 Three caps bound squads. `squads.max_members` is the most members a squad may have;
 the next one asks the owner. `squads.max_concurrent` caps member turns running at once
@@ -773,7 +774,9 @@ set or clear it. A limit the spend already reaches holds the squad at once, and 
 charge that brings it to the limit holds it through `SquadStops.charged`: the leader is
 told as for a stop, and the owner gets one notice on the primary channel, only when the
 squad was not already stopped. Raising the limit does not resume; `/squad resume` is
-refused while the spend is at or over it. The owner notice is recorded through
+refused while the spend is at or over it. While the squad is at its limit, removing a
+member asks the owner first: once out, its calls no longer count toward the squad. The
+owner notice is recorded through
 `Dispatcher.post_notice`; while the owner's primary session has a tool call unanswered
 it is sent live but not recorded (`Dispatcher.send_notice`), and a failed send is
 logged, not retried. The monthly budget still counts every call once, member or not.
