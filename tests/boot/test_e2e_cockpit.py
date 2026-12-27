@@ -12,11 +12,9 @@ Opt-in: marked ``browser`` (excluded from the default suite via pyproject's
 """
 
 import asyncio
-import socket
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from pathlib import Path
 
-import httpx
 import pytest
 from playwright.async_api import Locator, Page, async_playwright, expect
 
@@ -25,28 +23,12 @@ from chief.boot.app import App, build_app
 from chief.config import Config
 from chief.policy import RICH
 from chief.provider.base import Completion, ToolCall
+from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn
 
 pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
 
-PASSWORD = "e2e-owner-pass"
 PEER = "+15551234567"  # an external 1:1 iMessage thread (a non-owner audience)
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-async def _wait(pred: Callable[[], bool], timeout: float = 10.0) -> None:
-    loop = asyncio.get_running_loop()
-    end = loop.time() + timeout
-    while loop.time() < end:
-        if pred():
-            return
-        await asyncio.sleep(0.02)
-    raise AssertionError("condition not met in time")
 
 
 @pytest.fixture
@@ -56,7 +38,7 @@ async def cockpit(
     """A live daemon serving the web UI on localhost, with a scripted model and
     a captured iMessage origin. Yields (app, base_url, imessage
     device, model)."""
-    port = _free_port()
+    port = free_port()
     # cli/imessage both stream RICH so a tapped browser sees deltas + tool ticks;
     # imessage's RICH send_guard drives the reply-from-web confirm on PEER.
     config = Config(
@@ -97,34 +79,18 @@ async def cockpit(
     await app.store.ensure_session("cli:home", "cli")
     await app.store.ensure_session(PEER, "imessage")
     base_url = f"http://127.0.0.1:{port}"
-    async with httpx.AsyncClient() as probe:
-        # Probe until uvicorn is accepting connections.
-        for _ in range(300):
-            try:
-                if (await probe.get(base_url)).status_code == 200:
-                    break
-            except httpx.TransportError:
-                await asyncio.sleep(0.05)
-        else:
-            raise AssertionError("web server never came up")
+    await wait_served(base_url)
     try:
         yield app, base_url, device, provider
     finally:
         await app.stop()
 
 
-async def _login(page: Page, base_url: str) -> None:
-    await page.goto(base_url)
-    await page.fill("input[name=password]", PASSWORD)
-    await page.click("button")
-    await expect(page.locator("#input")).to_be_visible()
-
-
 async def _focus(page: Page, app: App, title: str) -> None:
     """Click a chat and wait until its SSE tap is live on the server."""
     await page.locator("#buflist li", has_text=title).first.click()
     thread = "web:main" if title == "Main" else title
-    await _wait(lambda: app.hub.is_watched(thread))
+    await wait_for(lambda: app.hub.is_watched(thread))
 
 
 async def test_cockpit_live_mirror_tools_and_controls(
@@ -137,7 +103,7 @@ async def test_cockpit_live_mirror_tools_and_controls(
         dialog = page.locator("#ask")
 
         # AC: login.
-        await _login(page, base_url)
+        await login(page, base_url)
 
         # AC: a non-web turn mirrors live into the focused buffer, its tool tick
         # renders as a step, and opening that shows the args + output.
@@ -218,7 +184,7 @@ async def test_cockpit_pinned_chats_stay_on_top(
         browser = await pw.chromium.launch()
         context = await browser.new_context()
         page = await context.new_page()
-        await _login(page, base_url)
+        await login(page, base_url)
         other = await context.new_page()
         await other.goto(base_url)
         names = page.locator("#buflist .name")
@@ -308,7 +274,7 @@ async def test_the_page_is_never_taller_than_the_window(
             for width, height in ((1280, 720), (390, 844))  # desktop, phone
         ]
         for page in pages:
-            await _login(page, base_url)
+            await login(page, base_url)
             await expect(page.locator(".empty")).to_be_visible()
             assert await _overflow(page) == 0
 
