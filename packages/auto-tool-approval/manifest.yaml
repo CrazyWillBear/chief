@@ -1,5 +1,5 @@
 name: auto-tool-approval
-description: Owner-toggled auto mode — a classifier allows or denies tool calls instead of raising approval cards.
+description: Owner-toggled auto mode — scored risk checks let ordinary tool calls run, and card a risky one with the reason.
 dependencies: []
 mcp_servers: {}
 skills: []

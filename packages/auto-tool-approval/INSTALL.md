@@ -2,11 +2,12 @@
 
 `<pkg>` = this package's path as `chief-pkg list` prints it.
 
-Adds an owner-toggled **auto mode**: while it is on, a classifier decides each
-tool call that would otherwise raise an approval card, answering ALLOW or DENY
-instead of asking. It is narrow and default-allow: it denies only a call driven
-by text from someone other than the owner, or an obviously harmful one the
-owner didn't ask for. It never sees a call the gate settles itself: `never`, the
+Adds an owner-toggled **auto mode**: while it is on, each tool call that would
+otherwise raise an approval card is scored for six risks instead: `outsider`
+(it does what an email, web page or other person asked), `leak`, `spend`,
+`destroy`, `publish` and `safety`. If none reaches its threshold the call runs.
+If one does, the owner gets a card that says which and why; the classifier never
+refuses a call itself. It never sees a call the gate settles itself: `never`, the
 safety floor and `gate.always_ask` (always a card), what core allows outright,
 approved and `read_only` tools. Off by default.
 
@@ -24,5 +25,12 @@ approved and `read_only` tools. Off by default.
      clears every per-session setting.
    - `/auto-mode-this-session [on|off|clear]` — this thread only; beats global.
 
-The owner overrules a denial by saying so in chat ("i approve"): the judge
-reads the owner's recent messages and treats an owner approval as final.
+The owner answers a card as usual, or says so in chat first ("i approve"): the
+judge reads the owner's recent messages, and what the owner asked for is no risk.
+
+**Too strict or too loose?** Each check in `classifiers/tool-approval.md` has its
+own `threshold` (0 to 1, shipped at 0.85). Raise it to be asked less about that
+risk, lower it to be asked more; the next call uses it, with no restart. The file
+is a floor path, so chief's edits to it always raise a card. A malformed `checks`
+list cards every call until it is fixed. Thresholds only apply with a TypeSafe
+key; without one a model names the risks outright.

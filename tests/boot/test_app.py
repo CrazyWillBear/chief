@@ -611,7 +611,9 @@ async def test_announcements_are_off_when_configured(
 
 def carding_config(tmp_path: Path, sock: Path, **overrides: Any) -> Config:
     """``schedule`` is allowed outright; listing it makes a call that cards."""
-    return make_config(tmp_path, sock, gate_always_ask=("schedule",), **overrides)
+    return make_config(
+        tmp_path, sock, **{"gate_always_ask": ("schedule",), **overrides}
+    )
 
 
 async def test_gray_tool_raises_an_approval_card_first_answer_wins(

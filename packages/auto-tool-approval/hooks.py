@@ -1,13 +1,13 @@
-"""auto-tool-approval: a classifier answers tool calls instead of the owner.
+"""auto-tool-approval: scored risk checks stand in for most approval cards.
 
 While auto mode is on for a thread, the ``pre_tool`` hook sends each judged call
 (networked shell, messages to non-owners, web posts, purchases/trades, and
 whatever else core did not settle) to the ``tool-approval`` classifier with the
-recent conversation, and returns ALLOW or DENY. The judge is default-allow: it
-denies only a call driven by non-owner text, or an obviously harmful one the
-owner didn't ask for. A classifier failure asks
-the owner (a card), as does every call while the mode is off — the hook then
-abstains and the gate behaves exactly as without this package.
+recent conversation. The classifier file declares the checks, each with its own
+threshold and reason. If none trips the call runs; otherwise the owner gets a
+card naming those that did. The hook never refuses a call. A classifier failure
+is a card too. While the mode is off the hook abstains and the gate behaves
+exactly as without this package.
 
 Mode is a global default plus per-thread pins, persisted in the package's data
 dir and set only by owner slash commands (commands never reach strangers). A
@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from chief.classifiers import ClassifierError
-from chief.hooks import HookContext, PackageHookRegistrar, Verdict
+from chief.hooks import HookContext, PackageHookRegistrar, Ruling, Verdict
 from chief.hooks.pretool import Turn
 from chief.provider.base import SENDER_KEY, ToolCall
 from chief.tools import ToolContext
@@ -38,9 +38,12 @@ CONTEXT_MESSAGES = 10
 # Per-message cap (head and tail kept), so a pasted file cannot flood the judge.
 MESSAGE_CHARS = 1_000
 # A call longer than this is never judged: the owner gets a card. Clipping it
-# would let the judge ALLOW arguments it never saw (the model picks key order).
+# would let the judge pass arguments it never saw (the model picks key order).
 CALL_CHARS = 4_000
-KNOWN_SENDERS = ("owner", "system", "agent")
+KNOWN_SENDERS = ("owner", "peer", "system", "agent")
+
+TOO_LONG = "the call is too long for the risk check to read whole"
+JUDGE_FAILED = "the risk check could not run"
 
 
 class Modes:
@@ -96,8 +99,6 @@ def _render(message: dict[str, Any]) -> str | None:
     """Render one transcript message as a judge block; None to leave it out."""
     if message.get("role") == "user":
         sender = message.get(SENDER_KEY)
-        if sender == "peer":  # the judge's prompt has no word for it yet
-            sender = "system"
         label = sender if sender in KNOWN_SENDERS else "unknown"
         return _block(label, str(message.get("content") or ""))
     if message.get("role") == "assistant":
@@ -166,21 +167,24 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     @hooks.pre_tool
     async def judge(
         call: ToolCall, tool_context: ToolContext, turn: Turn
-    ) -> Verdict | None:
+    ) -> Verdict | Ruling | None:
         if not modes.on(tool_context.thread_key):
             return None
         if not judgeable(call):
-            return Verdict.ASK
+            return Ruling(Verdict.ASK, TOO_LONG)
         try:
-            label = await context.classifier.classify(
+            tripped = await context.classifier.check(
                 CLASSIFIER,
                 judge_input(call, tool_context.thread_key, turn),
                 model=model,
             )
         except ClassifierError:
             context.logger.warning("tool-approval judge failed; asking the owner")
-            return Verdict.ASK
-        return Verdict.ALLOW if label == "ALLOW" else Verdict.DENY
+            return Ruling(Verdict.ASK, JUDGE_FAILED)
+        if not tripped:
+            return Verdict.ALLOW
+        reasons = "; ".join(f"{check.name}: {check.reason}" for check in tripped)
+        return Ruling(Verdict.ASK, reasons)
 
     @hooks.command("auto-mode")
     async def auto_mode(args: str, message: Any) -> str:

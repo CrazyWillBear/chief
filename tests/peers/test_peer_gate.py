@@ -7,7 +7,6 @@ off. Only the model (the judge's answers included) and the devices are faked.
 
 import asyncio
 import json
-import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,11 +15,12 @@ from typing import Any
 import pytest
 
 from chief.boot.app import App
-from chief.home import chief_home, code_dir
+from chief.home import chief_home
 from chief.peers.router import between_owner_threads
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
+from tests.boot.auto_mode import install_auto_mode
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, mail_in, owner, running
 
@@ -42,13 +42,7 @@ async def daemon(
     **overrides: Any,
 ) -> AsyncIterator[App]:
     monkeypatch.chdir(chief_home())
-    classifiers = tmp_path / "cls"
-    classifiers.mkdir()
-    package = code_dir() / "packages" / "auto-tool-approval"
-    shutil.copy(package / "classifiers" / "tool-approval.md", classifiers)
-    installed = tmp_path / "installed.yaml"
-    installed.write_text("auto-tool-approval:\n  source: bundled\n")
-    monkeypatch.setattr("chief.boot.hooks.INSTALLED_REGISTRY", installed)
+    classifiers = install_auto_mode(tmp_path, monkeypatch)
     settings: dict[str, Any] = {
         "gate_approved": (),
         "classifiers_dir": classifiers,
@@ -79,9 +73,9 @@ async def carded(app: App, thread: str) -> None:
 
 
 def sending(to: str) -> FakeProvider:
-    """One session sends to ``to``; the judge, if asked, says ALLOW."""
+    """One session sends to ``to``; the judge, if asked, trips nothing."""
     provider = FakeProvider([])
-    provider.route("<call>", [text_turn("ALLOW")])
+    provider.route("<call>", [text_turn("NONE")])
     provider.route("from session", [text_turn("noted")])
     provider.route(
         "SEND-GO",
