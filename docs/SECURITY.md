@@ -131,11 +131,8 @@ path the shell can write and then opens it must do the same, resolving with
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `schedule` / `session` /
-<<<<<<< HEAD
-   `monitor`, `squad`, the tools of the MCP server named `exa`
-=======
-   `monitor` / `squad` (whose `escalate` only raises an owner card), the tools of the MCP server named `exa`
->>>>>>> issue-438
+   `monitor`, `squad` (whose `escalate` only raises an owner card), the tools of the
+   MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
    threads that both reach only the owner (`peers.trust.between_owner_threads`;
