@@ -42,12 +42,12 @@ def leader_task() -> list[Any]:
     return [tool_turn("send_msg", {"to": MEMBER, "text": "task"}), text_turn("sent")]
 
 
-async def notices(app: App) -> list[str]:
+async def notices(app: App, leader: str = LEAD) -> list[str]:
     """The stop notices sent to the leader, read or not, oldest first."""
     async with app.store._factory() as db:
         rows = await db.scalars(
             select(PeerMessageRow)
-            .where(PeerMessageRow.recipient == LEAD)
+            .where(PeerMessageRow.recipient == leader)
             .order_by(PeerMessageRow.created_at)
         )
         return [

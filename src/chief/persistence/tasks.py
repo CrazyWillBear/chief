@@ -29,6 +29,8 @@ class SquadTask:
         depends_on: The numbers of the tasks that must be done first.
         assignees: The thread keys of the sessions it is assigned to.
         reminded: Whether the owner or leader was reminded it is stalled.
+        branches: The branches its assignees worked on, recorded as it became
+            done, so they still name the work once the assignees have left.
     """
 
     number: int
@@ -39,6 +41,7 @@ class SquadTask:
     depends_on: tuple[int, ...] = ()
     assignees: tuple[str, ...] = ()
     reminded: bool = False
+    branches: tuple[str, ...] = ()
 
     @property
     def open(self) -> bool:
@@ -56,6 +59,7 @@ def _task(row: SquadTaskRow) -> SquadTask:
         depends_on=tuple(row.depends_on),
         assignees=tuple(row.assignees),
         reminded=row.reminded,
+        branches=tuple(row.branches or []),
     )
 
 
@@ -70,6 +74,7 @@ def _row(squad_id: int, task: SquadTask) -> SquadTaskRow:
         depends_on=list(task.depends_on),
         assignees=list(task.assignees),
         reminded=task.reminded,
+        branches=list(task.branches),
     )
 
 

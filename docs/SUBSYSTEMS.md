@@ -944,9 +944,10 @@ same commit as the mail its change causes.
   once, when the task becomes live.
 - **Dependencies delay the go.** A task with an unfinished dependency is `waiting` and
   wakes nobody. When its last dependency is done it becomes `todo` and its assignees are
-  woken, each with the dependencies' results. A cancelled dependency leaves the task
-  `waiting`, and the reply says so. A cycle, an unknown dependency and an assignee outside
-  the squad are refused.
+  woken, each with the dependencies' results and, in a squad with a repo, the branches
+  those results were made on. A cancelled dependency leaves the task `waiting`, and the
+  reply says so. A cycle, an unknown dependency and an assignee outside the squad are
+  refused.
 - **Mail.** A wake is `lead`, since it is the leader's go. A member's finished result is
   `peer` to the leader, and wakes the leader. The results a woken assignee reads are
   `peer` from the board. An owner's change reaches the leader as a `system` message.

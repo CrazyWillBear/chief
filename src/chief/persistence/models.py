@@ -156,6 +156,9 @@ class SquadTaskRow(Base):
     assignees: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Whether the owner or leader was already reminded that nothing is moving.
     reminded: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The branches its assignees worked on, kept once it is done. Nullable so an
+    # older database gains the column in place (db._reconcile_columns).
+    branches: Mapped[list[str] | None] = mapped_column(JSON, default=None)
 
 
 class SquadWakeRow(Base):

@@ -18,7 +18,7 @@ from chief.squads.board import Messenger
 from chief.squads.roster import find, squad_for
 from chief.squads.task_mail import board_row, go_mail
 from chief.squads.task_rules import TaskChange, changed, listed, members_only
-from chief.squads.task_text import outcome, task_detail, task_line
+from chief.squads.task_text import branches_of, outcome, task_detail, task_line
 from chief.squads.text import CHIEF, SquadError, short_name
 from chief.squads.view import SquadView
 
@@ -142,6 +142,7 @@ class TaskBoard:
             after = changed(squad, before, number, change, actor)
             if after == before:
                 return "nothing changed."
+            after = _recording_branches(squad, before, after)
             target = max(after) if number is None else number
             # Judged as the members see the board: an assignee who has left is
             # neither woken nor named here, and the sweep below drops them.
@@ -254,3 +255,20 @@ def _gone(squad: Squad, task: SquadTask) -> list[str]:
     if not task.open:
         return []
     return [key for key in task.assignees if key not in squad.members]
+
+
+def _recording_branches(
+    squad: Squad, before: Mapping[int, SquadTask], after: Mapping[int, SquadTask]
+) -> dict[int, SquadTask]:
+    """Record, on each task this change makes done, the branches it was worked on in.
+
+    Taken now, while its assignees still have worktrees: a member who leaves takes
+    its worktree with it, and the branch would then go unnamed.
+    """
+    recorded: dict[int, SquadTask] = {}
+    for number, task in after.items():
+        was = before.get(number)
+        if task.status == "done" and (was is None or was.status != "done"):
+            task = replace(task, branches=branches_of(task, squad.worktrees))
+        recorded[number] = task
+    return recorded

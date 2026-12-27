@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
+from chief.persistence.worktrees import Worktree
 from chief.squads.task_rules import READY, listed, live, unfinished
 from chief.squads.text import short_names
 
@@ -60,6 +61,19 @@ def go_text(task: SquadTask) -> str:
     return "\n".join(lines)
 
 
+def branches_of(task: SquadTask, worktrees: Mapping[str, Worktree]) -> tuple[str, ...]:
+    """The branches a task's assignees work on, for the task to keep once it is done.
+
+    Args:
+        task: The task becoming done.
+        worktrees: The squad's worktrees, by session. An assignee who has left has none.
+
+    Returns:
+        Each assignee's branch that has a worktree, in assignee order.
+    """
+    return tuple(worktrees[key].branch for key in task.assignees if key in worktrees)
+
+
 def results_text(task: SquadTask, tasks: Mapping[int, SquadTask]) -> str:
     """List what a task's dependencies ended with, for the mail that wakes it.
 
@@ -73,10 +87,15 @@ def results_text(task: SquadTask, tasks: Mapping[int, SquadTask]) -> str:
     if not task.depends_on:
         return ""
     lines = [
-        f"#{number} {tasks[number].name}: {tasks[number].result or 'no result'}"
+        f"#{number} {tasks[number].name}{_branch_note(tasks[number])}: "
+        f"{tasks[number].result or 'no result'}"
         for number in task.depends_on
     ]
     return f"Results of what #{task.number} waited on:\n" + "\n".join(lines)
+
+
+def _branch_note(dep: SquadTask) -> str:
+    return f" (branch {', '.join(dep.branches)})" if dep.branches else ""
 
 
 def open_section(squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]) -> str:
