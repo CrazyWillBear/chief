@@ -31,6 +31,10 @@ class SquadLink(Protocol):
         """List every thread that leads or belongs to a squad."""
         ...
 
+    async def is_member(self, thread_key: str) -> bool:
+        """Tell whether a thread is a squad's member; its leader is not."""
+        ...
+
 
 class NoSquads:
     """The link before a squad service is attached: no thread is in a squad."""
@@ -47,3 +51,7 @@ class NoSquads:
     async def grouped(self) -> set[str]:
         """Return no threads."""
         return set()
+
+    async def is_member(self, thread_key: str) -> bool:
+        """Return False: no thread is a member."""
+        return False

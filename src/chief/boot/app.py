@@ -162,6 +162,7 @@ async def _build_agent_core(
         system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
         skills_reader=skills.prompt_lines,
         max_concurrent=config.max_concurrent_sessions,
+        max_concurrent_members=config.squads_max_concurrent,
         budget=budget,
         downgrade_model=config.models.get("downgrade"),
         compactor=build_compactor(config, provider),
