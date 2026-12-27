@@ -1,7 +1,8 @@
-"""Routes behind the sidebar's squad moves: each calls one service method.
+"""Routes behind the sidebar's squad moves and a chat's proxy setting.
 
-The routes hold no rules. A refusal is the service's own text, shown to the
-owner as a 409; success is an empty 200, as the other write routes answer.
+The routes hold no rules: each calls one service method. A refusal is the
+service's own text, shown to the owner as a 409. Success is a 200, empty unless a
+session lost its proxy by joining a squad: then its text says so.
 """
 
 from collections.abc import Awaitable, Callable
@@ -12,6 +13,8 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.persistence.squads import Squad
+from chief.squads.proxies import OFF
+from chief.squads.proxy_text import direct_note
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError, kept_notice
 
@@ -19,40 +22,60 @@ Body = dict[str, Any]
 
 
 def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Route]:
-    """Build the routes that list squads and make each move the service allows.
+    """Build the routes that show and change squads and proxies.
 
     Args:
         squads: Holds every squad and its rules.
         models: The model names a new session may be given.
 
     Returns:
-        The ``/squads`` routes.
+        The ``/squads`` and ``/proxy`` routes.
     """
 
     async def listing(request: Request) -> Response:
         views = [_view(squad) for squad in await squads.all()]
         return JSONResponse({"models": sorted(models), "squads": views})
 
-    async def create(body: Body) -> None:
-        await squads.create(None, _text(body, "leader"), member=_text(body, "member"))
-
-    async def add(body: Body) -> None:
-        model, effort = _seat(body)
-        await squads.add(
-            _text(body, "squad"), _text(body, "session"), model=model, effort=effort
+    async def shown_proxy(request: Request) -> Response:
+        thread = request.query_params.get("thread", "")
+        return JSONResponse(
+            {
+                "proxy": await squads.proxy_of(thread),
+                "choices": await squads.proxy_choices(thread),
+            }
         )
+
+    async def proxy(body: Body) -> None:
+        await squads.set_proxy(_text(body, "thread"), _text(body, "proxy") or OFF)
+
+    async def joining(change: Awaitable[object]) -> str:
+        """Make a change that may seat a member; say who lost their proxy by it."""
+        before = await squads.proxies()
+        await change
+        return direct_note(before, await squads.proxies()).removeprefix("; ")
+
+    async def create(body: Body) -> str:
+        member = _text(body, "member")
+        return await joining(squads.create(None, _text(body, "leader"), member=member))
+
+    async def add(body: Body) -> str:
+        model, effort = _seat(body)
+        squad, session = _text(body, "squad"), _text(body, "session")
+        return await joining(squads.add(squad, session, model=model, effort=effort))
 
     async def remove(body: Body) -> None:
         await squads.remove(_text(body, "squad"), _text(body, "session"))
 
-    async def leader(body: Body) -> None:
+    async def leader(body: Body) -> str:
         model, effort = _seat(body)
-        await squads.set_leader(
-            _text(body, "squad"),
-            _text(body, "session"),
-            model=model,
-            effort=effort,
-            leaving=body.get("leaving") is True,
+        return await joining(
+            squads.set_leader(
+                _text(body, "squad"),
+                _text(body, "session"),
+                model=model,
+                effort=effort,
+                leaving=body.get("leaving") is True,
+            )
         )
 
     async def delete(body: Body) -> None:
@@ -64,6 +87,8 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
 
     return [
         Route("/squads", listing, methods=["GET"]),
+        Route("/proxy", shown_proxy, methods=["GET"]),
+        Route("/proxy", _answering(proxy), methods=["POST"]),
         Route("/squads/create", _answering(create), methods=["POST"]),
         Route("/squads/add", _answering(add), methods=["POST"]),
         Route("/squads/remove", _answering(remove), methods=["POST"]),
@@ -73,14 +98,14 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
 
 
 def _answering(
-    action: Callable[[Body], Awaitable[None]],
+    action: Callable[[Body], Awaitable[str | None]],
 ) -> Callable[[Request], Awaitable[Response]]:
     async def route(request: Request) -> Response:
         try:
-            await action(await request.json())
+            said = await action(await request.json())
         except SquadError as error:
             return PlainTextResponse(str(error), status_code=409)
-        return PlainTextResponse("", status_code=200)
+        return PlainTextResponse(said or "", status_code=200)
 
     return route
 

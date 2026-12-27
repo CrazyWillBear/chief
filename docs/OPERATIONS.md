@@ -197,9 +197,18 @@ displays it.
 
 `/approvals` lists every approval card still open, on any thread, oldest first,
 with its age. It only lists: answer a card in its own thread (`yes N` / `no N`,
-or its buttons). A squad member's card says `(answer in <leader's thread>)`: answer
-it there instead. A member's call still held for its leader is not listed: you are
+or its buttons). The card of a squad member, or of a session with a
+proxy, says `(answer in <thread>)`, its leader's or proxy's: answer it there instead. A member's call still held for its leader is not listed: you are
 asked only if the leader escalates it. Cards live in memory, so a restart drops any still open.
+
+## One chat for many sessions: `/proxy`
+
+`/proxy on` in a web chat makes your primary thread its proxy: its news and approval
+cards reach you there, and you answer there. `/proxy <session>` picks another of your
+chats, `/proxy off` goes back to direct, and `/proxy` alone shows the setting.
+`/squad proxy <squad> [on|off|<session>]` does the same for a squad's leader, from
+anywhere, and the web page has it under Chat settings. You can still type in the
+session itself. If you delete the proxy, its sessions go back to direct and you are told.
 
 ## Instance history and `/rollback`
 

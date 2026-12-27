@@ -9,7 +9,9 @@ from chief.approvals import ApprovalBroker
 from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
+from chief.gate_surface import owner_notifier
 from chief.hooks.pretool import covered
+from chief.owner import primary_target
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
 from chief.persistence.board import BoardStore
@@ -19,7 +21,6 @@ from chief.policy import owner_audience
 from chief.squads.board import Board
 from chief.squads.board_tool import register_squad_post_tool
 from chief.squads.command import SquadCommand
-from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
 from chief.squads.text import short_name
@@ -43,7 +44,8 @@ def build_squads(
     """Build the squad service, attach it to the manager, and give agents the tools.
 
     A member's approval cards show in its leader's thread from here on, and its
-    leader is told of its held calls.
+    leader is told of its held calls. The cards of a session with a proxy, and of
+    the members it leads, show in the proxy's thread.
 
     Args:
         core: The core services; its manager and cards follow the squads, and
@@ -56,8 +58,8 @@ def build_squads(
         approvals: The open approval cards, which the tool's cards join.
 
     Returns:
-        The squad service, the ``/squad`` command over it, and the web sidebar's
-        routes.
+        The squad service, the ``/squad`` and ``/proxy`` commands over it, and
+        the web sidebar's routes.
 
     Raises:
         ValueError: If the core has no approval-card path; the tool's risky
@@ -80,22 +82,33 @@ def build_squads(
     def wake(channel: str, thread_key: str) -> None:
         router.wake_later(channel, thread_key, core.dispatcher.wake_owed)
 
+    owner_only = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+
     async def place(thread_key: str) -> Elsewhere | None:
-        squad = squad_of(await store.all(), thread_key)
-        if squad is None or squad.leader == thread_key:
-            return None
-        channel = await core.manager.channel(squad.leader)
-        if channel is None:  # no session to show it in: keep it answerable
-            return None
-        return Elsewhere(channel, squad.leader, short_name(thread_key))
+        channel_of = core.manager.channel
+        # A member reaches the owner through its leader, anyone else by itself.
+        speaker, name, leader = thread_key, f"session {short_name(thread_key)}", None
+        if leading := (await service.leaders()).get(thread_key):
+            channel = await channel_of(leading)
+            if channel is None:  # no session to show it in: keep it answerable
+                return None
+            speaker, name = leading, f"member {short_name(thread_key)}"
+            leader = (channel, leading)
+        if proxy := await service.proxy_of(speaker):
+            channel = await channel_of(proxy)
+            # The owner's handles may have changed since the proxy was chosen.
+            if channel is not None and owner_only(channel, proxy):
+                return Elsewhere(channel, proxy, name, leader)
+        return Elsewhere(*leader, name, leader) if leader else None
 
     service = SquadService(
         store,
         core.manager,
-        partial(owner_audience, owner_handles=config.imessage_owner_handles),
+        owner_only,
         primary,
         model_aliases,
         tell,
+        owner_notifier(core.dispatcher, primary_target(config)),
         core.cards.refresh,
         wake,
     )

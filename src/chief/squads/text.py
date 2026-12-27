@@ -101,7 +101,12 @@ def leader_choices(squad: Squad) -> str:
     )
 
 
-def _listed(threads: list[str]) -> str:
+def listed(threads: list[str]) -> str:
+    """List thread keys for a session to read, each on one line, comma-joined.
+
+    Args:
+        threads: The thread keys.
+    """
     return ", ".join(" ".join(thread.split()) for thread in threads) or "none yet"
 
 
@@ -113,8 +118,8 @@ def leader_only(squad: Squad, member: str) -> str:
         member: The member.
     """
     return (
-        f"{_listed([member])} is a member of squad {squad.name} and takes messages "
-        f"only from its squad; write to its leader, {_listed([squad.leader])}"
+        f"{listed([member])} is a member of squad {squad.name} and takes messages "
+        f"only from its squad; write to its leader, {listed([squad.leader])}"
     )
 
 
@@ -126,7 +131,7 @@ def inside_only(squad: Squad) -> str:
     """
     return (
         f"a member of squad {squad.name} can reach only sessions in the squad; "
-        f"ask its leader, {_listed([squad.leader])}"
+        f"ask its leader, {listed([squad.leader])}"
     )
 
 
@@ -138,8 +143,8 @@ def wipe_refusal(squad: Squad, target: str) -> str:
         target: The session in it.
     """
     return (
-        f"{_listed([target])} is in squad {squad.name}; only the owner or the "
-        f"squad's leader, {_listed([squad.leader])}, may delete or clear it"
+        f"{listed([target])} is in squad {squad.name}; only the owner or the "
+        f"squad's leader, {listed([squad.leader])}, may delete or clear it"
     )
 
 
@@ -175,8 +180,8 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
         _INTRO,
         f"Squad: {squad.name}\n"
         f"Your role: {role}.\n"
-        f"Leader: {_listed([squad.leader])}\n"
-        f"{label}: {_listed(members)}{state}\n"
+        f"Leader: {listed([squad.leader])}\n"
+        f"{label}: {listed(members)}{state}\n"
         f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
         "write files there without approval; use it for anything too long to post.\n"
         f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}",
@@ -193,8 +198,8 @@ def summary(squad: Squad, old_leader: str) -> str:
     fate = "is now a member" if old_leader in squad.members else "has left the squad"
     return (
         f"You now lead squad {squad.name}.\n"
-        f"Members: {_listed(list(squad.members))}\n"
-        f"The leader before you, {_listed([old_leader])}, {fate}."
+        f"Members: {listed(list(squad.members))}\n"
+        f"The leader before you, {listed([old_leader])}, {fate}."
     )
 
 

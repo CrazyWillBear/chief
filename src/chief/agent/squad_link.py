@@ -8,7 +8,9 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Protocol
 
+from chief.gate_cards import AskApproval
 from chief.hooks.context import SquadSeat
+from chief.tools import ToolContext
 
 STOPPED_TEXT = (
     "held: this session's squad is stopped; it carries on after /squad resume"
@@ -30,7 +32,7 @@ class SquadLink(Protocol):
         ...
 
     async def block(self, thread_key: str) -> str:
-        """Describe a thread's squad for its system prompt; empty with none."""
+        """Describe a thread's squad and proxy for its system prompt."""
         ...
 
     async def grouped(self) -> set[str]:
@@ -50,7 +52,16 @@ class SquadLink(Protocol):
         ...
 
     async def instructs(self, caller: str, target: str) -> bool:
-        """Report whether ``caller`` leads the squad ``target`` is a member of."""
+        """Report whether ``caller`` leads ``target``'s squad or is its proxy."""
+        ...
+
+    async def ask_proxy(
+        self, ask: AskApproval | None, context: ToolContext, who: str, through: str
+    ) -> str:
+        """Show or change a session's proxy, asking the owner before a change.
+
+        Raises ``ValueError`` when the change can't be made.
+        """
         ...
 
     async def reach_problem(
@@ -99,6 +110,12 @@ class NoSquads:
     async def instructs(self, caller: str, target: str) -> bool:
         """Report that no session directs another."""
         return False
+
+    async def ask_proxy(
+        self, ask: AskApproval | None, context: ToolContext, who: str, through: str
+    ) -> str:
+        """Refuse every change."""
+        raise ValueError("no session can have a proxy here")
 
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False

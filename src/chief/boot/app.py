@@ -352,6 +352,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         gate.approvals,
     )
     commands.register("squad", squad_command.handle)
+    commands.register("proxy", squad_command.proxy)
     sessions = SessionCommand(core.manager, squads, core.dispatcher, model_aliases)
     commands.register("session", sessions.handle)
     for package, name, handler in core.hooks.commands():

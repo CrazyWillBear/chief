@@ -101,7 +101,8 @@ through the adapter named on the `Message` that started it.
   the global `<instructions>` section, then its definition prompt, and never Soul or session instructions
   (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
   `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
-  base plus origin note (and, for a session in a squad, its `<squad>` section),
+  base plus origin note (and, for a session in a squad, its `<squad>` section, and for one with or acting as a
+  proxy, its `<proxy>` section),
   then `<soul>` (`data/memory/Soul.md`), `<instructions>`
   (`data/memory/Instructions.md`), `<session_instructions>` (the thread's own
   `data/sessions/<thread>/Instructions.md`) and `<skills>` (the skills index, read
@@ -165,11 +166,11 @@ through the adapter named on the `Message` that started it.
   `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model` (`/model default` clears the override), `/model-global <model>` (the default for every thread), `/effort`, `/compact`, `/idle-compact`,
-  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, `/squad`, `/session`, …). These run *before* a turn.
-  Commands that take words (`/squad`, `/session`) parse them with `src/chief/verbs.py`.
+  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, `/squad`, `/proxy`, `/session`, …). These run *before* a turn.
+  Commands that take words (`/squad`, `/proxy`, `/session`) parse them with `src/chief/verbs.py`.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
-  every membership rule, `view.py` who may type to, message or wipe a member,
-  `command.py` is `/squad`, `session_command.py` is `/session`, `tools.py` is the `squad` agent tool, schema in
+  every membership rule with `creation.py`, `proxies.py` who speaks to the owner for whom, `view.py` who may type to, message or wipe a member,
+  `command.py` is `/squad` and `/proxy`, `session_command.py` is `/session`, `tools.py` is the `squad` agent tool, schema in
   `tool_spec.py`, cards in `cards.py`, `report.py` for `members`;
   `board.py` is the message board, `board_tool.py` its `squad_post` tool, `shared.py`
   the shared folder), rows in `src/chief/persistence/squads.py` and

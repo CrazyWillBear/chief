@@ -28,7 +28,7 @@ CSS into `/app.css`, served as separate assets so the HTML stays cacheable.
 
 Routes, assembled in one `Starlette(routes=[...])` block in `app.py` — `/approve`
 and `/events` are built by `web/live.py`, `/policy` by `web/policy_routes.py`,
-`/squads*` by `web/squad_routes.py`, all spliced in (#267, #265, keeps `app.py`
+`/squads*` and `/proxy` by `web/squad_routes.py`, all spliced in (#267, #265, keeps `app.py`
 under the file-length cap):
 
 | Route | Purpose |
@@ -46,6 +46,8 @@ under the file-length cap):
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
 | `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it |
+| `GET /proxy` | `?thread=`: `{proxy, choices}`, who speaks to the owner for a chat and who may; no choices when it can't have a proxy |
+| `POST /proxy` | `{thread, proxy}`: set the chat's proxy, empty for none; 409 with the reason when refused |
 | `GET /history` | transcript for one thread — tool calls collapsed to name + call id |
 | `GET /history/tool` | one tool call's args + result, fetched lazily |
 | `GET /commands` | `/command` palette |
@@ -143,7 +145,7 @@ session reload.
 ### Approvals surface
 
 Cards mirror to the dashboard (#267). `card_surface` sends the question on the
-channel of the thread the card shows in (its own, or a squad member's leader's) *and* calls `dispatcher.tapped()` with an `approval` frame (with
+channel of the thread the card shows in (its own, a squad member's leader's, or a proxy's) *and* calls `dispatcher.tapped()` with an `approval` frame (with
 the card's `id` and, from `card_frame.py`, the parts the web card shows: `tool`, `title`, `args`
 as name and text pairs, `note`, `always`), so a client tapped into that thread renders it as a card with
 approve/always/deny buttons and a reason field — not as ordinary chat text. A
@@ -612,7 +614,8 @@ same path; a message *to* a subagent stays in memory, since the run does not
 survive a restart either.
 
 The stored sender comes from `label_for` (`peers/trust.py`), by who leads whom when the
-message is sent: `lead` from a squad's leader to its own member, `peer` from any other
+message is sent: `lead` from a squad's leader to its own member and from a proxy to a
+session it speaks for, `peer` from any other
 thread that reaches only the owner, else `system` (a non-owner thread, whose text is also
 framed untrusted, or a subagent). Anything else that delivers one session's words to
 another takes its label there too, then goes through `PeerRouter.deliver`;
@@ -662,7 +665,8 @@ Losing its last member, by `/squad remove` or a deleted session, deletes a squad
 `MessageStore.delete_session` drops the member row in the same commit.
 
 The sidebar's moves reach the service through `web/squad_routes.py`, which holds no
-rules: a `SquadError` is a 409 with its text, success an empty 200. A delete that
+rules: a `SquadError` is a 409 with its text, success a 200, empty unless a session lost
+its proxy by joining, which its text then says. A delete that
 kept a busy chat is also a 409 naming it, as the squad has gone already. `create(...,
 member=)` seats the first member in the same write, so a drop that makes a squad
 notifies once. `set_leader(..., leaving=True)` always takes the old leader out and
@@ -706,21 +710,21 @@ tools are registered).
   tool's `delete` and `clear`, and a `fresh` schedule) only the squad's leader may.
   Subagents still message only their parent, and chief's own mail
   (`PeerRouter.deliver`) is not scoped.
-- `instructs(caller, target)`: true only from a squad's current leader to its own member;
-  it is what makes a message `lead`.
+- `instructs(caller, target)`: true only from a squad's current leader to its own member,
+  and from a session's current proxy to it; it is what makes a message `lead`.
 - `seat(thread)`: the squad's name, leader and a `key` that survives a rename or a new
   leader and is never reused. Package hooks read it as `HookContext.squads.seat`.
 
 The `squad` tool (`squads/tools.py`; schema in `tool_spec.py`, owner cards in
-`cards.py`, the `members` report in `report.py`) runs the `/squad` actions for an
+`cards.py`, `escalate` and `proxy` in `tool.py`, the reports in `report.py`) runs the `/squad` actions for an
 agent. Any squad member or leader may call `members`. `create` needs a caller in no
 squad: with `lead_self` the caller leads the new squad; otherwise a new session leads
 it, gets the brief and runs its first turn, and the caller stays out of the squad.
 `add`, `remove` and `delete` need the caller to lead the squad, and the tool checks
-that, not the gate. `squad` is housekeeping and allowed outright, but four steps raise
+that, not the gate. `squad` is housekeeping and allowed outright, but five steps raise
 an owner card through the same `ask` path, and neither `approved` nor `"*"` skips
-them: passing `squads.max_members`, removing the last member, deleting the squad, and
-deleting the sessions made for it. Denying a card stops only that step, and a squad
+them: passing `squads.max_members`, removing the last member, deleting the squad,
+deleting the sessions made for it, and changing a proxy. Denying a card stops only that step, and a squad
 that changed while the owner decided is left as it is. Deleting a squad keeps the
 leader's own made session, and the reply says so. A stranger's message gets no turn,
 and a terminal or group session cannot lead.
@@ -791,3 +795,28 @@ board and what is unread; deleting the squad deletes the board.
 too long to post. Each squad session's `<squad>` section names it. It is named by the
 squad's `key`, so a rename leaves it alone, and it stays when the squad is deleted. A
 squad session writes there with no card and no judge ([SECURITY.md](./SECURITY.md)).
+
+### Proxies
+
+A session can reach the owner through another one, its proxy, so the owner can run
+several squads from one chat. It is `SessionRow.proxy`, the proxy's thread key or null
+for direct; for a squad it is the leader's own. `SquadProxies` (`proxies.py`), the base
+of `SquadService`, holds the rules:
+
+- Only a web chat that is no squad's member can have one. A proxy is an owner-only `web`
+  or `imessage` thread, no member, and has no proxy itself, so there is one hop at most.
+- A session that joins a squad as a member loses its proxy in the same commit
+  (`_join` in `persistence/squads.py`), and the reply says so. One that others use as
+  their proxy can't become a member; a replaced leader that is one leaves instead.
+- Deleting the proxy clears the setting in the same commit, and `deleting` then tells the
+  owner which sessions are direct again.
+
+The owner sets it with `/proxy [on|off|<session>]` in the chat, `/squad proxy <squad> ...`
+or the chat's settings on the page (`proxy.js`); agents with `session` or `squad`
+`action=proxy`, which always raises an owner card (`ask_proxy`). It is off by default,
+except that a squad an agent creates with a new leader starts with the asking chat as the
+leader's proxy, set before the brief is sent so that the brief is stored as `lead`.
+
+Both sides get a `<proxy>` section in their system prompt each turn (`proxy_text.py`). The
+proxied session's cards, and those of members it leads, show in the proxy's thread; its
+turns and replies are otherwise unchanged, so an owner who types there is answered there.

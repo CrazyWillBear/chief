@@ -42,14 +42,26 @@ _SPEC = ToolSpec(
         "action=mcp_hide is its opt-out mirror: `mcp` globs over full MCP tool "
         "names (any server) that thread never sees, winning over action=mcp; "
         "same [] / omitted / `thread_key` rules. Changing the list asks the "
-        "owner on an approval card first; reporting it does not."
+        "owner on an approval card first; reporting it does not. "
+        "action=proxy sets which session speaks to the owner for a web chat: "
+        "`proxy` is on (the owner's primary thread), off (the chat itself) or a "
+        "thread_key; omitted reports it; `thread_key` defaults to this thread. "
+        "A change asks the owner on an approval card first."
     ),
     parameters={
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["list", "create", "delete", "clear", "mcp", "mcp_hide"],
+                "enum": [
+                    "list",
+                    "create",
+                    "delete",
+                    "clear",
+                    "mcp",
+                    "mcp_hide",
+                    "proxy",
+                ],
             },
             "thread_key": {"type": "string"},
             "channel": {
@@ -81,6 +93,10 @@ _SPEC = ToolSpec(
                     "mcp: globs of opt-in MCP tools to show; "
                     "mcp_hide: globs of MCP tools to hide"
                 ),
+            },
+            "proxy": {
+                "type": "string",
+                "description": "proxy-only: on, off or a session's thread_key",
             },
         },
         "required": ["action"],
@@ -115,7 +131,7 @@ def register_session_tools(
     model_aliases: frozenset[str] = frozenset(),
     ask: AskApproval | None = None,
 ) -> None:
-    """Register the session tool (list/create/delete/clear/mcp/mcp_hide).
+    """Register the session tool (list/create/delete/clear/mcp/mcp_hide/proxy).
 
     Args:
         registry: Registry to add the tool to.
@@ -124,8 +140,8 @@ def register_session_tools(
         primary: The ``(channel, thread)`` from ``owner.primary_target``, tagged
             ``(owner, primary)``: the one thread a forward to the owner goes to.
         model_aliases: Configured model aliases ``create``'s ``model`` accepts.
-        ask: Approval-card path a hide-list change raises; without it,
-            ``mcp_hide`` can only report.
+        ask: Approval-card path a hide-list or proxy change raises; without it,
+            ``mcp_hide`` and ``proxy`` can only report.
     """
 
     def _tag(channel: str, thread: str) -> str:
@@ -256,6 +272,7 @@ def register_session_tools(
         model: str | None = None,
         effort: str | None = None,
         mcp: list[object] | None = None,
+        proxy: str = "",
     ) -> str:
         if context is None:
             return "error: session needs a session context"
@@ -263,6 +280,12 @@ def register_session_tools(
             return await _list()
         if action in ("mcp", "mcp_hide"):
             return await _mcp(context, thread_key, mcp, hide=action == "mcp_hide")
+        if action == "proxy":
+            target = thread_key or context.thread_key
+            try:
+                return await manager.squads.ask_proxy(ask, context, target, proxy)
+            except ValueError as error:
+                return f"error: {error}"
         if action not in ("create", "delete", "clear"):
             return f"error: unknown action '{action}'"
         if not thread_key:

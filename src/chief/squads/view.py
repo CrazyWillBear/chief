@@ -12,6 +12,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from chief.agent.squad_link import DeleteRefusedError
 from chief.hooks.context import SquadSeat
 from chief.persistence.squads import Squad, SquadStore
+from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
 from chief.squads.text import (
     inside_only,
@@ -91,16 +92,20 @@ class SquadView:
         return squad is not None and squad.stopped and thread_key != squad.leader
 
     async def block(self, thread_key: str) -> str:
-        """Describe a thread's squad for its system prompt.
+        """Describe a thread's squad and proxy for its system prompt.
 
         Args:
             thread_key: The thread whose turn is starting.
 
         Returns:
-            The prompt section, or an empty string when it is in no squad.
+            The prompt sections, or an empty string when it has neither.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        return prompt_block(squad, thread_key) if squad else ""
+        sections = (
+            prompt_block(squad, thread_key) if squad else "",
+            proxy_section(await self._store.proxies(), thread_key),
+        )
+        return "\n\n".join(filter(None, sections))
 
     async def seat(self, thread_key: str) -> SquadSeat | None:
         """Look up the squad a thread leads or belongs to, for package hooks.
@@ -127,13 +132,28 @@ class SquadView:
         return leader_only(squad, thread_key)
 
     async def instructs(self, caller: str, target: str) -> bool:
-        """Report whether one session directs another: a leader, its own member.
+        """Report whether one session directs another.
+
+        A leader directs its own members, and a proxy the sessions it speaks for.
 
         Args:
             caller: The session writing.
             target: The session written to.
         """
-        return (await self.leaders()).get(target) == caller
+        directors = await self._store.proxies() | await self.leaders()
+        return directors.get(target) == caller
+
+    async def proxies(self) -> dict[str, str]:
+        """Map each session that reaches the owner through a proxy to that proxy."""
+        return await self._store.proxies()
+
+    async def proxy_of(self, thread_key: str) -> str | None:
+        """Find the session that speaks to the owner for a thread; None for none.
+
+        Args:
+            thread_key: The thread.
+        """
+        return (await self.proxies()).get(thread_key)
 
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False

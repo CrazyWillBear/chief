@@ -482,3 +482,27 @@ async def test_at_phone_width_a_refusal_shows_above_the_drawer(
         "([x, y]) => !!document.elementFromPoint(x, y)?.closest('#toast')", [x, y]
     )
     assert on_top
+
+
+async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    page = await signed_in(browser, base_url)
+    await _row(page, "beta").locator(".open").click()
+    await page.locator("#policy-btn").click()
+    through = page.get_by_label("Reach me through")
+    await expect(through).to_have_value("")
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        await through.select_option(label="Main")
+    await expect(through).to_have_value("web:main")
+    assert await _squads(app).proxies() == {"web:beta": "web:main"}
+    await page.keyboard.press("Escape")
+
+    # Joining a squad takes the proxy away, and the page says so.
+    await _row(page, "beta").drag_to(_row(page, "alpha"))
+    await expect(page.locator("#toast")).to_contain_text("no longer has a proxy")
+    await page.locator("#policy-btn").click()
+    await expect(page.locator("#policy")).to_be_visible()
+    await expect(through).not_to_be_visible()

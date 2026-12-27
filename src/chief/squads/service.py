@@ -9,19 +9,12 @@ from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
 from chief.card_surface import Tell
-from chief.persistence.squads import Squad, SquadStore
+from chief.persistence.squads import SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
+from chief.squads.creation import SquadCreation
 from chief.squads.roster import check_free, find, free_name, key_in, made_by
-from chief.squads.seats import (
-    WEB_CHANNEL,
-    Deletion,
-    LeaderChange,
-    Seat,
-    Seats,
-    Wake,
-)
-from chief.squads.shared import make_shared_dir
+from chief.squads.seats import WEB_CHANNEL, Deletion, LeaderChange, Seat, Seats
 from chief.squads.text import (
     SquadError,
     SquadFullError,
@@ -29,11 +22,11 @@ from chief.squads.text import (
     short_name,
     summary,
 )
-from chief.squads.view import SquadView
+from chief.squads.wake import Wake
 
 
-class SquadService(SquadView):
-    """Owns squad membership; changes run one at a time."""
+class SquadService(SquadCreation):
+    """Owns squad membership and proxies; changes run one at a time."""
 
     def __init__(
         self,
@@ -43,6 +36,7 @@ class SquadService(SquadView):
         primary: str,
         model_aliases: frozenset[str],
         tell: Tell,
+        tell_owner: Callable[[str], Awaitable[None]],
         on_change: Callable[[], Awaitable[None]],
         wake: Wake,
     ) -> None:
@@ -52,70 +46,20 @@ class SquadService(SquadView):
             store: Holds the squads.
             manager: Finds, creates and deletes sessions.
             audience: Tells whether a thread's surface reaches only the owner.
-            primary: The owner's primary thread, which may lead but not join.
+            primary: The owner's primary thread, which may lead but not join;
+                the default proxy.
             model_aliases: Model aliases a created session may use.
             tell: Delivers chief's own mail: a new session's first message.
+            tell_owner: Tells the owner that sessions lost their proxy.
             wake: Runs the held input of a session leaving a stopped squad.
             on_change: Called after each change is stored, with the lock free.
         """
         # Held across every check and its write. Never call ``manager.delete``
         # under it: that takes it again, through ``deleting``.
         self._lock = ChangeLock(on_change)
-        super().__init__(store, self._lock)
-        self._manager = manager
-        self._seats = Seats(manager, audience, primary, model_aliases, wake)
+        seats = Seats(manager, audience, primary, model_aliases, wake, store.proxies)
+        super().__init__(store, self._lock, manager, seats, primary, tell_owner)
         self._tell = tell
-
-    async def create(
-        self,
-        name: str | None,
-        leader: str | None,
-        *,
-        channel: str | None = None,
-        model: str | None = None,
-        effort: str | None = None,
-        member: str | None = None,
-    ) -> Squad:
-        """Create a squad, optionally with one member.
-
-        Args:
-            name: Its name; None generates one.
-            leader: The session to lead it; one that doesn't exist is created.
-                None makes a new web session named ``<name>-lead``.
-            channel: Set when ``leader`` is the calling thread's own key: its
-                channel, used if the thread has no session row yet.
-            model: A created leader's model.
-            effort: A created leader's reasoning effort.
-            member: A session to join it, created if it doesn't exist.
-
-        Returns:
-            The new squad.
-
-        Raises:
-            SquadError: If a name, the leader or the member is refused; nothing
-                is written then.
-        """
-        async with self._lock:
-            squads = await self._store.all()
-            name = free_name(squads, name)
-            if leader is None:
-                seat = await self._seats.fresh(f"{name}-lead")
-            else:
-                seat = await self._seats.find(leader, model, effort, channel)
-            check_free(squads, seat.thread_key)
-            self._seats.check_leader(seat)
-            joining = (
-                None
-                if member is None
-                else await self._seats.joining(squads, member, leader=seat.thread_key)
-            )
-            await self._seats.fill(seat, model, effort)
-            if joining is not None:
-                await self._seats.fill(joining, None, None)
-            joined = None if joining is None else (joining.thread_key, joining.made)
-            squad = await self._store.insert(name, seat.thread_key, seat.made, joined)
-        make_shared_dir(squad.key)
-        return squad
 
     async def add(
         self,
@@ -236,7 +180,8 @@ class SquadService(SquadView):
             check_free([s for s in squads if s.id != found.id], key)
             self._seats.check_leader(seat)
             old_channel = await self._manager.channel(old) or ""
-            stays = not leaving and self._seats.member_problem(old, old_channel) is None
+            problem = await self._seats.member_problem(old, old_channel)
+            stays = not leaving and problem is None
             emptied = found.members and not stays and not set(found.members) - {key}
             if emptied and not leaving:
                 raise SquadError(

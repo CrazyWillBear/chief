@@ -1,6 +1,6 @@
 """Which sessions may lead or join a squad, and creating one that is missing."""
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from chief.agent.manager import SessionManager
@@ -11,31 +11,19 @@ from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError
 from chief.squads.roster import check_free
-from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
+from chief.squads.text import (
+    WEB_PREFIX,
+    SquadError,
+    clean_name,
+    short_name,
+    short_names,
+)
+from chief.squads.wake import Wake, wake_held
 
 WEB_CHANNEL = "web"
 LEADER_CHANNELS = (WEB_CHANNEL, IMESSAGE_CHANNEL)
 # The web page's permanent chat: made on demand, but never disposable.
 _WEB_MAIN = "web:main"
-
-# (channel, thread): run the turn a session's transcript still owes.
-Wake = Callable[[str, str], None]
-
-
-async def wake_held(
-    manager: SessionManager, wake: Wake, threads: Iterable[str]
-) -> None:
-    """Wake sessions a stopped squad no longer holds, skipping any that is gone.
-
-    Args:
-        manager: Finds each session's channel.
-        wake: Runs a session's held input.
-        threads: The sessions' thread keys.
-    """
-    for thread_key in threads:
-        channel = await manager.channel(thread_key)
-        if channel is not None:
-            wake(channel, thread_key)
 
 
 @dataclass(frozen=True)
@@ -79,6 +67,7 @@ class Seats:
         primary: str,
         model_aliases: frozenset[str],
         wake: Wake,
+        proxies: Callable[[], Awaitable[Mapping[str, str]]],
     ) -> None:
         """Bind to the sessions.
 
@@ -88,12 +77,14 @@ class Seats:
             primary: The owner's primary thread, which may lead but not join.
             model_aliases: Model aliases a created session may use.
             wake: Runs the held input of a session leaving a stopped squad.
+            proxies: Maps each session that has a proxy to it.
         """
         self._manager = manager
         self._audience = audience
         self._primary = primary
         self._aliases = model_aliases
         self._wake = wake
+        self._proxies = proxies
 
     async def find(
         self,
@@ -214,6 +205,16 @@ class Seats:
         session = self._manager.peek(thread_key)
         return session is not None and session.busy
 
+    def owner_only(self, seat: Seat) -> bool:
+        """Tell whether a session is a web or iMessage thread only the owner is on.
+
+        Args:
+            seat: The session.
+        """
+        return seat.channel in LEADER_CHANNELS and self._audience(
+            seat.channel, seat.thread_key
+        )
+
     def check_leader(self, seat: Seat) -> None:
         """Refuse a session that can't lead a squad.
 
@@ -223,9 +224,7 @@ class Seats:
         Raises:
             SquadError: If it is not an owner-only web or iMessage thread.
         """
-        if seat.channel not in LEADER_CHANNELS or not self._audience(
-            seat.channel, seat.thread_key
-        ):
+        if not self.owner_only(seat):
             raise SquadError(
                 f"{seat.thread_key} can't lead a squad: a leader is a web chat or "
                 "your own iMessage thread"
@@ -257,13 +256,14 @@ class Seats:
         """
         seat = await self.find(who, model, effort)
         check_free(squads, seat.thread_key)
-        if (problem := self.member_problem(seat.thread_key, seat.channel)) is not None:
+        problem = await self.member_problem(seat.thread_key, seat.channel)
+        if problem is not None:
             raise SquadError(problem)
         if seat.thread_key == leader:
             raise SquadError(f"{short_name(leader)} can't join the squad it leads")
         return seat
 
-    def member_problem(self, thread_key: str, channel: str) -> str | None:
+    async def member_problem(self, thread_key: str, channel: str) -> str | None:
         """Say why a thread can't be a member; None when it can.
 
         Args:
@@ -277,4 +277,10 @@ class Seats:
             )
         if channel != WEB_CHANNEL:
             return f"{thread_key} can't be a member: only web chats can"
+        proxies = await self._proxies()
+        if served := [key for key, proxy in proxies.items() if proxy == thread_key]:
+            return (
+                f"{short_name(thread_key)} can't be a member: it is the proxy for "
+                f"{short_names(served)}"
+            )
         return None

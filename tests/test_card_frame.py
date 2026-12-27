@@ -16,7 +16,7 @@ async def test_a_tag_names_the_member_and_leaves_the_call_alone() -> None:
     before = card_frame(card)
     assert before["thread"] == "web:a" and before["title"] == "Run this command?"
 
-    card.shown_in, card.shown_as = "web:lead", tagged(plain, "a")
+    card.shown_in, card.shown_as = "web:lead", tagged(plain, "member a")
 
     after = card_frame(card)
     assert after == before | {
@@ -28,7 +28,7 @@ async def test_a_tag_names_the_member_and_leaves_the_call_alone() -> None:
 
 
 def test_a_tag_cannot_break_out_of_its_line() -> None:
-    assert tagged("ok?", "a\nmember  b") == "member a member b: ok?"
+    assert tagged("ok?", "member a\nmember  b") == "member a member b: ok?"
 
 
 def test_a_leaders_note_goes_last_and_never_into_the_arguments() -> None:

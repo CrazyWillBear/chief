@@ -374,7 +374,7 @@ squad member's call may first be held for its leader, with no card shown (SECURI
 approved `restart` therefore fires from that delivery, with the outcome already
 stored, and the boot replays the turn it still owes. Every other card (a gate card on cli,
 a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel, or, for a squad
-member, its leader's (owner threads only — a non-owner thread's card goes to the cockpit plus a pointer on the
+member, its leader's, or the proxy's of whichever of them speaks to the owner through one (owner threads only — a non-owner thread's card goes to the cockpit plus a pointer on the
 owner's primary surface) and mirrors to any dashboard client tapped into that
 thread, answerable there by number (`POST /approve`; see
 [SECURITY.md](./SECURITY.md#approvals--approvalspy), #267).

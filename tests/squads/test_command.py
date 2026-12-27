@@ -302,3 +302,58 @@ async def test_only_the_owner_stops_or_resumes_a_squad(
             assert reply == "error: only the owner can change squads"
     assert await state(squads) == {"site": ("web:lead", [])}
     assert [s.stopped for s in await squads.all()] == [False]
+
+
+async def proxy(
+    command: SquadCommand, args: str, thread: str = "web:lead", sender: str = "owner"
+) -> str:
+    return await command.proxy(args, Message("web", sender, thread, "/proxy"))
+
+
+async def test_both_proxy_commands_change_the_same_setting(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    direct = "lead reaches the owner directly"
+    assert await proxy(command, "") == direct
+    await run(command, "new site")
+
+    assert await proxy(command, "on") == "lead reaches the owner through main"
+    assert await run(command, "proxy site") == "lead reaches the owner through main"
+    assert await run(command, "proxy site off") == direct
+    assert await proxy(command, "") == direct
+    assert (
+        await run(command, "proxy site other") == "lead reaches the owner through other"
+    )
+    assert await squads.proxy_of("web:lead") == "web:other"
+
+
+async def test_a_refused_proxy_says_why(command: SquadCommand) -> None:
+    assert await proxy(command, "lead") == "error: lead can't be its own proxy"
+    assert (await proxy(command, "on now")).startswith("usage: /proxy")
+    assert "unknown flag" in await proxy(command, "--on")
+    assert "no squad called" in await run(command, "proxy nope on")
+
+
+async def test_only_the_owner_sets_a_proxy_by_command(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await run(command, "new site")
+    for reply in (
+        await proxy(command, "on", sender="system"),
+        await run(command, "proxy site on", sender="system"),
+    ):
+        assert reply.startswith("error: only the owner")
+    assert await squads.proxy_of("web:lead") is None
+
+
+async def test_joining_as_a_member_says_that_the_proxy_went(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await run(command, "new site")
+    await proxy(command, "on", thread="web:a")
+    joined = await run(command, "add site a")
+    assert joined.startswith("a joined squad site; a no longer has a proxy")
+    await proxy(command, "on")
+    demoted = await run(command, "leader site a")
+    assert "lead no longer has a proxy" in demoted
+    assert "no longer" not in await run(command, "add site b")

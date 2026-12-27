@@ -27,11 +27,13 @@ async function getJSON(url){
 }
 
 /* the failure text, or null when the POST was accepted */
-async function postJSON(url, body){
+async function postJSON(url, body, onText){
   try {
     const r = await fetch(url, {method: "POST",
       headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
-    return r.ok ? null : (await r.text()) || "server error";
+    const text = await r.text();
+    if (r.ok && text && onText) onText(text);
+    return r.ok ? null : text || "server error";
   } catch (err) { return "can't reach chief"; }
 }
 

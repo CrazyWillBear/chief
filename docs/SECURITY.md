@@ -28,7 +28,7 @@ saved mail, which a `system` wake reads):
 | `owner` | the owner, on a surface that proves it (above) | yes | yes | yes |
 | `system` | chief's own wakes (monitor, cron, resume), a subagent's message to its parent, and a message from a session whose surface reaches a non-owner | no | no | no |
 | `peer` | another session whose surface reaches only the owner (`policy.owner_audience`) | no | no | no |
-| `lead` | a squad's leader, writing to its own member, or mentioning it on the squad board (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
+| `lead` | a squad's leader, writing to its own member or mentioning it on the squad board, or a proxy, writing to a session it speaks for (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
 | anything else | a stranger, by raw handle; never runs a turn | yes | no | no |
 
 `peer` means "not an outsider", not the owner's authority: its text may relay what
@@ -37,22 +37,28 @@ iMessage handle spelled like one of these names is stored as `handle:<name>`.
 
 ### What `lead` can and cannot do
 
-`lead` is the label of a message from a squad's leader to a member of that squad
-(`peers.trust.label_for`). Code decides it when the message is sent, from who leads the
-squad then: a former leader, a leader writing outside its squad, and a member quoting
-the word are all `peer`. A leader's post on the squad board is `lead` only for the members
-it mentions (`@all` mentions all); the rest read the same post as `peer`.
+`lead` is the label of a message from a squad's leader to a member of that squad, and
+from a proxy to a session it speaks for (`peers.trust.label_for`). Code decides it when
+the message is sent, from who leads or speaks for the session then: a former leader or
+proxy, a leader writing outside its squad, and a member quoting the word are all `peer`.
+A leader's post on the squad board is `lead` only for the members it mentions (`@all`
+mentions all); the rest read the same post as `peer`.
 
-- **It can** say what a member was asked to do. The auto-mode judge reads the last 5
-  that the member has read as it reads a subagent's brief: they stand in for the owner's
+- **It can** say what the session was asked to do. The auto-mode judge reads the last 5
+  that the session has read as it reads a subagent's brief: they stand in for the owner's
   request, for that task only. Sending one raises no card and asks no judge.
 - **It cannot** answer an approval card, run a slash command, reach the bus as the owner,
   or cover anything it did not ask for. `never`, the floor and `gate.always_ask` apply to
-  the member as before, and with auto mode off every undecided call still raises a card.
-- **The judge never sees the leader's chat**, only what it sent this member: one chat may
-  direct many squads, and words meant for one must not pass as approval for another.
-- **Accepted by the owner:** if injected text gets past the screen and turns a leader, the
-  leader's messages carry that weight to its members, where a `peer`'s would not. What
+  the session as before, and with auto mode off every undecided call still raises a card.
+- **The judge never sees the leader's or proxy's chat**, only what it sent this session:
+  one chat may direct many squads, and words meant for one must not pass as approval for another.
+- **Only the owner makes a proxy.** Agents can change one with the `session` and `squad`
+  tools, which core allows outright, so the tools raise the owner's card themselves
+  (`SquadProxies.ask_proxy`): no approved list, `"*"` or hook skips it. The one exception
+  is a squad an agent creates with a new leader, whose proxy is the chat that asked.
+- **Accepted by the owner:** if injected text gets past the screen and turns a leader or a
+  proxy, its messages carry that weight to every session it directs, where a `peer`'s
+  would not. What
   still guards it: outside text is screened before the leader reads it, the judge is told
   that text a lead quotes from outside is still from outside, and floor calls always card.
 
@@ -232,7 +238,7 @@ The judge never refuses a call itself. What keeps it honest:
   which are read back from the `peer_messages` and `squad_posts` tables. It labels each by its stored
   `sender` (`provider.base.SENDER_KEY`), set by code where the message arrives — owner
   turns and owner injections are `owner`, wakes and messages from non-owner threads
-  `system`, a squad leader's messages to its member `lead`, messages from the owner's
+  `system`, messages from a squad's leader or a session's proxy `lead`, messages from the owner's
   other sessions `peer`, subagent briefs `agent`. Every body is HTML-escaped, so no text
   can forge an owner block or the marker. Work a `peer` asks for never
   counts as an outsider's request, but only an `owner` block shows that a risky
@@ -374,6 +380,12 @@ change calls `CardSurface.refresh`, which moves open cards to the new leader, or
 member that left. An iMessage already sent can't be recalled: a tapback on the old copy
 does nothing.
 
+**A session with a proxy has its cards in the proxy's thread,** tagged "session <name>", or
+"member <name>" for a member of the squad it leads. The rules are the same, and a proxy
+change moves open cards too. The proxy's agent never sees them and can't answer or
+escalate. If the proxy no longer reaches only the owner (a handle taken out of
+`config.yaml`), the cards show as if there were none (`place` in `boot/squads.py`).
+
 **Held calls.** When a `pre_tool` hook asks for a card on a member's (or its subagent's)
 call, the gate parks the card with a notice, and `CardSurface` holds it (`Card.held`): the
 member reads why and that its leader was notified, and the leader gets a message from
@@ -388,7 +400,9 @@ If the card can't be sent, the call stays held, so the leader can escalate it ag
 A held call expires after 48h (the member and the leader are told); escalating restarts
 the clock. If the member leaves, is promoted, or its squad is deleted, the call becomes an
 owner card in its own thread; a new leader is told of the calls already held. The floor,
-`gate.always_ask` and calls no hook ruled on (auto mode off) are never held.
+`gate.always_ask` and calls no hook ruled on (auto mode off) are never held. Only a
+squad member's call is ever held (`Elsewhere.leader`): that a session's cards show in its
+proxy's thread holds nothing.
 
 **First answer wins.** The cockpit's buttons `POST /approve {id, answer,
 reason}`, which answers that card. Elsewhere, **ordinary text never answers a
@@ -582,8 +596,8 @@ A peer message carries **no authority**: the receiver keeps exactly the authorit
 its own session has, the header (`[message m-… from session X]`) only names the
 sender, and the turn it triggers is gated like any other turn of that session.
 That is why core lets the owner's own sessions message each other with no card or
-judge: the message, stored as `peer`, can approve nothing. (A squad leader's, stored as
-`lead`, sets its member's task: see "What `lead` can and cannot do".) A message from or to a
+judge: the message, stored as `peer`, can approve nothing. (A squad leader's or a
+proxy's, stored as `lead`, sets the receiver's task: see "What `lead` can and cannot do".) A message from or to a
 non-owner thread is judged or carded (one to an owner handle excepted), and
 `spawn_agent` is gated as before, since the brief counts as the subagent's scope.
 Peer messages are **not re-screened** — untrusted content is screened where it

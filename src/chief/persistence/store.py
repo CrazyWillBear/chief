@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from chief.persistence.mail import MailStore, forget_read, mark_read
 from chief.persistence.models import MessageRow, PeerMessageRow, SessionRow
@@ -157,6 +157,8 @@ class MessageStore(MailStore):
     async def delete_session(self, thread_key: str) -> None:
         """Delete a thread's session row, transcript, mail and place in a squad.
 
+        Sessions that reached the owner through it do so themselves again.
+
         Args:
             thread_key: The thread's key.
         """
@@ -169,6 +171,11 @@ class MessageStore(MailStore):
             )
             await db.execute(
                 delete(SessionRow).where(SessionRow.thread_key == thread_key)
+            )
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.proxy == thread_key)
+                .values(proxy=None)
             )
             await leave(db, thread_key)
             await db.commit()

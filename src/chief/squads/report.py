@@ -1,9 +1,10 @@
-"""The ``members`` report: each session of a squad, and what it is doing now."""
+"""What the ``squad`` tool reports: a squad's sessions, and what a delete left."""
 
 from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
 from chief.persistence.squads import Squad
-from chief.squads.text import short_name
+from chief.squads.seats import Deletion
+from chief.squads.text import short_name, short_names
 
 
 async def member_report(
@@ -32,6 +33,22 @@ async def member_report(
             f"last active {last}"
         )
     return "\n".join(lines)
+
+
+def deletion_report(squad: Squad, deletion: Deletion) -> str:
+    """Say which of a deleted squad's sessions went with it and which stay.
+
+    Args:
+        squad: The squad as it was.
+        deletion: What was deleted with it.
+    """
+    kept = [
+        key for key in (squad.leader, *squad.members) if key not in deletion.sessions
+    ]
+    text = f"deleted squad {squad.name}"
+    if deletion.sessions:
+        text += f" and sessions {short_names(deletion.sessions)}"
+    return f"{text}; kept {short_names(kept)}"
 
 
 def _state(thread: str, manager: SessionManager, approvals: ApprovalBroker) -> str:

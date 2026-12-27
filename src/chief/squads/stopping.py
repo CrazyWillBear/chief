@@ -4,8 +4,8 @@ from chief.agent.manager import SessionManager
 from chief.card_surface import Tell
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads.roster import find, squad_of
-from chief.squads.seats import Wake, wake_held
 from chief.squads.text import SquadError
+from chief.squads.wake import Wake, wake_held
 
 
 class SquadStops:

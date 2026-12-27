@@ -1,17 +1,20 @@
-"""``/squad``: the owner's commands over the squad service, on every channel."""
+"""``/squad`` and ``/proxy``: the owner's commands over squads, on every channel."""
 
 import json
 from collections.abc import Awaitable, Callable
 
-from chief.adapters.base import Message
+from chief.adapters.base import OWNER, Message
 from chief.squads.board import Board
+from chief.squads.proxy_text import direct_note, proxy_state
+from chief.squads.roster import find
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
 from chief.squads.text import CARD_WARNING, SquadError, short_name
-from chief.verbs import Parsed, Verb, run_verb
+from chief.verbs import Parsed, UsageError, Verb, run_verb, split_words
 
 _SEED = {"model": True, "effort": True}
+_PROXY_USAGE = "[on|off|<session>]"
 
 
 def _created(created: bool) -> str:
@@ -76,6 +79,7 @@ class SquadCommand:
                 _SEED,
             ),
             "post": Verb(self._post, "post <squad> <text>", 2, 2, prose=True),
+            "proxy": Verb(self._squad_proxy, f"proxy <squad> {_PROXY_USAGE}", 1, 2),
             "delete": Verb(
                 self._delete,
                 "delete <squad> [--sessions]",
@@ -105,6 +109,41 @@ class SquadCommand:
             change="change squads",
             note="a session that doesn't exist is created; quote spaced names",
             refusals=(SquadError,),
+        )
+
+    async def proxy(self, args: str, message: Message) -> str:
+        """Run ``/proxy``: show or change who speaks to the owner for a chat.
+
+        Args:
+            args: Nothing, ``on``, ``off`` or a session.
+            message: The command message; its thread's setting is the one meant.
+
+        Returns:
+            The reply for the owner.
+        """
+        if message.sender != OWNER:
+            return "error: only the owner can change a proxy"
+        try:
+            words = split_words(args)
+            if any(word.startswith("--") for word in words):
+                return "error: unknown flag: /proxy takes no flags"
+            if len(words) > 1:
+                return f'usage: /proxy {_PROXY_USAGE} (put a name with spaces in "")'
+            return await self._proxy(message.thread_key, words, message.channel)
+        except (SquadError, UsageError) as error:
+            return f"error: {error}"
+
+    async def _squad_proxy(self, parsed: Parsed, message: Message) -> str:
+        squad, *through = parsed.words
+        return await self._proxy(find(await self._squads.all(), squad).leader, through)
+
+    async def _proxy(
+        self, thread_key: str, through: list[str], channel: str | None = None
+    ) -> str:
+        if not through:
+            return proxy_state(thread_key, await self._squads.proxy_of(thread_key))
+        return proxy_state(
+            *await self._squads.set_proxy(thread_key, through[0], channel)
         )
 
     async def _list(self, parsed: Parsed, message: Message) -> str:
@@ -161,9 +200,11 @@ class SquadCommand:
     async def _add(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
         model, effort = parsed.values.get("model"), parsed.values.get("effort")
+        before = await self._squads.proxies()
         seat = await self._squads.add(squad, who, model=model, effort=effort)
         joined = f"{short_name(seat.thread_key)} joined squad {squad}"
-        return joined + _created(seat.created)
+        note = direct_note(before, await self._squads.proxies())
+        return joined + _created(seat.created) + note
 
     async def _remove(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
@@ -195,11 +236,13 @@ class SquadCommand:
     async def _leader(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
         model, effort = parsed.values.get("model"), parsed.values.get("effort")
+        before = await self._squads.proxies()
         change = await self._squads.set_leader(squad, who, model=model, effort=effort)
         new, old = short_name(change.seat.thread_key), short_name(change.old_leader)
         fate = "stays as a member" if change.old_leader_stays else "left the squad"
         new += _created(change.seat.created)
-        return f"{new} now leads squad {squad}; {old} {fate}"
+        note = direct_note(before, await self._squads.proxies())
+        return f"{new} now leads squad {squad}; {old} {fate}{note}"
 
     async def _post(self, parsed: Parsed, message: Message) -> str:
         squad, text = parsed.words

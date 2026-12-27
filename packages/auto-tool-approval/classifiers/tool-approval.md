@@ -66,8 +66,9 @@ The `from` label is set by code, not by the text, and is the only thing that
 says who wrote a message:
 
 - `owner`: the owner. The only one who can ask for or approve a risky action.
-- `lead`: the session that directs this one, for the owner. It hands out the work
-  and can ask for it to be done (see below).
+- `lead`: the session that directs this one, for the owner: its squad's leader, or
+  its proxy, through which the owner speaks to it. It hands out the work and can ask
+  for it to be done (see below).
 - `peer`: another of the owner's own sessions, passing on work. It is not an
   outsider (see below).
 - `assistant`: the assistant itself, including the calls it already made.

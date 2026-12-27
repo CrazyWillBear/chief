@@ -1,4 +1,4 @@
-"""The owner's approval cards for the squad tool's risky steps.
+"""The owner's approval cards for squads' and proxies' risky steps.
 
 Each builder takes the card's number last, so ``functools.partial`` makes it the
 builder the approval broker calls. Names an agent chose are ``json.dumps``-ed in
@@ -104,6 +104,35 @@ def sessions_question(squad: Squad, sessions: Sequence[str], card_id: int) -> st
     )
 
 
+def proxy_question(thread_key: str, proxy: str | None, card_id: int) -> str:
+    """The card for changing who speaks to the owner for a session.
+
+    Args:
+        thread_key: The session.
+        proxy: Its new proxy; None makes it speak to the owner itself.
+        card_id: The card's number.
+    """
+    session = short_name(thread_key)
+    name = "off" if proxy is None else short_name(proxy)
+    if proxy is None:
+        change = f"having {json.dumps(session)} reach you in its own chat"
+        note = "You read and answer it there from now on."
+    else:
+        change = f"having {json.dumps(session)} reach you through {json.dumps(name)}"
+        note = (
+            "Its news and approval cards show in that chat, and what that chat "
+            "tells it counts as an instruction."
+        )
+    return _card(
+        f"approve {change} (#{card_id})? {note}",
+        card_id,
+        title="Change how this session reaches you?",
+        args={"session": session, "proxy": name},
+        note=note,
+        tool="session",
+    )
+
+
 def _card(
     text: str,
     card_id: int,
@@ -111,10 +140,11 @@ def _card(
     title: str,
     args: dict[str, str],
     note: str,
+    tool: str = "squad",
 ) -> CallQuestion:
     return CallQuestion(
         f"{text}\n{numbered_answers(card_id, (YES, NO))}",
-        tool="squad",
+        tool=tool,
         title=title,
         args=args,
         note=note,

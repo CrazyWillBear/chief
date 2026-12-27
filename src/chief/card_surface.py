@@ -6,10 +6,11 @@ web cockpit (the hub tap, replayed to a late watcher by ``/events``), and a
 one-line pointer on the owner's primary surface makes sure the owner notices it.
 
 A placer may name another thread for a thread's cards: a squad member's show in
-its leader's. The call stays its own thread's, and so does the outcome.
+its leader's, and a session's with a proxy in the proxy's. The call stays its own
+thread's, and so does the outcome.
 
-A call given a notice for that other thread is held instead: its agent is told, and
-the owner sees a card only once it escalates the call, or when nobody is left to.
+A squad member's call given a notice is held instead: its leader is told, and the
+owner sees a card only once it escalates the call, or when nobody is left to.
 """
 
 import logging
@@ -30,11 +31,20 @@ Pointer = Callable[[str], Awaitable[None]]
 
 
 class Elsewhere(NamedTuple):
-    """The thread another thread's cards show in, and whose name they carry."""
+    """The thread another thread's cards show in, and whose name they carry.
+
+    Attributes:
+        channel: That thread's channel.
+        thread_key: That thread.
+        name: What its cards call the thread they are from, such as ``member a``.
+        leader: The (channel, thread) of the squad leader that hears of its held
+            calls first; None when nobody leads it, so none is held.
+    """
 
     channel: str
     thread_key: str
-    member: str
+    name: str
+    leader: tuple[str, str] | None = None
 
 
 # Says where a thread's cards show; None is in the thread itself.
@@ -112,7 +122,7 @@ class CardSurface:
 
         Args:
             placer: Says where a thread's cards show.
-            tell: Reaches the session there about a held call.
+            tell: Reaches a leader about a held call.
         """
         self._placer = placer
         self._tell = tell
@@ -122,8 +132,8 @@ class CardSurface:
 
         Args:
             ctx: Where the call was made.
-            notice: The call and why it was stopped. With one, a call whose card
-                belongs in another thread is held for that thread's session.
+            notice: The call and why it was stopped. With one, a squad member's
+                call is held for its leader.
 
         Returns:
             What the broker calls with the opened card.
@@ -189,9 +199,10 @@ class CardSurface:
             card: The expired card.
         """
         try:
-            if place := await self._placer(card.thread_key):
+            place = await self._placer(card.thread_key)
+            if place is not None and place.leader is not None:
                 text = leader_expired(card.thread_key, card.id)
-                await self._tell(place.channel, place.thread_key, text)
+                await self._tell(*place.leader, text)
         except Exception:
             logger.exception("failed to report the expired held call #%d", card.id)
 
@@ -221,8 +232,8 @@ class CardSurface:
         if card.future.done():
             return
         if card.held:
-            if place is not None:
-                await self._hold(card, place)
+            if place is not None and place.leader is not None:
+                await self._hold(card, *place.leader)
                 return
             self.approvals.release(card)
             first = True
@@ -233,18 +244,18 @@ class CardSurface:
         if not first:
             self.closed(card, "moved")
         card.shown_in = thread
-        card.shown_as = tagged(card.question, place.member) if place else card.question
+        card.shown_as = tagged(card.question, place.name) if place else card.question
         self._dispatcher.tapped(thread, card_frame(card))
         await self._send(card, place.channel if place else card.channel)
 
-    async def _hold(self, card: Card, place: Elsewhere) -> None:
+    async def _hold(self, card: Card, channel: str, leader: str) -> None:
         """Tell the leader of a held call, unless it was told already."""
-        if card.shown_in == place.thread_key:
+        if card.shown_in == leader:
             return
         text = leader_notice(card.thread_key, card.id, card.notice)
-        await self._tell(place.channel, place.thread_key, text)
+        await self._tell(channel, leader, text)
         # Only now: a leader that could not be told is tried again on a refresh.
-        card.shown_in = place.thread_key
+        card.shown_in = leader
 
     async def _send(self, card: Card, channel: str) -> None:
         """Send a card on its thread's channel, or point the owner to it."""

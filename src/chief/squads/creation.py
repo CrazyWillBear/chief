@@ -1,0 +1,71 @@
+"""Creating a squad: its name, leader, first member and leader's proxy."""
+
+from chief.persistence.squads import Squad
+from chief.squads.proxies import SquadProxies
+from chief.squads.roster import check_free, free_name
+from chief.squads.seats import Seat
+from chief.squads.shared import make_shared_dir
+
+
+class SquadCreation(SquadProxies):
+    """Creates squads, under the lock squad changes hold."""
+
+    async def create(
+        self,
+        name: str | None,
+        leader: str | None,
+        *,
+        channel: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+        member: str | None = None,
+        proxy: tuple[str, str] | None = None,
+    ) -> Squad:
+        """Create a squad, optionally with one member.
+
+        Args:
+            name: Its name; None generates one.
+            leader: The session to lead it; one that doesn't exist is created.
+                None makes a new web session named ``<name>-lead``.
+            channel: Set when ``leader`` is the calling thread's own key: its
+                channel, used if the thread has no session row yet.
+            model: A created leader's model.
+            effort: A created leader's reasoning effort.
+            member: A session to join it, created if it doesn't exist.
+            proxy: The thread, as (thread key, channel), to speak to the owner
+                for the leader; ignored if it may not be a proxy.
+
+        Returns:
+            The new squad.
+
+        Raises:
+            SquadError: If a name, the leader or the member is refused; nothing
+                is written then.
+        """
+        async with self._held:
+            squads = await self._store.all()
+            name = free_name(squads, name)
+            if leader is None:
+                seat = await self._seats.fresh(f"{name}-lead")
+            else:
+                seat = await self._seats.find(leader, model, effort, channel)
+            check_free(squads, seat.thread_key)
+            self._seats.check_leader(seat)
+            joining = (
+                None
+                if member is None
+                else await self._seats.joining(squads, member, leader=seat.thread_key)
+            )
+            await self._seats.fill(seat, model, effort)
+            if joining is not None:
+                await self._seats.fill(joining, None, None)
+            if proxy is not None:
+                through = Seat(*proxy, created=False)
+                proxies = await self._store.proxies()
+                key = seat.thread_key
+                if self._proxy_problem(key, through, squads, proxies) is None:
+                    await self._store_proxy(seat, through)
+            joined = None if joining is None else (joining.thread_key, joining.made)
+            squad = await self._store.insert(name, seat.thread_key, seat.made, joined)
+        make_shared_dir(squad.key)
+        return squad

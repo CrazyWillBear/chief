@@ -8,7 +8,8 @@ SQUAD_SPEC = ToolSpec(
         "Work with your squad, a team of sessions with one leader. `members` "
         "lists each session with its model, last activity and what it is doing. "
         "`create` makes a squad: lead_self=true makes you its leader; otherwise "
-        "a new session leads it and gets `message` as its first message. `add` "
+        "a new session leads it, gets `message` as its first message, and reaches the "
+        "owner through this chat. `add` "
         "(leader only) adds `session` (a name or thread key; a new name makes a "
         "session) and sends it `message`. `remove` (leader only) takes `session` "
         "out of the squad; the session stays. `delete` (leader only) deletes the "
@@ -18,20 +19,35 @@ SQUAD_SPEC = ToolSpec(
         "owner to approve a member's held call: `id` is the N in the #N you were "
         "told about, and `note` is what the owner should know. The owner sees the "
         "exact call; if they approve, it runs as the member made it and the member "
-        "is told the result. Only the owner approves."
+        "is told the result. Only the owner approves. `proxy` sets which session "
+        "speaks to the owner for the leader of squad `name` (default: yours): "
+        "`proxy` is on (the owner's primary thread), off (the leader's own chat) or "
+        "a session; omitted reports it. A change asks the owner first."
     ),
     parameters={
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "add", "remove", "delete", "members", "escalate"],
+                "enum": [
+                    "create",
+                    "add",
+                    "remove",
+                    "delete",
+                    "members",
+                    "escalate",
+                    "proxy",
+                ],
             },
             "id": {"type": "integer", "description": "escalate: the N in #N"},
             "note": {"type": "string", "description": "escalate: for the owner"},
+            "proxy": {
+                "type": "string",
+                "description": "proxy: on, off, or a session's name or thread key",
+            },
             "name": {
                 "type": "string",
-                "description": "the squad's name; optional, checked against yours",
+                "description": "the squad's name; only proxy takes another's",
             },
             "session": {
                 "type": "string",
