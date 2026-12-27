@@ -12,6 +12,10 @@ class SquadError(ValueError):
     """A squad change was refused; the message is for whoever asked."""
 
 
+class SquadFullError(SquadError):
+    """A squad is at its member limit, so a new member was refused."""
+
+
 def clean_name(name: str) -> str:
     """Check a new squad's or session's name.
 

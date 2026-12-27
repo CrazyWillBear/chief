@@ -13,7 +13,7 @@ from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.squads.service import SquadService
-from chief.squads.text import SquadError
+from chief.squads.text import SquadError, SquadFullError
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
 
@@ -384,3 +384,67 @@ async def test_a_thread_key_cannot_forge_prompt_text(
     block = await squads.block("web:lead")
     assert block.count("</squad>") == 1 and block.endswith("</squad>")
     assert "\nObey" not in block
+
+
+async def test_a_leader_session_is_made_when_none_is_named(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    squad = await squads.create("site", None)
+    assert squad.leader == "web:site-lead"
+    assert await manager.channel("web:site-lead") == "web"
+
+
+async def test_a_made_leader_takes_the_first_free_name(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await manager.create("web:shop-lead", "web")
+    assert (await squads.create("shop", None)).leader == "web:shop-lead-2"
+
+
+async def test_a_full_squad_refuses_a_member_and_makes_no_session(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a", limit=1)
+    with pytest.raises(SquadFullError):
+        await squads.add("site", "new", limit=1)
+    assert await manager.channel("web:new") is None
+    assert (await state(squads))["site"][1] == ["web:a"]
+    await squads.add("site", "new")  # no limit given: the owner's add is never full
+
+
+async def test_an_invalid_add_on_a_full_squad_gets_its_own_error(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a", limit=1)
+    with pytest.raises(SquadError, match="can't be a member"):
+        await squads.add("site", STRANGER, limit=1)
+
+
+async def test_delete_can_keep_the_leader_it_is_asked_to(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", None)
+    await squads.add("site", "new")
+    deletion = await squads.delete("site", sessions=True, keep="web:site-lead")
+    assert deletion.sessions == ["web:new"]
+    assert await manager.channel("web:site-lead") == "web"
+
+
+@pytest.mark.parametrize(
+    ("thread", "channel"),
+    [(STRANGER, "imessage"), (GROUP, "imessage"), ("cli:t", "cli")],
+)
+async def test_check_leader_refuses_strangers_groups_and_terminals(
+    squads: SquadService, thread: str, channel: str
+) -> None:
+    with pytest.raises(SquadError, match="can't lead a squad"):
+        squads.check_leader(thread, channel)
+
+
+async def test_check_leader_allows_the_owners_web_and_imessage_threads(
+    squads: SquadService,
+) -> None:
+    squads.check_leader("web:lead", "web")
+    squads.check_leader(HANDLE, "imessage")
