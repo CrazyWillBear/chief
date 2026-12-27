@@ -3,6 +3,7 @@ menu and the dialogs, through Chromium against a real daemon. Only the LLM is
 stubbed. Opt-in: marked ``browser`` like the cockpit tests.
 """
 
+import asyncio
 import json
 import re
 import time
@@ -17,6 +18,7 @@ from chief.config import Config
 from chief.persistence.squads import SquadStore
 from tests.boot.browser import PASSWORD, free_port, login, wait_served
 from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.squads.test_repo_git import make_repo
 
 pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
 
@@ -758,3 +760,46 @@ async def test_the_page_lists_a_squads_finished_sessions_to_read(
     await page.locator("#sp-finished").get_by_role("button", name="alpha").click()
     await expect(page.locator("#finishedonly")).to_be_visible()
     await expect(page.locator("#title")).to_have_text("alpha")
+
+
+async def test_a_member_reads_working_while_its_turn_runs_then_idle_with_no_reload(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A member's row reads working while its turn runs, and idle once it ends."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 2)
+    release = asyncio.Event()
+    provider.route("PING-HOLD", [text_turn("ok")], hold=release)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#squadpage")).to_be_visible()
+
+    await page.locator("#sp-post").fill("@alpha PING-HOLD")
+    await page.locator("#sp-post-form button").click()
+    alpha = page.locator("#sp-members li", has_text="alpha")
+    await expect(alpha).to_contain_text("working")
+    release.set()
+    await expect(alpha).to_contain_text("idle")
+
+
+async def test_the_owner_sets_the_squads_repo_and_how_work_lands_on_its_page(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
+) -> None:
+    """The repo and the how-work-lands note save from the page and show back in it."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")])
+    repo = make_repo(tmp_path / "repo")
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await page.locator("#sp-repo").fill(str(repo))
+    await page.locator("#sp-landing").fill("merge into dev")
+    async with page.expect_response(lambda r: r.url.endswith("/squads/repo")) as saved:
+        await page.locator("#sp-repo-form button").click()
+    assert (await saved.value).ok
+    await expect(page.locator("#sp-repo")).to_have_value(str(repo))
+    [crew] = await _squads(app).all()
+    assert (crew.repo, crew.landing) == (str(repo), "merge into dev")
