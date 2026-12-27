@@ -123,6 +123,42 @@ async def test_session_new_in_a_squad_joins_it(tmp_path: Path, sock_path: Path) 
     assert rows["web:api"]["squad"] is True
 
 
+async def test_session_new_in_a_squad_with_a_message_starts_its_turn(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    launcher = _launcher(tmp_path, CURRENT)
+    env = _env(tmp_path, sock_path)
+    provider = FakeProvider([text_turn("on it")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, web):
+        await _chief(launcher, env, "squad", "new", "site", "--leader", "lead")
+        ticks = Ticks(app)
+        code, out, err = await _chief(
+            launcher,
+            env,
+            "session",
+            "new",
+            "api",
+            "--squad",
+            "site",
+            "--model",
+            "test-model",
+            "--effort",
+            "high",
+            "--message",
+            "start",
+        )
+        await ticks.wait("web:api")
+        _, listed, _ = await _chief(launcher, env, "session", "list", "--json")
+
+    assert (code, err) == (0, "")
+    assert out.strip() == (
+        "session api created in squad site; its reply will appear in its web chat"
+    )
+    assert ("web:api", "on it") in said(web)
+    rows = {row["thread"]: row for row in json.loads(listed)}
+    assert rows["web:api"]["squad"] is True
+
+
 async def test_session_new_with_a_message_runs_its_turn(
     tmp_path: Path, sock_path: Path
 ) -> None:
