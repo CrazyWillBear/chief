@@ -17,6 +17,7 @@ SCRIPT_PARTS = (
     "send_keys.js",
     "send.js",  # sending: the queued/interrupt pending list and keybinds
     "policy.js",  # the open chat's stream-policy panel
+    "proxy.js",  # that panel's choice of who speaks to the owner for the chat
     "stream_pure.js",
     "stream.js",  # the SSE stream client, kept in step with history
     "pointer.js",  # the ripple and magnet hover effects

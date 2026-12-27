@@ -5,11 +5,11 @@ const navEl = el("buffers"), dragout = el("dragout");
 const sqDialog = el("squad-ask"), sqForm = el("sq-form");
 let dragged = null;  /* the thread being dragged: dataTransfer can't be read in dragover */
 
-/* a squad request: a refusal's text is shown, and the chats the server may have
+/* a squad request: a refusal's text is shown, as is what a success has to say, and the chats the server may have
    deleted (`gone`) leave the page. The sidebar then reloads, so it shows what stayed.
    True when it went through */
 async function sendSquad(path, body, gone = []){
-  const reason = await postJSON(path, body);
+  const reason = await postJSON(path, body, notice);
   if (reason) notice(reason, "bad");
   else gone.forEach((tk) => forgetChat(tk));
   await loadSessions(); return !reason;

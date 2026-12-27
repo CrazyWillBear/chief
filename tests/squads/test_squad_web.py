@@ -106,8 +106,50 @@ async def test_every_squad_route_answers_401_without_the_owner_login(
         for route in SQUAD_ROUTES[1:]:
             resp = await anonymous.post(route, json={"leader": "lead", "member": "a"})
             assert resp.status_code == 401
+        assert (await anonymous.get("/proxy?thread=web:a")).status_code == 401
+        assert (await anonymous.post("/proxy", json={})).status_code == 401
         await anonymous.aclose()
         assert await state(app) == {}
+
+
+async def test_the_page_reads_and_changes_a_chats_proxy(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        for thread in ("web:main", "web:lead", "web:a"):
+            await app.store.ensure_session(thread, "web")
+        read = "/proxy?thread=web:lead"
+        shown = (await client.get(read)).json()
+        assert shown["proxy"] is None
+        assert shown["choices"][0] == "web:main" and "web:a" in shown["choices"]
+
+        chosen = {"thread": "web:lead", "proxy": "web:a"}
+        assert (await client.post("/proxy", json=chosen)).status_code == 200
+        assert (await client.get(read)).json()["proxy"] == "web:a"
+        nested = await client.post("/proxy", json={"thread": "web:a", "proxy": "on"})
+        assert nested.status_code == 409 and "can't have a proxy" in nested.text
+        assert (await client.get("/proxy?thread=web:a")).json()["choices"] == []
+        cleared = {"thread": "web:lead", "proxy": ""}
+        assert (await client.post("/proxy", json=cleared)).status_code == 200
+        assert (await client.get(read)).json()["proxy"] is None
+
+
+async def test_joining_a_squad_from_the_page_says_that_the_proxy_went(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        for thread in ("web:main", "web:lead", "web:a", "web:b"):
+            await app.store.ensure_session(thread, "web")
+            await on_web(app, "/proxy on", thread)
+        joined = {"leader": "lead", "member": "a"}
+        resp = await client.post("/squads/create", json=joined)
+        assert resp.text.startswith("a no longer has a proxy")
+        added = {"squad": "squad-1", "session": "b"}
+        resp = await client.post("/squads/add", json=added)
+        assert resp.text.startswith("b no longer has a proxy")
+        promoted = {"squad": "squad-1", "session": "b"}
+        resp = await client.post("/squads/leader", json=promoted)
+        assert resp.text.startswith("lead no longer has a proxy")
 
 
 async def test_a_squad_change_sends_a_squads_frame_however_it_is_made(
