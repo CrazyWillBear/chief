@@ -9,7 +9,7 @@ still open (the notice then says what it waits on, and the final one follows).
 
 import logging
 
-from chief.adapters.base import PEER, SYSTEM
+from chief.adapters.base import PEER
 from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
 from chief.peers.envelope import PeerMessage, new_id, render
@@ -86,9 +86,7 @@ class StopNotices:
         message = PeerMessage(
             new_id(), report_as, squad.leader, _body(thread_key, reason, text)
         )
-        own = await self._router.owner_thread(thread_key)
-        rendered = render(message, "chief", untrusted=not own)
-        await self._router.deliver(message, channel, rendered, PEER if own else SYSTEM)
+        await self._router.deliver(message, channel, render(message, "chief"), PEER)
 
     def _open_items(self, thread_key: str) -> list[str]:
         items: list[str] = []
