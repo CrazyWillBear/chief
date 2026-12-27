@@ -288,7 +288,8 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 
     @hooks.covers
     async def on(thread_key: str) -> bool:
-        # Core asks this of a new leader as an agent's squad is made.
+        # Core asks this of a new leader as a squad is made, whether by an agent,
+        # `/squad new` or the web page.
         return modes.on(thread_key, await seat_of(thread_key, made_now=True))
 
     @hooks.keeps_cards
