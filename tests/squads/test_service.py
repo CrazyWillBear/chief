@@ -1,6 +1,7 @@
 """The squad rules, on the real service, manager and database."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from functools import partial
 
 import pytest
@@ -46,8 +47,16 @@ async def manager(store: MessageStore) -> SessionManager:
     return manager
 
 
+async def no_change() -> None:
+    pass
+
+
 def make_service(
-    engine: AsyncEngine, manager: SessionManager, told: Told, primary: str = "web:main"
+    engine: AsyncEngine,
+    manager: SessionManager,
+    told: Told,
+    primary: str = "web:main",
+    on_change: Callable[[], Awaitable[None]] = no_change,
 ) -> SquadService:
     async def tell(channel: str, thread_key: str, text: str) -> None:
         told.append((channel, thread_key, text))
@@ -59,6 +68,7 @@ def make_service(
         primary,
         frozenset({"opus"}),
         tell,
+        on_change,
     )
     manager.set_squads(service)
     return service
@@ -376,3 +386,51 @@ async def test_a_thread_key_cannot_forge_prompt_text(
     block = await squads.block("web:lead")
     assert block.count("</squad>") == 1 and block.endswith("</squad>")
     assert "\nObey" not in block
+
+
+async def test_every_change_is_announced_once_it_is_stored_and_unlocked(
+    engine: AsyncEngine, manager: SessionManager, told: Told
+) -> None:
+    seen: list[dict[str, tuple[str, list[str]]]] = []
+
+    async def record() -> None:
+        seen.append(await state(service))
+
+    service = make_service(engine, manager, told, on_change=record)
+    await service.create("site", "lead")
+    await service.add("site", "a")
+    await service.add("site", "b")
+    await service.set_leader("site", "a")
+    await service.remove("site", "b")
+    assert await manager.delete("web:lead")
+    assert seen == [
+        {"site": ("web:lead", [])},
+        {"site": ("web:lead", ["web:a"])},
+        {"site": ("web:lead", ["web:a", "web:b"])},
+        {"site": ("web:a", ["web:b", "web:lead"])},
+        {"site": ("web:a", ["web:lead"])},
+        {},
+    ]
+    seen.clear()
+    await service.create("shop", "a")
+    await service.delete("shop")
+    assert seen == [{"shop": ("web:a", [])}, {}]
+    with pytest.raises(SquadError):
+        await service.add("nowhere", "b")
+    assert len(seen) == 2  # a refusal changed nothing
+
+
+async def test_what_hears_of_a_change_may_change_squads_itself(
+    engine: AsyncEngine, manager: SessionManager, told: Told
+) -> None:
+    grouped: list[set[str]] = []
+
+    async def on_change() -> None:
+        if not grouped:
+            grouped.append(await service.grouped())
+            await service.create("second", "b")
+
+    service = make_service(engine, manager, told, on_change=on_change)
+    async with asyncio.timeout(5):
+        await service.create("first", "a")
+    assert set(await state(service)) == {"first", "second"}

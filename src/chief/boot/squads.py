@@ -3,6 +3,7 @@
 from functools import partial
 
 from chief.boot.wiring import Core
+from chief.card_surface import Elsewhere
 from chief.config import Config
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
@@ -10,7 +11,9 @@ from chief.persistence.db import SessionFactory
 from chief.persistence.squads import SquadStore
 from chief.policy import owner_audience
 from chief.squads.command import SquadCommand
+from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
+from chief.squads.text import short_name
 
 _SENDER = "chief"
 
@@ -25,8 +28,10 @@ def build_squads(
 ) -> SquadCommand:
     """Build the squad service and make the session manager obey it.
 
+    A member's approval cards show in its leader's thread from here on.
+
     Args:
-        core: The core services; its manager gets the service.
+        core: The core services; its manager and cards follow the squads.
         config: Supplies the owner's handles.
         factory: Opens the database the squads live in.
         router: Delivers a new leader's first message.
@@ -41,13 +46,26 @@ def build_squads(
         message = PeerMessage(new_id(), _SENDER, thread_key, text)
         await router.deliver(message, channel, render(message, _SENDER))
 
+    store = SquadStore(factory)
+
+    async def place(thread_key: str) -> Elsewhere | None:
+        squad = squad_of(await store.all(), thread_key)
+        if squad is None or squad.leader == thread_key:
+            return None
+        channel = await core.manager.channel(squad.leader)
+        if channel is None:  # no session to show it in: keep it answerable
+            return None
+        return Elsewhere(channel, squad.leader, short_name(thread_key))
+
     service = SquadService(
-        SquadStore(factory),
+        store,
         core.manager,
         partial(owner_audience, owner_handles=config.imessage_owner_handles),
         primary,
         model_aliases,
         tell,
+        core.cards.refresh,
     )
     core.manager.set_squads(service)
+    core.cards.set_placer(place)
     return SquadCommand(service)
