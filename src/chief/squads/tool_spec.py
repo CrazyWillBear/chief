@@ -11,8 +11,10 @@ SQUAD_SPEC = ToolSpec(
         "a new session leads it, gets `message` as its first message, and reaches the "
         "owner through this chat. `add` "
         "(leader only) adds `session` (a name or thread key; a new name makes a "
-        "session) and sends it `message`. `remove` (leader only) takes `session` "
-        "out of the squad; the session stays. `delete` (leader only) deletes the "
+        "session) and sends it `message`; temporary=true makes a new session for one "
+        "job: it calls finish when done, you get its result, and it leaves. "
+        "`remove` (leader only) takes `session` out of the squad; the session "
+        "stays. `delete` (leader only) deletes the "
         "squad; its sessions stay unless the owner also approves deleting the "
         "ones made for it. Passing the member limit, removing the last member "
         "and deleting each ask the owner first. `escalate` (leader only) asks the "
@@ -71,6 +73,13 @@ SQUAD_SPEC = ToolSpec(
             "message": {
                 "type": "string",
                 "description": "create/add: the first message the session gets",
+            },
+            "temporary": {
+                "type": "boolean",
+                "description": (
+                    "add: make a session for the one job in `message`, which leaves "
+                    "when it is done"
+                ),
             },
             "lead_self": {
                 "type": "boolean",

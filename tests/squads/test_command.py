@@ -426,3 +426,26 @@ async def test_only_the_owner_runs_the_task_board(
         for args in ("tasks site", "tasks site add a"):
             reply = await run(command, args, sender=sender)
             assert reply == "error: only the owner can change squads"
+
+
+async def test_add_can_make_a_temporary_session_and_start_it_on_its_job(
+    command: SquadCommand, squads: SquadService, told: list[tuple[str, str, str]]
+) -> None:
+    await run(command, "new site --members b")
+    reply = await run(command, 'add site job --temporary --message "count the files"')
+    assert reply == "job joined squad site (new session)"
+    [site] = await squads.all()
+    assert site.temporary == {"web:job"}
+    assert told == [("web", "web:job", "count the files")]
+
+
+async def test_a_temporary_session_must_be_new_and_have_a_job(
+    command: SquadCommand, squads: SquadService, manager: SessionManager
+) -> None:
+    await run(command, "new site --members b")
+    reply = await run(command, "add site job --temporary")
+    assert "needs a first message" in reply
+    assert await manager.channel("web:job") is None
+    reply = await run(command, "add site a --temporary --message go")
+    assert "only a new session can be temporary" in reply
+    assert await state(squads) == {"site": ("web:lead", ["web:b"])}

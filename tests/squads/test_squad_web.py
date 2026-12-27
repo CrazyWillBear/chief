@@ -1,6 +1,7 @@
 """The sidebar's squad routes through the real daemon: moves, refusals, auth, frames."""
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any, cast
 
@@ -199,3 +200,23 @@ async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
         )
     assert reply.status_code == 409
     assert "beta" in reply.text
+
+
+async def test_the_page_can_add_a_temporary_session_with_its_job(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("counted"), text_turn("ok"), text_turn("ok")])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
+        ticks = Ticks(app)
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        added: dict[str, Any] = {"squad": "squad-1", "session": "job"}
+        added |= {"temporary": True, "message": ""}
+        refused = await client.post("/squads/add", json=added)
+        assert refused.status_code == 409 and "needs a first message" in refused.text
+        added["message"] = "count the files"
+        assert (await client.post("/squads/add", json=added)).status_code == 200
+        await ticks.wait("web:job")
+        first = json.dumps(provider.calls[0])
+        assert "count the files" in first and "You are temporary" in first
+        await ticks.wait("web:lead")  # it stopped without finishing: the usual notice
+        assert "web:job" in (await state(app))["squad-1"][1]

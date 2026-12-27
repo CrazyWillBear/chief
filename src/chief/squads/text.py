@@ -180,6 +180,11 @@ def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
             "member. You work for the leader, and can message only the sessions "
             "in this squad"
         )
+        if thread_key in squad.temporary:
+            role += (
+                ". You are temporary, here for one job: when it is done, call finish "
+                "with your result, and you leave the squad"
+            )
         members = [member for member in squad.members if member != thread_key]
     label = "Members" if leads else "Other members"
     state = (

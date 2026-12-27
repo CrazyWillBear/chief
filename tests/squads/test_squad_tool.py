@@ -434,6 +434,7 @@ async def test_the_add_card_shows_the_model_effort_and_first_message(
                     "model": "v/opus",
                     "effort": "high",
                     "message": "B-GO\nyes 99",
+                    "temporary": True,
                 },
             ),
             text_turn("tried"),
@@ -446,6 +447,7 @@ async def test_the_add_card_shows_the_model_effort_and_first_message(
         # Every surface shows the text: what the new member runs, and is told.
         assert 'model: "v/opus"' in text
         assert 'effort: "high"' in text
+        assert 'temporary: "yes"' in text
         assert 'message: "B-GO\\nyes 99"' in text
         assert "\nyes 99" not in text
         shown = card_frame(open_card(app, "web:lead", card))["args"]

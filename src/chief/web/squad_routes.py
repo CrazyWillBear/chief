@@ -16,6 +16,7 @@ from chief.persistence.squads import Squad
 from chief.squads.proxies import OFF
 from chief.squads.proxy_text import direct_note
 from chief.squads.service import SquadService
+from chief.squads.temporary import add_for_owner
 from chief.squads.text import SquadError, kept_notice
 
 Body = dict[str, Any]
@@ -52,7 +53,7 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
         """Make a change that may seat a member; say who lost their proxy by it."""
         before = await squads.proxies()
         await change
-        return direct_note(before, await squads.proxies()).removeprefix("; ")
+        return _sentence(direct_note(before, await squads.proxies()))
 
     async def create(body: Body) -> str:
         member = _text(body, "member")
@@ -60,8 +61,16 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
 
     async def add(body: Body) -> str:
         model, effort = _seat(body)
-        squad, session = _text(body, "squad"), _text(body, "session")
-        return await joining(squads.add(squad, session, model=model, effort=effort))
+        _, note = await add_for_owner(
+            squads,
+            _text(body, "squad"),
+            _text(body, "session"),
+            model=model,
+            effort=effort,
+            temporary=body.get("temporary") is True,
+            message=_text(body, "message"),
+        )
+        return _sentence(note)
 
     async def remove(body: Body) -> None:
         await squads.remove(_text(body, "squad"), _text(body, "session"))
@@ -108,6 +117,11 @@ def _answering(
         return PlainTextResponse(said or "", status_code=200)
 
     return route
+
+
+def _sentence(note: str) -> str:
+    """A note made to end a command's reply, as an answer of its own."""
+    return note.removeprefix("; ")
 
 
 def _text(body: Body, key: str) -> str:

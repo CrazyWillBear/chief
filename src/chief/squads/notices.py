@@ -20,6 +20,7 @@ from chief.peers.router import PeerRouter
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
+from chief.squads.text import CHIEF
 from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,11 @@ class StopNotices:
             return
         reason = "; ".join((["error"] if failed else []) + open_items) or "finished"
         report_as = f"{thread_key} ({reason})" if open_items else thread_key
-        if not await self._store.owes_report(thread_key, squad.leader, report_as):
+        # Chief delivers the job of a temporary session the owner made.
+        briefer = CHIEF if thread_key in squad.temporary else None
+        if not await self._store.owes_report(
+            thread_key, squad.leader, report_as, briefer
+        ):
             return
         channel = await self._manager.channel(squad.leader)
         if channel is None:

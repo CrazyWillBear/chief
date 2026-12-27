@@ -83,6 +83,7 @@ class SquadService(SquadCreation):
         model: str | None = None,
         effort: str | None = None,
         limit: int | None = None,
+        temporary: bool = False,
     ) -> Seat:
         """Add a session to a squad, creating it if it doesn't exist.
 
@@ -92,6 +93,7 @@ class SquadService(SquadCreation):
             model: A created session's model.
             effort: A created session's reasoning effort.
             limit: Most members the squad may have; None means no limit.
+            temporary: Whether it does one job, then finishes; it must be new.
 
         Returns:
             The session that joined.
@@ -106,8 +108,15 @@ class SquadService(SquadCreation):
                 raise SquadFullError(
                     f"squad {found.name} is full: it has {limit} members"
                 )
+            if temporary and not seat.created:
+                raise SquadError(
+                    f"{short_name(seat.thread_key)} already exists; only a new "
+                    "session can be temporary"
+                )
             await self._seats.fill(seat, model, effort)
-            await self._store.add_member(found.id, seat.thread_key, seat.made)
+            await self._store.add_member(
+                found.id, seat.thread_key, seat.made, temporary
+            )
             return seat
 
     async def remove(self, squad: str, who: str) -> bool:

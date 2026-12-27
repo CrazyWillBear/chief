@@ -14,6 +14,7 @@ from chief.persistence.squads import Squad
 from chief.squads.proxies import SquadProxies
 from chief.squads.proxy_text import proxy_state
 from chief.squads.roster import find, squad_of
+from chief.squads.seats import Seat
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError, repo_text, short_name
 from chief.squads.view import SquadView
@@ -63,6 +64,27 @@ async def create_led(
         f"created squad {made.name}, led by {short_name(made.leader)}; "
         f"{speaks}; {reply}"
     )
+
+
+async def introduce(
+    send: Send, context: ToolContext, seat: Seat, message: str, done: str
+) -> str:
+    """Send a session that was just added its first message, if there is one.
+
+    Args:
+        send: Delivers it.
+        context: The calling session.
+        seat: The session added.
+        message: What to send; empty for nothing.
+        done: What to report before how the message went.
+
+    Returns:
+        The tool's reply.
+    """
+    if not message:
+        return done
+    reply = await send(context.thread_key, seat.thread_key, message)
+    return f"{done}; {reply}"
 
 
 async def escalate(

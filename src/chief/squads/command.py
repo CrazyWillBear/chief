@@ -6,12 +6,14 @@ from collections.abc import Awaitable, Callable
 from chief.adapters.base import OWNER, Message
 from chief.squads.board import Board
 from chief.squads.proxy_text import direct_note, proxy_state
+from chief.squads.report import squad_line
 from chief.squads.roster import find
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
 from chief.squads.task_command import USAGE, tasks_command
 from chief.squads.tasks import TaskBoard
+from chief.squads.temporary import add_for_owner
 from chief.squads.text import CARD_WARNING, SquadError, repo_text, short_name
 from chief.verbs import Parsed, UsageError, Verb, run_verb, split_words
 
@@ -77,10 +79,11 @@ class SquadCommand:
             ),
             "add": Verb(
                 self._add,
-                "add <squad> <session> [--model <m>] [--effort <e>]",
+                "add <squad> <session> [--model <m>] [--effort <e>] [--temporary] "
+                "[--message <text>]",
                 2,
                 2,
-                _SEED,
+                {**_SEED, "temporary": False, "message": True},
             ),
             "remove": Verb(self._remove, "remove <squad> <session>", 2, 2),
             "rename": Verb(self._rename, "rename <squad> <new name>", 2, 2),
@@ -176,13 +179,7 @@ class SquadCommand:
                     for s in squads
                 ]
             )
-        lines = []
-        for squad in squads:
-            members = ", ".join(map(short_name, squad.members)) or "none yet"
-            leader = short_name(squad.leader)
-            name = f"{squad.name} (stopped)" if squad.stopped else squad.name
-            lines.append(f"squad {name}: led by {leader}; members: {members}")
-        return "\n".join(lines) or "no squads"
+        return "\n".join(map(squad_line, squads)) or "no squads"
 
     async def _new(self, parsed: Parsed, message: Message) -> str:
         name = parsed.words[0] if parsed.words else None
@@ -220,12 +217,17 @@ class SquadCommand:
 
     async def _add(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
-        model, effort = parsed.values.get("model"), parsed.values.get("effort")
-        before = await self._squads.proxies()
-        seat = await self._squads.add(squad, who, model=model, effort=effort)
-        joined = f"{short_name(seat.thread_key)} joined squad {squad}"
-        note = direct_note(before, await self._squads.proxies())
-        return joined + _created(seat.created) + note
+        seat, note = await add_for_owner(
+            self._squads,
+            squad,
+            who,
+            model=parsed.values.get("model"),
+            effort=parsed.values.get("effort"),
+            temporary="temporary" in parsed.switches,
+            message=parsed.values.get("message", ""),
+        )
+        name = short_name(seat.thread_key)
+        return f"{name} joined squad {squad}{_created(seat.created)}{note}"
 
     async def _remove(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words

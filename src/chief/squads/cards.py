@@ -21,6 +21,7 @@ def add_question(
     message: str,
     model: str | None,
     effort: str | None,
+    temporary: bool,
     card_id: int,
 ) -> str:
     """The card for adding a session to a squad that is at its member limit.
@@ -32,9 +33,15 @@ def add_question(
         message: The first message the session is sent, if the call gives one.
         model: The model the session is made with; None for chief's default.
         effort: The effort the session is made with; None for the default.
+        temporary: Whether the session leaves the squad once its job is done.
         card_id: The card's number.
     """
-    given = {"model": model or "", "effort": effort or "", "message": message}
+    given = {
+        "model": model or "",
+        "effort": effort or "",
+        "temporary": "yes" if temporary else "",
+        "message": message,
+    }
     shown = {key: value for key, value in given.items() if value}
     # json.dumps keeps each value on one line, so a message cannot forge an answer.
     details = "".join(f"\n{key}: {json.dumps(value)}" for key, value in shown.items())
