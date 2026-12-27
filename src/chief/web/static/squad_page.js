@@ -246,6 +246,9 @@ async function saveTask(e){
   const form = {name: taskField("name").value.trim(), description: taskField("description").value,
     status: taskField("status").value, result: taskField("result").value,
     depends_on: checkedValues("dep").map(Number), assignees: checkedValues("assignee")};
+  /* a new task left at To do is not sent as one: with unfinished dependencies the
+     server holds it as waiting, which this form has no option for */
+  if (taskSnap == null && form.status === "todo") delete form.status;
   const change = taskSnap ? taskChange(taskSnap, form) : form;
   if (!Object.keys(change).length){ taskDialog.close(); return; }
   const body = {squad: name, ...change};

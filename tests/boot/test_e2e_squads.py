@@ -803,3 +803,33 @@ async def test_the_owner_sets_the_squads_repo_and_how_work_lands_on_its_page(
     await expect(page.locator("#sp-repo")).to_have_value(str(repo))
     [crew] = await _squads(app).all()
     assert (crew.repo, crew.landing) == (str(repo), "merge into dev")
+
+
+async def test_a_task_made_to_wait_on_another_says_so_on_its_card(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A task saved with a dependency shows which task it waits on."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 2)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#squadpage")).to_be_visible()
+
+    dialog = page.locator("#task-dialog")
+    await page.locator("#sp-newtask").click()
+    await dialog.get_by_label("Name").fill("First")
+    await dialog.get_by_role("button", name="Save").click()
+    await expect(page.locator('#sp-columns [data-status="todo"]')).to_contain_text(
+        "First"
+    )
+
+    await page.locator("#sp-newtask").click()
+    await dialog.get_by_label("Name").fill("Second")
+    await dialog.get_by_label("#1 First").check()
+    await dialog.get_by_role("button", name="Save").click()
+    await expect(page.locator('#sp-columns [data-status="waiting"]')).to_contain_text(
+        "Second"
+    )
+    await expect(page.locator("#sp-columns")).to_contain_text("Waits on #1")
