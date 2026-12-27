@@ -12,7 +12,7 @@ from chief.squads.service import SquadService
 from chief.web.squad_routes import build_squad_routes
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn
-from tests.peers.test_peers import owner
+from tests.peers.test_peers import Ticks, owner
 from tests.squads.test_squad_daemon import on_web, state
 
 SQUAD_ROUTES = (
@@ -51,7 +51,9 @@ async def test_the_list_gives_each_squads_leader_members_and_made_sessions(
 
 
 async def test_each_post_makes_its_move(tmp_path: Path, sock_path: Path) -> None:
-    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+    provider = FakeProvider([text_turn("ok")])  # the promoted leader's first turn
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
+        ticks = Ticks(app)
         created = {"leader": "lead", "member": "a"}
         assert (await client.post("/squads/create", json=created)).status_code == 200
         assert await state(app) == {"squad-1": ("web:lead", ["web:a"])}
@@ -66,6 +68,7 @@ async def test_each_post_makes_its_move(tmp_path: Path, sock_path: Path) -> None
         assert (await client.post("/squads/leader", json=promoted)).status_code == 200
         assert await state(app) == {"squad-1": ("web:a", ["web:lead"])}
 
+        await ticks.wait("web:a")  # a busy session's delete is refused
         gone = {"squad": "squad-1", "sessions": True}
         assert (await client.post("/squads/delete", json=gone)).status_code == 200
         assert await state(app) == {}
