@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.peers.envelope import PeerMessage
 from chief.persistence.models import PeerMessageRow
 from chief.provider.base import ProviderError
 from tests.boot.test_app import DAILY_CHECKIN
@@ -244,6 +245,17 @@ async def test_a_member_with_subagents_still_running_reports_again_when_done(
         gate_approved=APPROVED,
         **SPAWN_PASSES,
     ) as (app, _client):
+        assert app.peers is not None
+        pool_ = app.peers.pool
+        real_deliver = pool_._deliver
+        release = asyncio.Event()
+
+        async def held(message: PeerMessage, channel: str, rendered: str) -> None:
+            # Saved and the member woken, but the run stays ending until released.
+            await real_deliver(message, channel, rendered)
+            await release.wait()
+
+        pool_._deliver = held
         ticks = Ticks(app)
         await app.dispatcher.handle(lead_says(GO))
         await ticks.wait(MEMBER)
@@ -255,6 +267,7 @@ async def test_a_member_with_subagents_still_running_reports_again_when_done(
             while len(await notices(app)) < 2:
                 await asyncio.sleep(0.02)
         assert "stopped: finished." in (await notices(app))[1]
+        release.set()
 
 
 async def test_a_notice_saved_before_a_death_is_read_once_after_it(

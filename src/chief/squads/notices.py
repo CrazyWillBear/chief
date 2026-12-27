@@ -93,7 +93,8 @@ class StopNotices:
         cards = self._outcomes.waiting(thread_key)
         if cards:
             items.append("waiting for approval " + ", ".join(f"#{n}" for n in cards))
-        if self._pool.live(thread_key):
+        # A run whose result is already being reported is not still running.
+        if any(not run.ending for run in self._pool.live(thread_key)):
             items.append("subagents still running")
         return items
 
