@@ -14,27 +14,28 @@ deadlock the reply behind the session lock).
 
 import asyncio
 import itertools
-import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum
 
+from chief.approval_answers import (
+    DENY_ANSWERS,
+    Approval,
+    parse_answer,
+    parse_numbered,
+)
 
-class Approval(Enum):
-    """The owner's answer to an approval card."""
+__all__ = [
+    "Answer",
+    "Approval",
+    "ApprovalBroker",
+    "Card",
+    "Resolution",
+    "SendCard",
+    "Settled",
+]
 
-    DENY = "deny"
-    ONCE = "once"  # approve this one call
-    ALWAYS = "always"  # approve and stop asking about this tool (#187)
-
-
-# "always" must be checked before the plain yes-set so it wins.
-ALWAYS_ANSWERS = frozenset({"always", "always allow", "a", "aa"})
-YES_ANSWERS = frozenset({"yes", "y", "approve", "approved", "ok"})
-DENY_ANSWERS = frozenset({"no", "n", "deny"})
-
-_NUMBERED = re.compile(r"^\s*([a-z]+)\s+#?(\d+)\s*$", re.IGNORECASE)
 
 # Fail closed: an unanswered asked card denies after this long.
 APPROVAL_TIMEOUT_SECONDS = 600.0
@@ -47,41 +48,6 @@ class Settled(Enum):
 
     EXPIRED = "expired"
     WITHDRAWN = "withdrawn"
-
-
-def parse_answer(text: str) -> Approval:
-    """Map a free-text card answer to an Approval; anything unclear denies.
-
-    Args:
-        text: The owner's reply to the card.
-
-    Returns:
-        ``ALWAYS`` or ``ONCE`` for a clear yes, otherwise ``DENY``.
-    """
-    answer = text.strip().lower()
-    if answer in ALWAYS_ANSWERS:
-        return Approval.ALWAYS
-    if answer in YES_ANSWERS:
-        return Approval.ONCE
-    return Approval.DENY
-
-
-def parse_numbered(text: str) -> tuple[Approval, int] | None:
-    """Read ``yes N`` / ``no N`` / ``always N`` (``#N`` too) as a card answer.
-
-    Args:
-        text: An inbound message.
-
-    Returns:
-        The verdict and card number, or None when the text is anything else.
-    """
-    match = _NUMBERED.match(text)
-    if match is None:
-        return None
-    word = match[1].lower()
-    if word not in ALWAYS_ANSWERS | YES_ANSWERS | DENY_ANSWERS:
-        return None
-    return parse_answer(word), int(match[2])
 
 
 @dataclass(frozen=True)

@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from chief.approval_answers import parse_answer
 from chief.approvals import (
     PENDING_EXPIRY_SECONDS,
     Answer,
@@ -11,7 +12,6 @@ from chief.approvals import (
     ApprovalBroker,
     Card,
     Settled,
-    parse_answer,
 )
 
 
