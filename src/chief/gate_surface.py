@@ -24,6 +24,7 @@ from chief.approvals import (
     SendCard,
     Settled,
 )
+from chief.card_frame import card_frame
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import Announce, AskApproval, ParkApproval, Settle
 from chief.policy import Audience
@@ -114,15 +115,7 @@ def _card_sender(
     owner_surface = audience is None or audience(ctx.channel, tk)
 
     async def send_and_card(card: Card) -> None:
-        dispatcher.tapped(
-            tk,
-            {
-                "type": "approval",
-                "thread": tk,
-                "id": card.id,
-                "question": card.question,
-            },
-        )
+        dispatcher.tapped(tk, card_frame(card))
         if not owner_surface:
             if pointer is not None:
                 await pointer(tk)

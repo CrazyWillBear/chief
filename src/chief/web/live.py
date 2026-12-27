@@ -13,6 +13,7 @@ from starlette.responses import PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from chief.approvals import ApprovalBroker
+from chief.card_frame import card_frame
 from chief.hub import Frame, ObserverHub
 
 # The client treats a stream silent for longer than this as dead and reconnects
@@ -66,14 +67,7 @@ def build_live_routes(
         if thread is not None:
             queue.put_nowait(status())
             for card in approvals.pending(thread):
-                queue.put_nowait(
-                    {
-                        "type": "approval",
-                        "thread": thread,
-                        "id": card.id,
-                        "question": card.question,
-                    }
-                )
+                queue.put_nowait(card_frame(card))
 
         async def stream() -> AsyncIterator[str]:
             try:

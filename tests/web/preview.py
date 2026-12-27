@@ -18,6 +18,7 @@ import uvicorn
 
 from chief.adapters.base import Message
 from chief.approvals import Card
+from chief.card_frame import card_frame
 from chief.gate_text import card_question
 from chief.persistence.db import init_schema, make_engine
 from chief.persistence.store import MessageStore
@@ -174,8 +175,7 @@ async def main() -> None:
             call = ToolCall("c", "shell", {"command": "git push origin main"})
 
             async def show(card: Card) -> None:
-                frame = {"thread": tk, "id": card.id, "question": card.question}
-                hub.to_watchers(tk, {"type": "approval", **frame})
+                hub.to_watchers(tk, card_frame(card))
 
             card = await approvals.park(
                 tk, lambda n: card_question(call, n, saves="shell(git *)"), show

@@ -1,9 +1,11 @@
 
 /* approval card: mirrors a tool call's card to this page — the buttons answer
    it by number; typed text never does */
-function addApproval(id, question){
+function addApproval(frame){
+  const id = frame.id;
   dropEmpty(); resolveApproval(id);        /* a replay never doubles a card */
-  const card = make("div", "approval"), parts = cardParts(question, id);
+  const card = make("div", "approval"), parts = cardParts(frame);
+  const detail = make("div", "detail"); detail.append(argList(parts.detail));
   card.dataset.id = id;
   const reason = make("input", "reason");
   reason.placeholder = "Add a note (optional)"; reason.setAttribute("aria-label", "Note");
@@ -16,10 +18,13 @@ function addApproval(id, question){
     btns.appendChild(b);
   });
   card.append(make("h2", null, parts.title), make("p", "ref", parts.ref),
-    pre("detail", parts.detail));
+    detail);
   if (parts.note) card.append(make("p", "note", parts.note));
   card.append(reason, btns);
-  log.appendChild(card); follow();
+  log.appendChild(card);
+  if (detail.scrollHeight > detail.clientHeight)
+    detail.after(make("p", "note", "Scroll inside to see all of it."));
+  follow();
 }
 
 async function answerCard(card, body){
@@ -49,6 +54,13 @@ const details = (cls, label) => {
 };
 const setLabel = (d, text) => { d.querySelector(".label").textContent = text; };
 const pre = (cls, text) => make("pre", cls, text);
+function argList(pairs){
+  const list = make("dl", "args");
+  pairs.forEach(([k, v]) => {
+    if (k) list.append(make("dt", null, k)); list.append(make("dd", k ? null : "only", v));
+  });
+  return list;
+}
 
 /* the group at the transcript's tail, or a new one */
 function stepGroup(){
@@ -114,10 +126,7 @@ async function loadCall(tk, callId, body){
   else if (r.status === "pending") say("Still running. Reopen this to see the result.");
   else if (r.status !== "ok") say("No longer available: chief condensed this part of the chat.");
   else {
-    const args = make("dl");
-    Object.entries(r.args).forEach(([k, v]) => args.append(make("dt", null, plainName(k)),
-      make("dd", null, typeof v === "string" ? v : JSON.stringify(v, null, 2))));
-    body.replaceChildren(args, pre("result", r.result || "(no output)"));
+    body.replaceChildren(argList(argPairs(r.args)), pre("result", r.result || "(no output)"));
   }
 }
 

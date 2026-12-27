@@ -168,7 +168,7 @@ function onFrame(f){
   if (f.thread !== state.current) return;
   /* cards are never in history, so they don't wait for it */
   if (f.type === "approval"){
-    addApproval(f.id, f.question);
+    addApproval(f);
     if (isWorking()) working("Waiting for your answer");
   } else if (f.type === "approval_resolved"){
     resolveApproval(f.id); if (isWorking()) working("Working");

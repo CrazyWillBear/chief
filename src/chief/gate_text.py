@@ -18,6 +18,7 @@ config itself, which the self-edit skill otherwise teaches it to do.
 import json
 from collections.abc import Sequence
 
+from chief.card_frame import CallQuestion
 from chief.provider.base import ToolCall
 
 # Arguments are rendered into the announcement line; a shell heredoc or a
@@ -128,7 +129,11 @@ def card_question(
         narrower = saves is not None and saves != call.name
         always = ("always", f" (saves {saves!r})") if narrower else ALWAYS
         answers = numbered_answers(card_id, (YES, always, NO))
-    return f"approve tool call {call.name}({call.arguments}){number}? {answers}"
+    return CallQuestion(
+        f"approve tool call {call.name}({call.arguments}){number}? {answers}",
+        call.name,
+        call.arguments,
+    )
 
 
 def network_card_question(
@@ -153,9 +158,11 @@ def network_card_question(
     number = "" if card_id is None else f" (#{card_id})"
     rules = ", ".join(repr(rule) for rule in saves)
     always = [("always", f" (saves {rules})")] if saves else []
-    return (
+    return CallQuestion(
         f"approve network access for shell command {command!r} in {cwd}{number}? "
-        f"{numbered_answers(card_id, [YES, *always, NO])}"
+        f"{numbered_answers(card_id, [YES, *always, NO])}",
+        call.name,
+        {"command": command, "folder": cwd},
     )
 
 

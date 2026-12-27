@@ -55,10 +55,11 @@ details[open]::details-content{height:auto; opacity:1;}
   border-left:2px solid var(--soft);}
 .thought{white-space:pre-wrap; color:var(--muted); max-height:22rem; overflow-y:auto;}
 .quiet{color:var(--muted);}
-.step-body dl{display:grid; grid-template-columns:auto minmax(0,1fr); gap:.2rem .9rem;}
-.step-body dt{color:var(--muted);}
-.step-body dd{white-space:pre-wrap; overflow-wrap:anywhere; max-height:14rem;
-  overflow-y:auto;}
+.args{display:grid; grid-template-columns:auto minmax(0,1fr); gap:.2rem .9rem;}
+.args dt{color:var(--muted);}
+.args dd{white-space:pre-wrap; overflow-wrap:anywhere;}
+.args .only{grid-column:1/-1;}
+.step-body dd{max-height:14rem; overflow-y:auto;}
 .step-body pre{margin:0; font:.82rem/1.55 var(--mono); white-space:pre-wrap;
   overflow-wrap:anywhere; max-height:22rem; overflow-y:auto;}
 .step-body dl:not(:empty) + pre{margin-top:.65rem; padding-top:.65rem;
