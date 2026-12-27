@@ -3,16 +3,21 @@
 Like ``test_board_daemon``, only the model and the device transports are fakes.
 """
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.peers.envelope import PeerMessage
 from chief.provider.base import ProviderEvent
+from chief.squads.notices import StopNotices
 from tests.boot.test_auto_mode_checks import write
 from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import killed, rebooted
+from tests.peers.test_peers import Ticks, called, killed, rebooted
 from tests.squads.test_board_daemon import (
     IS,
     LEAD,
@@ -161,6 +166,139 @@ async def test_a_stalled_squad_is_reminded_once_and_again_only_after_a_change(
         assert await reminders(app) == 2
 
 
+def stops_with_an_open_task(*leader: list[ProviderEvent]) -> FakeProvider:
+    """The leader gives A a task that A leaves open; ``leader`` is what it does next."""
+    return provider_for(
+        {
+            LEAD: [
+                tool("create", name="draft", assignees=[A]),
+                text_turn("assigned"),
+                *leader,
+            ],
+            A: [text_turn("working")],
+        }
+    )
+
+
+async def assign(app: App) -> None:
+    """Run the leader's turn to its end, and only then the turns it sets off."""
+    app.dispatcher.hold([A, B])
+    await app.dispatcher.handle(Message("web", SYSTEM, LEAD, "go"))
+    app.dispatcher.release(A)
+    app.dispatcher.release(B)
+
+
+def kinds(mail: list[tuple[str, str]]) -> list[str]:
+    """What each message to the leader is: a member's stop, or the reminder."""
+    return ["reminder" if STALL in body else body.split(".")[0] for _, body in mail]
+
+
+async def test_a_stop_wakes_the_leader_once_and_the_reminder_waits_for_its_turn(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = stops_with_an_open_task(text_turn("noted"), text_turn("reminded"))
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await assign(app)
+        await settled(app)
+        assert kinds(await bodies(app, LEAD)) == [
+            "Member web:a stopped: finished",
+            "reminder",
+        ]
+        assert runs(provider, LEAD) == 4  # one turn on the stop, one on the reminder
+
+
+async def test_a_leader_that_acts_on_a_stop_notice_is_not_reminded(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = stops_with_an_open_task(
+        tool("update", number=1, status="cancelled"), text_turn("closed it")
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await assign(app)
+        await settled(app)
+        assert kinds(await bodies(app, LEAD)) == ["Member web:a stopped: finished"]
+
+
+async def test_a_member_turn_that_owes_no_notice_still_leads_to_a_reminder(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = provider_for(
+        {
+            LEAD: [
+                tool("create", name="draft"),
+                text_turn("made it"),
+                text_turn("reminded"),
+            ]
+        }
+    )
+    provider.route(IS[A], [text_turn("done")], hold=hold)
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        member = asyncio.create_task(turn(app, A))
+        await called(provider, IS[A])
+        await turn(app, LEAD)
+        assert await bodies(app, LEAD) == []
+        hold.set()
+        await member
+        assert kinds(await bodies(app, LEAD)) == ["reminder"]
+
+
+async def test_a_failed_stop_notice_does_not_skip_the_stall_check(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(*_: object) -> None:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(StopNotices, "stopped", fail)
+    provider = stops_with_an_open_task(text_turn("reminded"))
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await assign(app)
+        await settled(app)
+        assert kinds(await bodies(app, LEAD)) == ["reminder"]
+
+
+async def test_the_reminder_waits_for_a_stop_notice_still_being_sent(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = provider_for(
+        {
+            LEAD: [
+                tool("create", name="draft", assignees=[A, B]),
+                text_turn("assigned"),
+                *[text_turn("noted") for _ in range(3)],
+            ],
+            A: [text_turn("working")],
+            B: [text_turn("working")],
+        }
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        assert app.peers is not None
+        deliver = app.peers.router.deliver
+        sending, release = asyncio.Event(), asyncio.Event()
+
+        async def slow(message: PeerMessage, *rest: Any) -> None:
+            if message.sender == A:
+                sending.set()
+                await release.wait()
+            await deliver(message, *rest)
+
+        monkeypatch.setattr(app.peers.router, "deliver", slow)
+        ticks = Ticks(app)
+        await assign(app)
+        await asyncio.wait_for(sending.wait(), 5)
+        await ticks.wait(LEAD, 2)  # its own turn, then the one on B's notice
+        assert kinds(await bodies(app, LEAD)) == ["Member web:b stopped: finished"]
+        assert await app.store.unread_mail(LEAD) == []
+
+        release.set()
+        await settled(app)
+        assert kinds(await bodies(app, LEAD)) == [
+            "Member web:b stopped: finished",
+            "Member web:a stopped: finished",
+            "reminder",
+        ]
+
+
 async def test_a_running_member_or_an_owner_card_holds_the_stall_reminder(
     tmp_path: Path, sock_path: Path
 ) -> None:
@@ -170,18 +308,19 @@ async def test_a_running_member_or_an_owner_card_holds_the_stall_reminder(
             LEAD: [
                 tool("create", name="draft", assignees=[A]),
                 text_turn("ok"),
-                text_turn("noted"),
-                text_turn("spare"),
+                *[text_turn("noted") for _ in range(3)],
             ],
-            A: [write(out), text_turn("written")],
+            A: [write(out), text_turn("asked"), text_turn("written")],
         }
     )
     async with squad_of_three(tmp_path, sock_path, provider, gate_approved=()) as app:
+        ticks = Ticks(app)
         await app.dispatcher.handle(Message("web", SYSTEM, LEAD, "go"))
-        # A's turn waits on the owner's answer, shown in its leader's chat.
+        # A's call waits on the owner's answer, shown in its leader's chat.
         card = await next_card(app, LEAD)
         assert await reminders(app) == 0
         answer(app, LEAD, f"yes {card}")
+        await ticks.wait(A, 2)  # its turn on the outcome, after the one that asked
         await settled(app)
         assert out.read_text() == "x"
         assert await reminders(app) == 1

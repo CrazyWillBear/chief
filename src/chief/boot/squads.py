@@ -203,7 +203,6 @@ def build_squads(
         worktrees,
     )
     notices = StopNotices(squads, store, core.manager, router, pool, outcomes)
-    core.dispatcher.set_on_stop(notices.stopped)
     core.manager.set_squads(service)
     shells.start_dir = service.worktree
     core.cards.set_placer(place, tell, lambda key: seen(key, {"type": "squads"}))
@@ -260,7 +259,17 @@ def build_squads(
         approvals,
         lambda key: bool(pool.live(key, ending=True)),
     )
-    core.manager.add_on_turn_end(stall.turn_ended)
+
+    async def on_stop(thread_key: str, text: str, failed: bool) -> None:
+        with stall.stopping(thread_key):
+            try:
+                await notices.stopped(thread_key, text, failed)
+            except Exception:
+                logger.exception("could not send the stop notice of %s", thread_key)
+        # After the notice, whose turn may leave nothing to remind the leader of.
+        await stall.turn_ended(thread_key)
+
+    core.dispatcher.set_on_stop(on_stop)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
     return Squads(service, command, routes, worktrees, cleanup, tasks.sweep)

@@ -1,5 +1,7 @@
 """The stall reminder: a squad whose open tasks stopped moving tells its leader once."""
 
+import asyncio
+
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -17,7 +19,7 @@ from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
 from chief.squads.text import CHIEF
 from tests.squads.test_board import LEAD, A, B, FakeRouter, router
-from tests.squads.test_service import Told, make_service, manager, squads, told, woken
+from tests.squads.test_service import manager, squads, told, woken
 from tests.squads.test_tasks import site, task_store, tasks
 
 __all__ = [
@@ -78,15 +80,12 @@ async def test_an_idle_squad_with_an_open_task_is_reminded_once(
     site: None,
     tasks: TaskBoard,
     stall: StallReminder,
-    manager: SessionManager,
     store: MessageStore,
     engine: AsyncEngine,
     router: FakeRouter,
 ) -> None:
     await tasks.create(LEAD, TaskChange(name="draft"))
-    # The turn that ends still holds its own lock while the reminder checks.
-    async with (await manager.get_or_create(LEAD, "web")).lock:
-        await stall.turn_ended(LEAD)
+    await stall.turn_ended(LEAD)
     [notice] = await store.unread_mail(LEAD)
     assert (notice.sender, notice.sender_label) == (CHIEF, SYSTEM)
     assert "#1 [todo] draft" in notice.text
@@ -202,36 +201,65 @@ async def test_a_stopped_squad_is_not_reminded(
 
 
 async def test_two_turns_ending_together_send_one_reminder(
-    site: None,
-    tasks: TaskBoard,
-    manager: SessionManager,
-    store: MessageStore,
-    engine: AsyncEngine,
-    task_store: TaskStore,
-    router: FakeRouter,
-    approvals: ApprovalBroker,
-    told: Told,
+    site: None, tasks: TaskBoard, stall: StallReminder, store: MessageStore
 ) -> None:
     await tasks.create(LEAD, TaskChange(name="draft"))
-    member_turn_ends = [True]
-
-    async def end_member_turn(squad_keys: set[str]) -> None:
-        # The squad's change lock runs this as the leader's check exits, so the
-        # member's turn ends while the leader's turn still holds its lock.
-        if member_turn_ends:
-            member_turn_ends.clear()
-            await reminder.turn_ended(A)
-
-    reminder = StallReminder(
-        make_service(engine, manager, told, [], on_change=end_member_turn),
-        task_store,
-        router,
-        manager,
-        approvals,
-        lambda key: False,
-    )
-    leader = await manager.get_or_create(LEAD, "web")
-    member = await manager.get_or_create(A, "web")
-    async with leader.lock, member.lock:
-        await reminder.turn_ended(LEAD)
+    await asyncio.gather(stall.turn_ended(LEAD), stall.turn_ended(A))
     assert len(await store.unread_mail(LEAD)) == 1
+
+
+async def test_a_stop_still_being_handled_holds_the_reminder(
+    site: None, tasks: TaskBoard, stall: StallReminder, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    with stall.stopping(A):
+        with stall.stopping(A):  # a second turn of A's can end meanwhile
+            pass
+        await stall.turn_ended(B)
+        assert await store.unread_mail(LEAD) == []
+    await stall.turn_ended(A)
+    assert len(await store.unread_mail(LEAD)) == 1
+
+
+async def test_a_stop_handled_while_mail_is_read_holds_the_reminder(
+    site: None,
+    tasks: TaskBoard,
+    stall: StallReminder,
+    manager: SessionManager,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    stop = stall.stopping(A)
+    stop.__enter__()
+
+    async def unread(key: str) -> bool:
+        # A's notice reaches the leader just after the leader's mail was read.
+        if key == LEAD:
+            stop.__exit__(None, None, None)
+        return False
+
+    monkeypatch.setattr(manager, "has_unread_mail", unread)
+    await stall.turn_ended(B)
+    assert await store.unread_mail(LEAD) == []
+
+
+async def test_a_turn_that_starts_while_mail_is_read_holds_the_reminder(
+    site: None,
+    tasks: TaskBoard,
+    stall: StallReminder,
+    manager: SessionManager,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    leader = await manager.get_or_create(LEAD, "web")
+
+    async def unread(key: str) -> bool:
+        if key == LEAD:  # its turn has just taken the mail
+            await leader.lock.acquire()
+        return False
+
+    monkeypatch.setattr(manager, "has_unread_mail", unread)
+    await stall.turn_ended(B)
+    assert await store.unread_mail(LEAD) == []

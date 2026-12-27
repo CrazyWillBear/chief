@@ -1,12 +1,13 @@
 """The stall reminder: a squad whose open tasks stopped moving tells its leader, once.
 
 A squad is stalled when a turn ends, a task is still open, and nothing in the squad
-is running, has mail waiting, has subagents, or waits on an owner card. The leader
-is told once; the next reminder waits for a change to the board.
+is running, has a stop still being handled, has mail waiting, has subagents, or
+waits on an owner card. The leader is told once; the next reminder waits for a change
+to the board.
 """
 
-import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 
 from chief.adapters.base import SYSTEM
@@ -50,9 +51,22 @@ class StallReminder:
         self._manager = manager
         self._approvals = approvals
         self._has_subagents = has_subagents
-        # Threads whose turn has ended and whose check is still running. Their
-        # session still holds its lock until the check returns, so they count as idle.
-        self._finishing: set[str] = set()
+        # Threads whose stop is still being handled: their notice may not be saved yet.
+        # A list, as a thread's next turn can stop before the last stop is handled.
+        self._stopping: list[str] = []
+
+    @contextmanager
+    def stopping(self, thread_key: str) -> Iterator[None]:
+        """Count a thread as busy while its stop is handled, however that ends.
+
+        Args:
+            thread_key: The thread whose turn just stopped.
+        """
+        self._stopping.append(thread_key)
+        try:
+            yield
+        finally:
+            self._stopping.remove(thread_key)
 
     async def turn_ended(self, thread_key: str) -> None:
         """Check the squad a thread belongs to, now that its turn has ended.
@@ -60,18 +74,10 @@ class StallReminder:
         Args:
             thread_key: The thread whose turn ended.
         """
-        task = asyncio.current_task()
-        # Shutting down: the turn is replayed, and its end is checked then.
-        if task is not None and task.cancelling():
+        if await self._squads.seat(thread_key) is None:
             return
-        self._finishing.add(thread_key)
-        try:
-            if await self._squads.seat(thread_key) is None:
-                return
-            if notice := await self._remind(thread_key):
-                await self._messenger.announce(CHIEF, notice.id, [notice.recipient])
-        finally:
-            self._finishing.discard(thread_key)
+        if notice := await self._remind(thread_key):
+            await self._messenger.announce(CHIEF, notice.id, [notice.recipient])
 
     async def _remind(self, thread_key: str) -> PeerMessageRow | None:
         """Save the reminder if the squad is stalled.
@@ -96,23 +102,28 @@ class StallReminder:
             return notice
 
     async def _idle(self, keys: Sequence[str]) -> bool:
-        """Whether nothing in the squad is running, waiting or parked on the owner.
+        """Whether nothing in the squad is running, waiting or parked on the owner."""
+        # Looked at on both sides of the mail reads: a stop that ends during them has
+        # just sent mail, and a turn that starts during them has just taken some.
+        if self._any_at_work(keys):
+            return False
+        for key in keys:
+            if await self._manager.has_unread_mail(key):
+                return False
+        return not self._any_at_work(keys)
 
-        A thread whose turn is being checked is not running, though its lock is
-        still held until the check returns. Overlapping checks each count the
-        other as finished, so the last one sends; the reminded flag keeps it to one.
-        """
+    def _any_at_work(self, keys: Sequence[str]) -> bool:
+        """Whether a thread is running, stopping, or waits on subagents or a card."""
         waiting = {
             card.thread_key for card in self._approvals.open_cards() if not card.held
         }
-        for key in keys:
-            if key not in self._finishing and self._running(key):
-                return False
-            if key in waiting or self._has_subagents(key):
-                return False
-            if await self._manager.has_unread_mail(key):
-                return False
-        return True
+        return any(
+            key in waiting
+            or key in self._stopping
+            or self._running(key)
+            or self._has_subagents(key)
+            for key in keys
+        )
 
     def _running(self, key: str) -> bool:
         """Whether a thread's session has a turn in flight."""

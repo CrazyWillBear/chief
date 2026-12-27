@@ -735,9 +735,10 @@ with no card, so an action that needs the owner must raise its own. See "Held ca
 [SECURITY.md](./SECURITY.md#approvals--approvalspy).
 
 
-**A leader hears when a member stops.** After each turn the dispatcher calls
-`StopNotices` (`notices.py`, attached by `set_on_stop`), which sends the leader one
-message from `chief`, saved as peer mail with the member's final text (cut at 2,000
+**A leader hears when a member stops.** After each turn the dispatcher's stop hook, set
+in `boot/squads.py`, runs `StopNotices` (`notices.py`), then the stall reminder's check
+(see "The stall reminder" below). `StopNotices` sends the leader one message from
+`chief`, saved as peer mail with the member's final text (cut at 2,000
 characters). It is owed only when the member has read something from the leader since
 the leader last heard from it: mail, or a board post of the leader's that woke the
 member. The leader hears from the member by a message or any post of the member's, or
@@ -989,10 +990,11 @@ same commit as the mail its change causes.
   judged as the members see the board, and the sweep then drops them.
 - **The stall reminder** (`squads/stall.py`). When a turn in a squad ends while a task is
   still open, the leader gets one `system` message listing the open tasks, provided
-  the squad is not stopped, nothing in the squad is running, no member has mail waiting or subagents, and no owner
-  card waits on a member. A turn whose end is being checked counts as finished, so two
-  turns that end together cannot both stay silent. A change to the board clears the flag,
-  so the next reminder waits for one.
+  the squad is not stopped, nothing in the squad is running, no member has mail waiting
+  or subagents, and no owner card waits on a member. The check follows the stop notice,
+  and a session whose notice is still being sent counts as running, so the leader reads
+  every notice first and is reminded only if it left the board as it was. A change to
+  the board clears the flag, so the next reminder waits for one.
 - **The prompt.** Each turn a session's `<squad>` section names its open tasks, so a
   compacted member still sees its task.
 - **Restart.** A task's row and its mail are one commit. A crash after it leaves the wake

@@ -878,7 +878,7 @@ class Dispatcher:
         try:
             await self._on_stop(thread_key, text, failed)
         except Exception:
-            # The turn's own reply still goes out; only the leader's notice is lost.
+            # The turn's own reply still goes out; only what its leader hears is lost.
             logger.exception("could not report that %s stopped", thread_key)
 
     async def _reply(

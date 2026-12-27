@@ -906,24 +906,6 @@ async def test_turn_end_hook_fires_once_per_turn_failed_or_not(
     assert seen == [("t1", "do it")]
 
 
-async def test_added_turn_end_callbacks_run_after_the_history_hook(
-    store: MessageStore,
-) -> None:
-    seen: list[str] = []
-
-    async def record(thread_key: str, text: str) -> None:
-        seen.append(f"history {thread_key} {text}")
-
-    async def added(thread_key: str) -> None:
-        seen.append(f"added {thread_key}")
-
-    manager = make_manager(FakeProvider([text_turn("ok")]), store, on_turn_end=record)
-    manager.add_on_turn_end(added)
-    session = await manager.get_or_create("t1", "socket")
-    await session.run_turn("do it", noop_delta, "owner")
-    assert seen == ["history t1 do it", "added t1"]
-
-
 async def test_a_raising_turn_end_hook_still_returns_the_reply(
     store: MessageStore,
 ) -> None:
