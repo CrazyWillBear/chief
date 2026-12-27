@@ -20,8 +20,9 @@ web history and compaction read the transcript as written):
 Everything a marker says is fixed once its message exists, so the prefix of a
 transcript stays byte-stable for provider prompt caches.
 
-``strip_tags`` removes any ``<chief:...>`` tag from text bound for the user, so
-one a model copies never reaches them.
+A model sometimes copies a tag into its reply. ``strip_tags`` (whole text) and
+``TagFilter`` (streamed text) remove any ``<chief:...>`` tag, so a copied one is
+neither shown nor stored.
 """
 
 import re
@@ -67,6 +68,39 @@ def strip_tags(text: str) -> str:
     if "<chief:" not in text:
         return text
     return _TAG.sub("", text).strip()
+
+
+class TagFilter:
+    """``strip_tags`` for text that arrives in chunks.
+
+    Only a tail that could still become a tag is held back. Unlike
+    ``strip_tags`` it never trims, which would mean delaying whitespace.
+    """
+
+    _held = ""
+
+    def feed(self, chunk: str) -> str:
+        """Take the next chunk and return the text that is safe to show now."""
+        text = _TAG.sub("", self._held + chunk)
+        start = text.rfind("<")  # a tag holds no other "<", so only the last
+        if start == -1 or not _could_become_tag(text[start:]):
+            start = len(text)
+        self._held = text[start:]
+        return text[:start]
+
+    def flush(self) -> str:
+        """Return what is still held, once the stream has ended."""
+        held, self._held = self._held, ""
+        return held
+
+
+def _could_become_tag(tail: str) -> bool:
+    """Say whether more text could turn ``tail`` into a tag."""
+    opener = "<chief:"
+    if len(tail) <= len(opener):
+        return opener.startswith(tail)
+    # The two ways a tag can be unfinished: inside its name, or before ">".
+    return any(_TAG.fullmatch(tail + ending) for ending in ("a/>", ">"))
 
 
 def unstreamed(channel: str | None) -> bool:

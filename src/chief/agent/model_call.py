@@ -1,12 +1,14 @@
 """One model call inside the tool loop.
 
 Stream it, then shape its transcript message. Split out of ``loop.py`` (length
-cap); the loop owns iteration, tool dispatch, and injections.
+cap); the loop owns iteration, tool dispatch, and injections. Answer text is
+cleaned of copied ``<chief:...>`` tags here, so no caller has to.
 """
 
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
@@ -22,6 +24,7 @@ from chief.provider.base import (
     for_model,
 )
 from chief.provider.images import loadable
+from chief.provider.markers import TagFilter, strip_tags
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -51,7 +54,7 @@ async def stream_once(
         model: Model name.
         messages: Transcript to send.
         tools: Dispatcher whose specs are offered to the model.
-        on_delta: Receives streamed answer text.
+        on_delta: Receives streamed answer text, copied tags removed.
         on_reasoning: Receives streamed reasoning text, if wanted.
         effort: Reasoning effort to ask for; None leaves it to the model's
             default (``chief.provider.sampling``).
@@ -59,7 +62,7 @@ async def stream_once(
             channel, so the model is shown it tagged ``not-delivered``.
 
     Returns:
-        The final completion.
+        The final completion, copied tags removed from its text.
 
     Raises:
         ProviderError: The backend refused and a retry would not help.
@@ -108,18 +111,22 @@ async def _stream(
         tools=tools.specs(),
         sampling=sampling,
     )
+    tags = TagFilter()
     async for event in stream:
         started.append(True)
         if isinstance(event, TextDelta):
-            await on_delta(event.text)
+            if text := tags.feed(event.text):
+                await on_delta(text)
         elif isinstance(event, ReasoningDelta):
             if on_reasoning is not None:
                 await on_reasoning(event.text)
         else:
             completion = event
+    if tail := tags.flush():
+        await on_delta(tail)
     if completion is None:
         raise RuntimeError("provider stream ended without a Completion")
-    return completion
+    return replace(completion, text=strip_tags(completion.text))
 
 
 def refuse_empty(completion: Completion) -> None:
