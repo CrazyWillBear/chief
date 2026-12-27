@@ -39,6 +39,10 @@ class SquadLink(Protocol):
         """Say why the owner can't type to a thread; None when they can."""
         ...
 
+    async def instructs(self, caller: str, target: str) -> bool:
+        """Report whether ``caller`` leads the squad ``target`` is a member of."""
+        ...
+
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False
     ) -> str | None:
@@ -69,6 +73,10 @@ class NoSquads:
     async def view_only(self, thread_key: str) -> str | None:
         """Refuse nothing."""
         return None
+
+    async def instructs(self, caller: str, target: str) -> bool:
+        """Report that no session directs another."""
+        return False
 
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False

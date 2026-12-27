@@ -65,7 +65,7 @@ from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
-from chief.peers.router import between_owner_threads
+from chief.peers.trust import between_owner_threads
 from chief.persistence.db import SessionFactory
 from chief.persistence.session_files import sweep_orphans
 from chief.persistence.state_dir import state_dir

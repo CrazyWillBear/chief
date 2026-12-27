@@ -22,57 +22,18 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
-from chief.adapters.base import PEER, SYSTEM
+from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
 from chief.peers.envelope import PeerMessage, new_id, render, session_label
 from chief.peers.loopguard import LOOP_WARNING, PairCounter
+from chief.peers.trust import SUBAGENT_PREFIX, label_for
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
-from chief.provider.base import ToolCall
-from chief.tools import ToolContext
-
-SUBAGENT_PREFIX = "sub:"
 
 # (channel, thread): run a turn on the thread's unread mail, if it has any.
 WakeMail = Callable[[str, str], Awaitable[None]]
-
-
-async def _reaches_only_owner(
-    store: MessageStore, audience: Audience, thread: str
-) -> bool:
-    # Fails closed: a thread with no row is not the owner's.
-    channel = await store.channel(thread)
-    return channel is not None and audience(channel, thread)
-
-
-async def between_owner_threads(
-    store: MessageStore, audience: Audience, call: ToolCall, context: ToolContext
-) -> bool:
-    """Report whether a call messages one of the owner's sessions from another.
-
-    Args:
-        store: Resolves a thread's channel.
-        audience: Tells whether a thread's surface reaches only the owner.
-        call: The tool call.
-        context: Where it was made; a subagent's thread is its parent's.
-
-    Returns:
-        True for a ``send_msg`` whose two threads both reach only the owner.
-    """
-    if call.name != "send_msg":
-        return False
-    to = call.arguments.get("to")
-    if not to and context.subagent is not None:
-        to = context.thread_key  # the parent, a subagent's default target
-    # A message to a subagent extends its brief, so it is judged as the spawn
-    # was. Told by prefix, as ``send`` routes: a session row can bear any name.
-    if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
-        return False
-    return await _reaches_only_owner(
-        store, audience, context.thread_key
-    ) and await _reaches_only_owner(store, audience, to)
 
 
 class Run(Protocol):
@@ -110,7 +71,7 @@ class PeerRouter:
         audit: AuditLog,
         wake: WakeMail,
         counter: PairCounter,
-        audience: Audience | None = None,
+        audience: Audience,
     ) -> None:
         """Wire the router to the services it routes through.
 
@@ -120,8 +81,7 @@ class PeerRouter:
             audit: Records who messaged whom.
             wake: Runs a turn on an idle receiver's unread mail.
             counter: Counts messages per pair for the loop warning.
-            audience: Tells whether a thread's surface reaches only the owner;
-                None treats every sender as the owner.
+            audience: Tells whether a thread's surface reaches only the owner.
         """
         self._audience = audience
         self._manager = manager
@@ -166,11 +126,13 @@ class PeerRouter:
             )
         if problem := await self._manager.squads.reach_problem(sender, to):
             return f"error: {problem}"
-        own = await self._owner_thread(sender)
-        message, warning, rendered = self._envelope(
-            sender, to, text, reply_to, untrusted=not own
+        label = await label_for(
+            self._store, self._audience, self._manager.squads, sender, to
         )
-        await self.deliver(message, channel, rendered, PEER if own else SYSTEM)
+        message, warning, rendered = self._envelope(
+            sender, to, text, reply_to, untrusted=label == SYSTEM
+        )
+        await self.deliver(message, channel, rendered, label)
         return self._sent(message, warning)
 
     async def send_from_subagent(
@@ -215,7 +177,7 @@ class PeerRouter:
             channel: The receiver's channel.
             rendered: The enveloped text the receiver reads.
             sender_label: Who the receiver's transcript says it is from:
-                ``PEER`` only for a session whose surface reaches only the owner.
+                from :func:`chief.peers.trust.label_for` for a session.
         """
         await self._store.save_mail(
             PeerMessageRow(
@@ -257,12 +219,6 @@ class PeerRouter:
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
-
-    async def _owner_thread(self, thread: str) -> bool:
-        """Report whether a thread's surface reaches only the owner."""
-        if self._audience is None:
-            return True
-        return await _reaches_only_owner(self._store, self._audience, thread)
 
     def _envelope(
         self,

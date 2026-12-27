@@ -19,19 +19,21 @@ system. Three places mint it:
 Everything downstream trusts that string. If you add a channel, you are adding a
 fourth place that can mint owner trust — treat it accordingly.
 
-Four sender values matter (`adapters/base.py`, compared in `dispatch.py`). Code sets
-them, never message text, and only the first three run a turn:
+Five sender values matter (`adapters/base.py`, compared in `dispatch.py`). Code sets
+them, never message text, and only the first three run a turn (`lead` only labels
+saved mail, which a `system` wake reads):
 
 | Sender | Who | Published to the bus | Answers a card | Counts as the owner's approval |
 |---|---|---|---|---|
 | `owner` | the owner, on a surface that proves it (above) | yes | yes | yes |
 | `system` | chief's own wakes (monitor, cron, resume), a subagent's message to its parent, and a message from a session whose surface reaches a non-owner | no | no | no |
 | `peer` | another session whose surface reaches only the owner (`policy.owner_audience`) | no | no | no |
+| `lead` | a squad's leader, writing to its own member (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
 | anything else | a stranger, by raw handle; never runs a turn | yes | no | no |
 
 `peer` means "not an outsider", not the owner's authority: its text may relay what
 that session read, and its section tags are escaped like any non-owner text. An
-iMessage handle spelled like one of the three names is stored as `handle:<name>`.
+iMessage handle spelled like one of these names is stored as `handle:<name>`.
 
 ## The non-owner output rule — `policy.owner_audience` (PRD #308)
 
@@ -112,7 +114,7 @@ path the shell can write and then opens it must do the same, resolving with
    `monitor`, the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
-   threads that both reach only the owner (`peers.router.between_owner_threads`;
+   threads that both reach only the owner (`peers.trust.between_owner_threads`;
    never to a `sub:` target, whose messages extend a judged brief), and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,

@@ -65,6 +65,31 @@ async def test_only_a_squads_leader_may_wipe_its_sessions(
     assert (problem is None) if names is None else (problem and names in problem)
 
 
+@pytest.mark.parametrize(
+    ("caller", "target", "instructs"),
+    [
+        ("web:lead", "web:a", True),
+        ("web:lead", "web:lead", False),
+        ("web:lead", "web:other", False),
+        ("web:lead", "web:c", False),
+        ("web:a", "web:lead", False),
+        ("web:a", "web:b", False),
+        ("web:other", "web:lead", False),
+    ],
+)
+async def test_only_a_leader_instructs_and_only_its_own_members(
+    two: SquadService, caller: str, target: str, instructs: bool
+) -> None:
+    assert await two.instructs(caller, target) is instructs
+
+
+async def test_a_replaced_leader_instructs_no_one(two: SquadService) -> None:
+    await two.set_leader("site", "b")
+    assert not await two.instructs("web:lead", "web:a")
+    assert await two.instructs("web:b", "web:a")
+    assert await two.instructs("web:b", "web:lead")
+
+
 async def test_only_a_member_is_view_only_and_only_while_it_is_one(
     two: SquadService,
 ) -> None:

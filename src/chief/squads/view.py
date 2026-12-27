@@ -61,6 +61,15 @@ class SquadView:
             return None
         return leader_only(squad, thread_key)
 
+    async def instructs(self, caller: str, target: str) -> bool:
+        """Report whether one session directs another: a leader, its own member.
+
+        Args:
+            caller: The session writing.
+            target: The session written to.
+        """
+        return (await self.leaders()).get(target) == caller
+
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False
     ) -> str | None:
