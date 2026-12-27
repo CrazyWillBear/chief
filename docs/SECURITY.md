@@ -52,7 +52,7 @@ since a text per tool call is noise on a phone
 deliberate, gated tool call. The web cockpit's send-guard confirm still fires on
 such a thread, now to say the reply stays in the cockpit.
 
-**Cards in a non-owner thread** (`gate_surface`) render only in the
+**Cards in a non-owner thread** (`card_surface`) render only in the
 cockpit (the hub tap, replayed by `/events` to a late watcher), and a one-line
 pointer — "approval pending in thread X — answer in the web cockpit" — goes to the
 owner's primary surface (`owner.primary_target`: the iMessage self-chat,
@@ -316,17 +316,25 @@ thread, and a tool's own card on any thread (`schedule` command creation,
 cards block.
 
 **Cards ride the session's own channel, and mirror to the dashboard (#267).**
-Both paths send on `dispatcher.adapter(ctx.channel)`, so the card appears where
-the conversation is, *and* `tapped()` an `approval` frame (with the card's `id`)
-to any dashboard client watching that thread. `GET /events?thread=` replays every
+Both paths show it through `card_surface.CardSurface`, which sends on the channel's
+adapter, so the card appears where the conversation is, *and* `tapped()` an
+`approval` frame (with the card's `id`) to any dashboard client watching that thread. `GET /events?thread=` replays every
 open card to a late watcher, and `approval_resolved` clears it.
+
+**A squad member's card shows in its leader's thread,** on the leader's channel, tagged
+"member <name>", and only the owner's answer *there* counts. `Card.shown_in` and
+`shown_as` are where and how it shows; `Card.thread_key` stays the member's, and it alone
+decides who gets the outcome and who may look the card up or withdraw it. Every squad
+change calls `CardSurface.refresh`, which moves open cards to the new leader, or back to a
+member that left. An iMessage already sent can't be recalled: a tapback on the old copy
+does nothing.
 
 **First answer wins.** The cockpit's buttons `POST /approve {id, answer,
 reason}`, which answers that card. Elsewhere, **ordinary text never answers a
 card** — not even a bare "yes"; it runs a turn. Every card lists its answers as
 `<word> N`, built by the code that writes its question. What does answer:
 
-- **`yes N` / `no N` / `always N`** (`#N` too), on the card's own thread. Every
+- **`yes N` / `no N` / `always N`** (`#N` too), on the thread the card shows in. Every
   card shows its number.
 - **A tapback** on the card (iMessage): 👍 once, ❤️ always, 👎 deny. ❤️ on a floor
   card counts as once, and the card says so.
@@ -353,7 +361,7 @@ unless `message.sender == "owner"`, on every path (dispatcher and the iMessage p
 stage), so a stranger's "yes" in their own thread — or a group's — never approves
 anything. The cockpit `/approve` answers the broker directly.
 
-**Subagent cards** key on and render on the *parent's* thread (the run's
+**Subagent cards** key on the *parent's* thread, and show where its cards do (the run's
 `ToolContext` is the parent's, plus `subagent=<id>`), following the rule above when
 the parent thread is non-owner. Under a web parent the call parks and its outcome
 is delivered to the parent thread, the subagent not waiting for it; elsewhere the

@@ -367,8 +367,8 @@ it outside the turn and delivers its outcome through
 `Dispatcher.deliver_outcome` as a tool result, never a user message. An
 approved `restart` therefore fires from that delivery, with the outcome already
 stored, and the boot replays the turn it still owes. Every other card (a gate card on cli,
-a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel (owner threads
-only — a non-owner thread's card goes to the cockpit plus a pointer on the
+a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel, or, for a squad
+member, its leader's (owner threads only — a non-owner thread's card goes to the cockpit plus a pointer on the
 owner's primary surface) and mirrors to any dashboard client tapped into that
 thread, answerable there by number (`POST /approve`; see
 [SECURITY.md](./SECURITY.md#approvals--approvalspy), #267).
