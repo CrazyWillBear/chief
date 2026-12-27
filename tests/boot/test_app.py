@@ -1007,7 +1007,7 @@ async def test_scheduled_command_gets_the_owner_send_guard(
         wake_thread="cli:home",
         command=f"echo sent > {marker}; imsg send --to +15551234567 hi",
     )
-    with caplog.at_level(logging.INFO, logger="chief.cron.service"):
+    with caplog.at_level(logging.INFO, logger="chief.cron"):
         await app.start()
         streams = await asyncio.open_unix_connection(str(config.socket_path))
         try:

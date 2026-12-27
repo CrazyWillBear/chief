@@ -253,7 +253,7 @@ async def test_a_reply_that_cannot_be_sent_does_not_rerun_the_turn(
     for _ in range(3):
         await rig.tick(seconds=30)
     assert len(provider.calls) == 1
-    [failure] = [r for r in caplog.records if r.name == "chief.cron.service"]
+    [failure] = [r for r in caplog.records if r.name.startswith("chief.cron")]
     assert failure.getMessage() == "schedule 1 run failed: rent"
     assert failure.exc_info is not None and "send failed" in str(failure.exc_info[1])
     await rig.tick(days=1)

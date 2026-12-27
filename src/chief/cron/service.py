@@ -2,13 +2,12 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import select
 
-from chief.adapters.base import SYSTEM, HandleMessage, Message
+from chief.adapters.base import HandleMessage
+from chief.cron.firing import ClearSession, Firing, RunCommand
 from chief.cron.timing import QuietHours, next_fire, utcnow, validate_spec
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import ScheduleRow
@@ -19,13 +18,6 @@ logger = logging.getLogger(__name__)
 
 # How often the loop re-reads schedules while idle, so new ones are noticed.
 DEFAULT_POLL_SECONDS = 30.0
-
-#: Runs one command on a named shell thread, returning the shell result dict
-#: (``ShellService.run``). A command schedule cannot fire without one.
-RunCommand = Callable[[str, str], Awaitable[dict[str, Any]]]
-
-#: Wipes a thread's transcript (``SessionManager.clear``); False if mid-turn.
-ClearSession = Callable[[str], Awaitable[bool]]
 
 
 class CronService:
@@ -52,11 +44,9 @@ class CronService:
         """
         self._factory = factory
         self.store = MessageStore(factory)  # the tool resolves wake targets here
-        self._wake = wake
+        self._firing = Firing(wake, run_command, clear_session)
         self._quiet = quiet
         self._poll = poll_seconds
-        self._run_command = run_command
-        self._clear_session = clear_session
         self._task: asyncio.Task[None] | None = None
         # Per-schedule anchor: last fire (or creation, or first sighting after a
         # boot); next-fire is computed from here so restarts don't replay missed
@@ -230,62 +220,6 @@ class CronService:
         fire = next_fire(schedule.spec, anchor, quiet)
         if fire <= now:
             self._anchor[schedule.id] = now
-            await self._run(schedule)
+            await self._firing.run(schedule)
             fire = next_fire(schedule.spec, now, quiet)
         return fire
-
-    async def _run(self, schedule: ScheduleRow) -> None:
-        """Fire a schedule once; a failure is logged and never retried."""
-        # The turn may have run and spent before it failed (say, on sending its
-        # reply), so a retry could do the same work twice.
-        try:
-            await self._fire(schedule)
-        except Exception:
-            logger.exception(
-                "schedule %s run failed: %s", schedule.id, schedule.description
-            )
-
-    async def _fire(self, schedule: ScheduleRow) -> None:
-        logger.info("schedule %s fired: %s", schedule.id, schedule.description)
-        if schedule.command:
-            await self._run_scheduled_command(schedule.id, schedule.command)
-            return
-        if schedule.fresh:
-            await self._refresh(schedule)
-        text = f"[schedule #{schedule.id}: {schedule.description}]\n{schedule.prompt}"
-        await self._wake(
-            Message(
-                channel=schedule.wake_channel,
-                sender=SYSTEM,
-                thread_key=schedule.wake_thread,
-                text=text,
-            )
-        )
-
-    async def _refresh(self, schedule: ScheduleRow) -> None:
-        """Wipe a fresh schedule's target transcript before it fires."""
-        # A failed or refused wipe (no clearer wired, thread mid-turn) still
-        # fires — a brief on stale context beats a skipped brief — but is logged.
-        if self._clear_session is None:
-            logger.warning(
-                "schedule %s is fresh but no session clearer is wired", schedule.id
-            )
-            return
-        if not await self._clear_session(schedule.wake_thread):
-            logger.warning(
-                "schedule %s: %s is busy or stopped, firing without a refresh",
-                schedule.id,
-                schedule.wake_thread,
-            )
-
-    async def _run_scheduled_command(self, schedule_id: int, command: str) -> None:
-        """Run a command row on its own shell thread, ``cron:<id>``."""
-        # The dedicated thread keeps scheduled work from mutating a
-        # conversation's persistent shell (cwd, environment).
-        if self._run_command is None:
-            logger.error(
-                "schedule %s has a command but no shell runner is wired", schedule_id
-            )
-            return
-        result = await self._run_command(f"cron:{schedule_id}", command)
-        logger.info("schedule %s command exit=%s", schedule_id, result.get("exit_code"))
