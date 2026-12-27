@@ -10,6 +10,7 @@ import httpx
 from starlette.applications import Starlette
 
 from chief.adapters.base import SYSTEM, Message
+from chief.approvals import ApprovalBroker
 from chief.squads.seats import Deletion
 from chief.squads.service import SquadService
 from chief.web.squad_routes import build_squad_routes
@@ -17,6 +18,7 @@ from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, owner
 from tests.squads.test_squad_daemon import on_web, squad_of_two, state
+from tests.squads.test_squad_tool import answer, next_card, wake
 from tests.squads.test_temporary_daemon import finish, provider_for, reported
 
 SQUAD_ROUTES = (
@@ -50,8 +52,52 @@ async def test_the_list_gives_each_squads_leader_members_and_made_sessions(
                 "leader": "web:lead",
                 "members": ["web:a", "web:b"],
                 "made": ["web:lead", "web:a", "web:b"],
+                "stopped": False,
+                "waiting": 0,
             }
         ]
+
+
+async def test_the_list_counts_a_squads_cards_waiting_on_the_owner(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "LEAD-WRITE",
+        [
+            tool_turn("write_file", {"path": "probe.txt", "content": "hi"}),
+            text_turn("wrote"),
+        ],
+    )
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        pending = wake(app, "web:lead", "LEAD-WRITE")
+        card = await next_card(app, "web:lead")
+        assert (await squad_listed(client))["waiting"] == 1
+
+        answer(app, "web:lead", f"no {card}")
+        await pending
+        assert (await squad_listed(client))["waiting"] == 0
+
+
+async def test_the_list_says_which_squads_are_stopped(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # The leader's turn on the stop notice has no route; it takes this reply.
+    provider = FakeProvider([text_turn("noted")])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        assert (await squad_listed(client))["stopped"] is False
+
+        await on_web(app, "/squad stop squad-1")
+        assert (await squad_listed(client))["stopped"] is True
+
+
+async def squad_listed(client: httpx.AsyncClient) -> dict[str, Any]:
+    """The one squad ``GET /squads`` lists."""
+    listed: list[dict[str, Any]] = (await client.get("/squads")).json()["squads"]
+    [squad] = listed
+    return squad
 
 
 async def test_each_post_makes_its_move(tmp_path: Path, sock_path: Path) -> None:
@@ -195,7 +241,9 @@ class _KeepsBusyChat:
 
 
 async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
-    routes = build_squad_routes(cast(SquadService, _KeepsBusyChat()), frozenset())
+    routes = build_squad_routes(
+        cast(SquadService, _KeepsBusyChat()), frozenset(), ApprovalBroker()
+    )
     transport = httpx.ASGITransport(app=Starlette(routes=routes))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         reply = await client.post(

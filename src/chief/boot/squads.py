@@ -230,7 +230,7 @@ def build_squads(
     core.manager.set_on_activity(
         lambda key: seen(key, {"type": "activity", "thread": key})
     )
-    routes = build_squad_routes(service, model_aliases)
+    routes = build_squad_routes(service, model_aliases, approvals)
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
 

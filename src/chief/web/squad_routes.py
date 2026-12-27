@@ -12,6 +12,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
+from chief.approvals import ApprovalBroker, Card
 from chief.persistence.squads import Squad
 from chief.squads.proxies import OFF
 from chief.squads.proxy_text import direct_note
@@ -22,7 +23,9 @@ from chief.squads.text import SquadError, kept_notice
 Body = dict[str, Any]
 
 
-def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Route]:
+def build_squad_routes(
+    squads: SquadService, models: frozenset[str], approvals: ApprovalBroker
+) -> list[Route]:
     """Build the routes that show and change squads and proxies.
 
     ``/squads`` also lists the finished sessions, which are in no squad.
@@ -30,13 +33,15 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
     Args:
         squads: Holds every squad and its rules.
         models: The model names a new session may be given.
+        approvals: The open cards, counted for each squad's badge.
 
     Returns:
         The ``/squads`` and ``/proxy`` routes.
     """
 
     async def listing(request: Request) -> Response:
-        views = [_view(squad) for squad in await squads.all()]
+        cards = approvals.open_cards()
+        views = [_view(squad, cards) for squad in await squads.all()]
         finished = [
             {"thread": done.thread_key, "squad": done.squad, "at": done.at}
             for done in await squads.finished_sessions()
@@ -55,7 +60,7 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
         )
 
     async def proxy(body: Body) -> None:
-        await squads.set_proxy(_text(body, "thread"), _text(body, "proxy") or OFF)
+        await squads.set_proxy(text_of(body, "thread"), text_of(body, "proxy") or OFF)
 
     async def joining(change: Awaitable[object]) -> str:
         """Make a change that may seat a member; say who lost their proxy by it."""
@@ -64,31 +69,33 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
         return _sentence(direct_note(before, await squads.proxies()))
 
     async def create(body: Body) -> str:
-        member = _text(body, "member")
-        return await joining(squads.create(None, _text(body, "leader"), member=member))
+        member = text_of(body, "member")
+        return await joining(
+            squads.create(None, text_of(body, "leader"), member=member)
+        )
 
     async def add(body: Body) -> str:
         model, effort = _seat(body)
         _, note = await add_for_owner(
             squads,
-            _text(body, "squad"),
-            _text(body, "session"),
+            text_of(body, "squad"),
+            text_of(body, "session"),
             model=model,
             effort=effort,
             temporary=body.get("temporary") is True,
-            message=_text(body, "message"),
+            message=text_of(body, "message"),
         )
         return _sentence(note)
 
     async def remove(body: Body) -> None:
-        await squads.remove(_text(body, "squad"), _text(body, "session"))
+        await squads.remove(text_of(body, "squad"), text_of(body, "session"))
 
     async def leader(body: Body) -> str:
         model, effort = _seat(body)
         return await joining(
             squads.set_leader(
-                _text(body, "squad"),
-                _text(body, "session"),
+                text_of(body, "squad"),
+                text_of(body, "session"),
                 model=model,
                 effort=effort,
                 leaving=body.get("leaving") is True,
@@ -97,7 +104,7 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
 
     async def delete(body: Body) -> None:
         gone = await squads.delete(
-            _text(body, "squad"), sessions=body.get("sessions") is True
+            text_of(body, "squad"), sessions=body.get("sessions") is True
         )
         if gone.kept:  # the squad is deleted; these chats stayed, as they were busy
             raise SquadError(kept_notice(gone.kept))
@@ -105,18 +112,23 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
     return [
         Route("/squads", listing, methods=["GET"]),
         Route("/proxy", shown_proxy, methods=["GET"]),
-        Route("/proxy", _answering(proxy), methods=["POST"]),
-        Route("/squads/create", _answering(create), methods=["POST"]),
-        Route("/squads/add", _answering(add), methods=["POST"]),
-        Route("/squads/remove", _answering(remove), methods=["POST"]),
-        Route("/squads/leader", _answering(leader), methods=["POST"]),
-        Route("/squads/delete", _answering(delete), methods=["POST"]),
+        Route("/proxy", answering(proxy), methods=["POST"]),
+        Route("/squads/create", answering(create), methods=["POST"]),
+        Route("/squads/add", answering(add), methods=["POST"]),
+        Route("/squads/remove", answering(remove), methods=["POST"]),
+        Route("/squads/leader", answering(leader), methods=["POST"]),
+        Route("/squads/delete", answering(delete), methods=["POST"]),
     ]
 
 
-def _answering(
+def answering(
     action: Callable[[Body], Awaitable[str | None]],
 ) -> Callable[[Request], Awaitable[Response]]:
+    """Turn an action on a JSON body into a route: its text is the reply.
+
+    A :class:`SquadError` from the action is a 409 with its text.
+    """
+
     async def route(request: Request) -> Response:
         try:
             said = await action(await request.json())
@@ -132,21 +144,27 @@ def _sentence(note: str) -> str:
     return note.removeprefix("; ")
 
 
-def _text(body: Body, key: str) -> str:
+def text_of(body: Body, key: str) -> str:
+    """Read a string field of a JSON body; empty when it is absent."""
     return str(body.get(key) or "")
 
 
 def _seat(body: Body) -> tuple[str | None, str | None]:
     """A new session's model and effort; an empty one means the default."""
-    return _text(body, "model") or None, _text(body, "effort") or None
+    return text_of(body, "model") or None, text_of(body, "effort") or None
 
 
-def _view(squad: Squad) -> dict[str, Any]:
+def _view(squad: Squad, cards: list[Card]) -> dict[str, Any]:
     made = [squad.leader] if squad.leader_made else []
     made += [key for key, is_made in squad.members.items() if is_made]
+    # A held card waits on the squad's leader; the rest wait on the owner.
+    inside = {squad.leader, *squad.members}
+    waiting = sum(1 for card in cards if not card.held and card.thread_key in inside)
     return {
         "name": squad.name,
         "leader": squad.leader,
         "members": list(squad.members),
         "made": made,
+        "stopped": squad.stopped,
+        "waiting": waiting,
     }
