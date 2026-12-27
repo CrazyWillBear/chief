@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from chief.approvals import Approval
+from chief.card_frame import CallQuestion
 from chief.cron.service import CronService
 from chief.cron.timing import validate_spec
 from chief.gate import AskApproval
@@ -101,10 +102,15 @@ async def _approve_command(
     # is the only control point for unattended shell execution — it must not
     # be forgeable by anything it is asking about.
     def question(card_id: int) -> str:
-        return (
+        warning = "it will run unattended, with no approval when it fires"
+        return CallQuestion(
             f"approve a scheduled command on {json.dumps(spec)} (#{card_id})? "
-            "it will run unattended, with no approval when it fires:\n"
-            f"{json.dumps(command)}\n{numbered_answers(card_id, (YES, NO))}"
+            f"{warning}:\n{json.dumps(command)}\n"
+            f"{numbered_answers(card_id, (YES, NO))}",
+            tool="schedule",
+            title="Schedule this command?",
+            args={"when": spec, "command": command},
+            note=f"{warning[0].upper()}{warning[1:]}.",
         )
 
     # ALWAYS has nothing to persist here — treat it as this one yes.

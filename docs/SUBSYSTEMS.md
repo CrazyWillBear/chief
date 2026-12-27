@@ -109,7 +109,8 @@ session reload.
 
 Cards mirror to the dashboard (#267). `gate_surface` sends the question on the
 origin channel *and* calls `dispatcher.tapped()` with an `approval` frame (with
-the card's `id` and the call's `tool` and `args`, `card_frame.py`), so a client tapped into that thread renders it as a card with
+the card's `id` and, from `card_frame.py`, the parts the web card shows: `tool`, `title`, `args`
+as name and text pairs, `note`, `always`), so a client tapped into that thread renders it as a card with
 approve/always/deny buttons and a reason field — not as ordinary chat text. A
 button `POST`s `/approve` (`{id, answer, reason}`), which calls
 `ApprovalBroker.answer`: first answer wins and the loser gets a no-op (409).

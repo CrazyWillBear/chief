@@ -537,6 +537,13 @@ def _gray_card(card_id: int) -> str:
     return card_question(ToolCall(id="1", name="gray", arguments={}), card_id)
 
 
+_GRAY_PARTS = {
+    "tool": "gray",
+    "title": "Allow \u201cgray\u201d?",
+    "args": [],
+    "note": "",
+    "always": True,
+}
 NUMBERED_CARD = "approve tool call gray({}) (#1)? yes 1 / always 1 / no 1"
 
 
@@ -558,8 +565,7 @@ async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None
         "thread": "cli:t",
         "id": 1,
         "question": NUMBERED_CARD,
-        "tool": "gray",
-        "args": {},
+        **_GRAY_PARTS,
     }
     assert approvals.resolve("cli:t", "yes 1") is True
     assert await task is Approval.ONCE
@@ -635,8 +641,7 @@ async def test_approval_asker_web_thread_skips_the_duplicate_final(
         "thread": "web:t",
         "id": 1,
         "question": NUMBERED_CARD,
-        "tool": "gray",
-        "args": {},
+        **_GRAY_PARTS,
     }
     assert web_adapter.sent == []
     assert approvals.resolve("web:t", "yes 1") is True
@@ -737,8 +742,7 @@ async def test_approved_parked_card_runs_original_args_and_delivers_the_result(
         "question": (
             "approve tool call gray({'text': 'hi'}) (#1)? yes 1 / always 1 / no 1"
         ),
-        "tool": "gray",
-        "args": {"text": "hi"},
+        **_GRAY_PARTS | {"args": [("text", "hi")]},
     }
     assert parked.frames.get_nowait() == {
         "type": "approval_resolved",

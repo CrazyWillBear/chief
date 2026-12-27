@@ -99,6 +99,13 @@ def pending_text(card_id: int) -> str:
     return f"waiting for owner approval (#{card_id}); you'll be told the result."
 
 
+def _title(tool: str) -> str:
+    if tool == "shell":
+        return "Run this command?"
+    plain = tool.removeprefix("mcp_").replace("_", " ").strip()
+    return f"Allow \u201c{plain}\u201d?"
+
+
 def card_question(
     call: ToolCall,
     card_id: int | None = None,
@@ -121,18 +128,22 @@ def card_question(
         The question for the owner.
     """
     number = "" if card_id is None else f" (#{card_id})"
-    if once_only:
-        answers = f"{numbered_answers(card_id, (YES, NO))} ({ONCE_ONLY_NOTE})"
-    elif no_scope:
-        answers = f"{numbered_answers(card_id, (YES, NO))} ({NO_SCOPE_NOTE})"
+    note = ""
+    if once_only or no_scope:
+        note = ONCE_ONLY_NOTE if once_only else NO_SCOPE_NOTE
+        answers = f"{numbered_answers(card_id, (YES, NO))} ({note})"
     else:
         narrower = saves is not None and saves != call.name
         always = ("always", f" (saves {saves!r})") if narrower else ALWAYS
         answers = numbered_answers(card_id, (YES, always, NO))
+        note = f"\u201cAlways allow\u201d will cover {saves!r}." if narrower else ""
     return CallQuestion(
         f"approve tool call {call.name}({call.arguments}){number}? {answers}",
-        call.name,
-        call.arguments,
+        tool=call.name,
+        title=_title(call.name),
+        args=call.arguments,
+        note=note,
+        always=not (once_only or no_scope),
     )
 
 
@@ -161,8 +172,11 @@ def network_card_question(
     return CallQuestion(
         f"approve network access for shell command {command!r} in {cwd}{number}? "
         f"{numbered_answers(card_id, [YES, *always, NO])}",
-        call.name,
-        {"command": command, "folder": cwd},
+        tool=call.name,
+        title="Allow network access?",
+        args={"command": command, "folder": cwd},
+        note=f"\u201cAlways allow\u201d will cover {rules}." if saves else "",
+        always=bool(saves),
     )
 
 

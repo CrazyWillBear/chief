@@ -4,6 +4,7 @@ import json
 from functools import partial
 
 from chief.approvals import Approval
+from chief.card_frame import CallQuestion
 from chief.gate import AskApproval
 from chief.gate_text import NO, YES, numbered_answers
 from chief.tools import ToolContext, matches
@@ -63,10 +64,13 @@ def hide_question(target: str, globs: tuple[str, ...], card_id: int) -> str:
         The card question.
     """
     # json.dumps escapes newlines, so no glob can forge its own answer line.
-    return (
+    return CallQuestion(
         f"approve hiding MCP tools in session {json.dumps(target)} (#{card_id})? "
         f"new hide list: {json.dumps(list(globs))}\n"
-        f"{numbered_answers(card_id, (YES, NO))}"
+        f"{numbered_answers(card_id, (YES, NO))}",
+        tool="session",
+        title="Hide these tools?",
+        args={"session": target, "new hide list": list(globs)},
     )
 
 

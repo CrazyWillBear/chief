@@ -48,40 +48,28 @@ function callHint(args){
   return (text || "").replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
-/* text shown for approval, with nothing in it able to hide or reorder what is
-   there: characters that print as nothing or as odd blanks become their codes */
-const plainly = (text) => text.replace(/(?![\n\t ])[\p{C}\p{Z}]/gu,
+/* text shown for approval, with nothing in it able to hide what is there:
+   characters that print as nothing or as odd blanks become their codes (the CSS
+   keeps right-to-left letters from reordering the rest) */
+const UNSEEN = /(?![\n\t ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const plainly = (text) => text.replace(UNSEEN,
   (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 
-/* a call's arguments -> [label, text] pairs; a lone command needs no label */
-function argPairs(args){
-  const pairs = Object.entries(args).map(([k, v]) =>
-    [plainName(k), typeof v === "string" ? v : JSON.stringify(v, null, 2)]);
-  if (pairs.length === 1 && pairs[0][0] === "command") pairs[0][0] = "";
-  return pairs;
-}
+/* a lone command needs no label */
+const unlabelled = (pairs) =>
+  pairs.length === 1 && pairs[0][0] === "command" ? [["", pairs[0][1]]] : pairs;
 
-/* an approval card split for display. Every part of the question stays visible:
-   `detail` is what is being approved, as the call's own arguments when the frame
-   has them, else the question's words, and `note` whatever follows it once the
-   typed answers ("yes 3 / no 3") are taken out. */
-function cardParts({id, question, tool, args}){
-  const mark = ` (#${id})? `, cut = question.lastIndexOf(mark);
-  if (cut < 0)
-    return {title: "Chief needs your OK", ref: `Request #${id}`, detail: [["", plainly(question)]],
-      note: "", always: true};
-  const head = question.slice(0, cut), tail = question.slice(cut + mark.length);
-  const note = tail.split("\n").map((line) => line
-    .replace(new RegExp(`(^| / )(yes|always|no) ${id}(?!\\d)`, "g"), " ")
-    .replace(/\s+/g, " ").trim()).filter(Boolean).join("\n")
-    .replace(/^\(saves (.*)\)$/, "\u201cAlways allow\u201d will cover $1.");
-  const title = head.startsWith("approve network access") ? "Allow network access?"
-    : !tool ? "Chief needs your OK"
-    : tool === "shell" ? "Run this command?" : `Allow \u201c${plainName(tool)}\u201d?`;
-  /* the plain title can read alike for two tools: `ref` has the exact name */
-  const ref = `Request #${id}` + (tool ? `, ${tool}` : "");
-  const detail = (args ? argPairs(args) : [["", capital(head.replace(/^approve /, ""))]])
-    .map((pair) => pair.map(plainly));
-  return {title, ref, detail, note: plainly(note),
-    always: new RegExp(`(^|\\s)always ${id}(?!\\d)`).test(tail)};
+/* a tool step's arguments -> [label, text] pairs */
+const argPairs = (args) => unlabelled(Object.entries(args).map(([k, v]) =>
+  [plainName(k), typeof v === "string" ? v : JSON.stringify(v, null, 2)]));
+
+/* an approval card split for display. The server sends the parts, with argument
+   names exact; a card without them shows its whole question. */
+function cardParts({id, question, tool, title, args, note, always}){
+  if (!args)
+    return {title: "Chief needs your OK", ref: `Request #${id}`,
+      detail: [["", plainly(question)]], note: "", always: true};
+  return {title: plainly(title), ref: `Request #${id}, ${plainly(tool)}`,
+    detail: unlabelled(args).map((pair) => pair.map(plainly)),
+    note: plainly(note), always};
 }
