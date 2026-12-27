@@ -2,15 +2,15 @@
 
 A ``pre_tool`` hook gets the :class:`ToolCall`, the session's
 :class:`ToolContext`, and the :class:`Turn` so far, and answers one
-:class:`Verdict` or None ("no opinion"). The gate consults the hooks last, only for
+:class:`Verdict`, a :class:`Ruling` (a verdict and why), or None ("no
+opinion"). The gate consults the hooks last, only for
 calls that ``never``, the owner-only rules, core's allow-outright rules, the
 approved list and ``read_only`` all left undecided
 (``chief.gate.GatedTools.dispatch``).
 
 Verdicts combine strictest-first: any DENY wins, else any ASK, else any ALLOW.
-A hook that raises, times out, or returns anything but a Verdict or None
-counts as ASK — the gate fails toward the owner's card, never toward running
-the call.
+A hook that raises, times out, or returns anything else counts as ASK — the
+gate fails toward the owner's card, never toward running the call.
 
 Any installed package may register one (owner decision, see SECURITY.md): a
 package already runs in-process, so this grants no power it lacked.
@@ -40,6 +40,19 @@ class Verdict(Enum):
 
 
 @dataclass(frozen=True)
+class Ruling:
+    """A verdict and why.
+
+    Attributes:
+        verdict: The decision.
+        reason: Shown on the card and told to the agent; may be empty.
+    """
+
+    verdict: Verdict
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class Turn:
     """The running turn's transcript, as a pre_tool hook sees it.
 
@@ -53,10 +66,12 @@ class Turn:
     start: int
 
 
-PreToolHook = Callable[[ToolCall, ToolContext, Turn], Awaitable[Verdict | None]]
+PreToolHook = Callable[
+    [ToolCall, ToolContext, Turn], Awaitable[Verdict | Ruling | None]
+]
 PreToolEntry = tuple[str, PreToolHook]
-# What the gate calls: the deciding ``(package, verdict)``, or None.
-PreTool = Callable[[ToolCall, ToolContext], Awaitable[tuple[str, Verdict] | None]]
+# What the gate calls: the deciding ``(package, ruling)``, or None.
+PreTool = Callable[[ToolCall, ToolContext], Awaitable[tuple[str, Ruling] | None]]
 
 # The turn running in this task. ``run_turn`` sets it around each dispatch, so
 # the gate (reached through the ``ToolDispatcher`` protocol, which carries no
@@ -74,7 +89,7 @@ async def run_pre_tool(
     turn: Turn,
     timeout: float,
     logger: logging.Logger,
-) -> tuple[str, Verdict] | None:
+) -> tuple[str, Ruling] | None:
     """Run the pre_tool hooks and combine their verdicts strictest-first.
 
     Args:
@@ -86,29 +101,45 @@ async def run_pre_tool(
         logger: Where failed hooks are logged.
 
     Returns:
-        The strictest ``(package, verdict)``; None when every hook abstained.
+        The strictest ``(package, ruling)``, None when every hook abstained.
+        Packages that tie share the first one's name, their reasons joined.
     """
-    strictest: tuple[str, Verdict] | None = None
+    strictest: tuple[str, Ruling] | None = None
     for name, fn in entries:
         try:
-            verdict = await asyncio.wait_for(fn(call, context, turn), timeout)
+            answer = await asyncio.wait_for(fn(call, context, turn), timeout)
         except Exception:
             logger.error(
                 "pre_tool hook %r failed; asking the owner", name, exc_info=True
             )
-            verdict = Verdict.ASK
-        if verdict is None:
+            answer = Verdict.ASK
+        if answer is None:
             continue
-        if not isinstance(verdict, Verdict):
-            logger.error(
-                "pre_tool hook %r returned %r; asking the owner", name, verdict
-            )
-            verdict = Verdict.ASK
-        if strictest is None or _RANK[verdict] > _RANK[strictest[1]]:
-            strictest = (name, verdict)
-        if verdict is Verdict.DENY:
+        ruling = _ruling(answer)
+        if ruling is None:
+            logger.error("pre_tool hook %r returned %r; asking the owner", name, answer)
+            ruling = Ruling(Verdict.ASK)
+        if strictest is None or _RANK[ruling.verdict] > _RANK[strictest[1].verdict]:
+            strictest = (name, ruling)
+        elif ruling.verdict is strictest[1].verdict:
+            reasons = [r for r in (strictest[1].reason, ruling.reason) if r]
+            strictest = (strictest[0], Ruling(ruling.verdict, "; ".join(reasons)))
+        if ruling.verdict is Verdict.DENY:
             break  # nothing outranks it
     return strictest
+
+
+def _ruling(answer: object) -> Ruling | None:
+    """Read a hook's answer; None when it is malformed."""
+    if isinstance(answer, Verdict):
+        return Ruling(answer)
+    if (
+        isinstance(answer, Ruling)
+        and isinstance(answer.verdict, Verdict)
+        and isinstance(answer.reason, str)
+    ):
+        return answer
+    return None
 
 
 def tool_decider(
@@ -127,9 +158,7 @@ def tool_decider(
     if hooks is None:
         return None
 
-    async def decide(
-        call: ToolCall, context: ToolContext
-    ) -> tuple[str, Verdict] | None:
+    async def decide(call: ToolCall, context: ToolContext) -> tuple[str, Ruling] | None:
         entries = hooks.pre_tool()
         if not entries:
             return None

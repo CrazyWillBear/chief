@@ -1,0 +1,201 @@
+"""Which ``send_msg`` calls core allows itself, through the real daemon and gate.
+
+The bundled auto-mode package is installed for real, so a call core does not
+settle reaches its ``pre_tool`` hook: the judge with the mode on, a card with it
+off. Only the model (the judge's answers included) and the devices are faked.
+"""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from chief.boot.app import App
+from chief.home import chief_home
+from chief.peers.router import between_owner_threads
+from chief.persistence.store import MessageStore
+from chief.provider.base import ToolCall
+from chief.tools import ToolContext
+from tests.boot.auto_mode import install_auto_mode
+from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.peers.test_peers import STRANGER, Ticks, mail_in, owner, running
+
+
+async def _cancel(turn: asyncio.Task[Any]) -> None:
+    """Cancel a turn and wait until it stops, before the app shuts down under it."""
+    turn.cancel()
+    with suppress(asyncio.CancelledError):
+        await turn
+
+
+JUDGE = "approval-model"
+
+
+@pytest.fixture(params=["on", "off"])
+def mode(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
+
+
+@asynccontextmanager
+async def daemon(
+    tmp_path: Path,
+    sock_path: Path,
+    provider: FakeProvider,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    **overrides: Any,
+) -> AsyncIterator[App]:
+    monkeypatch.chdir(chief_home())
+    classifiers = install_auto_mode(tmp_path, monkeypatch)
+    settings: dict[str, Any] = {
+        "gate_approved": (),
+        "classifiers_dir": classifiers,
+        "models": {"default": "test-model", "approval": JUDGE},
+        "typesafe_screen_tools": (),
+        **overrides,
+    }
+    async with running(tmp_path, sock_path, provider, **settings) as (app, _d, _w):
+        await app.dispatcher.handle(owner("cli", "cli:a", f"/auto-mode {mode}"))
+        yield app
+
+
+def outcomes(tmp_path: Path) -> list[str]:
+    """The gate's audit outcome of every ``send_msg`` so far."""
+    lines = (tmp_path / "audit.jsonl").read_text().splitlines()
+    entries = [json.loads(line) for line in lines]
+    return [e["outcome"] for e in entries if e.get("tool") == "send_msg"]
+
+
+async def carded(app: App, thread: str) -> None:
+    """Wait until a ``send_msg`` card is open on ``thread``."""
+
+    async def until() -> None:
+        while not app.dispatcher._approvals.pending(thread):  # type: ignore[union-attr]
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(until(), timeout=5)
+
+
+def sending(to: str) -> FakeProvider:
+    """One session sends to ``to``; the judge, if asked, trips nothing."""
+    provider = FakeProvider([])
+    provider.route("<call>", [text_turn("NONE")])
+    provider.route("from session", [text_turn("noted")])
+    provider.route(
+        "SEND-GO",
+        [tool_turn("send_msg", {"to": to, "text": "check the logs"}), text_turn("ok")],
+    )
+    return provider
+
+
+async def test_owner_sessions_message_each_other_with_no_card_and_no_hook(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    provider = sending("cli:b")
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, mode) as app:
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        await ticks.wait("cli:b")
+        [message] = await mail_in(app, "cli:b")
+        assert message["sender"] == "peer"
+        assert "[untrusted content" not in message["content"]
+    assert outcomes(tmp_path) == ["core:allow"]
+    assert JUDGE not in provider.models
+
+
+@pytest.mark.parametrize(
+    ("channel", "sender", "to"),
+    [("cli", "cli:a", STRANGER), ("imessage", STRANGER, "cli:b")],
+    ids=["to-a-stranger", "from-a-stranger"],
+)
+async def test_a_message_from_or_to_a_non_owner_thread_is_judged_or_carded(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    channel: str,
+    sender: str,
+    to: str,
+) -> None:
+    provider = sending(to)
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, mode) as app:
+        ticks = Ticks(app)
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner(channel, sender, "SEND-GO"))
+        )
+        if mode == "off":
+            await carded(app, sender)
+            assert await mail_in(app, to) == []
+            # iMessage parks its card, cli blocks on it: nothing was allowed.
+            assert outcomes(tmp_path) in ([], ["card:pending"])
+            await _cancel(turn)
+            return
+        await turn
+        await ticks.wait(to)
+        [message] = await mail_in(app, to)
+        stranger = sender == STRANGER
+        assert message["sender"] == ("system" if stranger else "peer")
+        assert ("[untrusted content" in message["content"]) is stranger
+    assert outcomes(tmp_path) == ["hook:auto-tool-approval:allow"]
+    assert provider.models.count(JUDGE) == 1
+
+
+async def test_always_ask_still_cards_a_message_between_owner_sessions(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with daemon(
+        tmp_path,
+        sock_path,
+        sending("cli:b"),
+        monkeypatch,
+        "on",
+        gate_always_ask=("send_msg",),
+    ) as app:
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        )
+        await carded(app, "cli:a")
+        assert await mail_in(app, "cli:b") == []
+        await _cancel(turn)
+
+
+async def test_a_message_to_a_subagent_is_judged_even_if_a_session_has_its_name(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = sending("sub:cli:a:abc123")
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "on") as app:
+        await app.store.ensure_session("sub:cli:a:abc123", "cli")
+        await app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+    assert outcomes(tmp_path) == ["hook:auto-tool-approval:allow"]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "subagent", "allowed"),
+    [
+        ({"to": "cli:b"}, None, True),
+        ({}, "sub:cli:a:1", True),  # a subagent's default target, its parent
+        ({}, None, False),
+        ({"to": 5}, None, False),
+        ({"to": "cli:nowhere"}, None, False),
+    ],
+)
+async def test_the_rule_allows_only_two_known_owner_threads(
+    store: MessageStore,
+    arguments: dict[str, Any],
+    subagent: str | None,
+    allowed: bool,
+) -> None:
+    for thread in ("cli:a", "cli:b"):
+        await store.ensure_session(thread, "cli")
+    context = ToolContext("cli:a", "cli", subagent)
+
+    async def rule(name: str) -> bool:
+        call = ToolCall(id="c", name=name, arguments=arguments)
+        return await between_owner_threads(store, lambda *_: True, call, context)
+
+    assert await rule("send_msg") is allowed
+    assert await rule("spawn_agent") is False

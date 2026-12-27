@@ -57,7 +57,7 @@ def register_send_msg_tool(registry: ToolRegistry, router: PeerRouter) -> None:
         if context is None:
             return "error: send_msg needs a session context"
         if context.subagent is not None:
-            return router.send_from_subagent(context.subagent, to, text, reply_to)
+            return await router.send_from_subagent(context.subagent, to, text, reply_to)
         if not to:
             return "error: send_msg needs `to` (a thread_key from session list)"
         return await router.send(context.thread_key, to, text, reply_to)

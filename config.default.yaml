@@ -63,7 +63,7 @@ provider_base_url: https://openrouter.ai/api/v1
 #   model: jev-latest
 #   usd_per_mtok: 0.042     # input tokens; output is free
 
-db_path: data/chief.db
+db_path: data/chief.db   # kept in state/ beside this path
 socket_path: data/chief.sock
 max_concurrent_sessions: 10
 

@@ -45,10 +45,14 @@ class Message:
     replying_to: str = field(default="", compare=False)
 
 
-# The two senders that run a turn: the owner, and chief's own wakes (monitor,
-# cron, peer, resume), which are never re-published to the bus.
+# The senders that run a turn: the owner; chief's own wakes (monitor, cron,
+# resume) and mail that may carry an outsider's words; and the owner's other
+# sessions. Only the owner's messages are published to the bus or answer a card:
+# ``peer`` means "not an outsider", never the owner's authority.
 OWNER = "owner"
 SYSTEM = "system"
+PEER = "peer"
+TURN_SENDERS = (OWNER, SYSTEM, PEER)
 
 # Hands one message to chief to run: the dispatcher's ``handle``, or a wake.
 HandleMessage = Callable[[Message], Coroutine[Any, Any, None]]

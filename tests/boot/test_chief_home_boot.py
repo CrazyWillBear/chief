@@ -9,14 +9,19 @@ import json
 import os
 import signal
 import socket
+import subprocess
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 from sse_starlette.sse import AppStatus
 
-from chief import entrypoint
+from chief import entrypoint, stale_copies
+from chief.adapters.base import SYSTEM
+from chief.approval_tools import outcome_pair
 from chief.boot import app as boot_app
+from chief.gate_outcomes import Outcome
 from chief.home import code_dir
 from tests.boot.test_app import Streams, read_finals, send_frame
 from tests.fakes import FakeProvider, text_turn
@@ -92,6 +97,10 @@ async def test_the_daemon_boots_from_chief_home(
     # The SIGTERM below latches this process-wide flag, which would end every
     # later SSE response; monkeypatch puts it back.
     monkeypatch.setattr(AppStatus, "should_exit", False)
+    # An older release ran since the last boot of this one.
+    note = tmp_path / "note"
+    note.touch()
+    monkeypatch.setattr(entrypoint, "old_layout_note", lambda repo_dir: note)
     code_before = sorted(code_dir().iterdir())
 
     daemon = asyncio.create_task(entrypoint.amain())
@@ -108,7 +117,8 @@ async def test_the_daemon_boots_from_chief_home(
     config = booted[0].config
     assert config.web_password == "from-the-instance"
     assert config.max_concurrent_sessions == 3
-    assert (home / "data/chief.db").exists()
+    assert (home / "data/state/chief.db").exists()
+    assert not note.exists()
     assert (home / "skills/self-edit/SKILL.md").is_file()
     assert (home / "classifiers/injection-screen.md").is_file()
     assert "e2e-probe" in json.dumps(provider.calls[0])
@@ -116,3 +126,183 @@ async def test_the_daemon_boots_from_chief_home(
     assert not list(elsewhere.iterdir())
     # Git runs in the checkout; its cached verdict belongs to the instance.
     assert checked == [(code_dir(), home / "data/update_status.json")]
+
+
+#: The real functions, captured before any test patches them: a test may boot twice.
+_REAL_BUILD_APP = boot_app.build_app
+_REAL_REPORT = stale_copies.report_stale_copies
+JUDGE = "classifiers/tool-approval.md"
+SHIPPED_JUDGE = "packages/auto-tool-approval/classifiers/tool-approval.md"
+#: The judge before #426: ALLOW/DENY, and the last version that predates it.
+BEFORE_SCORED_JUDGE = "0a02900"
+
+
+def _judge_at(rev: str) -> bytes:
+    shown = subprocess.run(
+        ["git", "show", f"{rev}:{SHIPPED_JUDGE}"],
+        cwd=code_dir(),
+        capture_output=True,
+        check=False,
+    )
+    if shown.returncode:
+        pytest.skip(f"{rev} is not in this checkout's history")
+    return shown.stdout
+
+
+async def _daemon_up(
+    home: Path,
+    sock_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    look: Callable[[boot_app.App], Awaitable[None]] | None = None,
+    provider: FakeProvider | None = None,
+) -> None:
+    """Boot the real ``amain`` over ``home``, let ``look`` see it, then stop it.
+
+    ``look`` runs once boot-time work is done: the resumed turns have finished
+    and the stale-copy report has run. The stop waits for that too, so the
+    SIGTERM never reaches the default handler and kills the test process.
+    """
+    monkeypatch.setenv("CHIEF_HOME", str(home))
+    for name in ("CHIEF_WEB_PASSWORD", "OPENROUTER_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    _write(
+        home / "config.yaml",
+        f"models:\n  default: test-model\nsocket_path: {sock_path}\n"
+        f"web_port: {_free_port()}\nmax_concurrent_sessions: 3\n",
+    )
+    _write(home / "secrets/web_password", "from-the-instance\n")
+    if provider is None:
+        provider = FakeProvider([])
+    booted: list[boot_app.App] = []
+
+    async def build_with_fake(config: Any) -> boot_app.App:
+        booted.append(await _REAL_BUILD_APP(config, provider=provider))
+        return booted[-1]
+
+    monkeypatch.setattr(boot_app, "build_app", build_with_fake)
+    monkeypatch.setattr(entrypoint, "old_layout_note", lambda repo_dir: None)
+    monkeypatch.setattr(AppStatus, "should_exit", False)
+    reported = asyncio.Event()
+
+    async def report_then_set(app: boot_app.App, data_dir: Path, kept: Any) -> None:
+        try:
+            await _REAL_REPORT(app, data_dir, kept)
+        finally:
+            reported.set()
+
+    monkeypatch.setattr(stale_copies, "report_stale_copies", report_then_set)
+
+    daemon = asyncio.create_task(entrypoint.amain())
+    waiting = asyncio.create_task(reported.wait())
+    done, _ = await asyncio.wait(
+        {daemon, waiting}, timeout=60, return_when=asyncio.FIRST_COMPLETED
+    )
+    waiting.cancel()
+    if daemon in done:
+        daemon.result()
+    assert reported.is_set(), "the daemon never finished booting"
+    try:
+        if look is not None:
+            await look(booted[0])
+    finally:
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.wait_for(daemon, 10)
+
+
+async def test_an_unedited_older_judge_is_replaced_at_boot(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    _write(home / "data/installed.yaml", "auto-tool-approval:\n  source: bundled\n")
+    (home / JUDGE).parent.mkdir(parents=True)
+    (home / JUDGE).write_bytes(_judge_at(BEFORE_SCORED_JUDGE))
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch)
+
+    assert (home / JUDGE).read_bytes() == (code_dir() / SHIPPED_JUDGE).read_bytes()
+
+
+async def test_an_edited_judge_is_left_alone_at_boot(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    _write(home / "data/installed.yaml", "auto-tool-approval:\n  source: bundled\n")
+    _write(home / JUDGE, "the owner's own threshold\n")
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch)
+
+    assert (home / JUDGE).read_text() == "the owner's own threshold\n"
+
+
+async def test_no_registry_entry_leaves_an_old_judge_alone(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    old = _judge_at(BEFORE_SCORED_JUDGE)
+    (home / JUDGE).parent.mkdir(parents=True)
+    (home / JUDGE).write_bytes(old)
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch)
+
+    assert (home / JUDGE).read_bytes() == old
+
+
+async def test_an_edited_judge_is_kept_and_the_owner_told_once(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    _write(home / "data/installed.yaml", "auto-tool-approval:\n  source: bundled\n")
+    _write(home / JUDGE, "the owner's own threshold\n")
+    told: list[int] = []
+
+    async def count_notices(app: boot_app.App) -> None:
+        history = await app.store.load("web:main")
+        told.append(
+            sum(f"`{JUDGE}` differs from the shipped" in str(m) for m in history)
+        )
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)
+
+    assert told == [1, 1]
+    assert (home / JUDGE).read_text() == "the owner's own threshold\n"
+    assert (home / "data/stale-copies.json").is_file()
+
+
+async def test_an_owed_outcome_is_answered_before_the_stale_copy_notice(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An approval's outcome the last process died before answering. The resumed
+    # turn must see the pair last, so the notice waits until it has replied.
+    home = tmp_path / "home"
+
+    async def owe_an_outcome(app: boot_app.App) -> None:
+        assert app.inflight is not None
+        pair = outcome_pair(1, Outcome("approved", "approved #1: shell ls: done"))
+        await app.store.append("web:main", pair)
+        app.inflight.track("web:main", "web", SYSTEM, "")
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, owe_an_outcome)
+
+    _write(home / "data/installed.yaml", "auto-tool-approval:\n  source: bundled\n")
+    _write(home / JUDGE, "the owner's own threshold\n")
+    history: list[dict[str, Any]] = []
+
+    async def read_history(app: boot_app.App) -> None:
+        history.extend(await app.store.load("web:main"))
+
+    provider = FakeProvider([text_turn("done")])
+    await _daemon_up(
+        home, sock_path, tmp_path, monkeypatch, read_history, provider=provider
+    )
+
+    assert [m["role"] for m in history] == [
+        "assistant",
+        "tool",
+        "assistant",
+        "assistant",
+    ]
+    assert history[2]["content"] == "done"
+    assert f"`{JUDGE}` differs from the shipped" in history[3]["content"]

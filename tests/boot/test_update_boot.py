@@ -14,7 +14,7 @@ from chief import entrypoint
 from chief.boot import app as boot_app
 from chief.install import update_guard
 from chief.install.update import update
-from tests.boot.test_chief_home_boot import _connect, _free_port, _notice, _write
+from tests.boot.test_chief_home_boot import _connect, _free_port, _write
 from tests.fakes import FakeProvider
 from tests.install.test_update import SyncSpy, _head, _release, box, upstream
 
@@ -64,11 +64,6 @@ async def test_a_boot_that_comes_up_clears_the_marker_and_keeps_the_code(
     monkeypatch.setattr(boot_app, "build_app", build_with_fake)
     monkeypatch.setattr(entrypoint, "code_dir", lambda: box)
     monkeypatch.setattr(entrypoint, "restart_daemon", lambda: pytest.fail("restarted"))
-    # No background call to the real release source.
-    monkeypatch.setattr(
-        "chief.boot.hooks.session_start_notice",
-        lambda repo_dir, *, source, status_path: _notice([], repo_dir, status_path),
-    )
     # The SIGTERM below latches this process-wide flag, which would end every
     # later SSE response; monkeypatch puts it back.
     monkeypatch.setattr(AppStatus, "should_exit", False)

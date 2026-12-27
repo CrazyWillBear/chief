@@ -142,6 +142,134 @@ def test_seeding_replaces_an_unedited_older_general_agent(tmp_path: Path) -> Non
     assert (home / "agents/general.md").read_text() == "edited\n"
 
 
+def test_seeding_replaces_an_unedited_older_package_classifier(tmp_path: Path) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "packages/p/classifiers/j.md", "older\n")
+    _commit(code, "packages/p/classifiers/j.md", "current\n")
+    _write(home / "classifiers/j.md", "older\n")
+
+    assert seed_instance(code, home, packages=("p",)) == ["classifiers/j.md"]
+    assert (home / "classifiers/j.md").read_text() == "current\n"
+
+
+def test_seeding_keeps_an_edited_package_classifier_and_reports_it(
+    tmp_path: Path,
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "packages/p/classifiers/j.md", "older\n")
+    _commit(code, "packages/p/classifiers/j.md", "current\n")
+    _write(home / "classifiers/j.md", "edited\n")
+    kept: list[tuple[str, Path]] = []
+
+    assert seed_instance(code, home, packages=("p",), kept=kept) == []
+    assert (home / "classifiers/j.md").read_text() == "edited\n"
+    assert kept == [("classifiers/j.md", code / "packages/p/classifiers/j.md")]
+
+
+def test_a_classifier_pinned_to_a_model_on_the_current_version_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    """A package's install.sh rewrites ``model:``; that alone is not an edit."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "packages/p/classifiers/j.md", "model: a\ncurrent\n")
+    pinned = "model: openai/gpt-4.1-nano\ncurrent\n"
+    _write(home / "classifiers/j.md", pinned)
+    kept: list[tuple[str, Path]] = []
+
+    assert seed_instance(code, home, packages=("p",), kept=kept) == []
+    assert (home / "classifiers/j.md").read_text() == pinned
+    assert kept == []
+
+
+def test_a_classifier_pinned_to_a_model_on_an_older_version_is_kept(
+    tmp_path: Path,
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "packages/p/classifiers/j.md", "model: a\nolder\n")
+    _commit(code, "packages/p/classifiers/j.md", "model: a\ncurrent\n")
+    pinned = "model: openai/gpt-4.1-nano\nolder\n"
+    _write(home / "classifiers/j.md", pinned)
+    kept: list[tuple[str, Path]] = []
+
+    assert seed_instance(code, home, packages=("p",), kept=kept) == []
+    assert (home / "classifiers/j.md").read_text() == pinned
+    assert kept == [("classifiers/j.md", code / "packages/p/classifiers/j.md")]
+
+
+def test_packages_not_listed_or_without_classifiers_seed_nothing(
+    tmp_path: Path,
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "packages/p/classifiers/j.md", "older\n")
+    _commit(code, "packages/p/classifiers/j.md", "current\n")
+    _commit(code, "packages/q/skills/s/SKILL.md", "shipped\n")
+    _write(home / "classifiers/j.md", "older\n")
+
+    assert seed_instance(code, home) == []
+    assert seed_instance(code, home, packages=("q",)) == []
+    assert (home / "classifiers/j.md").read_text() == "older\n"
+
+
+def test_a_listed_package_absent_from_the_checkout_is_skipped(tmp_path: Path) -> None:
+    """A cloned package has no copy in the checkout, only in the instance."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+
+    assert seed_instance(code, home, packages=("cloned-only",)) == []
+
+
+_JUDGE = "packages/auto-tool-approval/classifiers/tool-approval.md"
+
+
+def _judge_versions() -> list[bytes]:
+    """Every committed version of the bundled judge file, from the real history."""
+    shas = subprocess.run(
+        ["git", "log", "--format=%H", "--", _JUDGE],
+        cwd=code_dir(),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    versions = [
+        subprocess.run(
+            ["git", "show", f"{sha}:{_JUDGE}"],
+            cwd=code_dir(),
+            capture_output=True,
+            check=False,
+        )
+        for sha in shas
+    ]
+    return [shown.stdout for shown in versions if shown.returncode == 0]
+
+
+def test_every_shipped_judge_version_is_replaced(tmp_path: Path) -> None:
+    """A box on any judge prompt core ever shipped takes the current one at boot."""
+    shipped = (code_dir() / _JUDGE).read_bytes()
+    older = [blob for blob in _judge_versions() if blob != shipped]
+    if not older:
+        pytest.skip("this checkout's history has no older judge file (shallow?)")
+    for number, blob in enumerate(older):
+        home = tmp_path / f"home{number}"
+        target = home / "classifiers/tool-approval.md"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(blob)
+
+        seeded = seed_instance(code_dir(), home, packages=("auto-tool-approval",))
+
+        assert "classifiers/tool-approval.md" in seeded, number
+        assert target.read_bytes() == shipped, number
+
+
 def test_the_checkout_seeds_the_general_agent() -> None:
     general = AgentRegistry(code_dir() / "core-agents").get("general")
     assert general is not None

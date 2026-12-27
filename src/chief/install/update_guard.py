@@ -28,6 +28,11 @@ logger = logging.getLogger(__name__)
 #: The marker's name within the checkout's git directory.
 MARKER_NAME = "chief-update-pending.json"
 
+#: A release holding this file keeps its in-flight record in the state dir.
+STATE_DIR_MODULE = "src/chief/persistence/state_dir.py"
+#: Beside the marker, walled like it: a revert went to a release without that.
+_OLD_LAYOUT_NAME = "chief-old-layout-ran"
+
 # Below the restart notice's TTL, so the notice outlives the revert and can say
 # what happened.
 HEALTH_TIMEOUT_SECONDS = 180.0
@@ -197,6 +202,34 @@ def mark_healthy(instance_dir: Path, repo_dir: Path) -> None:
         logger.info("update to %s is healthy", pending.target)
 
 
+def old_layout_note(repo_dir: Path) -> Path | None:
+    """Find the note that a revert put an older data layout back in use.
+
+    Args:
+        repo_dir: The box's git checkout.
+
+    Returns:
+        The note, for the caller to delete once it has taken in what that
+        release saved; None when there is none.
+    """
+    try:
+        note = checkout.git_path(repo_dir, _OLD_LAYOUT_NAME)
+    except (checkout.GitError, OSError):
+        logger.exception("cannot look for a revert note in %s", repo_dir)
+        return None
+    return note if note.exists() else None
+
+
+def _note_old_layout(repo_dir: Path, commit: str) -> None:
+    """Leave the note if ``commit`` predates the state dir. Never raises."""
+    # Not for a newer one: it ignores the old paths, so what is there is planted.
+    try:
+        if not checkout.has_file(repo_dir, commit, STATE_DIR_MODULE):
+            checkout.git_path(repo_dir, _OLD_LAYOUT_NAME).touch()
+    except (checkout.GitError, OSError):
+        logger.exception("could not note the revert to %s", commit)
+
+
 def _find_marker(repo_dir: Path) -> Path | None:
     """Locate the marker for a boot, which a failing git must never stop."""
     try:
@@ -237,6 +270,7 @@ def _revert(
         )
         path.unlink(missing_ok=True)
         return False
+    _note_old_layout(repo_dir, pending.previous)
     failure = sync(repo_dir)
     outcome = (
         f"{pending.target} failed its health check; reverted to "

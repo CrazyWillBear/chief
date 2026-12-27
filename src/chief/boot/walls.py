@@ -1,9 +1,10 @@
 """What only the owner may change on this box: the shell's walls and the floor.
 
 The sandboxed shell runs ungated, so whatever could widen what runs unasked
-(safety settings, the audit trail, code the daemon runs outside the sandbox) is
-read-only to it (:func:`prepare_read_only`), and a file-tool write to the same
-paths is on the gate's floor (:func:`core_rules`).
+(safety settings, the audit trail, code the daemon runs outside the sandbox) or
+forge who said what (the database, the in-flight record) is read-only to it
+(:func:`prepare_read_only`), and a file-tool write to the same paths is on the
+gate's floor (:func:`core_rules`).
 """
 
 import logging
@@ -20,6 +21,7 @@ from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, save_approved
 from chief.home import code_dir
 from chief.persistence.session_files import SESSIONS_DIR
+from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
 from chief.policy import normalize_handle
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
@@ -43,9 +45,10 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     Returns:
         The code dir, config.yaml, the classifiers, the package dirs, the
         "always allow" file, the config history's dir, the audit log, the
-        install registry, auto mode's state, the sessions dir, the instance's
-        git repo (only the daemon writes it), and the code the daemon runs
-        unsandboxed, each one existing.
+        install registry, auto mode's state, the sessions dir, the state dir
+        (database and in-flight record), the instance's git repo (only the
+        daemon writes it), and the code the daemon runs unsandboxed, each one
+        existing.
     """
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
@@ -58,6 +61,8 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         root / _AUTO_MODE_STATE,
         # Each thread's Settings.yaml and Instructions.md: owner-only to the shell.
         root / SESSIONS_DIR,
+        # The whole folder: sqlite would replay a journal planted beside the db.
+        root / state_dir(config.db_path),
     )
     for directory in directories:
         directory.mkdir(parents=True, exist_ok=True)

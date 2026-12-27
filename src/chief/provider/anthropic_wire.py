@@ -111,7 +111,9 @@ def _turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 turns[-1]["content"].append(result)
             else:
                 turns.append({"role": "user", "content": [result]})
-        elif message["role"] == "assistant" and message.get("tool_calls"):
+        elif message["role"] == "assistant" and (
+            message.get("tool_calls") or (turns and turns[-1]["role"] == "assistant")
+        ):
             _add_assistant(turns, message)
         elif message["role"] == "user" and turns and turns[-1]["role"] == "user":
             # A message injected mid-turn follows the tool results, and a
@@ -131,8 +133,8 @@ def _add_assistant(turns: list[dict[str, Any]], message: dict[str, Any]) -> None
     if not turns or turns[-1]["role"] != "assistant":
         turns.append({"role": "assistant", "content": blocks})
         return
-    # chief's own approval_result call follows the model's last reply; the API
-    # refuses two assistant turns in a row, so the call joins that one.
+    # A synthetic call or a notice follows the model's last reply; the API
+    # refuses two assistant turns in a row, so it joins that one.
     turns[-1]["content"] = [*_as_blocks(turns[-1]["content"]), *blocks]
 
 
@@ -177,7 +179,7 @@ def _assistant_blocks(message: dict[str, Any]) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     if text := message.get("content"):
         blocks.append({"type": "text", "text": str(text)})
-    for call in message["tool_calls"]:
+    for call in message.get("tool_calls") or []:
         function = call["function"]
         blocks.append(
             {

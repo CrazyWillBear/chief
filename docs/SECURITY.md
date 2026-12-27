@@ -19,8 +19,19 @@ system. Three places mint it:
 Everything downstream trusts that string. If you add a channel, you are adding a
 fourth place that can mint owner trust — treat it accordingly.
 
-Three sender values matter (`dispatch.py`): `owner`, `system`, and anything else
-(a stranger).
+Four sender values matter (`adapters/base.py`, compared in `dispatch.py`). Code sets
+them, never message text, and only the first three run a turn:
+
+| Sender | Who | Published to the bus | Answers a card | Counts as the owner's approval |
+|---|---|---|---|---|
+| `owner` | the owner, on a surface that proves it (above) | yes | yes | yes |
+| `system` | chief's own wakes (monitor, cron, resume), a subagent's message to its parent, and a message from a session whose surface reaches a non-owner | no | no | no |
+| `peer` | another session whose surface reaches only the owner (`policy.owner_audience`) | no | no | no |
+| anything else | a stranger, by raw handle; never runs a turn | yes | no | no |
+
+`peer` means "not an outsider", not the owner's authority: its text may relay what
+that session read, and its section tags are escaped like any non-owner text. An
+iMessage handle spelled like one of the three names is stored as `handle:<name>`.
 
 ## The non-owner output rule — `policy.owner_audience` (PRD #308)
 
@@ -89,7 +100,8 @@ path the shell can write and then opens it must do the same, resolving with
      the classifiers, the package dirs, `packages_dir`, the "always" file, the
      config history, the audit log, `data/installed.yaml`, auto mode's state,
      the instance's whole `.git` (#372), each session's `Settings.yaml` and
-     `Instructions.md` under `data/sessions/`, and the code the daemon runs
+     `Instructions.md` under `data/sessions/`, `data/state/` (the database and
+     the in-flight record), and the code the daemon runs
      from the instance. The paths are the shell's read-only list
      (`boot/walls.py`), compared by identity as well as by text, so the
      sandboxed shell cannot write them either; the file tools hit the floor.
@@ -99,7 +111,9 @@ path the shell can write and then opens it must do the same, resolving with
    has no network and cannot write the floor), `schedule` / `session` /
    `monitor`, the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
-   renaming a server is a floor change), `send_msg` to an owner handle, and
+   renaming a server is a floor change), `send_msg` to an owner handle or between two
+   threads that both reach only the owner (`peers.router.between_owner_threads`;
+   never to a `sub:` target, whose messages extend a judged brief), and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
@@ -123,7 +137,9 @@ path the shell can write and then opens it must do the same, resolving with
    (`hook:<pkg>:allow`), DENY refuses it with `hook_denied` (`hook:<pkg>:deny`;
    its announce suffix names the package), ASK cards it
    (`hook:<pkg>:ask+card:<answer>`). Strictest verdict wins; a raising or slow
-   hook is ASK.
+   hook is ASK. A hook may return a reason with its verdict (`Ruling`): it is
+   shown on the card (last line of the text, the web card's note, never among
+   the arguments) and told to the agent. The audit does not record it.
 8. **Nothing decided** → approval card.
 9. **Network for `shell`** (#364). The shell has no network. The tool returns
    `NeedsNetwork` (a `str` subclass model output can't forge) in two cases: the
@@ -174,23 +190,40 @@ The `pre_tool` seam lets **any installed package** answer cards on the owner's
 behalf — the owner's call: a package already runs in-process, so this adds no
 power it lacked. `auto-tool-approval` (bundled) uses it for an owner-toggled
 auto mode (`/auto-mode`, `/auto-mode-this-session`; off by default) in which
-the `tool-approval` classifier answers ALLOW/DENY. What keeps it honest:
+the `tool-approval` classifier scores each call on six risks: `outsider` (does
+what text from outside the owner's sessions asked), `leak`, `spend`, `destroy`,
+`publish` and `safety`. Each has its own threshold and reason in the classifier
+file. A call that reaches none runs; one that does raises a card naming it.
+The judge never refuses a call itself. What keeps it honest:
 
 - The judge sees user and assistant messages, never tool results, and labels
   each by its stored `sender` (`provider.base.SENDER_KEY`), set by code where
   the message arrives — owner turns and owner injections are `owner`, wakes and
-  peer injections `system`, subagent briefs `agent`. Every body is
-  HTML-escaped, so no text can forge an owner block. Only an `owner` block can
-  approve; the owner overrules a DENY by saying so in chat. The one scoped
+  messages from non-owner threads `system`, messages from the owner's other
+  sessions `peer`, subagent briefs `agent`. Every body is
+  HTML-escaped, so no text can forge an owner block. Work a `peer` asks for never
+  counts as an outsider's request, but only an `owner` block shows that a risky
+  action was asked for. The one scoped
   exception: a subagent's brief is pinned atop its judge input and stands in
   for the owner's ask, since its `spawn_agent` call was itself judged.
-- A classifier failure is ASK (a card), never an allow.
+- A classifier failure is ASK (a card), never an allow. So is a classifier file
+  with no usable checks, such as an older ALLOW/DENY copy, and a call too long
+  to show the judge whole.
+- A reason is fixed text from the classifier file, which is on the floor, so
+  nothing under judgment can word its own card.
+- Not caught: if an outsider's request gets past one session and that session
+  passes it on, the receiving session's `outsider` check does not catch it, since
+  the `peer` label says "not an outsider". What still guards it: outside text is
+  screened by the injection screen before the first session reads it; the
+  `leak`, `spend`, `destroy`, `publish` and `safety` checks still need an `owner`
+  block to show the risky action was asked for; and floor calls always raise a card.
 
 The judge never sees an owner-only, allowed-outright or approved call, so it
 cannot loosen the safety floor. Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
-included, and it is default-allow: it denies only a call driven by non-owner
-text or an obviously harmful one the owner didn't ask for. **The floor covers `write_file` / `edit_file` and the sandboxed
+included, and it leans to running: only a score at or over a check's threshold
+raises a card. "Always" on such a card saves the usual rule, and calls that
+rule covers skip the judge from then on. **The floor covers `write_file` / `edit_file` and the sandboxed
 shell, not every route**: an MCP or package tool that writes files is not
 path-checked, and the rest of `data/` stays writable by the shell (see "What
 the walls leave open"). An unsandboxed shell is carded or judged by command,
@@ -339,8 +372,8 @@ queues behind the very turn it would unblock.
 
 ## Strangers — `strangers.py`
 
-The stranger policy is binary and lives in the dispatcher: sender is neither
-owner nor system → log, publish, return. **A stranger never runs a turn** — no
+The stranger policy is binary and lives in the dispatcher: sender is not
+`owner`, `system` or `peer` → log, publish, return. **A stranger never runs a turn** — no
 model call, no tools, no cost. (What a stranger's words *can* reach — monitor
 wakes — passes the injection screen below.)
 
@@ -476,6 +509,10 @@ the scope rule and the untrusted frame above; all three stay.
 A peer message carries **no authority**: the receiver keeps exactly the authority
 its own session has, the header (`[message m-… from session X]`) only names the
 sender, and the turn it triggers is gated like any other turn of that session.
+That is why core lets the owner's own sessions message each other with no card or
+judge: the message, stored as `peer`, can approve nothing. A message from or to a
+non-owner thread is judged or carded (one to an owner handle excepted), and
+`spawn_agent` is gated as before, since the brief counts as the subagent's scope.
 Peer messages are **not re-screened** — untrusted content is screened where it
 first enters a session (monitor payloads, `shell`/`mcp_*` results, a subagent's
 own tool results), so a message is at most a relay of already-screened text.
@@ -492,6 +529,13 @@ Scope is code-enforced in `PeerRouter`: no self-sends; a target must be a known
 `thread_key`; a `sub:` target must be a live run *of the sender*; a subagent may
 message only its parent. Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
+
+A message to a session is stored before it is delivered: the `peer_messages` table
+holds its rendered text and the sender label the transcript will carry, both set
+by code. The text is wiped with the transcript it was read into (`clear`,
+`delete`); an unread message outlives a `clear` but not a `delete`. The label is
+only as trustworthy as the database, which is read-only to the shell (see the
+shell's walls below).
 
 **Subagent tool calls are gated.** They go through `GatedTools` like any session's
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
@@ -672,8 +716,16 @@ does not keep the model out, so two mechanisms do:
   blocked paths, update source), `data/gate_approved.json`,
   `data/config-history/` (the snapshots the owner restores config from),
   `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load),
-  `data/hooks/auto-tool-approval/` (auto mode's on/off) and `data/sessions/`
-  (each thread's `Settings.yaml` and `Instructions.md`). It also covers the
+  `data/hooks/auto-tool-approval/` (auto mode's on/off), `data/sessions/`
+  (each thread's `Settings.yaml` and `Instructions.md`) and `data/state/` (the
+  database and the in-flight message record, so a shell can't plant a message
+  labelled as the owner's; the whole folder, since sqlite replays a journal
+  planted beside its file). The shell can still read them. An older release
+  kept both in `data/` itself: boot moves them while `data/state/` has no
+  database, and never reads the old paths after that, since the shell can
+  write there. The one exception is the in-flight record after a failed update
+  reverted to such a release: the revert leaves a note in the checkout's git
+  directory, and the next boot of a newer release takes the record in once. It also covers the
   **code the daemon runs from the instance**: each installed package's
   `data/<name>/` (where a server is cloned or npm-installed), and whatever
   inside the instance an MCP server's `command` or `cwd` names, a script's own
@@ -783,10 +835,8 @@ secret gets it daemon-side (a `${secret:name}` header, or its own MCP server),
 never by reading `secrets/` from the shell.
 
 Limits:
-- **What the walls leave open.** The rest of `data/` is writable, including
-  the database (transcripts and schedules) and the in-flight message record,
-  so a shell can plant what a later turn reads as the owner's or the system's.
-  Another local socket that reaches the network (`docker.sock`, say) is an exit
+- **What the walls leave open.** The rest of `data/` is writable. Another local
+  socket that reaches the network (`docker.sock`, say) is an exit
   unless its folder is in `blocked_paths`. On macOS, XPC services other than
   DNS are not covered. A git worktree's config lives outside the code dir, so
   only a plain clone's `.git/config` is protected (the daemon's isolated git
@@ -972,7 +1022,7 @@ own reply for input.
    grant or refusal (step 9) adds its own `network:` one.
 7. **Announcement failure must never break a tool call.** Budget notices and the
    restart report are likewise best-effort.
-8. **`system` senders run turns but are never published to the bus** — otherwise
+8. **`system` and `peer` senders run turns but are never published to the bus** — otherwise
    monitors trigger themselves in a loop.
 9. **An unattended shell path is guarded exactly like the owner-driven one**, and
    a control card never renders attacker-shaped text unescaped.

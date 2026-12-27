@@ -20,7 +20,7 @@ from chief.boot import app as boot_app
 from chief.home import code_dir
 from chief.restart import controller
 from tests.boot.test_app import read_finals, send_frame
-from tests.boot.test_chief_home_boot import _connect, _free_port, _notice, _write
+from tests.boot.test_chief_home_boot import _connect, _free_port, _write
 from tests.fakes import FakeProvider, text_turn, tool_turn
 
 
@@ -61,11 +61,6 @@ async def test_restart_reboots_without_committing_or_checking(
         return await build(config, provider=provider)
 
     monkeypatch.setattr(boot_app, "build_app", build_with_fake)
-    # No background ``git fetch`` against the real checkout's origin.
-    monkeypatch.setattr(
-        "chief.boot.hooks.session_start_notice",
-        lambda repo_dir, *, source, status_path: _notice([], repo_dir, status_path),
-    )
     execs: list[bool] = []
     monkeypatch.setattr(controller, "restart_daemon", lambda: execs.append(True))
     spawned: list[list[str]] = []

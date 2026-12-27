@@ -16,8 +16,7 @@ from typing import Any, Protocol
 from chief.provider.images import (
     HOOK_KEY,
     IMAGES_KEY,
-    INJECTED_KEY,
-    SYNTHETIC_KEY,
+    STORED_ONLY_KEYS,
     loadable,
     with_images,
 )
@@ -163,8 +162,9 @@ DISPLAY_ONLY_KEYS = ("reasoning",)
 # every other reader of stored content sees what was actually said.
 STAMP_KEY = "stamp"
 
-# Who a user message came from (``"owner"``, ``"system"`` for a wake, ``"agent"``
-# for a parent briefing its subagent), set by code at arrival so a reader that
+# Who a user message came from (``"owner"``, ``"system"`` for a wake, ``"peer"``
+# for another of the owner's sessions, ``"agent"`` for a parent briefing its
+# subagent), set by code at arrival so a reader that
 # must trust only the owner (a pre_tool hook) never has to parse text for it.
 # Stored only; a message without one predates the tag and is trusted by no one.
 SENDER_KEY = "sender"
@@ -229,15 +229,7 @@ def for_model(
 
 
 def _for_model(message: dict[str, Any], images: int | None) -> dict[str, Any]:
-    hidden = (
-        *DISPLAY_ONLY_KEYS,
-        STAMP_KEY,
-        IMAGES_KEY,
-        INJECTED_KEY,
-        HOOK_KEY,
-        SENDER_KEY,
-        SYNTHETIC_KEY,
-    )
+    hidden = (*DISPLAY_ONLY_KEYS, STAMP_KEY, SENDER_KEY, *STORED_ONLY_KEYS)
     untrusted = (
         message.get("role") == "user"
         # ``adapters.base.OWNER``; a hook block is trusted structure.

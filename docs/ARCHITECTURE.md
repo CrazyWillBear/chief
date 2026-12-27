@@ -51,7 +51,7 @@ through the adapter named on the `Message` that started it.
   instance dir (`~/.chief`, or `CHIEF_HOME`), which every chief process moves
   into as it starts (`src/chief/home.py`); the relative paths below are under
   it. Layout: [CONFIG.md](./CONFIG.md#on-disk-layout).
-- **Sessions / transcripts** — sqlite at `data/chief.db`. Schema (`SessionRow`,
+- **Sessions / transcripts** — sqlite at `data/state/chief.db`. Schema (`SessionRow`,
   `MessageRow`) in `src/chief/persistence/models.py`; every read/write op is a
   method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
   settings columns, its base class, in `persistence/settings.py`). `SessionManager`

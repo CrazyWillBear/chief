@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -748,7 +749,7 @@ def make_pool(tmp_path: Path, provider: FakeProvider) -> SubagentPool:
     return SubagentPool(
         RunDeps(provider, lambda: "m", asyncio.Semaphore(1)),
         lambda parent, channel, run_id: ToolRegistry(),
-        lambda to, channel, text: None,
+        AsyncMock(),
         AuditLog(tmp_path / "audit.jsonl"),
         idle_timeout=60.0,
         instructions_reader=lambda: "",

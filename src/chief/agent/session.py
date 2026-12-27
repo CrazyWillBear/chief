@@ -43,7 +43,12 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, for_model
-from chief.provider.images import HOOK_KEY, SYNTHETIC_KEY
+from chief.provider.images import (
+    HOOK_KEY,
+    INJECTED_KEY,
+    MAIL_ID_KEY,
+    SYNTHETIC_KEY,
+)
 from chief.provider.markers import unstreamed
 from chief.tools import ToolDispatcher
 
@@ -52,6 +57,29 @@ logger = logging.getLogger(__name__)
 # Turns that run uncompacted after a threshold compaction fails, before the
 # next try; the history is whole meanwhile, and 0.4 of the window leaves room.
 COMPACT_BACKOFF_TURNS = 5
+
+
+def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
+    """List the tool calls of the last call message that have no result yet.
+
+    Args:
+        history: The thread's wire messages, oldest first.
+
+    Returns:
+        The unanswered calls; empty when every call has its result.
+    """
+    # Find the last assistant tool_calls message by role, not tail position:
+    # a parallel call can crash after only some results land, tailing on a
+    # tool-role message.
+    last_call = None
+    for m in history:
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            last_call = m
+    if last_call is None:
+        return []
+    calls = last_call.get("tool_calls") or []
+    seen = {m.get("tool_call_id") for m in history if m.get("role") == "tool"}
+    return [call for call in calls if call.get("id") not in seen]
 
 
 class Session:
@@ -169,7 +197,7 @@ class Session:
         # context). Seeded from static text, then calibrated after each turn
         # against the provider's exact reported prompt size.
         self._overhead = self._static_overhead()
-        self._inbox = Inbox()
+        self._inbox = Inbox(partial(store.unread_mail, thread_key))
         # Closed approval cards' messages, appended when the lock next frees.
         self._outcomes: list[dict[str, Any]] = []
 
@@ -206,6 +234,20 @@ class Session:
         """
         return self._inbox.offer(item)
 
+    def offer_mail(self, mail_id: str, on_leftover: Callable[[], None]) -> bool:
+        """Tell the in-flight turn a saved message is waiting for it.
+
+        It reads the message at its next tool boundary.
+
+        Args:
+            mail_id: The saved message's id.
+            on_leftover: Fired if the turn ends without reading it.
+
+        Returns:
+            False when no turn is running, else True.
+        """
+        return self._inbox.offer_mail(mail_id, on_leftover)
+
     async def run_turn(
         self,
         user_text: str,
@@ -222,8 +264,11 @@ class Session:
         at: float | None = None,
         images: tuple[str, ...] = (),
         is_group: bool | None = None,
+        on_mail: Callable[[str], None] | None = None,
     ) -> TurnResult:
         """Queue one user turn and run it once it holds the thread.
+
+        It also reads the thread's unread mail, after the user's message.
 
         Args:
             user_text: The user's message.
@@ -252,6 +297,7 @@ class Session:
             images: Photo paths the turn carries (``provider.images``).
             is_group: Whether the channel knows this is a group chat (None when
                 unknown), carried to the context hooks.
+            on_mail: Given the text of each message of mail the turn starts with.
 
         Returns:
             The turn's result, once the model finishes its reply.
@@ -276,6 +322,7 @@ class Session:
                 on_reasoning,
                 ticket,
                 is_group,
+                on_mail,
             )
 
     def queue_outcome(self, messages: list[dict[str, Any]]) -> None:
@@ -300,11 +347,13 @@ class Session:
         is_group: bool | None = None,
         ticket: TurnTicket | None = None,
         resume: bool = False,
+        on_mail: Callable[[str], None] | None = None,
     ) -> TurnResult | None:
-        """Append the queued outcomes, then run a turn with no user message.
+        """Run the turn a thread's queued outcomes or unread mail are owed.
 
-        The messages land between turns, never inside a tool round, because the
-        thread's lock is already held.
+        No one typed anything: the outcomes are appended first, then the turn
+        runs on them and on all unread mail. The messages land between turns,
+        never inside a tool round, because the thread's lock is already held.
 
         Args:
             on_delta: Receives streamed answer text.
@@ -318,20 +367,28 @@ class Session:
             is_group: Whether the channel knows this is a group chat.
             ticket: The turn's in-flight record, marked started with the turn.
             resume: A boot's replay: with nothing queued, run the turn an
-                outcome stored before the restart still owes.
+                outcome or mail stored before the restart still owes.
+            on_mail: Given the text of each message of mail the turn starts with.
 
         Returns:
-            The turn's result, or None when an earlier call already took the
-            queued outcomes (or, on resume, no outcome is waiting unanswered).
+            The turn's result, or None when an earlier turn already took the
+            queued outcomes and the mail (and, on resume, neither is waiting
+            unanswered).
         """
         async with self._lock:
             opening, self._outcomes = self._outcomes, []
+            mail_opens = False
             if opening:
                 await self._store.append(self.thread_key, opening)
                 self._messages.extend(opening)
-            elif not (resume and self._ends_on_outcome()):
-                return None
-            if before is not None:
+            elif not (resume and self._owes_reply()):
+                if not await self._store.unread_mail(self.thread_key):
+                    return None
+                mail_opens = True
+            # Mail stays unread until the turn is admitted, so a pending restart
+            # just holds it there, like any turn: firing here would not wait for
+            # the reply another turn is still sending.
+            if before is not None and not mail_opens:
                 await before()
             return await self._admitted(
                 list,
@@ -346,12 +403,16 @@ class Session:
                 on_reasoning,
                 ticket,
                 is_group,
+                on_mail,
+                mail_opens,
             )
 
-    def _ends_on_outcome(self) -> bool:
-        """Whether the transcript ends on a synthetic call and its result."""
+    def _owes_reply(self) -> bool:
+        """Whether the transcript ends on an outcome or mail no turn answered."""
         # A preserved hook block is saved after the pair, before the reply.
         messages = [m for m in self._messages if not m.get(HOOK_KEY)]
+        if messages and MAIL_ID_KEY in messages[-1]:
+            return True
         return (
             len(messages) >= 2
             and messages[-1]["role"] == "tool"
@@ -372,6 +433,8 @@ class Session:
         on_reasoning: OnDelta | None,
         ticket: TurnTicket | None,
         is_group: bool | None,
+        on_mail: Callable[[str], None] | None,
+        mail_opens: bool = False,
     ) -> TurnResult:
         """Run one turn that holds the thread's lock, once the cap admits it."""
         # The per-thread lock is taken before the global semaphore so queued
@@ -387,8 +450,16 @@ class Session:
             try:
                 if on_begin is not None:
                     await on_begin()
+                messages = opening()
+                mail = await self._inbox.take_mail()
+                if on_mail is not None:
+                    for message in mail:
+                        on_mail(message["content"])
+                if mail and mail_opens:
+                    del mail[0][INJECTED_KEY]
+                    user_text = "\n\n".join(m["content"] for m in mail)
                 return await self._one_turn(
-                    opening(),
+                    [*messages, *mail],
                     user_text,
                     on_delta,
                     sender,
@@ -484,12 +555,18 @@ class Session:
             *opening,
         ]
         baseline = len(transcript)
+        # Where this turn starts, for the pre_tool hooks: its first opening
+        # message, or the outcome just before it.
+        start = baseline - len(opening)
+        if not opening or opening[0].get(INJECTED_KEY):
+            start -= 1
         spend = SpendStop(status)
         try:
             result = await run_turn(
                 provider=self._provider,
                 model=model,
                 messages=transcript,
+                start=start,
                 tools=self._tools,
                 on_delta=on_delta,
                 post_tool=tool_screener(
@@ -711,6 +788,25 @@ class Session:
     async def _commit(self, new_messages: list[dict[str, Any]]) -> None:
         self._messages.extend(new_messages)
         await self._store.append(self.thread_key, new_messages)
+
+    async def record_notice(self, text: str) -> bool:
+        """Record a notice from chief as an assistant message, between turns.
+
+        Waits for a running turn, so the notice never lands between a call and
+        its result. Refuses while the store holds an unanswered call, such as
+        one a failed turn left; the caller tries again on a later boot.
+
+        Args:
+            text: The notice's text.
+
+        Returns:
+            True once recorded; False when a call is still unanswered.
+        """
+        async with self._lock:
+            if unanswered_calls(await self._store.load(self.thread_key)):
+                return False
+            await self._commit([{"role": "assistant", "content": text}])
+            return True
 
     async def _live_append(self, message: dict[str, Any]) -> None:
         """Persist one turn message the instant the loop produces it."""

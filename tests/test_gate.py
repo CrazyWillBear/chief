@@ -14,6 +14,7 @@ from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Answer, Approval, ApprovalBroker, Settled
 from chief.audit import AuditLog
+from chief.card_frame import CallQuestion
 from chief.config import AlwaysScope
 from chief.dispatch import Dispatcher
 from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
@@ -41,7 +42,7 @@ from chief.gate_text import (
     pending_text,
 )
 from chief.hooks.posttool import PostTool
-from chief.hooks.pretool import PreTool, Turn, Verdict, run_pre_tool
+from chief.hooks.pretool import PreTool, Ruling, Turn, Verdict, run_pre_tool
 from chief.hooks.registry import HookRegistry
 from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
@@ -833,13 +834,13 @@ async def test_nothing_is_announced_on_an_imessage_thread() -> None:
     assert len(sent) == 1
 
 
-def fixed_decider(verdict: Verdict | None, seen: list[str] | None = None) -> PreTool:
-    async def decide(
-        call: ToolCall, context: ToolContext
-    ) -> tuple[str, Verdict] | None:
+def fixed_decider(
+    verdict: Verdict | None, seen: list[str] | None = None, reason: str = ""
+) -> PreTool:
+    async def decide(call: ToolCall, context: ToolContext) -> tuple[str, Ruling] | None:
         if seen is not None:
             seen.append(call.name)
-        return None if verdict is None else ("auto", verdict)
+        return None if verdict is None else ("auto", Ruling(verdict, reason))
 
     return decide
 
@@ -1069,8 +1070,6 @@ async def test_approved_calls_never_reach_the_pre_tool_hook(
 
 
 async def test_run_pre_tool_takes_the_strictest_and_a_crash_asks() -> None:
-    import logging
-
     async def allow(*_: object) -> Verdict:
         return Verdict.ALLOW
 
@@ -1088,21 +1087,106 @@ async def test_run_pre_tool_takes_the_strictest_and_a_crash_asks() -> None:
     run = run_pre_tool
     assert await run([("a", allow)], call, CONTEXT, NO_TURN, 1, log) == (
         "a",
-        Verdict.ALLOW,
+        Ruling(Verdict.ALLOW),
     )
     assert await run([("a", allow), ("b", boom)], call, CONTEXT, NO_TURN, 1, log) == (
         "b",
-        Verdict.ASK,
+        Ruling(Verdict.ASK),
     )
     assert await run(
         [("a", allow), ("b", deny), ("c", boom)], call, CONTEXT, NO_TURN, 1, log
-    ) == ("b", Verdict.DENY)
+    ) == ("b", Ruling(Verdict.DENY))
     # Junk is not "no opinion": it fails toward the card.
     junk_entry = [("a", junk)]
     assert await run(junk_entry, call, CONTEXT, NO_TURN, 1, log) == (  # type: ignore[arg-type]
         "a",
-        Verdict.ASK,
+        Ruling(Verdict.ASK),
     )
+
+
+async def test_run_pre_tool_keeps_reasons_and_rejects_a_malformed_ruling() -> None:
+    log = logging.getLogger("test")
+    call = ToolCall(id="1", name="x", arguments={})
+
+    def says(answer: object) -> Any:
+        async def hook(*_: object) -> object:
+            return answer
+
+        return hook
+
+    async def run(*answers: object) -> tuple[str, Ruling] | None:
+        entries = [(f"p{i}", says(answer)) for i, answer in enumerate(answers)]
+        return await run_pre_tool(entries, call, CONTEXT, NO_TURN, 1, log)
+
+    ask = Ruling(Verdict.ASK, "leaks")
+    assert await run(None) is None
+    assert await run(Verdict.ALLOW, ask) == ("p1", ask)
+    assert await run(ask, Verdict.ASK) == ("p0", ask)
+    assert await run(ask, Ruling(Verdict.ASK, "spends")) == (
+        "p0",
+        Ruling(Verdict.ASK, "leaks; spends"),
+    )
+    assert await run(ask, Ruling(Verdict.DENY, "no")) == (
+        "p1",
+        Ruling(Verdict.DENY, "no"),
+    )
+    for junk in (Ruling("allow"), Ruling(Verdict.ALLOW, 5)):  # type: ignore[arg-type]
+        assert await run(junk) == ("p0", Ruling(Verdict.ASK))
+
+
+async def test_a_hooks_reason_is_on_the_card_and_in_the_agents_result(
+    tmp_path: Path,
+) -> None:
+    decider = fixed_decider(Verdict.ASK, reason="leaks data")
+    gated, questions = make_gated(tmp_path, Approval.ONCE, pre_tool=decider)
+    call = ToolCall(id="1", name="gray", arguments={"text": "x"})
+    assert await gated.dispatch(call) == pending_text(1, "leaks data")
+    assert "because of: leaks data" in pending_text(1, "leaks data")
+    question = questions[0]
+    assert isinstance(question, CallQuestion)
+    assert question.splitlines()[-1] == "why: leaks data"
+    assert question.parts["note"] == "why: leaks data"
+    assert question.parts["args"] == [("text", "x")]
+
+
+async def test_a_blocking_card_shows_the_reason_and_its_denial_names_it(
+    tmp_path: Path,
+) -> None:
+    asked: list[str] = []
+
+    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        asked.append(question(1))
+        return Approval.DENY
+
+    gated, _ = make_gated(
+        tmp_path,
+        Approval.DENY,
+        ask=ask,
+        parks=False,
+        pre_tool=fixed_decider(Verdict.ASK, reason="leaks data"),
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    assert result == card_denied("gray", "leaks data")
+    assert "leaks data" in result
+    assert asked[0].endswith("why: leaks data")
+
+
+async def test_a_hook_denial_names_its_reason(tmp_path: Path) -> None:
+    gated, _ = make_gated(
+        tmp_path, Approval.ONCE, pre_tool=fixed_decider(Verdict.DENY, reason="nope")
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    assert result == hook_denied("gray", "auto", "nope") and "nope" in result
+
+
+async def test_a_network_card_shows_the_hooks_reason(tmp_path: Path) -> None:
+    net = _Net(tmp_path, pre_tool=fixed_decider(Verdict.ASK, reason="leaks data"))
+    assert await net.gate.dispatch(_SHELL) == pending_text(1, "leaks data")
+    question = net.questions[0]
+    assert isinstance(question, CallQuestion)
+    assert question.endswith("\nwhy: leaks data")
+    assert str(question.parts["note"]).startswith("why: leaks data\n")
+    assert "leaks data" not in str(question.parts["args"])
 
 
 # ---- network grants ---------------------------------------------------------------
@@ -1121,11 +1205,9 @@ def sequence_decider(*verdicts: Verdict | None) -> PreTool:
     """A judge that answers each ask with the next verdict."""
     answers = iter(verdicts)
 
-    async def decide(
-        call: ToolCall, context: ToolContext
-    ) -> tuple[str, Verdict] | None:
+    async def decide(call: ToolCall, context: ToolContext) -> tuple[str, Ruling] | None:
         verdict = next(answers)
-        return None if verdict is None else ("auto", verdict)
+        return None if verdict is None else ("auto", Ruling(verdict))
 
     return decide
 
@@ -1383,6 +1465,7 @@ class _Scoped:
         answer: Approval = Approval.ALWAYS,
         parks: bool = True,
         moves_to: str | None = None,
+        pre_tool: PreTool | None = None,
     ) -> None:
         """``moves_to`` is where the page goes while a blocking card is open."""
         self.ran: list[str] = []
@@ -1439,6 +1522,7 @@ class _Scoped:
             ask=ask,
             park=park if parks else None,
             on_always=on_always,
+            pre_tool=pre_tool,
             scope=scope_reader(hooks, 1, logging.getLogger(__name__)),
         )
 
@@ -1503,6 +1587,18 @@ async def test_a_scope_that_moved_under_a_parked_card_raises_a_new_one(
     assert "scope:changed" in box.outcomes()
     await box.settle()
     assert box.ran == ["p"] and box.promoted == ["p(site=b)"]
+
+
+async def test_a_card_raised_again_for_a_moved_scope_keeps_its_reason(
+    tmp_path: Path,
+) -> None:
+    decider = fixed_decider(Verdict.ASK, reason="leaks data")
+    box = _Scoped(tmp_path, scope=_SITE, pre_tool=decider)
+    await box.gate.dispatch(_call("p"))
+    box.site[0] = "site=b"
+    told = await box.settle()
+    assert told == scope_changed(1, _call("p"), pending_text(2, "leaks data"))
+    assert box.questions[1].endswith("why: leaks data")
 
 
 async def test_a_scope_that_moved_under_a_blocking_card_cards_again(

@@ -381,7 +381,7 @@ there is no agent-facing tool.** Core services call one by name.
 Monitors are the canonical consumer.
 
 `ClassifierDef` is a frozen dataclass: `name`, `description`, `labels`, `prompt`,
-`model | None`.
+`model | None`, `scores`, `checks`.
 
 ### The YES/NO YAML trap
 
@@ -412,12 +412,24 @@ replace it with a plain `SafeLoader`.
 equality, then a **prefix** match over labels sorted longest-first so a short
 label can't shadow a longer one that starts with it. `None` drives the retry.
 
+### Scored checks — `classifier_checks.py`
+
+A definition may declare `checks` instead of `labels`: a list of `name`,
+`question` (yes is the risk), `threshold` (0-1) and `reason`.
+`check(name, text, *, model=None)` returns the ones that trip. TypeSafe gets one
+request with a Noul per check, the body plus that check's question; a score at
+or over the check's threshold trips it. Without TypeSafe, or on its failure, one
+model turn names the tripped checks or `NONE`, with the same model precedence
+and retries as above. The file is read on each call, so an edited threshold is live.
+**One malformed entry voids every check**, and `check` then raises: a typo must
+not silently drop a safety check.
+
 ### validate() is part of the done-check
 
 `validate(root)` returns a list of well-formedness problems, skipping
 `README.md`. The done-check runs it over core's own classifiers. Checks: leading `---`, closing `---`, parseable
 YAML, mapping frontmatter, non-empty `name` / `description`, `labels` a non-empty
-list of non-empty strings, non-empty body. The first three early-return; the rest
+list of non-empty strings (or well-formed `checks`), non-empty body. The first three early-return; the rest
 accumulate.
 
 ### The shipped classifiers
@@ -538,11 +550,37 @@ returns an error string.
 the pair in `PairCounter` (`peers/loopguard.py`; past
 `peers.loop_warn_count` in `peers.loop_window_s`, both sides get the warning
 text — the sender in its tool result, the receiver under the message), audits
-`peer_message`, and delivers: `Session.deliver` into a busy receiver's inbox
-(drained after its next tool batch; a leftover after a text-only answer starts a
-follow-up turn from the dispatcher), else a tracked background
-`dispatcher.handle(Message(channel, "system", to, text))`. Never awaited inline —
-that would stall the sender, or deadlock on a self-thread. The envelope
+`peer_message`, and delivers.
+
+**Delivery is a saved row.** `deliver` writes the rendered message to the
+`peer_messages` table before it wakes anyone; "delivered" means "this session has
+unread mail". A busy receiver's inbox is told (`Session.offer_mail`) and its turn
+reads the mail after its next tool batch; an idle receiver, or one whose turn
+ended first, gets a tracked background `Dispatcher.wake_mail`. Never awaited
+inline — that would stall the sender, or deadlock on a self-thread. Any turn that
+starts, the owner's included, reads everything unread, so several messages cost
+one turn and a wake that finds nothing runs none. Each message stays its own
+transcript message, with its own header and arrival stamp; only the one that
+opens the turn lacks `INJECTED_KEY`.
+
+A message is read when it is stored in the receiver's transcript:
+`MessageStore.append` sets the row's `delivered_at` in that same commit (matched
+by the message's `MAIL_ID_KEY`), so a crash neither loses nor repeats it. Exactly
+one record can replay a message: the row until its turn starts, then that turn's
+`started` in-flight record (`restart/inflight.py`; a mail wake records only that a
+turn is owed, with no text). At boot `entrypoint.resume_messages` resumes the
+cut-off turns, then wakes every session with unread mail
+(`PeerRouter.wake_unread`). `clear` keeps unread mail, so a `fresh` schedule never
+eats any; `delete` drops it. A subagent's message or result to its parent takes the
+same path; a message *to* a subagent stays in memory, since the run does not
+survive a restart either.
+
+The stored sender is `peer` when the sending thread reaches only the owner, else
+`system` (a non-owner thread, whose text is also framed untrusted, or a subagent);
+a wake's own turn runs as `system` either way, since one may read both. Core allows
+the call outright when both threads reach only the owner (`between_owner_threads`).
+
+The envelope
 (`peers/envelope.py`) renders `[message m-<8 hex> from session <key> re m-…]`;
 keep that header stable, core skills key on it.
 

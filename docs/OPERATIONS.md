@@ -290,7 +290,10 @@ or that is booted a second time without ever having been up, is reverted: reset
 to the previous commit, `uv sync --frozen`, re-exec. The restart notice then
 says it reverted. If that sync fails (no safe `uv`, say), the notice and log say
 so: run `uv sync --frozen` in the code dir from a terminal and restart, or
-install `uv` in a root-owned directory beforehand.
+install `uv` in a root-owned directory beforehand. A revert to a release from
+before `data/state/` also leaves `chief-old-layout-ran` beside the marker, so the
+next update takes in the unanswered messages that release held. Moving the
+checkout back by hand leaves no such note, and those messages are not taken in.
 
 The marker names where core is reset to, so it lives in the checkout's git
 directory (`git rev-parse --git-path chief-update-pending.json`), behind the
@@ -333,7 +336,8 @@ core skill into `skills/` when it is missing, and replaces a copy that is still
 byte for byte an older version core shipped (read from the checkout's git
 history). An edited copy is never overwritten; delete it to take core's again.
 Classifiers and agents are seeded from `core-classifiers/` and `core-agents/` the
-same way.
+same way, and so are installed bundled packages' `classifiers/`: an edited copy
+is kept, and the owner is told once in the primary thread that it is out of date.
 
 ### Autonomy and the schedule
 
@@ -351,7 +355,7 @@ Cloned packages update separately via `chief-pkg update`, which restarts nothing
 ### There are no migrations — new columns are a manual deploy step
 
 The schema is created at boot, so an update that adds a column leaves an existing
-`data/chief.db` without it, and every read of that table raises `no such column`.
+`data/state/chief.db` without it, and every read of that table raises `no such column`.
 Run the `ALTER TABLE` by hand at deploy; each such commit says which one in its
 message.
 

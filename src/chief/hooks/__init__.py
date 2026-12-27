@@ -23,7 +23,13 @@ from chief.hooks.posttool import (
     run_post_tool,
     tool_screener,
 )
-from chief.hooks.pretool import PreToolHook, Verdict, run_pre_tool, tool_decider
+from chief.hooks.pretool import (
+    PreToolHook,
+    Ruling,
+    Verdict,
+    run_pre_tool,
+    tool_decider,
+)
 from chief.hooks.registrar import PackageHookRegistrar
 from chief.hooks.registry import (
     ContextHook,
@@ -53,6 +59,7 @@ __all__ = [
     "PostTurnHook",
     "PreToolHook",
     "PreTurnHook",
+    "Ruling",
     "ScopeHook",
     "ScopeReader",
     "SessionStartHook",

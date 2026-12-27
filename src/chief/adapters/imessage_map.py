@@ -4,13 +4,10 @@ This is the pure part of the poll loop — who the sender is, which thread,
 whether it is chief's own echo — with no I/O.
 """
 
-from chief.adapters.base import Message
+from chief.adapters.base import TURN_SENDERS, Message
 from chief.adapters.imessage_store import sent_at
 
 BOT_PREFIX = "\U0001f916 "  # 🤖 — marks chief's replies in the shared self-chat
-# Senders that mean something to the dispatcher. A raw handle spelled like one
-# (an SMS alphanumeric sender ID "owner") must never be read as it.
-RESERVED_SENDERS = ("owner", "system")
 
 
 def map_row(
@@ -53,7 +50,8 @@ def map_row(
     if from_me and not in_self:
         return None  # owner->friend sent copy: not the self-chat
     at = sent_at(date)  # when it was sent, not polled: a backlog is old news
-    raw = f"handle:{sender}" if sender in RESERVED_SENDERS else sender
+    # An SMS alphanumeric sender ID can spell "owner"; it must never be read so.
+    raw = f"handle:{sender}" if sender in TURN_SENDERS else sender
     if group_chat is not None:
         # Raw sender, never "owner", even for an owner handle: that would
         # take the dispatcher's owner path, replying to a group thread_key

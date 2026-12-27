@@ -397,15 +397,18 @@ point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 `CHIEF_CODE`; the instance dir is not a uv project, so commands run there name
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 `skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
-and `core-agents/`: where a file is missing, or is still an unedited older
-version of core's. `core-sessions/` is not boot-seeded: it is read when a new
+and `core-agents/`, and each installed bundled package's `classifiers/`: where a
+file is missing, or is still an unedited older version of its source's. `core-sessions/` is not boot-seeded: it is read when a new
 iMessage thread is created (see `sessions/<thread>/` under `data/`).
 
 ### `data/` — all daemon-written
 
 | Path | Contents |
 |---|---|
-| `chief.db` | sqlite sessions + transcripts; schema created at boot, **no migrations** |
+| `state/` | what the daemon alone writes: read-only to the sandboxed shell, and a file-tool write there always raises an owner card. It is `state/` beside whatever `db_path` names: that key sets the data dir (its folder) and the database's file name |
+| `state/chief.db` | sqlite sessions + transcripts; schema created at boot, **no migrations** |
+| `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
+| `chief.db`, `inflight_turns.json` | links into `state/`, so a reverted update still finds its data. Chief never reads them; boot moves an older release's real files into `state/` once |
 | `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `model` and `effort` (`/effort`) overrides and its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees). Hand edits are read on the thread's first use after a restart, since the session reads them when it is created; a bad file, or one over 8000 chars, is ignored and the owner is told once. The daemon rereads the file when its mtime or size changes, so its own writes keep a hand edit rather than revert it. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. The sandboxed shell cannot write either file (`data/sessions/` is read-only to it). An agent file-tool write to either file is on the safety floor: always an owner-only approval card, which no saved rule, auto mode or approval hook can clear. The owner is told once about a bad or oversize file. A new iMessage thread's `Instructions.md` is seeded when its row is created, from `core-sessions/imessage/Instructions.md` (the plain-text style note, which the owner may edit per thread); an existing file is never overwritten, a deleted one is not re-created, and threads that already existed are not seeded. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row. A symlinked thread folder is never followed: its files are ignored (defaults apply, owner told once), and deleting the thread unlinks the link, leaving its target alone |
 | `chief.sock` | unix socket for `chief-cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |

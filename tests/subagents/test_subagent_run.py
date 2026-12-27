@@ -11,7 +11,7 @@ from chief.budget import Budget
 from chief.persistence.db import make_session_factory
 from chief.provider.base import Completion, ToolCall, ToolSpec, Usage
 from chief.subagents import AgentDef
-from chief.subagents.drive import RunDeps, drive
+from chief.subagents.drive import Report, RunDeps, drive
 from chief.subagents.run import RunTools, SubagentRun
 from chief.tools import Tool, ToolRegistry
 from tests.fakes import FakeProvider, text_turn
@@ -62,6 +62,13 @@ def test_progress_is_the_last_assistant_text_even_mid_turn() -> None:
     assert run.progress() == "looked at 3 of 5"
 
 
+def into(reports: list[str]) -> Report:
+    async def report(_run: SubagentRun, text: str) -> None:
+        reports.append(text)
+
+    return report
+
+
 async def test_a_cancelled_turn_still_records_its_spend_and_progress(
     engine: AsyncEngine,
 ) -> None:
@@ -72,9 +79,7 @@ async def test_a_cancelled_turn_still_records_its_spend_and_progress(
     provider = FakeProvider([costed_call(0.5)])
     deps = RunDeps(provider, lambda: "m", asyncio.Semaphore(1), budget=budget)
     tools = RunTools(blocking_tools(asyncio.Event()), run)
-    job = asyncio.create_task(
-        drive(run, tools, deps, lambda _r, text: reports.append(text), lambda: 60)
-    )
+    job = asyncio.create_task(drive(run, tools, deps, into(reports), lambda: 60))
     while not run.messages[-1].get("tool_calls"):  # parked in the slow tool
         await asyncio.sleep(0)
     job.cancel()
@@ -98,7 +103,7 @@ async def test_an_exhausted_budget_stops_a_run_or_downgrades_it(
         run,
         RunTools(ToolRegistry(), run),
         deps,
-        lambda _r, text: reports.append(text),
+        into(reports),
         lambda: 60,
     )
     assert provider.calls == []
@@ -117,7 +122,7 @@ async def test_an_exhausted_budget_stops_a_run_or_downgrades_it(
         run,
         RunTools(ToolRegistry(), run),
         deps,
-        lambda _r, text: reports.append(text),
+        into(reports),
         lambda: 60,
     )
     assert provider.models == ["cheap"]
@@ -144,7 +149,7 @@ async def test_a_run_that_spends_the_rest_mid_turn_moves_to_the_downgrade(
         run,
         RunTools(ToolRegistry(), run),
         deps,
-        lambda _r, text: reports.append(text),
+        into(reports),
         lambda: 60,
     )
     # Two calls spend $1.20 of $1.00; the run carries on, on the downgrade.
@@ -164,7 +169,7 @@ async def test_a_final_answer_that_spends_the_rest_is_still_delivered(
         run,
         RunTools(ToolRegistry(), run),
         deps,
-        lambda _r, text: reports.append(text),
+        into(reports),
         lambda: 60,
     )
     assert reports == ["the answer"]
@@ -176,9 +181,7 @@ async def test_a_run_with_no_model_follows_the_live_default() -> None:
     live[0] = "n"
     run = make_run()
     deps = RunDeps(provider, lambda: live[0], asyncio.Semaphore(1))
-    await drive(
-        run, RunTools(ToolRegistry(), run), deps, lambda _r, _t: None, lambda: 60
-    )
+    await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 60)
     assert provider.models == ["n"]
 
 
@@ -186,9 +189,7 @@ async def test_a_run_with_its_own_model_ignores_the_live_default() -> None:
     provider = FakeProvider([text_turn("ok")])
     run = make_run(agent=replace(AGENT, model="pinned"))
     deps = RunDeps(provider, lambda: "n", asyncio.Semaphore(1))
-    await drive(
-        run, RunTools(ToolRegistry(), run), deps, lambda _r, _t: None, lambda: 60
-    )
+    await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 60)
     assert provider.models == ["pinned"]
 
 
@@ -196,7 +197,5 @@ async def test_a_run_sends_its_agent_effort_on_every_call() -> None:
     provider = FakeProvider([text_turn("ok")])
     run = make_run(agent=replace(AGENT, effort="high"))
     deps = RunDeps(provider, lambda: "n", asyncio.Semaphore(1))
-    await drive(
-        run, RunTools(ToolRegistry(), run), deps, lambda _r, _t: None, lambda: 60
-    )
+    await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 60)
     assert [s.effort for s in provider.samplings] == ["high"]

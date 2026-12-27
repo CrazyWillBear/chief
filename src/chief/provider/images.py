@@ -19,6 +19,9 @@ IMAGES_KEY = "images"
 # Set on a user message injected into a running turn (inbox follow-ups, peer
 # relays, subagent messages): it joins that turn, it does not start a new one.
 INJECTED_KEY = "injected"
+# The ``peer_messages`` row a user message was read from: storing the message
+# marks that row delivered, in the same commit (``MessageStore.append``).
+MAIL_ID_KEY = "mail_id"
 # Set on a context-hook message: host-written automated context, never shown as
 # the owner's words; the key itself is never sent to a model.
 HOOK_KEY = "hook"
@@ -26,6 +29,8 @@ HOOK_KEY = "hook"
 # tool call): its value is the cockpit label. It starts a turn like a user
 # message does, and a model is never shown it.
 SYNTHETIC_KEY = "synthetic"
+# What a stored message is, for chief's own use: never sent to a model.
+STORED_ONLY_KEYS = (IMAGES_KEY, INJECTED_KEY, HOOK_KEY, SYNTHETIC_KEY, MAIL_ID_KEY)
 # A flat per-image estimate for the compaction threshold: a ~1568px photo is
 # about 1.6k tokens to Claude; counting its base64 (~400k chars) would trip
 # compaction on the first picture.

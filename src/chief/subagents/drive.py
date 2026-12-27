@@ -9,7 +9,7 @@ spent budget downgrades the run's model or stops it.
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from chief.agent.loop import run_turn
@@ -48,7 +48,7 @@ class RunDeps:
 
 
 # Hands a run's ending (result or kill notice) to the pool, for its parent.
-Report = Callable[[SubagentRun, str], None]
+Report = Callable[[SubagentRun, str], Awaitable[None]]
 
 
 async def _drop_delta(text: str) -> None:
@@ -90,7 +90,7 @@ async def drive(
                 return run.finished_result is not None or spend.stop()
 
             if model is None:
-                return report(run, run.ended("stopped: budget exhausted"))
+                return await report(run, run.ended("stopped: budget exhausted"))
             async with deps.slots:  # held only while a turn runs, never idle
                 run.running = True
                 try:
@@ -110,24 +110,24 @@ async def drive(
                 finally:
                     run.running = False
             if run.finished_result is not None:
-                return report(run, strip_tags(run.finished_result))
+                return await report(run, strip_tags(run.finished_result))
             if spend.stop() and run.messages[-1].get("role") != "assistant":
                 # The stop cut the turn off after a tool batch (a final answer
                 # that spent the rest is still delivered): downgrade or stop.
                 continue
             if not run.inbox and not run.messaged_parent:
-                return report(run, result.text)
+                return await report(run, result.text)
             timeout = idle_timeout()
             if not await _await_message(run, timeout):
-                return report(run, run.ended(f"killed: idle {_span(timeout)}"))
+                return await report(run, run.ended(f"killed: idle {_span(timeout)}"))
             run.messages.extend(await run.take())
     except asyncio.CancelledError:
         if run.cancelled_by is not None:
-            report(run, run.ended(f"cancelled by {run.cancelled_by}"))
+            await report(run, run.ended(f"cancelled by {run.cancelled_by}"))
         raise
     except Exception as exc:  # a dead provider must still reach the parent
         logger.exception("subagent %s failed", run.id)
-        report(run, run.ended(f"failed: {exc}"))
+        await report(run, run.ended(f"failed: {exc}"))
 
 
 def _model(run: SubagentRun, deps: RunDeps, status: BudgetStatus | None) -> str | None:

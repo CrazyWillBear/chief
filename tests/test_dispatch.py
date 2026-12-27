@@ -907,3 +907,30 @@ async def test_text_typed_in_the_cockpit_never_answers_a_card(
     assert dispatcher.resolve_approval(typed) is False
     assert approvals.pending("cli:t") == [card]
     assert dispatcher.resolve_approval(owner_message("yes 1")) is True
+
+
+async def test_a_peer_message_runs_a_turn_but_is_never_published_nor_an_answer(
+    store: MessageStore,
+) -> None:
+    bus = EventBus()
+    published: list[Event] = []
+
+    async def collect(event: Event) -> None:
+        published.append(event)
+
+    bus.subscribe(collect)
+    approvals = ApprovalBroker()
+    provider = FakeProvider([text_turn("noted")])
+    dispatcher = Dispatcher(make_manager(provider, store), bus=bus, approvals=approvals)
+    adapter = RecordingAdapter()
+    dispatcher.register(adapter)
+    card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
+    peer = owner_message("yes 1", sender="peer")
+
+    assert dispatcher.try_inject(peer, lambda _m, _t: None) is False
+    await dispatcher.handle(peer)
+
+    assert adapter.sent == [("cli:t", "noted")]
+    assert published == []
+    assert approvals.pending("cli:t") == [card]
+    assert (await store.load("cli:t"))[0]["sender"] == "peer"

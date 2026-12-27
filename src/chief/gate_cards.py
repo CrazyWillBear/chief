@@ -6,7 +6,7 @@ rules first, and a hook-scoped call whose value moved carded again instead.
 """
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 from chief.approvals import Approval, Resolution, Settled
@@ -48,6 +48,7 @@ class Carded:
         rule: Why the call is owner-only, if it is; "always" then saves nothing.
         network: The directory of a call carded for a network grant.
         scope: What the tool's scope hook read for this card.
+        reason: Why that hook asked for the card, if it said.
     """
 
     call: ToolCall
@@ -55,6 +56,7 @@ class Carded:
     rule: str | None = None
     network: str | None = None
     scope: str | None = None
+    reason: str = ""
 
 
 @dataclass
@@ -99,14 +101,14 @@ class CardFlow:
             answer = await self.ask(self.context, question)
             self._record(carded, answer.value)
             if answer is Approval.DENY:
-                return card_denied(carded.call.name)
+                return card_denied(carded.call.name, carded.reason)
             if moved := await self._moved(carded):
                 return await self.raise_card(moved)
             # Unscreened here: the turn loop screens what a call returns.
             return await self._approved(carded, answer)
         self._record(carded, "pending")
         card_id = await self.park(self.context, question, partial(self._settle, carded))
-        return pending_text(card_id)
+        return pending_text(card_id, carded.reason)
 
     def _question(self, carded: Carded) -> Callable[..., str]:
         """Build the card's question, taking its number when it has one."""
@@ -114,11 +116,23 @@ class CardFlow:
         if carded.network is not None:
             command = call.arguments.get("command", "")
             saves = tuple(self.policy.shell_rules(command) or ())
-            return partial(network_card_question, call, carded.network, saves=saves)
+            return partial(
+                network_card_question,
+                call,
+                carded.network,
+                saves=saves,
+                reason=carded.reason,
+            )
         if carded.rule is not None:
             return partial(card_question, call, once_only=True)
         saved = self.policy.rule_for(call, carded.scope)
-        return partial(card_question, call, saves=saved, no_scope=saved is None)
+        return partial(
+            card_question,
+            call,
+            saves=saved,
+            no_scope=saved is None,
+            reason=carded.reason,
+        )
 
     async def _moved(self, carded: Carded) -> Carded | None:
         """The card to raise instead, if an approved call's scope changed."""
@@ -128,7 +142,7 @@ class CardFlow:
         if now == carded.scope:
             return None
         self.record(carded.call, "scope:changed")
-        return Carded(carded.call, via=carded.via, scope=now)
+        return replace(carded, scope=now)
 
     async def _settle(
         self, carded: Carded, card_id: int, resolution: Resolution

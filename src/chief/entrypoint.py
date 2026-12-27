@@ -11,15 +11,23 @@ from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.home import code_dir, enter_home, seed_instance
 from chief.install.update import sync_deps
-from chief.install.update_guard import check_pending, mark_healthy
+from chief.install.update_guard import (
+    check_pending,
+    mark_healthy,
+    old_layout_note,
+)
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.jsonlog import JsonFormatter
+from chief.peers.envelope import PeerMessage, new_id
+from chief.persistence.state_dir import adopt_old_records
 from chief.restart.controller import restart_daemon
+from chief.restart.inflight import INFLIGHT_FILE
 from chief.restart.notice import take_restart_notice
-from chief.restart.resume import resume_interrupted, resume_plan
+from chief.restart.resume import Resume, resume_interrupted, resume_plan
 from chief.subagents.notices import take_notices
 
 if TYPE_CHECKING:  # the runtime import is lazy, inside amain.
+    from chief.config import Config
     from chief.daemon import App
 
 logger = logging.getLogger(__name__)
@@ -61,8 +69,8 @@ async def report_restart(app: "App", instance_dir: Path) -> None:
 async def deliver_subagent_notices(app: "App", data_dir: Path) -> None:
     """Tell each parent whose subagent died with the old process.
 
-    Each notice reaches the parent like any peer message, injected or waking
-    it, so the parent decides whether to respawn.
+    Each notice reaches the parent like any peer message, so the parent decides
+    whether to respawn.
 
     Args:
         app: The running daemon, whose peer router delivers the notices.
@@ -71,9 +79,57 @@ async def deliver_subagent_notices(app: "App", data_dir: Path) -> None:
     if app.peers is None:
         return
     for notice in take_notices(data_dir):
-        app.peers.router.deliver(
-            notice["parent_key"], notice["parent_channel"], notice["text"]
-        )
+        text = notice["text"]
+        message = PeerMessage(new_id(), "chief", notice["parent_key"], text)
+        await app.peers.router.deliver(message, notice["parent_channel"], text)
+
+
+async def resume_messages(
+    app: "App", plan: dict[str, list[Resume]]
+) -> list[asyncio.Task[None]]:
+    """Answer what the last process died holding, then wake sessions with mail.
+
+    Args:
+        app: The running daemon, its planned threads already held.
+        plan: The interrupted turns, from ``resume_plan``.
+
+    Returns:
+        The resume tasks; the caller must keep them referenced.
+    """
+    resuming = (
+        resume_interrupted(app.dispatcher, app.inflight, plan) if app.inflight else []
+    )
+    if app.peers is not None:
+        await app.peers.router.wake_unread()  # held threads wait for their resume
+    return resuming
+
+
+async def tell_after_resumes(
+    app: "App",
+    data_dir: Path,
+    kept: list[tuple[str, Path]],
+    resuming: list[asyncio.Task[None]],
+) -> None:
+    """Tell the owner about edited classifiers once the resumed turns are done.
+
+    A resumed turn answers an outcome or mail the last process died holding, so
+    the notice must not land before it. ``wait`` rather than ``gather``: a
+    cancel here must not reach the resumes.
+
+    Args:
+        app: The running daemon.
+        data_dir: Directory holding the stale-copy marker.
+        kept: ``(instance-relative path, shipped copy)`` for each edited copy.
+        resuming: The resume tasks from ``resume_messages``.
+    """
+    from chief.stale_copies import report_stale_copies
+
+    if resuming:
+        await asyncio.wait(resuming)
+    try:
+        await report_stale_copies(app, data_dir, kept)
+    except Exception:
+        logger.exception("could not report the edited classifiers")
 
 
 def record_config(config_path: Path, data_dir: Path) -> None:
@@ -109,6 +165,19 @@ def accept_boot(app: "App", instance_dir: Path) -> "asyncio.Task[None]":
     return asyncio.create_task(_pack_history(app))
 
 
+def bring_back_records(config: "Config", repo_dir: Path) -> None:
+    """After a revert to a release without the state dir, take in what it saved.
+
+    Args:
+        config: Supplies the database path.
+        repo_dir: The box's git checkout, holding the revert's note.
+    """
+    note = old_layout_note(repo_dir)
+    if note is not None:
+        adopt_old_records(config.db_path, (INFLIGHT_FILE,))
+        note.unlink()
+
+
 async def _pack_history(app: "App") -> None:
     if app.history is not None:
         await app.history.pack()
@@ -137,14 +206,23 @@ async def amain() -> None:
     try:
         from chief.boot.app import build_app
         from chief.config import load_config
+        from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 
-        # Core's own skills and classifiers: missing ones, and stale unedited ones.
-        for seeded in seed_instance(code_dir(), instance_dir):
+        # Core's skills and classifiers, and each bundled package's classifiers:
+        # missing ones, and stale unedited ones. ``kept`` lists the edited ones.
+        bundled = tuple(
+            name
+            for name, entry in load_installed(INSTALLED_REGISTRY).items()
+            if isinstance(entry, dict) and entry.get("source") == "bundled"
+        )
+        kept: list[tuple[str, Path]] = []
+        for seeded in seed_instance(code_dir(), instance_dir, bundled, kept):
             logger.info("seeded %s", seeded)
         config = load_config()
         # One daemon per data dir: a stray second instance would double-poll
         # chat.db and answer every iMessage twice. Held for the whole process.
         _lock = acquire_instance_lock(config.db_path.parent / "chief.lock")
+        bring_back_records(config, code_dir())
         app = await build_app(config)
         # The messages the last process died holding. Their threads are held
         # before any adapter starts, so nothing sent since overtakes them.
@@ -159,21 +237,27 @@ async def amain() -> None:
     packing = accept_boot(app, instance_dir)  # noqa: F841
     await report_restart(app, instance_dir)
     await deliver_subagent_notices(app, config.db_path.parent)
-    # Held on to until shutdown; each releases its thread when done.
-    resuming = (
-        resume_interrupted(app.dispatcher, app.inflight, plan) if app.inflight else []
-    )
     logger.info("chief up — socket at %s", config.socket_path)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
+    # Held on to until shutdown; each releases its thread when done.
+    resuming = await resume_messages(app, plan)
+    # Held on to until shutdown: the stale-copy notice follows the resumed turns.
+    telling = asyncio.create_task(
+        tell_after_resumes(app, config.db_path.parent, kept, resuming)
+    )
     await stop.wait()
-    # A resumed turn still running is cut off like any other; its record
-    # survives the cancel, and the next boot gives up on it (one retry).
+    # The notice goes first: a cancelled resume counts as finished, and the
+    # notice must not follow it. A resumed turn still running is cut off like
+    # any other; its record survives the cancel, and the next boot gives up on
+    # it (one retry).
+    telling.cancel()
     for task in resuming:
         task.cancel()
+    await asyncio.wait({telling})
     await app.stop()
     logger.info("chief stopped")
 

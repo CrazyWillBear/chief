@@ -340,7 +340,7 @@ def test_a_replay_keeps_its_photos(tmp_path: Path) -> None:
 
 
 def test_a_handle_spelled_like_a_role_is_never_that_role() -> None:
-    for sender in ("owner", "system"):
+    for sender in ("owner", "system", "peer"):
         one = map_row("imessage", sender, "hi", 0, None, 0, 0, frozenset(), True)
         group = map_row("imessage", sender, "hi", 0, "chat1", 0, 0, frozenset(), True)
         assert one is not None and one.sender == f"handle:{sender}"

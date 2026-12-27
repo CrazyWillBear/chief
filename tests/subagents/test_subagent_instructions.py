@@ -11,6 +11,7 @@ import json
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -50,7 +51,7 @@ def make_pool(
     return SubagentPool(
         RunDeps(provider, lambda: "m", asyncio.Semaphore(1)),
         lambda parent, channel, run_id: ToolRegistry(),
-        lambda to, channel, text: None,
+        AsyncMock(),
         AuditLog(tmp_path / "audit.jsonl"),
         60.0,
         instructions,

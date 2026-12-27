@@ -121,6 +121,21 @@ def test_wire_never_sends_empty_assistant_content() -> None:
     assert body["messages"][1] == {"role": "assistant", "content": EMPTY_TURN}
 
 
+def test_a_notice_after_the_reply_joins_it_in_order() -> None:
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "done"},
+        {"role": "assistant", "content": "notice"},
+        {"role": "user", "content": "next"},
+    ]
+    body = to_anthropic_request("m", messages, [], max_tokens=10)
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
+    assert body["messages"][1]["content"] == [
+        {"type": "text", "text": "done"},
+        {"type": "text", "text": "notice"},
+    ]
+
+
 def test_a_synthetic_call_joins_the_assistant_turn_before_it() -> None:
     call = {
         "id": "approval_1_x",

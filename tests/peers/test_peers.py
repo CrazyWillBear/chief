@@ -9,15 +9,20 @@ and the device transports (capturing adapters) are faked.
 
 import asyncio
 import json
+import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from chief.adapters.base import Message
 from chief.boot.app import App
+from chief.entrypoint import resume_messages
 from chief.peers import LOOP_WARNING
 from chief.provider.base import Completion, ToolCall
+from chief.restart.resume import RESUME_NOTE, resume_plan
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 
@@ -34,8 +39,7 @@ async def running(
         tmp_path,
         sock_path,
         imessage_owner_handles=(OWNER_HANDLE,),
-        gate_approved=("send_msg", "read_file", "spawn_agent"),
-        **overrides,
+        **{"gate_approved": ("send_msg", "read_file", "spawn_agent"), **overrides},
     )
     app, streams = await boot(config, provider)
     device = CapturingAdapter("imessage")
@@ -82,6 +86,11 @@ async def user_texts(app: App, thread: str) -> list[str]:
     return [
         str(m["content"]) for m in await app.store.load(thread) if m["role"] == "user"
     ]
+
+
+async def mail_in(app: App, thread: str) -> list[dict[str, Any]]:
+    """The transcript messages that came from another session."""
+    return [m for m in await app.store.load(thread) if "mail_id" in m]
 
 
 def owner(channel: str, thread: str, text: str) -> Message:
@@ -156,6 +165,8 @@ async def test_message_to_a_busy_session_lands_at_its_next_tool_step(
         # The receiver's second model call — inside the same turn, before its
         # final answer — carries the injected message after the tool result.
         second = [c for c in provider.calls if "RECEIVER-WORK" in json.dumps(c)][1]
+        [stored] = await mail_in(app, "cli:b")
+        assert stored["sender"] == "peer" and stored["injected"] is True
         assert second[-2]["role"] == "tool"
         assert second[-1]["role"] == "user"
         assert "from session cli:a]\nalso check the logs" in second[-1]["content"]
@@ -185,7 +196,8 @@ async def test_message_to_an_idle_session_starts_a_turn(
         [entry] = [e for e in audit if e["kind"] == "peer_message"]
         assert entry["sender"] == "cli:a" and entry["to"] == "cli:b"
         assert entry["reply_to"] == "m-0" and entry["id"].startswith("m-")
-        assert "text" not in entry  # who and when, never the content
+        # Who and when, never the content.
+        assert set(entry) == {"ts", "kind", "id", "sender", "to", "reply_to"}
 
 
 async def test_send_scope_errors(tmp_path: Path, sock_path: Path) -> None:
@@ -216,9 +228,9 @@ async def test_loop_warning_reaches_both_sides_and_still_delivers(
         _device,
         _web,
     ):
-        ticks = Ticks(app)
         await app.dispatcher.handle(owner("cli", "cli:a", "spam b"))
-        await ticks.wait("cli:b", 2)
+        while len(await mail_in(app, "cli:b")) < 2:  # in one turn or two
+            await asyncio.sleep(0.01)
         results = [m["content"] for m in provider.calls[1] if m["role"] == "tool"]
         assert LOOP_WARNING not in results[0]
         assert results[1].startswith("sent m-") and LOOP_WARNING in results[1]
@@ -285,24 +297,213 @@ async def test_a_message_is_closed_by_its_own_id_and_a_non_owner_body_is_untrust
         assert plain == (
             f"[message {plain_id} from session cli:a]\nplain\n[end message {plain_id}]"
         )
+        labels = [m["sender"] for m in await mail_in(app, "cli:b")]
+        assert labels == ["system", "peer"]
 
 
-def test_a_peer_message_injected_mid_turn_is_tagged_system() -> None:
-    from chief.peers.router import PeerRouter
+def sender_script(*texts: str) -> list[list[Any]]:
+    """The sending session's turn: one message to cli:b per text."""
+    calls = tuple(
+        ToolCall(id=f"c{i}", name="send_msg", arguments={"to": "cli:b", "text": t})
+        for i, t in enumerate(texts)
+    )
+    return [[Completion(text="", tool_calls=calls)], text_turn("sent")]
 
-    offered: list[Any] = []
 
-    class Session:
-        def inject(self, item: Any) -> bool:
-            offered.append(item)
-            return True
+async def called(provider: FakeProvider, marker: str) -> None:
+    """Wait until a session is at the model with ``marker`` in its transcript."""
 
-    class Manager:
-        def peek(self, thread: str) -> Session:
-            return Session()
+    async def until() -> None:
+        while not any(marker in json.dumps(c) for c in provider.calls):
+            await asyncio.sleep(0.01)
 
-    router = PeerRouter.__new__(PeerRouter)
-    router._manager = Manager()  # type: ignore[assignment]
-    router.deliver("cli:t", "cli", "a peer says hi")
-    (item,) = offered
-    assert item.sender == "system"
+    await asyncio.wait_for(until(), timeout=5)
+
+
+def killed(tmp_path: Path, name: str) -> Path:
+    """What a process killed at this instant leaves on disk.
+
+    A copy, since ending the live app in-process would unwind its turns, which a
+    crash never does.
+    """
+    left = tmp_path.with_name(f"{tmp_path.name}-{name}")
+    shutil.copytree(tmp_path, left)
+    return left
+
+
+@asynccontextmanager
+async def rebooted(
+    data: Path, sock_path: Path, provider: FakeProvider
+) -> AsyncIterator[App]:
+    """Boot on a dead process's data as ``amain`` does, resumed turns finished."""
+    sock = sock_path.with_name("reboot.sock")
+    async with running(data, sock, provider) as (app, _device, _web):
+        assert app.inflight is not None and app.peers is not None
+        plan = resume_plan(app.inflight.take_interrupted())
+        app.dispatcher.hold(list(plan))
+        await asyncio.gather(*await resume_messages(app, plan))
+        while app.peers.router._tasks:
+            await asyncio.gather(*app.peers.router._tasks)
+        yield app
+
+
+async def test_a_message_sent_before_a_crash_is_read_once_after_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route("RECEIVER-WORK", [text_turn("never seen")], hold=hold)
+    provider.route("SENDER-GO", sender_script("check the logs"))
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        receiver = asyncio.create_task(
+            app.dispatcher.handle(owner("cli", "cli:b", "RECEIVER-WORK"))
+        )
+        await called(provider, "RECEIVER-WORK")
+        await app.dispatcher.handle(owner("cli", "cli:a", "SENDER-GO"))
+        assert await mail_in(app, "cli:b") == []  # sent, not yet read
+        left = killed(tmp_path, "dead")
+        receiver.cancel()
+
+    # Boot two: the message is read, by the turn that picks up the cut-off one.
+    second = FakeProvider([text_turn("back, and the logs are fine")])
+    async with rebooted(left, sock_path, second) as app:
+        [call] = second.calls
+        assert json.dumps(call).count("check the logs") == 1
+        [message] = await mail_in(app, "cli:b")
+        assert "from session cli:a]\ncheck the logs\n" in message["content"]
+        assert await app.store.unread_mail("cli:b") == []
+
+    # Boot three: nothing is owed any more.
+    third = FakeProvider([])
+    async with rebooted(left, sock_path, third) as app:
+        assert third.calls == []
+        assert len(await mail_in(app, "cli:b")) == 1
+
+
+async def test_a_message_for_an_idle_session_survives_a_death_before_its_wake(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(sender_script("ping"))
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        app.dispatcher.hold(["cli:b"])
+        await app.dispatcher.handle(owner("cli", "cli:a", "go"))
+        left = killed(tmp_path, "dead")
+    second = FakeProvider([text_turn("pong")])
+    async with rebooted(left, sock_path, second) as app:
+        assert len(second.calls) == 1
+        assert [m["role"] for m in await app.store.load("cli:b")] == [
+            "user",
+            "assistant",
+        ]
+
+
+async def test_a_death_after_the_message_is_read_resumes_without_repeating_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider(sender_script("ping"))
+    provider.route("from session cli:a", [text_turn("never seen")], hold=hold)
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.dispatcher.handle(owner("cli", "cli:a", "go"))
+        await called(provider, "from session cli:a")
+        left = killed(tmp_path, "dead")
+    second = FakeProvider([text_turn("pong")])
+    async with rebooted(left, sock_path, second) as app:
+        assert len(second.calls) == 1
+        texts = await user_texts(app, "cli:b")
+        assert len(texts) == 2 and "ping" in texts[0]
+        assert texts[1] == RESUME_NOTE
+        assert [m["sender"] for m in await mail_in(app, "cli:b")] == ["peer"]
+    third = FakeProvider([])
+    async with rebooted(left, sock_path, third):
+        assert third.calls == []
+
+
+@pytest.mark.timestamps
+async def test_messages_waiting_together_are_read_in_one_turn(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(sender_script("one", "two", "three"))
+    provider.route("from session cli:a", [text_turn("got all three")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        ticks = Ticks(app)
+        app.dispatcher.hold(["cli:b"])
+        await app.dispatcher.handle(owner("cli", "cli:a", "go"))
+        app.dispatcher.release("cli:b")
+        await ticks.wait("cli:b")
+        assert app.peers is not None
+        await asyncio.gather(*app.peers.router._tasks)  # the spare wakes
+
+        assert len([c for c in provider.calls if "from session" in str(c)]) == 1
+        first, *rest = mail = await mail_in(app, "cli:b")
+        assert "injected" not in first and all(m["injected"] for m in rest)
+        for message, body in zip(mail, ("one", "two", "three"), strict=True):
+            header = f"[message {message['mail_id']} from session cli:a]"
+            assert message["content"].startswith(f"{header}\n{body}\n")
+            assert message["stamp"]
+
+
+async def test_clearing_a_session_keeps_its_unread_mail_and_deleting_drops_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([*sender_script("kept"), *sender_script("dropped")])
+    provider.route("from session cli:a", [text_turn("read")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        manager = app.dispatcher._manager
+        ticks = Ticks(app)
+        app.dispatcher.hold(["cli:b"])
+        await app.dispatcher.handle(owner("cli", "cli:a", "go"))
+        assert await manager.clear("cli:b")
+        app.dispatcher.release("cli:b")
+        await ticks.wait("cli:b")
+        [read] = await mail_in(app, "cli:b")
+        assert "\nkept\n" in read["content"]
+
+        app.dispatcher.hold(["cli:b"])
+        await app.dispatcher.handle(owner("cli", "cli:a", "again"))
+        assert await manager.delete("cli:b")
+        app.dispatcher.release("cli:b")
+        assert app.peers is not None
+        await asyncio.gather(*app.peers.router._tasks)
+        assert await app.store.channel("cli:b") is None  # not brought back
+
+
+async def test_a_spare_wake_never_restarts_over_a_reply_still_being_sent(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sending, sent = asyncio.Event(), asyncio.Event()
+    fired: list[bool] = []
+
+    class Boundary:
+        async def fire_if_requested(self) -> None:
+            fired.append(sent.is_set())
+
+    provider = FakeProvider(sender_script("one", "two", "three"))
+    provider.route("from session cli:a", [text_turn("got all three")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        cli = app.dispatcher.adapter("cli")
+        send = cli.send
+
+        async def slow_send(thread: str, text: str) -> None:
+            if thread == "cli:b":
+                sending.set()
+                await sent.wait()
+            await send(thread, text)
+
+        monkeypatch.setattr(cli, "send", slow_send)
+        app.dispatcher.hold(["cli:b"])
+        await app.dispatcher.handle(owner("cli", "cli:a", "go"))
+        monkeypatch.setattr(app.dispatcher, "_restart", Boundary())
+        assert app.peers is not None
+        wakes = list(app.peers.router._tasks)
+        assert len(wakes) == 3
+        app.dispatcher.release("cli:b")
+        await asyncio.wait_for(sending.wait(), timeout=5)
+        spare = asyncio.as_completed(wakes, timeout=5)
+        for finished in (next(spare), next(spare)):  # the two that found nothing
+            await finished
+        assert fired == []
+
+        sent.set()
+        await asyncio.gather(*wakes)
+        assert fired == [True]

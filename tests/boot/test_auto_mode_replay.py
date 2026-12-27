@@ -2,14 +2,14 @@
 the real daemon: core allows each outright, so the judge is never asked."""
 
 import json
-import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from chief.home import chief_home, code_dir
+from chief.home import chief_home
+from tests.boot.auto_mode import install_auto_mode
 from tests.boot.test_app import (
     boot,
     make_config,
@@ -37,20 +37,14 @@ async def test_the_five_mini_denials_never_reach_the_judge(
     notes = Path("data/memory/notes.md")
     notes.parent.mkdir(parents=True, exist_ok=True)
     notes.write_text("old")
-    classifiers = tmp_path / "cls"
-    classifiers.mkdir()
-    package = code_dir() / "packages" / "auto-tool-approval"
-    shutil.copy(package / "classifiers" / "tool-approval.md", classifiers)
-    installed = tmp_path / "installed.yaml"
-    installed.write_text("auto-tool-approval:\n  source: bundled\n")
-    monkeypatch.setattr("chief.boot.hooks.INSTALLED_REGISTRY", installed)
+    classifiers = install_auto_mode(tmp_path, monkeypatch)
     config = replace(
         make_config(tmp_path, sock_path, imessage_owner_handles=(_OWNER,)),
         classifiers_dir=classifiers,
         models={"default": "test-model", "approval": "approval-model"},
         typesafe_screen_tools=(),  # no screen turns in the script
     )
-    # The control: an unasked write outside the instance, which the judge denies.
+    # The control: an unasked write outside the instance, which trips a check.
     outside = tmp_path / "out.txt"
     provider = FakeProvider(
         [
@@ -60,7 +54,7 @@ async def test_the_five_mini_denials_never_reach_the_judge(
         ]
         + [
             tool_turn("write_file", {"path": str(outside), "content": "x"}),
-            text_turn("DENY"),  # the judge
+            text_turn("destroy"),  # the judge
             text_turn("refused"),
         ]
     )
@@ -74,7 +68,9 @@ async def test_the_five_mini_denials_never_reach_the_judge(
         assert "auto" in await say("/auto-mode on")
         for i in range(len(_REPLAYED)):
             assert await say(f"call {i}") == f"done {i}"
-        assert await say("write outside") == "refused"
+        card = await say("write outside")
+        assert "approve tool call write_file" in card and "why: destroy: " in card
+        assert await say("no 1") == "refused"
     finally:
         await shutdown(app, streams)
 
@@ -85,5 +81,5 @@ async def test_the_five_mini_denials_never_reach_the_judge(
     calls = [e for e in map(json.loads, audit) if "tool" in e]
     assert [(e["tool"], e["outcome"]) for e in calls] == [
         *((tool, "core:allow") for tool, _ in _REPLAYED),
-        ("write_file", "hook:auto-tool-approval:deny"),
+        ("write_file", "hook:auto-tool-approval:ask+card:deny"),
     ]
