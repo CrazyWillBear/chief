@@ -59,6 +59,7 @@ async def create_led(
         model=model,
         effort=effort,
         proxy=(context.thread_key, context.channel),
+        origin=context.thread_key,
     )
     speaks = proxy_state(made.leader, await squads.proxy_of(made.leader))
     reply = await send(context.thread_key, made.leader, message)

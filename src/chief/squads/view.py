@@ -139,7 +139,9 @@ class SquadView(HeldSquads):
             thread_key: The thread.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        return SquadSeat(squad.key, squad.name, squad.leader) if squad else None
+        if squad is None:
+            return None
+        return SquadSeat(squad.key, squad.name, squad.leader, squad.origin)
 
     async def worktree(self, thread_key: str) -> Path | None:
         """Find the worktree a member works in.

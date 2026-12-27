@@ -12,7 +12,8 @@ exactly as without this package.
 Mode is a global default plus per-thread pins, persisted in the package's data
 dir and set only by owner slash commands (commands never reach strangers). A
 squad has one setting for its leader and members, on by default and set in the
-leader's thread; a session's own pin waits until it leaves. A subagent's calls
+leader's thread; it starts on the pin of the chat it was made from, and a session's
+own pin waits until it leaves. A subagent's calls
 follow its parent thread's mode, judged on its own transcript with its parent's
 brief always pinned on top (the brief stands in for the owner's ask: handing it
 over was itself a judged ``spawn_agent`` call).
@@ -106,17 +107,27 @@ class Modes:
         chosen = self.squads.get(seat.key)
         return self.squads_on if chosen is None else chosen
 
-    def adopt(self, seat: SquadSeat) -> None:
-        """Start a squad not seen before on its leader's own pin, if it has one.
+    def adopt(self, seat: SquadSeat, origin: SquadSeat | None = None) -> None:
+        """Start a squad not seen before on the setting of the chat it came from.
 
-        Only once: a later leader's pin must not change the squad's setting.
+        That is the chat whose session made it, else its leader's. Only once: a
+        later leader's pin must not change the squad's setting.
 
         Args:
             seat: The squad.
+            origin: The squad the chat it came from leads, whose setting is the one
+                in force there; None when it leads none.
         """
-        if seat.key not in self.squads:
-            self.squads[seat.key] = self.sessions.get(seat.leader)
-            self.save()
+        if seat.key in self.squads:
+            return
+        chosen = self._pin(seat)
+        if origin is not None:
+            chosen = self.squads.get(origin.key, self._pin(origin))
+        self.squads[seat.key] = chosen
+        self.save()
+
+    def _pin(self, seat: SquadSeat) -> bool | None:
+        return self.sessions.get(seat.origin or seat.leader)
 
     def save(self) -> None:
         """Write the modes back to disk."""
@@ -273,8 +284,10 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 
     async def seat_of(thread_key: str) -> SquadSeat | None:
         seat = await context.squads.seat(thread_key)
-        if seat is not None:
-            modes.adopt(seat)
+        if seat is not None and seat.key not in modes.squads:
+            origin = await context.squads.seat(seat.origin) if seat.origin else None
+            leads = origin is not None and origin.leader == seat.origin
+            modes.adopt(seat, origin if leads else None)
         return seat
 
     @hooks.covers

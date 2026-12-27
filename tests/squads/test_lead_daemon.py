@@ -172,6 +172,21 @@ async def test_a_new_squad_warns_only_when_auto_mode_does_not_cover_it(
         assert CARD_WARNING in await on_web(box.app, f"{new} pinned")
 
 
+async def test_a_squad_an_agent_creates_starts_on_its_chats_setting(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("asked")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        create = {"action": "create", "name": "shop", "message": "SHOP-GO"}
+        box.provider.route("BOSS-GO", [tool_turn("squad", create), text_turn("made")])
+        await box.app.store.ensure_session("web:boss", "web")
+        await on_web(box.app, "/auto-mode-this-session off", "web:boss")
+        await box.app.dispatcher.handle(owner("web", "web:boss", "BOSS-GO"))
+        await box.ticks.wait("web:shop-lead")
+        assert box.asked == [] and len(cards(box.app)) == 1
+        assert not box.target.exists()
+
+
 async def test_a_leader_change_keeps_the_setting_the_squad_started_with(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

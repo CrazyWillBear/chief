@@ -57,11 +57,14 @@ class SquadSeat:
             new leader: what a package stores a squad's setting under.
         name: Its name now.
         leader: The leading thread's key now.
+        origin: The thread whose session made the squad for a new leader to lead;
+            None when the owner made it or the session leads it itself.
     """
 
     key: str
     name: str
     leader: str
+    origin: str | None = None
 
 
 async def _no_seat(thread_key: str) -> SquadSeat | None:

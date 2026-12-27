@@ -93,6 +93,8 @@ class SquadRow(_Stamped, Base):
     landing: Mapped[str | None] = mapped_column(String, default=None)
     # Dollars the squad's members may spend before it stops; None is no limit.
     limit_usd: Mapped[float | None] = mapped_column(Float, default=None)
+    # The thread whose session asked for it; None when the owner made it.
+    origin: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class SquadMemberRow(_Stamped, Base):

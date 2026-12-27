@@ -183,9 +183,11 @@ async def test_init_schema_adds_squad_spend_and_limit_and_keeps_rows(
             await conn.execute(text("SELECT thread_key, cost, squad FROM spend"))
         ).one()
         squad = (
-            await conn.execute(text("SELECT name, stopped, limit_usd FROM squads"))
+            await conn.execute(
+                text("SELECT name, stopped, limit_usd, origin FROM squads")
+            )
         ).one()
     assert "squad" in spend_cols
     assert "limit_usd" in squad_cols
     assert tuple(spend) == ("web:t", 0.5, None)
-    assert tuple(squad) == ("site", 0, None)
+    assert tuple(squad) == ("site", 0, None, None)

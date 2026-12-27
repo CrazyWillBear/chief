@@ -21,6 +21,7 @@ class SquadCreation(SquadProxies):
         effort: str | None = None,
         member: str | None = None,
         proxy: tuple[str, str] | None = None,
+        origin: str | None = None,
     ) -> Squad:
         """Create a squad, optionally with one member.
 
@@ -35,6 +36,8 @@ class SquadCreation(SquadProxies):
             member: A session to join it, created if it doesn't exist.
             proxy: The thread, as (thread key, channel), to speak to the owner
                 for the leader; ignored if it may not be a proxy.
+            origin: The thread whose session asked for a squad led by another; a
+                package may start the squad on that chat's setting.
 
         Returns:
             The new squad.
@@ -67,7 +70,9 @@ class SquadCreation(SquadProxies):
                 if self._proxy_problem(key, through, squads, proxies) is None:
                     await self._store_proxy(seat, through)
             joined = None if joining is None else (joining.thread_key, joining.made)
-            squad = await self._store.insert(name, seat.thread_key, seat.made, joined)
+            squad = await self._store.insert(
+                name, seat.thread_key, seat.made, joined, origin
+            )
         make_shared_dir(squad.key)
         return squad
 

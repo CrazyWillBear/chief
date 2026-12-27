@@ -679,9 +679,9 @@ owner-audience threads `(owner)` (`policy.owner_audience`) and the primary one
 ## Squads — `src/chief/squads/`
 
 A squad is a named team of sessions with exactly one leader, which is not counted
-as a member. The rows are `squads` (name, leader, repo, landing note) and `squad_members`, whose primary
-key is the thread, so a session is in one squad at most. Both also record whether a
-session was made for the squad.
+as a member. The rows are `squads` (name, leader, repo, landing note, and the chat whose
+agent made it) and `squad_members`, whose primary key is the thread, so a session is in
+one squad at most. Both also record whether a session was made for the squad.
 
 `SquadService` (`service.py`) holds every rule; `/squad` (`command.py`) only parses
 and replies, and any other surface calls the same service. Members are `web` threads

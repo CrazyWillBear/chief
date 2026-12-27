@@ -276,9 +276,11 @@ cannot loosen the safety floor.
 
 A squad has one setting for its leader, members and their subagents, stored under the
 squad and set only in the leader's thread. It starts on, so a team can work without a
-card per step, unless the owner had already pinned the leader's chat off. That pin is
-copied to the squad once, so a later change of leader never changes it. `/squad new`
-warns when it is off or the package is missing. `/auto-mode off` leaves squads alone
+card per step, unless the owner had already pinned the leader's chat off. When an agent
+makes the squad with a new leader (`squad create`), the pin that counts is the one on
+the agent's chat (`squads.origin`), or that chat's squad setting if it leads one. The
+setting is copied to the squad once, so a later change of leader never changes it.
+`/squad new` warns when it is off or the package is missing. `/auto-mode off` leaves squads alone
 and says so; `/auto-mode off override` turns them off too.
 
 Accepted by the owner, not defended: in auto
