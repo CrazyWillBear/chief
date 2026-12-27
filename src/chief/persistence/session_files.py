@@ -9,8 +9,9 @@ size changes, so a write never reverts a hand edit; one over
 every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``.
 
 Keys (``KNOWN_KEYS``): ``model`` (a model override), ``effort`` (the ``/effort``
-level) and ``mcp`` (``shown`` and ``hidden`` glob lists, read when the session is
-created, so a hand edit applies after a restart). The thread key is
+level), ``mcp`` (``shown`` and ``hidden`` glob lists, read when the session is
+created, so a hand edit applies after a restart) and ``pinned`` (``true`` keeps
+the chat at the top of the web sidebar; display only). The thread key is
 percent-encoded into the directory name so no key can name a path outside the
 root; capitals are escaped as well so keys that differ only by case stay
 distinct on a case-insensitive disk. A bad file never breaks a thread: it is
@@ -41,8 +42,8 @@ INSTRUCTIONS_FILE = "Instructions.md"
 SESSION_INSTRUCTIONS_MAX_CHARS = 8000
 # A longer Settings.yaml is ignored whole: YAML cut short is not YAML.
 SETTINGS_MAX_CHARS = 8000
-# Every known setting but mcp is a non-empty string; _load ignores any other value.
-KNOWN_KEYS = frozenset({"model", "effort", "mcp"})
+# _invalid says what each may hold; _load ignores any other value.
+KNOWN_KEYS = frozenset({"model", "effort", "mcp", "pinned"})
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
 
@@ -117,6 +118,10 @@ class SessionFiles:
     def effort(self, thread_key: str) -> str | None:
         """Return the thread's ``/effort`` level, or None for the model's default."""
         return self._string(thread_key, "effort")
+
+    def pinned(self, thread_key: str) -> bool:
+        """Tell whether the thread is pinned in the web sidebar."""
+        return self._settings(thread_key).get("pinned") is True
 
     def mcp(
         self, thread_key: str, which: Literal["shown", "hidden"]
@@ -337,10 +342,8 @@ class SessionFiles:
             for key, value in raw.items():
                 if key not in KNOWN_KEYS:
                     reasons.append(f"unknown key {key!r}")
-                elif key == "mcp" and not _valid_mcp(value):
-                    reasons.append(_MCP_REASON)
-                elif key != "mcp" and not (isinstance(value, str) and value):
-                    reasons.append(f"{key!r} must be a non-empty string")
+                elif reason := _invalid(key, value):
+                    reasons.append(reason)
                 else:
                     loaded[key] = value
         if reasons:
@@ -399,6 +402,17 @@ def _unreadable(error: OSError | UnicodeDecodeError) -> str:
     if isinstance(error, OSError) and is_link_refusal(error):
         return _LINKED
     return f"could not be read ({type(error).__name__})"
+
+
+def _invalid(key: str, value: object) -> str | None:
+    """Say why a known key's value is unusable, or None when it is fine."""
+    if key == "mcp":
+        return None if _valid_mcp(value) else _MCP_REASON
+    if key == "pinned":
+        return None if isinstance(value, bool) else "'pinned' must be true or false"
+    if isinstance(value, str) and value:
+        return None
+    return f"{key!r} must be a non-empty string"
 
 
 def _valid_mcp(value: object) -> bool:
