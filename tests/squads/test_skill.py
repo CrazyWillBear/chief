@@ -141,9 +141,7 @@ async def test_the_skill_names_only_what_exists(
 
     assert help_reply.startswith("commands: ")
     surface = Surface(
-        specs={
-            spec.name: spec for offered in provider.tool_specs for spec in offered
-        },
+        specs={spec.name: spec for offered in provider.tool_specs for spec in offered},
         commands={
             name.removeprefix("/")
             for name in help_reply.removeprefix("commands: ").split(", ")
