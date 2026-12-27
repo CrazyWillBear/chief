@@ -15,7 +15,7 @@ import pytest
 
 from chief.adapters.base import Message
 from chief.agent.windows import WindowResolver
-from chief.approvals import PENDING_NOTE
+from chief.approval_tools import PENDING_NOTE
 from chief.boot.app import App, build_app
 from chief.boot.mcp import build_mcp_configs
 from chief.boot.wiring import build_compactor, build_provider

@@ -8,7 +8,7 @@ from typing import Any
 
 from chief.agent.mcp_hide import hide_question
 from chief.approvals import Approval, Card
-from chief.card_frame import card_frame
+from chief.card_frame import card_frame, tagged
 from chief.cron.tools import _approve_command
 from chief.gate_text import card_question, network_card_question
 from chief.provider.base import ToolCall
@@ -119,3 +119,10 @@ def test_an_unfamiliar_card_is_shown_whole() -> None:
     parts = card("approve rm_rf (#3)? yes 3 / no 3")
     assert parts["detail"] == [["", "approve rm_rf (#3)? yes 3 / no 3"]]
     assert parts["always"]
+
+
+def test_a_members_card_names_the_member_and_shows_the_call_unchanged() -> None:
+    question = card_question(ToolCall("c", "shell", {"command": "git push"}), 3)
+    assert card(tagged(question, "a")) == card(question) | {
+        "title": "Member a: Run this command?"
+    }

@@ -117,8 +117,8 @@ session reload.
 
 ### Approvals surface
 
-Cards mirror to the dashboard (#267). `gate_surface` sends the question on the
-origin channel *and* calls `dispatcher.tapped()` with an `approval` frame (with
+Cards mirror to the dashboard (#267). `card_surface` sends the question on the
+channel of the thread the card shows in (its own, or a squad member's leader's) *and* calls `dispatcher.tapped()` with an `approval` frame (with
 the card's `id` and, from `card_frame.py`, the parts the web card shows: `tool`, `title`, `args`
 as name and text pairs, `note`, `always`), so a client tapped into that thread renders it as a card with
 approve/always/deny buttons and a reason field — not as ordinary chat text. A
@@ -633,3 +633,9 @@ squad keeps its sessions; `--sessions` also deletes those made for it.
 Each squad session's system prompt has a `<squad>` section naming the squad, its
 role, the leader and the members, rebuilt every turn, so nobody is woken for a join
 or a leave.
+
+A member's approval cards, and its subagents', show in the leader's thread, tagged with
+the member's name; the outcome goes to the member. `boot/squads.py` tells `CardSurface`
+where a thread's cards belong, and `ChangeLock` (`changes.py`), the service's lock, has
+open cards moved after every change, once it is stored and the lock is free. See
+[SECURITY.md](./SECURITY.md#approvals--approvalspy).

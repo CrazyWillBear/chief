@@ -27,6 +27,7 @@ from chief.approvals import ApprovalBroker
 from chief.audit import AUDIT_NAME, AuditLog
 from chief.budget import Budget
 from chief.bus import EventBus
+from chief.card_surface import CardSurface
 from chief.commands import CommandSet
 from chief.config import Config, ConfigError, load_raw, merge_config
 from chief.cron.service import CronService
@@ -93,6 +94,7 @@ class Core:
     # Keeps the shared skills index current; one loop for every session.
     skills_poller: SkillsPoller
     hooks: HookRegistry
+    cards: CardSurface
     post_tool: PostTool | None = None
     ask: AskApproval | None = None
     # Builds a thread's gated tools; the subagent pool reuses it per run.

@@ -65,6 +65,27 @@ def _dump(value: object) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False, default=str)
 
 
+def tagged(question: str, member: str) -> str:
+    """Name the squad member a question is from.
+
+    Args:
+        question: The question, with or without web parts.
+        member: The member's name.
+
+    Returns:
+        The question with the name in its text and in its web title.
+    """
+    name = " ".join(member.split())
+    text = f"member {name}: {question}"
+    if not isinstance(question, CallQuestion):
+        return text
+    # Not through the constructor: the parts already hold the arguments as text.
+    tagged_question = str.__new__(CallQuestion, text)
+    title = f"Member {name}: {question.parts['title']}"
+    tagged_question.parts = question.parts | {"title": title}
+    return tagged_question
+
+
 def card_frame(card: Card) -> dict[str, object]:
     """Build the frame that shows an open card in the web UI.
 
@@ -76,10 +97,10 @@ def card_frame(card: Card) -> dict[str, object]:
     """
     frame: dict[str, object] = {
         "type": "approval",
-        "thread": card.thread_key,
+        "thread": card.shown_in,
         "id": card.id,
-        "question": card.question,
+        "question": card.shown_as,
     }
-    if isinstance(card.question, CallQuestion):
-        frame |= card.question.parts
+    if isinstance(card.shown_as, CallQuestion):
+        frame |= card.shown_as.parts
     return frame

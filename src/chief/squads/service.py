@@ -5,7 +5,6 @@ through :class:`SquadService`, and every route that deletes a session passes
 :meth:`SquadService.deleting`, so a squad with members always has a leader.
 """
 
-import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -13,6 +12,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
+from chief.squads.changes import ChangeLock
 from chief.squads.roster import check_free, find, free_name, squad_of
 from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
 from chief.squads.text import (
@@ -39,6 +39,7 @@ class SquadService:
         primary: str,
         model_aliases: frozenset[str],
         tell: Tell,
+        on_change: Callable[[], Awaitable[None]],
     ) -> None:
         """Wire the service; attach it with ``SessionManager.set_squads``.
 
@@ -49,6 +50,7 @@ class SquadService:
             primary: The owner's primary thread, which may lead but not join.
             model_aliases: Model aliases a created session may use.
             tell: Delivers a new leader's first message.
+            on_change: Called after each change is stored, with the lock free.
         """
         self._store = store
         self._manager = manager
@@ -56,7 +58,7 @@ class SquadService:
         self._tell = tell
         # Held across every check and its write. Never call ``manager.delete``
         # under it: that takes it again, through ``deleting``.
-        self._lock = asyncio.Lock()
+        self._lock = ChangeLock(on_change)
 
     async def all(self) -> list[Squad]:
         """List every squad, oldest first."""
