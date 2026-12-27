@@ -4,8 +4,9 @@ import json
 import math
 
 from chief.persistence.squads import Squad
+from chief.squads.report import squad_line
 from chief.squads.stopping import SquadStops
-from chief.squads.text import SquadError, short_name, spend_text
+from chief.squads.text import SquadError, spend_text
 
 
 async def list_command(squads: list[Squad], stops: SquadStops, as_json: bool) -> str:
@@ -34,13 +35,10 @@ async def list_command(squads: list[Squad], stops: SquadStops, as_json: bool) ->
                 for s, spend in zip(squads, spends, strict=True)
             ]
         )
-    lines = []
-    for squad, spend in zip(squads, spends, strict=True):
-        members = ", ".join(map(short_name, squad.members)) or "none yet"
-        leader = short_name(squad.leader)
-        name = f"{squad.name} (stopped)" if squad.stopped else squad.name
-        cost = spend_text(spend, squad.limit_usd)
-        lines.append(f"squad {name}: led by {leader}; members: {members}; {cost}")
+    lines = [
+        f"{squad_line(squad)}; {spend_text(spend, squad.limit_usd)}"
+        for squad, spend in zip(squads, spends, strict=True)
+    ]
     return "\n".join(lines) or "no squads"
 
 

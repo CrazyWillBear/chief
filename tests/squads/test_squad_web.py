@@ -1,6 +1,8 @@
 """The sidebar's squad routes through the real daemon: moves, refusals, auth, frames."""
 
 import asyncio
+import json
+import time
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,6 +16,7 @@ from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn
 from tests.peers.test_peers import Ticks, owner
 from tests.squads.test_squad_daemon import on_web, state
+from tests.squads.test_temporary_daemon import finish, provider_for, reported
 
 SQUAD_ROUTES = (
     "/squads",
@@ -199,3 +202,48 @@ async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
         )
     assert reply.status_code == 409
     assert "beta" in reply.text
+
+
+async def test_the_page_can_add_a_temporary_session_with_its_job(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("counted"), text_turn("ok"), text_turn("ok")])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
+        ticks = Ticks(app)
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        added: dict[str, Any] = {"squad": "squad-1", "session": "job"}
+        added |= {"temporary": True, "message": ""}
+        refused = await client.post("/squads/add", json=added)
+        assert refused.status_code == 409 and "needs a first message" in refused.text
+        added["message"] = "count the files"
+        assert (await client.post("/squads/add", json=added)).status_code == 200
+        await ticks.wait("web:job")
+        first = json.dumps(provider.calls[0])
+        assert "count the files" in first and "You are temporary" in first
+        await ticks.wait("web:lead")  # it stopped without finishing: the usual notice
+        assert "web:job" in (await state(app))["squad-1"][1]
+
+
+async def test_a_finished_session_is_listed_apart_and_still_opens(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = provider_for(job=[finish()])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        added = {"squad": "squad-1", "session": "job", "message": "count"}
+        before = time.time()
+        await client.post("/squads/add", json={**added, "temporary": True})
+        await reported(app, "42 files")
+        await client.post("/squads/delete", json={"squad": "squad-1"})
+
+        body = (await client.get("/squads")).json()
+        assert body["squads"] == []
+        [done] = body["finished"]
+        assert (done["thread"], done["squad"]) == ("web:job", "squad-1")
+        assert before <= done["at"] <= time.time()
+        listed = {row["thread"] for row in (await client.get("/sessions")).json()}
+        assert "web:job" not in listed and "web:lead" in listed
+        history = (await client.get("/history?thread=web:job")).json()
+        assert "count" in json.dumps(history)
+        sent = await client.post("/send", json={"thread": "web:job", "text": "hello"})
+        assert "has finished its job" in sent.text

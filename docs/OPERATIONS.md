@@ -145,7 +145,9 @@ chief uninstall  # remove service + launcher; --purge-data removes data too
 
 `squad` and `session` need the daemon running: they send their words to it over
 its socket and print its reply. The words arrive exactly as typed, so spaces,
-quotes, leading dashes and long messages are safe. A refusal or an unknown verb
+quotes, leading dashes and long messages are safe. `squad add <squad> <name>
+--temporary --message <text>` adds a session that does that one job, reports to the
+leader and is deleted a week later. A refusal or an unknown verb
 prints its reason to stderr and exits 1; `list --json` prints only JSON; a daemon
 that is down says `can't reach daemon` and exits 1.
 

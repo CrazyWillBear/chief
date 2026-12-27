@@ -15,6 +15,7 @@ from chief.squads.text import (
     WEB_PREFIX,
     SquadError,
     clean_name,
+    finished_only,
     short_name,
     short_names,
 )
@@ -68,6 +69,7 @@ class Seats:
         model_aliases: frozenset[str],
         wake: Wake,
         proxies: Callable[[], Awaitable[Mapping[str, str]]],
+        finished: Callable[[], Awaitable[set[str]]],
     ) -> None:
         """Bind to the sessions.
 
@@ -78,6 +80,7 @@ class Seats:
             model_aliases: Model aliases a created session may use.
             wake: Runs the held input of a session leaving a stopped squad.
             proxies: Maps each session that has a proxy to it.
+            finished: Lists the sessions that have finished, which take no role.
         """
         self._manager = manager
         self._audience = audience
@@ -85,6 +88,7 @@ class Seats:
         self._aliases = model_aliases
         self._wake = wake
         self._proxies = proxies
+        self._finished = finished
 
     async def find(
         self,
@@ -106,11 +110,13 @@ class Seats:
 
         Raises:
             SquadError: If an existing session is given a model or effort, or
-                a new one can't have that name.
+                a new one can't have that name, or it has finished.
         """
         for key in (who, WEB_PREFIX + who):
             if (known := await self._manager.channel(key) or channel) is None:
                 continue
+            if key in await self._finished():
+                raise SquadError(finished_only(key))
             if model is not None or effort is not None:
                 raise SquadError(
                     f"{short_name(key)} already exists; a model or effort is only "

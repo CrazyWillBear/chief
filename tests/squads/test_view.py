@@ -2,9 +2,10 @@
 
 import pytest
 
+from chief.agent.squad_link import FINISHED_TEXT
 from chief.persistence.tasks import SquadTask, TaskStore
 from chief.squads.service import SquadService
-from chief.squads.text import prompt_block
+from chief.squads.text import SquadError, prompt_block
 from tests.squads.test_service import manager, squads, told, woken
 from tests.squads.test_tasks import task_store
 
@@ -183,3 +184,52 @@ async def test_outsiders_and_removed_members_are_not_charged(
     assert await two.charged_to("web:other", frozenset({"chief"})) is None
     await two.remove("site", "a")
     assert await two.charged_to("web:a", frozenset()) is None
+
+
+@pytest.fixture
+async def job(two: SquadService) -> SquadService:
+    """``site``'s temporary ``web:job`` has finished."""
+    [site, _] = await two.all()
+    await two._store.add_member(site.id, "web:job", made=True, temporary=True)
+    await two._manager.create("web:job", "web")
+    assert not two.temporary("web:job")  # not yet read
+    [site, _] = await two.all()
+    assert two.temporary("web:job") and not two.temporary("web:a")
+    await two._store.finished.finish(site, "web:job", 1.0, [], [])
+    return two
+
+
+@pytest.mark.parametrize("squad_gone", [False, True])
+async def test_a_finished_session_takes_no_turn_text_or_message(
+    job: SquadService, squad_gone: bool
+) -> None:
+    if squad_gone:
+        await job.delete("site")
+    assert await job.stop_text("web:job") == FINISHED_TEXT
+    assert "finished" in (await job.view_only("web:job") or "")
+    for caller, target in (
+        ("web:lead", "web:job"),
+        ("web:other", "web:job"),
+        ("web:job", "web:job"),
+        ("web:job", "web:lead"),
+    ):
+        problem = await job.reach_problem(caller, target)
+        assert problem is not None and "job has finished" in problem
+    assert await job.stop_text("web:a") is None
+
+
+async def test_a_finished_session_is_listed_nowhere_and_takes_no_role(
+    job: SquadService,
+) -> None:
+    listed = {row["thread"] for row in await job._manager.list_sessions()}
+    assert "web:job" not in listed and "web:a" in listed
+    kept = {row["thread"] for row in await job._manager._store.list_sessions()}
+    assert "web:job" in kept  # boot deletes the files of any session not here
+    for change in (
+        job.add("site", "job"),
+        job.set_leader("site", "job"),
+        job.create("new", "job"),
+        job.set_proxy("web:other", "job"),
+    ):
+        with pytest.raises(SquadError, match="has finished"):
+            await change

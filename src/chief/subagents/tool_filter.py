@@ -26,7 +26,7 @@ class ToolFilterError(ValueError):
 
 
 SUBAGENT_NEVER = frozenset(
-    {"spawn_agent", "restart", "update", "squad", "squad_post", "squad_task"}
+    {"spawn_agent", "restart", "update", "squad", "squad_post", "squad_task", "finish"}
 )
 
 

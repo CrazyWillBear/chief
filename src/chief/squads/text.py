@@ -133,6 +133,15 @@ def leader_only(squad: Squad, member: str) -> str:
     )
 
 
+def finished_only(thread_key: str) -> str:
+    """Refuse to reach a session that has finished its one job.
+
+    Args:
+        thread_key: The finished session.
+    """
+    return f"{listed([thread_key])} has finished its job and can only be read"
+
+
 def inside_only(squad: Squad) -> str:
     """Refuse a member that aims outside its squad.
 
@@ -179,6 +188,11 @@ def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
             "member. You work for the leader, and can message only the sessions "
             "in this squad"
         )
+        if thread_key in squad.temporary:
+            role += (
+                ". You are temporary, here for one job: when it is done, call finish "
+                "with your result, and you leave the squad"
+            )
         members = [member for member in squad.members if member != thread_key]
     label = "Members" if leads else "Other members"
     state = (

@@ -121,7 +121,13 @@ class MailStore(SessionSettings):
             mine = woken().where(SquadReaderRow.thread_key == thread_key)
             return await db.scalar(mine.limit(1)) is not None
 
-    async def owes_report(self, member: str, leader: str, report_as: str) -> bool:
+    async def owes_report(
+        self,
+        member: str,
+        leader: str,
+        report_as: str,
+        briefed_by: str | None = None,
+    ) -> bool:
         """Report whether a squad member owes its leader a stop notice.
 
         It does when the member has read something from the leader since the
@@ -134,6 +140,7 @@ class MailStore(SessionSettings):
             member: The member's thread key.
             leader: The squad leader's thread key.
             report_as: The sender a notice for this stop would carry.
+            briefed_by: Another sender whose mail counts as the leader's.
 
         Returns:
             True when a notice is owed.
@@ -141,7 +148,7 @@ class MailStore(SessionSettings):
         async with self._factory() as db:
             mail = await db.scalar(
                 select(func.max(PeerMessageRow.delivered_at)).where(
-                    PeerMessageRow.sender == leader,
+                    PeerMessageRow.sender.in_((leader, briefed_by or leader)),
                     PeerMessageRow.recipient == member,
                 )
             )

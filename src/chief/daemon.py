@@ -22,6 +22,7 @@ from chief.persistence.store import MessageStore
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillsPoller
+from chief.squads.cleanup import FinishedCleanup
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
 from chief.tools.shell.service import ShellService
@@ -72,6 +73,7 @@ class App:
     shell_service: ShellService
     sessions: SessionCommand
     worktrees: Worktrees
+    cleanup: FinishedCleanup
     peers: Peers | None = None
     history: InstanceHistory | None = None
     inflight: InflightLog | None = None
@@ -91,6 +93,7 @@ class App:
             await self.imessage_adapter.start()
         self.cron_service.start()
         self.idle_service.start()
+        self.cleanup.start()
         self.skills_poller.start()
         if self.web_server is not None:
             await self.web_server.start()
@@ -120,6 +123,7 @@ class App:
             await self.web_server.stop()
         await self.cron_service.stop()
         await self.idle_service.stop()
+        await self.cleanup.stop()
         await self.skills_poller.stop()
         if self.peers is not None:
             await self.peers.aclose()

@@ -81,8 +81,8 @@ class HeldSquad(NoSquads):
     def __init__(self, held: set[str]) -> None:
         self.held = held
 
-    async def stopped(self, thread_key: str) -> bool:
-        return thread_key in self.held
+    async def stop_text(self, thread_key: str) -> str | None:
+        return STOPPED_TEXT if thread_key in self.held else None
 
 
 class Charging(NoSquads):

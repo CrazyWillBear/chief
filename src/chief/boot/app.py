@@ -80,6 +80,7 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
+from chief.squads.finish_tool import FinishScope
 from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
@@ -152,7 +153,11 @@ async def _build_agent_core(
         context = ToolContext(thread_key, channel, subagent)
         announce = channel_announcer(dispatcher, audience)
         gated = GatedTools(
-            registry=SubagentScope(registry) if subagent else registry,
+            registry=(
+                SubagentScope(registry)
+                if subagent
+                else FinishScope(registry, lambda: manager.squads.temporary(thread_key))
+            ),
             policy=gate.policy,
             audit=gate.audit,
             context=context,
@@ -346,7 +351,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
-    squads, squad_command, squad_routes, worktrees, sweep_departures = build_squads(
+    squads = build_squads(
         core,
         config,
         factory,
@@ -362,9 +367,11 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         RepoGit(sandbox.wrapper),
         shell_service,
     )
-    commands.register("squad", squad_command.handle)
-    commands.register("proxy", squad_command.proxy)
-    sessions = SessionCommand(core.manager, squads, core.dispatcher, model_aliases)
+    commands.register("squad", squads.command.handle)
+    commands.register("proxy", squads.command.proxy)
+    sessions = SessionCommand(
+        core.manager, squads.service, core.dispatcher, model_aliases
+    )
     commands.register("session", sessions.handle)
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)
@@ -379,7 +386,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         commands,
         gate.approvals,
         broker,
-        squad_routes,
+        squads.routes,
         sandbox.problem,
     )
 
@@ -408,13 +415,14 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         mcp_configs=mcp_configs,
         imessage_adapter=adapters.imessage,
         shell_service=shell_service,
-        worktrees=worktrees,
+        worktrees=squads.worktrees,
+        cleanup=squads.cleanup,
         peers=peers,
         history=history,
         inflight=core.inflight,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),
-            sweep_departures,
+            squads.sweep,
         ),
     )

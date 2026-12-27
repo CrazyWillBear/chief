@@ -529,3 +529,26 @@ async def test_the_limit_and_resume_commands_the_owner_is_told_take_a_quoted_nam
         "squad my site has no spend limit"
     )
     assert await run(command, 'resume "my site"') == "squad my site resumed"
+
+
+async def test_add_can_make_a_temporary_session_and_start_it_on_its_job(
+    command: SquadCommand, squads: SquadService, told: list[tuple[str, str, str]]
+) -> None:
+    await run(command, "new site --members b")
+    reply = await run(command, 'add site job --temporary --message "count the files"')
+    assert reply == "job joined squad site (new session)"
+    [site] = await squads.all()
+    assert site.temporary == {"web:job"}
+    assert told == [("web", "web:job", "count the files")]
+
+
+async def test_a_temporary_session_must_be_new_and_have_a_job(
+    command: SquadCommand, squads: SquadService, manager: SessionManager
+) -> None:
+    await run(command, "new site --members b")
+    reply = await run(command, "add site job --temporary")
+    assert "needs a first message" in reply
+    assert await manager.channel("web:job") is None
+    reply = await run(command, "add site a --temporary --message go")
+    assert "only a new session can be temporary" in reply
+    assert await state(squads) == {"site": ("web:lead", ["web:b"])}

@@ -71,7 +71,18 @@ async def create_led(
 async def introduce(
     send: Send, context: ToolContext, seat: Seat, message: str, done: str
 ) -> str:
-    """Send an added session its first message, if any, and finish the reply."""
+    """Send a session that was just added its first message, if there is one.
+
+    Args:
+        send: Delivers it.
+        context: The calling session.
+        seat: The session added.
+        message: What to send; empty for nothing.
+        done: What to report before how the message went.
+
+    Returns:
+        The tool's reply.
+    """
     if not message:
         return done
     reply = await send(context.thread_key, seat.thread_key, message)
@@ -177,3 +188,22 @@ async def removal_question(
     if await at_limit(squad):
         return partial(squad_cards.remove_at_limit_question, squad, key)
     return None
+
+
+async def remove_member(squads: SquadService, squad: Squad, key: str) -> str:
+    """Take a member out of a squad the caller leads.
+
+    Args:
+        squads: The squad service.
+        squad: The squad.
+        key: The member's thread key.
+
+    Returns:
+        What happened, saying so when the squad went with its last member.
+    """
+    if await squads.remove(squad.name, key):
+        return (
+            f"removed {short_name(key)}; squad {squad.name} had no members "
+            "left, so it is deleted"
+        )
+    return f"removed {short_name(key)} from squad {squad.name}"

@@ -1204,3 +1204,19 @@ async def test_judges_fall_back_to_model_when_typesafe_fails(
     await bus.publish(inbound("urgent?"))
     assert provider.models == ["haiku", "judge-model"]
     assert "urgent?" in wake.messages[0].text
+
+
+async def test_a_sessions_monitors_are_deleted_with_its_wakes(
+    engine: AsyncEngine,
+) -> None:
+    service, _ = make_service(engine, EventBus())
+    for thread in ("web:job", "web:job", "web:other"):
+        await service.create(
+            description="watch",
+            watch_channel="cli",
+            wake_channel="web",
+            wake_thread=thread,
+            predicate=CODE_PREDICATE,
+        )
+    await service.delete_waking("web:job")
+    assert [row.wake_thread for row in await service.list_monitors()] == ["web:other"]

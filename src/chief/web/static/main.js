@@ -1,7 +1,8 @@
 const el = (id) => document.getElementById(id);
 const log = el("log"), scroller = el("scroll"), input = el("input"),
   pop = el("complete");
-const state = {current: null, sessions: [], squads: [], models: [], commands: [],
+const state = {current: null, sessions: [], squads: [], models: [], finished: [],
+  commands: [],
   matches: [], sel: -1};
 const unread = new Set();
 const snippets = {};  /* thread -> last reply preview, shown in the sidebar */
@@ -9,6 +10,8 @@ const snippets = {};  /* thread -> last reply preview, shown in the sidebar */
 /* a group has no core send path (imsg only) — the one view-only case */
 const isGroup = (s) => !!s && s.channel === "imessage" && GROUP_RE.test(s.thread);
 const sessionOf = (tk) => state.sessions.find((s) => s.thread === tk);
+/* a temporary session whose job is done: it can only be read */
+const finishedOf = (tk) => state.finished.find((f) => f.thread === tk);
 const make = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -56,12 +59,15 @@ function ask(title, body, action){
 }
 
 function renderHeader(){
-  const s = sessionOf(state.current), ro = isGroup(s);
+  const s = sessionOf(state.current), done = finishedOf(state.current);
+  const group = isGroup(s), ro = group || !!done;
   el("title").textContent = threadTitle(state.current);
   document.title = threadTitle(state.current) + " \u2013 Chief";
-  el("model").textContent = (s && s.model) || "Default model";
-  el("policy-btn").hidden = !!(s && s.draft);
-  el("readonly").hidden = !ro; el("f").hidden = ro;
+  el("model").textContent = done ? "Finished in " + done.squad
+    : (s && s.model) || "Default model";
+  el("policy-btn").hidden = !!done || !!(s && s.draft);
+  el("readonly").hidden = !group; el("finishedonly").hidden = !done;
+  el("f").hidden = ro;
   input.disabled = ro;
   /* a squad's member: read here, but only slash commands can be sent */
   const leader = s && s.leader;
@@ -83,7 +89,7 @@ const dropEmpty = () => log.querySelector(".empty")?.remove();
 const STARTERS = ["What are you keeping an eye on for me?",
   "Remind me about something tomorrow morning", "What can you do?"];
 function showEmpty(){
-  if (sessionOf(state.current)?.leader) return;  /* nothing to start here */
+  if (sessionOf(state.current)?.leader || finishedOf(state.current)) return;  /* nothing to start here */
   const box = make("div", "empty");
   box.append(make("h2", null, "What do you need?"));
   STARTERS.forEach((text) => {

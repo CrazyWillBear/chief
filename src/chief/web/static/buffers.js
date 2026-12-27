@@ -11,6 +11,7 @@ const PLUS_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
    focus and cut its ripple off */
 const rowOf = {};   /* thread -> its <li> */
 const headOf = {};  /* squad name -> its header <li> */
+const doneOf = {};  /* finished thread -> its <li> */
 
 function chatRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
@@ -48,10 +49,8 @@ function renderRow(s, squad){
   const role = squad ? (member ? "Squad member" : "Squad leader") : "";
   const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
   const sub = [channel, snip && plainSnippet(snip)].filter(Boolean).join(": ");
-  li.classList.toggle("unread", isNew); open.classList.toggle("on", here);
+  li.classList.toggle("unread", isNew); markOpen(open, here);
   li.classList.toggle("member", member); li.draggable = !s.draft;
-  if (here) open.setAttribute("aria-current", "true");
-  else open.removeAttribute("aria-current");
   open.title = s.channel === "web" ? title : s.thread;
   [title, s.draft ? "" : ago(s.last, Date.now()), sub,
     [isNew ? "New messages" : "", role].filter(Boolean).join(". ")]
@@ -82,11 +81,43 @@ function renderBuffers(){
     if (li.classList.contains("squad")) delete headOf[li.dataset.squad];
     else delete rowOf[li.dataset.thread];
   });
-  if (rows.some((li, i) => list.children[i] !== li)){
-    const focused = document.activeElement;  /* moving its row would drop focus */
-    list.replaceChildren(...rows);
-    if (list.contains(focused)) focused.focus({preventScroll: true});
-  }
+  placeRows(list, rows); renderFinished();
+}
+
+/* puts the rows in a list, touching it only when they changed */
+function placeRows(list, rows){
+  if (list.children.length === rows.length
+    && rows.every((li, i) => list.children[i] === li)) return;
+  const focused = document.activeElement;  /* moving its row would drop focus */
+  list.replaceChildren(...rows);
+  if (list.contains(focused)) focused.focus({preventScroll: true});
+}
+
+/* the finished sessions, folded away under the chats: each opens to be read */
+function renderFinished(){
+  const box = el("finished"), [summary, list] = box.children;
+  box.hidden = !state.finished.length;
+  summary.textContent = `Finished (${state.finished.length})`;
+  placeRows(list, state.finished.map((f) => {
+    const li = doneOf[f.thread] ||= finishedRow(f.thread), [open] = li.children;
+    const here = f.thread === state.current;
+    [threadTitle(f.thread), ago(new Date(f.at * 1000).toISOString(), Date.now()), f.squad]
+      .forEach((text, i) => { open.children[i].textContent = text; });
+    markOpen(open, here); return li;
+  }));
+}
+function finishedRow(thread){
+  const li = make("li"), open = make("button", "box open"); open.type = "button";
+  open.append(span("name"), span("when"), span("snippet"));
+  open.onclick = () => switchTo(thread);
+  li.append(open); return li;
+}
+
+/* marks the row of the chat on screen */
+function markOpen(open, here){
+  open.classList.toggle("on", here);
+  if (here) open.setAttribute("aria-current", "true");
+  else open.removeAttribute("aria-current");
 }
 
 async function togglePin(tk){
@@ -132,18 +163,26 @@ const loadSessions = () => sessionsLoad = sessionsLoad.then(fetchSessions, fetch
 /* the chats and the squads; a failed fetch keeps what the sidebar showed */
 async function fetchSessions(){
   const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
-  if (squads){ state.squads = squads.squads; state.models = squads.models; }
+  if (squads){
+    state.squads = squads.squads; state.models = squads.models;
+    state.finished = squads.finished;
+  }
   const rows = fetched || [...state.sessions];
   if (!rows.some((s) => s.thread === "web:main"))
     rows.push({thread: "web:main", channel: "web", model: null, count: 0});
   /* a new chat lives client-side until its first turn stores it */
   const here = sessionOf(state.current);
-  if (here && deletable(here) && !rows.some((x) => x.thread === here.thread))
+  if (here && deletable(here) && !finishedOf(here.thread)
+    && !rows.some((x) => x.thread === here.thread))
     rows.unshift(here);
   state.sessions = rows;
-  if (state.current && sessionOf(state.current)){ renderHeader(); renderBuffers(); }
+  if (sessionOf(state.current) || finishedOf(state.current)){ renderHeader(); renderBuffers(); }
   else switchTo((rows.find((s) => s.channel === "web") || rows[0]).thread);
 }
+
+/* the keys no new chat may have; a finished one's stays taken until it is deleted */
+const takenThreads = () => [...state.sessions, ...state.finished].map((x) => x.thread);
+const threadTaken = (tk) => takenThreads().includes(tk);
 
 el("newbuf").onclick = () => {
   if (!sessionOf(DRAFT))
@@ -154,7 +193,7 @@ el("newbuf").onclick = () => {
 /* the first message names a new chat; returns the thread it is sent to */
 function nameDraft(text){
   const s = sessionOf(state.current); if (!s?.draft) return state.current;
-  s.thread = chatKey(text, state.sessions.map((x) => x.thread));
+  s.thread = chatKey(text, takenThreads());
   const li = rowOf[DRAFT]; delete rowOf[DRAFT];
   if (li){ li.dataset.thread = s.thread; rowOf[s.thread] = li; }
   s.draft = false; s.last = new Date().toISOString();

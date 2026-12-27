@@ -5,8 +5,13 @@ from typing import Any
 from sqlalchemy import delete, func, select, update
 
 from chief.persistence.mail import MailStore, forget_read, mark_read
-from chief.persistence.models import MessageRow, PeerMessageRow, SessionRow
-from chief.persistence.squads import leave
+from chief.persistence.membership import leave
+from chief.persistence.models import (
+    FinishedSessionRow,
+    MessageRow,
+    PeerMessageRow,
+    SessionRow,
+)
 from chief.provider.images import MAIL_ID_KEY
 
 
@@ -178,6 +183,11 @@ class MessageStore(MailStore):
                 .values(proxy=None)
             )
             await leave(db, thread_key)
+            await db.execute(
+                delete(FinishedSessionRow).where(
+                    FinishedSessionRow.thread_key == thread_key
+                )
+            )
             await db.commit()
 
     async def load(self, thread_key: str) -> list[dict[str, Any]]:

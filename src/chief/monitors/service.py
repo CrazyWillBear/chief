@@ -29,7 +29,7 @@ from chief.persistence.db import SessionFactory
 from chief.persistence.models import MonitorRow
 from chief.persistence.store import MessageStore
 from chief.screen import Screen
-from chief.wake_target import RetargetStatus, delete_row, repoint
+from chief.wake_target import RetargetStatus, delete_row, repoint, waking
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +187,15 @@ class MonitorService:
             return False
         self._cursors.forget_monitor(monitor_id)  # sqlite may reuse the id
         return True
+
+    async def delete_waking(self, thread_key: str) -> None:
+        """Delete every monitor that wakes a session.
+
+        Args:
+            thread_key: The session, which is to be woken no more.
+        """
+        for row_id in await waking(self._factory, MonitorRow, thread_key):
+            await self.delete(row_id)
 
     def forget_wake(self, wake_thread: str) -> None:
         """Forget the cursors of monitors that wake a wiped session.

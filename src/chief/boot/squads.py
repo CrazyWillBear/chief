@@ -2,13 +2,14 @@
 
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
 from starlette.routing import Route
 
 from chief.approval_tools import CardOutcomes
-from chief.approvals import ApprovalBroker
+from chief.approvals import ApprovalBroker, Card
 from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
@@ -26,7 +27,10 @@ from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
 from chief.squads.board import Board
 from chief.squads.board_tool import register_squad_post_tool
+from chief.squads.cleanup import FinishedCleanup
 from chief.squads.command import SquadCommand
+from chief.squads.finish_tool import register_finish_tool
+from chief.squads.finishing import Finishing
 from chief.squads.notices import StopNotices
 from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
@@ -44,6 +48,27 @@ from chief.web.squad_routes import build_squad_routes
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class Squads:
+    """What the rest of the boot needs of the squads.
+
+    Attributes:
+        service: The squad service.
+        command: The ``/squad`` and ``/proxy`` commands over it.
+        routes: The web sidebar's routes.
+        worktrees: The squads' worktrees, to start and close with the daemon.
+        cleanup: Deletes finished sessions; to start and stop with the daemon.
+        sweep: Drops departed assignees, for the boot checks.
+    """
+
+    service: SquadService
+    command: SquadCommand
+    routes: list[Route]
+    worktrees: Worktrees
+    cleanup: FinishedCleanup
+    sweep: Callable[[], Awaitable[None]]
+
+
 def build_squads(
     core: Core,
     config: Config,
@@ -59,13 +84,7 @@ def build_squads(
     blocked: Sequence[Path],
     git: RepoGit,
     shells: ShellService,
-) -> tuple[
-    SquadService,
-    SquadCommand,
-    list[Route],
-    Worktrees,
-    Callable[[], Awaitable[None]],
-]:
+) -> Squads:
     """Build the squad service, attach it to the manager, and give agents the tools.
 
     A member's approval cards show in its leader's thread from here on, and its
@@ -75,8 +94,8 @@ def build_squads(
 
     Args:
         core: The core services; its manager, cards and dispatcher follow the
-            squads, and its registry gets the ``squad``, ``squad_post`` and
-            ``squad_task`` tools.
+            squads, and its registry gets the ``squad``, ``squad_post``,
+            ``squad_task`` and ``finish`` tools.
         config: Supplies the owner's handles and the member limit.
         factory: Opens the database the squads live in.
         store: The message store, which keeps the mail stop notices are sent as.
@@ -93,10 +112,7 @@ def build_squads(
         shells: The agents' shells.
 
     Returns:
-        The squad service, the ``/squad`` and ``/proxy`` commands over it, the
-        web sidebar's routes, the squads' worktrees, to start and close with
-        the daemon, and the sweep that drops departed assignees, for the boot
-        checks.
+        What the daemon runs and the rest of the boot uses.
 
     Raises:
         ValueError: If the core has no approval-card path; the tool's risky
@@ -209,6 +225,21 @@ def build_squads(
     routes = build_squad_routes(service, model_aliases)
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
+
+    async def tidy(thread_key: str) -> None:
+        pool.cancel_children(thread_key)
+        await core.cron.delete_waking(thread_key)
+        await core.monitors.delete_waking(thread_key)
+
+    def open_cards(thread_key: str) -> list[Card]:
+        # Parked cards wait for an outcome after they close; asked ones only while open.
+        asked = [c for c in approvals.open_cards() if c.thread_key == thread_key]
+        cards = {card.id: card for card in (*outcomes.waiting(thread_key), *asked)}
+        return [cards[number] for number in sorted(cards)]
+
+    unread = core.manager.has_unread_mail
+    finishing = Finishing(service, squads, router, open_cards, unread, tidy)
+    register_finish_tool(core.registry, finishing)
     stall = StallReminder(
         service,
         squads.tasks,
@@ -219,4 +250,5 @@ def build_squads(
     )
     core.manager.add_on_turn_end(stall.turn_ended)
     command = SquadCommand(service, carded_less, board, stops, tasks)
-    return service, command, routes, worktrees, tasks.sweep
+    cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
+    return Squads(service, command, routes, worktrees, cleanup, tasks.sweep)

@@ -9,15 +9,18 @@ Nothing is sent while the member's squad is stopped.
 """
 
 import logging
+from collections.abc import Sequence
 
 from chief.adapters.base import PEER
 from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
+from chief.approvals import Card
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
+from chief.squads.text import CHIEF
 from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
@@ -80,7 +83,11 @@ class StopNotices:
             return
         reason = "; ".join((["error"] if failed else []) + open_items) or "finished"
         report_as = f"{thread_key} ({reason})" if open_items else thread_key
-        if not await self._store.owes_report(thread_key, squad.leader, report_as):
+        # Chief delivers the job of a temporary session the owner made.
+        briefer = CHIEF if thread_key in squad.temporary else None
+        if not await self._store.owes_report(
+            thread_key, squad.leader, report_as, briefer
+        ):
             return
         channel = await self._manager.channel(squad.leader)
         if channel is None:
@@ -94,19 +101,28 @@ class StopNotices:
         await self._router.deliver(message, channel, render(message, "chief"), PEER)
 
     def _open_items(self, thread_key: str) -> list[str]:
-        items: list[str] = []
         # Read now: a held call the leader has escalated is waiting on the owner.
-        cards = self._outcomes.waiting(thread_key)
-        held = [f"#{card.id}" for card in cards if card.held]
-        asked = [f"#{card.id}" for card in cards if not card.held]
-        if held:
-            items.append("held call " + ", ".join(held))
-        if asked:
-            items.append("waiting for approval " + ", ".join(asked))
+        items = card_items(self._outcomes.waiting(thread_key))
         # Ending ones too: until its result is saved, unread mail can't show it.
         if self._pool.live(thread_key, ending=True):
             items.append("subagents still running")
         return items
+
+
+def card_items(cards: Sequence[Card]) -> list[str]:
+    """Name a session's open cards: its held calls apart from those asked.
+
+    Args:
+        cards: The cards, oldest first.
+    """
+    held = [f"#{card.id}" for card in cards if card.held]
+    asked = [f"#{card.id}" for card in cards if not card.held]
+    items = []
+    if held:
+        items.append("held call " + ", ".join(held))
+    if asked:
+        items.append("waiting for approval " + ", ".join(asked))
+    return items
 
 
 def _body(thread_key: str, reason: str, text: str) -> str:

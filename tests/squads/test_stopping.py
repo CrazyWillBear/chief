@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
+from chief.agent.squad_link import STOPPED_TEXT
 from chief.budget import Budget
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
@@ -63,8 +64,8 @@ async def test_stop_holds_the_squad_and_tells_its_leader(
     squad, changed = await stops.stop("site", "web:lead")
 
     assert (squad.name, changed) == ("site", True)
-    assert await squads.stopped("web:a") is True
-    assert await squads.stopped("web:lead") is False
+    assert await squads.stop_text("web:a") == STOPPED_TEXT
+    assert await squads.stop_text("web:lead") is None
     assert told == [
         (
             "web",
@@ -97,7 +98,7 @@ async def test_no_name_means_the_squad_this_thread_is_in(
     squad, _ = await stops.stop(None, "web:a")
 
     assert squad.name == "site"
-    assert await squads.stopped("web:b") is True
+    assert await squads.stop_text("web:b") == STOPPED_TEXT
 
 
 async def test_no_name_from_a_thread_in_no_squad_is_refused(
@@ -128,7 +129,7 @@ async def test_resume_releases_the_members_wakes_them_and_tells_the_leader(
     _, changed = await stops.resume("site", "web:lead")
 
     assert changed is True
-    assert await squads.stopped("web:a") is False
+    assert await squads.stop_text("web:a") is None
     assert sorted(woken) == [("web", "web:a"), ("web", "web:b")]
     assert told == [
         (
@@ -233,11 +234,11 @@ async def test_a_charge_that_reaches_the_limit_holds_the_squad_and_tells_its_own
     squad, _ = await stops.set_limit("site", 1.0, "web:lead")
 
     await budget.record("web:a", 0.6, squad.key)
-    assert await squads.stopped("web:a") is False
+    assert await squads.stop_text("web:a") is None
 
     await budget.record("web:b", 0.5, squad.key)
-    assert await squads.stopped("web:a") is True
-    assert await squads.stopped("web:lead") is False
+    assert await squads.stop_text("web:a") == STOPPED_TEXT
+    assert await squads.stop_text("web:lead") is None
     assert told == [("web", "web:lead", STOPPED_NOTICE)]
     assert alerts == [
         "Squad site reached its $1.00 limit at $1.10 and was stopped. Raise the "
@@ -258,13 +259,13 @@ async def test_resume_is_refused_while_the_squad_is_at_its_limit(
 
     with pytest.raises(SquadError, match=r"at its \$1.00 limit"):
         await stops.resume("site", "web:lead")
-    assert await squads.stopped("web:a") is True
+    assert await squads.stop_text("web:a") == STOPPED_TEXT
     assert woken == []
 
     await stops.set_limit("site", None, "web:lead")
     _, changed = await stops.resume("site", "web:lead")
     assert changed is True
-    assert await squads.stopped("web:a") is False
+    assert await squads.stop_text("web:a") is None
 
 
 async def test_lowering_the_limit_under_the_spend_holds_the_squad_at_once(
@@ -273,12 +274,12 @@ async def test_lowering_the_limit_under_the_spend_holds_the_squad_at_once(
     await _site(squads)
     squad, _ = await stops.set_limit("site", 5.0, "web:lead")
     await budget.record("web:a", 2.0, squad.key)
-    assert await squads.stopped("web:a") is False
+    assert await squads.stop_text("web:a") is None
 
     _, held = await stops.set_limit("site", 1.0, "web:lead")
 
     assert held is True
-    assert await squads.stopped("web:a") is True
+    assert await squads.stop_text("web:a") == STOPPED_TEXT
     assert len(alerts) == 1
 
 

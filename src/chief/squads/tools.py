@@ -21,6 +21,7 @@ from chief.squads.proxy_text import direct_note
 from chief.squads.report import deletion_report, member_report
 from chief.squads.roster import find, key_in, made_by, squad_of
 from chief.squads.service import SquadService
+from chief.squads.temporary import need_job
 from chief.squads.text import SquadError, SquadFullError, short_name
 from chief.squads.tool import (
     Send,
@@ -28,6 +29,7 @@ from chief.squads.tool import (
     escalate,
     introduce,
     removal_question,
+    remove_member,
     set_repo,
     squad_proxy,
 )
@@ -72,6 +74,7 @@ class SquadTool:
         proxy: str = "",
         path: str = "",
         landing: str = "",
+        temporary: bool = False,
     ) -> str:
         """Run one action; a refused one returns ``error: ...`` instead of raising.
 
@@ -89,22 +92,22 @@ class SquadTool:
             proxy: For proxy: ``on``, ``off`` or a session; empty only reports.
             path: For repo: a folder in the git repo the squad works on.
             landing: For repo: how the squad's work lands.
+            temporary: For add: the new session does one job, then finishes.
 
         Returns:
             What happened, or the refusal.
         """
         if context is None:
             return "error: squad needs a session context"
+        made_with = (model or None, effort or None)
         try:
             if action == "members":
                 return await self._members(context, name)
             if action == "create":
-                return await self._create(
-                    context, name, message, lead_self, model or None, effort or None
-                )
+                return await self._create(context, name, message, lead_self, *made_with)
             if action == "add":
                 return await self._add(
-                    context, name, session, message, model or None, effort or None
+                    context, name, session, message, temporary, *made_with
                 )
             if action == "remove":
                 return await self._remove(context, name, session)
@@ -165,21 +168,25 @@ class SquadTool:
         name: str,
         session: str,
         message: str,
+        temporary: bool,
         model: str | None,
         effort: str | None,
     ) -> str:
         squad = await self._led(context, name, "add or remove sessions")
         if not session:
             raise SquadError("add needs a session")
+        need_job(temporary, message)
+        add = partial(
+            self._squads.add,
+            squad.name,
+            session,
+            model=model,
+            effort=effort,
+            temporary=temporary,
+        )
         before = await self._squads.proxies()
         try:
-            seat = await self._squads.add(
-                squad.name,
-                session,
-                model=model,
-                effort=effort,
-                limit=self._max_members,
-            )
+            seat = await add(limit=self._max_members)
         except SquadFullError as exc:
             question = partial(
                 cards.add_question,
@@ -189,15 +196,14 @@ class SquadTool:
                 message,
                 model,
                 effort,
+                temporary,
             )
             if not await self._approved(context, question):
                 return (
                     f"not added: the owner did not approve going past the limit ({exc})"
                 )
             await self._unchanged(context, squad)
-            seat = await self._squads.add(
-                squad.name, session, model=model, effort=effort
-            )
+            seat = await add()
         done = f"added {short_name(seat.thread_key)} to squad {squad.name}"
         done += direct_note(before, await self._squads.proxies())
         return await introduce(self._send, context, seat, message, done)
@@ -216,12 +222,7 @@ class SquadTool:
                     f"{short_name(key)} from squad {squad.name}"
                 )
             await self._unchanged(context, squad)
-        if await self._squads.remove(squad.name, key):
-            return (
-                f"removed {short_name(key)}; squad {squad.name} had no members "
-                "left, so it is deleted"
-            )
-        return f"removed {short_name(key)} from squad {squad.name}"
+        return await remove_member(self._squads, squad, key)
 
     async def _delete(self, context: ToolContext, name: str) -> str:
         squad = await self._led(context, name, "delete it")

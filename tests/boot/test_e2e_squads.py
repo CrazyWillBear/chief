@@ -4,6 +4,7 @@ stubbed. Opt-in: marked ``browser`` like the cockpit tests.
 """
 
 import re
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from chief.boot.app import App, build_app
 from chief.config import Config
 from chief.persistence.squads import SquadStore
 from tests.boot.browser import PASSWORD, free_port, login, wait_served
-from tests.fakes import FakeProvider
+from tests.fakes import FakeProvider, text_turn, tool_turn
 
 pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
 
@@ -506,3 +507,63 @@ async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
     await page.locator("#policy-btn").click()
     await expect(page.locator("#policy")).to_be_visible()
     await expect(through).not_to_be_visible()
+
+
+async def test_a_temporary_session_needs_a_job_and_then_shows_as_finished(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider = app.cleanup._manager._provider
+    assert isinstance(provider, FakeProvider)
+    provider.route("You are temporary", [tool_turn("finish", {"result": "42 files"})])
+    provider.route("Your role: leader", [text_turn("noted")])
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#finished")).not_to_be_visible()
+
+    await _squad(page, "crew").locator(".add").click()
+    dialog = page.locator("#squad-ask")
+    await dialog.get_by_label("Name").fill("job")
+    await dialog.get_by_label("Temporary").check()
+    await dialog.locator("#sq-ok").click()
+    await expect(dialog).to_be_visible()  # no job yet
+    await dialog.get_by_label("First message").fill("count the files")
+    await dialog.locator("#sq-ok").click()
+
+    finished = page.locator("#finished")
+    await expect(finished.locator("summary")).to_have_text("Finished (1)")
+    await expect(page.locator("#buflist li", has_text="job")).to_have_count(0)
+    await finished.locator("summary").click()
+    await expect(finished.locator("li")).to_contain_text("crew")
+    await finished.locator("li .open").click()
+    await expect(page.locator("#title")).to_have_text("job")
+    await expect(page.locator("#log")).to_contain_text("count the files")
+    await expect(page.locator("#finishedonly")).to_be_visible()
+    await expect(page.locator("#f")).not_to_be_visible()
+
+    # The sidebar reloads around the open chat: it stays open, and stays apart.
+    await page.evaluate("() => loadSessions()")
+    await expect(page.locator("#title")).to_have_text("job")
+    await expect(page.locator("#buflist li", has_text="job")).to_have_count(0)
+    await _row(page, "beta").locator(".open").click()
+    await expect(page.locator("#f")).to_be_visible()
+
+
+async def test_a_chat_open_while_it_finishes_turns_read_only_in_place(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#title")).to_have_text("alpha")
+
+    [crew] = await _squads(app).all()
+    await app.cleanup._finished.finish(crew, "web:alpha", time.time(), [], [])
+
+    await expect(page.locator("#finishedonly")).to_be_visible()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await expect(page.locator("#finished summary")).to_have_text("Finished (1)")
+    await expect(page.locator("#buflist li", has_text="alpha")).to_have_count(0)

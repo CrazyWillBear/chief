@@ -35,14 +35,14 @@ under the file-length cap):
 |---|---|
 | `GET /` | login page or chat page |
 | `POST /login` | sets cookie, 303 to `/` |
-| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 409 with the reason when the thread is a squad's member and the text isn't a command |
+| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
-| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null |
+| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; finished sessions are left out |
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
-| `GET /squads` | the squads and the model list: `{models, squads: [{name, leader, members, made}]}` |
+| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{name, leader, members, made}], finished: [{thread, squad, at}]}`, `at` in epoch seconds |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it |
-| `POST /squads/add` | `{squad, session, model?, effort?}`: add a session as a member, creating it if new |
+| `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
 | `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it |
@@ -92,6 +92,11 @@ notice says why. Dragging a leader out, or deleting its chat, opens a dialog:
 promote a member (only when one is left), create a new leader, or delete the squad.
 Every squad change broadcasts a `squads` frame, and the page reloads the list on it
 and on reconnect.
+
+A squad's `+` dialog can make the new session temporary, which needs a first message.
+Finished sessions leave the list for a folded "Finished" one under it, newest first,
+each labelled with its squad. One opens read-only: its input is hidden and a note says
+when it goes. A finished chat's name stays taken until it is deleted.
 
 Client side: a chat from another channel names it under the title. A `×` delete
 control appears **only** for web chats that aren't `web:main`. `Alt+1..9` opens
@@ -570,9 +575,8 @@ pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
 refuses a bad `tool_profiles` at boot).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
-`squad_post`, `squad_task`) before consulting the filters**, so a subagent can never
-spawn further subagents, restart the daemon, act for its parent in a squad or post or
-change its task board,
+`squad_post`, `squad_task`, `finish`) before consulting the filters**, so a subagent can never
+spawn further subagents, restart the daemon, act for its parent in a squad, post, change its task board or finish its job,
 even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
@@ -719,11 +723,12 @@ tools are registered).
   leader. `Dispatcher._command` enforces it after the slash commands, so those still
   work and a skill does not, on every channel and on a boot replay; `try_inject`
   refuses an interrupt, and `/send` answers 409. Monitor, schedule and mail wakes
-  still run a member's turns.
+  still run a member's turns. A finished session is refused the same way.
 - `reach_problem(caller, target, wipes=False)`: a member reaches only its own squad,
   an outside session reaches a squad only through its leader, and a leader reaches
   anyone. `PeerRouter.send` applies it to messages, and the `schedule` and `monitor`
-  tools to the session a new or retargeted wake aims at. With `wipes` (the `session`
+  tools to the session a new or retargeted wake aims at. A finished session reaches nobody
+  and nobody reaches it. With `wipes` (the `session`
   tool's `delete` and `clear`, and a `fresh` schedule) only the squad's leader may.
   Subagents still message only their parent, and chief's own mail
   (`PeerRouter.deliver`) is not scoped.
@@ -781,7 +786,7 @@ the next one asks the owner. `squads.max_concurrent` caps member turns running a
 across all members. A member's turn takes it in place of the global session cap, so
 the owner's turns never wait on it. `squads.max_subagents` caps member subagent turns
 running at once across all members, and one member holds at most `MEMBER_SUBAGENTS`
-(3) of them. No subagent is offered `squad`, `squad_post` or `squad_task`.
+(3) of them. No subagent is offered `squad`, `squad_post`, `squad_task` or a squad's `finish`.
 
 From a shell, `chief squad <words>` and `chief session <words>` send the same words
 as `/squad` and `/session` to the running daemon over its socket, and print the
@@ -865,6 +870,33 @@ too long to post. Each squad session's `<squad>` section names it. It is named b
 squad's `key`, so a rename leaves it alone, and it stays when the squad is deleted. A
 squad session writes there with no card and no judge ([SECURITY.md](./SECURITY.md)).
 
+### Temporary sessions
+
+A temporary session joins a squad to do one job, hands over the result and is gone.
+The leader makes one with `squad` `action=add`, `temporary` and a `message`; the owner
+with `/squad add <squad> <name> --temporary --message <text>` or the page. It must be a
+new session, and it counts toward `squads.max_members` until it finishes.
+
+- **`finish(result)`** (`finish_tool.py`) is offered only to it, never to another member,
+  a chat outside squads or a subagent (`FinishScope`), and must be called alone in its
+  message. `Finishing` (`finishing.py`) refuses while one of its cards is open or a call
+  is held, and names which, and while it has unread mail, which it then reads first.
+- **One commit** stores the `finished_sessions` row, takes it out of the squad, marks its
+  open tasks done with the result, and saves the leader's mail and the mail to whoever
+  waited on them. So a death leaves either a member still at work, which boot resumes, or
+  a finished session whose unread result boot delivers; the job never runs twice.
+- **One message.** The leader gets the result as that mail and no stop notice for it. One
+  that stops without finishing is still a member, and its leader hears of the stop.
+- **After it.** The leader is woken, its subagents are cancelled and the schedules and
+  monitors that would wake it deleted, all before the worktree sync, since git can be
+  slow. Its worktree follows the usual rule: removed when clean and merged, else
+  kept and the leader told where. `SessionManager.stop_text` ends its running turn with no
+  further model call and answers any later one with `FINISHED_TEXT`.
+- **Seven days later** `FinishedCleanup` (`cleanup.py`, an hourly `Periodic` loop) deletes
+  the chat; one that is busy waits for the next pass. Each pass also repeats the tidying
+  above, for a death right after the commit. Until then the chat can be read, even when
+  the squad is gone, and `/prune` leaves it alone.
+
 ### Proxies
 
 A session can reach the owner through another one, its proxy, so the owner can run
@@ -875,7 +907,7 @@ of `SquadService`, holds the rules:
 - Only a web chat that is no squad's member can have one. A proxy is an owner-only `web`
   or `imessage` thread, no member, and has no proxy itself, so there is one hop at most.
 - A session that joins a squad as a member loses its proxy in the same commit
-  (`_join` in `persistence/squads.py`), and the reply says so. One that others use as
+  (`join` in `persistence/membership.py`), and the reply says so. One that others use as
   their proxy can't become a member; a replaced leader that is one leaves instead.
 - Deleting the proxy clears the setting in the same commit, and `deleting` then tells the
   owner which sessions are direct again.

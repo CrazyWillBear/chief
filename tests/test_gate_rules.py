@@ -53,6 +53,7 @@ def test_housekeeping_and_exa_are_outright(tmp_path: Path) -> None:
         "squad",
         "squad_post",
         "squad_task",
+        "finish",
         "mcp_exa_web_search_exa",
     ):
         assert rules.allowed_outright(_call(name)), name

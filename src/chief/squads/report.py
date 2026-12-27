@@ -76,3 +76,14 @@ def _state(thread: str, manager: SessionManager, approvals: ApprovalBroker) -> s
     if session.current_tool is None:
         return "working"
     return f"working, running {session.current_tool}"
+
+
+def squad_line(squad: Squad) -> str:
+    """Describe a squad in one line of the owner's list.
+
+    Args:
+        squad: The squad.
+    """
+    members = ", ".join(map(short_name, squad.members)) or "none yet"
+    name = f"{squad.name} (stopped)" if squad.stopped else squad.name
+    return f"squad {name}: led by {short_name(squad.leader)}; members: {members}"
