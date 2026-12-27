@@ -866,21 +866,21 @@ member, from `chief` or from the owner opened, so its ordinary chat is not charg
 stop notice and a finished member's result carry their squad's key
 (`peer_messages.squad_key`), so the turn they open is charged too, unless that squad is
 gone. A subagent of a member is charged to its squad, but a leader's subagents are not.
-Spend is keyed by the squad's id and creation time, so a squad deleted and made again starts
-from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call reported no
-cost (an OAuth-proxy backend, say). `/squad list` shows `spent $X.XX` against its limit
-or `no limit`. `/squad limit <squad> <usd|off>` is owner-only: the leader agent cannot
-set or clear it. A limit the spend already reaches holds the squad at once, and a
-charge that brings it to the limit holds it through `SquadStops.charged`: the leader is
-told as for a stop, and the owner gets one notice on the primary channel, only when the
-squad was not already stopped. Raising the limit does not resume; `/squad resume` is
-refused while the spend is at or over it. While the squad is at its limit, removing a
-member asks the owner first: once out, its calls no longer count toward the squad. The
-owner notice is recorded through `Dispatcher.post_notice`, which waits for the
-primary's running turn (a turn parked on a card holds the thread's lock), so the notice
-follows that turn. Only when the thread still holds an unanswered tool call is it sent
-live but not recorded (`Dispatcher.send_notice`); a failed send is logged, not retried.
-The monthly budget still counts every call once, member or not.
+Spend is keyed by the squad's id and creation time, so a squad deleted and made again
+starts from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call
+reported no cost (an OAuth-proxy backend, say). `/squad list` shows `spent $X.XX`
+against its limit or `no limit`. `/squad limit <squad> <usd|off>` is owner-only: the
+leader agent cannot set or clear it. A limit the spend already reaches holds the squad
+at once, and a charge that brings it to the limit holds it through `SquadStops.charged`:
+the leader is told as for a stop, and the owner gets one notice on the primary channel,
+only when the squad was not already stopped. Raising the limit does not resume; `/squad
+resume` is refused while the spend is at or over it. While the squad is at its limit,
+removing a member asks the owner first: once out, its calls no longer count toward the
+squad. The owner notice is recorded through `Dispatcher.post_notice`, which waits for
+the primary's running turn (a turn parked on a card holds the thread's lock), so the
+notice follows that turn. Only when the thread still holds an unanswered tool call is it
+sent live but not recorded (`Dispatcher.send_notice`); a failed send is logged, not
+retried. The monthly budget still counts every call once, member or not.
 
 ### The squad board
 
