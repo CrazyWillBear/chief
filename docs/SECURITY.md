@@ -133,6 +133,7 @@ path the shell can write and then opens it must do the same, resolving with
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `schedule` / `session` /
    `monitor`, `squad` (whose `escalate` only raises an owner card), `squad_post`,
+   `squad_task` (its wakes are `lead`, its results `peer`: SUBSYSTEMS.md, the task board),
    the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
@@ -612,6 +613,14 @@ Only an owner's message may use `/squad post`, whose posts carry the owner's aut
 every session in the squad; the same text in a schedule or a session's message posts nothing. A
 session posts only to its own squad's board. Any session's files in the shared folder
 may relay outside text, and reading one gives it no authority.
+
+**The task board** (`squads/tasks.py`) follows the same rules. `squad_task` runs with no
+card, like `squad_post`. A member can change only the status and result of its own
+task, so it cannot assign work or retitle it. A task's wake is the leader's go, so it is
+stored as `lead`, and the judge reads it as the leader's request for that task only
+("What `lead` can and cannot do"). A member's result, and the results a woken assignee
+reads, are stored as `peer`, which can approve nothing. An owner's change reaches the
+leader as `system`.
 
 A message to a session is stored before it is delivered: the `peer_messages` table
 holds its rendered text and the sender label the transcript will carry, both set

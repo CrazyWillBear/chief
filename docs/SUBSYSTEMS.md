@@ -566,8 +566,9 @@ pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
 refuses a bad `tool_profiles` at boot).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
-`squad_post`) before consulting the filters**, so a subagent can never spawn further
-subagents, restart the daemon, act for its parent in a squad or post on its board,
+`squad_post`, `squad_task`) before consulting the filters**, so a subagent can never
+spawn further subagents, restart the daemon, act for its parent in a squad or post or
+change its task board,
 even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
@@ -730,7 +731,7 @@ the next one asks the owner. `squads.max_concurrent` caps member turns running a
 across all members. A member's turn takes it in place of the global session cap, so
 the owner's turns never wait on it. `squads.max_subagents` caps member subagent turns
 running at once across all members, and one member holds at most `MEMBER_SUBAGENTS`
-(3) of them. No subagent is offered `squad` or `squad_post`.
+(3) of them. No subagent is offered `squad`, `squad_post` or `squad_task`.
 
 ### The squad board
 
@@ -763,3 +764,40 @@ board and what is unread; deleting the squad deletes the board.
 too long to post. Each squad session's `<squad>` section names it. It is named by the
 squad's `key`, so a rename leaves it alone, and it stays when the squad is deleted. A
 squad session writes there with no card and no judge ([SECURITY.md](./SECURITY.md)).
+
+### The task board
+
+A squad may keep a task board; a squad that never creates a task behaves as before.
+`TaskBoard` (`squads/tasks.py`) runs it, `task_rules.py` holds the rules as pure
+functions, `task_text.py` writes every reply and mail, `task_tool.py` is the
+`squad_task` tool (`list`, `create`, `update`) and `task_command.py` is `/squad tasks`
+for the owner. A task is a row in `squad_tasks` (`persistence/tasks.py`), saved in the
+same commit as the mail its change causes.
+
+- **Who changes what.** The leader and the owner create, edit, assign and cancel, and
+  may set any status but `waiting`, which only code sets. A member may change only the
+  `status` (`in_progress` or `done`) and `result` of a task assigned to it, and `done`
+  needs a result. Nobody claims a task, and the leader cannot be assigned.
+- **Assigning means go.** Each assignee of a live task (`todo` or `in_progress`) is woken
+  once, when the task becomes live.
+- **Dependencies delay the go.** A task with an unfinished dependency is `waiting` and
+  wakes nobody. When its last dependency is done it becomes `todo` and its assignees are
+  woken, each with the dependencies' results. A cancelled dependency leaves the task
+  `waiting`, and the reply says so. A cycle, an unknown dependency and an assignee outside
+  the squad are refused.
+- **Mail.** A wake is `lead`, since it is the leader's go. A member's finished result is
+  `peer` to the leader, and wakes the leader. The results a woken assignee reads are
+  `peer` from the board. An owner's change reaches the leader as a `system` message.
+- **Departures.** After every squad change, and at boot, `TaskBoard.sweep` drops an
+  assignee who has left the squad and sends the leader a `system` notice. An in-progress
+  task left with no assignee goes back to `todo`. A failure is logged, not raised,
+  because the membership change is already saved.
+- **The stall reminder** (`squads/stall.py`). When a turn in a squad ends while a task is
+  still open, the leader gets one `system` message listing the open tasks, provided
+  nothing in the squad is running, no member has mail waiting or subagents, and no owner
+  card waits on a member. A change to the board clears the flag, so the next reminder
+  waits for one.
+- **The prompt.** Each turn a session's `<squad>` section names its open tasks, so a
+  compacted member still sees its task.
+- **Restart.** A task's row and its mail are one commit. A crash after it leaves the wake
+  unread, and boot delivers it once.
