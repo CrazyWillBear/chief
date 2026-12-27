@@ -13,7 +13,7 @@ from chief.card_surface import Tell
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads.roster import find, squad_of
 from chief.squads.seats import Wake, wake_held
-from chief.squads.text import SquadError
+from chief.squads.text import SquadError, as_argument
 
 
 class SquadStops:
@@ -79,11 +79,10 @@ class SquadStops:
                 must be raised or cleared first.
         """
         squad = await self._pick(name, thread_key)
-        limit = squad.limit_usd
-        if limit is not None and (await self.spend(squad)).spent >= limit:
+        if await self.at_limit(squad):
             raise SquadError(
-                f"squad {squad.name} is at its ${limit:.2f} limit: raise it with "
-                f"/squad limit {squad.name} <usd|off> first"
+                f"squad {squad.name} is at its ${squad.limit_usd:.2f} limit: raise it "
+                f"with /squad limit {as_argument(squad.name)} <usd|off> first"
             )
         changed = squad.stopped
         if changed:
@@ -121,6 +120,11 @@ class SquadStops:
         """Total what the squad's calls have cost, for ``/squad list``."""
         return await self._budget.squad_spend(squad.key)
 
+    async def at_limit(self, squad: Squad) -> bool:
+        """Whether the squad has a limit and its spend has reached it."""
+        limit = squad.limit_usd
+        return limit is not None and (await self.spend(squad)).spent >= limit
+
     async def charged(self, key: str) -> None:
         """Hold a squad that a charge has just brought to its limit.
 
@@ -139,10 +143,11 @@ class SquadStops:
         spent = (await self.spend(squad)).spent
         if spent < limit or not await self._hold(squad):
             return False
+        name = as_argument(squad.name)
         self._alert(
             f"Squad {squad.name} reached its ${limit:.2f} limit at ${spent:.2f} and "
-            f"was stopped. Raise the limit with /squad limit {squad.name} <usd|off>, "
-            f"then /squad resume {squad.name}."
+            f"was stopped. Raise the limit with /squad limit {name} <usd|off>, "
+            f"then /squad resume {name}."
         )
         return True
 

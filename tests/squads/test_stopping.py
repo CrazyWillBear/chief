@@ -295,3 +295,24 @@ async def test_a_charge_to_a_squad_deleted_meanwhile_holds_nothing(
     await budget.record("web:a", 5.0, squad.key)
 
     assert alerts == []
+
+
+async def test_the_owner_is_told_to_quote_a_squad_name_with_a_space(
+    squads: SquadService, stops: SquadStops, budget: Budget, alerts: list[str]
+) -> None:
+    await squads.create("my site", "lead")
+    await squads.add("my site", "a")
+    squad, _ = await stops.set_limit("my site", 1.0, "web:lead")
+
+    await budget.record("web:a", 1.0, squad.key)
+
+    assert alerts == [
+        'Squad my site reached its $1.00 limit at $1.00 and was stopped. Raise the '
+        'limit with /squad limit "my site" <usd|off>, then /squad resume "my site".'
+    ]
+    with pytest.raises(SquadError) as refused:
+        await stops.resume("my site", "web:lead")
+    assert str(refused.value) == (
+        'squad my site is at its $1.00 limit: raise it with /squad limit "my site" '
+        "<usd|off> first"
+    )
