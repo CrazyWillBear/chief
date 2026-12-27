@@ -672,12 +672,24 @@ async def test_run_turn_commits_but_does_not_fire_restart(
     assert events.count("restart") == 1
 
 
-async def test_get_or_create_returns_the_same_session(store: MessageStore) -> None:
-    provider = FakeProvider([])
+async def test_a_burst_of_first_messages_shares_one_session(
+    store: MessageStore,
+) -> None:
+    """Two sessions on one thread would each hold half the conversation."""
+    count = 10
+    provider = FakeProvider([text_turn(f"reply {n}") for n in range(count)])
     manager = make_manager(provider, store)
-    a = await manager.get_or_create("cli:t", "cli")
-    b = await manager.get_or_create("cli:t", "cli")
-    assert a is b
+
+    async def message(n: int) -> None:
+        session = await manager.get_or_create("cli:new", "cli")
+        await session.run_turn(f"message {n}", noop_delta, sender="owner")
+
+    await asyncio.gather(*(message(n) for n in range(count)))
+    saved = await store.load("cli:new")
+    # Every exchange is whole, and the last call saw all the others.
+    assert [m["role"] for m in saved] == ["user", "assistant"] * count
+    assert {m["content"] for m in saved[::2]} == {f"message {n}" for n in range(count)}
+    assert len(provider.calls[-1]) == 2 * count  # the system message, and no reply
 
 
 async def test_delete_refuses_and_preserves_a_busy_thread(store: MessageStore) -> None:
