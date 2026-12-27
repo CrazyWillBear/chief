@@ -207,3 +207,17 @@ async def test_a_card_shown_elsewhere_is_answered_there_and_only_there() -> None
     assert broker.answer_card("web:lead", "member a: sure?", "yes") is True
     assert await card.future == Answer(Approval.ONCE)
     assert await second.future == Answer(Approval.ONCE)
+
+
+async def test_approvals_command_says_where_a_card_shown_elsewhere_is_answered() -> (
+    None
+):
+    from chief.adapters.base import Message
+    from chief.approvals_command import approvals_command
+
+    broker = ApprovalBroker()
+    card = await broker.park("web:a", lambda n: "Run it?", send)
+    card.shown_in = "web:lead"
+    owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
+    out = await approvals_command(broker)("", owner)
+    assert "#1 web:a (answer in web:lead) · 0m · Run it?" in out

@@ -30,7 +30,9 @@ def approvals_command(broker: ApprovalBroker) -> CommandHandler:
             hours, minutes = divmod(int(now - card.opened) // 60, 60)
             age = f"{hours}h {minutes}m" if hours else f"{minutes}m"
             first = card.question.strip().splitlines()[0][:120]
-            lines.append(f"#{card.id} {card.thread_key} · {age} · {first}")
+            moved = card.shown_in != card.thread_key
+            where = f" (answer in {card.shown_in})" if moved else ""
+            lines.append(f"#{card.id} {card.thread_key}{where} · {age} · {first}")
         lines.append("answer in that card's thread: yes N / no N")
         return "\n".join(lines)
 
