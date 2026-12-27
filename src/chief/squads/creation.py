@@ -38,8 +38,8 @@ class SquadCreation(SquadProxies):
             member: A session to join it, created if it doesn't exist.
             proxy: The thread, as (thread key, channel), to speak to the owner
                 for the leader; ignored if it may not be a proxy.
-            origin: The thread whose session asked for a squad led by another; a
-                package may start the squad on that chat's setting.
+            origin: The thread whose session asked for the squad; a package may
+                start the squad on that chat's setting.
 
         Returns:
             The new squad.

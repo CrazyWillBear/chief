@@ -254,6 +254,30 @@ async def test_a_leader_change_keeps_the_setting_the_squad_started_with(
         assert box.asked == [] and len(cards(box.app)) == 1
 
 
+@pytest.mark.parametrize("pin, other", [("off", "on"), ("on", "off")])
+async def test_a_squad_its_maker_leads_keeps_its_setting_through_a_leader_change(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pin: str,
+    other: str,
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("stopped")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        create = {"action": "create", "name": "shop", "lead_self": True}
+        box.provider.route("BOSS-GO", [tool_turn("squad", create), text_turn("made")])
+        for thread, word in (("web:boss", pin), ("web:next", other)):
+            await box.app.store.ensure_session(thread, "web")
+            await on_web(box.app, f"/auto-mode-this-session {word}", thread)
+        await box.app.dispatcher.handle(owner("web", "web:boss", "BOSS-GO"))
+        # Before any call the package would have to decide.
+        await on_web(box.app, "/squad leader shop next")
+        await box.ticks.wait("web:next")
+        assert box.target.exists() is (pin == "on")
+        assert len(box.asked) == (pin == "on")
+        assert len(cards(box.app)) == (pin == "off")
+
+
 async def test_a_new_squad_warns_without_the_package(
     tmp_path: Path, sock_path: Path
 ) -> None:

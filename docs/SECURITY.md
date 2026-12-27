@@ -277,7 +277,7 @@ cannot loosen the safety floor.
 A squad has one setting for its leader, members and their subagents, stored under the
 squad and set only in the leader's thread. It starts on, so a team can work without a
 card per step, unless the owner had already pinned the leader's chat off. When an agent
-makes the squad with a new leader (`squad create`), the pin that counts is the one on
+makes the squad (`squad create`), whoever leads it, the pin that counts is the one on
 the agent's chat (`squads.origin`); a chat already in a squad cannot make one. The
 setting is copied to the squad once, as it is made, so a later change of leader or of
 that chat's pin never changes it. If that copy fails, or chief stops between saving the

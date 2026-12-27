@@ -57,8 +57,8 @@ class SquadSeat:
             new leader: what a package stores a squad's setting under.
         name: Its name now.
         leader: The leading thread's key now.
-        origin: The thread whose session made the squad for a new leader to lead;
-            None when the owner made it or the session leads it itself.
+        origin: The thread whose session made the squad, to lead itself or for a
+            new leader; None when no session did.
     """
 
     key: str

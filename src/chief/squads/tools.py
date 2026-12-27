@@ -151,7 +151,10 @@ class SquadTool:
                 channel=context.channel,
                 model=model,
                 effort=effort,
+                origin=context.thread_key,
             )
+            # Settles its auto mode now, as create_led does: its leader may change.
+            await self._covered(made.leader)
             return f"created squad {made.name}; you lead it"
         if not message:
             raise SquadError("create needs a message for the new leader")

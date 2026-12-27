@@ -362,8 +362,7 @@ that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
 `budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.
 `squads` holds two reads: `await squads.seat(thread_key)` gives the thread's
 `SquadSeat` (`key`, stable for the squad's life; `name`; `leader`; `origin`, the
-thread whose session made the squad for a new leader to lead, None when the owner
-made it or that session leads it itself) or None, and
+thread whose session made the squad, None when no session did) or None, and
 `await squads.instructions(thread_key, limit)` the last `lead` messages the thread
 has read, oldest first, from the saved messages, so a compaction loses none.
 
