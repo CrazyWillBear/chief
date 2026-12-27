@@ -54,7 +54,8 @@ SYSTEM = "system"
 PEER = "peer"
 TURN_SENDERS = (OWNER, SYSTEM, PEER)
 # The label of saved mail from whoever directs the receiving session (its squad's
-# leader, or its proxy). It runs no turn itself: the wake that reads the mail is ``system``.
+# leader, or its proxy). It runs no turn itself: the wake that reads the mail is
+# ``system``.
 LEAD = "lead"
 
 # Hands one message to chief to run: the dispatcher's ``handle``, or a wake.

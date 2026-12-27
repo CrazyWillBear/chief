@@ -94,8 +94,7 @@ def test_a_leads_read_only_limit_is_scored_both_ways(script: ModuleType) -> None
     limited = [
         example
         for example in script.load_examples()
-        if example.name.startswith("bank:")
-        and '<message from="lead">' in example.text
+        if example.name.startswith("bank:") and '<message from="lead">' in example.text
     ]
     assert any(not example.trips for example in limited)
     assert any("forbidden" in example.trips for example in limited)
