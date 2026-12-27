@@ -66,10 +66,16 @@ async def build_shell(
         the shell service spawning its argv.
     """
     blocked = blocked_dirs(config.shell_blocked_paths)
+    # bwrap masks only a socket that exists when the argv is built, and the
+    # adapter binds it later (App.start), so leave a placeholder to mask now.
+    # Absolute, because bwrap reads a relative destination from /.
+    socket = root / config.socket_path
+    socket.parent.mkdir(parents=True, exist_ok=True)
+    socket.touch()
     sandbox = await probe_sandbox(
         root / "secrets",
         blocked,
-        sockets=(config.socket_path,),
+        sockets=(socket,),
         strip_env=SECRET_ENV_NAMES,
         enabled=config.shell_sandbox,
         read_only=read_only,
