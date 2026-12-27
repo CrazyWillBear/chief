@@ -134,14 +134,19 @@ preceded by a `{role: thinking, text}` row when the message stored reasoning
 (sent inline, so a reasoning model's rows do grow with its thinking). System
 prompts and empty turns drop out.
 
-Client side, a run of tool calls and thinking renders as one collapsed
-activity group labelled with the latest call's name. The transcript re-renders
-from `/history` only on a buffer switch, an SSE reconnect, or a command answer
-while idle (`/clear`, `/compact` rewrite what is stored) — never per frame. A
-slash command and its answer are never stored, so the client keeps them as
-client-only rows marked "not saved", anchored by stored-row count and
-re-placed after each re-render (dropped once the transcript shrinks past
-them). `find_tool_call` looks
+Client side, a run of tool calls and thinking renders as one folded line saying
+what was done ("Read a file, ran 2 commands"); it opens into its steps, and each
+step into its arguments and result. The transcript on screen is a copy of
+`/history`: the client subscribes to `/events` first and loads history once the
+stream is open, holding frames back until it is painted, and compares the two
+again after every turn's tick, repainting only when they differ. `/events` opens a
+thread's stream with a `status` frame (is a turn running?) and repeats it when
+quiet; a client that hears nothing for several beats reconnects. A slash command,
+its answer, and an error or notice are never stored, so the client keeps them as
+client-only rows, anchored by stored-row count and re-placed after each repaint
+(dropped once the transcript shrinks past them). `uv run python -m
+tests.web.preview` serves the UI on scripted data, with no daemon or model.
+`find_tool_call` looks
 up one call's args + result on demand for `GET /history/tool`; a result that
 hasn't landed yet (call committed, its tool-role message not — mid-turn, or a
 crash `SessionManager` hasn't repaired yet) reports `pending`, and a call id

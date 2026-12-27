@@ -1,63 +1,105 @@
-
 const el = (id) => document.getElementById(id);
-const log = el("log"), input = el("input"), pop = el("complete");
+const log = el("log"), scroller = el("scroll"), input = el("input"),
+  pop = el("complete");
 const state = {current: null, sessions: [], commands: [], matches: [], sel: -1};
 const unread = new Set();
 const snippets = {};  /* thread -> last reply preview, shown in the sidebar */
-let live = null, liveText = "";  /* streaming reply's body + its raw text */
 
-const bare = (tk) => tk.startsWith("web:") ? tk.slice(4) : null;
-const label = (tk) => bare(tk) ?? tk;
-const GROUP_RE = /^[0-9a-f]{32}$/i;
 /* a group has no core send path (imsg only) — the one view-only case */
 const isGroup = (s) => !!s && s.channel === "imessage" && GROUP_RE.test(s.thread);
-const span = (cls, text) => {
-  const s = document.createElement("span");
-  if (cls) s.className = cls;
-  if (text != null) s.textContent = text;
-  return s;
+const sessionOf = (tk) => state.sessions.find((s) => s.thread === tk);
+const make = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
 };
-async function getJSON(url){ const r = await fetch(url);
-  return r.ok ? r.json() : null; }
+const span = (cls, text) => make("span", cls, text);
 
-/* a short-lived line above the prompt: failures the owner must see */
+/* null on any failure; an expired login goes back to the login page */
+async function getJSON(url){
+  try {
+    const r = await fetch(url);
+    if (r.status === 401) location.reload();
+    return r.ok ? await r.json() : null;
+  } catch (err) { return null; }
+}
+
+/* the failure text, or null when the POST was accepted */
+async function postJSON(url, body){
+  try {
+    const r = await fetch(url, {method: "POST",
+      headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    return r.ok ? null : (await r.text()) || "server error";
+  } catch (err) { return "can't reach chief"; }
+}
+
+/* a short-lived line above the composer: failures the owner must see */
 let toastTimer = null;
 function notice(text, kind){
   const t = el("toast"); t.textContent = text; t.className = kind || "";
   t.hidden = false; clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
 }
 
-function setStatus(tk){
-  const s = state.sessions.find((x) => x.thread === tk);
-  el("buf-seg").textContent = label(tk);
-  el("model-seg").textContent = "model " + ((s && s.model) || "default");
-  const ro = isGroup(s);
-  el("readonly").hidden = !ro;
-  el("f").classList.toggle("disabled", !!ro);
-  input.disabled = !!ro;
+/* a yes/no dialog; resolves to whether the owner went ahead */
+function ask(title, body, action){
+  const d = el("ask");
+  el("ask-title").textContent = title; el("ask-body").textContent = body;
+  el("ask-ok").textContent = action; d.returnValue = ""; d.showModal();
+  return new Promise((done) => {
+    d.onclose = () => done(d.returnValue === "ok");
+  });
 }
 
-async function switchTo(tk){
-  state.current = tk; unread.delete(tk); setStatus(tk); renderBuffers(); closeDrawer();
-  renderPending(); await reloadHistory(tk); subscribe(tk); loadPolicy(tk);
+function renderHeader(){
+  const s = sessionOf(state.current), ro = isGroup(s);
+  el("title").textContent = threadTitle(state.current);
+  document.title = threadTitle(state.current) + " \u2013 Chief";
+  el("model").textContent = (s && s.model) || "Default model";
+  el("policy-btn").hidden = !!(s && s.draft);
+  el("readonly").hidden = !ro; el("f").hidden = ro; el("hint").hidden = ro;
+  input.disabled = ro;
+}
+
+function switchTo(tk){
+  state.current = tk; unread.delete(tk);
+  renderHeader(); renderBuffers(); closeDrawer(); openThread(tk);
+  if (!sessionOf(tk)?.draft) loadPolicy(tk);
   if (!input.disabled) input.focus();
 }
 
-function dropEmpty(){ const e = log.querySelector(".empty"); if (e) e.remove(); }
+const dropEmpty = () => log.querySelector(".empty")?.remove();
 
-function addMsg(role, text, who){
-  dropEmpty();
-  const d = document.createElement("div"); d.className = "msg " + role;
-  /* only chief's replies are markdown; owner/peer text stays literal */
-  const body = role === "chief" ? document.createElement("div") : span(null, text);
-  if (role === "chief"){ body.className = "md"; setMarkdown(body, text); }
-  /* owner/chief label via CSS ::before; peer carries its sender handle */
-  d.append(span("who", who), body); log.appendChild(d);
-  follow(); return body;
+const STARTERS = ["What are you keeping an eye on for me?",
+  "Remind me about something tomorrow morning", "What can you do?"];
+function showEmpty(){
+  const box = make("div", "empty");
+  box.append(make("h2", null, "What do you need?"));
+  STARTERS.forEach((text) => {
+    const b = make("button", null, text); b.type = "button";
+    b.onclick = () => { input.value = text; fitInput(); input.focus(); };
+    box.append(b);
+  });
+  log.replaceChildren(box);
 }
 
-/* ---- readline-style completion ---- */
+/* the body is the row's last child, and row.raw its unrendered text */
+function setBody(row, text){
+  row.raw = text;
+  /* only chief's replies are markdown; the owner's text stays literal */
+  if (row.classList.contains("chief")) setMarkdown(row.lastChild, text);
+  else row.lastChild.textContent = text;
+}
+function addMsg(role, text){
+  dropEmpty();
+  const row = make("div", "msg " + role);
+  row.append(span("sr", role === "owner" ? "You: " : "Chief: "),
+    make("div", role === "chief" ? "body md" : "body"));
+  setBody(row, text); log.appendChild(row); follow(); return row;
+}
+
+/* ---- slash-command completion ---- */
 function showPop(){
   const q = input.value;
   state.matches = (q.startsWith("/") && !/\s/.test(q))
@@ -65,8 +107,7 @@ function showPop(){
   if (!state.matches.length){ hidePop(); return; }
   state.sel = 0; pop.hidden = false; pop.replaceChildren();
   state.matches.forEach((c, i) => {
-    const li = document.createElement("li");
-    if (i === 0) li.className = "sel";
+    const li = make("li", i === 0 ? "sel" : "");
     li.append(span("hit", c.slice(0, q.length)), span(null, c.slice(q.length)));
     li.onmousedown = (ev) => {
       ev.preventDefault(); state.sel = i; acceptCompletion();
@@ -77,9 +118,10 @@ function showPop(){
 function hidePop(){ pop.hidden = true; state.matches = []; state.sel = -1; }
 function moveSel(step){
   const items = pop.children; if (!items.length) return;
-  items[state.sel] && items[state.sel].classList.remove("sel");
+  items[state.sel]?.classList.remove("sel");
   state.sel = (state.sel + step + items.length) % items.length;
   items[state.sel].classList.add("sel");
+  items[state.sel].scrollIntoView({block: "nearest"});
 }
 function acceptCompletion(){
   if (pop.hidden || state.sel < 0) return false;
@@ -89,6 +131,7 @@ function acceptCompletion(){
 }
 
 input.addEventListener("input", showPop);
+input.addEventListener("blur", hidePop);
 input.addEventListener("keydown", (e) => {
   if (pop.hidden) return;
   if (e.key === "ArrowDown"){ e.preventDefault(); moveSel(1); }
@@ -97,30 +140,38 @@ input.addEventListener("keydown", (e) => {
   else if (e.key === "Escape"){ e.preventDefault(); hidePop(); }
 });
 
-/* ---- keybinds: Alt+digit focuses that buffer ---- */
+/* Alt+digit opens that chat, counting from the top of the list */
 document.addEventListener("keydown", (e) => {
-  if (e.altKey && /^[0-9]$/.test(e.key)){
-    const s = state.sessions[+e.key]; if (s){ e.preventDefault(); switchTo(s.thread); }
+  if (e.altKey && /^[1-9]$/.test(e.key)){
+    const s = state.sessions[e.key - 1];
+    if (s){ e.preventDefault(); switchTo(s.thread); }
   }
 });
 
-async function monitors(){
-  const r = await fetch("/monitors"); const t = (await r.text()).trim();
-  el("mon-seg").textContent = "mon " + (t === "none" ? 0 : t.split(";").length);
+async function getText(url){
+  try { const r = await fetch(url); return r.ok ? (await r.text()).trim() : null; }
+  catch (err) { return null; }
 }
-
+async function monitors(){
+  const t = await getText("/monitors"); if (t == null) return;
+  const items = t === "none" ? [] : t.split(/; (?=#\d+ )/);
+  const box = el("monitors"); box.hidden = !items.length;
+  box.firstElementChild.textContent =
+    `Watching ${items.length} thing${items.length === 1 ? "" : "s"}`;
+  box.lastElementChild.replaceChildren(
+    ...items.map((i) => make("li", null, i.replace(/^#\d+ /, ""))));
+}
 /* Automatic login breaks silently after an OS update: show it, don't infer it. */
 async function posture(){
-  const r = await fetch("/posture"); const t = (await r.text()).trim();
-  const seg = el("posture-seg");
-  seg.textContent = t === "ok" ? "session ok" : t;
-  seg.classList.toggle("bad", t !== "ok");
+  const t = await getText("/posture"); if (t == null) return;
+  el("posture").hidden = t === "ok"; el("posture").textContent = t;
 }
 
-/* ---- boot ---- */
-(async () => {
+/* ---- boot: deferred so every script part's top level has run ---- */
+queueMicrotask(async () => {
   state.commands = await getJSON("/commands") || [];
   await loadSessions();
   const poll = () => { monitors(); posture(); };
   poll(); setInterval(poll, 10000);
-})();
+  setInterval(renderBuffers, 60000);  /* the relative times move on */
+});

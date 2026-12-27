@@ -17,12 +17,15 @@ from chief.policy import COARSE, StreamPolicy, resolve
 def build_policy_routes(
     store: MessageStore,
     channel_defaults: dict[str, StreamPolicy],
+    default_channel: str,
 ) -> list[Route]:
     """Build the routes that read and set a thread's stream policy.
 
     Args:
         store: Holds each thread's channel and policy override.
-        channel_defaults: Per-channel default stream policies.
+        channel_defaults: Per-Per-channel default stream policies.
+        default_channel: Channel for a thread the store does not know, which
+            its first message will create there (as ``/send`` does).
 
     Returns:
         The ``GET`` and ``POST`` ``/policy`` routes.
@@ -32,7 +35,7 @@ def build_policy_routes(
         thread = request.query_params.get("thread", "")
         if not thread:
             return JSONResponse({"error": "thread required"}, status_code=400)
-        channel = await store.channel(thread) or ""
+        channel = await store.channel(thread) or default_channel
         override = await store.stream_policy(thread)
         default = channel_defaults.get(channel, COARSE)
         return JSONResponse(

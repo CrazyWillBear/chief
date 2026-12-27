@@ -9,16 +9,17 @@ can run them under node on their own.
 from importlib import resources
 
 SCRIPT_PARTS = (
-    "main.js",  # core helpers, status bar, readline completion, boot
     "buffers_pure.js",
-    "buffers.js",  # the buffer sidebar: list, delete, new-buffer field, drawer
+    "main.js",  # core helpers, header, slash-command completion, boot
+    "buffers.js",  # the chat sidebar: list, delete, new chat, drawer
     "send_pending.js",
     "send_keys.js",
     "send.js",  # sending: the queued/interrupt pending list and keybinds
-    "policy.js",  # the focused buffer's stream-policy panel
+    "policy.js",  # the open chat's stream-policy panel
     "stream_pure.js",
-    "stream.js",  # the SSE stream client
-    "tools.js",  # activity groups and approval cards
+    "stream.js",  # the SSE stream client, kept in step with history
+    "tools_pure.js",
+    "tools.js",  # expandable steps and approval cards
     "markdown.js",  # the markdown renderer
 )
 

@@ -31,6 +31,8 @@ from chief.web.send_route import build_send_route
 from chief.web.status_routes import build_status_routes
 from chief.web.view import render_transcript, tool_call_response
 
+_WRONG_PASSWORD = '<p class="err" role="alert">Wrong password. Try again.</p>'
+
 
 def build_web_app(
     auth: Auth,
@@ -85,9 +87,7 @@ def build_web_app(
         form = await request.form()
         if not auth.check_password(str(form.get("password", ""))):
             return HTMLResponse(
-                LOGIN_PAGE.replace(
-                    "{error}", '<span class="err">wrong password</span>'
-                ),
+                LOGIN_PAGE.replace("{error}", _WRONG_PASSWORD),
                 status_code=401,
             )
         response = RedirectResponse("/", status_code=303)
@@ -117,24 +117,27 @@ def build_web_app(
             return JSONResponse([])
         return JSONResponse(render_transcript(await store.load(thread)))
 
+    def busy(thread: str) -> bool:
+        session = manager.peek(thread)
+        return session is not None and session.busy
+
     async def history_tool(request: Request) -> Response:
         """Return one tool call's args and result, fetched on a row click."""
         thread = request.query_params.get("thread", "")
         call_id = request.query_params.get("call_id", "")
         if not thread or not call_id:
             return JSONResponse({"status": "compacted"})
-        session = manager.peek(thread)
-        busy = session is not None and session.busy
+        running = busy(thread)
         messages = await store.load(thread)
-        return JSONResponse(tool_call_response(messages, call_id, busy))
+        return JSONResponse(tool_call_response(messages, call_id, running))
 
     async def delete(request: Request) -> Response:
         thread = str((await request.json()).get("thread", ""))
         # Only disposable web scratch buffers; never the primary or a real channel.
         if not thread.startswith("web:") or thread == "web:main":
-            return PlainTextResponse("cannot delete this buffer", status_code=400)
+            return PlainTextResponse("this chat can't be deleted", status_code=400)
         if not await manager.delete(thread):
-            return PlainTextResponse("buffer is mid-turn", status_code=409)
+            return PlainTextResponse("chief is still working in it", status_code=409)
         return PlainTextResponse("", status_code=200)
 
     async def commands(request: Request) -> Response:
@@ -158,8 +161,8 @@ def build_web_app(
                     Route("/history", history),
                     Route("/history/tool", history_tool),
                     Route("/commands", commands),
-                    *build_live_routes(hub, approvals),
-                    *build_policy_routes(store, channel_defaults),
+                    *build_live_routes(hub, approvals, busy),
+                    *build_policy_routes(store, channel_defaults, adapter.name),
                     *build_status_routes(monitors, shell_problem),
                 ]
             ),

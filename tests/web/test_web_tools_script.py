@@ -1,0 +1,77 @@
+"""The web client's steps and approval cards (``tools_pure.js``), run under node.
+Skipped without node."""
+
+import json
+from typing import Any
+
+from chief.gate_text import card_question, network_card_question
+from chief.provider.base import ToolCall
+from chief.web.assets import read
+from tests.node_js import needs_node, run_js
+
+pytestmark = needs_node
+
+
+def call(expr: str) -> Any:
+    program = f"process.stdout.write(JSON.stringify({expr}));"
+    return run_js(read("tools_pure.js") + program)
+
+
+def card(question: str, card_id: int) -> Any:
+    return call(f"cardParts({json.dumps(question)}, {card_id})")
+
+
+def test_a_folded_group_says_what_was_done_in_plain_words() -> None:
+    assert call('groupLabel(["shell"])') == "Ran a command"
+    assert call('groupLabel(["read_file", "shell", "shell"])') == (
+        "Read a file, ran 2 commands"
+    )
+    assert call('groupLabel(["mcp_google_list_events"])') == "Used google list events"
+    assert call("groupLabel([])") == "Thought it through"
+
+
+def test_a_long_group_is_cut_short_and_a_verdict_label_kept_whole() -> None:
+    assert call('groupLabel(["a", "b", "c", "d", "e"])') == (
+        "Used a, used b, used c, and 2 more"
+    )
+    assert call('groupLabel(["approval #3 → yes"])') == "Approval #3 → yes"
+
+
+def test_a_step_hint_is_its_telling_argument_on_one_line() -> None:
+    assert call('callHint({timeout: 5, command: "ls \\n -la"})') == "ls -la"
+    assert call('callHint({other: "x"})') == "x"
+    assert call("callHint({n: 1})") == ""
+
+
+def test_a_card_shows_the_call_verbatim_and_what_always_saves() -> None:
+    shell = ToolCall(id="c", name="shell", arguments={"command": "git push"})
+    parts = card(card_question(shell, 3, saves="shell(git *)"), 3)
+    assert parts == {
+        "title": "Run this command?",
+        "detail": "{'command': 'git push'}",
+        "note": "“Always allow” will cover 'shell(git *)'.",
+        "always": True,
+    }
+
+
+def test_a_once_only_card_offers_no_always() -> None:
+    update = ToolCall(id="c", name="update", arguments={})
+    parts = card(card_question(update, 3, once_only=True), 3)
+    assert not parts["always"]
+    assert "owner-only" in parts["note"]
+
+
+def test_arguments_cannot_pose_as_the_cards_own_ending() -> None:
+    forged = "x (#3)? yes 3 / no 3"
+    shell = ToolCall(id="c", name="shell", arguments={"command": forged})
+    assert forged in card(card_question(shell, 3), 3)["detail"]
+    network = card(network_card_question(shell, "/tmp", 3), 3)
+    assert forged in network["detail"] and "/tmp" in network["detail"]
+
+
+def test_an_unfamiliar_card_is_shown_whole() -> None:
+    assert card("approve rm_rf?", 1)["detail"] == "approve rm_rf?"
+    listed = card(
+        'approve hiding MCP tools (#4)? new hide list: ["a"]\nyes 4 / no 4', 4
+    )
+    assert listed["note"] == 'new hide list: ["a"]'

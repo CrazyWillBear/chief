@@ -25,6 +25,28 @@ def test_a_sidebar_snippet_drops_markdown_marks_and_line_breaks() -> None:
     assert call(f'plainSnippet("{text}")') == "Done Disk is fine — see a"
 
 
+def test_a_new_chat_is_named_by_its_first_message() -> None:
+    assert call('chatKey("Plan the\\n trip?", [])') == "web:Plan the trip"
+    assert call('chatKey("Plan the trip", ["web:plan the trip"])') == (
+        "web:Plan the trip 2"
+    )
+    assert call('chatKey("/help", [])') == "web:Chat"
+    long = call(f'chatKey("{"word " * 30}", [])')
+    assert len(long) <= 44 and long.endswith("word")
+
+
+def test_a_chat_can_never_be_named_onto_the_primary_or_a_draft() -> None:
+    assert call('chatKey("main", ["web:main"])') == "web:main 2"
+    assert call("chatKey(threadTitle(DRAFT), [DRAFT])") != call("DRAFT")
+
+
+def test_sidebar_times_read_the_servers_naive_utc() -> None:
+    now = 'Date.parse("2026-01-02T12:00:00Z")'
+    assert call(f'ago("2026-01-02T11:55:00", {now})') == "5m"
+    assert call(f'ago("2026-01-02T09:00:00+00:00", {now})') == "3h"
+    assert call(f'ago("2025-12-30T12:00:00", {now})') == "3d"
+
+
 def test_page_has_a_drawer_toggle_and_working_line() -> None:
     assert 'id="menu"' in CHAT_PAGE
     assert 'id="working"' in CHAT_PAGE

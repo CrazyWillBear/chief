@@ -4,6 +4,7 @@ run under node; the page wiring is checked as text. Skipped without node."""
 from typing import Any
 
 from chief.web.assets import CHAT_PAGE, read
+from chief.web.live import HEARTBEAT_SECONDS
 from tests.node_js import needs_node, run_js
 
 pytestmark = needs_node
@@ -13,15 +14,6 @@ def call(expr: str) -> Any:
     return run_js(
         read("stream_pure.js") + f"process.stdout.write(JSON.stringify({expr}));"
     )
-
-
-def test_a_collapsed_group_shows_only_the_latest_tool_name() -> None:
-    assert call('groupLabel(["bash"])') == "bash"
-    assert call('groupLabel(["bash", "read_file", "grep"])') == "3 tool calls · grep"
-
-
-def test_a_group_with_no_tool_calls_is_a_thinking_block() -> None:
-    assert call("groupLabel([])") == "thinking"
 
 
 def test_near_bottom_tolerates_a_few_pixels_of_slack() -> None:
@@ -40,6 +32,47 @@ def test_a_final_keeps_a_bubble_spanning_several_model_calls() -> None:
     # tool frames off: one bubble holds every call; the final carries the last
     assert call('finalText("first. second", "second")') == "first. second"
     assert call('finalText("", "only")') == "only"
+
+
+def test_an_error_cutting_a_reply_off_gets_its_own_row() -> None:
+    assert call('finalText("half an ans", "error: backend down")') is None
+
+
+def same(shown: str, stored: str) -> Any:
+    return call(f"sameTranscript({shown}, {stored})")
+
+
+def test_a_message_lost_on_the_way_is_noticed() -> None:
+    owner = '{role: "owner", text: "hi"}'
+    chief = '{role: "chief", text: "a\\n\\nb"}'
+    assert not same(f"[{owner}]", f"[{owner}, {chief}]")
+    assert not same(f"[{owner}, {chief}, {chief}]", f"[{owner}, {chief}]")
+    assert not same("[]", f"[{owner}]")
+
+
+def test_hidden_steps_and_split_replies_are_not_a_lost_message() -> None:
+    shown = '[{role: "owner", text: "hi"}, {role: "chief", text: "one two"}]'
+    stored = (
+        '[{role: "owner", text: "hi"}, {role: "chief", text: "one"},'
+        ' {role: "tool", name: "shell"}, {role: "chief", text: "two"}]'
+    )
+    assert same(shown, stored)
+
+
+def test_frames_held_during_a_load_replay_only_past_what_history_shows() -> None:
+    frames = (
+        '[{type: "inbound", text: "hi"}, {type: "tool", call_id: "c1"},'
+        ' {type: "delta", text: "new"}]'
+    )
+    owner, tool = '{role: "owner", text: "hi"}', '{role: "tool", call_id: "c1"}'
+    assert call(f"firstUnstored({frames}, [])") == 0
+    assert call(f"firstUnstored({frames}, [{owner}])") == 1
+    assert call(f"firstUnstored({frames}, [{owner}, {tool}])") == 2
+
+
+def test_the_client_waits_out_several_heartbeats_before_reconnecting() -> None:
+    stale = int(read("stream.js").split("STALE_MS = ", 1)[1].split(";", 1)[0])
+    assert stale > 2 * HEARTBEAT_SECONDS * 1000
 
 
 def test_client_rows_past_a_shrunken_transcript_are_dropped() -> None:

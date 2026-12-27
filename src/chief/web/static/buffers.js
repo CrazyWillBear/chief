@@ -1,80 +1,75 @@
 
+const CHANNEL_NAMES = {imessage: "iMessage", cli: "Terminal"};
+
 function renderBuffers(){
-  const list = el("buflist"); list.replaceChildren();
-  state.sessions.forEach((s, i) => {
-    const li = document.createElement("li");
-    li.className = (s.thread === state.current ? "active " : "") +
-      (unread.has(s.thread) ? "unread" : "");
-    li.tabIndex = 0; li.title = s.thread;
-    li.append(span("idx", i), span("name", label(s.thread)));
-    if (s.channel !== "web") li.append(span("badge", s.channel));
-    if (deletable(s)){
-      const x = document.createElement("button");
-      x.type = "button"; x.className = "kill"; x.textContent = "\u00d7";
-      x.title = "delete buffer " + label(s.thread);
+  const focused = document.activeElement?.closest?.("#buflist li")?.dataset.thread;
+  const rows = state.sessions.map((s) => {
+    const title = threadTitle(s.thread), li = make("li");
+    li.dataset.thread = s.thread;
+    li.classList.toggle("unread", unread.has(s.thread));
+    const open = make("button", "open"); open.type = "button"; open.title = title;
+    if (s.thread === state.current) open.setAttribute("aria-current", "true");
+    const snip = snippets[s.thread];
+    const sub = snip ? plainSnippet(snip)
+      : s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
+    open.append(span("name", title),
+      span("when", s.draft ? "" : ago(s.last, Date.now())), span("snippet", sub));
+    if (unread.has(s.thread)) open.append(span("sr", "New messages"));
+    open.onclick = () => switchTo(s.thread);
+    li.append(open);
+    if (deletable(s) && !s.draft){
+      const x = make("button", "kill", "\u00d7");
+      x.type = "button"; x.title = "Delete " + title;
       x.setAttribute("aria-label", x.title);
-      x.onclick = (e) => { e.stopPropagation(); delBuf(s.thread); };
+      x.onclick = () => delBuf(s.thread);
       li.append(x);
     }
-    const snip = snippets[s.thread];
-    if (snip) li.append(span("snippet", plainSnippet(snip)));
-    li.onclick = () => switchTo(s.thread);
-    li.onkeydown = (e) => {
-      if (e.key === "Enter" && e.target === li) switchTo(s.thread);
-    };
-    list.appendChild(li);
+    return li;
   });
+  el("buflist").replaceChildren(...rows);
+  if (focused) rows.find((r) => r.dataset.thread === focused)?.firstChild.focus();
 }
 
 async function delBuf(tk){
-  if (!confirm(`Delete buffer "${label(tk)}"? Its transcript is erased.`)) return;
-  let reason = null;
-  try {
-    const r = await fetch("/delete", {method: "POST",
-      headers: {"content-type": "application/json"},
-      body: JSON.stringify({thread: tk})});
-    if (!r.ok) reason = (await r.text()) || "server error";
-  } catch (err) { reason = "network error"; }
-  if (reason){ notice(`not deleted \u2014 ${reason}`, "bad"); return; }
-  unread.delete(tk); delete ephemeral[tk];
-  if (state.current === tk) await switchTo("web:main");
-  await loadSessions(); notice(`deleted ${label(tk)}`);
+  if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`,
+    "Everything said in this chat is erased. This can't be undone.", "Delete")) return;
+  const reason = await postJSON("/delete", {thread: tk});
+  if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return; }
+  unread.delete(tk); delete ephemeral[tk]; delete pending[tk];
+  state.sessions = state.sessions.filter((s) => s.thread !== tk);
+  if (state.current === tk) switchTo("web:main");
+  await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
 }
 
 async function loadSessions(){
-  const rows = await getJSON("/sessions") || [];
+  const rows = await getJSON("/sessions") || [...state.sessions];
   if (!rows.some((s) => s.thread === "web:main"))
-    rows.unshift({thread: "web:main", channel: "web", model: null, count: 0});
-  /* a new scratch buffer lives client-side until its first turn stores it */
-  state.sessions.filter((s) => s.thread === state.current && deletable(s))
-    .forEach((s) => { if (!rows.some((x) => x.thread === s.thread)) rows.unshift(s); });
-  state.sessions = rows; renderBuffers();
-  if (!state.current || !rows.some((s) => s.thread === state.current)){
-    const start = rows.find((s) => s.channel === "web") || rows[0];
-    switchTo(state.current || start.thread);
-  }
+    rows.push({thread: "web:main", channel: "web", model: null, count: 0});
+  /* a new chat lives client-side until its first turn stores it */
+  const here = sessionOf(state.current);
+  if (here && deletable(here) && !rows.some((x) => x.thread === here.thread))
+    rows.unshift(here);
+  state.sessions = rows;
+  if (state.current && sessionOf(state.current)){ renderHeader(); renderBuffers(); }
+  else switchTo((rows.find((s) => s.channel === "web") || rows[0]).thread);
 }
 
-/* "+ new" turns into a name field: Enter opens the buffer, Esc cancels */
 el("newbuf").onclick = () => {
-  const btn = el("newbuf"), field = document.createElement("input");
-  field.id = "newname"; field.placeholder = "buffer name \u21b5";
-  btn.hidden = true; btn.after(field); field.focus();
-  let open = true;  /* removing the field fires blur: close once */
-  const done = () => { if (open){ open = false; field.remove(); btn.hidden = false; } };
-  field.onblur = done;
-  field.onkeydown = (e) => {
-    if (e.key === "Escape"){ e.preventDefault(); done(); return; }
-    if (e.key !== "Enter") return;
-    e.preventDefault();
-    const name = field.value.trim(); done(); if (!name) return;
-    const tk = "web:" + name;
-    if (!state.sessions.some((s) => s.thread === tk))
-      state.sessions.unshift({thread: tk, channel: "web", model: null, count: 0});
-    switchTo(tk);
-  };
+  if (!sessionOf(DRAFT))
+    state.sessions.unshift({thread: DRAFT, channel: "web", model: null, draft: true});
+  switchTo(DRAFT);
 };
 
-/* narrow screens: the sidebar is a drawer behind the status bar's menu button */
-el("menu").onclick = () => document.body.classList.toggle("drawer");
+/* the first message names a new chat; returns the thread it is sent to */
+function nameDraft(text){
+  const s = sessionOf(state.current); if (!s?.draft) return state.current;
+  s.thread = chatKey(text, state.sessions.map((x) => x.thread));
+  s.draft = false; s.last = new Date().toISOString();
+  switchTo(s.thread); return s.thread;
+}
+
+/* narrow screens: the sidebar is a drawer behind the top bar's menu button */
 const closeDrawer = () => document.body.classList.remove("drawer");
+el("menu").onclick = () => document.body.classList.add("drawer");
+el("scrim").onclick = closeDrawer;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
