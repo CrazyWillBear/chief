@@ -102,6 +102,22 @@ class SquadMemberRow(_Stamped, Base):
     squad_id: Mapped[int] = mapped_column(Integer, index=True)
     # Whether the session was created for this squad.
     made: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Whether it does one job, then finishes. Nullable so _reconcile_columns adds it.
+    temporary: Mapped[bool | None] = mapped_column(Boolean, default=False)
+
+
+class FinishedSessionRow(Base):
+    """A temporary session that has finished: read only, until it is deleted."""
+
+    __tablename__ = "finished_sessions"
+
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True)
+    # Copied from its squad, which may be deleted before the session is.
+    squad_key: Mapped[str] = mapped_column(String)
+    squad_name: Mapped[str] = mapped_column(String)
+    leader: Mapped[str] = mapped_column(String)
+    # Epoch seconds: SQLite drops a datetime's zone.
+    finished_at: Mapped[float] = mapped_column(Float)
 
 
 class SquadPostRow(Base):

@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import PeerMessageRow, SquadTaskRow
@@ -72,6 +73,25 @@ def _row(squad_id: int, task: SquadTask) -> SquadTaskRow:
     )
 
 
+async def save_tasks(
+    db: AsyncSession,
+    squad_id: int,
+    tasks: Sequence[SquadTask],
+    mail: Sequence[PeerMessageRow] = (),
+) -> None:
+    """Store tasks and their mail, within the caller's transaction.
+
+    Args:
+        db: The open database session; the caller commits.
+        squad_id: The squad the tasks belong to.
+        tasks: Each task to store; a task with the same number is replaced.
+        mail: Mail to save with them.
+    """
+    for task in tasks:
+        await db.merge(_row(squad_id, task))
+    db.add_all(mail)
+
+
 class TaskStore:
     """Reads and writes a squad's task board, one commit per save."""
 
@@ -111,7 +131,5 @@ class TaskStore:
             mail: Mail to save with them; if any of it can't be saved, none is.
         """
         async with self._factory() as db:
-            for task in tasks:
-                await db.merge(_row(squad_id, task))
-            db.add_all(mail)
+            await save_tasks(db, squad_id, tasks, mail)
             await db.commit()

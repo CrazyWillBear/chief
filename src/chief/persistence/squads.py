@@ -6,17 +6,13 @@ Storage only: who may lead, join or be a proxy is decided in ``chief.squads.serv
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, exists, literal_column, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, literal_column, select, update
 
 from chief.persistence.board import drop_orphans, give_up_seat, take_seat
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import (
-    SessionRow,
-    SquadMemberRow,
-    SquadRow,
-    SquadWorktreeRow,
-)
+from chief.persistence.finished import FinishedStore
+from chief.persistence.membership import join, leave
+from chief.persistence.models import SquadMemberRow, SquadRow, SquadWorktreeRow
 from chief.persistence.proxies import ProxyStore
 from chief.persistence.tasks import TaskStore
 from chief.persistence.worktrees import Worktree, worktree_of
@@ -39,6 +35,7 @@ class Squad:
         landing: The owner's note on how the squad's work lands.
         worktrees: Each session's worktree. Not compared: making one is no change
             to who is in the squad.
+        temporary: The members that do one job, then finish.
     """
 
     id: int
@@ -51,6 +48,7 @@ class Squad:
     repo: str | None = None
     landing: str | None = None
     worktrees: dict[str, Worktree] = field(default_factory=dict, compare=False)
+    temporary: set[str] = field(default_factory=set)
 
 
 def _squad(row: SquadRow) -> Squad:
@@ -65,40 +63,6 @@ def _squad(row: SquadRow) -> Squad:
         stopped=bool(row.stopped),
         repo=row.repo,
         landing=row.landing,
-    )
-
-
-async def leave(db: AsyncSession, thread_key: str) -> None:
-    """Take a thread out of its squad, within the caller's transaction.
-
-    A squad this leaves with no members is deleted, and so is an empty squad
-    the thread leads; its board goes with it.
-
-    Args:
-        db: The open database session; the caller commits.
-        thread_key: The leaving thread.
-    """
-    squad_id = await db.scalar(
-        select(SquadMemberRow.squad_id).where(SquadMemberRow.thread_key == thread_key)
-    )
-    await db.execute(
-        delete(SquadMemberRow).where(SquadMemberRow.thread_key == thread_key)
-    )
-    await db.execute(
-        delete(SquadRow).where(
-            (SquadRow.id == squad_id) | (SquadRow.leader == thread_key),
-            ~exists().where(SquadMemberRow.squad_id == SquadRow.id),
-        )
-    )
-    await give_up_seat(db, thread_key)
-    await drop_orphans(db)
-
-
-async def _join(db: AsyncSession, squad_id: int, thread_key: str, made: bool) -> None:
-    db.add(SquadMemberRow(thread_key=thread_key, squad_id=squad_id, made=made))
-    # A member reaches the owner through its leader, so its own proxy goes.
-    await db.execute(
-        update(SessionRow).where(SessionRow.thread_key == thread_key).values(proxy=None)
     )
 
 
@@ -118,6 +82,9 @@ class SquadStore(ProxyStore):
         """
         super().__init__(session_factory, changed)
         self.tasks = TaskStore(session_factory)
+        self.finished = FinishedStore(session_factory, changed)
+        # As of the last ``all()``: a turn's tool list can't wait for a query.
+        self.temporary: frozenset[str] = frozenset()
 
     async def all(self) -> list[Squad]:
         """List every squad with its members, oldest squad first."""
@@ -137,10 +104,13 @@ class SquadStore(ProxyStore):
                 squad = squads.setdefault(row.id, _squad(row))
                 if member is not None:
                     squad.members[member.thread_key] = member.made
+                    if member.temporary:
+                        squad.temporary.add(member.thread_key)
             keyed = {squad.key: squad for squad in squads.values()}
             for made in await db.scalars(select(SquadWorktreeRow)):
                 if (owner := keyed.get(made.squad_key)) is not None:
                     owner.worktrees[made.thread_key] = worktree_of(made)
+        self.temporary = frozenset().union(*(s.temporary for s in squads.values()))
         return list(squads.values())
 
     async def insert(
@@ -166,7 +136,7 @@ class SquadStore(ProxyStore):
             await take_seat(db, row.id, leader)
             if member is not None:
                 thread_key, member_made = member
-                await _join(db, row.id, thread_key, member_made)
+                await join(db, row.id, thread_key, member_made)
                 await take_seat(db, row.id, thread_key)
                 members[thread_key] = member_made
             await db.commit()
@@ -175,16 +145,19 @@ class SquadStore(ProxyStore):
         squad.members.update(members)
         return squad
 
-    async def add_member(self, squad_id: int, thread_key: str, made: bool) -> None:
+    async def add_member(
+        self, squad_id: int, thread_key: str, made: bool, temporary: bool = False
+    ) -> None:
         """Add a thread to a squad.
 
         Args:
             squad_id: The squad.
             thread_key: The joining thread; it must be in no squad.
             made: Whether its session was created for the squad.
+            temporary: Whether it does one job, then finishes.
         """
         async with self._factory() as db:
-            await _join(db, squad_id, thread_key, made)
+            await join(db, squad_id, thread_key, made, temporary)
             await take_seat(db, squad_id, thread_key)
             await db.commit()
         self._changed()
@@ -251,7 +224,7 @@ class SquadStore(ProxyStore):
                 .returning(SquadMemberRow.thread_key)
             )
             if demote:
-                await _join(db, squad.id, squad.leader, squad.leader_made)
+                await join(db, squad.id, squad.leader, squad.leader_made)
             else:
                 await give_up_seat(db, squad.leader)
             if was_member is None:

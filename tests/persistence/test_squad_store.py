@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.persistence.db import make_session_factory
-from chief.persistence.models import SquadRow
+from chief.persistence.models import SquadMemberRow, SquadRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 
@@ -130,3 +130,27 @@ async def test_a_member_given_at_insert_joins_the_new_squad(
     assert squad.members == {"web:a": False}
     [stored] = await squads.all()
     assert stored.members == {"web:a": False}
+
+
+async def test_a_temporary_member_reads_back_until_it_is_made_leader(
+    squads: SquadStore,
+) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    await squads.add_member(squad.id, "web:a", made=True, temporary=True)
+    await squads.add_member(squad.id, "web:b", made=True)
+    [stored] = await squads.all()
+    assert stored.temporary == {"web:a"} == squads.temporary
+    await squads.set_leader(stored, "web:a", made=True, demote=True)
+    [stored] = await squads.all()
+    assert stored.temporary == set() == squads.temporary
+
+
+async def test_a_member_from_before_the_temporary_column_is_ordinary(
+    engine: AsyncEngine, squads: SquadStore
+) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    async with make_session_factory(engine)() as db:
+        db.add(SquadMemberRow(thread_key="web:a", squad_id=squad.id, temporary=None))
+        await db.commit()
+    [stored] = await squads.all()
+    assert (list(stored.members), stored.temporary) == (["web:a"], set())
