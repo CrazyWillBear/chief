@@ -177,7 +177,8 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
         answer(app, MAIN, "yes 1")
         await ticks.wait(RESEARCHER, 2)
         assert app.peers is not None
-        await until(lambda: len(app.peers.router._tasks) == 1)
+        router = app.peers.router
+        await until(lambda: len(router._tasks) == 1)
         # Researcher: write, carry on, notes. Writer: its parked first call only.
         assert first.models.count("v/one") == 3
         assert first.models.count("v/two") == 1
@@ -272,7 +273,9 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         await ticks.wait(LEAD)
         go_a.set()
         await called(first, B_MARK)
-        await until(lambda: len(app.peers.router._tasks) == 1)
+        assert app.peers is not None
+        router = app.peers.router
+        await until(lambda: len(router._tasks) == 1)
         assert (trees / "a" / "a.txt").read_text() == "draft\n"
         assert any(
             "#1 draft (branch squad/site/a): wrote a.txt" in str(m["content"])
