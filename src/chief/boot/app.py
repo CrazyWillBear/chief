@@ -342,7 +342,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
-    squads = build_squads(
+    squads, worktrees = build_squads(
         core,
         config,
         factory,
@@ -390,6 +390,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         mcp_configs=mcp_configs,
         imessage_adapter=adapters.imessage,
         shell_service=shell_service,
+        worktrees=worktrees,
         peers=peers,
         history=history,
         inflight=core.inflight,

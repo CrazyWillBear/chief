@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -32,6 +33,8 @@ class Box:
     """The squads over a real repo, and what leaders were told of worktrees."""
 
     squads: SquadService
+    worktrees: Worktrees
+    store: SquadStore
     repo: Path
     instance: Path
     news: list[tuple[str, str]] = field(default_factory=list)
@@ -48,11 +51,9 @@ class Box:
         return [name for name in listed.splitlines() if name.startswith("squad/")]
 
 
-@pytest.fixture
-async def box(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> Box:
+def boot(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> Box:
+    """Wire the squads as a boot does: nothing in memory, all else as it was left."""
     instance, blocked = tmp_path / "inst", tmp_path / "blocked"
-    for folder in (instance, blocked):
-        folder.mkdir()
     news: list[tuple[str, str]] = []
 
     async def tell(leader: str, text: str) -> None:
@@ -71,6 +72,11 @@ async def box(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> B
         (code_dir(), instance, blocked),
         tell,
     )
+
+    async def changed(squad_keys: set[str]) -> None:
+        for key in squad_keys:
+            await worktrees.sync(key)
+
     squads = SquadService(
         store,
         manager,
@@ -78,11 +84,19 @@ async def box(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> B
         "web:main",
         frozenset(),
         tell_new_leader,
-        worktrees.sync,
+        changed,
         worktrees,
     )
     manager.set_squads(squads)
-    return Box(squads, make_repo(tmp_path / "repo"), instance, news)
+    return Box(squads, worktrees, store, tmp_path / "repo", instance, news)
+
+
+@pytest.fixture
+async def box(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> Box:
+    for name in ("inst", "blocked"):
+        (tmp_path / name).mkdir()
+    make_repo(tmp_path / "repo")
+    return boot(tmp_path, engine, manager)
 
 
 @pytest.fixture
@@ -291,42 +305,149 @@ async def until(path: Path) -> None:
             await asyncio.sleep(0.02)
 
 
-async def test_a_slow_repo_holds_up_no_other_squad(site: Box, tmp_path: Path) -> None:
-    slow, began, go = make_repo(tmp_path / "slow"), tmp_path / "began", tmp_path / "go"
-    wait = f"touch {began}; while [ ! -e {go} ]; do sleep 0.05; done; cat"
-    slow_filter(slow, wait)
+@dataclass
+class Gate:
+    """A repo whose checkouts wait for :meth:`open`."""
+
+    repo: Path
+    began: Path
+    go: Path
+
+    def open(self) -> None:
+        """Let every checkout through."""
+        self.go.touch()
+
+
+@pytest.fixture
+def gate(tmp_path: Path) -> Iterator[Gate]:
+    repo = make_repo(tmp_path / "slow")
+    gate = Gate(repo, tmp_path / "began", tmp_path / "go")
+    wait = f"touch {gate.began}; while [ ! -e {gate.go} ]; do sleep 0.05; done; cat"
+    slow_filter(repo, wait)
+    yield gate
+    gate.open()  # a failed test must not leave git waiting
+
+
+async def test_a_slow_repo_holds_up_no_other_squad(site: Box, gate: Gate) -> None:
     await site.squads.create("shop", "other")
-    await site.squads.add("shop", "c")
-    await site.squads.add("shop", "d")
-    setting = asyncio.create_task(site.squads.set_repo("shop", str(slow), None))
-    await until(began)
+    for name in ("c", "d", "e"):
+        await site.squads.add("shop", name)
+    setting = asyncio.create_task(site.squads.set_repo("shop", str(gate.repo), None))
+    await until(gate.began)
+    leaving = asyncio.create_task(site.squads.remove("shop", "d"))
+    moving = asyncio.create_task(site.squads.remove("shop", "e"))
     async with asyncio.timeout(20):
+        while "web:e" in await site.squads.leaders():
+            await asyncio.sleep(0.02)
         await site.squads.add("site", "new")
         await site.squads.remove("site", "a")
-        await site.squads.remove("shop", "d")  # queued behind the slow one
-    assert (await site.folder("web:new")).exists()
+        await site.squads.add("site", "e")  # while shop has yet to settle it
+        await site.squads.rename("site", "place")
+    for name in ("new", "e"):
+        assert (await site.folder(f"web:{name}")).exists()
     assert "squad/site/a" not in await site.branches()
     assert not setting.done()
-    go.touch()
-    await setting
+    gate.open()
+    await asyncio.gather(setting, leaving, moving)
     assert (await site.folder("web:c")).exists()
-    assert "squad/shop/d" not in git(slow, "branch")
+    assert "squad/shop/d" not in git(gate.repo, "branch")
+    assert "squad/shop/e" not in git(gate.repo, "branch")
+    assert (await site.folder("web:e")).is_relative_to(
+        site.instance / "worktrees" / "site"
+    )
     assert site.news == []
 
 
-async def test_one_who_leaves_while_its_worktree_is_made_is_settled(
-    site: Box, tmp_path: Path
+async def test_after_a_restart_only_boot_takes_on_what_was_left(
+    site: Box,
+    gate: Gate,
+    tmp_path: Path,
+    engine: AsyncEngine,
+    manager: SessionManager,
 ) -> None:
-    began, go = tmp_path / "began", tmp_path / "go"
-    wait = f"touch {began}; while [ ! -e {go} ]; do sleep 0.05; done; cat"
-    slow_filter(site.repo, wait)
-    joining = asyncio.create_task(site.squads.add("site", "new"))
-    await until(began)
-    await site.squads.remove("site", "new")
-    go.touch()
+    shop = await site.squads.create("shop", "other")
+    await site.store.set_repo(shop.id, str(gate.repo), None)  # chief died here
+    again = boot(tmp_path, engine, manager)
+    async with asyncio.timeout(20):
+        await again.squads.add("site", "new")
+    assert (await again.folder("web:new")).exists()
+    assert not gate.began.exists()
+
+    await again.worktrees.start()
+    await until(gate.began)
+    async with asyncio.timeout(20):
+        await again.squads.remove("site", "new")
+    gate.open()
+    await again.worktrees.sync(shop.key)  # waits for the one boot began
+    assert (await again.folder("web:other")).exists()
+    assert "squad/shop/other-2" not in git(gate.repo, "branch")
+    await again.worktrees.aclose()
+
+
+async def test_boot_settles_what_a_deleted_squad_left(
+    site: Box, tmp_path: Path, engine: AsyncEngine, manager: SessionManager
+) -> None:
+    [squad] = await site.squads.all()
+    folder = await site.folder("web:a")
+    await site.store.delete(squad.id)  # chief died here
+    again = boot(tmp_path, engine, manager)
+    await again.worktrees.start()
+    async with asyncio.timeout(20):
+        while folder.exists() or await again.branches():
+            await asyncio.sleep(0.02)
+    await again.worktrees.aclose()
+
+
+async def test_joining_a_squad_that_is_busy_waits_for_the_worktree(
+    box: Box, gate: Gate
+) -> None:
+    await box.squads.create("shop", "other")
+    await box.squads.add("shop", "c")
+    setting = asyncio.create_task(box.squads.set_repo("shop", str(gate.repo), None))
+    await until(gate.began)
+    joining = asyncio.create_task(box.squads.add("shop", "d"))
+    async with asyncio.timeout(20):
+        while "web:d" not in await box.squads.leaders():
+            await asyncio.sleep(0.02)
+    await asyncio.sleep(0.2)
+    assert not joining.done()
+    gate.open()
     await joining
-    assert "squad/site/new" not in await site.branches()
-    assert not (site.instance / "worktrees" / "site" / "new").exists()
+    assert (await box.folder("web:d")).exists()
+    await setting
+
+
+async def test_one_who_leaves_while_its_worktree_is_made_is_settled(
+    box: Box, gate: Gate
+) -> None:
+    await box.squads.create("shop", "other")
+    await box.squads.add("shop", "c")
+    setting = asyncio.create_task(box.squads.set_repo("shop", str(gate.repo), None))
+    await until(gate.began)
+    leaving = asyncio.create_task(box.squads.remove("shop", "c"))
+    async with asyncio.timeout(20):
+        while await box.squads.all():  # its last member: the squad goes too
+            await asyncio.sleep(0.02)
+    gate.open()
+    # The squad is gone by the time its repo is reported on.
+    await asyncio.gather(setting, leaving, return_exceptions=True)
+    assert "squad/shop" not in git(gate.repo, "branch")
+    assert not list((box.instance / "worktrees" / "shop").iterdir())
+
+
+async def test_setting_the_repo_again_mid_failure_still_retries(
+    box: Box, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repo_git, "_TIMEOUT_SECONDS", 3.0)
+    began = tmp_path / "began"
+    slow_filter(box.repo, f"touch {began}; sleep 1000")
+    await box.squads.create("site", "lead")
+    first = asyncio.create_task(box.squads.set_repo("site", str(box.repo), None))
+    await until(began)
+    git(box.repo, "config", "filter.slow.smudge", "cat")
+    await box.squads.set_repo("site", str(box.repo), None)
+    await first
+    assert (await box.folder("web:lead")).exists()
 
 
 async def test_a_repo_that_hangs_is_tried_once(

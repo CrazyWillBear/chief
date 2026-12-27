@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 
 from chief.boot.app import App
 from chief.tools.shell.frame import resolve_shell
@@ -103,6 +104,21 @@ async def test_members_edit_one_file_apart_and_across_a_restart(
         await on_web(app, "/squad rename site shop")  # a sync makes nothing new
         assert sorted(p.name for p in trees.iterdir()) == ["a", "b", "lead"]
     assert "worktrees" not in git(instance, "ls-files")
+
+
+async def test_a_boot_makes_a_worktree_that_was_left_unmade(
+    instance: Path, repo: Path, sock_path: Path
+) -> None:
+    folder = instance / "worktrees" / "site" / "b"
+    async with daemon(instance, sock_path, FakeProvider([])) as app:
+        await make_site(app, repo)
+        git(repo, "worktree", "remove", str(folder))
+        git(repo, "branch", "-D", "squad/site/b")
+        async with app.engine.begin() as conn:
+            gone = "DELETE FROM squad_worktrees WHERE thread_key = 'web:b'"
+            await conn.execute(text(gone))
+    async with daemon(instance, sock_path, FakeProvider([])):
+        await until(lambda: (folder / "f.txt").exists())
 
 
 async def test_a_member_writes_unasked_only_in_its_own_worktree(

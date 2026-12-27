@@ -1,11 +1,12 @@
 """Which git worktrees a squad's sessions have, kept in step with who is in it.
 
-:meth:`Worktrees.sync` runs after every squad change and compares the rows with
-the squads, so joining, leaving, a new repo and a deleted session or squad all
-take the one path.
+:meth:`Worktrees.sync` runs for a squad after every change to it, and for each
+squad at boot. It compares the rows with the squad, so joining, leaving, a new
+repo and a deleted session or squad all take the one path.
 """
 
 import asyncio
+import logging
 import os
 import re
 from collections import defaultdict
@@ -19,6 +20,8 @@ from chief.squads.repo_git import GitTimeoutError, RepoGit
 from chief.squads.text import WEB_PREFIX, SquadError, short_name, short_names
 from chief.tools.files import is_within
 from chief.tools.nofollow import real_path
+
+logger = logging.getLogger(__name__)
 
 #: Under the instance, and never in its history (``instance_repo.IGNORED``).
 WORKTREES_DIR = "worktrees"
@@ -86,12 +89,29 @@ class Worktrees:
         self._folder = real_path(root) / WORKTREES_DIR
         self._forbidden = tuple(forbidden)
         self._tell = tell
-        #: Sessions some running :meth:`sync` is making or settling a worktree for.
-        self._busy: set[str] = set()
+        #: By ``Squad.key``: git may take minutes, and holds up only its own squad.
+        self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         #: Not tried again until the repo is set again or the session rejoins.
-        self._failed: set[_Seat] = set()
+        self._failed: defaultdict[str, set[_Seat]] = defaultdict(set)
+        #: Squads whose next :meth:`sync` tries the failed ones again.
+        self._retry: set[str] = set()
         #: By folder name, so two sessions never pick the same free name.
+        # ponytail: squads whose names make one folder name wait for each other's
+        # repo; reserve the names instead if that ever happens.
         self._naming: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._leftovers: set[asyncio.Task[None]] = set()
+
+    async def start(self) -> None:
+        """Begin on what the last process left undone, without waiting for it."""
+        keys = {made.squad_key for made in await self._store.all()}
+        keys |= {squad.key for squad in await self._squads.all() if squad.repo}
+        self._leftovers = {asyncio.create_task(self.sync(key)) for key in keys}
+
+    async def aclose(self) -> None:
+        """Stop what :meth:`start` began."""
+        for task in self._leftovers:
+            task.cancel()
+        await asyncio.gather(*self._leftovers, return_exceptions=True)
 
     async def check(self, path: str) -> str:
         """Vet a squad's repo.
@@ -141,67 +161,48 @@ class Worktrees:
         Args:
             squad_key: The squad (``Squad.key``).
         """
-        self._failed = {seat for seat in self._failed if seat.squad_key != squad_key}
+        # Only noted: a sync still running may be about to record more failures.
+        self._retry.add(squad_key)
 
-    async def sync(self) -> None:
-        """Settle worktrees whose session left, and make the missing ones.
+    async def sync(self, squad_key: str) -> None:
+        """Settle a squad's worktrees whose session left, and make the missing ones.
 
-        Git may take minutes on one repo, so a session another call is busy with is
-        left to that call, which looks again before it ends. A failure is told to
-        the leader once and holds up no other session.
+        A call that finds another at work on the squad waits, then looks for itself,
+        so what the caller changed is done on return. What fails is told to the
+        leader once; an unexpected error is logged, as the change that led here is
+        already stored.
+
+        Args:
+            squad_key: The squad (``Squad.key``), which may be gone.
         """
-        while True:
-            left, missing = await self._pending()
-            # No await until these are marked, so no two calls take one session.
-            if not left and not missing:
-                return
-            claimed = {made.thread_key for group in left.values() for made in group}
-            claimed.update(seat.thread_key for _, seats in missing for seat in seats)
-            self._busy |= claimed
+        async with self._locks[squad_key]:
             try:
-                results = await asyncio.gather(
-                    *(self._settle_all(group) for group in left.values()),
-                    *(self._fill(squad, seats) for squad, seats in missing),
-                    return_exceptions=True,
-                )
-            finally:
-                self._busy -= claimed
-            for result in results:
-                if isinstance(result, BaseException):
-                    raise result
+                await self._sync(squad_key)
+            except Exception:
+                logger.exception("failed to update squad %s's worktrees", squad_key)
 
-    async def _pending(
-        self,
-    ) -> tuple[dict[str, list[Worktree]], list[tuple[Squad, list[_Seat]]]]:
-        """Find the work no call is doing: worktrees to settle and to make."""
-        squads = {squad.key: squad for squad in await self._squads.all()}
-        for squad in squads.values():
-            await self._store.set_leader(squad.key, squad.leader)
-        rows = await self._store.all()
-        # Nothing below awaits: what is busy must still be so on return.
-        left: defaultdict[str, list[Worktree]] = defaultdict(list)
-        for made in rows:
-            in_use = _in_use(made, squads.get(made.squad_key))
-            if not in_use and made.thread_key not in self._busy:
-                left[made.squad_key].append(made)
-        self._failed &= {seat for squad in squads.values() for seat in _seats(squad)}
-        # One whose old worktree is not settled yet gets its new one after that.
-        skip = self._busy | {made.thread_key for made in rows}
-        missing = []
-        for squad in squads.values():
-            seats = [
-                seat
-                for seat in _seats(squad)
-                if seat.thread_key not in skip and seat not in self._failed
-            ]
-            if seats:
-                missing.append((squad, seats))
-        return left, missing
-
-    async def _settle_all(self, left: list[Worktree]) -> None:
-        for made in left:
-            if made in await self._store.all():  # not settled since it was read
+    async def _sync(self, squad_key: str) -> None:
+        squad = next((s for s in await self._squads.all() if s.key == squad_key), None)
+        seats = _seats(squad) if squad else []
+        if squad:
+            await self._store.set_leader(squad_key, squad.leader)
+        if squad_key in self._retry:
+            self._retry.discard(squad_key)
+            self._failed.pop(squad_key, None)
+        self._failed[squad_key] &= set(seats)
+        served = set()
+        for made in await self._store.all():
+            if made.squad_key != squad_key:
+                continue
+            seat = _Seat(squad_key, made.repo, made.thread_key)
+            if seat in seats:
+                served.add(seat)
+            else:
                 await self._settle(made)
+        skip = served | self._failed[squad_key]
+        missing = [seat for seat in seats if seat not in skip]
+        if squad and missing:
+            await self._fill(squad, missing)
 
     async def _settle(self, made: Worktree) -> None:
         """Remove a worktree nobody works in now, unless that would lose work."""
@@ -211,7 +212,7 @@ class Worktrees:
                 await asyncio.to_thread(self._git.remove, made)
             except SquadError as error:
                 reason = str(error)
-        await self._store.drop(made.thread_key)
+        await self._store.drop(made)
         if reason is not None:
             await self._tell(
                 made.leader,
@@ -225,15 +226,13 @@ class Worktrees:
         news: list[str] = []
         async with self._naming[_slug(squad.name)]:
             for number, seat in enumerate(seats):
-                if not await self._lacks(seat):
-                    continue
                 try:
                     made = await asyncio.to_thread(self._make, squad, seat)
                 except SquadError as error:
                     # The others would wait as long for the same repo.
                     hung = isinstance(error, GitTimeoutError)
                     failed = seats[number:] if hung else [seat]
-                    self._failed.update(failed)
+                    self._failed[squad.key].update(failed)
                     names = short_names([seat.thread_key for seat in failed])
                     news.append(f"no worktree for {names}: {error}")
                     if hung:
@@ -247,12 +246,6 @@ class Worktrees:
             news += await self._uncommitted(seats[0].repo, done)
         if news:
             await self._tell(squad.leader, "\n".join(news))
-
-    async def _lacks(self, seat: _Seat) -> bool:
-        """Whether a session still needs its worktree, after a wait."""
-        wanted = [s for squad in await self._squads.all() for s in _seats(squad)]
-        rows = await self._store.all()
-        return seat in wanted and all(r.thread_key != seat.thread_key for r in rows)
 
     async def _uncommitted(self, repo: str, made: list[str]) -> list[str]:
         """Say what the new worktrees lack of the repo's own checkout, if anything."""
@@ -289,11 +282,3 @@ def _seats(squad: Squad) -> list[_Seat]:
         return []
     keys = (squad.leader, *squad.members)
     return [_Seat(squad.key, squad.repo, key) for key in keys]
-
-
-def _in_use(made: Worktree, squad: Squad | None) -> bool:
-    return (
-        squad is not None
-        and made.repo == squad.repo
-        and made.thread_key in (squad.leader, *squad.members)
-    )

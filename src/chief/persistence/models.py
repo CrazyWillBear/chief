@@ -102,9 +102,10 @@ class SquadWorktreeRow(_Stamped, Base):
 
     __tablename__ = "squad_worktrees"
 
+    # ``Squad.key``, never the row id, which SQLite may give to a later squad. In
+    # the key, as a session may join a squad before its last one is done with it.
+    squad_key: Mapped[str] = mapped_column(String, primary_key=True)
     thread_key: Mapped[str] = mapped_column(String, primary_key=True)
-    # ``Squad.key``, never the row id, which SQLite may give to a later squad.
-    squad_key: Mapped[str] = mapped_column(String, index=True)
     # Who hears what became of it; the squad may be gone by then.
     leader: Mapped[str] = mapped_column(String)
     repo: Mapped[str] = mapped_column(String)

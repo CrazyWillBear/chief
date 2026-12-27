@@ -63,22 +63,23 @@ class WorktreeStore:
         """Record a worktree.
 
         Args:
-            worktree: The new worktree; its session must have none yet.
+            worktree: The new worktree; its session must have none in that squad.
         """
         async with self._factory() as db:
             db.add(SquadWorktreeRow(**vars(worktree)))
             await db.commit()
 
-    async def drop(self, thread_key: str) -> None:
-        """Forget a session's worktree; the folder is not touched.
+    async def drop(self, worktree: Worktree) -> None:
+        """Forget a worktree; the folder is not touched.
 
         Args:
-            thread_key: The session.
+            worktree: The worktree.
         """
         async with self._factory() as db:
             await db.execute(
                 delete(SquadWorktreeRow).where(
-                    SquadWorktreeRow.thread_key == thread_key
+                    SquadWorktreeRow.squad_key == worktree.squad_key,
+                    SquadWorktreeRow.thread_key == worktree.thread_key,
                 )
             )
             await db.commit()

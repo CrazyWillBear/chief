@@ -31,7 +31,7 @@ async def test_a_worktree_shows_on_its_squad_until_dropped(
     assert stored.worktrees == {"web:a": made}
     await worktrees.set_leader(squad.key, "web:b")
     assert [w.leader for w in await worktrees.all()] == ["web:b"]
-    await worktrees.drop("web:a")
+    await worktrees.drop(made)
     assert await worktrees.all() == []
 
 
@@ -57,3 +57,14 @@ async def test_an_older_database_gains_the_repo_columns(
     await init_schema(engine)
     [stored] = await squads.all()
     assert (stored.name, stored.repo, stored.landing) == ("site", None, None)
+
+
+async def test_a_session_may_have_a_worktree_in_each_of_two_squads(
+    worktrees: WorktreeStore,
+) -> None:
+    old = Worktree("web:a", "1@x", "web:lead", "/r", "/w/one/a", "squad/one/a")
+    new = Worktree("web:a", "2@y", "web:boss", "/r", "/w/two/a", "squad/two/a")
+    await worktrees.add(old)
+    await worktrees.add(new)
+    await worktrees.drop(old)
+    assert await worktrees.all() == [new]

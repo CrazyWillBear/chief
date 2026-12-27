@@ -12,7 +12,7 @@ from pathlib import Path
 from chief.agent.squad_link import DeleteRefusedError
 from chief.hooks.context import SquadSeat
 from chief.persistence.squads import Squad, SquadStore
-from chief.squads.roster import squad_of
+from chief.squads.roster import find, squad_of
 from chief.squads.text import (
     inside_only,
     leader_choices,
@@ -27,13 +27,13 @@ class SquadView:
     """Answers questions about the squads as they are stored now."""
 
     def __init__(
-        self, store: SquadStore, lock: AbstractAsyncContextManager[None]
+        self, store: SquadStore, lock: AbstractAsyncContextManager[set[str]]
     ) -> None:
         """Bind to the stored squads.
 
         Args:
             store: Holds the squads.
-            lock: The lock squad changes hold.
+            lock: The lock squad changes hold; it takes the keys of those changed.
         """
         self._store = store
         self._held = lock
@@ -48,11 +48,32 @@ class SquadView:
         Raises:
             DeleteRefusedError: If it leads a squad that still has members.
         """
-        async with self._held:
+        async with self._held as touched:
             squad = squad_of(await self._store.all(), thread_key)
             if squad and squad.leader == thread_key and squad.members:
                 raise DeleteRefusedError(leader_choices(squad))
+            if squad:
+                touched.add(squad.key)
             yield
+
+    @asynccontextmanager
+    async def changing(self, squad: str) -> AsyncIterator[tuple[list[Squad], Squad]]:
+        """Hold squads still while one of them is changed.
+
+        Args:
+            squad: The name of the squad about to change.
+
+        Yields:
+            Every squad, and that one.
+
+        Raises:
+            SquadError: If there is no such squad.
+        """
+        async with self._held as touched:
+            squads = await self._store.all()
+            found = find(squads, squad)
+            touched.add(found.key)
+            yield squads, found
 
     async def all(self) -> list[Squad]:
         """List every squad, oldest first."""

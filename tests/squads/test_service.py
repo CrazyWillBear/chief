@@ -51,7 +51,7 @@ async def manager(store: MessageStore) -> SessionManager:
     return manager
 
 
-async def no_change() -> None:
+async def no_change(squad_keys: set[str]) -> None:
     pass
 
 
@@ -60,7 +60,7 @@ def make_service(
     manager: SessionManager,
     told: Told,
     primary: str = "web:main",
-    on_change: Callable[[], Awaitable[None]] = no_change,
+    on_change: Callable[[set[str]], Awaitable[None]] = no_change,
 ) -> SquadService:
     async def tell(channel: str, thread_key: str, text: str) -> None:
         told.append((channel, thread_key, text))
@@ -414,17 +414,21 @@ async def test_every_change_is_announced_once_it_is_stored_and_unlocked(
     engine: AsyncEngine, manager: SessionManager, told: Told
 ) -> None:
     seen: list[dict[str, tuple[str, list[str]]]] = []
+    touched: list[set[str]] = []
 
-    async def record() -> None:
+    async def record(squad_keys: set[str]) -> None:
         seen.append(await state(service))
+        touched.append(squad_keys)
 
     service = make_service(engine, manager, told, on_change=record)
-    await service.create("site", "lead")
+    site = await service.create("site", "lead")
     await service.add("site", "a")
     await service.add("site", "b")
     await service.set_leader("site", "a")
     await service.remove("site", "b")
     assert await manager.delete("web:lead")
+    # A squad just made has nothing to follow up; each other change names its own.
+    assert touched == [set(), *[{site.key}] * 5]
     assert seen == [
         {"site": ("web:lead", [])},
         {"site": ("web:lead", ["web:a"])},
@@ -447,7 +451,7 @@ async def test_what_hears_of_a_change_may_change_squads_itself(
 ) -> None:
     grouped: list[set[str]] = []
 
-    async def on_change() -> None:
+    async def on_change(squad_keys: set[str]) -> None:
         if not grouped:
             grouped.append(await service.grouped())
             await service.create("second", "b")

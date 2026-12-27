@@ -43,7 +43,7 @@ def build_squads(
     blocked: Sequence[Path],
     git: RepoGit,
     shells: ShellService,
-) -> SquadCommand:
+) -> tuple[SquadCommand, Worktrees]:
     """Build the squad service, attach it to the manager, and give agents the tool.
 
     A member's approval cards show in its leader's thread from here on, and its
@@ -65,7 +65,8 @@ def build_squads(
         shells: The agents' shells.
 
     Returns:
-        The ``/squad`` command over the service.
+        The ``/squad`` command over the service, and the squads' worktrees, to
+        start and close with the daemon.
 
     Raises:
         ValueError: If the core has no approval-card path; the tool's risky
@@ -105,13 +106,10 @@ def build_squads(
         tell_leader,
     )
 
-    async def changed() -> None:
+    async def changed(squad_keys: set[str]) -> None:
         await core.cards.refresh()
-        try:
-            await worktrees.sync()
-        except Exception:
-            # The squad change itself is stored; the next one tries again.
-            logger.exception("failed to update the squads' worktrees")
+        for key in squad_keys:
+            await worktrees.sync(key)
 
     service = SquadService(
         store,
@@ -140,4 +138,4 @@ def build_squads(
         hooks, timeout = core.hooks.covers(), config.hooks_timeout_seconds
         return await covered(hooks, thread_key, timeout, logger)
 
-    return SquadCommand(service, carded_less)
+    return SquadCommand(service, carded_less), worktrees

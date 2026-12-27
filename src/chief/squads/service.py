@@ -36,7 +36,7 @@ class SquadService(SquadView):
         primary: str,
         model_aliases: frozenset[str],
         tell: Tell,
-        on_change: Callable[[], Awaitable[None]],
+        on_change: Callable[[set[str]], Awaitable[None]],
         worktrees: Worktrees,
     ) -> None:
         """Wire the service; attach it with ``SessionManager.set_squads``.
@@ -48,7 +48,8 @@ class SquadService(SquadView):
             primary: The owner's primary thread, which may lead but not join.
             model_aliases: Model aliases a created session may use.
             tell: Delivers a new leader's first message.
-            on_change: Called after each change is stored, with the lock free.
+            on_change: Called after each change is stored, with the lock free and
+                the keys of the squads that were changed.
             worktrees: Vets a squad's repo; its ``sync`` belongs in ``on_change``.
         """
         # Held across every check and its write. Never call ``manager.delete``
@@ -124,9 +125,7 @@ class SquadService(SquadView):
             SquadFullError: If the squad already has ``limit`` members.
             SquadError: If there is no such squad or the session can't join.
         """
-        async with self._lock:
-            squads = await self._store.all()
-            found = find(squads, squad)
+        async with self.changing(squad) as (squads, found):
             seat = await self._seats.find(who, model, effort)
             check_free(squads, seat.thread_key)
             if (
@@ -154,8 +153,7 @@ class SquadService(SquadView):
         Raises:
             SquadError: If it isn't in the squad, or leads one with members.
         """
-        async with self._lock:
-            found = find(await self._store.all(), squad)
+        async with self.changing(squad) as (_, found):
             key = key_in(found, who)
             if key == found.leader and found.members:
                 raise SquadError(
@@ -177,9 +175,7 @@ class SquadService(SquadView):
         Raises:
             SquadError: If there is no such squad or the new name can't be used.
         """
-        async with self._lock:
-            squads = await self._store.all()
-            found = find(squads, squad)
+        async with self.changing(squad) as (squads, found):
             name = free_name([s for s in squads if s.id != found.id], name)
             await self._store.rename(found.id, name)
             return name
@@ -202,8 +198,7 @@ class SquadService(SquadView):
         """
         # Before the lock: git can hang, and other squads must not wait.
         checked = await self._worktrees.check(path) if path else None
-        async with self._lock:
-            found = find(await self._store.all(), squad)
+        async with self.changing(squad) as (_, found):
             if (repo := checked or found.repo) is None:
                 raise SquadError(f"squad {found.name} has no repo; give its path")
             note = landing_note(landing) if landing else found.landing
@@ -236,9 +231,7 @@ class SquadService(SquadView):
         Raises:
             SquadError: If it can't lead the squad, or no member would be left.
         """
-        async with self._lock:
-            squads = await self._store.all()
-            found = find(squads, squad)
+        async with self.changing(squad) as (squads, found):
             seat = await self._seats.find(who, model, effort)
             key, old = seat.thread_key, found.leader
             if key == old:
@@ -277,8 +270,7 @@ class SquadService(SquadView):
             SquadError: If there is no such squad, or a session to delete is
                 mid-turn; nothing is deleted then.
         """
-        async with self._lock:
-            found = find(await self._store.all(), squad)
+        async with self.changing(squad) as (_, found):
             made = [key for key in made_by(found) if sessions and key != keep]
             self._seats.check_idle(made)
             if found.leader in made:
