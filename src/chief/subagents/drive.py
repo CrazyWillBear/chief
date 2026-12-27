@@ -31,6 +31,11 @@ async def _never_stopped(parent: str) -> bool:
     return False
 
 
+async def _never_charged(parent: str) -> str | None:
+    """Charge a run's calls to no squad (the default)."""
+    return None
+
+
 @dataclass
 class RunDeps:
     """What every run's loop shares.
@@ -48,6 +53,8 @@ class RunDeps:
             from ``slots``; None sends every run through ``slots``.
         stopped: Returns whether a parent thread's squad is stopped; a run
             whose parent is stopped makes no further call and ends.
+        charged_to: Returns the squad a run's calls are charged to, given its
+            parent thread; None charges none.
     """
 
     provider: Provider
@@ -58,6 +65,7 @@ class RunDeps:
     downgrade_model: str | None = None
     member_slots: MemberSlots | None = None
     stopped: Callable[[str], Awaitable[bool]] = _never_stopped
+    charged_to: Callable[[str], Awaitable[str | None]] = _never_charged
 
 
 # Hands a run's ending (result or kill notice) to the pool, for its parent.
@@ -98,7 +106,9 @@ async def drive(
             async def spent(usage: Usage, spend: SpendStop = spend) -> None:
                 # Recorded per call, so a cancel loses nothing.
                 if deps.budget is not None:
-                    await deps.budget.record(f"subagent:{run.agent.name}", usage.cost)
+                    charged = await deps.charged_to(run.parent_key)
+                    key = f"subagent:{run.agent.name}"
+                    await deps.budget.record(key, usage.cost, charged)
                 await spend.on_usage(usage)
 
             async def stop(spend: SpendStop = spend) -> bool:

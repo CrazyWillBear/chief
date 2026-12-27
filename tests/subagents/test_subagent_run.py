@@ -90,6 +90,36 @@ async def test_a_cancelled_turn_still_records_its_spend_and_progress(
     assert "last progress: looked at 3 of 5 files" in notice
 
 
+async def test_a_runs_spend_is_charged_to_the_squad_its_parent_is_in(
+    engine: AsyncEngine,
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=0)
+    asked: list[str] = []
+
+    async def charged_to(parent: str) -> str | None:
+        asked.append(parent)
+        return "1@site"
+
+    release = asyncio.Event()
+    release.set()
+    reports: list[str] = []
+    run = make_run()
+    provider = FakeProvider([costed_call(0.5), text_turn("done")])
+    deps = RunDeps(
+        provider,
+        lambda: "m",
+        asyncio.Semaphore(1),
+        budget=budget,
+        charged_to=charged_to,
+    )
+    await drive(
+        run, RunTools(blocking_tools(release), run), deps, into(reports), lambda: 60
+    )
+    assert reports == ["done"]
+    assert asked == ["cli:a", "cli:a"]  # asked at each of the two calls
+    assert (await budget.squad_spend("1@site")).spent == 0.5
+
+
 async def test_an_exhausted_budget_stops_a_run_or_downgrades_it(
     engine: AsyncEngine,
 ) -> None:
