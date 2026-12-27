@@ -16,6 +16,7 @@ from chief.agent.mcp_globs import McpGlobs
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import Session, unanswered_calls
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
+from chief.agent.squad_link import NoSquads, SquadLink
 from chief.agent.timestamps import tool_message
 from chief.agent.wipe import StoreWipe, wipe_thread
 from chief.budget import Budget
@@ -105,6 +106,7 @@ class SessionManager:
         self.mcp = McpGlobs(self._files)
         self._create_lock = asyncio.Lock()
         self._on_wipe: list[Callable[[str], None]] = []
+        self._squads: SquadLink = NoSquads()
 
     async def get_or_create(self, thread_key: str, channel: str) -> Session:
         """Return the live session for a thread, resuming history from disk."""
@@ -148,6 +150,8 @@ class SessionManager:
                 session_instructions_path=str(
                     self._files.instructions_path(thread_key)
                 ),
+                # Through self: the squad service is attached later.
+                squad_reader=lambda: self._squads.block(thread_key),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),
@@ -352,6 +356,18 @@ class SessionManager:
         """
         self._on_wipe.append(callback)
 
+    def set_squads(self, squads: SquadLink) -> None:
+        """Attach the squad service, which is built after the manager.
+
+        Args:
+            squads: Guards deletes and writes each squad session's prompt block.
+        """
+        self._squads = squads
+
+    async def grouped(self) -> set[str]:
+        """List every thread that leads or belongs to a squad."""
+        return await self._squads.grouped()
+
     async def clear(self, thread_key: str) -> bool:
         """Wipe a thread's transcript, keeping its row.
 
@@ -372,12 +388,16 @@ class SessionManager:
 
         Returns:
             False when refused mid-turn (see ``wipe_thread``), else True.
+
+        Raises:
+            DeleteRefusedError: If it leads a squad that still has members.
         """
-        deleted = await self._wipe(thread_key, self._store.delete_session)
-        if deleted:
-            # A recreated thread must not inherit the old override.
-            self._files.remove(thread_key)
-        return deleted
+        async with self._squads.deleting(thread_key):
+            deleted = await self._wipe(thread_key, self._store.delete_session)
+            if deleted:
+                # A recreated thread must not inherit the old override.
+                self._files.remove(thread_key)
+            return deleted
 
     async def _wipe(self, thread_key: str, op: StoreWipe) -> bool:
         wiped = await wipe_thread(self._sessions, thread_key, op)
