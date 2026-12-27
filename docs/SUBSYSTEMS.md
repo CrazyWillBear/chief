@@ -791,12 +791,15 @@ same commit as the mail its change causes.
 - **Departures.** After every squad change, and at boot, `TaskBoard.sweep` drops an
   assignee who has left the squad and sends the leader a `system` notice. An in-progress
   task left with no assignee goes back to `todo`. A failure is logged, not raised,
-  because the membership change is already saved.
+  because the membership change is already saved. A departed assignee is never woken,
+  even when a reopen or a released dependency makes its task live again: a change is
+  judged as the members see the board, and the sweep then drops them.
 - **The stall reminder** (`squads/stall.py`). When a turn in a squad ends while a task is
   still open, the leader gets one `system` message listing the open tasks, provided
   nothing in the squad is running, no member has mail waiting or subagents, and no owner
-  card waits on a member. A change to the board clears the flag, so the next reminder
-  waits for one.
+  card waits on a member. A turn whose end is being checked counts as finished, so two
+  turns that end together cannot both stay silent. A change to the board clears the flag,
+  so the next reminder waits for one.
 - **The prompt.** Each turn a session's `<squad>` section names its open tasks, so a
   compacted member still sees its task.
 - **Restart.** A task's row and its mail are one commit. A crash after it leaves the wake
