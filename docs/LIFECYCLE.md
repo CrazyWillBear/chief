@@ -337,10 +337,11 @@ briefing); what is stored stays as said.
    goes out via `on_interim` and the loop continues on the injected text.
    On the owner's own iMessage threads a turn about to end without one
    successful `text_owner` call first gets one more model call with `REMINDER`
-   at the end of the request, once per turn, whatever started it. The reminder
-   is never stored, and neither is a text-only answer to it; an answer that
-   calls a tool is stored and the loop goes on. A spent budget or the last
-   iteration skips it.
+   at the end of the request, whatever started it. Each batch of messages taken
+   mid-turn (step 5) starts over: it is owed its own text, so the reminder comes
+   at most once per batch, not once per turn. The reminder is never stored, and
+   neither is a text-only answer to it; an answer that calls a tool is stored
+   and the loop goes on. A spent budget or the last iteration skips it.
 4. Per `ToolCall`: the key is `(name, canonical-json args)`. Seen more than
    `REPEAT_LIMIT` times *this turn* → refused with a course-correcting error
    string instead of running. Otherwise `tools.dispatch(call)`, then the

@@ -118,9 +118,10 @@ async def run_turn(
             the last one by default.
         text_owner: Only ``text_owner`` reaches the owner here: every message
             is stored as unsent, and a turn about to end without one successful
-            call gets one :data:`REMINDER`. Neither the reminder nor a plain
-            text answer to it is stored or streamed, nor is an empty first
-            answer stored.
+            call since the last messages were taken from ``injections`` (or
+            since it started) gets a :data:`REMINDER`, at most one per batch
+            taken. Neither the reminder nor a plain text answer to it is stored
+            or streamed, nor is an empty first answer stored.
 
     Returns:
         The final text and summed usage, with what providers refused along
@@ -223,6 +224,7 @@ async def run_turn(
         if inbox is not None:
             for user_message in await inbox.take():
                 messages.append(user_message)
+                texted = reminded = False  # a new batch is owed its own text
                 if on_commit is not None:
                     await on_commit(user_message)
             inbox.committed()

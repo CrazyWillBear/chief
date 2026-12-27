@@ -480,26 +480,37 @@ async def test_a_failed_text_counts_as_nothing_sent() -> None:
     assert phone.reminders() == [False, False, True]
 
 
-async def test_an_owner_message_during_the_reminder_still_joins_the_turn() -> None:
+def _owner_writes_during(phone: _Phone, call: int) -> dict[str, Any]:
+    """Run options that land an owner message while model call ``call`` is out."""
     inbox = Inbox()
     inbox.open()
-
-    async def owner_writes(usage: Usage) -> None:
-        if len(phone.provider.calls) == 2:
-            inbox.offer(Injected("wait", nothing, lambda: None, sender="owner"))
 
     async def nothing() -> None:
         pass
 
-    phone = _Phone([text_turn("a"), text_turn("dropped"), text_turn("b")])
+    async def offer(usage: Usage) -> None:
+        if len(phone.provider.calls) == call:
+            inbox.offer(Injected("wait", nothing, lambda: None, sender="owner"))
+
+    return {"injections": inbox, "on_usage": offer}
+
+
+async def test_an_owner_message_during_the_reminder_still_joins_the_turn() -> None:
+    phone = _Phone([text_turn(t) for t in ("a", "dropped", "b", "dropped too")])
     interim = DeltaSink()
-    result = await phone.run(
-        injections=inbox, on_interim=interim, on_usage=owner_writes
-    )
+    result = await phone.run(on_interim=interim, **_owner_writes_during(phone, 2))
     assert [m["content"] for m in phone.messages] == ["go", "a", "wait", "b"]
     assert interim.chunks == []
-    assert phone.reminders() == [False, True, False]
+    # The new message is answered in plain text, so it is reminded again.
+    assert phone.reminders() == [False, True, False, True]
     assert result.text == "b"
+
+
+async def test_a_message_joining_after_a_text_is_owed_its_own_reminder() -> None:
+    phone = _Phone([_text("on it"), text_turn("plain"), text_turn("dropped")])
+    await phone.run(**_owner_writes_during(phone, 1))
+    assert phone.sent == ["on it"]
+    assert phone.reminders() == [False, False, True]
 
 
 async def test_an_empty_first_answer_is_reminded_and_not_stored() -> None:

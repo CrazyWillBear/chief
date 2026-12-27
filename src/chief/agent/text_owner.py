@@ -1,8 +1,9 @@
 """Native tool: text the owner from their own iMessage thread.
 
 On such a thread it is the only way the agent's words reach the phone: the tool
-loop (:mod:`chief.agent.loop`) reminds a turn that would end without a text, and
-the dispatcher sends none of the turn's own words.
+loop (:mod:`chief.agent.loop`) reminds a turn that would end with no text since
+it started or since a message last joined it, and the dispatcher sends none of
+the turn's own words.
 """
 
 from collections.abc import Awaitable, Callable
@@ -28,8 +29,8 @@ TEXT_OWNER_RULE = (
 REMINDER: dict[str, Any] = {
     "role": "user",
     "content": (
-        "The owner received no message, because you didn't call text_owner this "
-        "turn. If that was intended, end your turn again."
+        "The owner received no message, because you haven't called text_owner "
+        "since the last message came in. If that was intended, end your turn again."
     ),
     INJECTED_KEY: True,
 }
