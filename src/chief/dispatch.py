@@ -141,6 +141,7 @@ class _Queued:
     message: Message
     ticket: TurnTicket
     waiting: bool = True  # False once a turn has it: its own, or a running one
+    accepted: bool = False  # True once ``send_now`` succeeded, even if handed back
     refusal: str | None = None  # why its thread no longer takes the owner's text
 
     def begin(self) -> None:
@@ -427,7 +428,7 @@ class Dispatcher:
         def leftover() -> None:
             queued.waiting = True
 
-        queued.waiting = not session.inject(
+        if not session.inject(
             Injected(
                 message.text,
                 consumed,
@@ -436,8 +437,10 @@ class Dispatcher:
                 on_committed=queued.ticket.done,
                 sender=message.sender,
             )
-        )
-        return not queued.waiting
+        ):
+            return False
+        queued.waiting, queued.accepted = False, True
+        return True
 
     async def handle(
         self,
@@ -668,10 +671,11 @@ class Dispatcher:
                     message.thread_key
                 )
             except BaseException as exc:
-                if queued.waiting or not isinstance(exc, Exception):
+                if not queued.accepted or not isinstance(exc, Exception):
                     self._leave(queued)
                     raise
-                # A running turn has it, and may still hand it back to be run.
+                # The owner was told it was sent, and the running turn that took it
+                # may hand it back, or already has: only its own turn is left then.
                 logger.exception("squad lookup failed for %s", message.thread_key)
             # One that a running turn already has is refused only if it comes back.
             if queued.refusal and queued.waiting:

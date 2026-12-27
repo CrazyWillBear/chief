@@ -943,6 +943,28 @@ async def test_a_lookup_that_fails_after_send_now_does_not_lose_the_message(
     assert adapter.sent[-1] == ("cli:t", "ran")
 
 
+async def test_a_message_handed_back_before_its_lookup_fails_is_not_lost(
+    store: MessageStore,
+) -> None:
+    """The turn that had it dies first, and only then does the lookup fail."""
+    provider = FakeProvider([ProviderError("down"), text_turn("ran")])
+    squads = _SlowLookup(OSError("disk I/O error"))
+    dispatcher, adapter, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    assert provider.gate is not None
+    provider.gate.set()
+    await running  # it has handed the message back
+    squads.release.set()
+    await urgent
+
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "urgent"]
+    assert adapter.sent[-1] == ("cli:t", "ran")
+
+
 async def test_a_message_sent_now_is_replayed_if_chief_stops_during_its_lookup(
     store: MessageStore, tmp_path: Path
 ) -> None:
