@@ -127,7 +127,7 @@ async def test_a_squad_that_changed_while_the_owner_decided_is_left_alone(
         await asyncio.wait_for(pending, 5)
         assert await state(box.app) == {"shop": (LEADER, ["web:a"])}
         [reply] = await results(box.app, LEADER)
-        assert "changed while the owner decided" in reply
+        assert "changed meanwhile" in reply
 
 
 async def test_without_the_package_an_add_has_no_card(

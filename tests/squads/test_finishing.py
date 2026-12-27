@@ -17,7 +17,7 @@ from chief.squads.tasks import TaskBoard
 from chief.squads.text import SquadError
 from chief.tools import ToolContext, ToolRegistry
 from tests.squads.test_board import LEAD, B, FakeRouter, router
-from tests.squads.test_service import manager, squads, told, woken
+from tests.squads.test_service import manager, remove, squads, told, woken
 from tests.squads.test_tasks import task_store, tasks
 
 __all__ = ["manager", "router", "squads", "task_store", "tasks", "told", "woken"]
@@ -131,7 +131,7 @@ async def test_a_failed_tidy_does_not_undo_or_hide_the_finish(world: World) -> N
 async def test_the_last_member_finishing_deletes_the_squad(
     world: World, store: MessageStore
 ) -> None:
-    await world.squads.remove("site", "b")
+    await remove(world.squads, "site", "b")
     await world.finishing.finish(JOB, "done")
     assert await world.squads.all() == []
     [report] = await store.unread_mail(LEAD)

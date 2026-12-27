@@ -197,21 +197,21 @@ async def removal_question(
     return None
 
 
-async def remove_member(
-    squads: SquadService, squad: Squad, key: str, approved: Squad | None
-) -> str:
+async def remove_member(squads: SquadService, squad: Squad, key: str) -> str:
     """Take a member out of a squad the caller leads.
 
     Args:
         squads: The squad service.
-        squad: The squad.
+        squad: The squad as read before the removal was decided on.
         key: The member's thread key.
-        approved: The squad as the owner's card showed it, if there was one.
 
     Returns:
         What happened, saying so when the squad went with its last member.
+
+    Raises:
+        SquadError: If the squad has changed since; nothing is changed then.
     """
-    if await squads.remove(squad.name, key, approved=approved):
+    if await squads.remove(squad, key):
         return (
             f"removed {short_name(key)}; squad {squad.name} had no members "
             "left, so it is deleted"

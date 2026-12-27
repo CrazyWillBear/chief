@@ -819,7 +819,8 @@ them: passing `squads.max_members`, adding an existing chat the owner pinned off
 mode (the `keeps_cards` hook), removing the last member, removing a member while
 the squad is at its spend limit, deleting the squad, deleting the sessions made for it,
 and changing a proxy. Denying a card stops only that step, and a squad that changed
-while the owner decided is left as it is. Deleting a squad keeps the leader's own made
+while the owner decided is left as it is, as is one that changed while a removal with no
+card was being checked. Deleting a squad keeps the leader's own made
 session, and the reply says so. A stranger's message gets no turn, and a terminal or
 group session cannot lead.
 

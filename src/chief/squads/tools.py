@@ -181,15 +181,13 @@ class SquadTool:
         key = key_in(squad, session)
         if key == squad.leader:
             raise SquadError("the leader can't be removed; use action=delete instead")
-        approved = None
         if (question := await removal_question(self._at_limit, squad, key)) is not None:
             if not await self._approved(context, question):
                 return (
                     f"not removed: the owner did not approve removing "
                     f"{short_name(key)} from squad {squad.name}"
                 )
-            approved = squad
-        return await remove_member(self._squads, squad, key, approved)
+        return await remove_member(self._squads, squad, key)
 
     async def _delete(self, context: ToolContext, name: str) -> str:
         squad = await self._led(context, name, "delete it")

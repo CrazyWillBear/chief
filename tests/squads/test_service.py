@@ -16,6 +16,7 @@ from chief.persistence.store import MessageStore
 from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
 from chief.squads.repo_git import RepoGit
+from chief.squads.roster import find
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
 from chief.squads.text import KeepsCardsError, SquadError, SquadFullError
@@ -244,14 +245,19 @@ async def test_an_existing_sessions_model_is_never_changed(
     assert await state(squads) == {"site": ("web:lead", [])}
 
 
+async def remove(squads: SquadService, squad: str, who: str) -> bool:
+    """Take a session out of the squad as it stands now."""
+    return await squads.remove(find(await squads.all(), squad), who)
+
+
 async def test_removing_the_last_member_deletes_the_squad(
     squads: SquadService, manager: SessionManager
 ) -> None:
     await squads.create("site", "lead")
     await squads.add("site", "a")
     await squads.add("site", "b")
-    assert await squads.remove("site", "a") is False
-    assert await squads.remove("site", "web:b") is True
+    assert await remove(squads, "site", "a") is False
+    assert await remove(squads, "site", "web:b") is True
     assert await state(squads) == {}
     assert await manager.channel("web:b") == "web"
 
@@ -259,9 +265,7 @@ async def test_removing_the_last_member_deletes_the_squad(
 async def test_removing_a_session_the_squad_does_not_have(squads: SquadService) -> None:
     await squads.create("site", "lead")
     with pytest.raises(SquadError, match="not in squad site"):
-        await squads.remove("site", "a")
-    with pytest.raises(SquadError, match="no squad"):
-        await squads.remove("nope", "a")
+        await remove(squads, "site", "a")
 
 
 async def test_a_leader_with_members_can_be_neither_removed_nor_deleted(
@@ -270,7 +274,7 @@ async def test_a_leader_with_members_can_be_neither_removed_nor_deleted(
     await squads.create("my site", "lead")
     await squads.add("my site", "a")
     with pytest.raises(SquadError) as removed:
-        await squads.remove("my site", "lead")
+        await remove(squads, "my site", "lead")
     with pytest.raises(DeleteRefusedError) as deleted:
         await manager.delete("web:lead")
     for refusal in (str(removed.value), str(deleted.value)):
@@ -288,7 +292,7 @@ async def test_an_empty_squad_goes_with_its_leader(
     squads: SquadService, manager: SessionManager
 ) -> None:
     await squads.create("site", "lead")
-    assert await squads.remove("site", "lead") is True
+    assert await remove(squads, "site", "lead") is True
     await squads.create("site", "lead")
     assert await manager.delete("web:lead")
     assert await state(squads) == {}
@@ -455,7 +459,7 @@ async def test_every_change_is_announced_once_it_is_stored_and_unlocked(
     await service.add("site", "a")
     await service.add("site", "b")
     await service.set_leader("site", "a")
-    await service.remove("site", "b")
+    await remove(service, "site", "b")
     assert await manager.delete("web:lead")
     # A squad just made has nothing to follow up; each other change names its own.
     assert touched == [set(), *[{site.key}] * 5]
@@ -572,7 +576,7 @@ async def test_an_approved_add_to_a_squad_that_changed_since_is_refused(
     else:
         await squads.delete("site")
     before = await state(squads)
-    with pytest.raises(SquadError, match="changed while the owner decided"):
+    with pytest.raises(SquadError, match="changed meanwhile"):
         await squads.add("site", "b", approved=approved)
     assert await state(squads) == before
 
@@ -669,5 +673,5 @@ async def test_only_the_members_of_a_stopped_squad_are_held(
     assert await squads.stop_text("web:a")
     assert not await squads.stop_text("web:lead")
     assert not await squads.stop_text("web:other")
-    await squads.remove("site", "a")
+    await remove(squads, "site", "a")
     assert not await squads.stop_text("web:a")
