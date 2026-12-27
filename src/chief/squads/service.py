@@ -1,0 +1,297 @@
+"""The squad rules: who may lead or join, and what happens when someone goes.
+
+Every caller (``/squad``, and later tools and the web page) changes squads
+through :class:`SquadService`, and every route that deletes a session passes
+:meth:`SquadService.deleting`, so a squad with members always has a leader.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+
+from chief.agent.manager import SessionManager
+from chief.agent.squad_link import DeleteRefusedError
+from chief.persistence.squads import Squad, SquadStore
+from chief.policy import Audience
+from chief.squads.roster import check_free, find, free_name, squad_of
+from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
+from chief.squads.text import (
+    WEB_PREFIX,
+    SquadError,
+    leader_choices,
+    prompt_block,
+    short_name,
+    summary,
+)
+
+# (channel, thread, text): deliver a message from chief to a session.
+Tell = Callable[[str, str, str], Awaitable[None]]
+
+
+class SquadService:
+    """Owns squad membership; changes run one at a time."""
+
+    def __init__(
+        self,
+        store: SquadStore,
+        manager: SessionManager,
+        audience: Audience,
+        primary: str,
+        model_aliases: frozenset[str],
+        tell: Tell,
+    ) -> None:
+        """Wire the service; attach it with ``SessionManager.set_squads``.
+
+        Args:
+            store: Holds the squads.
+            manager: Finds, creates and deletes sessions.
+            audience: Tells whether a thread's surface reaches only the owner.
+            primary: The owner's primary thread, which may lead but not join.
+            model_aliases: Model aliases a created session may use.
+            tell: Delivers a new leader's first message.
+        """
+        self._store = store
+        self._manager = manager
+        self._seats = Seats(manager, audience, primary, model_aliases)
+        self._tell = tell
+        # Held across every check and its write. Never call ``manager.delete``
+        # under it: that takes it again, through ``deleting``.
+        self._lock = asyncio.Lock()
+
+    async def all(self) -> list[Squad]:
+        """List every squad, oldest first."""
+        return await self._store.all()
+
+    async def grouped(self) -> set[str]:
+        """List every thread that leads or belongs to a squad."""
+        squads = await self._store.all()
+        return {thread for s in squads for thread in (s.leader, *s.members)}
+
+    async def block(self, thread_key: str) -> str:
+        """Describe a thread's squad for its system prompt.
+
+        Args:
+            thread_key: The thread whose turn is starting.
+
+        Returns:
+            The prompt section, or an empty string when it is in no squad.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        return prompt_block(squad, thread_key) if squad else ""
+
+    @asynccontextmanager
+    async def deleting(self, thread_key: str) -> AsyncIterator[None]:
+        """Hold squads still while a session is deleted.
+
+        Args:
+            thread_key: The session about to go.
+
+        Raises:
+            DeleteRefusedError: If it leads a squad that still has members.
+        """
+        async with self._lock:
+            squad = squad_of(await self._store.all(), thread_key)
+            if squad and squad.leader == thread_key and squad.members:
+                raise DeleteRefusedError(leader_choices(squad))
+            yield
+
+    async def create(
+        self,
+        name: str | None,
+        leader: str,
+        *,
+        channel: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> Squad:
+        """Create a squad with no members yet.
+
+        Args:
+            name: Its name; None generates one.
+            leader: The session to lead it; one that doesn't exist is created.
+            channel: Set when ``leader`` is the calling thread's own key: its
+                channel, used if the thread has no session row yet.
+            model: A created leader's model.
+            effort: A created leader's reasoning effort.
+
+        Returns:
+            The new squad.
+
+        Raises:
+            SquadError: If the name is taken or the leader can't lead it.
+        """
+        async with self._lock:
+            squads = await self._store.all()
+            name = free_name(squads, name)
+            seat = await self._seats.find(leader, model, effort, channel)
+            check_free(squads, seat.thread_key)
+            self._seats.check_leader(seat)
+            await self._seats.fill(seat, model, effort)
+            return await self._store.insert(name, seat.thread_key, seat.made)
+
+    async def add(
+        self,
+        squad: str,
+        who: str,
+        *,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> Seat:
+        """Add a session to a squad, creating it if it doesn't exist.
+
+        Args:
+            squad: The squad's name.
+            who: The session's name or thread key.
+            model: A created session's model.
+            effort: A created session's reasoning effort.
+
+        Returns:
+            The session that joined.
+
+        Raises:
+            SquadError: If there is no such squad or the session can't join.
+        """
+        async with self._lock:
+            squads = await self._store.all()
+            found = find(squads, squad)
+            seat = await self._seats.find(who, model, effort)
+            check_free(squads, seat.thread_key)
+            if (
+                problem := self._seats.member_problem(seat.thread_key, seat.channel)
+            ) is not None:
+                raise SquadError(problem)
+            await self._seats.fill(seat, model, effort)
+            await self._store.add_member(found.id, seat.thread_key, seat.made)
+            return seat
+
+    async def remove(self, squad: str, who: str) -> bool:
+        """Take a session out of a squad; the session itself stays.
+
+        Args:
+            squad: The squad's name.
+            who: The session's name or thread key.
+
+        Returns:
+            Whether that deleted the squad, as it left no members.
+
+        Raises:
+            SquadError: If it isn't in the squad, or leads one with members.
+        """
+        async with self._lock:
+            found = find(await self._store.all(), squad)
+            inside = (found.leader, *found.members)
+            key = who if who in inside else WEB_PREFIX + who
+            if key not in inside:
+                raise SquadError(f"{short_name(who)} is not in squad {found.name}")
+            if key == found.leader and found.members:
+                raise SquadError(
+                    f"can't remove {short_name(key)}: {leader_choices(found)}"
+                )
+            await self._store.remove(key)
+            return not set(found.members) - {key}
+
+    async def rename(self, squad: str, name: str) -> str:
+        """Rename a squad.
+
+        Args:
+            squad: Its name now.
+            name: Its new name.
+
+        Returns:
+            The name as stored.
+
+        Raises:
+            SquadError: If there is no such squad or the new name can't be used.
+        """
+        async with self._lock:
+            squads = await self._store.all()
+            found = find(squads, squad)
+            name = free_name([s for s in squads if s.id != found.id], name)
+            await self._store.rename(found.id, name)
+            return name
+
+    async def set_leader(
+        self,
+        squad: str,
+        who: str,
+        *,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> LeaderChange:
+        """Give a squad a new leader and tell it what it now leads.
+
+        The old leader stays as a member if it may be one, else it leaves.
+
+        Args:
+            squad: The squad's name.
+            who: A member, a session in no squad, or a name to create one with.
+            model: A created leader's model.
+            effort: A created leader's reasoning effort.
+
+        Returns:
+            Who leads now and what became of the old leader.
+
+        Raises:
+            SquadError: If it can't lead the squad, or no member would be left.
+        """
+        async with self._lock:
+            squads = await self._store.all()
+            found = find(squads, squad)
+            seat = await self._seats.find(who, model, effort)
+            key, old = seat.thread_key, found.leader
+            if key == old:
+                raise SquadError(f"{short_name(key)} already leads squad {found.name}")
+            check_free([s for s in squads if s.id != found.id], key)
+            self._seats.check_leader(seat)
+            old_channel = await self._manager.channel(old) or ""
+            stays = self._seats.member_problem(old, old_channel) is None
+            if found.members and not stays and not set(found.members) - {key}:
+                raise SquadError(
+                    f"squad {found.name} would have no members left, because "
+                    f"{short_name(old)} can lead but not be a member; add another "
+                    "session first, or delete the squad"
+                )
+            await self._seats.fill(seat, model, effort)
+            made = found.members.get(key, seat.made)
+            await self._store.set_leader(found, key, made, demote=stays)
+            changed = find(await self._store.all(), found.name)
+        await self._tell(seat.channel, key, summary(changed, old))
+        return LeaderChange(seat, old, stays)
+
+    async def delete(self, squad: str, *, sessions: bool = False) -> Deletion:
+        """Delete a squad; its sessions stay unless asked otherwise.
+
+        Args:
+            squad: The squad's name.
+            sessions: Also delete the sessions in it that were created for it.
+
+        Returns:
+            Which sessions went, and which could not be deleted.
+
+        Raises:
+            SquadError: If there is no such squad, or a session to delete is
+                mid-turn; nothing is deleted then.
+        """
+        async with self._lock:
+            found = find(await self._store.all(), squad)
+            roles = {found.leader: found.leader_made, **found.members}
+            made = [key for key, is_made in roles.items() if is_made and sessions]
+            if busy := [short_name(key) for key in made if self._busy(key)]:
+                raise SquadError(
+                    f"{', '.join(busy)} still working; try again once idle"
+                )
+            await self._store.delete(found.id)
+        result = Deletion([], [])
+        for key in made:
+            (result.sessions if await self._delete(key) else result.kept).append(key)
+        return result
+
+    async def _delete(self, thread_key: str) -> bool:
+        try:
+            return await self._manager.delete(thread_key)
+        except DeleteRefusedError:  # it began leading another squad just now
+            return False
+
+    def _busy(self, thread_key: str) -> bool:
+        session = self._manager.peek(thread_key)
+        return session is not None and session.busy

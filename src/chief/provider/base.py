@@ -172,7 +172,14 @@ SENDER_KEY = "sender"
 
 # The system message's section tags and the <hook> block's
 # (``chief.hooks.runner``): trusted structure no untrusted text may forge.
-SECTION_TAGS = ("soul", "instructions", "session_instructions", "skills", "hook")
+SECTION_TAGS = (
+    "soul",
+    "instructions",
+    "session_instructions",
+    "skills",
+    "squad",
+    "hook",
+)
 
 
 def neutralize_tags(text: str, tags: Iterable[str]) -> str:
