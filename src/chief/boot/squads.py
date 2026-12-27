@@ -8,6 +8,7 @@ from pathlib import Path
 
 from starlette.routing import Route
 
+from chief.adapters.base import OWNER
 from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker, Card
 from chief.boot.wiring import Core
@@ -33,6 +34,7 @@ from chief.squads.finish_tool import register_finish_tool
 from chief.squads.finishing import Finishing
 from chief.squads.notices import StopNotices
 from chief.squads.repo_git import RepoGit
+from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
 from chief.squads.stall import StallReminder
 from chief.squads.stopping import SquadStops
@@ -124,6 +126,11 @@ def build_squads(
         message = PeerMessage(new_id(), CHIEF, thread_key, text)
         await router.deliver(message, channel, render(message, CHIEF))
 
+    async def tell_as_owner(thread_key: str, text: str) -> None:
+        message = PeerMessage(new_id(), OWNER, thread_key, text)
+        rendered = render(message, "the owner")
+        await router.deliver(message, WEB_CHANNEL, rendered, OWNER)
+
     async def announce(channel: str, thread_key: str, text: str) -> None:
         # A refused record still reaches the owner live; the notice is not kept.
         if not await core.dispatcher.post_notice(channel, thread_key, text):
@@ -197,6 +204,7 @@ def build_squads(
         primary,
         model_aliases,
         tell,
+        tell_as_owner,
         owner_notifier(core.dispatcher, primary_target(config)),
         resync,
         wake,

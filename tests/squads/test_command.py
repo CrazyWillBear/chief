@@ -539,7 +539,7 @@ async def test_add_can_make_a_temporary_session_and_start_it_on_its_job(
     assert reply == "job joined squad site (new session)"
     [site] = await squads.all()
     assert site.temporary == {"web:job"}
-    assert told == [("web", "web:job", "count the files")]
+    assert told == [("from the owner", "web:job", "count the files")]
 
 
 async def test_a_temporary_session_must_be_new_and_have_a_job(

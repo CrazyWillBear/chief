@@ -77,6 +77,9 @@ def make_service(
     async def to_owner(text: str) -> None:
         told.append(("owner", "", text))
 
+    async def tell_as_owner(thread_key: str, text: str) -> None:
+        told.append(("from the owner", thread_key, text))
+
     async def no_news(leader: str, text: str) -> None:
         raise AssertionError(text)
 
@@ -93,6 +96,7 @@ def make_service(
         primary,
         frozenset({"opus"}),
         tell,
+        tell_as_owner,
         to_owner,
         on_change,
         lambda channel, thread_key: woken.append((channel, thread_key)),

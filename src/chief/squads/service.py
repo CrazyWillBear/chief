@@ -15,7 +15,7 @@ from chief.squads.changes import ChangeLock
 from chief.squads.creation import SquadCreation
 from chief.squads.outcomes import Deletion, LeaderChange
 from chief.squads.roster import check_free, find, free_name, key_in, made_by
-from chief.squads.seats import WEB_CHANNEL, Seat, Seats
+from chief.squads.seats import Seat, Seats
 from chief.squads.text import (
     SquadError,
     leader_choices,
@@ -37,6 +37,7 @@ class SquadService(SquadCreation):
         primary: str,
         model_aliases: frozenset[str],
         tell: Tell,
+        tell_as_owner: Callable[[str, str], Awaitable[None]],
         tell_owner: Callable[[str], Awaitable[None]],
         on_change: Callable[[set[str]], Awaitable[None]],
         wake: Wake,
@@ -51,7 +52,8 @@ class SquadService(SquadCreation):
             primary: The owner's primary thread, which may lead but not join;
                 the default proxy.
             model_aliases: Model aliases a created session may use.
-            tell: Delivers chief's own mail: a new session's first message.
+            tell: Delivers chief's own mail: what a new leader now leads.
+            tell_as_owner: Delivers the owner's own words to a member's thread.
             tell_owner: Tells the owner that sessions lost their proxy.
             wake: Runs the held input of a session leaving a stopped squad.
             on_change: Called after each change is stored, with the lock free and
@@ -72,6 +74,7 @@ class SquadService(SquadCreation):
         )
         super().__init__(store, self._lock, manager, seats, primary, tell_owner)
         self._tell = tell
+        self._tell_as_owner = tell_as_owner
         self._primary = primary
         self._worktrees = worktrees
 
@@ -235,8 +238,13 @@ class SquadService(SquadCreation):
         return result
 
     async def brief(self, thread_key: str, text: str) -> None:
-        """Start a new member on ``text``, sent as chief's mail: it takes no typing."""
-        await self._tell(WEB_CHANNEL, thread_key, text)
+        """Start a member on the owner's own words; never call it with anyone else's.
+
+        Args:
+            thread_key: The member, which takes no typing, so they go as mail.
+            text: The owner's words.
+        """
+        await self._tell_as_owner(thread_key, text)
 
     def check_leader(self, thread_key: str, channel: str) -> None:
         """Refuse a thread that can't lead a squad.

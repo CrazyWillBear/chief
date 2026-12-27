@@ -838,8 +838,8 @@ reply. The words travel as JSON, so a name or message arrives as typed. `/sessio
 `new <name> [--squad] [--model] [--effort] [--message]` (`--squad` joins it to that
 squad; a `--message` is recorded and its first turn starts in the background, so
 the command replies at once; a turn still running at shutdown is cancelled and
-runs again at the next boot. A member takes no owner text, so with `--squad` the
-message goes as chief's own saved mail instead) and `delete <name>`. It refuses the owner's
+runs again at the next boot. A member takes no typing, so with `--squad` the message
+is saved as mail from the owner instead) and `delete <name>`. It refuses the owner's
 `web:main` and a leader with members, through the same rules as the web route.
 Both commands parse their words with the shared `verbs.py`.
 
@@ -922,6 +922,10 @@ The leader makes one with `squad` `action=add`, `temporary` and a `message`; the
 with `/squad add <squad> <name> --temporary --message <text>` or the page. It must be a
 new session, and it counts toward `squads.max_members` until it finishes.
 
+The first message the owner gives any member, with `/squad add --message`, `/session new
+--squad --message` or the page, is saved as mail from the owner: sender and label `owner`,
+header `from the owner`, no untrusted frame (`SquadService.brief`).
+
 - **`finish(result)`** (`finish_tool.py`) is offered only to it, never to another member,
   a chat outside squads or a subagent (`FinishScope`), and must be called alone in its
   message. `Finishing` (`finishing.py`) refuses while one of its cards is open or a call
@@ -932,7 +936,8 @@ new session, and it counts toward `squads.max_members` until it finishes.
   a finished session whose unread result boot delivers; the job never runs twice.
 - **One message.** The leader gets the result as that mail and no stop notice for it. One
   that stops without finishing is still a member, and its leader hears of the stop unless
-  it has messaged or posted to the leader since the leader last wrote to it.
+  it has messaged or posted to the leader since the leader, or the owner with its first
+  message, last wrote to it.
 - **After it.** The leader is woken, its subagents are cancelled and the schedules and
   monitors that would wake it deleted, all before the worktree sync, since git can be
   slow. Its worktree follows the usual rule: removed when clean and merged, else

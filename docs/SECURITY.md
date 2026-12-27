@@ -654,6 +654,14 @@ its sessions with the `session` tool (`squads/view.py`). A finished temporary se
 neither message nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
 
+**The owner's first message to a squad member** is the one mail stored as `owner`. It
+carries the owner's authority: the judge reads it as the owner's request. Only
+`SquadService.brief` writes it, reached from `/session new --squad --message`, `/squad add
+--message` (both refuse any sender but the owner) and the squad page (behind the session
+cookie). Code sets the label and the `from the owner` header, so a session's message that
+copies the header is still a `peer`'s. An agent's `squad action=add` message is the
+leader's, stored as `lead`.
+
 **The squad board** (`squads/board.py`) follows the same rules: code writes each post's
 header, close and label, so text that copies the owner's header is still a `peer`'s post.
 Only an owner's message may use `/squad post`, whose posts carry the owner's authority to
@@ -1191,9 +1199,9 @@ own reply for input.
     token or URL. Two things sit outside that: a pasted address's single-use code
     can reach the transcript, and the file tools can read the token file itself —
     see "MCP OAuth", "Tokens at rest".
-15. **A squad's edge is code.** A member takes no owner text and reaches only its
-    squad. `lead` is set from who leads when the message is sent, never from its
-    text. A leader can escalate a held call but never approve one.
+15. **A squad's edge is code.** A member takes no typing from the owner, only a first
+    message and board posts, and reaches only its squad. `lead` is set from who leads
+    when the message is sent, never from its text. A leader can escalate a held call but never approve one.
 
 Tests for this layer: `tests/test_gate.py`, `test_approvals.py`,
 `test_audit_and_bus.py`, `test_budget.py`, `test_instance_lock.py`,

@@ -11,7 +11,7 @@ Nothing is sent while the member's squad is stopped.
 import logging
 from collections.abc import Sequence
 
-from chief.adapters.base import PEER
+from chief.adapters.base import OWNER, PEER
 from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
@@ -20,7 +20,6 @@ from chief.peers.router import PeerRouter
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
-from chief.squads.text import CHIEF
 from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
@@ -83,8 +82,8 @@ class StopNotices:
             return
         reason = "; ".join((["error"] if failed else []) + open_items) or "finished"
         report_as = f"{thread_key} ({reason})" if open_items else thread_key
-        # Chief delivers the job of a temporary session the owner made.
-        briefer = CHIEF if thread_key in squad.temporary else None
+        # The owner gives the job to a temporary session made without the leader.
+        briefer = OWNER if thread_key in squad.temporary else None
         if not await self._store.owes_report(
             thread_key, squad.leader, report_as, briefer
         ):

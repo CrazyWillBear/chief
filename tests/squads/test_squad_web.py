@@ -22,7 +22,12 @@ from tests.boot.test_auto_mode_checks import cockpit, write
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, owner
 from tests.squads.test_squad_cards import cards
-from tests.squads.test_squad_daemon import on_web, squad_of_two, state
+from tests.squads.test_squad_daemon import (
+    assert_owners_mail,
+    on_web,
+    squad_of_two,
+    state,
+)
 from tests.squads.test_squad_tool import answer, next_card, wake
 from tests.squads.test_temporary_daemon import finish, provider_for, reported
 
@@ -336,6 +341,7 @@ async def test_the_page_can_add_a_temporary_session_with_its_job(
         await ticks.wait("web:job")
         first = json.dumps(provider.calls[0])
         assert "count the files" in first and "You are temporary" in first
+        await assert_owners_mail(app, "web:job", "count the files")
         await ticks.wait("web:lead")  # it stopped without finishing: the usual notice
         assert "web:job" in (await state(app))["squad-1"][1]
 

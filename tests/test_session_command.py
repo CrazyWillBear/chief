@@ -137,7 +137,7 @@ async def test_a_turn_that_raises_is_logged(
     assert "turn failed" in caplog.text
 
 
-async def test_a_members_first_message_goes_as_chiefs_mail(
+async def test_a_members_first_message_goes_as_the_owners_mail(
     command: SessionCommand, squads: SquadService, turns: Turns, told: Told
 ) -> None:
     await squads.create("site", "lead")
@@ -145,7 +145,7 @@ async def test_a_members_first_message_goes_as_chiefs_mail(
     assert reply == (
         "session bob created in squad site; its reply will appear in its web chat"
     )
-    assert told == [("web", "web:bob", "hi")]
+    assert told == [("from the owner", "web:bob", "hi")]
     assert turns.tracked == []
 
 

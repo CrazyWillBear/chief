@@ -77,6 +77,9 @@ def boot(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> Box:
         tell,
     )
 
+    async def tell_as_owner(thread: str, text: str) -> None:
+        raise AssertionError(text)
+
     async def tell_owner(text: str) -> None:
         raise AssertionError(text)
 
@@ -91,6 +94,7 @@ def boot(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> Box:
         "web:main",
         frozenset(),
         tell_new_leader,
+        tell_as_owner,
         tell_owner,
         changed,
         lambda channel, thread_key: None,
