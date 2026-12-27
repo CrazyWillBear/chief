@@ -15,6 +15,7 @@ import httpx
 import pytest
 
 from chief.adapters.base import SYSTEM, Message
+from chief.agent.text_owner import REMINDER
 from chief.boot.app import App
 from chief.persistence.squads import SquadStore
 from chief.socket_client import send_once
@@ -590,3 +591,20 @@ async def test_an_imessage_leader_stops_and_resumes_its_squad_without_a_name(
         await heard(app, OWNER_HANDLE, "was resumed")
         assert calls_with(provider, MEMBER) == []
         await wakes_done(app)
+
+
+async def test_an_imessage_leader_woken_by_mail_reaches_the_phone_by_text_owner(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    texted = tool_turn("text_owner", {"text": "site is stopped"})
+    provider.route(LEADER, [text_turn("unsent"), texted, *leader_turns()])
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        for command in ("/squad new site", "/squad add site a", "/squad stop"):
+            await app.dispatcher.handle(owner("imessage", OWNER_HANDLE, command))
+        await heard(app, OWNER_HANDLE, "was stopped")
+        await wakes_done(app)
+        said = [reply for _, reply in device.sent]
+        assert "site is stopped" in said and "unsent" not in said
+    reminded = [c for c in provider.calls if c[-1]["content"] == REMINDER["content"]]
+    assert reminded
