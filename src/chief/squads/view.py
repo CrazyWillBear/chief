@@ -127,13 +127,17 @@ class SquadView:
         directors = await self._store.proxies() | await self.leaders()
         return directors.get(target) == caller
 
+    async def proxies(self) -> dict[str, str]:
+        """Map each session that reaches the owner through a proxy to that proxy."""
+        return await self._store.proxies()
+
     async def proxy_of(self, thread_key: str) -> str | None:
         """Find the session that speaks to the owner for a thread; None for none.
 
         Args:
             thread_key: The thread.
         """
-        return (await self._store.proxies()).get(thread_key)
+        return (await self.proxies()).get(thread_key)
 
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False

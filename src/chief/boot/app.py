@@ -345,6 +345,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         gate.approvals,
     )
     commands.register("squad", squads.handle)
+    commands.register("proxy", squads.proxy)
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)

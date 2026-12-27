@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 
 from chief.hooks.runner import render_section
-from chief.squads.text import listed
+from chief.squads.text import listed, short_name, short_names
 
 _PROXIED = """\
 The owner is not reading this chat. {proxy} speaks to them for you.
@@ -44,3 +44,33 @@ def proxy_section(proxies: Mapping[str, str], thread_key: str) -> str:
         body = _PROXY.format(sessions=listed(served))
         return render_section("proxy", "This session is a proxy:", body)
     return ""
+
+
+def proxy_state(thread_key: str, proxy: str | None) -> str:
+    """Say how a session reaches the owner.
+
+    Args:
+        thread_key: The session.
+        proxy: Its proxy, or None.
+    """
+    how = "directly" if proxy is None else f"through {short_name(proxy)}"
+    return f"{short_name(thread_key)} reaches the owner {how}"
+
+
+def direct_note(before: Mapping[str, str], after: Mapping[str, str]) -> str:
+    """Say which sessions lost their proxy by joining a squad, to end a reply.
+
+    Args:
+        before: Each session's proxy before the change.
+        after: The same after it.
+
+    Returns:
+        The note, starting with ``; ``, or an empty string when none did.
+    """
+    if not (lost := sorted(before.keys() - after.keys())):
+        return ""
+    verb = "has" if len(lost) == 1 else "have"
+    return (
+        f"; {short_names(lost)} no longer {verb} a proxy: a squad's member reaches "
+        "the owner through its leader"
+    )

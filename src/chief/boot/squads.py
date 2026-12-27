@@ -54,7 +54,8 @@ def build_squads(
         approvals: The open approval cards, which the tool's cards join.
 
     Returns:
-        The ``/squad`` command over the service, and the web sidebar's routes.
+        The ``/squad`` and ``/proxy`` commands over the service, and the web
+        sidebar's routes.
 
     Raises:
         ValueError: If the core has no approval-card path; the tool's risky
