@@ -20,6 +20,7 @@ from chief.cron.service import CronService
 from chief.cron.timing import QuietHours, next_fire, parse_quiet_hours
 from chief.cron.tools import register_cron_tools
 from chief.cron.updates import UPDATE_DESCRIPTION, ensure_update_schedule
+from chief.dispatch import Dispatcher
 from chief.owner import primary_target
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import ScheduleRow
@@ -27,6 +28,8 @@ from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.shell.service import ShellService
+from tests.fakes import FakeProvider, text_turn
+from tests.test_dispatch import FailingSend, make_manager
 
 
 def at(day: int, clock: str) -> datetime:
@@ -236,6 +239,25 @@ async def test_a_failing_schedule_costs_no_other_schedule(rig: Rig) -> None:
     await rig.tick()
     assert await rig.tick(minutes=1) == ["cli:bad", "cli:good"]
     assert "cli:good" in await rig.tick(minutes=1)
+
+
+async def test_a_reply_that_cannot_be_sent_does_not_rerun_the_turn(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = FakeProvider([text_turn("paid")] * 5)
+    dispatcher = Dispatcher(make_manager(provider, rig.store))
+    dispatcher.register(FailingSend())
+    rig.service = CronService(rig.factory, dispatcher.handle)
+    await rig.add(description="rent", spec="0 13 * * *")
+    await rig.tick(hours=1)
+    for _ in range(3):
+        await rig.tick(seconds=30)
+    assert len(provider.calls) == 1
+    [failure] = [r for r in caplog.records if r.name == "chief.cron.service"]
+    assert failure.getMessage() == "schedule 1 run failed: rent"
+    assert failure.exc_info is not None and "send failed" in str(failure.exc_info[1])
+    await rig.tick(days=1)
+    assert len(provider.calls) == 2
 
 
 async def test_the_loop_survives_a_failing_tick(rig: Rig) -> None:

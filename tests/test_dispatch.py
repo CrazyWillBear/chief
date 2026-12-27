@@ -613,7 +613,7 @@ async def test_a_finished_outcome_leaves_no_record(
     assert InflightLog(tmp_path).take_interrupted() == []
 
 
-class _FailingSend(RecordingAdapter):
+class FailingSend(RecordingAdapter):
     async def send(self, thread_key: str, text: str) -> None:
         raise RuntimeError("send failed")
 
@@ -624,7 +624,7 @@ async def test_a_failed_outcome_turn_ends_its_record(
     dispatcher, _ = make_inflight_dispatcher(
         FakeProvider([text_turn("noted")]), store, InflightLog(tmp_path)
     )
-    dispatcher.register(_FailingSend())
+    dispatcher.register(FailingSend())
 
     with pytest.raises(RuntimeError, match="send failed"):
         await dispatcher.deliver_outcome("cli", "cli:t", _outcome())
@@ -645,7 +645,7 @@ async def test_a_failed_replayed_outcome_ends_its_record(
     dispatcher, _ = make_inflight_dispatcher(
         FakeProvider([text_turn("noted")]), store, reboot
     )
-    dispatcher.register(_FailingSend())
+    dispatcher.register(FailingSend())
     await asyncio.gather(*await boot(dispatcher, reboot))  # resume logs the error
 
     assert json.loads((tmp_path / INFLIGHT_FILE).read_text()) == {}

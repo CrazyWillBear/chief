@@ -229,10 +229,21 @@ class CronService:
         quiet = None if schedule.command else self._quiet
         fire = next_fire(schedule.spec, anchor, quiet)
         if fire <= now:
-            await self._fire(schedule)
             self._anchor[schedule.id] = now
+            await self._run(schedule)
             fire = next_fire(schedule.spec, now, quiet)
         return fire
+
+    async def _run(self, schedule: ScheduleRow) -> None:
+        """Fire a schedule once; a failure is logged and never retried."""
+        # The turn may have run and spent before it failed (say, on sending its
+        # reply), so a retry could do the same work twice.
+        try:
+            await self._fire(schedule)
+        except Exception:
+            logger.exception(
+                "schedule %s run failed: %s", schedule.id, schedule.description
+            )
 
     async def _fire(self, schedule: ScheduleRow) -> None:
         logger.info("schedule %s fired: %s", schedule.id, schedule.description)
@@ -276,11 +287,5 @@ class CronService:
                 "schedule %s has a command but no shell runner is wired", schedule_id
             )
             return
-        try:
-            result = await self._run_command(f"cron:{schedule_id}", command)
-        except Exception:
-            # Nobody is present to see this fail; one bad command must not
-            # take the whole schedule loop down with it.
-            logger.exception("schedule %s command failed: %s", schedule_id, command)
-            return
+        result = await self._run_command(f"cron:{schedule_id}", command)
         logger.info("schedule %s command exit=%s", schedule_id, result.get("exit_code"))
