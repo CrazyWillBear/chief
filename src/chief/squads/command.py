@@ -188,6 +188,8 @@ class SquadCommand:
         squad = await self._squads.create(
             name, leader, channel=channel, model=model, effort=effort
         )
+        # Settles its auto mode now, as create_led does: adding members takes time.
+        covered = await self._covered(squad.leader)
         seats = []
         try:
             for who in members:
@@ -204,7 +206,7 @@ class SquadCommand:
                 short_name(seat.thread_key) + _created(seat.created) for seat in seats
             )
             reply += f"; members: {joined}"
-        if not await self._covered(squad.leader):
+        if not covered:
             reply += f"\n{CARD_WARNING}"
         return reply
 

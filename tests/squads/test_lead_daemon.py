@@ -17,6 +17,8 @@ from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.hooks.context import SquadSeat
 from chief.provider.base import SENDER_KEY, ProviderEvent
+from chief.squads.seats import Seat
+from chief.squads.service import SquadService
 from chief.squads.text import CARD_WARNING
 from chief.squads.view import SquadView
 from tests.boot.test_auto_mode_checks import LEAK, Cockpit, judged, write
@@ -237,6 +239,29 @@ async def test_a_squad_whose_setting_could_not_be_read_as_it_was_made_is_off(
         assert not box.target.exists()
         reply = await on_web(box.app, "/auto-mode-this-session", "web:shop-lead")
         assert reply.startswith("auto mode is manual for squad shop")
+
+
+async def test_a_call_the_leader_makes_as_members_join_leaves_the_squad_on(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add = SquadService.add
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+
+        async def add_mid_turn(squads: SquadService, name: str, who: str) -> Seat:
+            await box.app.dispatcher.handle(owner("web", "web:boss", "BOSS-GO"))
+            await box.ticks.wait("web:boss")
+            return await add(squads, name, who)
+
+        script = [write(tmp_path / "out.txt"), text_turn("done")]
+        box.provider.route("BOSS-GO", script)
+        await box.app.store.ensure_session("web:boss", "web")
+        await on_web(box.app, "/auto-mode-this-session on", "web:boss")
+        monkeypatch.setattr(SquadService, "add", add_mid_turn)
+        made = await on_web(box.app, "/squad new shop --leader boss --members next")
+        setting = await on_web(box.app, "/auto-mode-this-session", "web:boss")
+        assert setting.startswith("auto mode is auto for squad shop")
+        assert made == "squad shop created, led by boss; members: next (new session)"
+        assert len(box.asked) == 1 and cards(box.app) == []
 
 
 async def test_a_leader_change_keeps_the_setting_the_squad_started_with(
