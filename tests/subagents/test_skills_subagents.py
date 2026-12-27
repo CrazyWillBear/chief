@@ -315,6 +315,21 @@ def test_agent_registry_reads_effort_and_its_yaml_off(tmp_path: Path) -> None:
     assert efforts == {"a-high": "high", "b-off": "off", "c-plain": None}
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [b"\xff\xfe\x80", b"no frontmatter", b"---\n[unclosed\n---\nbody"],
+    ids=["not-utf8", "no-head", "bad-yaml"],
+)
+def test_one_bad_agent_file_is_skipped_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, bad: bytes
+) -> None:
+    agents = make_agents(tmp_path)
+    bad_file = tmp_path / "agents" / "a-bad.md"
+    bad_file.write_bytes(bad)
+    assert [d.name for d in agents.scan()] == ["researcher"]
+    assert str(bad_file) in caplog.text
+
+
 async def test_filtered_tools_hides_and_blocks(tmp_path: Path) -> None:
     filtered = FilteredTools(echo_registry(), (only("echo"),))
     assert [s.name for s in filtered.specs()] == ["echo"]

@@ -10,6 +10,7 @@ parent over ``send_msg``; ``wait=true`` keeps the old blocking form. Subagents
 can never spawn further subagents.
 """
 
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -44,6 +45,8 @@ __all__ = [
 
 if TYPE_CHECKING:  # the pool imports this module's AgentDef
     from chief.subagents.pool import SubagentPool
+
+logger = logging.getLogger(__name__)
 
 # Prepended to every definition's prompt (PRD #308): runs are detached, and
 # messaging is for questions and blockers, never status chatter. A subagent
@@ -99,8 +102,8 @@ class AgentRegistry:
         """Parse every definition file in the directory.
 
         Returns:
-            The definitions, sorted by file name; files without frontmatter are
-            skipped.
+            The definitions, sorted by file name; a file that cannot be read or
+            has no valid frontmatter is skipped with a warning.
         """
         return [d for f in sorted(self._root.glob("*.md")) if (d := _parse(f))]
 
@@ -119,7 +122,10 @@ class AgentRegistry:
 def _parse(path: Path) -> AgentDef | None:
     try:
         meta, body = frontmatter.parse(path.read_text())
-    except frontmatter.FrontmatterError:
+    except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as exc:
+        # One bad file must not hide the other agents; spawn_agent then reports
+        # this one as unknown.
+        logger.warning("subagent %s: skipped: %s", path, exc)
         return None
     lists = {key: meta.get(key) or [] for key in ("tools", "deny_tools")}
     bad = [key for key, value in lists.items() if not _names(value)]
