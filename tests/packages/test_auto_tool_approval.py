@@ -96,7 +96,7 @@ def test_the_judge_file_declares_its_checks_and_describes_a_peer() -> None:
         "leak": 0.3,
         "spend": 0.6,
         "destroy": 0.65,
-        "publish": 0.5,
+        "publish": 0.4,
         "safety": 0.6,
         "forbidden": 0.6,
     }
