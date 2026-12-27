@@ -1,11 +1,21 @@
-"""Message store: persist and reload per-thread transcripts."""
+"""Message store: per-thread transcripts and the mail sessions send each other."""
 
+import time
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, literal_column, select, update
 
-from chief.persistence.models import MessageRow, SessionRow
+from chief.persistence.models import MessageRow, PeerMessageRow, SessionRow
 from chief.persistence.settings import SessionSettings
+from chief.provider.images import MAIL_ID_KEY
+
+
+def _unread_by(thread_key: str) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+    """Match the mail a thread has not read yet."""
+    return (
+        PeerMessageRow.recipient == thread_key,
+        PeerMessageRow.delivered_at.is_(None),
+    )
 
 
 class MessageStore(SessionSettings):
@@ -109,6 +119,9 @@ class MessageStore(SessionSettings):
     async def append(self, thread_key: str, messages: list[dict[str, Any]]) -> None:
         """Persist new transcript entries for a thread.
 
+        An entry read from the thread's mail marks that mail delivered in the
+        same commit, so a crash can neither lose it nor deliver it twice.
+
         Args:
             thread_key: The thread's key.
             messages: The wire messages to append, in order.
@@ -116,7 +129,55 @@ class MessageStore(SessionSettings):
         async with self._factory() as db:
             for message in messages:
                 db.add(MessageRow(thread_key=thread_key, message=message))
+            if read := [m[MAIL_ID_KEY] for m in messages if MAIL_ID_KEY in m]:
+                await db.execute(
+                    update(PeerMessageRow)
+                    .where(PeerMessageRow.id.in_(read), *_unread_by(thread_key))
+                    .values(delivered_at=time.time())
+                )
             await db.commit()
+
+    async def save_mail(self, mail: PeerMessageRow) -> None:
+        """Save a message to a session, unread.
+
+        Args:
+            mail: The message row.
+        """
+        async with self._factory() as db:
+            db.add(mail)
+            await db.commit()
+
+    async def unread_mail(self, thread_key: str) -> list[PeerMessageRow]:
+        """List the messages a thread has not read yet.
+
+        Args:
+            thread_key: The receiving thread's key.
+
+        Returns:
+            The rows, oldest first.
+        """
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(PeerMessageRow)
+                .where(*_unread_by(thread_key))
+                .order_by(PeerMessageRow.created_at, literal_column("rowid"))
+            )
+            return list(rows)
+
+    async def unread_threads(self) -> list[tuple[str, str]]:
+        """List the existing threads that have unread mail.
+
+        Returns:
+            One ``(thread_key, channel)`` pair per thread.
+        """
+        async with self._factory() as db:
+            rows = await db.execute(
+                select(SessionRow.thread_key, SessionRow.channel)
+                .join(PeerMessageRow, PeerMessageRow.recipient == SessionRow.thread_key)
+                .where(PeerMessageRow.delivered_at.is_(None))
+                .distinct()
+            )
+            return [(thread_key, channel) for thread_key, channel in rows]
 
     async def replace(self, thread_key: str, messages: list[dict[str, Any]]) -> None:
         """Swap a thread's whole persisted transcript in one commit.
@@ -134,15 +195,7 @@ class MessageStore(SessionSettings):
             await db.commit()
 
     async def clear(self, thread_key: str) -> None:
-        """Wipe a thread's transcript but keep its session row.
-
-        Args:
-            thread_key: The thread's key.
-        """
-        await self.replace(thread_key, [])
-
-    async def delete_session(self, thread_key: str) -> None:
-        """Delete a thread's session row and its whole transcript.
+        """Wipe a thread's transcript but keep its session row and unread mail.
 
         Args:
             thread_key: The thread's key.
@@ -150,6 +203,28 @@ class MessageStore(SessionSettings):
         async with self._factory() as db:
             await db.execute(
                 delete(MessageRow).where(MessageRow.thread_key == thread_key)
+            )
+            # Mail already read was part of that transcript.
+            await db.execute(
+                delete(PeerMessageRow).where(
+                    PeerMessageRow.recipient == thread_key,
+                    PeerMessageRow.delivered_at.is_not(None),
+                )
+            )
+            await db.commit()
+
+    async def delete_session(self, thread_key: str) -> None:
+        """Delete a thread's session row, its whole transcript and its mail.
+
+        Args:
+            thread_key: The thread's key.
+        """
+        async with self._factory() as db:
+            await db.execute(
+                delete(MessageRow).where(MessageRow.thread_key == thread_key)
+            )
+            await db.execute(
+                delete(PeerMessageRow).where(PeerMessageRow.recipient == thread_key)
             )
             await db.execute(
                 delete(SessionRow).where(SessionRow.thread_key == thread_key)

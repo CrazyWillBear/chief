@@ -16,8 +16,7 @@ from typing import Any, Protocol
 from chief.provider.images import (
     HOOK_KEY,
     IMAGES_KEY,
-    INJECTED_KEY,
-    SYNTHETIC_KEY,
+    STORED_ONLY_KEYS,
     loadable,
     with_images,
 )
@@ -229,15 +228,7 @@ def for_model(
 
 
 def _for_model(message: dict[str, Any], images: int | None) -> dict[str, Any]:
-    hidden = (
-        *DISPLAY_ONLY_KEYS,
-        STAMP_KEY,
-        IMAGES_KEY,
-        INJECTED_KEY,
-        HOOK_KEY,
-        SENDER_KEY,
-        SYNTHETIC_KEY,
-    )
+    hidden = (*DISPLAY_ONLY_KEYS, STAMP_KEY, SENDER_KEY, *STORED_ONLY_KEYS)
     untrusted = (
         message.get("role") == "user"
         # ``adapters.base.OWNER``; a hook block is trusted structure.

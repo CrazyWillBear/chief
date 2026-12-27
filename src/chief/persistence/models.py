@@ -51,6 +51,25 @@ class MessageRow(_Stamped, Base):
     message: Mapped[dict[str, object]] = mapped_column(JSON)
 
 
+class PeerMessageRow(Base):
+    """A message to a session from another session or one of its subagents."""
+
+    __tablename__ = "peer_messages"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    sender: Mapped[str] = mapped_column(String)
+    recipient: Mapped[str] = mapped_column(String, index=True)
+    # Rendered with its header, exactly as the recipient reads it.
+    text: Mapped[str] = mapped_column(String)
+    reply_to: Mapped[str | None] = mapped_column(String, default=None)
+    # Who the transcript says it is from (``provider.base.SENDER_KEY``).
+    sender_label: Mapped[str] = mapped_column(String)
+    # Epoch seconds, as arrival stamps take them: SQLite drops a datetime's zone.
+    created_at: Mapped[float] = mapped_column(Float)
+    # None until the message is in the recipient's transcript.
+    delivered_at: Mapped[float | None] = mapped_column(Float, default=None)
+
+
 class MonitorRow(_Stamped, Base):
     """An agent-created event subscription that wakes a thread when it fires."""
 
