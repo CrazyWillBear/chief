@@ -1,0 +1,126 @@
+"""Session messages as rows: saved, read with the transcript write, wiped."""
+
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+
+from chief.persistence.db import SessionFactory, make_session_factory
+from chief.persistence.models import PeerMessageRow
+from chief.persistence.store import MessageStore
+from chief.provider.base import for_model
+from chief.provider.images import MAIL_ID_KEY
+
+
+def mail(mail_id: str, to: str = "cli:b", at: float = 1.0) -> PeerMessageRow:
+    return PeerMessageRow(
+        id=mail_id,
+        sender="cli:a",
+        recipient=to,
+        text=f"body {mail_id}",
+        sender_label="system",
+        created_at=at,
+    )
+
+
+def read(mail_id: str) -> dict[str, Any]:
+    return {"role": "user", "content": f"body {mail_id}", MAIL_ID_KEY: mail_id}
+
+
+async def unread(store: MessageStore, thread: str = "cli:b") -> list[str]:
+    return [row.id for row in await store.unread_mail(thread)]
+
+
+@pytest.fixture
+def factory(engine: Any) -> SessionFactory:
+    return make_session_factory(engine)
+
+
+async def rows(factory: SessionFactory) -> dict[str, float | None]:
+    async with factory() as db:
+        found = await db.execute(text("SELECT id, delivered_at FROM peer_messages"))
+        return {mail_id: delivered for mail_id, delivered in found}
+
+
+def test_the_mail_id_is_never_shown_to_a_model() -> None:
+    assert for_model([read("m-1")]) == [{"role": "user", "content": "body m-1"}]
+
+
+async def test_unread_mail_comes_back_oldest_first_until_it_is_in_the_transcript(
+    store: MessageStore, factory: SessionFactory
+) -> None:
+    for mail_id, at in (("m-2", 1.0), ("m-1", 1.0), ("m-3", 0.5)):
+        await store.save_mail(mail(mail_id, at=at))
+    assert await unread(store) == ["m-3", "m-2", "m-1"]
+
+    await store.append("cli:b", [read("m-3"), read("m-1")])
+
+    assert await unread(store) == ["m-2"]
+    delivered = await rows(factory)
+    assert delivered["m-3"] and delivered["m-1"] and delivered["m-2"] is None
+
+
+async def test_only_the_recipients_own_transcript_marks_mail_read(
+    store: MessageStore,
+) -> None:
+    await store.save_mail(mail("m-1"))
+    await store.append("cli:other", [read("m-1")])
+    assert await unread(store) == ["m-1"]
+
+
+async def test_the_read_mark_and_the_transcript_row_land_together_or_not_at_all(
+    store: MessageStore, factory: SessionFactory
+) -> None:
+    await store.save_mail(mail("m-1"))
+    async with factory() as db:
+        await db.execute(
+            text(
+                "CREATE TRIGGER boom BEFORE UPDATE ON peer_messages "
+                "BEGIN SELECT RAISE(ABORT, 'died'); END"
+            )
+        )
+        await db.commit()
+    with pytest.raises(Exception, match="died"):
+        await store.append("cli:b", [read("m-1")])
+    assert await store.load("cli:b") == []
+    assert await unread(store) == ["m-1"]
+
+
+async def test_a_compacted_transcript_leaves_mail_as_it_was(
+    store: MessageStore, factory: SessionFactory
+) -> None:
+    await store.save_mail(mail("m-1"))
+    await store.save_mail(mail("m-2"))
+    await store.append("cli:b", [read("m-1")])
+    before = await rows(factory)
+    await store.replace("cli:b", [read("m-1")])
+    assert await rows(factory) == before
+
+
+async def test_clear_keeps_unread_mail_and_delete_drops_it(
+    store: MessageStore, factory: SessionFactory
+) -> None:
+    await store.ensure_session("cli:b", "cli")
+    for mail_id in ("m-1", "m-2"):
+        await store.save_mail(mail(mail_id))
+    await store.save_mail(mail("m-3", to="cli:c"))
+    await store.append("cli:b", [read("m-1")])
+
+    await store.clear("cli:b")
+    # The read one's text goes with the transcript it was read into.
+    assert set(await rows(factory)) == {"m-2", "m-3"}
+
+    await store.delete_session("cli:b")
+    assert set(await rows(factory)) == {"m-3"}
+
+
+async def test_threads_with_unread_mail_are_listed_once_with_their_channel(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("cli:b", "cli")
+    await store.ensure_session("web:c", "web")
+    for mail_id, to in (("m-1", "cli:b"), ("m-2", "cli:b"), ("m-3", "web:c")):
+        await store.save_mail(mail(mail_id, to=to))
+    await store.save_mail(mail("m-4", to="cli:gone"))
+    await store.append("web:c", [read("m-3")])
+    assert await store.unread_threads() == [("cli:b", "cli")]

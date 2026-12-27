@@ -12,6 +12,9 @@ Whatever is still listed when a process dies was killed by it:
 - **started**: cut off mid-turn (a drain timeout, ``chief stop``, a crash).
   The next boot wakes the thread to pick up or report where it stopped.
 
+Mail from another session is saved as its own row (``chief.peers.router``), so a
+wake for it is recorded, like an approval outcome's, as a turn owed with no text.
+
 A cancelled turn keeps its record on purpose: in a turn, cancellation means
 the daemon is going down. The fresh boot notes the leftovers at construction;
 they stay on disk, and so survive a death mid-resume, until the resume

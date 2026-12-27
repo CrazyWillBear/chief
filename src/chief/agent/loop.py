@@ -79,6 +79,7 @@ async def run_turn(
     max_iterations: int = MAX_ITERATIONS,
     effort: str | None = None,
     undelivered: bool = False,
+    start: int | None = None,
 ) -> TurnResult:
     """Drive the model until it answers with text and no tool calls.
 
@@ -113,6 +114,8 @@ async def run_turn(
         undelivered: Text beside tool calls never reaches the user on this
             channel (iMessage, a subagent's parent), so each call shows the
             model that text tagged ``not-delivered``.
+        start: Index in ``messages`` of the message that started this turn;
+            the last one by default.
 
     Returns:
         The final text and summed usage, with what providers refused along
@@ -121,8 +124,7 @@ async def run_turn(
     usage = Usage()
     last_prompt = 0
     seen_calls: dict[tuple[str, str], int] = {}
-    # The caller appended this turn's message last; injections land after it.
-    turn = Turn(messages, max(0, len(messages) - 1))
+    turn = Turn(messages, max(0, len(messages) - 1) if start is None else start)
     last_text = ""
     notes: list[str] = []
     rejected: str | None = None

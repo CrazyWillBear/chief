@@ -31,6 +31,9 @@ arrives through ``deliver_outcome``.
 Every owner/system message is recorded in flight (``chief.restart.inflight``)
 from ``handle`` (or the caller's enqueue) until it is answered, so a process
 death can't lose it; ``replay`` and ``hold`` serve the next boot's resume.
+Mail from another session or a subagent is a saved row instead: ``wake_mail``
+records only that a turn is owed, never the text, so one record at a time can
+replay a message (the row, then the started turn's).
 
 Non-owner output rule (PRD #308): a turn in a thread whose surface reaches a
 non-owner (``audience`` says no) is *quiet* — no deltas, final text, notice,
@@ -456,8 +459,35 @@ class Dispatcher:
             call_id=pair[0]["tool_calls"][0]["id"],
         ):
             self.tapped(thread_key, frame)
-        await self._ended(message, ticket, outcome=True, session=session)
-        if self._restart is not None:
+        await self._run_owed(message, ticket, session=session)
+
+    async def wake_mail(self, channel: str, thread_key: str) -> None:
+        """Run a turn on a thread's unread mail; do nothing if it has none.
+
+        A turn reads all the mail there is, so of several wakes the first runs
+        and the rest find nothing.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to wake.
+        """
+        if (resuming := self._held.get(thread_key)) is not None:
+            await resuming.wait()
+        # Checked before anything touches the thread: a deleted one lost its
+        # mail with it, and must not come back.
+        if not await self._manager.has_unread_mail(thread_key):
+            return
+        message = Message(channel, SYSTEM, thread_key, "")
+        await self._run_owed(message, self.track(message))
+
+    async def _run_owed(
+        self, message: Message, ticket: TurnTicket, session: Session | None = None
+    ) -> None:
+        """Run the turn an outcome or mail is owed, then any restart it left due."""
+        ran = await self._ended(message, ticket, outcome=True, session=session)
+        # With nothing left to run, another turn took it and may still be sending
+        # its reply; that turn fires the restart once the reply is out.
+        if ran and self._restart is not None:
             await self._restart.fire_if_requested()
 
     async def replay(self, message: Message, ticket: TurnTicket) -> None:
@@ -479,8 +509,9 @@ class Dispatcher:
             ticket.done()
             return
         if message.sender == SYSTEM and not message.text:
-            # A recorded outcome: its pair is stored (or never was) and the turn
-            # it owes never ran; nothing else is ever recorded with no text.
+            # A recorded outcome or mail wake: what it is about is stored (or
+            # never was) and the turn it owes never ran; nothing else is ever
+            # recorded with no text.
             await self._ended(message, ticket, outcome=True, resume=True)
         elif (routed := await self._command(message, ticket)) is not None:
             await self._ended(*routed)
@@ -527,15 +558,16 @@ class Dispatcher:
             return outcome, rewritten
         return message, ticket
 
-    async def _ended(self, message: Message, ticket: TurnTicket, **turn: Any) -> None:
-        """Run the turn, then end its record."""
+    async def _ended(self, message: Message, ticket: TurnTicket, **turn: Any) -> bool:
+        """Run the turn, then end its record; False when there was none to run."""
         # Ended after the reply is sent, so a death mid-send still wakes the thread.
         try:
-            await self._run_turn(message, ticket, **turn)
+            ran = await self._run_turn(message, ticket, **turn)
         except Exception:
             ticket.done()
             raise
         ticket.done()
+        return ran
 
     async def _answer_command(self, message: Message, answer: str) -> None:
         """Deliver a slash command's answer; it is never stored and not a turn."""
@@ -584,7 +616,8 @@ class Dispatcher:
         outcome: bool = False,
         resume: bool = False,
         session: Session | None = None,
-    ) -> None:
+    ) -> bool:
+        """Run one turn and send its reply; False when nothing was left to run."""
         adapter = self.adapter(message.channel)
         session = session or await self._manager.get_or_create(
             message.thread_key, message.channel
@@ -602,6 +635,9 @@ class Dispatcher:
             # from this frame once the turn starts, not optimistically at send.
             if not outcome:
                 self._inbound(message)
+
+        def on_mail(text: str) -> None:
+            self.tapped(tk, {"type": "inbound", "thread": tk, "text": text})
 
         async def on_delta(text: str) -> None:
             if not quiet:
@@ -652,6 +688,7 @@ class Dispatcher:
                     is_group=message.is_group,
                     ticket=ticket,
                     resume=resume,
+                    on_mail=on_mail,
                 )
             else:
                 result = await session.run_turn(
@@ -669,15 +706,16 @@ class Dispatcher:
                     ticket=ticket,
                     at=message.at,
                     images=message.attachments,
+                    on_mail=on_mail,
                 )
         except _TakenError:
-            return
+            return False
         except ProviderError as exc:
             # A backend failure is the owner's to see (e.g. proxy down, bad
             # key): surface its message so it's actionable, not a dead end.
             logger.exception("turn failed for thread %s", tk)
             await self._reply(adapter, message, f"error: {exc}", quiet)
-            return
+            return True
         except Exception:
             # Any other failure may carry internals — keep the generic text.
             logger.exception("turn failed for thread %s", tk)
@@ -687,12 +725,12 @@ class Dispatcher:
                 "error: something went wrong running that turn",
                 quiet,
             )
-            return
+            return True
         finally:
             if queued in self._queued:
                 self._queued.remove(queued)
-        if result is None:  # a concurrent delivery already took the outcomes
-            return
+        if result is None:  # an earlier turn already took the outcomes or mail
+            return False
         if not quiet:
             if not result.silent:
                 await adapter.send(tk, result.text)
@@ -703,6 +741,7 @@ class Dispatcher:
             await self._owner_notice(f"thread {tk}: {result.notice}")
         # The cockpit shows what happened instead of an empty bubble.
         self._turn_end(message, "(no reply sent)" if result.silent else result.text)
+        return True
 
     async def _reply(
         self, adapter: Adapter, message: Message, text: str, quiet: bool

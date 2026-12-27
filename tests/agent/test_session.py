@@ -13,12 +13,14 @@ from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import read_owner_file
 from chief.home import code_dir
+from chief.hooks.pretool import CURRENT_TURN
 from chief.hooks.runner import (
     INSTRUCTIONS_INTRO,
     SESSION_INSTRUCTIONS_INTRO,
     SKILLS_INTRO,
     SOUL_INTRO,
 )
+from chief.persistence.models import PeerMessageRow
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     SESSION_INSTRUCTIONS_MAX_CHARS,
@@ -74,10 +76,11 @@ def make_manager(
     instructions_reader: Any = None,
     skills_reader: Any = None,
     on_turn_end: Any = None,
+    registry: ToolRegistry | None = None,
 ) -> SessionManager:
     return SessionManager(
         provider=provider,
-        tools_factory=lambda thread, channel: ToolRegistry(),
+        tools_factory=lambda thread, channel: registry or ToolRegistry(),
         store=store,
         default_model="test-model",
         system_prompt="test system prompt",
@@ -1038,3 +1041,105 @@ async def test_only_a_channel_that_drops_mid_turn_text_tags_it_not_delivered(
     stored = [m["content"] for m in await store.load(f"{channel}:t")]
     assert "looking" in stored
     assert not any("chief:" in str(c) or "--- turn" in str(c) for c in stored)
+
+
+async def _save_mail(store: MessageStore, *texts: str) -> None:
+    for at, body in enumerate(texts, 1):
+        await store.save_mail(
+            PeerMessageRow(
+                id=f"m-{body}",
+                sender="cli:a",
+                recipient="cli:t",
+                text=body,
+                sender_label="system",
+                created_at=float(at),
+            )
+        )
+
+
+async def test_a_mail_turn_reads_every_unread_message_once(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("read all")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    await _save_mail(store, "one", "two", "three")
+    opened: list[str] = []
+
+    async def before() -> None:
+        raise AssertionError("a restart fires after mail's own turn, not before it")
+
+    result = await session.run_outcome_turn(
+        noop_delta, "system", before=before, on_mail=opened.append
+    )
+
+    assert result is not None and result.text == "read all"
+    assert opened == ["one", "two", "three"]
+    users = [m for m in await store.load("cli:t") if m["role"] == "user"]
+    assert [(m["content"], m["sender"], m.get("injected")) for m in users] == [
+        ("one", "system", None),
+        ("two", "system", True),
+        ("three", "system", True),
+    ]
+    assert await store.unread_mail("cli:t") == []
+    assert await session.run_outcome_turn(noop_delta, "system") is None
+    assert len(provider.calls) == 1
+
+
+async def test_an_owner_turn_reads_waiting_mail_after_the_owners_message(
+    store: MessageStore,
+) -> None:
+    starts: list[str] = []
+
+    async def look(**_: Any) -> str:
+        turn = CURRENT_TURN.get()
+        assert turn is not None
+        starts.append(turn.messages[turn.start]["content"])
+        return "ok"
+
+    registry = ToolRegistry()
+    registry.register(Tool(ToolSpec("look", "", {"type": "object"}), look))
+    provider = FakeProvider([tool_turn("look", {}), text_turn("both")])
+    session = await make_manager(provider, store, registry=registry).get_or_create(
+        "cli:t", "cli"
+    )
+    await _save_mail(store, "one")
+
+    await session.run_turn("hello", noop_delta, "owner")
+
+    assert starts == ["hello"], "a pre_tool hook's turn starts at the owner's message"
+    stored = (await store.load("cli:t"))[:2]
+    assert [(m["content"], m["sender"]) for m in stored] == [
+        ("hello", "owner"),
+        ("one", "system"),
+    ]
+    assert "injected" not in stored[0] and stored[1]["injected"] is True
+
+
+async def test_an_outcome_turn_takes_waiting_mail_along(store: MessageStore) -> None:
+    provider = FakeProvider([text_turn("noted")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+    await _save_mail(store, "one")
+    session.queue_outcome(_pair())
+
+    await session.run_outcome_turn(noop_delta, "system")
+
+    stored = await store.load("cli:t")
+    assert [m["role"] for m in stored] == ["assistant", "tool", "user", "assistant"]
+    assert stored[2]["injected"] is True
+
+
+async def test_a_resumed_mail_turn_answers_mail_stored_before_the_death(
+    store: MessageStore,
+) -> None:
+    await store.append(
+        "cli:t",
+        [{"role": "user", "content": "one", "sender": "system", "mail_id": "x"}],
+    )
+    provider = FakeProvider([text_turn("answered")])
+    session = await make_manager(provider, store).get_or_create("cli:t", "cli")
+
+    assert await session.run_outcome_turn(noop_delta, "system") is None
+    result = await session.run_outcome_turn(noop_delta, "system", resume=True)
+
+    assert result is not None and result.text == "answered"
+    assert await session.run_outcome_turn(noop_delta, "system", resume=True) is None

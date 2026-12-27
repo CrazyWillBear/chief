@@ -3,14 +3,14 @@
 Every subagent→parent message (a question, the result, a kill, a timeout)
 goes through :meth:`report_to_parent`, so a parent blocked in
 ``spawn_agent(wait=true)`` is interrupted by the first of them and every other
-one arrives as an ordinary peer message (injected or waking the parent).
+one arrives as an ordinary peer message (saved, then read by the parent).
 Subagent turns take their own semaphore, apart from the session cap, so a
 fan-out can't starve the owner's threads.
 """
 
 import asyncio
 import secrets
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from chief.agent.timestamps import user_message
@@ -25,8 +25,8 @@ from chief.tools import ToolDispatcher
 
 # (parent thread, parent channel, run id) -> the run's gated tool dispatcher.
 SubagentToolsFactory = Callable[[str, str, str], ToolDispatcher]
-# (to, channel, rendered text): inject into the parent or wake it.
-DeliverToSession = Callable[[str, str, str], None]
+# (message, channel, rendered text): save it for the parent, then wake it.
+DeliverToSession = Callable[[PeerMessage, str, str], Awaitable[None]]
 
 
 def _system_message(agent: AgentDef, instructions: str) -> str:
@@ -80,7 +80,7 @@ class SubagentPool:
         Args:
             deps: Dependencies shared by every run.
             tools_factory: Builds a run's gated tool dispatcher.
-            deliver: Injects into a parent session or wakes it.
+            deliver: Saves a message for a parent session and wakes it.
             audit: Audit log for cancellations.
             idle_timeout: Seconds a run may sit idle before it is killed; may
                 be retuned later.
@@ -186,7 +186,7 @@ class SubagentPool:
             run.inbox.append(user_message(text, sender="agent", injected=True))
             run.wake.set()
 
-    def report_to_parent(
+    async def report_to_parent(
         self, run_id: str, message: PeerMessage, warning: str | None
     ) -> None:
         """Pass a run's own ``send_msg`` (a question) on to its parent.
@@ -203,7 +203,7 @@ class SubagentPool:
         if self._interrupt(run, _interrupt_text(run.id, message.text)):
             return
         rendered = render(message, subagent_label(run.id, run.agent.name), warning)
-        self._deliver(run.parent_key, run.parent_channel, rendered)
+        await self._deliver(message, run.parent_channel, rendered)
 
     async def cancel(self, run_id: str, by: str) -> bool:
         """Cancel a run and wait for it to wind down.
@@ -264,13 +264,13 @@ class SubagentPool:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
 
-    def _result(self, run: SubagentRun, text: str) -> None:
+    async def _result(self, run: SubagentRun, text: str) -> None:
         """A run's ending (result, kill, timeout, failure) to its parent."""
         if self._interrupt(run, text):
             return
         message = PeerMessage(new_id(), run.id, run.parent_key, text)
         rendered = render(message, subagent_label(run.id, run.agent.name))
-        self._deliver(run.parent_key, run.parent_channel, rendered)
+        await self._deliver(message, run.parent_channel, rendered)
 
     @staticmethod
     def _interrupt(run: SubagentRun, text: str) -> bool:

@@ -18,11 +18,12 @@ from chief.install.update_guard import (
 )
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.jsonlog import JsonFormatter
+from chief.peers.envelope import PeerMessage, new_id
 from chief.persistence.state_dir import adopt_old_records
 from chief.restart.controller import restart_daemon
 from chief.restart.inflight import INFLIGHT_FILE
 from chief.restart.notice import take_restart_notice
-from chief.restart.resume import resume_interrupted, resume_plan
+from chief.restart.resume import Resume, resume_interrupted, resume_plan
 from chief.subagents.notices import take_notices
 
 if TYPE_CHECKING:  # the runtime import is lazy, inside amain.
@@ -68,8 +69,8 @@ async def report_restart(app: "App", instance_dir: Path) -> None:
 async def deliver_subagent_notices(app: "App", data_dir: Path) -> None:
     """Tell each parent whose subagent died with the old process.
 
-    Each notice reaches the parent like any peer message, injected or waking
-    it, so the parent decides whether to respawn.
+    Each notice reaches the parent like any peer message, so the parent decides
+    whether to respawn.
 
     Args:
         app: The running daemon, whose peer router delivers the notices.
@@ -78,9 +79,29 @@ async def deliver_subagent_notices(app: "App", data_dir: Path) -> None:
     if app.peers is None:
         return
     for notice in take_notices(data_dir):
-        app.peers.router.deliver(
-            notice["parent_key"], notice["parent_channel"], notice["text"]
-        )
+        text = notice["text"]
+        message = PeerMessage(new_id(), "chief", notice["parent_key"], text)
+        await app.peers.router.deliver(message, notice["parent_channel"], text)
+
+
+async def resume_messages(
+    app: "App", plan: dict[str, list[Resume]]
+) -> list[asyncio.Task[None]]:
+    """Answer what the last process died holding, then wake sessions with mail.
+
+    Args:
+        app: The running daemon, its planned threads already held.
+        plan: The interrupted turns, from ``resume_plan``.
+
+    Returns:
+        The resume tasks; the caller must keep them referenced.
+    """
+    resuming = (
+        resume_interrupted(app.dispatcher, app.inflight, plan) if app.inflight else []
+    )
+    if app.peers is not None:
+        await app.peers.router.wake_unread()  # held threads wait for their resume
+    return resuming
 
 
 def record_config(config_path: Path, data_dir: Path) -> None:
@@ -180,16 +201,14 @@ async def amain() -> None:
     packing = accept_boot(app, instance_dir)  # noqa: F841
     await report_restart(app, instance_dir)
     await deliver_subagent_notices(app, config.db_path.parent)
-    # Held on to until shutdown; each releases its thread when done.
-    resuming = (
-        resume_interrupted(app.dispatcher, app.inflight, plan) if app.inflight else []
-    )
     logger.info("chief up — socket at %s", config.socket_path)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
+    # Held on to until shutdown; each releases its thread when done.
+    resuming = await resume_messages(app, plan)
     await stop.wait()
     # A resumed turn still running is cut off like any other; its record
     # survives the cancel, and the next boot gives up on it (one retry).

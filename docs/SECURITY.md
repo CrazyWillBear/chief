@@ -494,6 +494,13 @@ Scope is code-enforced in `PeerRouter`: no self-sends; a target must be a known
 message only its parent. Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
 
+A message to a session is stored before it is delivered: the `peer_messages` table
+holds its rendered text and the sender label the transcript will carry, both set
+by code. The text is wiped with the transcript it was read into (`clear`,
+`delete`); an unread message outlives a `clear` but not a `delete`. The label is
+only as trustworthy as the database, which is read-only to the shell (see the
+shell's walls below).
+
 **Subagent tool calls are gated.** They go through `GatedTools` like any session's
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
@@ -792,7 +799,8 @@ secret gets it daemon-side (a `${secret:name}` header, or its own MCP server),
 never by reading `secrets/` from the shell.
 
 Limits:
-- **What the walls leave open.** The rest of `data/` is writable. Another local socket that reaches the network (`docker.sock`, say) is an exit
+- **What the walls leave open.** The rest of `data/` is writable. Another local
+  socket that reaches the network (`docker.sock`, say) is an exit
   unless its folder is in `blocked_paths`. On macOS, XPC services other than
   DNS are not covered. A git worktree's config lives outside the code dir, so
   only a plain clone's `.git/config` is protected (the daemon's isolated git
