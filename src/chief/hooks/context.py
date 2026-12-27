@@ -78,8 +78,9 @@ class TurnContext:
     so far — as a model is sent it (``provider.base.for_model``): user and tool
     content lead with their arrival stamp, while ``user_text`` is the incoming
     text as written. ``sender`` is the inbound message's origin (``"owner"``,
-    ``"system"`` for monitor/cron wakes, or a stranger id) — hooks that touch
-    private data gate on it. ``channel`` is None for wakes without a channel.
+    ``"system"`` for monitor/cron wakes, ``"peer"`` for another of the owner's
+    sessions, or a stranger id) — hooks that touch private data gate on it.
+    ``channel`` is None for wakes without a channel.
     ``is_group`` is True when the channel knows the conversation is a group
     chat, False for a known one-to-one chat, and None when it cannot say
     (every channel but iMessage today): treat None as unknown, never as direct.

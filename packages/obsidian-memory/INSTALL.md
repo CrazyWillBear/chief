@@ -26,7 +26,7 @@ State these to the owner and get an explicit yes; do not install silently.
   vault, so the hook injects **nothing** on a non-owner turn (a monitor/cron
   `system` wake, a stranger). This is code-enforced, not policy. The one
   owner-granted exception is `obsidian_memory.ambient_threads`: a list of
-  thread keys where a `system` wake may also recall. Strangers' own turns never
+  thread keys where a `system` or `peer` wake may also recall. Strangers' own turns never
   do, even there. It lists *wake sessions*, not content sources: **every**
   monitor or schedule whose wake targets a listed thread gets recall, even when
   the text that triggered it came from another thread (a stranger's included),

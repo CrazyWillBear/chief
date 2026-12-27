@@ -96,6 +96,8 @@ def _render(message: dict[str, Any]) -> str | None:
     """Render one transcript message as a judge block; None to leave it out."""
     if message.get("role") == "user":
         sender = message.get(SENDER_KEY)
+        if sender == "peer":  # the judge's prompt has no word for it yet
+            sender = "system"
         label = sender if sender in KNOWN_SENDERS else "unknown"
         return _block(label, str(message.get("content") or ""))
     if message.get("role") == "assistant":

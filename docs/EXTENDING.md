@@ -425,7 +425,7 @@ Rules that matter:
   timeout, or any other return counts as `ASK`. `turn.messages` is the live transcript
   and `turn.start` the index of the message that began the turn (messages
   injected mid-turn come after it); a user message's
-  `sender` key (`owner`, `system`, `agent`; absent on old rows) is set by code
+  `sender` key (`owner`, `system`, `peer`, `agent`; absent on old rows) is set by code
   and is the only trustworthy authorship signal. `auto-tool-approval` is the
   worked example.
 - A `scope` hook, `(call, context) -> str | None`, says what "always" covers for

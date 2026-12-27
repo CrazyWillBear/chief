@@ -31,7 +31,7 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from chief_obsidian_memory.config import MemorySettings, index_home_for
+from chief_obsidian_memory.config import WAKE_SENDERS, MemorySettings, index_home_for
 from chief_obsidian_memory.pinned import pinned_block
 
 if TYPE_CHECKING:
@@ -115,12 +115,12 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 def _recall_allowed(turn: TurnContext, settings: MemorySettings) -> bool:
     """Report whether this turn may recall memory.
 
-    Owner turns always; a ``system`` wake only on a thread the owner listed in
-    ``ambient_threads`` (a group chat he is in). Strangers never.
+    Owner turns always; a ``system`` or ``peer`` wake only on a thread the owner
+    listed in ``ambient_threads`` (a group chat he is in). Strangers never.
     """
     if turn.sender == "owner":
         return True
-    return turn.sender == "system" and turn.thread_key in settings.ambient_threads
+    return turn.sender in WAKE_SENDERS and turn.thread_key in settings.ambient_threads
 
 
 async def _recall(

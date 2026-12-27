@@ -68,6 +68,10 @@ def test_header_names_date_thread_kind_and_sender() -> None:
     assert "group chat" in turn_header("system", "gc", s, day)
     wake = turn_header("system", "other", s, day)
     assert "system wake" in wake and "group chat" not in wake
+    for thread in ("gc", "other"):
+        assert turn_header("peer", thread, s, day) == turn_header(
+            "system", thread, s, day
+        )
     contact = turn_header("+15551234567", "ben-convo", s, day)
     assert "contact chat" in contact and "+15551234567" in contact
 

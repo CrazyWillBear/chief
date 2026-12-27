@@ -64,6 +64,7 @@ from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
+from chief.peers.router import between_owner_threads
 from chief.persistence.db import SessionFactory
 from chief.persistence.session_files import sweep_orphans
 from chief.persistence.state_dir import state_dir
@@ -114,6 +115,7 @@ async def _build_agent_core(
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+    outright = partial(between_owner_threads, store, audience)
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
@@ -137,6 +139,7 @@ async def _build_agent_core(
             pre_tool=pre_tool,
             post_tool=post_tool,
             scope=scope,
+            outright=outright,
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp

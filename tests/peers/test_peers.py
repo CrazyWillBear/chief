@@ -39,8 +39,7 @@ async def running(
         tmp_path,
         sock_path,
         imessage_owner_handles=(OWNER_HANDLE,),
-        gate_approved=("send_msg", "read_file", "spawn_agent"),
-        **overrides,
+        **{"gate_approved": ("send_msg", "read_file", "spawn_agent"), **overrides},
     )
     app, streams = await boot(config, provider)
     device = CapturingAdapter("imessage")
@@ -167,7 +166,7 @@ async def test_message_to_a_busy_session_lands_at_its_next_tool_step(
         # final answer — carries the injected message after the tool result.
         second = [c for c in provider.calls if "RECEIVER-WORK" in json.dumps(c)][1]
         [stored] = await mail_in(app, "cli:b")
-        assert stored["sender"] == "system" and stored["injected"] is True
+        assert stored["sender"] == "peer" and stored["injected"] is True
         assert second[-2]["role"] == "tool"
         assert second[-1]["role"] == "user"
         assert "from session cli:a]\nalso check the logs" in second[-1]["content"]
@@ -298,6 +297,8 @@ async def test_a_message_is_closed_by_its_own_id_and_a_non_owner_body_is_untrust
         assert plain == (
             f"[message {plain_id} from session cli:a]\nplain\n[end message {plain_id}]"
         )
+        labels = [m["sender"] for m in await mail_in(app, "cli:b")]
+        assert labels == ["system", "peer"]
 
 
 def sender_script(*texts: str) -> list[list[Any]]:
@@ -412,6 +413,7 @@ async def test_a_death_after_the_message_is_read_resumes_without_repeating_it(
         texts = await user_texts(app, "cli:b")
         assert len(texts) == 2 and "ping" in texts[0]
         assert texts[1] == RESUME_NOTE
+        assert [m["sender"] for m in await mail_in(app, "cli:b")] == ["peer"]
     third = FakeProvider([])
     async with rebooted(left, sock_path, third):
         assert third.calls == []
