@@ -191,11 +191,24 @@ def test_registry_skips_malformed_definitions(tmp_path: Path) -> None:
         b"---\nname: x\ndescription: d\nlabels: true\n---\nb\n",
         b"---\nname: x\ndescription: d\nlabels: A\n---\nb\n",
         b"---\nname: x\ndescription: 2026-13-01\nlabels: [A]\n---\nb\n",
+        b"---\nname: x\ndescription: d\nlabels: [!!bool maybe]\n---\nb\n",
+        b"---\nname: x\ndescription: !!timestamp x\nlabels: [A]\n---\nb\n",
+        b"---\n" + b"[" * 3000 + b"\n---\nb\n",
         b"\xff\xfe\x80",
         b"no frontmatter",
         None,  # a directory named like a definition
     ],
-    ids=["labels-true", "labels-string", "bad-date", "not-utf8", "no-head", "dir"],
+    ids=[
+        "labels-true",
+        "labels-string",
+        "bad-date",
+        "bool-maybe",
+        "timestamp-x",
+        "deep-nesting",
+        "not-utf8",
+        "no-head",
+        "dir",
+    ],
 )
 def test_one_bad_file_is_skipped_with_a_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, bad: bytes | None

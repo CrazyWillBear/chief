@@ -21,6 +21,9 @@ def test_empty_frontmatter_is_an_empty_mapping() -> None:
         ("---\n[unclosed\n---\nbody", "valid yaml"),
         ("---\nwhen: 2026-13-01\n---\nbody", "valid yaml"),
         ("---\njust a string\n---\nbody", "mapping"),
+        ("---\nlabels: [!!bool maybe]\n---\nbody", "valid yaml"),
+        ("---\nd: !!timestamp x\n---\nbody", "valid yaml"),
+        ("---\n" + "[" * 3000 + "\n---\nbody", "valid yaml"),
     ],
 )
 def test_malformed_frontmatter_raises(text: str, message: str) -> None:
