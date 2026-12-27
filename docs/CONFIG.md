@@ -265,8 +265,9 @@ Notes on specific keys:
   now regardless of the threshold, the text steering what the note keeps;
   `/compact thread=<key> [focus]` (and `chief compact <thread> [focus]`) names
   another thread. `/context` shows how full the thread is against the threshold.
-  The owner is texted "Compacting before getting back to you…" when a threshold
-  compaction is about to run on their thread.
+  The owner is told "Compacting before getting back to you…" when a threshold
+  compaction is about to run on their thread; on a thread that reaches someone
+  else, the owner's surfaces get it instead, naming the thread.
 - **A compaction keeps the last `keep_chat` chat messages verbatim** — a user
   message, or an assistant message that calls no tools — and never more than
   `keep_recent` messages of any kind, so a long tool run keeps only its last

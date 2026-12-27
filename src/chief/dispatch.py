@@ -785,7 +785,7 @@ class Dispatcher:
                 self.tapped(tk, frame)
 
         async def on_compact() -> None:
-            await adapter.send(tk, COMPACT_NOTICE)
+            await self._send_notice(adapter, tk, quiet, COMPACT_NOTICE)
 
         async def on_reasoning(text: str) -> None:
             # Web turns too: the WebAdapter only carries reply text.
@@ -845,14 +845,10 @@ class Dispatcher:
         if result is None:  # an earlier turn already took the outcomes or mail
             return False
         await self._stopped(tk, result.text, False)
-        if not quiet:
-            if speaks or result.from_host:
-                await adapter.send(tk, result.text)
-            if result.notice:
-                await adapter.send(tk, result.notice)
-        elif result.notice and self._owner_notice is not None:
-            # Every notice is the owner's, and a quiet thread can't carry it.
-            await self._owner_notice(f"thread {tk}: {result.notice}")
+        if not quiet and (speaks or result.from_host):
+            await adapter.send(tk, result.text)
+        if result.notice:
+            await self._send_notice(adapter, tk, quiet, result.notice)
         self._turn_end(message, result.text, unsent and not result.from_host)
         return True
 
@@ -871,6 +867,16 @@ class Dispatcher:
         if not quiet:
             await adapter.send(message.thread_key, text)
         self._turn_end(message, text)
+
+    async def _send_notice(
+        self, adapter: Adapter, thread_key: str, quiet: bool, text: str
+    ) -> None:
+        """Send a notice on its thread, or to the owner's surfaces when it is quiet."""
+        if not quiet:
+            await adapter.send(thread_key, text)
+        elif self._owner_notice is not None:
+            # Every notice is the owner's, and a quiet thread can't carry it.
+            await self._owner_notice(f"thread {thread_key}: {text}")
 
     def _inbound(self, message: Message) -> None:
         tk = message.thread_key

@@ -402,6 +402,12 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
     class Phone(RecordingAdapter):
         name = "imessage"
 
+    adapters = {"cli": RecordingAdapter, "imessage": Phone, "web": _WebAdapter}
+    owner_notes: list[str] = []
+
+    async def notify_owner(text: str) -> None:
+        owner_notes.append(text)
+
     async def run(sender: str, thread: str, channel: str = "cli") -> list[str]:
         script = [text_turn("note"), text_turn("reply"), text_turn("dropped")]
         provider = FakeProvider(script)
@@ -416,8 +422,9 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
         )
         await store.ensure_session(thread, channel)
         await store.append(thread, chat(10))
-        dispatcher = Dispatcher(manager)
-        adapter = Phone() if channel == "imessage" else RecordingAdapter()
+        dispatcher = Dispatcher(manager, audience=lambda _channel, key: key != "+1999")
+        dispatcher.set_owner_notice(notify_owner)
+        adapter = adapters[channel]()
         dispatcher.register(adapter)
         await dispatcher.handle(
             Message(channel=channel, sender=sender, thread_key=thread, text="hi")
@@ -428,6 +435,12 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
     assert COMPACT_NOTICE not in await run("system", "cli:b")
     # Chief's own notice, so it goes out where only text_owner texts the owner.
     assert await run("owner", "+1555", "imessage") == [COMPACT_NOTICE]
+    # The stranger's thread reaches someone else, so the owner is told instead.
+    assert await run("owner", "+1999", "imessage") == []
+    assert owner_notes == [f"thread +1999: {COMPACT_NOTICE}"]
+    # The web thread reaches only the owner, so its own adapter carries the notice.
+    assert COMPACT_NOTICE in await run("owner", "web:a", "web")
+    assert owner_notes == [f"thread +1999: {COMPACT_NOTICE}"]
 
 
 class _Exec(BaseException):
