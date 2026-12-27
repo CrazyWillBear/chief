@@ -52,7 +52,7 @@ function pageHeader(){
    the newest answer is always painted; a read for a squad the owner has left is dropped */
 async function refreshPage(thread){
   if (!state.page) return;
-  if (thread && !pageView?.members.some((m) => m.thread === thread)) return;
+  if (thread && pageView && !pageView.members.some((m) => m.thread === thread)) return;
   if (pageFlight){ pageDirty = true; return; }
   pageFlight = true;
   try {
