@@ -13,8 +13,9 @@ import pytest
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.peers.envelope import PeerMessage
-from chief.provider.base import ProviderEvent
+from chief.provider.base import ProviderEvent, ToolCall
 from chief.squads.notices import StopNotices
+from chief.tools.registry import ToolRegistry
 from tests.boot.test_auto_mode_checks import write
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, called, killed, rebooted
@@ -23,6 +24,7 @@ from tests.squads.test_board_daemon import (
     LEAD,
     A,
     B,
+    Script,
     bodies,
     provider_for,
     settled,
@@ -166,7 +168,9 @@ async def test_a_stalled_squad_is_reminded_once_and_again_only_after_a_change(
         assert await reminders(app) == 2
 
 
-def stops_with_an_open_task(*leader: list[ProviderEvent]) -> FakeProvider:
+def stops_with_an_open_task(
+    *leader: list[ProviderEvent], member: Script | None = None
+) -> FakeProvider:
     """The leader gives A a task that A leaves open; ``leader`` is what it does next."""
     return provider_for(
         {
@@ -175,7 +179,7 @@ def stops_with_an_open_task(*leader: list[ProviderEvent]) -> FakeProvider:
                 text_turn("assigned"),
                 *leader,
             ],
-            A: [text_turn("working")],
+            A: member or [text_turn("working")],
         }
     )
 
@@ -324,6 +328,48 @@ async def test_a_running_member_or_an_owner_card_holds_the_stall_reminder(
         await settled(app)
         assert out.read_text() == "x"
         assert await reminders(app) == 1
+
+
+async def test_an_approved_call_still_running_holds_the_stall_reminder(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    dispatch = ToolRegistry.dispatch
+
+    async def slow(self: ToolRegistry, call: ToolCall, *rest: Any) -> str:
+        if call.name == "write_file":
+            started.set()
+            await release.wait()
+        return await dispatch(self, call, *rest)
+
+    monkeypatch.setattr(ToolRegistry, "dispatch", slow)
+    provider = stops_with_an_open_task(
+        *[text_turn("noted") for _ in range(4)],
+        member=[
+            write(tmp_path / "out.txt"),
+            text_turn("asked"),
+            text_turn("written"),
+        ],
+    )
+    async with squad_of_three(tmp_path, sock_path, provider, gate_approved=()) as app:
+        ticks = Ticks(app)
+        await assign(app)
+        await ticks.wait(A)
+        await settled(app)
+        answer(app, LEAD, f"yes {await next_card(app, LEAD)}")
+        await asyncio.wait_for(started.wait(), 5)
+        await turn(app, LEAD, "look")  # every turn has ended; only the call runs
+        waiting = "Member web:a stopped: waiting for approval #1"
+        assert kinds(await bodies(app, LEAD)) == [waiting]
+
+        release.set()
+        await ticks.wait(A, 2)
+        await settled(app)
+        assert kinds(await bodies(app, LEAD)) == [
+            waiting,
+            "Member web:a stopped: finished",
+            "reminder",
+        ]
 
 
 async def test_a_squad_with_no_open_task_is_never_reminded(

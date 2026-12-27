@@ -59,7 +59,7 @@ def stall(
         task_store,
         router,
         manager,
-        approvals,
+        lambda key: [c for c in approvals.open_cards() if c.thread_key == key],
         lambda key: key in subagents,
     )
 
@@ -174,6 +174,19 @@ async def test_an_owner_card_on_a_squad_session_holds_the_reminder(
     card.notice = "B is waiting on the owner"
     await stall.turn_ended(LEAD)
     assert len(await store.unread_mail(LEAD)) == 1
+
+
+async def test_an_approved_calls_outcome_not_yet_read_holds_the_reminder(
+    site: None,
+    tasks: TaskBoard,
+    stall: StallReminder,
+    manager: SessionManager,
+    store: MessageStore,
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    (await manager.get_or_create(B, "web")).queue_outcome([{"role": "tool"}])
+    await stall.turn_ended(LEAD)
+    assert await store.unread_mail(LEAD) == []
 
 
 async def test_a_squad_with_no_open_task_is_never_reminded(

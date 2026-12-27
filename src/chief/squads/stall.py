@@ -2,8 +2,8 @@
 
 A squad is stalled when a turn ends, a task is still open, and nothing in the squad
 is running, has a stop still being handled, has mail waiting, has subagents, or
-waits on an owner card. The leader is told once; the next reminder waits for a change
-to the board.
+waits on an owner card or on the outcome of the call it approved. The leader is told
+once; the next reminder waits for a change to the board.
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
-from chief.approvals import ApprovalBroker
+from chief.approvals import Card
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.tasks import TaskStore
 from chief.squads.board import Messenger
@@ -32,7 +32,7 @@ class StallReminder:
         store: TaskStore,
         messenger: Messenger,
         manager: SessionManager,
-        approvals: ApprovalBroker,
+        cards: Callable[[str], Sequence[Card]],
         has_subagents: Callable[[str], bool],
     ) -> None:
         """Bind the reminder to the squads, their tasks and the live sessions.
@@ -42,14 +42,14 @@ class StallReminder:
             store: Holds the tasks, which record that the leader was reminded.
             messenger: Wakes the leader with the reminder.
             manager: Says which sessions are running or have mail waiting.
-            approvals: Lists the owner cards a squad session may be waiting on.
+            cards: Lists a thread's cards that are open or whose call has no outcome.
             has_subagents: Says whether a thread has subagents running.
         """
         self._squads = squads
         self._store = store
         self._messenger = messenger
         self._manager = manager
-        self._approvals = approvals
+        self._cards = cards
         self._has_subagents = has_subagents
         # Threads whose stop is still being handled: their notice may not be saved yet.
         # A list, as a thread's next turn can stop before the last stop is handled.
@@ -114,18 +114,15 @@ class StallReminder:
 
     def _any_at_work(self, keys: Sequence[str]) -> bool:
         """Whether a thread is running, stopping, or waits on subagents or a card."""
-        waiting = {
-            card.thread_key for card in self._approvals.open_cards() if not card.held
-        }
         return any(
-            key in waiting
-            or key in self._stopping
+            key in self._stopping
             or self._running(key)
             or self._has_subagents(key)
+            or any(not card.held for card in self._cards(key))
             for key in keys
         )
 
     def _running(self, key: str) -> bool:
-        """Whether a thread's session has a turn in flight."""
+        """Whether a thread's session has a turn in flight, or an outcome to run one."""
         session = self._manager.peek(key)
-        return session is not None and session.busy
+        return session is not None and (session.busy or session.outcome_queued)

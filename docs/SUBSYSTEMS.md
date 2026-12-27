@@ -991,7 +991,8 @@ same commit as the mail its change causes.
 - **The stall reminder** (`squads/stall.py`). When a turn in a squad ends while a task is
   still open, the leader gets one `system` message listing the open tasks, provided
   the squad is not stopped, nothing in the squad is running, no member has mail waiting
-  or subagents, and no owner card waits on a member. The check follows the stop notice,
+  or subagents, and no owner card, nor a call one approved that has not returned its
+  outcome, waits on a session of the squad. The check follows the stop notice,
   and a session whose notice is still being sent counts as running, so the leader reads
   every notice first and is reminded only if it left the board as it was. A change to
   the board clears the flag, so the next reminder waits for one.

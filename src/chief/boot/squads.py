@@ -256,7 +256,7 @@ def build_squads(
         squads.tasks,
         router,
         core.manager,
-        approvals,
+        open_cards,
         lambda key: bool(pool.live(key, ending=True)),
     )
 
