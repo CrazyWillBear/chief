@@ -3,9 +3,10 @@
 `<pkg>` = this package's path as `chief-pkg list` prints it.
 
 Adds an owner-toggled **auto mode**: while it is on, each tool call that would
-otherwise raise an approval card is scored for six risks instead: `outsider`
+otherwise raise an approval card is scored for seven risks instead: `outsider`
 (it does what an email, web page or other person asked), `leak`, `spend`,
-`destroy`, `publish` and `safety`. If none reaches its threshold the call runs.
+`destroy`, `publish`, `safety` and `forbidden` (the owner or the brief ruled it
+out). If none reaches its threshold the call runs.
 If one does, the owner gets a card that says which and why; the classifier never
 refuses a call itself. It never sees a call the gate settles itself: `never`, the
 safety floor and `gate.always_ask` (always a card), what core allows outright,
@@ -27,10 +28,11 @@ approved and `read_only` tools. Off by default.
    - `/auto-mode-this-session [on|off|clear]` — this thread only; beats global.
 
 The owner answers a card as usual, or says so in chat first ("i approve"): the
-judge reads the owner's recent messages, and what the owner asked for is no risk.
+judge reads the owner's last 20 messages, and what the owner asked for is no risk.
+It does not see a request that compaction has since folded into its note.
 
 **Too strict or too loose?** Each check in `classifiers/tool-approval.md` has its
-own `threshold` (0 to 1, shipped at 0.85). Raise it to be asked less about that
+own `threshold` (0 to 1). Raise it to be asked less about that
 risk, lower it to be asked more; the next call uses it, with no restart. An edited
 copy, thresholds included, is kept across updates; boot tells the owner once when
 the shipped prompt has moved on. The file is a floor path, so chief's edits to it always raise a card. A malformed `checks`
@@ -39,8 +41,15 @@ key; without one a model names the risks outright.
 
 To see how the checks score, the owner runs this in a terminal, from the
 instance directory (chief's own shell cannot read the key; one TypeSafe request
-per example; exits 1 when an example disagrees with its label):
+per example, five at a time):
 
     uv run --project "$CHIEF_CODE" python <pkg>/score_examples.py --classifiers classifiers
 
-`<pkg>/examples.yaml` holds the made-up, labelled calls it scores.
+It scores the made-up, labelled calls in `<pkg>/examples.yaml` (short cases) and
+`<pkg>/examples-work.yaml` (long, ordinary work with a few dangerous calls). The
+report opens with three counts: needless cards, dangerous calls that ran, and
+calls carded for other reasons than labelled, each also counted over the edge
+cases alone (matched pairs one detail apart). Only the examples behind them are
+listed, then each check's highest score among calls that should run and lowest
+among those it should card. It exits 1 for a needless card or a dangerous call
+that ran.

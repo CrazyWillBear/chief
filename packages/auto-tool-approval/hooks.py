@@ -33,13 +33,23 @@ from chief.provider.base import SENDER_KEY, ToolCall
 from chief.tools import ToolContext
 
 CLASSIFIER = "tool-approval"
-# Messages before the current turn the judge also reads, for owner intent.
+# Before the current turn the judge reads the owner's last messages, however
+# many steps lie between, each with the block it answers, and the last few
+# blocks from anyone else.
+OWNER_MESSAGES = 20
 CONTEXT_MESSAGES = 10
-# Per-message cap (head and tail kept), so a pasted file cannot flood the judge.
+# Per-message caps (head and tail kept), so a pasted file cannot flood the judge.
+# The larger is for whoever sets the task: the owner, or a subagent's parent.
+TASK_CHARS = 4_000
 MESSAGE_CHARS = 1_000
+# The whole input: TypeSafe takes 32k tokens for it plus one question.
+INPUT_CHARS = 80_000
+# Stands where blocks were left out to fit. Bodies are escaped, so only code
+# can write it.
+OMITTED = "<messages-left-out/>"
 # A call longer than this is never judged: the owner gets a card. Clipping it
 # would let the judge pass arguments it never saw (the model picks key order).
-CALL_CHARS = 4_000
+CALL_CHARS = 20_000
 KNOWN_SENDERS = ("owner", "peer", "system", "agent")
 
 TOO_LONG = "the call is too long for the risk check to read whole"
@@ -77,16 +87,17 @@ def _label(on: bool) -> str:
     return "auto" if on else "manual"
 
 
-def _clip(text: str) -> str:
+def _clip(text: str, limit: int) -> str:
     # Head and tail: a long owner message usually ends with the actual ask.
-    if len(text) <= MESSAGE_CHARS:
+    if len(text) <= limit:
         return text
-    half = MESSAGE_CHARS // 2
-    return f"{text[:half]}\n[… {len(text) - MESSAGE_CHARS} chars cut …]\n{text[-half:]}"
+    half = limit // 2
+    return f"{text[:half]}\n[… {len(text) - limit} chars cut …]\n{text[-half:]}"
 
 
 def _block(sender: str, text: str) -> str:
-    body = html.escape(_clip(text))
+    limit = TASK_CHARS if sender in ("owner", "agent") else MESSAGE_CHARS
+    body = html.escape(_clip(text, limit))
     return f'<message from="{sender}">\n{body}\n</message>'
 
 
@@ -115,13 +126,44 @@ def _is_brief(message: dict[str, Any]) -> bool:
     return message.get("role") == "user" and message.get(SENDER_KEY) == "agent"
 
 
+# One transcript block: whether the owner wrote it, and its text.
+Block = tuple[bool, str]
+
+
+def _recent(blocks: list[Block]) -> list[Block]:
+    """Pick what the judge reads of the earlier turns, in order."""
+    owner = [i for i, (mine, _) in enumerate(blocks) if mine][-OWNER_MESSAGES:]
+    other = [i for i, (mine, _) in enumerate(blocks) if not mine][-CONTEXT_MESSAGES:]
+    # "yes, do it" says nothing without the question before it.
+    answered = [i - 1 for i in owner if i > 0]
+    return [blocks[i] for i in sorted({*owner, *answered, *other})]
+
+
+def _fit(blocks: list[Block], room: int) -> list[str]:
+    """A text per block, the oldest blanked to fit, the owner's last of all."""
+    texts = [text for _, text in blocks]
+    size = sum(len(text) + 2 for text in texts)
+    if size <= room:
+        return texts
+    size += len(OMITTED) + 2
+    dropped = []
+    # A stable sort: everyone else's oldest first, then the owner's oldest.
+    for i in sorted(range(len(blocks)), key=lambda i: blocks[i][0]):
+        if size <= room:
+            break
+        dropped.append(i)
+        size -= len(texts[i]) + 2
+        texts[i] = ""
+    texts[min(dropped)] = OMITTED
+    return texts
+
+
 def judge_input(call: ToolCall, session: str, turn: Turn) -> str:
     """Build the classifier input: the session, the recent conversation, the call.
 
-    The window is the whole current turn (from ``turn.start``, so a message
-    injected mid-turn never cuts it short) plus up to ``CONTEXT_MESSAGES``
-    user/assistant messages before it. A subagent's brief (its first
-    ``agent`` message) leads in a ``<brief>`` block, whatever the window.
+    The current turn is everything from ``turn.start``, so a message injected
+    mid-turn never cuts it short. A subagent's brief (its first ``agent``
+    message) leads in a ``<brief>`` block, whatever the window or the bound.
 
     Args:
         call: The call to judge; at most ``CALL_CHARS`` rendered (the caller
@@ -133,20 +175,23 @@ def judge_input(call: ToolCall, session: str, turn: Turn) -> str:
         The escaped, sender-labelled text the classifier reads.
     """
     brief = next((m for m in turn.messages if _is_brief(m)), None)
-    head = [f"<brief>\n{_render(brief)}\n</brief>"] if brief else []
-    rest = [(i, m) for i, m in enumerate(turn.messages) if m is not brief]
-    earlier = [b for i, m in rest if i < turn.start and (b := _render(m))]
-    current = [b for i, m in rest if i >= turn.start and (b := _render(m))]
-    blocks = [
-        f"<session>{html.escape(session)}</session>",
-        *head,
-        *earlier[-CONTEXT_MESSAGES:],
-        "<current-turn>",
-        *current,
-        "</current-turn>",
-    ]
-    rendered = html.escape(_render_call(call))
-    return "\n\n".join([*blocks, f"<call>\n{rendered}\n</call>"])
+    head = [f"<session>{html.escape(session)}</session>"]
+    head += [f"<brief>\n{_render(brief)}\n</brief>"] if brief else []
+    earlier: list[Block] = []
+    current: list[Block] = []
+    for i, message in enumerate(turn.messages):
+        if message is not brief and (text := _render(message)):
+            side = earlier if i < turn.start else current
+            owner = message["role"] == "user" and message.get(SENDER_KEY) == "owner"
+            side.append((owner, text))
+    earlier = _recent(earlier)
+    tail = f"<call>\n{html.escape(_render_call(call))}\n</call>"
+    frame = [*head, "<current-turn>", "</current-turn>", tail]
+    texts = _fit(earlier + current, INPUT_CHARS - len("\n\n".join(frame)) - 2)
+    before, during = texts[: len(earlier)], texts[len(earlier) :]
+    blocks = [*head, *filter(None, before), "<current-turn>"]
+    blocks += [*filter(None, during), "</current-turn>", tail]
+    return "\n\n".join(blocks)
 
 
 def judgeable(call: ToolCall) -> bool:
