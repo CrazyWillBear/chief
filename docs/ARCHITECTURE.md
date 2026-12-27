@@ -178,6 +178,8 @@ through the adapter named on the `Message` that started it.
   `worktrees.py` and `tasks.py`. The task board is `tasks.py` (`TaskBoard`),
   `task_rules.py`, `task_text.py`, `task_tool.py` (the `squad_task` tool),
   `task_command.py` (`/squad tasks`) and `stall.py` (the leader's reminder).
+  Temporary sessions: `temporary.py` adds one, `finishing.py` and `finish_tool.py` end
+  it, `cleanup.py` deletes its chat a week later; rows in `persistence/finished.py`.
   Wired by `src/chief/boot/squads.py`, sidebar
   routes in `src/chief/web/squad_routes.py`. See
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads).

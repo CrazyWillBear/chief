@@ -140,6 +140,8 @@ path the shell can write and then opens it must do the same, resolving with
    has no network and cannot write the floor), `schedule` / `session` /
    `monitor`, `squad` (whose `escalate` only raises an owner card), `squad_post`,
    `squad_task` (its wakes are `lead`, its results `peer`: SUBSYSTEMS.md, the task board),
+   `finish` (a temporary squad session's own end, whose result reaches only its leader
+   and those waiting on its tasks),
    the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
@@ -622,7 +624,8 @@ Scope is code-enforced in `PeerRouter`: no self-sends; a target must be a known
 message only its parent; a squad's member may message only its squad, and from
 outside only its leader can be messaged. The same rule covers the session a new or
 retargeted schedule or monitor wakes, and only a squad's leader may delete or clear
-its sessions with the `session` tool (`squads/view.py`). Every `send_msg` writes a `peer_message` audit line
+its sessions with the `session` tool (`squads/view.py`). A finished temporary session can
+neither message nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
 
 **The squad board** (`squads/board.py`) follows the same rules: code writes each post's
@@ -637,7 +640,8 @@ card, like `squad_post`. A member can change only the status and result of its o
 task, so it cannot assign work or retitle it. A task's wake is the leader's go, so it is
 stored as `lead`, and the judge reads it as the leader's request for that task only
 ("What `lead` can and cannot do"). A member's result, and the results a woken assignee
-reads, are stored as `peer`, which can approve nothing. An owner's change reaches the
+reads, are stored as `peer`, which can approve nothing; so is what a temporary session
+hands over with `finish`. An owner's change reaches the
 leader as `system`.
 
 A message to a session is stored before it is delivered: the `peer_messages` table
@@ -652,9 +656,10 @@ shell's walls below).
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
-may deny it); `spawn_agent`, `restart`, `update` and `squad` never are. A spawn's tool
+may deny it); `spawn_agent`, `restart`, `update`, `squad`, `squad_post`, `squad_task` and a squad's
+`finish` never are. A spawn's tool
 lists are a second filter on the definition's, so a parent can only narrow a
-subagent's tools, never hand a `readonly` agent a shell. `finish` never reaches the gate (it only ends
+subagent's tools, never hand a `readonly` agent a shell. A subagent's own `finish` never reaches the gate (it only ends
 the run).
 
 ## Audit — `audit.py`
