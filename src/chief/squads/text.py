@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 
+from chief.budget import SquadSpend
 from chief.hooks.runner import render_section
 from chief.persistence.session_files import nameable
 from chief.persistence.squads import Squad
@@ -67,6 +68,13 @@ def short_name(thread_key: str) -> str:
         thread_key: The session's thread key.
     """
     return thread_key.removeprefix(WEB_PREFIX)
+
+
+def spend_text(spend: SquadSpend, limit: float | None) -> str:
+    """Say what a squad has spent, against its limit, for ``/squad list``."""
+    cap = "no limit" if limit is None else f"limit ${limit:.2f}"
+    note = "; some calls report no cost" if spend.uncosted else ""
+    return f"spent ${spend.spent:.2f}, {cap}{note}"
 
 
 def short_names(thread_keys: Iterable[str]) -> str:

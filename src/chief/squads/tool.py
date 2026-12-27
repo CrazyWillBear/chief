@@ -1,4 +1,4 @@
-"""The ``squad`` tool's ``escalate``, ``proxy`` and ``repo``, and a led ``create``.
+"""Helpers for the ``squad`` tool's actions.
 
 Core allows ``squad`` with no card (``gate_rules``), so ``escalate`` raises the
 owner's card for a member's held call and ``proxy`` one for the change. ``repo``
@@ -7,13 +7,16 @@ worktrees.
 """
 
 from collections.abc import Awaitable, Callable
+from functools import partial
 
 from chief.card_surface import CardSurface
 from chief.gate_cards import AskApproval
 from chief.persistence.squads import Squad
+from chief.squads import cards as squad_cards
 from chief.squads.proxies import SquadProxies
 from chief.squads.proxy_text import proxy_state
 from chief.squads.roster import find, squad_of
+from chief.squads.seats import Seat
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError, repo_text, short_name
 from chief.squads.view import SquadView
@@ -63,6 +66,16 @@ async def create_led(
         f"created squad {made.name}, led by {short_name(made.leader)}; "
         f"{speaks}; {reply}"
     )
+
+
+async def introduce(
+    send: Send, context: ToolContext, seat: Seat, message: str, done: str
+) -> str:
+    """Send an added session its first message, if any, and finish the reply."""
+    if not message:
+        return done
+    reply = await send(context.thread_key, seat.thread_key, message)
+    return f"{done}; {reply}"
 
 
 async def escalate(
@@ -144,3 +157,23 @@ async def set_repo(squads: SquadService, squad: Squad, path: str, landing: str) 
     if path or landing:
         squad = await squads.set_repo(squad.name, path or None, landing or None)
     return repo_text(squad)
+
+
+async def removal_question(
+    at_limit: Callable[[Squad], Awaitable[bool]], squad: Squad, key: str
+) -> Callable[[int], str] | None:
+    """Pick the card a member's removal raises, if it needs the owner's approval.
+
+    Args:
+        at_limit: Whether a squad's spend has reached its limit.
+        squad: The squad the member leaves.
+        key: The member's thread key.
+
+    Returns:
+        The card for the last member or for a squad at its limit, else None.
+    """
+    if list(squad.members) == [key]:
+        return partial(squad_cards.remove_question, squad, key)
+    if await at_limit(squad):
+        return partial(squad_cards.remove_at_limit_question, squad, key)
+    return None

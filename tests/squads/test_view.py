@@ -157,3 +157,29 @@ async def test_a_block_without_open_tasks_is_the_same_as_before(
     assert await two.block("web:a") == expected
     await task_store.save(site.id, [SquadTask(1, "old", status="done")])
     assert await two.block("web:a") == expected
+
+
+async def test_a_member_is_charged_to_its_squad_whoever_woke_it(
+    two: SquadService,
+) -> None:
+    site = next(s.key for s in await two.all() if s.name == "site")
+    assert await two.charged_to("web:a", frozenset()) == site
+    assert await two.charged_to("web:a", frozenset({"web:lead"})) == site
+
+
+async def test_a_leader_is_charged_only_for_mail_from_its_members_chief_or_the_owner(
+    two: SquadService,
+) -> None:
+    site = next(s.key for s in await two.all() if s.name == "site")
+    for woken_by in ({"web:a"}, {"chief"}, {""}, {"web:b", "sub:1"}):
+        assert await two.charged_to("web:lead", frozenset(woken_by)) == site
+    for woken_by in (set(), {"web:c"}, {"web:other"}, {"sub:1"}):
+        assert await two.charged_to("web:lead", frozenset(woken_by)) is None
+
+
+async def test_outsiders_and_removed_members_are_not_charged(
+    two: SquadService,
+) -> None:
+    assert await two.charged_to("web:other", frozenset({"chief"})) is None
+    await two.remove("site", "a")
+    assert await two.charged_to("web:a", frozenset()) is None

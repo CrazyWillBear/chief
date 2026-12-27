@@ -17,7 +17,7 @@ from chief.persistence.models import (
     SquadRow,
     SquadWorktreeRow,
 )
-from chief.persistence.proxies import ProxyStore
+from chief.persistence.squad_settings import SquadSettings
 from chief.persistence.tasks import TaskStore
 from chief.persistence.worktrees import Worktree, worktree_of
 
@@ -39,6 +39,7 @@ class Squad:
         landing: The owner's note on how the squad's work lands.
         worktrees: Each session's worktree. Not compared: making one is no change
             to who is in the squad.
+        limit_usd: Dollars its members may spend before it stops; None for none.
     """
 
     id: int
@@ -51,6 +52,7 @@ class Squad:
     repo: str | None = None
     landing: str | None = None
     worktrees: dict[str, Worktree] = field(default_factory=dict, compare=False)
+    limit_usd: float | None = None
 
 
 def _squad(row: SquadRow) -> Squad:
@@ -65,6 +67,7 @@ def _squad(row: SquadRow) -> Squad:
         stopped=bool(row.stopped),
         repo=row.repo,
         landing=row.landing,
+        limit_usd=row.limit_usd,
     )
 
 
@@ -102,7 +105,7 @@ async def _join(db: AsyncSession, squad_id: int, thread_key: str, made: bool) ->
     )
 
 
-class SquadStore(ProxyStore):
+class SquadStore(SquadSettings):
     """Reads and writes squads, one commit per operation."""
 
     def __init__(
@@ -200,39 +203,6 @@ class SquadStore(ProxyStore):
             await db.commit()
         self._changed()
 
-    async def rename(self, squad_id: int, name: str) -> None:
-        """Rename a squad.
-
-        Args:
-            squad_id: The squad.
-            name: Its new name.
-        """
-        async with self._factory() as db:
-            await db.execute(
-                update(SquadRow).where(SquadRow.id == squad_id).values(name=name)
-            )
-            await db.commit()
-        self._changed()
-
-    async def set_repo(
-        self, squad_id: int, repo: str | None, landing: str | None
-    ) -> None:
-        """Set the repo a squad works on and how its work lands.
-
-        Args:
-            squad_id: The squad.
-            repo: The repository's top folder.
-            landing: The note on how work lands.
-        """
-        async with self._factory() as db:
-            await db.execute(
-                update(SquadRow)
-                .where(SquadRow.id == squad_id)
-                .values(repo=repo, landing=landing)
-            )
-            await db.commit()
-        self._changed()
-
     async def set_leader(
         self, squad: Squad, leader: str, made: bool, demote: bool
     ) -> None:
@@ -260,20 +230,6 @@ class SquadStore(ProxyStore):
                 update(SquadRow)
                 .where(SquadRow.id == squad.id)
                 .values(leader=leader, leader_made=made)
-            )
-            await db.commit()
-        self._changed()
-
-    async def set_stopped(self, squad_id: int, stopped: bool) -> None:
-        """Hold a squad's members, or let them run again.
-
-        Args:
-            squad_id: The squad.
-            stopped: Whether its members are held.
-        """
-        async with self._factory() as db:
-            await db.execute(
-                update(SquadRow).where(SquadRow.id == squad_id).values(stopped=stopped)
             )
             await db.commit()
         self._changed()

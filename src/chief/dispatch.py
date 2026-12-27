@@ -501,6 +501,44 @@ class Dispatcher:
         session = await self._manager.get_or_create(thread_key, channel)
         return await session.record_notice(text)
 
+    async def post_notice(self, channel: str, thread_key: str, text: str) -> bool:
+        """Record a notice from chief in a thread, then send it live, best effort.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to post the notice in.
+            text: The notice's text.
+
+        Returns:
+            True once recorded; a live send that fails is logged only. False when
+            the thread's session refuses (a tool call is unanswered) or the record
+            fails.
+        """
+        try:
+            if not await self.record_notice(channel, thread_key, text):
+                logger.info(
+                    "%s has an unanswered tool call; the notice waits", thread_key
+                )
+                return False
+        except Exception:
+            logger.exception("could not record a notice in %s", thread_key)
+            return False
+        await self.send_notice(channel, thread_key, text)
+        return True
+
+    async def send_notice(self, channel: str, thread_key: str, text: str) -> None:
+        """Send a notice live on its channel; a failed send is logged only.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to send the notice to.
+            text: The notice's text.
+        """
+        try:
+            await self.adapter(channel).send(thread_key, text)
+        except Exception:
+            logger.exception("could not send a notice on %s", channel)
+
     async def wake_mail(self, channel: str, thread_key: str) -> None:
         """Run a turn on a thread's unread mail; do nothing if it has none.
 

@@ -3,11 +3,12 @@
 The owner's ``/squad`` command is the other way in. ``squad`` is housekeeping for
 the gate, so every session may call it and the checks here are its only gate:
 the caller must lead the squad for any change, and the risky steps (passing the
-member limit, taking out the last member, deleting) raise the owner's cards here,
-as does a proxy change by anyone; no approved list or hook skips them.
+member limit, taking out the last member or a member at the limit, deleting) raise
+the owner's cards here, as does a proxy change by anyone; no approved list or hook
+skips them.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from functools import partial
 
 from chief.agent.manager import SessionManager
@@ -19,10 +20,17 @@ from chief.squads import cards
 from chief.squads.proxy_text import direct_note
 from chief.squads.report import deletion_report, member_report
 from chief.squads.roster import find, key_in, made_by, squad_of
-from chief.squads.seats import Seat
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError, SquadFullError, short_name
-from chief.squads.tool import Send, create_led, escalate, set_repo, squad_proxy
+from chief.squads.tool import (
+    Send,
+    create_led,
+    escalate,
+    introduce,
+    removal_question,
+    set_repo,
+    squad_proxy,
+)
 from chief.squads.tool_spec import SQUAD_SPEC
 from chief.tools import Tool, ToolContext, ToolRegistry
 
@@ -38,6 +46,7 @@ class SquadTool:
         ask: AskApproval,
         cards: CardSurface,
         max_members: int,
+        at_limit: Callable[[Squad], Awaitable[bool]],
     ) -> None:
         """Hold the services the actions use; ``max_members`` is the member limit."""
         self._squads = squads
@@ -46,6 +55,7 @@ class SquadTool:
         self._ask = ask
         self._cards = cards
         self._max_members = max_members
+        self._at_limit = at_limit
 
     async def squad(
         self,
@@ -190,7 +200,7 @@ class SquadTool:
             )
         done = f"added {short_name(seat.thread_key)} to squad {squad.name}"
         done += direct_note(before, await self._squads.proxies())
-        return await self._introduce(context, seat, message, done)
+        return await introduce(self._send, context, seat, message, done)
 
     async def _remove(self, context: ToolContext, name: str, session: str) -> str:
         squad = await self._led(context, name, "add or remove sessions")
@@ -199,12 +209,11 @@ class SquadTool:
         key = key_in(squad, session)
         if key == squad.leader:
             raise SquadError("the leader can't be removed; use action=delete instead")
-        if list(squad.members) == [key]:
-            question = partial(cards.remove_question, squad, key)
+        if (question := await removal_question(self._at_limit, squad, key)) is not None:
             if not await self._approved(context, question):
                 return (
-                    "not removed: the owner did not approve removing the last "
-                    f"member of squad {squad.name}"
+                    f"not removed: the owner did not approve removing "
+                    f"{short_name(key)} from squad {squad.name}"
                 )
             await self._unchanged(context, squad)
         if await self._squads.remove(squad.name, key):
@@ -228,14 +237,6 @@ class SquadTool:
             squad.name, sessions=sessions, keep=context.thread_key
         )
         return deletion_report(squad, deletion)
-
-    async def _introduce(
-        self, context: ToolContext, seat: Seat, message: str, done: str
-    ) -> str:
-        if not message:
-            return done
-        reply = await self._send(context.thread_key, seat.thread_key, message)
-        return f"{done}; {reply}"
 
     async def _own(self, context: ToolContext, name: str) -> Squad:
         """The caller's squad, in any role; ``name``, if given, must be it."""
@@ -276,6 +277,7 @@ def register_squad_tool(
     ask: AskApproval,
     cards: CardSurface,
     max_members: int,
+    at_limit: Callable[[Squad], Awaitable[bool]],
 ) -> None:
     """Register the ``squad`` tool; the caller is the calling session.
 
@@ -287,6 +289,8 @@ def register_squad_tool(
         ask: The shared approval-card path for the risky steps.
         cards: Holds the cards open on each session, held calls among them.
         max_members: Most members a squad takes without the owner's approval.
+        at_limit: Whether a squad's spend has reached its limit; then a member
+            may leave only with the owner's approval.
     """
-    tool = SquadTool(squads, manager, send, ask, cards, max_members)
+    tool = SquadTool(squads, manager, send, ask, cards, max_members, at_limit)
     registry.register(Tool(SQUAD_SPEC, tool.squad, wants_context=True))

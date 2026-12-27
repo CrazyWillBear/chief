@@ -109,9 +109,9 @@ class Inbox:
         """
         self._load_mail = load_mail
         # Mail waiting for the running turn, with its hook for a turn that ends
-        # first; and the mail this turn already read.
+        # first; and the mail this turn already read, by id, with its sender.
         self._mail: dict[str, Callable[[], None]] = {}
-        self._mail_read: set[str] = set()
+        self._mail_read: dict[str, str] = {}
         self._open = False
         self._items: list[Injected] = []
         self._taken: list[Injected] = []  # by the loop, not yet stored
@@ -155,6 +155,10 @@ class Inbox:
         """Report whether any message is waiting."""
         return bool(self._items or self._mail)
 
+    def senders(self) -> frozenset[str]:
+        """The senders of the mail this turn has read so far."""
+        return frozenset(self._mail_read.values())
+
     async def take(self) -> list[dict[str, Any]]:
         """Drain every queued message as an arrival-stamped user message.
 
@@ -185,9 +189,8 @@ class Inbox:
         """
         noted = list(self._mail)
         rows = await self._load_mail()
-        read = [row.id for row in rows]
-        self._mail_read.update(read)
-        for mail_id in (*noted, *read):
+        self._mail_read.update({row.id: row.sender for row in rows})
+        for mail_id in (*noted, *(row.id for row in rows)):
             self._mail.pop(mail_id, None)
         return [mail_message(row) for row in rows]
 

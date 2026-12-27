@@ -67,6 +67,7 @@ def build_peers(
             config.squads_max_subagents, MEMBER_SUBAGENTS, core.manager.is_member
         ),
         stopped=core.manager.stopped,
+        charged_to=core.manager.charged_to,
     )
     pool = SubagentPool(
         deps,

@@ -59,30 +59,11 @@ async def report_stale_copies(
 
 
 async def _tell(app: "App", text: str) -> bool:
-    """Record the notice in the primary thread, then send it live.
-
-    Returns:
-        True once the notice is recorded; a live send that fails is logged only.
-        False when the thread's session refuses (a tool call is unanswered), or
-        the record fails.
-    """
+    """Post the notice in the primary thread; see ``Dispatcher.post_notice``."""
     from chief.owner import primary_target
 
     channel, thread = primary_target(app.config)
-    try:
-        if not await app.dispatcher.record_notice(channel, thread, text):
-            logger.info(
-                "%s has an unanswered tool call; the stale-copy notice waits", thread
-            )
-            return False
-    except Exception:
-        logger.exception("could not record the stale-copy notice in %s", thread)
-        return False
-    try:
-        await app.dispatcher.adapter(channel).send(thread, text)
-    except Exception:
-        logger.exception("could not send the stale-copy notice on %s", channel)
-    return True
+    return await app.dispatcher.post_notice(channel, thread, text)
 
 
 def _read_marker(path: Path) -> dict[str, str]:

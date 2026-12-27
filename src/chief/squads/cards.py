@@ -67,6 +67,25 @@ def remove_question(squad: Squad, key: str, card_id: int) -> str:
     )
 
 
+def remove_at_limit_question(squad: Squad, key: str, card_id: int) -> str:
+    """The card for taking a member out of a squad that is at its spend limit.
+
+    Args:
+        squad: The squad at its limit.
+        key: The member's thread key.
+        card_id: The card's number.
+    """
+    return _card(
+        f"approve removing {json.dumps(short_name(key))} from squad "
+        f"{json.dumps(squad.name)}, which is at its spend limit (#{card_id})? "
+        "Its calls would no longer count toward the limit or stop with the squad.",
+        card_id,
+        title="Remove a member at the limit?",
+        args={"name": squad.name, "session": short_name(key)},
+        note="The session stays.",
+    )
+
+
 def delete_question(squad: Squad, card_id: int) -> str:
     """The card for deleting a squad; its sessions stay unless approved apart.
 

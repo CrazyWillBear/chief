@@ -18,6 +18,7 @@ from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import find, squad_of
 from chief.squads.task_text import open_section
 from chief.squads.text import (
+    CHIEF,
     inside_only,
     leader_choices,
     leader_only,
@@ -115,6 +116,32 @@ class SquadView:
         """
         squad = squad_of(await self._store.all(), thread_key)
         return squad is not None and squad.stopped and thread_key != squad.leader
+
+    async def charged_to(
+        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+    ) -> str | None:
+        """Name the squad a model call by a thread is charged to, if any.
+
+        A member's calls always are. A leader's are only when mail from one of
+        its members, from chief, or from an owner post (sender ``""``) opened the
+        turn, so its ordinary chat with the owner is not charged.
+
+        Args:
+            thread_key: The thread making the call.
+            woken_by: The senders of the mail that opened the turn; empty for a
+                typed turn.
+
+        Returns:
+            The squad's key, or None when the call is charged to no squad.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        if squad is None:
+            return None
+        if thread_key != squad.leader:
+            return squad.key
+        if woken_by & {CHIEF, "", *squad.members}:
+            return squad.key
+        return None
 
     async def block(self, thread_key: str) -> str:
         """Describe a thread's squad and proxy for its system prompt.

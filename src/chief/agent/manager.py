@@ -163,6 +163,7 @@ class SessionManager:
                 # Through self: the squad service is attached later.
                 squad_reader=lambda: self._squads.block(thread_key),
                 stopped=partial(self.stopped, thread_key),
+                charged_to=partial(self.charged_to, thread_key),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),
@@ -408,6 +409,12 @@ class SessionManager:
     async def stopped(self, thread_key: str) -> bool:
         """Whether a thread is held by a stopped squad (see ``SquadLink``)."""
         return await self._squads.stopped(thread_key)
+
+    async def charged_to(
+        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+    ) -> str | None:
+        """The squad a model call by a thread is charged to (see ``SquadLink``)."""
+        return await self._squads.charged_to(thread_key, woken_by)
 
     async def refresh(self, thread_key: str) -> bool:
         """Wipe a thread for a fresh schedule, unless a stopped squad holds it.

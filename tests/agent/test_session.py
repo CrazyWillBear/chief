@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.compaction import Compactor
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import read_owner_file
-from chief.agent.squad_link import STOPPED_TEXT, NoSquads
+from chief.agent.squad_link import STOPPED_TEXT, NoSquads, SquadLink
+from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks.pretool import CURRENT_TURN
 from chief.hooks.runner import (
@@ -22,6 +24,7 @@ from chief.hooks.runner import (
     SKILLS_INTRO,
     SOUL_INTRO,
 )
+from chief.persistence.db import make_session_factory
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
@@ -37,6 +40,7 @@ from chief.provider.base import (
     Sampling,
     ToolCall,
     ToolSpec,
+    Usage,
 )
 from chief.provider.sampling import SamplingPolicy
 from chief.restart.controller import RestartController
@@ -81,6 +85,19 @@ class HeldSquad(NoSquads):
         return thread_key in self.held
 
 
+class Charging(NoSquads):
+    """A squad link that charges every call to one squad, and records who asked."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, frozenset[str]]] = []
+
+    async def charged_to(
+        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+    ) -> str | None:
+        self.asked.append((thread_key, woken_by))
+        return "1@site"
+
+
 def make_manager(
     provider: Provider,
     store: MessageStore,
@@ -91,8 +108,10 @@ def make_manager(
     on_turn_end: Any = None,
     registry: ToolRegistry | None = None,
     compactor: Compactor | None = None,
+    budget: Budget | None = None,
+    squads: SquadLink | None = None,
 ) -> SessionManager:
-    return SessionManager(
+    manager = SessionManager(
         provider=provider,
         tools_factory=lambda thread, channel: registry or ToolRegistry(),
         store=store,
@@ -106,7 +125,11 @@ def make_manager(
         skills_reader=skills_reader or (lambda: ""),
         on_turn_end=on_turn_end,
         compactor=compactor,
+        budget=budget,
     )
+    if squads is not None:
+        manager.set_squads(squads)
+    return manager
 
 
 async def test_turn_persists_transcript_and_injects_system_prompt(
@@ -1287,3 +1310,68 @@ async def test_a_stopped_thread_cannot_be_compacted(store: MessageStore) -> None
 
     held.clear()
     assert (await session.compact()).status == "compacted"
+
+
+def costed(text: str, cost: float) -> list[ProviderEvent]:
+    return [Completion(text=text, usage=Usage(cost=cost))]
+
+
+async def test_a_mail_opened_turn_charges_its_calls_with_the_mail_senders(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    link = Charging()
+    provider = FakeProvider([costed("ok", 0.1)])
+    budget = Budget(make_session_factory(engine), cap_usd=0.0)
+    manager = make_manager(provider, store, budget=budget, squads=link)
+    session = await manager.get_or_create("cli:t", "cli")
+    await _save_mail(store, "one", "two")  # both from cli:a
+    await session.run_outcome_turn(noop_delta, "system")
+    assert link.asked == [("cli:t", frozenset({"cli:a"}))]
+
+
+async def test_a_typed_turn_that_reads_mail_charges_with_no_senders(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    link = Charging()
+    provider = FakeProvider([costed("ok", 0.1)])
+    budget = Budget(make_session_factory(engine), cap_usd=0.0)
+    manager = make_manager(provider, store, budget=budget, squads=link)
+    session = await manager.get_or_create("cli:t", "cli")
+    await _save_mail(store, "one")
+    await session.run_turn("hi", noop_delta, sender="owner")
+    assert link.asked == [("cli:t", frozenset())]
+
+
+async def test_each_model_call_is_recorded_as_it_lands_even_if_a_later_one_raises(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=0.0)
+    call = ToolCall(id="c1", name="look", arguments={})
+    provider = FakeProvider(
+        [
+            [Completion(text="", tool_calls=(call,), usage=Usage(cost=0.2))],
+            RuntimeError("provider connection dropped"),
+        ]
+    )
+    manager = make_manager(provider, store, budget=budget, squads=Charging())
+    session = await manager.get_or_create("cli:t", "cli")
+    with pytest.raises(RuntimeError):
+        await session.run_turn("hi", noop_delta, sender="owner")
+    assert (await budget.squad_spend("1@site")).spent == 0.2
+
+
+async def test_a_turns_calls_are_counted_once_each_in_the_monthly_budget(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=0.0)
+    call = ToolCall(id="c1", name="look", arguments={})
+    provider = FakeProvider(
+        [
+            [Completion(text="", tool_calls=(call,), usage=Usage(cost=0.2))],
+            costed("done", 0.3),
+        ]
+    )
+    manager = make_manager(provider, store, budget=budget)
+    session = await manager.get_or_create("cli:t", "cli")
+    await session.run_turn("hi", noop_delta, sender="owner")
+    assert (await budget.status()).spent == 0.5

@@ -1,6 +1,5 @@
 """``/squad`` and ``/proxy``: the owner's commands over squads, on every channel."""
 
-import json
 from collections.abc import Awaitable, Callable
 
 from chief.adapters.base import OWNER, Message
@@ -9,6 +8,7 @@ from chief.squads.proxy_text import direct_note, proxy_state
 from chief.squads.roster import find
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
+from chief.squads.spend_command import limit_command, list_command
 from chief.squads.stopping import SquadStops
 from chief.squads.task_command import USAGE, tasks_command
 from chief.squads.tasks import TaskBoard
@@ -110,6 +110,7 @@ class SquadCommand:
             "stop": Verb(self._stop, "stop [squad]", 0, 1),
             "resume": Verb(self._resume, "resume [squad]", 0, 1),
             "tasks": Verb(self._tasks, USAGE, 1, 3, _TASK_FLAGS),
+            "limit": Verb(self._limit, "limit <squad> <usd|off>", 2, 2),
         }
 
     async def handle(self, args: str, message: Message) -> str:
@@ -169,20 +170,7 @@ class SquadCommand:
 
     async def _list(self, parsed: Parsed, message: Message) -> str:
         squads = await self._squads.all()
-        if "json" in parsed.switches:
-            return json.dumps(
-                [
-                    {"name": s.name, "leader": s.leader, "members": list(s.members)}
-                    for s in squads
-                ]
-            )
-        lines = []
-        for squad in squads:
-            members = ", ".join(map(short_name, squad.members)) or "none yet"
-            leader = short_name(squad.leader)
-            name = f"{squad.name} (stopped)" if squad.stopped else squad.name
-            lines.append(f"squad {name}: led by {leader}; members: {members}")
-        return "\n".join(lines) or "no squads"
+        return await list_command(squads, self._stops, "json" in parsed.switches)
 
     async def _new(self, parsed: Parsed, message: Message) -> str:
         name = parsed.words[0] if parsed.words else None
@@ -248,6 +236,10 @@ class SquadCommand:
         if not changed:
             return f"squad {squad.name} is not stopped"
         return f"squad {squad.name} resumed"
+
+    async def _limit(self, parsed: Parsed, message: Message) -> str:
+        name, value = parsed.words
+        return await limit_command(self._stops, name, value, message.thread_key)
 
     async def _rename(self, parsed: Parsed, message: Message) -> str:
         squad, name = parsed.words

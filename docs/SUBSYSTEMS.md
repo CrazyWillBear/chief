@@ -767,13 +767,14 @@ agent. Any squad member or leader may call `members`. `create` needs a caller in
 squad: with `lead_self` the caller leads the new squad; otherwise a new session leads
 it, gets the brief and runs its first turn, and the caller stays out of the squad.
 `add`, `remove`, `delete` and `repo` need the caller to lead the squad, and the tool
-checks that, not the gate. `squad` is housekeeping and allowed outright, but five steps raise
+checks that, not the gate. `squad` is housekeeping and allowed outright, but six steps raise
 an owner card through the same `ask` path, and neither `approved` nor `"*"` skips
-them: passing `squads.max_members`, removing the last member, deleting the squad,
-deleting the sessions made for it, and changing a proxy. Denying a card stops only that step, and a squad
-that changed while the owner decided is left as it is. Deleting a squad keeps the
-leader's own made session, and the reply says so. A stranger's message gets no turn,
-and a terminal or group session cannot lead.
+them: passing `squads.max_members`, removing the last member, removing a member while
+the squad is at its spend limit, deleting the squad, deleting the sessions made for it,
+and changing a proxy. Denying a card stops only that step, and a squad that changed
+while the owner decided is left as it is. Deleting a squad keeps the leader's own made
+session, and the reply says so. A stranger's message gets no turn, and a terminal or
+group session cannot lead.
 
 Three caps bound squads. `squads.max_members` is the most members a squad may have;
 the next one asks the owner. `squads.max_concurrent` caps member turns running at once
@@ -809,6 +810,27 @@ call for a stopped member until `/squad resume`. `/squad list` shows `(stopped)`
 the leader's `<squad>` section says so. A member removed from a stopped squad, or left
 by deleting it, is woken the same way (`wake_held`); one promoted to leader is woken
 by its summary.
+
+**Spend and limit.** Each model call is charged to its squad as its cost lands
+(`Session._on_usage` → `Budget.record(thread_key, cost, squad)`). `SquadView.charged_to`
+names the squad: a member's calls always; a leader's only in a turn that mail from a
+member, from `chief` or from the owner opened, so its ordinary chat is not charged; a
+subagent of a member is charged to its squad, but a leader's subagents are not. Spend
+is keyed by the squad's id and creation time, so a squad deleted and made again starts
+from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call reported no
+cost (an OAuth-proxy backend, say). `/squad list` shows `spent $X.XX` against its limit
+or `no limit`. `/squad limit <squad> <usd|off>` is owner-only: the leader agent cannot
+set or clear it. A limit the spend already reaches holds the squad at once, and a
+charge that brings it to the limit holds it through `SquadStops.charged`: the leader is
+told as for a stop, and the owner gets one notice on the primary channel, only when the
+squad was not already stopped. Raising the limit does not resume; `/squad resume` is
+refused while the spend is at or over it. While the squad is at its limit, removing a
+member asks the owner first: once out, its calls no longer count toward the squad. The
+owner notice is recorded through `Dispatcher.post_notice`, which waits for the
+primary's running turn (a turn parked on a card holds the thread's lock), so the notice
+follows that turn. Only when the thread still holds an unanswered tool call is it sent
+live but not recorded (`Dispatcher.send_notice`); a failed send is logged, not retried.
+The monthly budget still counts every call once, member or not.
 
 ### The squad board
 

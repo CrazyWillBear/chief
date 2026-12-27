@@ -107,6 +107,15 @@ def build_squads(
         message = PeerMessage(new_id(), CHIEF, thread_key, text)
         await router.deliver(message, channel, render(message, CHIEF))
 
+    async def announce(channel: str, thread_key: str, text: str) -> None:
+        # A refused record still reaches the owner live; the notice is not kept.
+        if not await core.dispatcher.post_notice(channel, thread_key, text):
+            await core.dispatcher.send_notice(channel, thread_key, text)
+
+    def alert(text: str) -> None:
+        channel, thread = primary_target(config)
+        router.wake_later(channel, thread, partial(announce, text=text))
+
     if core.ask is None:
         raise ValueError(
             "the squad tool needs the approval-card path, which is not wired"
@@ -176,6 +185,8 @@ def build_squads(
     core.manager.set_squads(service)
     shells.start_dir = service.worktree
     core.cards.set_placer(place, tell)
+    stops = SquadStops(squads, core.manager, tell, wake, core.budget, alert)
+    core.budget.set_on_squad_spend(stops.charged)
     register_squad_tool(
         core.registry,
         service,
@@ -184,6 +195,7 @@ def build_squads(
         ask=core.ask,
         cards=core.cards,
         max_members=config.squads_max_members,
+        at_limit=stops.at_limit,
     )
 
     board = Board(BoardStore(factory), service, router)
@@ -195,7 +207,6 @@ def build_squads(
 
     core.manager.set_on_wipe(lambda _: changed())
     routes = build_squad_routes(service, model_aliases)
-    stops = SquadStops(squads, core.manager, tell, wake)
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
     stall = StallReminder(
