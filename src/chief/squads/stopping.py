@@ -1,6 +1,14 @@
-"""Stop and resume a whole squad: hold its members, tell its leader, wake them."""
+"""Stop and resume a whole squad: hold its members, tell its leader, wake them.
+
+A squad with a dollar limit is held as soon as its spend reaches the limit: its
+leader is told as for a stop, and the owner is alerted once.
+"""
+
+from collections.abc import Callable
+from dataclasses import replace
 
 from chief.agent.manager import SessionManager
+from chief.budget import Budget, SquadSpend
 from chief.card_surface import Tell
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads.roster import find, squad_of
@@ -12,20 +20,30 @@ class SquadStops:
     """Stop and resume a squad's members; the leader keeps running throughout."""
 
     def __init__(
-        self, store: SquadStore, manager: SessionManager, tell: Tell, wake: Wake
+        self,
+        store: SquadStore,
+        manager: SessionManager,
+        tell: Tell,
+        wake: Wake,
+        budget: Budget,
+        alert: Callable[[str], None],
     ) -> None:
         """Wire the stops; the wake reaches a member's held input after a resume.
 
         Args:
-            store: Holds the squads' stopped flags.
+            store: Holds the squads' stopped flags and limits.
             manager: Finds each session's channel.
             tell: Delivers the notice to a squad's leader.
             wake: Runs a session's held input on the channel it belongs to.
+            budget: Totals each squad's spend against its limit.
+            alert: Tells the owner that a squad reached its limit and was stopped.
         """
         self._store = store
         self._manager = manager
         self._tell = tell
         self._wake = wake
+        self._budget = budget
+        self._alert = alert
 
     async def stop(self, name: str | None, thread_key: str) -> tuple[Squad, bool]:
         """Hold a squad's members at their next model call.
@@ -44,14 +62,7 @@ class SquadStops:
         squad = await self._pick(name, thread_key)
         if squad.stopped:
             return squad, False
-        await self._store.set_stopped(squad.id, True)
-        await self._notice(
-            squad,
-            f"Squad {squad.name} was stopped. Its members' turns end at their next "
-            "tool step and anything sent to them is held until /squad resume. "
-            "You keep working.",
-        )
-        return squad, True
+        return squad, await self._hold(squad)
 
     async def resume(self, name: str | None, thread_key: str) -> tuple[Squad, bool]:
         """Let a squad's members run again, and wake each with what it was sent.
@@ -64,9 +75,16 @@ class SquadStops:
             The squad, and whether this resume changed it.
 
         Raises:
-            SquadError: As for ``stop``.
+            SquadError: As for ``stop``; or the squad is at its limit, which
+                must be raised or cleared first.
         """
         squad = await self._pick(name, thread_key)
+        limit = squad.limit_usd
+        if limit is not None and (await self.spend(squad)).spent >= limit:
+            raise SquadError(
+                f"squad {squad.name} is at its ${limit:.2f} limit: raise it with "
+                f"/squad limit {squad.name} <usd|off> first"
+            )
         changed = squad.stopped
         if changed:
             await self._store.set_stopped(squad.id, False)
@@ -77,6 +95,67 @@ class SquadStops:
             )
         await wake_held(self._manager, self._wake, squad.members)
         return squad, changed
+
+    async def set_limit(
+        self, name: str | None, limit: float | None, thread_key: str
+    ) -> tuple[Squad, bool]:
+        """Set or clear a squad's spend limit; a limit its spend has reached holds it.
+
+        Args:
+            name: The squad; None means the one ``thread_key`` is in.
+            limit: Dollars the squad may spend; None clears the limit.
+            thread_key: The thread asking.
+
+        Returns:
+            The squad, and whether setting the limit held it.
+
+        Raises:
+            SquadError: As for ``stop``.
+        """
+        squad = await self._pick(name, thread_key)
+        await self._store.set_limit(squad.id, limit)
+        squad = replace(squad, limit_usd=limit)
+        return squad, await self._reached(squad)
+
+    async def spend(self, squad: Squad) -> SquadSpend:
+        """Total what the squad's calls have cost, for ``/squad list``."""
+        return await self._budget.squad_spend(squad.key)
+
+    async def charged(self, key: str) -> None:
+        """Hold a squad that a charge has just brought to its limit.
+
+        Args:
+            key: The squad's key, as the charge named it; a squad deleted
+                meanwhile holds nothing.
+        """
+        squad = next((s for s in await self._store.all() if s.key == key), None)
+        if squad is not None:
+            await self._reached(squad)
+
+    async def _reached(self, squad: Squad) -> bool:
+        limit = squad.limit_usd
+        if limit is None:
+            return False
+        spent = (await self.spend(squad)).spent
+        if spent < limit or not await self._hold(squad):
+            return False
+        self._alert(
+            f"Squad {squad.name} reached its ${limit:.2f} limit at ${spent:.2f} and "
+            f"was stopped. Raise the limit with /squad limit {squad.name} <usd|off>, "
+            f"then /squad resume {squad.name}."
+        )
+        return True
+
+    async def _hold(self, squad: Squad) -> bool:
+        if not await self._store.set_stopped(squad.id, True):
+            return False
+        await self._notice(
+            squad,
+            f"Squad {squad.name} was stopped. Its members' turns end at their next "
+            "tool step and anything sent to them is held until /squad resume. "
+            "You keep working.",
+        )
+        return True
 
     async def _pick(self, name: str | None, thread_key: str) -> Squad:
         squads = await self._store.all()

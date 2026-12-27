@@ -18,9 +18,17 @@ from chief.squads.text import CARD_WARNING
 from tests.fakes import disk_settings
 from tests.squads.test_board import FakeRouter
 from tests.squads.test_service import HANDLE, manager, squads, state, told
-from tests.squads.test_stopping import stops, woken
+from tests.squads.test_stopping import alerts, budget, stops, woken
 
-__all__ = ["manager", "squads", "stops", "told", "woken"]  # fixtures
+__all__ = [
+    "alerts",
+    "budget",
+    "manager",
+    "squads",
+    "stops",
+    "told",
+    "woken",
+]  # fixtures
 
 
 @pytest.fixture

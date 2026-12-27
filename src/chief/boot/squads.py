@@ -10,6 +10,7 @@ from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
 from chief.hooks.pretool import covered
+from chief.owner import primary_target
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
 from chief.persistence.board import BoardStore
@@ -22,13 +23,11 @@ from chief.squads.command import SquadCommand
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
-from chief.squads.text import short_name
+from chief.squads.text import CHIEF_SENDER, short_name
 from chief.squads.tools import register_squad_tool
 from chief.web.squad_routes import build_squad_routes
 
 logger = logging.getLogger(__name__)
-
-_SENDER = "chief"
 
 
 def build_squads(
@@ -65,8 +64,15 @@ def build_squads(
     """
 
     async def tell(channel: str, thread_key: str, text: str) -> None:
-        message = PeerMessage(new_id(), _SENDER, thread_key, text)
-        await router.deliver(message, channel, render(message, _SENDER))
+        message = PeerMessage(new_id(), CHIEF_SENDER, thread_key, text)
+        await router.deliver(message, channel, render(message, CHIEF_SENDER))
+
+    async def announce(channel: str, thread_key: str, text: str) -> None:
+        await core.dispatcher.post_notice(channel, thread_key, text)
+
+    def alert(text: str) -> None:
+        channel, thread = primary_target(config)
+        router.wake_later(channel, thread, partial(announce, text=text))
 
     if core.ask is None:
         raise ValueError(
@@ -120,6 +126,7 @@ def build_squads(
 
     core.manager.set_on_wipe(lambda _: changed())
     routes = build_squad_routes(service, model_aliases)
-    stops = SquadStops(store, core.manager, tell, wake)
+    stops = SquadStops(store, core.manager, tell, wake, core.budget, alert)
+    core.budget.set_on_squad_spend(stops.charged)
     command = SquadCommand(service, carded_less, board, stops)
     return service, command, routes
