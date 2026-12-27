@@ -166,7 +166,7 @@ class PeerRouter:
             )
         if problem := await self._manager.squads.reach_problem(sender, to):
             return f"error: {problem}"
-        own = await self._owner_thread(sender)
+        own = await self.owner_thread(sender)
         message, warning, rendered = self._envelope(
             sender, to, text, reply_to, untrusted=not own
         )
@@ -258,7 +258,7 @@ class PeerRouter:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
-    async def _owner_thread(self, thread: str) -> bool:
+    async def owner_thread(self, thread: str) -> bool:
         """Report whether a thread's surface reaches only the owner."""
         if self._audience is None:
             return True

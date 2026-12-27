@@ -641,6 +641,15 @@ where a thread's cards belong, and `ChangeLock` (`changes.py`), the service's lo
 open cards moved after every change, once it is stored and the lock is free. See
 [SECURITY.md](./SECURITY.md#approvals--approvalspy).
 
+**A leader hears when a member stops.** After each turn the dispatcher calls
+`StopNotices` (`notices.py`, attached by `set_on_stop`), which sends the leader one
+message from `chief`, saved as peer mail with the member's final text (cut at 2,000
+characters). It is owed only when the member has read the leader's mail since the
+leader last heard from it, and it is not sent while an outcome is queued or the member
+has unread mail. A stop with work still open (a card unanswered, a subagent running)
+says what it waits on; it is not the final report, which is `finished` or `error` and
+comes when that work clears.
+
 **Members are view-only, and a squad's edge is closed.** `SquadView` (`view.py`)
 answers both questions from the stored rows, and everything outside `squads/` asks it
 through `SessionManager.squads` (read it per call: the service is attached after the
