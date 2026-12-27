@@ -1,11 +1,17 @@
 """Message store: per-thread transcripts and the mail sessions send each other."""
 
 import time
+from datetime import UTC
 from typing import Any
 
 from sqlalchemy import ColumnElement, delete, func, literal_column, select, update
 
-from chief.persistence.models import MessageRow, PeerMessageRow, SessionRow
+from chief.persistence.models import (
+    MessageRow,
+    PeerMessageRow,
+    SessionRow,
+    SquadMemberRow,
+)
 from chief.persistence.settings import SessionSettings
 from chief.persistence.squads import leave
 from chief.provider.images import MAIL_ID_KEY
@@ -179,6 +185,47 @@ class MessageStore(SessionSettings):
                 .distinct()
             )
             return [(thread_key, channel) for thread_key, channel in rows]
+
+    async def owes_report(self, member: str, leader: str, report_as: str) -> bool:
+        """Report whether a squad member owes its leader a stop notice.
+
+        It does when the member has read the leader's mail since the leader last
+        heard from it (a message or a notice under ``report_as``) and since it
+        joined the squad.
+
+        Args:
+            member: The member's thread key.
+            leader: The squad leader's thread key.
+            report_as: The sender a notice for this stop would carry.
+
+        Returns:
+            True when a notice is owed.
+        """
+        async with self._factory() as db:
+            read = await db.scalar(
+                select(func.max(PeerMessageRow.delivered_at)).where(
+                    PeerMessageRow.sender == leader,
+                    PeerMessageRow.recipient == member,
+                )
+            )
+            if read is None:
+                return False
+            heard = await db.scalar(
+                select(func.max(PeerMessageRow.created_at)).where(
+                    PeerMessageRow.recipient == leader,
+                    PeerMessageRow.sender.in_((member, report_as)),
+                )
+            )
+            joined = await db.scalar(
+                select(SquadMemberRow.created_at).where(
+                    SquadMemberRow.thread_key == member
+                )
+            )
+        if joined is None:
+            return False
+        # SQLite drops the zone; the column holds UTC.
+        joined_at = joined.replace(tzinfo=UTC).timestamp()
+        return read > max(heard or 0.0, joined_at)
 
     async def replace(self, thread_key: str, messages: list[dict[str, Any]]) -> None:
         """Swap a thread's whole persisted transcript in one commit.
