@@ -15,3 +15,8 @@ it also reads as "how strongly does this hold?". On TypeSafe failure (or
 `typesafe=False`) the LLM label path runs and the label maps to a score: the
 optional `scores` frontmatter mapping (`scores: {RELEVANT: 0.7}`), else the
 first declared label is 1.0 and every other label 0.0.
+
+A definition may declare `checks` instead of `labels`, for `Classifier.check`:
+a list of entries with exactly `name`, `question` (yes is the risk), `threshold`
+(0-1) and `reason`. All are asked at once, each trips at its own threshold, and
+the body is the guide they share. One malformed entry voids them all.

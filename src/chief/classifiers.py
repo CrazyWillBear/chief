@@ -11,11 +11,20 @@ tool. Monitors and other core services call it directly.
 callers can tier on strength rather than a yes/no. Its LLM fallback maps the
 label to a score: the definition's optional ``scores`` frontmatter mapping, else
 the first declared label is 1.0 and every other label 0.0.
+
+``check`` asks every check a definition declares (``classifier_checks``) at once
+and returns the ones that trip.
 """
 
 import logging
 from collections.abc import Callable
 
+from chief.classifier_checks import (
+    Check,
+    fallback_prompt,
+    match_checks,
+    score_checks,
+)
 from chief.classifier_defs import (
     ClassifierDef,
     ClassifierError,
@@ -26,6 +35,7 @@ from chief.provider.base import Completion, Provider
 from chief.typesafe import Asker, TypeSafeError, choice, noul
 
 __all__ = [
+    "Check",
     "Classifier",
     "ClassifierDef",
     "ClassifierError",
@@ -147,14 +157,74 @@ class Classifier:
                 )
         return definition.score_of(await self._llm_label(definition, text, model))
 
+    async def check(
+        self, name: str, text: str, *, model: str | None = None
+    ) -> tuple[Check, ...]:
+        """Ask every check a definition declares; return the ones that trip.
+
+        TypeSafe scores them all in one request, each against its own
+        threshold. Without it, or on its failure, a model turn names them.
+
+        Args:
+            name: Which classifier definition to run.
+            text: The text to judge.
+            model: Model for the fallback turn; else the definition's, else the
+                default.
+
+        Returns:
+            The tripped checks, in the order the file declares them.
+
+        Raises:
+            ClassifierError: If no classifier has that name, it declares no
+                usable checks, or the fallback never names them properly.
+        """
+        definition = self._registry.get(name)
+        if definition is None or not definition.checks:
+            raise ClassifierError(f"no classifier named '{name}' with usable checks")
+        checks = definition.checks
+        if self.typesafe is not None:
+            try:
+                scores = await score_checks(
+                    self.typesafe, definition.prompt, checks, text, name
+                )
+                return tuple(c for c in checks if scores[c.name] >= c.threshold)
+            except TypeSafeError as exc:
+                logger.warning(
+                    "classifier %s: TypeSafe failed (%s); LLM path", name, exc
+                )
+        return await self._ask_model(
+            definition,
+            fallback_prompt(definition.prompt, checks),
+            text,
+            model,
+            lambda reply: match_checks(reply, checks),
+        )
+
     async def _llm_label(
         self, definition: ClassifierDef, text: str, model: str | None
     ) -> str:
-        model = model or definition.model or self._default_model()
         system = (
             f"{definition.prompt}\n\nRespond with exactly one of these labels "
             "and nothing else:\n" + "\n".join(definition.labels)
         )
+        return await self._ask_model(
+            definition,
+            system,
+            text,
+            model,
+            lambda reply: _match_label(reply, definition.labels),
+        )
+
+    async def _ask_model[T](
+        self,
+        definition: ClassifierDef,
+        system: str,
+        text: str,
+        model: str | None,
+        parse: Callable[[str], T | None],
+    ) -> T:
+        """Run a model turn until ``parse`` reads its reply, three at most."""
+        model = model or definition.model or self._default_model()
         messages = [
             {"role": "system", "content": system},
             {"role": "user", "content": text},
@@ -166,10 +236,9 @@ class Classifier:
             ):
                 if isinstance(item, Completion):
                     reply = item.text
-            label = _match_label(reply, definition.labels)
-            if label is not None:
-                return label
-        raise ClassifierError(f"classifier '{definition.name}' returned no valid label")
+            if (answer := parse(reply)) is not None:
+                return answer
+        raise ClassifierError(f"classifier '{definition.name}' gave no valid answer")
 
     def definition(self, name: str) -> ClassifierDef | None:
         """Look up a definition by name.
