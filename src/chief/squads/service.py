@@ -5,21 +5,19 @@ through :class:`SquadService`, and every route that deletes a session passes
 :meth:`SquadService.deleting`, so a squad with members always has a leader.
 """
 
-import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
-from chief.squads.roster import check_free, find, free_name, squad_of
+from chief.squads.link import SquadView
+from chief.squads.roster import check_free, find, free_name
 from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
 from chief.squads.text import (
     WEB_PREFIX,
     SquadError,
     leader_choices,
-    prompt_block,
     short_name,
     summary,
 )
@@ -28,7 +26,7 @@ from chief.squads.text import (
 Tell = Callable[[str, str, str], Awaitable[None]]
 
 
-class SquadService:
+class SquadService(SquadView):
     """Owns squad membership; changes run one at a time."""
 
     def __init__(
@@ -50,50 +48,10 @@ class SquadService:
             model_aliases: Model aliases a created session may use.
             tell: Delivers a new leader's first message.
         """
-        self._store = store
+        super().__init__(store)
         self._manager = manager
         self._seats = Seats(manager, audience, primary, model_aliases)
         self._tell = tell
-        # Held across every check and its write. Never call ``manager.delete``
-        # under it: that takes it again, through ``deleting``.
-        self._lock = asyncio.Lock()
-
-    async def all(self) -> list[Squad]:
-        """List every squad, oldest first."""
-        return await self._store.all()
-
-    async def grouped(self) -> set[str]:
-        """List every thread that leads or belongs to a squad."""
-        squads = await self._store.all()
-        return {thread for s in squads for thread in (s.leader, *s.members)}
-
-    async def block(self, thread_key: str) -> str:
-        """Describe a thread's squad for its system prompt.
-
-        Args:
-            thread_key: The thread whose turn is starting.
-
-        Returns:
-            The prompt section, or an empty string when it is in no squad.
-        """
-        squad = squad_of(await self._store.all(), thread_key)
-        return prompt_block(squad, thread_key) if squad else ""
-
-    @asynccontextmanager
-    async def deleting(self, thread_key: str) -> AsyncIterator[None]:
-        """Hold squads still while a session is deleted.
-
-        Args:
-            thread_key: The session about to go.
-
-        Raises:
-            DeleteRefusedError: If it leads a squad that still has members.
-        """
-        async with self._lock:
-            squad = squad_of(await self._store.all(), thread_key)
-            if squad and squad.leader == thread_key and squad.members:
-                raise DeleteRefusedError(leader_choices(squad))
-            yield
 
     async def create(
         self,

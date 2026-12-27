@@ -367,6 +367,14 @@ async def test_the_block_names_the_squad_role_leader_and_members(
     assert await squads.grouped() == {"web:lead", "web:a", "web:b"}
 
 
+async def test_is_member_is_true_for_a_member_only(squads: SquadService) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    assert await squads.is_member("web:a")
+    assert not await squads.is_member("web:lead")
+    assert not await squads.is_member("web:b")
+
+
 async def test_a_thread_key_cannot_forge_prompt_text(
     squads: SquadService, manager: SessionManager
 ) -> None:
