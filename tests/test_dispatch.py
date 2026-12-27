@@ -934,3 +934,66 @@ async def test_a_peer_message_runs_a_turn_but_is_never_published_nor_an_answer(
     assert published == []
     assert approvals.pending("cli:t") == [card]
     assert (await store.load("cli:t"))[0]["sender"] == "peer"
+
+
+async def test_wake_owed_runs_one_turn_on_a_tool_result_tail(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("cli:t", "cli")
+    await store.append(
+        "cli:t",
+        [
+            {"role": "user", "content": "go"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "look", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "c1", "content": "ok"},
+        ],
+    )
+    adapter = RecordingAdapter()
+    provider = FakeProvider([text_turn("noted")])
+    dispatcher = Dispatcher(make_manager(provider, store))
+    dispatcher.register(adapter)
+
+    await dispatcher.wake_owed("cli", "cli:t")
+
+    assert len(provider.calls) == 1
+    assert adapter.sent == [("cli:t", "noted")]
+    assert (await store.load("cli:t"))[-1] == {"role": "assistant", "content": "noted"}
+
+
+async def test_wake_owed_does_nothing_on_an_answered_thread(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("cli:t", "cli")
+    await store.append(
+        "cli:t",
+        [{"role": "user", "content": "go"}, {"role": "assistant", "content": "done"}],
+    )
+    provider = FakeProvider([text_turn("never")])
+    dispatcher = Dispatcher(make_manager(provider, store))
+    dispatcher.register(RecordingAdapter())
+
+    await dispatcher.wake_owed("cli", "cli:t")
+
+    assert provider.calls == []
+
+
+async def test_wake_owed_does_not_recreate_a_deleted_thread(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("never")])
+    dispatcher = Dispatcher(make_manager(provider, store))
+
+    await dispatcher.wake_owed("cli", "cli:gone")
+
+    assert provider.calls == []
+    assert await store.channel("cli:gone") is None
