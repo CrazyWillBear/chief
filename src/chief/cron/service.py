@@ -55,7 +55,7 @@ class CronService:
         """
         self._factory = factory
         self.store = MessageStore(factory)  # the tool resolves wake targets here
-        self._firing = Firing(wake, run_command, clear_session)
+        self._firing = Firing(factory, wake, run_command, clear_session)
         self._quiet = quiet
         self._poll = poll_seconds
         self._task: asyncio.Task[None] | None = None

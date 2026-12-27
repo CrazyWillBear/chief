@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from chief.adapters.base import SYSTEM, HandleMessage, Message
+from chief.persistence.db import SessionFactory
 from chief.persistence.models import ScheduleRow
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,7 @@ class Firing:
 
     def __init__(
         self,
+        factory: SessionFactory,
         wake: HandleMessage,
         run_command: RunCommand | None,
         clear_session: ClearSession | None,
@@ -31,10 +33,12 @@ class Firing:
         """Set up what a fired schedule acts through.
 
         Args:
+            factory: Database session factory.
             wake: Runs the woken session's turn.
             run_command: Runs a command schedule; without it none can fire.
             clear_session: Wipes a fresh schedule's target transcript.
         """
+        self._factory = factory
         self._wake = wake
         self._run_command = run_command
         self._clear_session = clear_session
@@ -62,18 +66,40 @@ class Firing:
         if schedule.command:
             await self._run_scheduled_command(schedule.id, schedule.command)
             return
-        text = f"[schedule #{schedule.id}: {schedule.description}]\n{schedule.prompt}"
-        async with self._threads[schedule.wake_thread]:
-            if schedule.fresh:
-                await self._refresh(schedule)
-            await self._wake(
-                Message(
-                    channel=schedule.wake_channel,
-                    sender=SYSTEM,
-                    thread_key=schedule.wake_thread,
-                    text=text,
-                )
+        # The wait for a thread can outlast the row as it was when it came due:
+        # the owner may since have deleted it, or moved it to another thread.
+        current: ScheduleRow | None = schedule
+        while current is not None:
+            thread = current.wake_thread
+            async with self._threads[thread]:
+                current = await self._reread(schedule)
+                if current is not None and current.wake_thread == thread:
+                    await self._wake_thread(current)
+                    return
+        logger.info("schedule %s was deleted before its turn", schedule.id)
+
+    async def _reread(self, schedule: ScheduleRow) -> ScheduleRow | None:
+        """Load the schedule as it is now; None once it is deleted."""
+        async with self._factory() as db:
+            row = await db.get(ScheduleRow, schedule.id)
+        # sqlite hands a deleted schedule's id out again.
+        if row is None or row.created_at != schedule.created_at:
+            return None
+        return row
+
+    async def _wake_thread(self, schedule: ScheduleRow) -> None:
+        """Run a prompt schedule's turn in the thread it wakes."""
+        if schedule.fresh:
+            await self._refresh(schedule)
+        await self._wake(
+            Message(
+                channel=schedule.wake_channel,
+                sender=SYSTEM,
+                thread_key=schedule.wake_thread,
+                text=f"[schedule #{schedule.id}: {schedule.description}]\n"
+                f"{schedule.prompt}",
             )
+        )
 
     async def _refresh(self, schedule: ScheduleRow) -> None:
         """Wipe a fresh schedule's target transcript before it fires."""
