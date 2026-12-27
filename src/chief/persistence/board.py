@@ -5,7 +5,7 @@ A post is stored once. Its readers get it through their mail
 """
 
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from sqlalchemy import ScalarSelect, Select, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -216,13 +216,19 @@ async def forget_read_wakes(db: AsyncSession, thread_key: str) -> None:
 class BoardStore:
     """Writes posts and reads a board back, one commit per operation."""
 
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        changed: Callable[[], None] = lambda: None,
+    ) -> None:
         """Bind the store to a session factory.
 
         Args:
             session_factory: Opens one database session per operation.
+            changed: Called after each post has committed.
         """
         self._factory = session_factory
+        self._changed = changed
 
     async def insert(self, post: SquadPostRow, wakes: Mapping[str, str]) -> None:
         """Save a post and whom it wakes in one commit.
@@ -239,6 +245,7 @@ class BoardStore:
                     SquadWakeRow(post_id=post.id, thread_key=thread_key, label=label)
                 )
             await db.commit()
+        self._changed()
 
     async def page(
         self, squad_id: int, limit: int, before: str | None = None

@@ -83,3 +83,19 @@ async def test_a_new_squad_reusing_the_row_id_sees_no_old_tasks(
     await squads.remove(A)  # its last member: the squad goes with its board
     new = await squads.insert("shop", LEAD, False, (B, False))
     assert await tasks.all(new.id) == []
+
+
+async def test_each_save_notifies_once_after_it_commits(engine: AsyncEngine) -> None:
+    seen: list[int] = []
+    tasks = TaskStore(make_session_factory(engine), lambda: seen.append(0))
+    await tasks.save(1, [SquadTask(1, "db")], [mail("m-1")])
+    assert seen == [0]
+
+
+async def test_a_squad_store_passes_its_notice_to_its_tasks(
+    engine: AsyncEngine,
+) -> None:
+    seen: list[int] = []
+    squads = SquadStore(make_session_factory(engine), lambda: seen.append(0))
+    await squads.tasks.save(1, [SquadTask(1, "db")])
+    assert seen == [0]

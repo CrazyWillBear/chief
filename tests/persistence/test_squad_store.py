@@ -173,3 +173,11 @@ async def test_a_member_from_before_the_temporary_column_is_ordinary(
         await db.commit()
     [stored] = await squads.all()
     assert (list(stored.members), stored.temporary) == (["web:a"], set())
+
+
+async def test_all_names_every_leader_and_member_as_inside(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    await squads.add_member(squad.id, "web:a", made=False)
+    assert squads.inside == frozenset()
+    await squads.all()
+    assert squads.inside == {"web:lead", "web:a"}

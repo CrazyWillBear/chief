@@ -247,3 +247,20 @@ async def test_reading_another_squads_post_moves_nothing(
     await box.post(other, "q-1")
     await box.read(A, "q-1")
     assert await box.unread(A) == [("p-1", "peer")]
+
+
+async def test_each_post_notifies_once_after_it_commits(engine: AsyncEngine) -> None:
+    seen: list[int] = []
+    factory = make_session_factory(engine)
+    squad = await SquadStore(factory).insert("site", "web:lead", made=False)
+    store = BoardStore(factory, lambda: seen.append(0))
+    row = SquadPostRow(
+        key="p-1",
+        squad_id=squad.id,
+        author=None,
+        label="owner",
+        text="hi",
+        created_at=1.0,
+    )
+    await store.insert(row, {})
+    assert seen == [0]
