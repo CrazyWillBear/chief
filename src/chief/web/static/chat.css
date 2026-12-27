@@ -1,6 +1,7 @@
 
 #scroll{flex:1; overflow-y:auto; min-height:0; padding:1.75rem 1.5rem 1rem;
-  scrollbar-gutter:stable both-edges; /* else opening a step nudges the column */}
+  scrollbar-gutter:stable both-edges; /* else opening a step nudges the column */
+  position:relative; /* else each row's .sr text escapes and stretches the page */}
 #log,#working,#queued{max-width:var(--column); margin:0 auto;}
 #log{display:flex; flex-direction:column; gap:1.1rem;}
 .msg{overflow-wrap:anywhere;}

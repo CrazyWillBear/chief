@@ -208,6 +208,47 @@ async def test_cockpit_live_mirror_tools_and_controls(
         await browser.close()
 
 
+async def _overflow(page: Page) -> int:
+    """How far the document itself can scroll: only the panes should."""
+    return int(
+        await page.evaluate("document.documentElement.scrollHeight - innerHeight")
+    )
+
+
+async def test_the_page_is_never_taller_than_the_window(
+    cockpit: tuple[App, str, CapturingAdapter, FakeProvider],
+) -> None:
+    app, base_url, _, _ = cockpit
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        pages = [
+            await browser.new_page(viewport={"width": width, "height": height})
+            for width, height in ((1280, 720), (390, 844))  # desktop, phone
+        ]
+        for page in pages:
+            await _login(page, base_url)
+            await expect(page.locator(".empty")).to_be_visible()
+            assert await _overflow(page) == 0
+
+        await app.store.ensure_session("web:main", "web")
+        await app.store.append(
+            "web:main",
+            [
+                {"role": role, "content": f"{role} {n}"}
+                for n in range(40)
+                for role in ("user", "assistant")
+            ],
+        )
+        for page in pages:
+            await page.reload()
+            last = page.locator("#log .msg", has_text="assistant 39")
+            await expect(last).to_be_in_viewport()
+            await expect(page.locator("#input")).to_be_in_viewport()
+            assert await _overflow(page) == 0
+
+        await browser.close()
+
+
 async def _wait_guard_cleared(page: Page) -> None:
     """Wait until the client's cached row for the focused thread has dropped its
     send guard (the /policy POST + /sessions refresh have landed)."""
