@@ -107,6 +107,10 @@ class RestartController:
         """
         if not self._requested:
             return
+        if sys.exception() is not None:
+            # Logged before the drain: another turn's exec, or a cancel, can end
+            # this one there, before whoever catches the error can log it.
+            logger.exception("the turn failed; restarting anyway")
         try:
             await asyncio.wait_for(self._idle.wait(), self._drain_timeout)
         except TimeoutError:
@@ -125,9 +129,6 @@ class RestartController:
 
     def _exec(self) -> None:
         """Run the hooks, write the notice, then restart."""
-        if sys.exception() is not None:
-            # The exec ends the process before whoever catches this can log it.
-            logger.exception("the turn failed; restarting anyway")
         for hook in self._pre_restart:
             try:
                 hook()

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from chief.agent.restart_gate import RestartAfter
 from chief.audit import AuditLog
 from chief.config import ConfigError
 from chief.provider.base import ToolCall
@@ -152,6 +153,66 @@ async def test_restart_controller_fires_once_for_turns_that_end_together() -> No
     controller.leave_turn()
     await asyncio.wait_for(asyncio.gather(*fires), 1)
     assert fired == [True]
+
+
+def logged_errors(caplog: pytest.LogCaptureFixture) -> list[BaseException | None]:
+    """The exception of every record logged with one, in order."""
+    return [r.exc_info[1] for r in caplog.records if r.exc_info]
+
+
+async def end_turn(
+    controller: RestartController, ending: asyncio.Event, error: Exception | None = None
+) -> None:
+    """End a turn; once ``ending`` is seen set, it is waiting on the drain."""
+    async with RestartAfter(controller):
+        ending.set()
+        if error is not None:
+            raise error
+
+
+async def test_a_failed_turn_is_logged_when_another_turn_fires_the_restart(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    errors_at_exec: list[list[BaseException | None]] = []
+    controller = RestartController(lambda: errors_at_exec.append(logged_errors(caplog)))
+    await controller.enter_turn()  # a slow turn, which both others wait for
+    controller.request()
+    ending, failing = asyncio.Event(), asyncio.Event()
+    error = RuntimeError("send failed")
+    fires = asyncio.create_task(end_turn(controller, ending))
+    await asyncio.wait_for(ending.wait(), 1)
+    fails = asyncio.create_task(end_turn(controller, failing, error))
+    await asyncio.wait_for(failing.wait(), 1)
+
+    controller.leave_turn()
+    await asyncio.wait_for(fires, 1)
+    with pytest.raises(RuntimeError, match="send failed"):
+        await asyncio.wait_for(fails, 1)
+
+    assert errors_at_exec == [[error]]
+    assert logged_errors(caplog) == [error]
+
+
+async def test_a_failed_turn_cancelled_while_draining_is_logged_and_fires_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    await controller.enter_turn()
+    controller.request()
+    failing = asyncio.Event()
+    error = RuntimeError("send failed")
+    fails = asyncio.create_task(end_turn(controller, failing, error))
+    await asyncio.wait_for(failing.wait(), 1)
+    logged_before_cancel = logged_errors(caplog)
+
+    fails.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await fails
+
+    assert logged_before_cancel == [error]
+    assert logged_errors(caplog) == [error]
+    assert fired == []
 
 
 async def test_restart_controller_admits_turns_again_when_the_exec_fails() -> None:
