@@ -34,6 +34,29 @@ ToolsFactory = Callable[[str, str], ToolDispatcher]
 IMESSAGE_TEMPLATE = Path("core-sessions") / "imessage" / INSTRUCTIONS_FILE
 
 
+def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
+    """List the tool calls of the last call message that have no result yet.
+
+    Args:
+        history: The thread's wire messages, oldest first.
+
+    Returns:
+        The unanswered calls; empty when every call has its result.
+    """
+    # Find the last assistant tool_calls message by role, not tail position:
+    # a parallel call can crash after only some results land, tailing on a
+    # tool-role message.
+    last_call = None
+    for m in history:
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            last_call = m
+    if last_call is None:
+        return []
+    calls = last_call.get("tool_calls") or []
+    seen = {m.get("tool_call_id") for m in history if m.get("role") == "tool"}
+    return [call for call in calls if call.get("id") not in seen]
+
+
 class SessionManager:
     """Creates, caches, and resumes per-thread sessions."""
 
@@ -184,18 +207,7 @@ class SessionManager:
         """Fill an error result in for each tool call a crash left unanswered."""
         # Only runs at session creation, so it can't mistake a live in-flight
         # call for one `Session._live_append` left orphaned.
-        # Find the last assistant tool_calls message by role, not tail position:
-        # a parallel call can crash after only some results land, tailing on a
-        # tool-role message.
-        last_call = None
-        for m in history:
-            if m.get("role") == "assistant" and m.get("tool_calls"):
-                last_call = m
-        if last_call is None:
-            return history
-        calls = last_call.get("tool_calls") or []
-        seen = {m.get("tool_call_id") for m in history if m.get("role") == "tool"}
-        missing = [call for call in calls if call.get("id") not in seen]
+        missing = unanswered_calls(history)
         if not missing:
             return history
         repairs = [

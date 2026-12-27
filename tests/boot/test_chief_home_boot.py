@@ -255,7 +255,9 @@ async def test_an_edited_judge_is_kept_and_the_owner_told_once(
 
     async def count_notices(app: boot_app.App) -> None:
         history = await app.store.load("web:main")
-        told.append(sum(f"`{JUDGE}` has your edits" in str(m) for m in history))
+        told.append(
+            sum(f"`{JUDGE}` differs from the shipped" in str(m) for m in history)
+        )
 
     await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)
     await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)

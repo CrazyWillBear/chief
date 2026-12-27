@@ -27,8 +27,10 @@ async def report_stale_copies(
 
     A copy is reported once per shipped version: the marker records the hash of
     the shipped file each was last reported at. A copy is marked only once its
-    notice is in the primary thread's history; a failure there is logged and
-    retried on the next boot.
+    notice is in the primary thread's history. A failure there is logged, and a
+    thread with a tool call still unanswered (a turn a crash cut off) waits for
+    a boot where it has none, so the notice never lands between a call and its
+    result. Either way the notice is retried on the next boot.
 
     Args:
         app: The running daemon, whose store and adapters carry the notice.
@@ -45,8 +47,9 @@ async def report_stale_copies(
         if told.get(instance_path) == digest:
             continue
         text = (
-            f"`{instance_path}` has your edits, so this release did not update it. "
-            "Compare it with the shipped copy in the package and merge by hand."
+            f"`{instance_path}` differs from the shipped copy, so this release did "
+            "not update it. Compare it with the shipped copy in the package and "
+            "merge by hand."
         )
         if await _tell(app, text):
             told[instance_path] = digest
@@ -60,11 +63,18 @@ async def _tell(app: "App", text: str) -> bool:
 
     Returns:
         True once the notice is recorded; a live send that fails is logged only.
+        False when the thread has an unanswered tool call, or the record fails.
     """
+    from chief.agent.manager import unanswered_calls
     from chief.owner import primary_target
 
     channel, thread = primary_target(app.config)
     try:
+        if unanswered_calls(await app.store.load(thread)):
+            logger.info(
+                "%s has an unanswered tool call; the stale-copy notice waits", thread
+            )
+            return False
         await app.store.append(thread, [{"role": "assistant", "content": text}])
     except Exception:
         logger.exception("could not record the stale-copy notice in %s", thread)

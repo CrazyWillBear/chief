@@ -11,8 +11,9 @@ from chief.stale_copies import report_stale_copies
 from tests.fakes import CapturingAdapter
 
 NOTICE = (
-    "`classifiers/tool-approval.md` has your edits, so this release did not update "
-    "it. Compare it with the shipped copy in the package and merge by hand."
+    "`classifiers/tool-approval.md` differs from the shipped copy, so this release "
+    "did not update it. Compare it with the shipped copy in the package and merge "
+    "by hand."
 )
 
 
@@ -96,6 +97,41 @@ async def test_a_notice_that_cannot_be_recorded_is_retried_next_time(
 
     await report_stale_copies(_app(store, web), tmp_path, kept)
     assert len(web.sent) == 1
+
+
+async def test_a_notice_waits_while_the_primary_thread_has_an_unanswered_call(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    # A call a crash cut off: a notice between it and its result would break
+    # every later turn in the thread.
+    call = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "x", "arguments": "{}"},
+    }
+    await store.append(
+        "web:main", [{"role": "assistant", "content": "", "tool_calls": [call]}]
+    )
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept = _kept(tmp_path, "shipped v1\n")
+
+    await report_stale_copies(app, tmp_path, kept)
+
+    assert web.sent == []
+    assert not (tmp_path / "stale-copies.json").exists()
+    assert len(await store.load("web:main")) == 1
+
+    await store.append(
+        "web:main",
+        [{"role": "tool", "tool_call_id": "c1", "content": "error: interrupted"}],
+    )
+    await report_stale_copies(app, tmp_path, kept)
+
+    history = await store.load("web:main")
+    assert [m["role"] for m in history] == ["assistant", "tool", "assistant"]
+    assert history[-1]["content"] == NOTICE
+    assert web.sent == [("web:main", NOTICE)]
 
 
 async def test_nothing_kept_touches_nothing(
