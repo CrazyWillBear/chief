@@ -611,3 +611,24 @@ def test_sweep_unlinks_an_orphaned_symlinked_folder_without_following_it(
     assert not os.path.lexists(session_dir("cli:t", root))
     assert (elsewhere / SETTINGS_FILE).exists()
     assert (elsewhere / INSTRUCTIONS_FILE).exists()
+
+
+def test_a_pin_round_trips_and_clears(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set("web:t", "model", "opus")
+    files.set("web:t", "pinned", True)
+    assert SessionFiles(tmp_path).pinned("web:t")
+    files.set("web:t", "pinned", None)
+    assert not files.pinned("web:t")
+    assert files.model("web:t") == "opus"
+
+
+def test_a_bad_pin_is_ignored_with_one_problem(tmp_path: Path) -> None:
+    path = session_dir("web:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_bytes(b"pinned: 'no'\n")
+    files = SessionFiles(tmp_path)
+    assert not files.pinned("web:t")
+    problem = files.take_problem("web:t")
+    assert problem is not None and "'pinned' must be true or false" in problem
+    assert files.take_problem("web:t") is None

@@ -95,11 +95,22 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .unread .name{font-weight:700;}
 .unread .when::after{content:""; display:inline-block; width:8px; height:8px;
   margin-left:.4rem; border-radius:50%; background:var(--link);}
-/* the same blend keeps the x readable on a filled or half-filled box */
-.kill{position:absolute; right:.45rem; top:.45rem; width:1.75rem; height:1.75rem;
-  line-height:1; font-size:1.3rem; color:#fff; mix-blend-mode:difference; opacity:0;}
-#buflist li:hover .kill,.kill:focus-visible{opacity:.75;}
-#buflist .kill:hover{opacity:1; font-weight:700;}
+/* the same blend keeps the x and the pin readable on a filled or half-filled box.
+   The pin holds the corner, where on a pinned row it stays as the mark */
+.kill,.pin{position:absolute; top:.45rem; width:1.75rem; height:1.75rem;
+  color:#fff; mix-blend-mode:difference; opacity:0;}
+.kill{right:2.2rem; line-height:1; font-size:1.3rem;}
+.pin{right:.45rem; display:grid; place-items:center; padding:0;}
+.pin svg{width:1.05rem; height:1.05rem;}
+.pinned .pin svg{fill:currentColor;}
+li:has(.pin[hidden]) .kill{right:.45rem;}
+#buflist li:hover :is(.kill,.pin),:is(.kill,.pin):focus-visible,.pinned .pin{
+  opacity:.75;}
+#buflist :is(.kill,.pin):hover{opacity:1;}
+#buflist .kill:hover{font-weight:700;}
+/* room for a showing pin, so the time sits beside it */
+#buflist li:is(.pinned,:hover,:has(:focus-visible)):has(.pin:not([hidden])) .open{
+  padding-right:2.4rem;}
 #buflist li:hover:has(.kill:not([hidden])) .when{visibility:hidden;}
 #status{padding:.8rem .2rem 0; font-size:.82rem; color:var(--muted);}
 #status summary{cursor:pointer;}
@@ -189,8 +200,10 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   #dock{padding:0 .75rem .75rem;}
 }
 @media (hover:none){
-  .kill{opacity:.75;}
-  .open:has(+ .kill:not([hidden])){padding-right:2.4rem;}
+  .kill,.pin{opacity:.75;}
+  #buflist li:has(button:not(.open,[hidden])) .open{padding-right:2.4rem;}
+  #buflist li:has(.kill:not([hidden])):has(.pin:not([hidden])) .open{
+    padding-right:4.2rem;}
   #buflist li:hover:has(.kill:not([hidden])) .when{visibility:visible;}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from playwright.async_api import Page, async_playwright, expect
+from playwright.async_api import Locator, Page, async_playwright, expect
 
 from chief.adapters.base import Message
 from chief.boot.app import App, build_app
@@ -206,6 +206,88 @@ async def test_cockpit_live_mirror_tools_and_controls(
         await expect(log.locator(".msg.owner")).to_have_count(2)
 
         await browser.close()
+
+
+async def test_cockpit_pinned_chats_stay_on_top(
+    cockpit: tuple[App, str, CapturingAdapter, FakeProvider],
+) -> None:
+    app, base_url, _, _ = cockpit
+    await app.store.ensure_session("web:alpha", "web")
+    await app.store.ensure_session("web:beta", "web")
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        context = await browser.new_context()
+        page = await context.new_page()
+        await _login(page, base_url)
+        other = await context.new_page()
+        await other.goto(base_url)
+        names = page.locator("#buflist .name")
+        usual = ["beta", "alpha", PEER, "cli:home", "Main"]
+        await expect(names).to_have_text(usual)
+        await expect(other.locator("#buflist .name")).to_have_text(usual)
+        # An unsent chat has nothing stored to pin.
+        await page.click("#newbuf")
+        await expect(page.locator("#buflist li")).to_have_count(6)
+        await expect(_button(page, "Pin New chat")).to_have_count(0)
+        await page.reload()
+        await expect(names).to_have_text(usual)
+
+        # Pinned chats lead at once, in their usual order among themselves.
+        await _button(page, f"Pin {PEER}").click()
+        await expect(names).to_have_text([PEER, "beta", "alpha", "cli:home", "Main"])
+        await _button(page, "Pin alpha").click()
+        pinned = ["alpha", PEER, "beta", "cli:home", "Main"]
+        await expect(names).to_have_text(pinned)
+        await expect(other.locator("#buflist .name")).to_have_text(pinned)
+        await expect(page.locator("#buflist li.pinned")).to_have_count(2)
+        await expect(_button(page, "Unpin alpha")).to_have_css("opacity", "0.75")
+
+        # Activity in an unpinned chat tops the unpinned ones only.
+        await app.dispatcher.handle(
+            Message(channel="cli", sender="system", thread_key="cli:home", text="ping")
+        )
+        busy = ["alpha", PEER, "cli:home", "beta", "Main"]
+        await expect(names).to_have_text(busy)
+        await page.keyboard.press("Alt+1")
+        await expect(page.locator("#title")).to_have_text("alpha")
+
+        await page.reload()
+        await expect(names).to_have_text(busy)
+
+        # Unpinning puts a chat back where its activity places it, everywhere.
+        await _button(page, "Unpin alpha").click()
+        unpinned = [PEER, "cli:home", "beta", "alpha", "Main"]
+        await expect(names).to_have_text(unpinned)
+        await expect(other.locator("#buflist .name")).to_have_text(unpinned)
+        await page.reload()
+        await expect(names).to_have_text(unpinned)
+
+        # By keyboard: tabbed to as it sits on the row, and it keeps focus as
+        # the row moves.
+        await page.locator("#buflist li", has_text="beta").locator(".open").focus()
+        await page.keyboard.press("Tab")
+        await expect(_button(page, "Delete beta")).to_be_focused()
+        await page.keyboard.press("Tab")
+        await expect(_button(page, "Pin beta")).to_be_focused()
+        await page.keyboard.press("Enter")
+        await expect(names).to_have_text(["beta", PEER, "cli:home", "alpha", "Main"])
+        await expect(_button(page, "Unpin beta")).to_be_focused()
+        await page.keyboard.press("Space")
+        await expect(names).to_have_text(unpinned)
+        await expect(_button(page, "Pin beta")).to_be_focused()
+
+        # In the narrow-screen drawer, which stays open.
+        await page.set_viewport_size({"width": 390, "height": 800})
+        await page.click("#menu")
+        await _button(page, "Pin alpha").click()
+        await expect(names).to_have_text(["alpha", PEER, "cli:home", "beta", "Main"])
+        await expect(page.locator("body")).to_have_class("drawer")
+
+        await browser.close()
+
+
+def _button(page: Page, name: str) -> Locator:
+    return page.get_by_role("button", name=name, exact=True)
 
 
 async def _overflow(page: Page) -> int:

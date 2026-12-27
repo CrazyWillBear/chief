@@ -58,3 +58,9 @@ def test_sidebar_times_read_the_servers_naive_utc() -> None:
 def test_page_has_a_drawer_toggle_and_working_line() -> None:
     assert 'id="menu"' in CHAT_PAGE
     assert 'id="working"' in CHAT_PAGE
+
+
+def test_pinned_chats_lead_and_each_group_keeps_its_usual_order() -> None:
+    rows = "[{t:1}, {t:2, pinned:true}, {t:3}, {t:4, pinned:true}]"
+    both = f"((r) => [sidebarOrder(r), r].map((l) => l.map((s) => s.t)))({rows})"
+    assert call(both) == [[2, 4, 1, 3], [1, 2, 3, 4]]
