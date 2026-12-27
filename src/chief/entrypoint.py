@@ -20,6 +20,7 @@ from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.jsonlog import JsonFormatter
 from chief.peers.envelope import PeerMessage, new_id
 from chief.persistence.state_dir import adopt_old_records
+from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 from chief.restart.controller import restart_daemon
 from chief.restart.inflight import INFLIGHT_FILE
 from chief.restart.notice import take_restart_notice
@@ -179,8 +180,15 @@ async def amain() -> None:
         from chief.boot.app import build_app
         from chief.config import load_config
 
-        # Core's own skills and classifiers: missing ones, and stale unedited ones.
-        for seeded in seed_instance(code_dir(), instance_dir):
+        # Core's skills and classifiers, and each bundled package's classifiers:
+        # missing ones, and stale unedited ones. ``kept`` lists the edited ones.
+        bundled = tuple(
+            name
+            for name, entry in load_installed(INSTALLED_REGISTRY).items()
+            if isinstance(entry, dict) and entry.get("source") == "bundled"
+        )
+        kept: list[tuple[str, Path]] = []
+        for seeded in seed_instance(code_dir(), instance_dir, bundled, kept):
             logger.info("seeded %s", seeded)
         config = load_config()
         # One daemon per data dir: a stray second instance would double-poll

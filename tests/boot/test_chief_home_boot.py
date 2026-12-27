@@ -9,6 +9,8 @@ import json
 import os
 import signal
 import socket
+import subprocess
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -121,3 +123,122 @@ async def test_the_daemon_boots_from_chief_home(
     assert not list(elsewhere.iterdir())
     # Git runs in the checkout; its cached verdict belongs to the instance.
     assert checked == [(code_dir(), home / "data/update_status.json")]
+
+
+JUDGE = "classifiers/tool-approval.md"
+SHIPPED_JUDGE = "packages/auto-tool-approval/classifiers/tool-approval.md"
+#: The judge before #426: ALLOW/DENY, and the last version that predates it.
+BEFORE_SCORED_JUDGE = "0a02900"
+
+
+def _judge_at(rev: str) -> bytes:
+    shown = subprocess.run(
+        ["git", "show", f"{rev}:{SHIPPED_JUDGE}"],
+        cwd=code_dir(),
+        capture_output=True,
+        check=False,
+    )
+    if shown.returncode:
+        pytest.skip(f"{rev} is not in this checkout's history")
+    return shown.stdout
+
+
+async def _daemon_up(
+    home: Path,
+    sock_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    look: Callable[[boot_app.App], Awaitable[None]] | None = None,
+) -> None:
+    """Boot the real ``amain`` over ``home``, let ``look`` see it, then stop it.
+
+    The stop waits until boot has installed its signal handlers, so the SIGTERM
+    never reaches the default handler and kills the test process.
+    """
+    monkeypatch.setenv("CHIEF_HOME", str(home))
+    for name in ("CHIEF_WEB_PASSWORD", "OPENROUTER_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    _write(
+        home / "config.yaml",
+        f"models:\n  default: test-model\nsocket_path: {sock_path}\n"
+        f"web_port: {_free_port()}\nmax_concurrent_sessions: 3\n",
+    )
+    _write(home / "secrets/web_password", "from-the-instance\n")
+    provider = FakeProvider([])
+    booted: list[boot_app.App] = []
+    build = boot_app.build_app
+
+    async def build_with_fake(config: Any) -> boot_app.App:
+        booted.append(await build(config, provider=provider))
+        return booted[-1]
+
+    monkeypatch.setattr(boot_app, "build_app", build_with_fake)
+    monkeypatch.setattr(
+        "chief.boot.hooks.session_start_notice",
+        lambda repo_dir, *, source, status_path: _notice([], repo_dir, status_path),
+    )
+    monkeypatch.setattr(entrypoint, "old_layout_note", lambda repo_dir: None)
+    monkeypatch.setattr(AppStatus, "should_exit", False)
+    ready = asyncio.Event()
+    resume = entrypoint.resume_messages
+
+    async def resume_then_ready(app: boot_app.App, plan: Any) -> Any:
+        ready.set()
+        return await resume(app, plan)
+
+    monkeypatch.setattr(entrypoint, "resume_messages", resume_then_ready)
+
+    daemon = asyncio.create_task(entrypoint.amain())
+    waiting = asyncio.create_task(ready.wait())
+    done, _ = await asyncio.wait(
+        {daemon, waiting}, timeout=60, return_when=asyncio.FIRST_COMPLETED
+    )
+    waiting.cancel()
+    if daemon in done:
+        daemon.result()
+    assert ready.is_set(), "the daemon never started serving"
+    try:
+        if look is not None:
+            await look(booted[0])
+    finally:
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.wait_for(daemon, 10)
+
+
+async def test_an_unedited_older_judge_is_replaced_at_boot(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    _write(home / "data/installed.yaml", "auto-tool-approval:\n  source: bundled\n")
+    (home / JUDGE).parent.mkdir(parents=True)
+    (home / JUDGE).write_bytes(_judge_at(BEFORE_SCORED_JUDGE))
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch)
+
+    assert (home / JUDGE).read_bytes() == (code_dir() / SHIPPED_JUDGE).read_bytes()
+
+
+async def test_an_edited_judge_is_left_alone_at_boot(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    _write(home / "data/installed.yaml", "auto-tool-approval:\n  source: bundled\n")
+    _write(home / JUDGE, "the owner's own threshold\n")
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch)
+
+    assert (home / JUDGE).read_text() == "the owner's own threshold\n"
+
+
+async def test_no_registry_entry_leaves_an_old_judge_alone(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    old = _judge_at(BEFORE_SCORED_JUDGE)
+    (home / JUDGE).parent.mkdir(parents=True)
+    (home / JUDGE).write_bytes(old)
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch)
+
+    assert (home / JUDGE).read_bytes() == old
