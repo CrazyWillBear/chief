@@ -1,14 +1,15 @@
-"""Creating a squad: its name, leader, first member and leader's proxy."""
+"""Creating a squad, and adding sessions to one."""
 
 from chief.persistence.squads import Squad
 from chief.squads.proxies import SquadProxies
 from chief.squads.roster import check_free, free_name
 from chief.squads.seats import Seat
 from chief.squads.shared import make_shared_dir
+from chief.squads.text import SquadError, SquadFullError, short_name
 
 
 class SquadCreation(SquadProxies):
-    """Creates squads, under the lock squad changes hold."""
+    """Creates and fills squads, under the lock squad changes hold."""
 
     async def create(
         self,
@@ -69,3 +70,47 @@ class SquadCreation(SquadProxies):
             squad = await self._store.insert(name, seat.thread_key, seat.made, joined)
         make_shared_dir(squad.key)
         return squad
+
+    async def add(
+        self,
+        squad: str,
+        who: str,
+        *,
+        model: str | None = None,
+        effort: str | None = None,
+        limit: int | None = None,
+        temporary: bool = False,
+    ) -> Seat:
+        """Add a session to a squad, creating it if it doesn't exist.
+
+        Args:
+            squad: The squad's name.
+            who: The session's name or thread key.
+            model: A created session's model.
+            effort: A created session's reasoning effort.
+            limit: Most members the squad may have; None means no limit.
+            temporary: Whether it does one job, then finishes; it must be new.
+
+        Returns:
+            The session that joined.
+
+        Raises:
+            SquadFullError: If the squad already has ``limit`` members.
+            SquadError: If there is no such squad or the session can't join.
+        """
+        async with self.changing(squad) as (squads, found):
+            seat = await self._seats.joining(squads, who, model, effort)
+            if limit is not None and len(found.members) >= limit:
+                raise SquadFullError(
+                    f"squad {found.name} is full: it has {limit} members"
+                )
+            if temporary and not seat.created:
+                raise SquadError(
+                    f"{short_name(seat.thread_key)} already exists; only a new "
+                    "session can be temporary"
+                )
+            await self._seats.fill(seat, model, effort)
+            await self._store.add_member(
+                found.id, seat.thread_key, seat.made, temporary
+            )
+            return seat
