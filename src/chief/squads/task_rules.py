@@ -55,7 +55,7 @@ def settle(tasks: Mapping[int, SquadTask]) -> dict[int, SquadTask]:
     for number, task in tasks.items():
         if not task.open:
             continue
-        if _unfinished(tasks, task.depends_on):
+        if unfinished(tasks, task.depends_on):
             settled[number] = replace(task, status="waiting")
         elif task.status == "waiting":
             settled[number] = replace(task, status="todo")
@@ -115,8 +115,8 @@ def changed(
     candidate = _apply(squad, tasks, current, change)
     after = {**tasks, number: candidate}
     _check_cycles(after)
-    if change.status in READY and (waiting := _unfinished(tasks, candidate.depends_on)):
-        raise SquadError(f"#{number} can't start until {_listed(waiting)} are done")
+    if change.status in READY and (waiting := unfinished(tasks, candidate.depends_on)):
+        raise SquadError(f"#{number} can't start until {listed(waiting)} are done")
     return settle(after)
 
 
@@ -232,9 +232,23 @@ def _check_cycles(tasks: Mapping[int, SquadTask]) -> None:
         raise SquadError(f"that would make a dependency cycle: {cycle}") from exc
 
 
-def _unfinished(tasks: Mapping[int, SquadTask], numbers: tuple[int, ...]) -> list[int]:
+def unfinished(tasks: Mapping[int, SquadTask], numbers: tuple[int, ...]) -> list[int]:
+    """The dependencies among ``numbers`` that are not done yet.
+
+    Args:
+        tasks: The board, by number.
+        numbers: The task numbers to check.
+
+    Returns:
+        Those numbers whose task is not ``done``, in the order given.
+    """
     return [number for number in numbers if tasks[number].status != "done"]
 
 
-def _listed(numbers: list[int]) -> str:
+def listed(numbers: list[int]) -> str:
+    """Name task numbers for a reply, as ``#1, #2``.
+
+    Args:
+        numbers: The task numbers.
+    """
     return ", ".join(f"#{number}" for number in numbers)
