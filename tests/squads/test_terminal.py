@@ -95,6 +95,32 @@ async def test_squad_list_json_is_only_json_on_stdout(
     assert not [row for row in rows if row["thread"].startswith("command-job-")]
 
 
+async def test_session_new_in_a_squad_joins_it(tmp_path: Path, sock_path: Path) -> None:
+    launcher = _launcher(tmp_path, CURRENT)
+    env = _env(tmp_path, sock_path)
+    async with running(tmp_path, sock_path, FakeProvider([])):
+        await _chief(launcher, env, "squad", "new", "site", "--leader", "lead")
+        code, out, err = await _chief(
+            launcher,
+            env,
+            "session",
+            "new",
+            "api",
+            "--squad",
+            "site",
+            "--model",
+            "test-model",
+            "--effort",
+            "high",
+        )
+        _, listed, _ = await _chief(launcher, env, "session", "list", "--json")
+
+    assert (code, err) == (0, "")
+    assert out.strip() == "session api created in squad site"
+    rows = {row["thread"]: row for row in json.loads(listed)}
+    assert rows["web:api"]["squad"] is True
+
+
 async def test_session_new_with_a_message_runs_its_turn(
     tmp_path: Path, sock_path: Path
 ) -> None:

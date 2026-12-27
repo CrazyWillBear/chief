@@ -68,6 +68,39 @@ async def test_new_with_a_message_runs_a_turn_in_that_session(
     assert turns.restarts == [False]
 
 
+async def test_new_in_a_squad_adds_the_session_to_it(
+    command: SessionCommand, squads: SquadService
+) -> None:
+    await squads.create("site", "lead")
+    reply = await run(command, "new bob --squad site --model opus --effort high")
+    assert reply == "session bob created in squad site"
+    assert disk_settings("web:bob") == {"model": "opus", "effort": "high"}
+    assert await state(squads) == {"site": ("web:lead", ["web:bob"])}
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ("new bob --squad nope", "error: no squad called 'nope'"),
+        ('new bob --squad ""', "error: --squad needs a value"),
+        ("new bob --squad site --model nope", "error: "),
+        ("new a --squad site", "error: session 'a' already exists"),
+    ],
+)
+async def test_a_bad_squad_new_creates_nothing_and_moves_nobody(
+    command: SessionCommand,
+    manager: SessionManager,
+    squads: SquadService,
+    args: str,
+    expected: str,
+) -> None:
+    await squads.create("site", "lead")
+    sessions, members = await manager.list_sessions(), await state(squads)
+    assert expected in await run(command, args)
+    assert await manager.list_sessions() == sessions
+    assert await state(squads) == members
+
+
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
@@ -75,7 +108,10 @@ async def test_new_with_a_message_runs_a_turn_in_that_session(
         ('new "-x"', "can't be a new name"),
         ("new bob --model nope", "error: "),
         ("new a", "error: session 'a' already exists"),
-        ("new bob --sessions", "the valid ones are --model, --effort, --message"),
+        (
+            "new bob --sessions",
+            "the valid ones are --squad, --model, --effort, --message",
+        ),
         ("delete nobody", "error: no session called 'nobody'"),
         ("delete main", "error: this chat can't be deleted"),
         ("delete a --model opus", "it takes no flags"),

@@ -52,10 +52,11 @@ class SessionCommand:
             "list": Verb(self._list, "list [--json]", 0, 0, {"json": False}),
             "new": Verb(
                 self._new,
-                "new <name> [--model <m>] [--effort <e>] [--message <text>]",
+                "new <name> [--squad <s>] [--model <m>] "
+                "[--effort <e>] [--message <text>]",
                 1,
                 1,
-                {"model": True, "effort": True, "message": True},
+                {"squad": True, "model": True, "effort": True, "message": True},
             ),
             "delete": Verb(self._delete, "delete <name>", 1, 1),
         }
@@ -106,23 +107,35 @@ class SessionCommand:
     async def _new(self, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words
         thread = WEB_PREFIX + clean_name(short_name(name))
-        created = await create_seeded(
-            self._manager,
-            self._aliases,
-            thread,
-            WEB_CHANNEL,
-            model=parsed.values.get("model"),
-            effort=parsed.values.get("effort"),
-        )
-        if not created:
+        if not await self._make(thread, parsed):
             return f"error: session '{short_name(thread)}' already exists"
         reply = f"session {short_name(thread)} created"
+        if squad := parsed.values.get("squad"):
+            reply += f" in squad {squad}"
         if text := parsed.values.get("message"):
             await self._turns.handle(
                 Message(WEB_CHANNEL, OWNER, thread, text), fire_restart=False
             )
             reply += "; its reply is in its web chat"
         return reply
+
+    async def _make(self, thread: str, parsed: Parsed) -> bool:
+        """Create the session, in the squad it names; False if the name is taken."""
+        model, effort = parsed.values.get("model"), parsed.values.get("effort")
+        if (squad := parsed.values.get("squad")) is None:
+            return await create_seeded(
+                self._manager,
+                self._aliases,
+                thread,
+                WEB_CHANNEL,
+                model=model,
+                effort=effort,
+            )
+        if await self._manager.channel(thread) is not None:
+            return False
+        # ``add`` checks the squad and the model before it creates anything.
+        await self._squads.add(squad, thread, model=model, effort=effort)
+        return True
 
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words
