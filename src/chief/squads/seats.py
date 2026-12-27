@@ -96,6 +96,7 @@ class Seats:
             SquadError: If an existing session is given a model or effort, or
                 a new one can't have that name, or it has finished.
         """
+        who = " ".join(who.split())  # as clean_name stores a new session's name
         for key in (who, WEB_PREFIX + who):
             if (known := await self._manager.channel(key) or channel) is None:
                 continue

@@ -121,6 +121,15 @@ async def test_sessions_are_named_with_or_without_the_prefix(
     assert await state(squads) == {"site": ("web:lead", ["web:a", "web:b"])}
 
 
+async def test_extra_spaces_in_a_sessions_name_still_find_it(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await manager.create("web:my chat", "web")
+    await squads.create("site", "lead")
+    seat = await squads.add("site", " my  chat ")
+    assert (seat.thread_key, seat.created) == ("web:my chat", False)
+
+
 async def test_a_squad_gets_a_free_generated_name(squads: SquadService) -> None:
     assert (await squads.create(None, "lead")).name == "squad-1"
     assert (await squads.create(None, "a")).name == "squad-2"
