@@ -2,11 +2,11 @@
 
 from chief.agent.manager import SessionManager
 from chief.agent.mcp_hide import approve_hide, parse_globs, unmatched_note
+from chief.agent.seeding import create_seeded
 from chief.gate import AskApproval
 from chief.policy import RESULT_MODES, StreamPolicy, owner_audience
 from chief.provider.base import ToolSpec
-from chief.provider.model_names import UnknownModelError, validate_model_name
-from chief.provider.sampling import DEFAULT
+from chief.provider.model_names import UnknownModelError
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 _SPEC = ToolSpec(
@@ -148,24 +148,20 @@ def register_session_tools(
                 stream_policy = StreamPolicy.from_dict(policy).to_dict()
             except ValueError as exc:
                 return f"error: invalid stream policy: {exc}"
-        name = None
-        if model:
-            try:
-                name = validate_model_name(
-                    model, aliases=model_aliases, default_model=manager.default_model
-                )
-            except UnknownModelError as exc:
-                return f"error: {exc}"
-        requested = channel or context.channel
-        created = await manager.create(
-            thread_key, requested, stream_policy=stream_policy
-        )
+        try:
+            created = await create_seeded(
+                manager,
+                model_aliases,
+                thread_key,
+                channel or context.channel,
+                model=model or None,
+                effort=effort,
+                stream_policy=stream_policy,
+            )
+        except UnknownModelError as exc:
+            return f"error: {exc}"
         if seeding and not created:  # the row appeared after the check
             return exists_error
-        if name:
-            await manager.set_model(thread_key, requested, name)
-        if effort and effort != DEFAULT:
-            await manager.set_effort(thread_key, requested, effort)
         if created:
             return f"session '{thread_key}' registered"
         if stream_policy:

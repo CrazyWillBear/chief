@@ -52,6 +52,8 @@ _Stamp = tuple[int, int] | None
 
 # A percent escape (always upper-case hex) or a bare ASCII capital.
 _ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
+# The longest file name common disks allow, in bytes.
+_MAX_FOLDER_NAME = 255
 _LINKED = "is a symlink, which is never followed"
 
 
@@ -92,6 +94,15 @@ def session_dir(thread_key: str, root: Path | None = None) -> Path:
     if not name:
         raise ValueError(f"thread key {thread_key!r} escapes {root}")
     return root / name
+
+
+def nameable(thread_key: str) -> bool:
+    """Tell whether a thread's folder name fits on disk, so its turns can run.
+
+    Args:
+        thread_key: The thread's key.
+    """
+    return len(session_dir(thread_key).name) <= _MAX_FOLDER_NAME
 
 
 class SessionFiles:
