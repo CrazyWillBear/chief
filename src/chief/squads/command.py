@@ -1,10 +1,12 @@
 """``/squad``: the owner's commands over the squad service, on every channel."""
 
+import re
 import shlex
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from chief.adapters.base import OWNER, Message
+from chief.squads.board import Board
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
 from chief.squads.text import CARD_WARNING, SquadError, short_name
@@ -12,6 +14,7 @@ from chief.squads.text import CARD_WARNING, SquadError, short_name
 # What a phone's keyboard makes of a typed ``"`` and ``--``.
 _CURLY_QUOTES = str.maketrans("“”„", '"""')
 _LONG_DASHES = ("—", "–")
+_NAME_THEN_TEXT = re.compile(r'\s*(?:["“”„]([^"“”„]+)["“”„]|(\S+))\s+(\S.*)', re.DOTALL)
 
 _SEED = {"model": True, "effort": True}
 
@@ -32,6 +35,7 @@ class _Verb:
     least: int  # how few words it takes
     most: int  # and how many
     flags: Mapping[str, bool] = field(default_factory=dict)
+    prose: bool = False  # a squad's name, then text kept as typed
 
 
 def _split(text: str) -> list[str]:
@@ -45,6 +49,15 @@ def _split(text: str) -> list[str]:
         return list(lexer)
     except ValueError:
         raise SquadError("a quote is missing its other half") from None
+
+
+def _parse_prose(text: str) -> Parsed:
+    """Read a squad's name, quoted if it has spaces, then the rest as typed."""
+    match = _NAME_THEN_TEXT.match(text)
+    if match is None:
+        return Parsed([])
+    quoted, bare, prose = match.groups()
+    return Parsed([quoted or bare, prose])
 
 
 def parse(text: str, flags: Mapping[str, bool]) -> Parsed:
@@ -96,7 +109,10 @@ class SquadCommand:
     """Turns ``/squad ...`` into service calls and their results into replies."""
 
     def __init__(
-        self, squads: SquadService, covered: Callable[[str], Awaitable[bool]]
+        self,
+        squads: SquadService,
+        covered: Callable[[str], Awaitable[bool]],
+        board: Board,
     ) -> None:
         """Bind the command to the service.
 
@@ -104,8 +120,10 @@ class SquadCommand:
             squads: Holds every rule; the command only parses and replies.
             covered: Tells whether a package decides a thread's calls in place of
                 approval cards.
+            board: Takes the owner's posts.
         """
         self._squads = squads
+        self._board = board
         self._covered = covered
         self._verbs = {
             "list": _Verb(self._list, "list", 0, 0),
@@ -132,6 +150,7 @@ class SquadCommand:
                 2,
                 _SEED,
             ),
+            "post": _Verb(self._post, "post <squad> <text>", 2, 2, prose=True),
             "delete": _Verb(
                 self._delete,
                 "delete <squad> [--sessions]",
@@ -162,7 +181,7 @@ class SquadCommand:
         if message.sender != OWNER and name != "list":
             return "error: only the owner can change squads"
         try:
-            parsed = parse(rest, verb.flags)
+            parsed = _parse_prose(rest) if verb.prose else parse(rest, verb.flags)
             if not verb.least <= len(parsed.words) <= verb.most:
                 return f'usage: /squad {verb.usage} (put a name with spaces in "")'
             return await verb.run(parsed, message)
@@ -226,6 +245,10 @@ class SquadCommand:
         fate = "stays as a member" if change.old_leader_stays else "left the squad"
         new += _created(change.seat.created)
         return f"{new} now leads squad {squad}; {old} {fate}"
+
+    async def _post(self, parsed: Parsed, message: Message) -> str:
+        squad, text = parsed.words
+        return await self._board.post_as_owner(squad, text)
 
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [squad] = parsed.words

@@ -19,7 +19,7 @@ follows the non-owner rule like any other turn's.
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
 from chief.adapters.base import SYSTEM
@@ -126,14 +126,49 @@ class PeerRouter:
             )
         if problem := await self._manager.squads.reach_problem(sender, to):
             return f"error: {problem}"
-        label = await label_for(
-            self._store, self._audience, self._manager.squads, sender, to
-        )
+        label = await self.label(sender, to)
         message, warning, rendered = self._envelope(
             sender, to, text, reply_to, untrusted=label == SYSTEM
         )
         await self.deliver(message, channel, rendered, label)
         return self._sent(message, warning)
+
+    async def label(self, sender: str, to: str) -> str:
+        """Say who a session's words to another are stored as coming from.
+
+        Args:
+            sender: The sending session.
+            to: The receiving session.
+
+        Returns:
+            The sender label (see :func:`chief.peers.trust.label_for`).
+        """
+        return await label_for(
+            self._store, self._audience, self._manager.squads, sender, to
+        )
+
+    async def announce(
+        self, sender: str, post_id: str, to: Sequence[str]
+    ) -> str | None:
+        """Tell or wake each session a stored squad post is meant to wake.
+
+        Args:
+            sender: Who posted, for the audit log and the loop count.
+            post_id: The post's id.
+            to: The sessions' thread keys.
+
+        Returns:
+            The loop warning, if the sender has messaged one of them a lot.
+        """
+        warning = None
+        for thread_key in to:
+            # No text: a post is stored already, and never audited.
+            message = PeerMessage(post_id, sender, thread_key, "")
+            warning = self._note(message) or warning
+            channel = await self._store.channel(thread_key)
+            if channel is not None:
+                self._tell(channel, thread_key, post_id)
+        return warning
 
     async def send_from_subagent(
         self, run_id: str, to: str | None, text: str, reply_to: str | None = None
@@ -190,14 +225,18 @@ class PeerRouter:
                 created_at=time.time(),
             )
         )
+        self._tell(channel, message.to, message.id)
+
+    def _tell(self, channel: str, thread_key: str, mail_id: str) -> None:
+        """Note a stored message with the receiver's running turn, or wake it."""
 
         def wake() -> None:
-            self._wake_later(channel, message.to)
+            self._wake_later(channel, thread_key)
 
-        # Nothing awaited from here on: a turn that closes its inbox either hands
-        # the message back to ``wake`` or refuses it, so one of the two runs.
-        session = self._manager.peek(message.to)
-        if session is None or not session.offer_mail(message.id, wake):
+        # Never awaits: a turn that closes its inbox either hands the message
+        # back to ``wake`` or refuses it, so one of the two runs.
+        session = self._manager.peek(thread_key)
+        if session is None or not session.offer_mail(mail_id, wake):
             wake()
 
     async def wake_unread(self) -> None:

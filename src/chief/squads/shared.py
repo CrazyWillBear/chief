@@ -1,0 +1,43 @@
+"""Each squad's shared folder, which its sessions write with no card."""
+
+import re
+from pathlib import Path
+
+from chief.gate_rules import FILE_TOOLS
+from chief.home import chief_home
+from chief.hooks.context import SquadSeat
+from chief.provider.base import ToolCall
+from chief.tools.nofollow import real_path
+
+SHARED_DIR = Path("data/squads")
+
+
+def _folder_name(squad_key: str) -> str:
+    return re.sub(r"[^0-9A-Za-z]+", "-", squad_key)
+
+
+def shared_dir(squad_key: str) -> Path:
+    """Locate a squad's shared folder, which outlives a rename and the squad.
+
+    Args:
+        squad_key: The squad's ``Squad.key``.
+    """
+    return chief_home() / SHARED_DIR / _folder_name(squad_key)
+
+
+def in_shared_folder(seat: SquadSeat | None, call: ToolCall) -> bool:
+    """Tell whether a call writes a file in the caller's own squad's folder.
+
+    Args:
+        seat: The calling thread's squad, if it is in one.
+        call: The call as the gate pinned it (``CoreRules.pin``), so its path is
+            absolute and already resolved.
+    """
+    path = call.arguments.get("path")
+    if seat is None or call.name not in FILE_TOOLS or not isinstance(path, str):
+        return False
+    # The folder's own name is never resolved: the shell can swap the folder for
+    # a symlink, and following that here would open wherever it points.
+    folder = real_path(chief_home()) / SHARED_DIR / _folder_name(seat.key)
+    target = Path(path)
+    return ".." not in target.parts and target.is_relative_to(folder)

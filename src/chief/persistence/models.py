@@ -93,6 +93,46 @@ class SquadMemberRow(_Stamped, Base):
     made: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class SquadPostRow(Base):
+    """One post on a squad's message board."""
+
+    __tablename__ = "squad_posts"
+
+    # Counts up, so it orders the board and marks how far each reader got.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # The id sessions see; it shares ``PeerMessageRow.id``'s place in transcripts.
+    key: Mapped[str] = mapped_column(String, unique=True)
+    squad_id: Mapped[int] = mapped_column(Integer, index=True)
+    # The posting thread; None for the owner, whom no thread key may spell.
+    author: Mapped[str | None] = mapped_column(String, default=None)
+    # Who a reader's transcript says it is from, unless a wake says otherwise.
+    label: Mapped[str] = mapped_column(String)
+    # Rendered with its header, exactly as every reader reads it.
+    text: Mapped[str] = mapped_column(String)
+    created_at: Mapped[float] = mapped_column(Float)
+
+
+class SquadWakeRow(Base):
+    """A thread a post wakes, and who the post is from to that thread."""
+
+    __tablename__ = "squad_wakes"
+
+    post_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True, index=True)
+    label: Mapped[str] = mapped_column(String)
+
+
+class SquadReaderRow(Base):
+    """How far a leader or member has read its squad's board."""
+
+    __tablename__ = "squad_readers"
+
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True)
+    squad_id: Mapped[int] = mapped_column(Integer, index=True)
+    # The last post read; 0 when there is none.
+    read: Mapped[int] = mapped_column(Integer)
+
+
 class MonitorRow(_Stamped, Base):
     """An agent-created event subscription that wakes a thread when it fires."""
 
