@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chief.persistence.board import drop_orphans, give_up_seat, take_seat
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import SquadMemberRow, SquadRow
+from chief.persistence.tasks import TaskStore
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ class SquadStore:
         """
         self._factory = session_factory
         self._changed = changed
+        self.tasks = TaskStore(session_factory)
 
     async def all(self) -> list[Squad]:
         """List every squad with its members, oldest squad first."""

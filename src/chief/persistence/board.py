@@ -15,6 +15,7 @@ from chief.persistence.models import (
     SquadPostRow,
     SquadReaderRow,
     SquadRow,
+    SquadTaskRow,
     SquadWakeRow,
 )
 
@@ -63,7 +64,7 @@ async def drop_orphans(db: AsyncSession) -> None:
         db: The open database session.
     """
     squads = select(SquadRow.id)
-    for row in (SquadPostRow, SquadReaderRow):
+    for row in (SquadPostRow, SquadReaderRow, SquadTaskRow):
         await db.execute(delete(row).where(row.squad_id.not_in(squads)))
     posts = select(SquadPostRow.id)
     await db.execute(delete(SquadWakeRow).where(SquadWakeRow.post_id.not_in(posts)))
