@@ -166,6 +166,13 @@ async def test_the_prompt_names_the_worktree_and_the_leader_reads_the_note(
         await site.squads.set_repo("site", None, "x" * 501)
 
 
+async def test_an_empty_landing_note_clears_it_and_none_keeps_it(site: Box) -> None:
+    await site.squads.set_repo("site", None, "merge into dev")
+    assert (await site.squads.set_repo("site", None, None)).landing == "merge into dev"
+    assert (await site.squads.set_repo("site", None, "")).landing is None
+    assert "Ask the owner" in await site.squads.block("web:lead")
+
+
 async def test_the_prompt_says_a_deleted_worktree_is_gone(site: Box) -> None:
     for name in ("a", "lead"):
         folder = await site.folder(f"web:{name}")

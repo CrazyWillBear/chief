@@ -129,7 +129,7 @@ class SquadService(SquadCreation):
         Args:
             squad: The squad's name.
             path: A folder in the repo; None keeps the one it has.
-            landing: The note; None keeps the one it has.
+            landing: The note; None keeps the one it has, and an empty one clears it.
 
         Returns:
             The squad, once each session's worktree is made or has failed.
@@ -142,7 +142,7 @@ class SquadService(SquadCreation):
         async with self.changing(squad) as (_, found):
             if (repo := checked or found.repo) is None:
                 raise SquadError(f"squad {found.name} has no repo; give its path")
-            note = landing_note(landing) if landing else found.landing
+            note = found.landing if landing is None else landing_note(landing) or None
             await self._store.set_repo(found.id, repo, note)
             if checked:
                 self._worktrees.retry(found.key)
