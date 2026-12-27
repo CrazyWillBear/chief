@@ -16,7 +16,7 @@ from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
 from chief.squads.text import CHIEF
 from tests.squads.test_board import LEAD, A, B, FakeRouter, router
-from tests.squads.test_service import manager, squads, told
+from tests.squads.test_service import Told, make_service, manager, squads, told
 from tests.squads.test_tasks import site, task_store, tasks
 
 __all__ = ["manager", "router", "site", "squads", "task_store", "tasks", "told"]
@@ -173,3 +173,39 @@ async def test_a_squad_with_no_open_task_is_never_reminded(
     await tasks.update(LEAD, 1, TaskChange(status="cancelled"))
     await stall.turn_ended(LEAD)
     assert await store.unread_mail(LEAD) == []
+
+
+async def test_two_turns_ending_together_send_one_reminder(
+    site: None,
+    tasks: TaskBoard,
+    manager: SessionManager,
+    store: MessageStore,
+    engine: AsyncEngine,
+    task_store: TaskStore,
+    router: FakeRouter,
+    approvals: ApprovalBroker,
+    told: Told,
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    member_turn_ends = [True]
+
+    async def end_member_turn() -> None:
+        # The squad's change lock runs this as the leader's check exits, so the
+        # member's turn ends while the leader's turn still holds its lock.
+        if member_turn_ends:
+            member_turn_ends.clear()
+            await stall.turn_ended(A)
+
+    stall = StallReminder(
+        make_service(engine, manager, told, on_change=end_member_turn),
+        task_store,
+        router,
+        manager,
+        approvals,
+        lambda key: False,
+    )
+    leader = await manager.get_or_create(LEAD, "web")
+    member = await manager.get_or_create(A, "web")
+    async with leader.lock, member.lock:
+        await stall.turn_ended(LEAD)
+    assert len(await store.unread_mail(LEAD)) == 1

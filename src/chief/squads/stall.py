@@ -50,6 +50,9 @@ class StallReminder:
         self._manager = manager
         self._approvals = approvals
         self._has_subagents = has_subagents
+        # Threads whose turn has ended and whose check is still running. Their
+        # session still holds its lock until the check returns, so they count as idle.
+        self._finishing: set[str] = set()
 
     async def turn_ended(self, thread_key: str) -> None:
         """Check the squad a thread belongs to, now that its turn has ended.
@@ -61,10 +64,14 @@ class StallReminder:
         # Shutting down: the turn is replayed, and its end is checked then.
         if task is not None and task.cancelling():
             return
-        if await self._squads.seat(thread_key) is None:
-            return
-        if notice := await self._remind(thread_key):
-            await self._messenger.announce(CHIEF, notice.id, [notice.recipient])
+        self._finishing.add(thread_key)
+        try:
+            if await self._squads.seat(thread_key) is None:
+                return
+            if notice := await self._remind(thread_key):
+                await self._messenger.announce(CHIEF, notice.id, [notice.recipient])
+        finally:
+            self._finishing.discard(thread_key)
 
     async def _remind(self, thread_key: str) -> PeerMessageRow | None:
         """Save the reminder if the squad is stalled.
@@ -80,7 +87,7 @@ class StallReminder:
             open_tasks = [task for task in tasks.values() if task.open]
             if not open_tasks or any(task.reminded for task in tasks.values()):
                 return None
-            if not await self._idle([squad.leader, *squad.members], thread_key):
+            if not await self._idle([squad.leader, *squad.members]):
                 return None
             text = stall_text(open_tasks, tasks)
             notice = board_row(CHIEF, squad.leader, text, SYSTEM)
@@ -88,18 +95,18 @@ class StallReminder:
             await self._store.save(squad.id, marked, [notice])
             return notice
 
-    async def _idle(self, keys: Sequence[str], thread_key: str) -> bool:
+    async def _idle(self, keys: Sequence[str]) -> bool:
         """Whether nothing in the squad is running, waiting or parked on the owner.
 
-        The thread whose turn is ending still holds its own lock, so that lock
-        is not counted. A turn releases its lock as soon as its end is checked,
-        so the last check to run sees every other finished turn as idle.
+        A thread whose turn is being checked is not running, though its lock is
+        still held until the check returns. Overlapping checks each count the
+        other as finished, so the last one sends; the reminded flag keeps it to one.
         """
         waiting = {
             card.thread_key for card in self._approvals.open_cards() if not card.held
         }
         for key in keys:
-            if key != thread_key and self._running(key):
+            if key not in self._finishing and self._running(key):
                 return False
             if key in waiting or self._has_subagents(key):
                 return False
