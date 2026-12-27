@@ -48,19 +48,8 @@ class ChangeLock:
             await self._on_change(touched)
 
 
-def unchanged(approved: Squad, squads: Sequence[Squad]) -> Squad:
-    """Find a squad the owner decided about, refusing one that moved meanwhile.
-
-    Args:
-        approved: The squad as the owner's card showed it.
-        squads: Every squad as it is now.
-
-    Returns:
-        That squad as it is now.
-
-    Raises:
-        SquadError: If it has changed or gone.
-    """
+def _unchanged(approved: Squad, squads: Sequence[Squad]) -> Squad:
+    """Find a squad the owner decided about, refusing one that moved meanwhile."""
     if (found := next((s for s in squads if s == approved), None)) is None:
         raise SquadError(
             f"squad {approved.name} changed while the owner decided; "
@@ -129,6 +118,6 @@ class HeldSquads:
             if approved is None:
                 found = find(squads, squad)
             else:
-                found = unchanged(approved, squads)
+                found = _unchanged(approved, squads)
             touched.add(found.key)
             yield squads, found

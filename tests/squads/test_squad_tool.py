@@ -8,6 +8,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,6 +17,7 @@ from chief.approvals import Card
 from chief.boot.app import App
 from chief.card_frame import card_frame
 from chief.socket_client import send_once
+from chief.squads.service import SquadService
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
 from tests.squads.test_squad_daemon import on_web, squad_of_two, state, threads
@@ -407,6 +409,38 @@ async def test_removing_the_last_member_asks_and_only_approval_deletes_the_squad
         expected = {"site": ("web:lead", ["web:a"])} if squad_kept else {}
         assert await state(app) == expected
         assert "web:a" in await threads(app)
+
+
+@pytest.mark.parametrize("action", ["remove", "delete"])
+async def test_a_change_that_lands_just_after_the_owners_yes_is_not_overrun(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "RISKY-GO",
+        [
+            tool_turn("squad", {"action": action, "name": "site", "session": "a"}),
+            text_turn("tried"),
+        ],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        service = app.dispatcher._manager.squads
+        assert isinstance(service, SquadService)
+        real = getattr(service, action)
+
+        async def beaten(*args: Any, **kwargs: Any) -> Any:
+            """Another change wins the race for the lock."""
+            await service.add("site", "b")
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(service, action, beaten)
+        pending = turn(app, "web:lead", "RISKY-GO")
+        card = await next_card(app, "web:lead")
+        answer(app, "web:lead", f"yes {card}")
+        await pending
+        assert await state(app) == {"site": ("web:lead", ["web:a", "web:b"])}
+        [reply] = await results(app, "web:lead")
+        assert "changed while the owner decided" in reply
 
 
 @pytest.mark.parametrize(("verdict", "joined"), [("yes", True), ("no", False)])

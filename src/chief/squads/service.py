@@ -75,20 +75,24 @@ class SquadService(SquadCreation):
         self._primary = primary
         self._worktrees = worktrees
 
-    async def remove(self, squad: str, who: str) -> bool:
+    async def remove(
+        self, squad: str, who: str, *, approved: Squad | None = None
+    ) -> bool:
         """Take a session out of a squad; the session itself stays.
 
         Args:
             squad: The squad's name.
             who: The session's name or thread key.
+            approved: The squad as the owner's card showed it, if there was one.
 
         Returns:
             Whether that deleted the squad, as it left no members.
 
         Raises:
-            SquadError: If it isn't in the squad, or leads one with members.
+            SquadError: If it isn't in the squad, or leads one with members, or
+                the squad is not as approved.
         """
-        async with self.changing(squad) as (_, found):
+        async with self.changing(squad, approved) as (_, found):
             key = key_in(found, who)
             if key == found.leader and found.members:
                 raise SquadError(
@@ -196,7 +200,12 @@ class SquadService(SquadCreation):
         return LeaderChange(seat, old, stays)
 
     async def delete(
-        self, squad: str, *, sessions: bool = False, keep: str | None = None
+        self,
+        squad: str,
+        *,
+        sessions: bool = False,
+        keep: str | None = None,
+        approved: Squad | None = None,
     ) -> Deletion:
         """Delete a squad; its sessions stay unless asked otherwise.
 
@@ -204,15 +213,16 @@ class SquadService(SquadCreation):
             squad: The squad's name.
             sessions: Also delete the sessions in it that were created for it.
             keep: A session to leave alone even if it was created for the squad.
+            approved: The squad as the owner's card showed it, if there was one.
 
         Returns:
             Which sessions went, and which could not be deleted.
 
         Raises:
-            SquadError: If there is no such squad, or a session to delete is
-                mid-turn; nothing is deleted then.
+            SquadError: If there is no such squad, it is not as approved, or a
+                session to delete is mid-turn; nothing is deleted then.
         """
-        async with self.changing(squad) as (_, found):
+        async with self.changing(squad, approved) as (_, found):
             made = [key for key in made_by(found) if sessions and key != keep]
             if busy := [short_name(key) for key in made if self._seats.busy(key)]:
                 raise SquadError(

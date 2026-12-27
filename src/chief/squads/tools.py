@@ -17,7 +17,6 @@ from chief.card_surface import CardSurface
 from chief.gate_cards import AskApproval
 from chief.persistence.squads import Squad
 from chief.squads import cards
-from chief.squads.changes import unchanged
 from chief.squads.report import deletion_report, member_report
 from chief.squads.roster import find, key_in, made_by, squad_of
 from chief.squads.service import SquadService
@@ -182,14 +181,15 @@ class SquadTool:
         key = key_in(squad, session)
         if key == squad.leader:
             raise SquadError("the leader can't be removed; use action=delete instead")
+        approved = None
         if (question := await removal_question(self._at_limit, squad, key)) is not None:
             if not await self._approved(context, question):
                 return (
                     f"not removed: the owner did not approve removing "
                     f"{short_name(key)} from squad {squad.name}"
                 )
-            unchanged(squad, await self._squads.all())
-        return await remove_member(self._squads, squad, key)
+            approved = squad
+        return await remove_member(self._squads, squad, key, approved)
 
     async def _delete(self, context: ToolContext, name: str) -> str:
         squad = await self._led(context, name, "delete it")
@@ -200,9 +200,8 @@ class SquadTool:
         if made:
             question = partial(cards.sessions_question, squad, made)
             sessions = await self._approved(context, question)
-        unchanged(squad, await self._squads.all())
         deletion = await self._squads.delete(
-            squad.name, sessions=sessions, keep=context.thread_key
+            squad.name, sessions=sessions, keep=context.thread_key, approved=squad
         )
         return deletion_report(squad, deletion)
 
