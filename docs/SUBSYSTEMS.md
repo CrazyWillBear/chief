@@ -642,7 +642,10 @@ owner's text sent to a stopped member stays in its transcript, and its turn repl
 `STOPPED_TEXT` without a call. `SessionManager.refresh` leaves a stopped member's
 transcript alone. The leader is never held and is told of the stop. Resume clears the
 flag, tells the leader, and wakes each member that has a channel, so held input is
-answered. The flag is stored, so a restart makes no call for a stopped member until
-`/squad resume`. `/squad list` shows `(stopped)`, and the leader's `<squad>` section
-says so. Known gap: each held turn's `STOPPED_TEXT` goes to the member's channel, so
-an iMessage member texts its owner for every held wake, including mail and schedules.
+answered. Resume also reruns any member whose transcript ends unanswered, which
+includes a turn that ended on the budget cap, the iteration limit or a provider
+error, so it can run a turn nobody held. The flag is stored, so a restart makes no
+call for a stopped member until `/squad resume`. `/squad list` shows `(stopped)`, and
+the leader's `<squad>` section says so. Known gap: each held turn's `STOPPED_TEXT`
+goes to the member's channel, so an iMessage member texts its owner for every held
+wake, including mail and schedules.
