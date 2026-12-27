@@ -23,6 +23,7 @@ SCRIPT_PARTS = (
     "pointer.js",  # the ripple and magnet hover effects
     "tools_pure.js",
     "tools.js",  # expandable steps and approval cards
+    "squad_page_pure.js",  # the squad page's task references and task edits
     "markdown.js",  # the markdown renderer
 )
 
