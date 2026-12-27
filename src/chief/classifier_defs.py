@@ -1,7 +1,9 @@
 """Classifier definitions: the markdown files, their parser and validator.
 
 A definition is a markdown file in the classifiers dir (YAML frontmatter: name,
-description, labels, optional model and ``scores``; body: the prompt).
+description, labels, optional model and ``scores``; body: the prompt). One may
+declare ``checks`` (``classifier_checks``) instead of labels, and its body is
+then the guide every check's question shares.
 """
 
 import logging
@@ -12,6 +14,7 @@ from pathlib import Path
 import yaml
 
 from chief import frontmatter
+from chief.classifier_checks import Check, check_problems, parse_checks
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +45,7 @@ class ClassifierDef:
     prompt: str
     model: str | None
     scores: dict[str, float] = field(default_factory=dict)
+    checks: tuple[Check, ...] = ()
 
     def score_of(self, label: str) -> float:
         """Map a label to its 0-1 score.
@@ -106,7 +110,21 @@ def _parse(path: Path) -> ClassifierDef | None:
         prompt=body.strip(),
         model=meta.get("model"),
         scores=_parse_scores(path, meta.get("scores"), labels),
+        checks=_parse_checks(path, meta.get("checks")),
     )
+
+
+def _parse_checks(path: Path, raw: object) -> tuple[Check, ...]:
+    """Read ``checks``; one bad entry voids them all."""
+    if raw is None:
+        return ()
+    try:
+        return parse_checks(raw)
+    except ValueError as exc:
+        # Never the good ones alone: a typo would silently drop a safety check.
+        # With none, ``Classifier.check`` raises and its caller fails closed.
+        logger.error("classifier %s: checks unusable: %s", path, exc)
+        return ()
 
 
 def _parse_scores(path: Path, raw: object, labels: tuple[str, ...]) -> dict[str, float]:
@@ -140,7 +158,8 @@ def validate(root: Path) -> list[str]:
 
     Returns:
         One message per problem; empty means each file has YAML frontmatter with
-        a non-empty name, description and labels list, plus a non-empty body.
+        a non-empty name and description, a labels list or well-formed checks,
+        and a non-empty body.
     """
     # The done-check calls this, so a bogus definition fails it.
     problems: list[str] = []
@@ -157,7 +176,11 @@ def _validate_classifier(path: Path) -> list[str]:
     except frontmatter.FrontmatterError as exc:
         return [f"{path}: {exc}"]
     problems = frontmatter.common_problems(path, meta, body)
-    labels = meta.get("labels")
+    labels, checks = meta.get("labels"), meta.get("checks")
+    if checks is not None:
+        problems.extend(f"{path}: {problem}" for problem in check_problems(checks))
+        if labels is None:
+            return problems
     if not isinstance(labels, list) or not labels:
         problems.append(f"{path}: 'labels' must be a non-empty list")
     elif not all(isinstance(item, str) and item.strip() for item in labels):

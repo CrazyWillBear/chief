@@ -14,8 +14,8 @@ is recomputed and never saved. Neither ever sits in the system message.
 - ``post_turn`` ``(result, messages) -> None`` — observes a finished turn
 - ``post_tool`` ``(call, result) -> Annotate | Veto | None`` — screens a tool
   result before the model sees it (:mod:`chief.hooks.posttool`)
-- ``pre_tool`` ``(call, context, turn) -> Verdict | None`` — decides a
-  gray-zone call before the card (:mod:`chief.hooks.pretool`)
+- ``pre_tool`` ``(call, context, turn) -> Verdict | Ruling | None`` — decides
+  a gray-zone call before the card (:mod:`chief.hooks.pretool`)
 - ``scope`` ``(call, context) -> str | None`` — the value an "always" rule for
   one of the package's tools is for (:mod:`chief.hooks.scope`)
 

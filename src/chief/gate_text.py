@@ -87,16 +87,27 @@ def call_text(call: ToolCall) -> str:
     return f"{call.name} {arguments}"
 
 
-def pending_text(card_id: int) -> str:
+def pending_text(card_id: int, reason: str = "") -> str:
     """Build the immediate result of a carded call.
 
     Args:
         card_id: The card's number.
+        reason: Why a hook asked for the card, if it said.
 
     Returns:
         The text for the model.
     """
-    return f"waiting for owner approval (#{card_id}); you'll be told the result."
+    why = f" because of: {reason}" if reason else ""
+    return f"waiting for owner approval (#{card_id}){why}; you'll be told the result."
+
+
+def _with_reason(text: str, note: str, reason: str) -> tuple[str, str]:
+    """Add a hook's reason to a card's text and to its web note."""
+    if not reason:
+        return text, note
+    # Last in the text: /approvals lists a card by its first line, the call.
+    why = f"why: {reason}"
+    return f"{text}\n{why}", f"{why}\n{note}" if note else why
 
 
 def _title(tool: str) -> str:
@@ -113,6 +124,7 @@ def card_question(
     once_only: bool = False,
     saves: str | None = None,
     no_scope: bool = False,
+    reason: str = "",
 ) -> str:
     """Build the text of the gate's approval card.
 
@@ -123,6 +135,7 @@ def card_question(
         saves: The rule "always" records; shown when narrower than the tool.
         no_scope: Whether the call is scoped by a hook that gave no value, so
             "always" records nothing.
+        reason: Why a hook asked for the card, if it said.
 
     Returns:
         The question for the owner.
@@ -137,8 +150,13 @@ def card_question(
         always = ("always", f" (saves {saves!r})") if narrower else ALWAYS
         answers = numbered_answers(card_id, (YES, always, NO))
         note = f"\u201cAlways allow\u201d will cover {saves!r}." if narrower else ""
-    return CallQuestion(
+    text, note = _with_reason(
         f"approve tool call {call.name}({call.arguments}){number}? {answers}",
+        note,
+        reason,
+    )
+    return CallQuestion(
+        text,
         tool=call.name,
         title=_title(call.name),
         args=call.arguments,
@@ -153,6 +171,7 @@ def network_card_question(
     card_id: int | None = None,
     *,
     saves: tuple[str, ...] = (),
+    reason: str = "",
 ) -> str:
     """Build the text of the card asking to give a shell command the network.
 
@@ -161,6 +180,7 @@ def network_card_question(
         cwd: The directory it would run in.
         card_id: The card's number; None leaves it and the answers unnumbered.
         saves: The rules "always" records; none leaves it off the answers.
+        reason: Why a hook asked for the card, if it said.
 
     Returns:
         The question for the owner.
@@ -169,31 +189,38 @@ def network_card_question(
     number = "" if card_id is None else f" (#{card_id})"
     rules = ", ".join(repr(rule) for rule in saves)
     always = [("always", f" (saves {rules})")] if saves else []
-    return CallQuestion(
+    text, note = _with_reason(
         f"approve network access for shell command {command!r} in {cwd}{number}? "
         f"{numbered_answers(card_id, [YES, *always, NO])}",
+        f"\u201cAlways allow\u201d will cover {rules}." if saves else "",
+        reason,
+    )
+    return CallQuestion(
+        text,
         tool=call.name,
         title="Allow network access?",
         args={"command": command, "folder": cwd},
-        note=f"\u201cAlways allow\u201d will cover {rules}." if saves else "",
+        note=note,
         always=bool(saves),
     )
 
 
-def card_denied(tool_name: str) -> str:
+def card_denied(tool_name: str, reason: str = "") -> str:
     """Build the denial for a blocking card that did not come back a yes.
 
     Args:
         tool_name: The tool that was refused.
+        reason: Why a hook asked for the card, if it said.
 
     Returns:
         The error text for the model.
     """
     # ``Approval.DENY`` also covers the timeout and an unparseable answer, so
     # this must not claim the owner typed "no", only that no approval arrived.
+    why = f"It was carded because of: {reason}. " if reason else ""
     return (
         f"error: the owner did not approve tool {tool_name!r} — they declined, "
-        "or the card went unanswered. Treat this as a no. Do not retry it on "
+        f"or the card went unanswered. {why}Treat this as a no. Do not retry it on "
         "your own and do not reach the same effect another way (a shell "
         "equivalent, a different tool). Stop and tell the owner what you were "
         "about to do and why; if they then tell you to go ahead, you may."
@@ -219,22 +246,24 @@ def never_denied(tool_name: str) -> str:
     )
 
 
-def hook_denied(tool_name: str, package: str) -> str:
+def hook_denied(tool_name: str, package: str, reason: str = "") -> str:
     """Build the denial for a call a package's pre_tool hook refused.
 
     Args:
         tool_name: The tool that was refused.
         package: The package that refused it.
+        reason: Why it refused, if it said.
 
     Returns:
         The error text for the model.
     """
     # The same shape as a card decline: the owner can overrule it by saying so,
     # so the model is told to stop and ask, not to route around it.
+    why = f" because of: {reason}" if reason else ""
     return (
         f"error: the {package} package refused tool {tool_name!r} on the owner's "
-        "behalf. Treat this as a no. Do not retry it on your own and do not reach "
-        "the same effect another way (a shell equivalent, a different tool). Stop "
-        "and tell the owner what you were about to do and why; if they then tell "
+        f"behalf{why}. Treat this as a no. Do not retry it on your own and do not "
+        "reach the same effect another way (a shell equivalent, a different tool). "
+        "Stop and tell the owner what you were about to do and why; if they then tell "
         "you to go ahead, you may try again."
     )

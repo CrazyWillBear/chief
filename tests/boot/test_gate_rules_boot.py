@@ -3,14 +3,14 @@ a floor call still cards, and the offline shell is never carded or judged."""
 
 import json
 import os
-import shutil
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from chief.home import chief_home, code_dir
+from chief.home import chief_home
 from chief.tools.shell.sandbox import probe_sandbox
+from tests.boot.auto_mode import install_auto_mode
 from tests.boot.test_app import (
     boot,
     make_config,
@@ -36,13 +36,7 @@ async def test_floor_cards_and_offline_shell_is_not_judged(
     monkeypatch.chdir(chief_home())
     await _require_sandbox()
     Path("config.yaml").write_text(_CONFIG)
-    classifiers = tmp_path / "cls"
-    classifiers.mkdir()
-    package = code_dir() / "packages" / "auto-tool-approval"
-    shutil.copy(package / "classifiers" / "tool-approval.md", classifiers)
-    installed = tmp_path / "installed.yaml"
-    installed.write_text("auto-tool-approval:\n  source: bundled\n")
-    monkeypatch.setattr("chief.boot.hooks.INSTALLED_REGISTRY", installed)
+    classifiers = install_auto_mode(tmp_path, monkeypatch)
     config = replace(
         make_config(tmp_path, sock_path),
         classifiers_dir=classifiers,
@@ -67,7 +61,7 @@ async def test_floor_cards_and_offline_shell_is_not_judged(
             tool_turn("write_file", floor_write),
             text_turn("b again"),
             tool_turn("write_file", {"path": str(outside), "content": "x"}),
-            text_turn("ALLOW"),  # the judge
+            text_turn("NONE"),  # the judge
             text_turn("c"),
         ]
     )

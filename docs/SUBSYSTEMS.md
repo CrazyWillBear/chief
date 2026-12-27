@@ -381,7 +381,7 @@ there is no agent-facing tool.** Core services call one by name.
 Monitors are the canonical consumer.
 
 `ClassifierDef` is a frozen dataclass: `name`, `description`, `labels`, `prompt`,
-`model | None`.
+`model | None`, `scores`, `checks`.
 
 ### The YES/NO YAML trap
 
@@ -412,12 +412,24 @@ replace it with a plain `SafeLoader`.
 equality, then a **prefix** match over labels sorted longest-first so a short
 label can't shadow a longer one that starts with it. `None` drives the retry.
 
+### Scored checks — `classifier_checks.py`
+
+A definition may declare `checks` instead of `labels`: a list of `name`,
+`question` (yes is the risk), `threshold` (0-1) and `reason`.
+`check(name, text, *, model=None)` returns the ones that trip. TypeSafe gets one
+request with a Noul per check, the body plus that check's question; a score at
+or over the check's threshold trips it. Without TypeSafe, or on its failure, one
+model turn names the tripped checks or `NONE`, with the same model precedence
+and retries as above. The file is read on each call, so an edited threshold is live.
+**One malformed entry voids every check**, and `check` then raises: a typo must
+not silently drop a safety check.
+
 ### validate() is part of the done-check
 
 `validate(root)` returns a list of well-formedness problems, skipping
 `README.md`. The done-check runs it over core's own classifiers. Checks: leading `---`, closing `---`, parseable
 YAML, mapping frontmatter, non-empty `name` / `description`, `labels` a non-empty
-list of non-empty strings, non-empty body. The first three early-return; the rest
+list of non-empty strings (or well-formed `checks`), non-empty body. The first three early-return; the rest
 accumulate.
 
 ### The shipped classifiers

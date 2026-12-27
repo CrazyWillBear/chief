@@ -214,7 +214,9 @@ Security properties are in [SECURITY.md](./SECURITY.md).
 Drop a `<name>.md` in `classifiers/` with frontmatter `name`, `description`,
 `labels` (a YAML list), optional `model`, optional `scores` (label -> 0-1, used
 by `Classifier.score`'s LLM fallback; default first label 1.0, others 0.0); the
-body is the classification prompt.
+body is the classification prompt. For several independent yes/no risks, declare
+`checks` instead of `labels` and call `Classifier.check`; the body is then the
+guide the questions share (format: docs/SUBSYSTEMS.md, "Scored checks").
 
 **Quote `YES`/`NO` labels or rely on the label-safe loader** — plain YAML 1.1
 coerces them to booleans. The loader handles it, but don't swap it for a stock
@@ -347,7 +349,7 @@ PreTurnHook      = Callable[[TurnContext], Awaitable[str | None]]
 SessionStartHook = Callable[[TurnContext], Awaitable[str | None]]
 PostTurnHook     = Callable[[TurnResult, list[dict[str, Any]]], Awaitable[None]]
 PostToolHook     = Callable[[ToolCall, str], Awaitable[Annotate | Veto | None]]
-PreToolHook      = Callable[[ToolCall, ToolContext, Turn], Awaitable[Verdict | None]]
+PreToolHook      = Callable[[ToolCall, ToolContext, Turn], Awaitable[Verdict | Ruling | None]]
 ```
 
 A package can also add owner slash commands: `@hooks.command("name")` on an
@@ -421,7 +423,10 @@ Rules that matter:
   `never`, the safety floor or `gate.always_ask`, one core allows outright, an
   approved one ("always" / `"*"`) or a `read_only` one. Return `Verdict.ALLOW`
   (run, no card), `DENY` (refuse, no card), `ASK` (card), or None (no opinion:
-  the call is carded). The strictest verdict across packages wins; a raise,
+  the call is carded). To say why, return `Ruling(verdict, "reason")`: the
+  owner sees the reason on the card (`why: …`) and the agent in its result, so
+  write fixed text, never text from the call. The strictest verdict across
+  packages wins, and packages that tie have their reasons joined; a raise,
   timeout, or any other return counts as `ASK`. `turn.messages` is the live transcript
   and `turn.start` the index of the message that began the turn (messages
   injected mid-turn come after it); a user message's

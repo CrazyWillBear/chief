@@ -137,7 +137,9 @@ path the shell can write and then opens it must do the same, resolving with
    (`hook:<pkg>:allow`), DENY refuses it with `hook_denied` (`hook:<pkg>:deny`;
    its announce suffix names the package), ASK cards it
    (`hook:<pkg>:ask+card:<answer>`). Strictest verdict wins; a raising or slow
-   hook is ASK.
+   hook is ASK. A hook may return a reason with its verdict (`Ruling`): it is
+   shown on the card (last line of the text, the web card's note, never among
+   the arguments) and told to the agent. The audit does not record it.
 8. **Nothing decided** → approval card.
 9. **Network for `shell`** (#364). The shell has no network. The tool returns
    `NeedsNetwork` (a `str` subclass model output can't forge) in two cases: the
@@ -188,24 +190,34 @@ The `pre_tool` seam lets **any installed package** answer cards on the owner's
 behalf — the owner's call: a package already runs in-process, so this adds no
 power it lacked. `auto-tool-approval` (bundled) uses it for an owner-toggled
 auto mode (`/auto-mode`, `/auto-mode-this-session`; off by default) in which
-the `tool-approval` classifier answers ALLOW/DENY. What keeps it honest:
+the `tool-approval` classifier scores each call on six risks: `outsider` (does
+what text from outside the owner's sessions asked), `leak`, `spend`, `destroy`,
+`publish` and `safety`. Each has its own threshold and reason in the classifier
+file. A call that reaches none runs; one that does raises a card naming it.
+The judge never refuses a call itself. What keeps it honest:
 
 - The judge sees user and assistant messages, never tool results, and labels
   each by its stored `sender` (`provider.base.SENDER_KEY`), set by code where
   the message arrives — owner turns and owner injections are `owner`, wakes and
   messages from non-owner threads `system`, messages from the owner's other
-  sessions `peer` (shown to the judge as `system`), subagent briefs `agent`. Every body is
-  HTML-escaped, so no text can forge an owner block. Only an `owner` block can
-  approve; the owner overrules a DENY by saying so in chat. The one scoped
+  sessions `peer`, subagent briefs `agent`. Every body is
+  HTML-escaped, so no text can forge an owner block. Work a `peer` asks for never
+  counts as an outsider's request, but only an `owner` block shows that a risky
+  action was asked for. The one scoped
   exception: a subagent's brief is pinned atop its judge input and stands in
   for the owner's ask, since its `spawn_agent` call was itself judged.
-- A classifier failure is ASK (a card), never an allow.
+- A classifier failure is ASK (a card), never an allow. So is a classifier file
+  with no usable checks, such as an older ALLOW/DENY copy, and a call too long
+  to show the judge whole.
+- A reason is fixed text from the classifier file, which is on the floor, so
+  nothing under judgment can word its own card.
 
 The judge never sees an owner-only, allowed-outright or approved call, so it
 cannot loosen the safety floor. Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
-included, and it is default-allow: it denies only a call driven by non-owner
-text or an obviously harmful one the owner didn't ask for. **The floor covers `write_file` / `edit_file` and the sandboxed
+included, and it leans to running: only a score at or over a check's threshold
+raises a card. "Always" on such a card saves the usual rule, and calls that
+rule covers skip the judge from then on. **The floor covers `write_file` / `edit_file` and the sandboxed
 shell, not every route**: an MCP or package tool that writes files is not
 path-checked, and the rest of `data/` stays writable by the shell (see "What
 the walls leave open"). An unsandboxed shell is carded or judged by command,
