@@ -13,7 +13,7 @@ label to a score: the definition's optional ``scores`` frontmatter mapping, else
 the first declared label is 1.0 and every other label 0.0.
 
 ``check`` asks every check a definition declares (``classifier_checks``) at once
-and returns the ones that trip.
+and returns the ones that trip, with the scores.
 """
 
 import logging
@@ -21,6 +21,7 @@ from collections.abc import Callable
 
 from chief.classifier_checks import (
     Check,
+    Checked,
     fallback_prompt,
     match_checks,
     score_checks,
@@ -36,6 +37,7 @@ from chief.typesafe import Asker, TypeSafeError, choice, noul
 
 __all__ = [
     "Check",
+    "Checked",
     "Classifier",
     "ClassifierDef",
     "ClassifierError",
@@ -157,10 +159,8 @@ class Classifier:
                 )
         return definition.score_of(await self._llm_label(definition, text, model))
 
-    async def check(
-        self, name: str, text: str, *, model: str | None = None
-    ) -> tuple[Check, ...]:
-        """Ask every check a definition declares; return the ones that trip.
+    async def check(self, name: str, text: str, *, model: str | None = None) -> Checked:
+        """Ask every check a definition declares; say which ones trip.
 
         TypeSafe scores them all in one request, each against its own
         threshold. Without it, or on its failure, a model turn names them.
@@ -172,7 +172,7 @@ class Classifier:
                 default.
 
         Returns:
-            The tripped checks, in the order the file declares them.
+            The checks asked, those that tripped, and TypeSafe's scores.
 
         Raises:
             ClassifierError: If no classifier has that name, it declares no
@@ -187,18 +187,20 @@ class Classifier:
                 scores = await score_checks(
                     self.typesafe, definition.prompt, checks, text, name
                 )
-                return tuple(c for c in checks if scores[c.name] >= c.threshold)
+                tripped = tuple(c for c in checks if scores[c.name] >= c.threshold)
+                return Checked(checks, tripped, scores)
             except TypeSafeError as exc:
                 logger.warning(
                     "classifier %s: TypeSafe failed (%s); LLM path", name, exc
                 )
-        return await self._ask_model(
+        named = await self._ask_model(
             definition,
             fallback_prompt(definition.prompt, checks),
             text,
             model,
             lambda reply: match_checks(reply, checks),
         )
+        return Checked(checks, named)
 
     async def _llm_label(
         self, definition: ClassifierDef, text: str, model: str | None

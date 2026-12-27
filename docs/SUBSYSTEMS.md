@@ -38,6 +38,7 @@ both spliced in (#267, #265, keeps `app.py` under the file-length cap):
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
 | `GET /sessions` | JSON buffer list |
 | `POST /delete` | buffer deletion |
+| `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `GET /history` | transcript for one thread — tool calls collapsed to name + call id |
 | `GET /history/tool` | one tool call's args + result, fetched lazily |
 | `GET /commands` | `/command` palette |
@@ -54,9 +55,17 @@ fails closed twice, and with no password **no HTTP listener is built at all**.
 
 ### Buffer switcher
 
-Server side, `manager.list_sessions()` returns `{thread, channel, model, count,
-last}` per thread, newest-activity first, falling back to creation time for empty
-threads. `model` is the thread's override, null on the default.
+Server side, `manager.list_sessions()` returns `{thread, channel, model, pinned,
+count, last}` per thread, newest-activity first, falling back to creation time for
+empty threads. `model` is the thread's override, null on the default.
+
+Each stored chat's row has a pin control. Pinned chats lead the list, and pinned
+and unpinned each stay newest first; `sidebarOrder()` (`buffers_pure.js`) is the
+one place that order is made, so `state.sessions` itself stays newest first.
+The pin is `pinned: true` in the thread's `Settings.yaml`, so it is shared by
+every device, outlives a restart and `/clear`, and goes with a deleted thread. It
+is display only: no turn reads it and the agent has no tool for it. `POST /pin`
+broadcasts a `pin` frame so every open page re-orders at once.
 
 Client side: a chat from another channel names it under the title. A `×` delete
 control appears **only** for web chats that aren't `web:main`. `Alt+1..9` opens
@@ -416,7 +425,8 @@ label can't shadow a longer one that starts with it. `None` drives the retry.
 
 A definition may declare `checks` instead of `labels`: a list of `name`,
 `question` (yes is the risk), `threshold` (0-1) and `reason`.
-`check(name, text, *, model=None)` returns the ones that trip. TypeSafe gets one
+`check(name, text, *, model=None)` returns a `Checked`: every check asked, the
+ones that trip, and each one's score (None when a model answered). TypeSafe gets one
 request with a Noul per check, the body plus that check's question; a score at
 or over the check's threshold trips it. Without TypeSafe, or on its failure, one
 model turn names the tripped checks or `NONE`, with the same model precedence

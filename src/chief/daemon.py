@@ -12,6 +12,7 @@ from chief.agent.idle_compact import IdleCompactService
 from chief.bus import EventBus
 from chief.config import Config
 from chief.cron.service import CronService
+from chief.decision_records import DecisionRecords
 from chief.dispatch import Dispatcher
 from chief.hub import ObserverHub
 from chief.instance_git import InstanceHistory
@@ -60,6 +61,8 @@ class App:
     cron_service: CronService
     idle_service: IdleCompactService
     skills_poller: SkillsPoller
+    #: Deletes auto mode's week-old records, whether or not it is on or installed.
+    decisions: DecisionRecords
     bus: EventBus
     hub: ObserverHub
     web_adapter: WebAdapter
@@ -88,6 +91,7 @@ class App:
         self.cron_service.start()
         self.idle_service.start()
         self.skills_poller.start()
+        self.decisions.start()
         if self.web_server is not None:
             await self.web_server.start()
         for check in self.boot_checks:
@@ -112,6 +116,7 @@ class App:
         await self.cron_service.stop()
         await self.idle_service.stop()
         await self.skills_poller.stop()
+        await self.decisions.stop()
         if self.peers is not None:
             await self.peers.aclose()
         if self.imessage_adapter is not None:

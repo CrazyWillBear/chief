@@ -1,5 +1,7 @@
 
 const CHANNEL_NAMES = {imessage: "iMessage", cli: "Terminal"};
+const PIN_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
+  'd="M7 3h6l-.5 5 2.5 3v1.5H5V11l2.5-3zM10 12.5V18"/></svg>';
 
 /* rows are kept and updated in place: a replaced or moved one would lose its
    focus and cut its ripple off */
@@ -9,14 +11,17 @@ function chatRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
   open.append(span("name"), span("when"), span("snippet"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
+  const pin = make("button", "pin"); pin.type = "button";
+  pin.innerHTML = PIN_ICON;
+  pin.onclick = () => togglePin(li.dataset.thread);
   const x = make("button", "kill", "\u00d7"); x.type = "button";
   x.onclick = () => delBuf(li.dataset.thread);
-  li.dataset.thread = thread; li.append(open, x); return li;
+  li.dataset.thread = thread; li.append(open, x, pin); return li;
 }
 
 function renderBuffers(){
-  const rows = state.sessions.map((s) => {
-    const li = rowOf[s.thread] ||= chatRow(s.thread), [open, x] = li.children;
+  const rows = sidebarOrder(state.sessions).map((s) => {
+    const li = rowOf[s.thread] ||= chatRow(s.thread), [open, x, pin] = li.children;
     const title = threadTitle(s.thread), here = s.thread === state.current;
     const snip = snippets[s.thread], isNew = unread.has(s.thread);
     const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
@@ -29,13 +34,34 @@ function renderBuffers(){
       .forEach((text, i) => { open.children[i].textContent = text; });
     x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
     x.setAttribute("aria-label", x.title);
+    li.classList.toggle("pinned", !!s.pinned);
+    pin.hidden = !s.last;  /* no time yet: nothing stored for the server to pin */
+    pin.title = (s.pinned ? "Unpin " : "Pin ") + title;
+    pin.setAttribute("aria-label", pin.title);
     return li;
   });
   const list = el("buflist");
   [...list.children].filter((li) => !rows.includes(li)).forEach((li) => {
     li.remove(); delete rowOf[li.dataset.thread];
   });
-  if (rows.some((li, i) => list.children[i] !== li)) list.replaceChildren(...rows);
+  if (rows.some((li, i) => list.children[i] !== li)){
+    const focused = document.activeElement;  /* moving its row would drop focus */
+    list.replaceChildren(...rows);
+    if (list.contains(focused)) focused.focus({preventScroll: true});
+  }
+}
+
+async function togglePin(tk){
+  const pinned = !sessionOf(tk)?.pinned;
+  const reason = await postJSON("/pin", {thread: tk, pinned});
+  if (reason) notice(`Not ${pinned ? "pinned" : "unpinned"}: ${reason}.`, "bad");
+  else showPin(tk, pinned);
+}
+/* from this page's click, or the "pin" frame every open page gets */
+function showPin(tk, pinned){
+  const s = sessionOf(tk);
+  if (!s){ loadSessions(); return; }
+  s.pinned = pinned; renderBuffers();
 }
 
 async function delBuf(tk){

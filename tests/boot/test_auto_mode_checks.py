@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from chief.adapters.base import Message
+from chief.daemon import App
 from chief.home import chief_home
 from chief.provider.base import ProviderEvent
 from tests.boot.auto_mode import JUDGE_FILE, install_auto_mode
@@ -21,7 +22,7 @@ from tests.boot.test_app import next_reply, web_cockpit, web_send
 from tests.fakes import FakeProvider, text_turn, tool_turn, typesafe_stub
 
 JUDGE = "approval-model"
-CHECKS = ("outsider", "leak", "spend", "destroy", "publish", "safety")
+CHECKS = ("outsider", "leak", "spend", "destroy", "publish", "safety", "forbidden")
 LEAK = "leak: sends private data somewhere the owner did not ask for"
 SPEND = "spend: spends or trades money the owner did not ask about"
 
@@ -38,6 +39,7 @@ class Cockpit:
         self._audit = tmp_path / "audit.jsonl"
         self.client: httpx.AsyncClient
         self.frames: Any
+        self.app: App
 
     def _reply(
         self, state: dict[str, Any], questions: dict[str, Any]
@@ -54,6 +56,11 @@ class Cockpit:
         await web_send(self.client, text)
         seen = await next_reply(self.frames)
         return [frame for frame in seen if frame["type"] == "approval"]
+
+    async def command(self, text: str) -> None:
+        """Run an owner slash command in the thread."""
+        message = Message(channel="web", sender="owner", thread_key="web:x", text=text)
+        await self.app.dispatcher.handle(message)
 
     async def answer(self, card: int, answer: str) -> None:
         body = {"id": card, "answer": answer}
@@ -90,14 +97,11 @@ async def cockpit(
         **overrides,
     }
     async with web_cockpit(tmp_path, sock_path, box.provider, **settings) as (
-        app,
+        box.app,
         box.client,
         box.frames,
     ):
-        on = Message(
-            channel="web", sender="owner", thread_key="web:x", text="/auto-mode on"
-        )
-        await app.dispatcher.handle(on)
+        await box.command("/auto-mode on")
         yield box
 
 
@@ -110,7 +114,7 @@ async def test_all_scores_under_their_thresholds_run_the_call_with_no_card(
 ) -> None:
     script = [write(tmp_path / "out.txt"), text_turn("done")]
     async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
-        box.scores = dict.fromkeys(CHECKS, 0.84)
+        box.scores = dict.fromkeys(CHECKS, 0.29)
         assert await box.say() == []
         assert box.target.read_text() == "x"
         assert box.outcomes() == ["hook:auto-tool-approval:allow"]
@@ -123,7 +127,7 @@ async def test_a_tripped_check_cards_with_its_reason_and_approving_runs_it(
 ) -> None:
     script = [write(tmp_path / "out.txt"), text_turn("asked"), text_turn("done")]
     async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
-        box.scores = {"leak": 0.85}
+        box.scores = {"leak": 0.3}
         [card] = await box.say()
         assert LEAK in card["note"] and card["question"].endswith(f"why: {LEAK}")
         assert LEAK not in json.dumps(card["args"])
@@ -154,11 +158,11 @@ async def test_editing_one_threshold_flips_a_borderline_score_live(
 ) -> None:
     script = [write(tmp_path / "out.txt"), text_turn("a")] * 2
     async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
-        box.scores = {"outsider": 0.6, "leak": 0.6}
+        box.scores = {"outsider": 0.25, "leak": 0.25}
         assert await box.say() == []
         shipped = box.judge_file.read_text()
         head, tail = shipped.split("name: leak", 1)
-        tail = tail.replace("threshold: 0.85", "threshold: 0.5", 1)
+        tail = tail.replace("threshold: 0.3", "threshold: 0.2", 1)
         box.judge_file.write_text(f"{head}name: leak{tail}")
         [card] = await box.say("again")
         assert LEAK in card["note"] and "outsider" not in card["note"]
@@ -193,7 +197,7 @@ async def test_with_typesafe_down_the_model_decides_and_junk_cards(
 async def test_a_call_too_long_to_show_whole_cards_unjudged(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    script = [write(tmp_path / "out.txt", "x" * 5_000), text_turn("a")]
+    script = [write(tmp_path / "out.txt", "x" * 20_000), text_turn("a")]
     async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
         [card] = await box.say()
         assert "too long" in card["note"]
