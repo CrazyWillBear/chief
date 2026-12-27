@@ -1,24 +1,38 @@
 """``/squad``: words and flags in, a plain reply out, over the real service."""
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
 from chief.agent.manager import SessionManager
+from chief.persistence.board import BoardStore
+from chief.persistence.db import make_session_factory
+from chief.persistence.store import MessageStore
+from chief.squads.board import Board
 from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
 from chief.squads.text import CARD_WARNING
 from tests.fakes import disk_settings
+from tests.squads.test_board import FakeRouter
 from tests.squads.test_service import HANDLE, manager, squads, state, told
 
 __all__ = ["manager", "squads", "told"]  # fixtures
 
 
 @pytest.fixture
-def command(squads: SquadService) -> SquadCommand:
+def router(squads: SquadService) -> FakeRouter:
+    return FakeRouter(squads)
+
+
+@pytest.fixture
+def command(
+    squads: SquadService, engine: AsyncEngine, router: FakeRouter
+) -> SquadCommand:
     async def covered(thread_key: str) -> bool:
         return thread_key != "web:manual"
 
-    return SquadCommand(squads, covered)
+    board = Board(BoardStore(make_session_factory(engine)), squads, router)
+    return SquadCommand(squads, covered, board)
 
 
 async def run(
@@ -163,3 +177,29 @@ async def test_an_imessage_thread_leads_the_squad_it_makes(
     command: SquadCommand,
 ) -> None:
     assert f"led by {HANDLE}" in await run(command, "new site", HANDLE, "imessage")
+
+
+@pytest.mark.parametrize(
+    ("name", "typed"),
+    [("site", "site"), ("the site", '"the site"'), ("the site", "“the site”")],
+)
+async def test_a_post_keeps_its_text_as_typed(
+    command: SquadCommand, store: MessageStore, name: str, typed: str
+) -> None:
+    await run(command, f'new "{name}"')
+    text = "“quote”  it's --odd\n\n  indented"
+    assert "posted p-" in await run(command, f"post {typed} {text}")
+    [row] = await store.unread_mail("web:lead")
+    assert row.sender_label == "owner" and f"\n{text}\n" in row.text
+
+
+async def test_only_the_owner_posts_with_the_command(
+    command: SquadCommand, store: MessageStore, router: FakeRouter
+) -> None:
+    await run(command, "new site")
+    for sender in ("system", "peer"):
+        assert "only the owner" in await run(command, "post site hi", sender=sender)
+    for bad in ("post", "post site", "post nope hi", "post site @zed"):
+        assert await run(command, bad) != "" and router.woken == []
+    assert "usage: /squad post" in await run(command, "post site")
+    assert await store.unread_mail("web:lead") == []

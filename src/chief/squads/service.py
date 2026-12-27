@@ -5,6 +5,7 @@ through :class:`SquadService`, and every route that deletes a session passes
 :meth:`SquadService.deleting`, so a squad with members always has a leader.
 """
 
+import logging
 from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
@@ -14,6 +15,7 @@ from chief.policy import Audience
 from chief.squads.changes import ChangeLock
 from chief.squads.roster import check_free, find, free_name, key_in, made_by
 from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
+from chief.squads.shared import shared_dir
 from chief.squads.text import (
     SquadError,
     SquadFullError,
@@ -22,6 +24,8 @@ from chief.squads.text import (
     summary,
 )
 from chief.squads.view import SquadView
+
+logger = logging.getLogger(__name__)
 
 # (channel, thread, text): deliver a message from chief to a session.
 Tell = Callable[[str, str, str], Awaitable[None]]
@@ -95,7 +99,13 @@ class SquadService(SquadView):
             check_free(squads, seat.thread_key)
             self._seats.check_leader(seat)
             await self._seats.fill(seat, model, effort)
-            return await self._store.insert(name, seat.thread_key, seat.made)
+            squad = await self._store.insert(name, seat.thread_key, seat.made)
+        folder = shared_dir(squad.key)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:  # a write there makes it too, or shows the agent why not
+            logger.exception("could not make squad %s's folder %s", name, folder)
+        return squad
 
     async def add(
         self,

@@ -75,10 +75,11 @@ from chief.persistence.session_files import sweep_orphans
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
-from chief.provider.base import Provider
+from chief.provider.base import Provider, ToolCall
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.skills import SkillLibrary, SkillsPoller
+from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
@@ -129,7 +130,12 @@ async def _build_agent_core(
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
-    outright = partial(between_owner_threads, store, audience)
+
+    async def outright(call: ToolCall, context: ToolContext) -> bool:
+        return in_shared_folder(
+            await seat(context.thread_key), call
+        ) or await between_owner_threads(store, audience, call, context)
+
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
