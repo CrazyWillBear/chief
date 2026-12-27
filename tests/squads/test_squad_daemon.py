@@ -435,6 +435,62 @@ async def test_a_stopped_member_makes_no_call_after_a_restart_until_resume(
         assert len(calls_with(second, "WORK-A")) == 2
 
 
+async def test_input_arriving_while_a_stopped_member_finishes_its_tool_is_kept(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(LEADER, leader_turns())
+    provider.route("WORK-A", member_turns("WORK-A"), hold=hold)
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        assert app.peers is not None
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("web", "web:a", "WORK-A"))
+        )
+        await called(provider, "WORK-A")
+        await on_web(app, "/squad stop site")
+        handed_back: list[Message] = []
+        # The web interrupt-send: offered to the running turn, not queued.
+        assert app.dispatcher.try_inject(
+            owner("web", "web:a", "OWNER-MID"), lambda m, _: handed_back.append(m)
+        )
+        await app.peers.router.send("web:lead", "web:a", "PEER-MID")
+        hold.set()
+        await asyncio.wait_for(turn, 5)
+
+        assert len(calls_with(provider, "WORK-A")) == 1
+        assert handed_back == []
+        await heard(app, "web:a", "OWNER-MID")
+        await on_web(app, "/squad resume site")
+        await settled(app, "web:a", "WORK-A done")
+        [_, after] = calls_with(provider, "WORK-A")
+        for note in ("OWNER-MID", "PEER-MID"):
+            assert note in json.dumps(after)
+
+
+async def test_an_idle_stopped_members_held_mail_is_answered_after_a_restart(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(LEADER, leader_turns())
+    provider.route(MEMBER, [text_turn("MAIL answered")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        assert app.peers is not None
+        await on_web(app, "/squad stop site")
+        await app.peers.router.send("web:lead", "web:a", "MAIL-IDLE")
+        left = killed(tmp_path, "dead")
+
+    second = FakeProvider([])
+    second.route(LEADER, leader_turns())
+    second.route(MEMBER, [text_turn("MAIL answered")])
+    async with rebooted(left, sock_path, second) as app:
+        assert calls_with(second, MEMBER) == []
+        await on_web(app, "/squad resume site")
+        await settled(app, "web:a", "MAIL answered")
+        [call] = calls_with(second, MEMBER)
+        assert "MAIL-IDLE" in json.dumps(call)
+
+
 async def test_an_imessage_leader_stops_and_resumes_its_squad_without_a_name(
     tmp_path: Path, sock_path: Path
 ) -> None:
