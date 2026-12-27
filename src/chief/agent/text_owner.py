@@ -29,8 +29,8 @@ TEXT_OWNER_RULE = (
 REMINDER: dict[str, Any] = {
     "role": "user",
     "content": (
-        "The owner received no message, because you haven't called text_owner "
-        "since the last message came in. If that was intended, end your turn again."
+        "The owner got no text about your latest input, because no text_owner call "
+        "has gone through since it arrived. If that was intended, end your turn again."
     ),
     INJECTED_KEY: True,
 }
