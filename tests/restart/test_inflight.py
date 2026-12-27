@@ -291,6 +291,28 @@ async def test_answered_failed_stranger_and_command_messages_are_not_kept(
 # --- the next boot answers them ---------------------------------------------
 
 
+async def test_boot_resumes_a_peer_turn_like_a_system_one(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([])
+    first, _ = make_dispatcher(provider, store, InflightLog(tmp_path))
+    first.track(msg("queued by a peer", "peer", "cli:held"))
+    first.track(msg("started by a peer", "peer", "cli:cut")).started()
+
+    provider.route("queued by a peer", [text_turn("did it")])
+    provider.route(RESUME_NOTE, [text_turn("picking it back up")])
+    reboot = InflightLog(tmp_path)
+    dispatcher, adapter = make_dispatcher(provider, store, reboot)
+    await asyncio.gather(*await boot(dispatcher, reboot))
+
+    assert sorted(adapter.sent) == [
+        ("cli:cut", "picking it back up"),
+        ("cli:held", "did it"),
+    ]
+    assert (await store.load("cli:held"))[0]["sender"] == "peer"
+    assert leftovers(tmp_path) == []
+
+
 async def test_boot_replays_held_messages_and_wakes_cut_off_threads(
     store: MessageStore, tmp_path: Path
 ) -> None:

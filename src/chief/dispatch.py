@@ -9,8 +9,9 @@ approval card would deadlock behind the session lock otherwise); an owner
 message sent as an interrupt is offered to the thread's running turn
 (``try_inject``) instead of queuing behind it; strangers
 are logged and published to the bus but never run a turn, owner messages go on
-the event bus and run a turn. ``system`` senders (monitor/cron wakes) run a
-turn but are never published — that would let monitors trigger themselves.
+the event bus and run a turn. ``system`` senders (monitor/cron wakes) and
+``peer`` ones (the owner's other sessions) run a turn but are never published —
+that would let monitors trigger themselves.
 
 Every completed turn emits one coarse ``tick`` to the observer hub so the
 cockpit can watch a thread it isn't tapped into (other tabs' unread/reorder/
@@ -28,7 +29,7 @@ tool-result frames. Via the public ``tapped()``, it also gets an out-of-turn
 approval card ``gate_surface`` raises (#267); what becomes of a parked call
 arrives through ``deliver_outcome``.
 
-Every owner/system message is recorded in flight (``chief.restart.inflight``)
+Every message that runs a turn is recorded in flight (``chief.restart.inflight``)
 from ``handle`` (or the caller's enqueue) until it is answered, so a process
 death can't lose it; ``replay`` and ``hold`` serve the next boot's resume.
 Mail from another session or a subagent is a saved row instead: ``wake_mail``
@@ -50,7 +51,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from chief.adapters.base import OWNER, SYSTEM, Adapter, Message, Requeue
+from chief.adapters.base import OWNER, SYSTEM, TURN_SENDERS, Adapter, Message, Requeue
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
@@ -231,8 +232,8 @@ class Dispatcher:
         """Record a message the moment chief holds it.
 
         A death before it is answered then can't lose it (see
-        ``chief.restart.inflight``). Only owner and system messages are
-        recorded: a stranger's never runs a turn, so it is never replayed as one.
+        ``chief.restart.inflight``). A stranger's is not
+        recorded: it never runs a turn, so it is never replayed as one.
 
         Args:
             message: The inbound message.
@@ -240,7 +241,7 @@ class Dispatcher:
         Returns:
             The ticket that ends the record; a no-op ticket when none is kept.
         """
-        if self._inflight is None or message.sender not in (OWNER, SYSTEM):
+        if self._inflight is None or message.sender not in TURN_SENDERS:
             return NullTicket()
         return self._inflight.track(
             message.thread_key,
@@ -501,14 +502,14 @@ class Dispatcher:
             message: The recorded message.
             ticket: Its in-flight record.
         """
-        # Only the owner or system is ever recorded, but a record is a file.
-        if message.sender not in (OWNER, SYSTEM):
+        # No stranger is ever recorded, but a record is a file.
+        if message.sender not in TURN_SENDERS:
             logger.warning(
                 "not resuming a %r turn on %s", message.sender, message.thread_key
             )
             ticket.done()
             return
-        if message.sender == SYSTEM and not message.text:
+        if message.sender != OWNER and not message.text:
             # A recorded outcome or mail wake: what it is about is stored (or
             # never was) and the turn it owes never ran; nothing else is ever
             # recorded with no text.
@@ -522,7 +523,7 @@ class Dispatcher:
         if self.resolve_approval(message):
             ticket.done()
             return
-        if message.sender not in (OWNER, SYSTEM):
+        if message.sender not in TURN_SENDERS:
             if self._strangers is not None:
                 await self._strangers.log(message)
             # Published (never dispatched) so monitors can implement notify
