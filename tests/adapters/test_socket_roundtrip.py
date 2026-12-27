@@ -162,7 +162,9 @@ async def test_send_once_read_timeout_raises_connection_error(
         await asyncio.sleep(5)
 
     async with unix_server(silent, sock_path):
-        with pytest.raises(ConnectionError, match="silent"):
+        with pytest.raises(
+            ConnectionError, match="stopped waiting; the turn may still be running"
+        ):
             await send_once(str(sock_path), "t", "hi", read_timeout=0.05)
 
 

@@ -112,7 +112,8 @@ async def send_once(
                 line = await asyncio.wait_for(reader.readline(), timeout=read_timeout)
             except TimeoutError as exc:
                 raise ConnectionError(
-                    f"daemon silent for {read_timeout:.0f}s — giving up"
+                    f"daemon silent for {read_timeout:.0f}s — stopped waiting; "
+                    "the turn may still be running"
                 ) from exc
             if not line:
                 raise ConnectionError("daemon closed the connection before replying")
