@@ -36,6 +36,15 @@ from chief.tools.shell.frame import (
 _CWD_TIMEOUT_SECONDS = 5.0
 
 
+def _identity(folder: str) -> tuple[int, int] | None:
+    """Tell a folder from another made later at its path; None if there is none."""
+    try:
+        found = os.stat(folder)
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
 class _Shell:
     """One thread's persistent shell subprocess, driven over its stdin pipe."""
 
@@ -43,11 +52,14 @@ class _Shell:
         self._argv = argv
         self._sentinel = sentinel
         self._workdir = workdir
+        #: The start dir a live shell was spawned in.
+        self._started_in: tuple[int, int] | None = None
         self._proc: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
 
     async def _ensure(self) -> asyncio.subprocess.Process:
         if self._proc is None or self._proc.returncode is not None:
+            self._started_in = _identity(self._workdir)
             # Full env inheritance is deliberate (host-native, owner-accepted).
             self._proc = await asyncio.create_subprocess_exec(
                 *self._argv,
@@ -72,9 +84,13 @@ class _Shell:
         return await self._locked(command, timeout, output_limit)
 
     async def move(self, workdir: str) -> None:
-        """Start in ``workdir`` from now on, ending a shell that started elsewhere."""
+        """Start in ``workdir`` from now on, ending a shell that started elsewhere.
+
+        A folder removed and made again at the same path counts as elsewhere: the
+        old shell would be left in the one that is gone.
+        """
         async with self._lock:
-            if workdir != self._workdir:
+            if workdir != self._workdir or _identity(workdir) != self._started_in:
                 await self._terminate()
                 self._workdir = workdir
 
@@ -249,7 +265,8 @@ class ShellHost:
             network_cwd: Run instead in a one-shot shell with a network, starting
                 in this directory; the thread's shell is left alone.
             start: Existing directory the thread's shell starts in; None for the
-                host's. A live shell that started elsewhere is replaced.
+                host's. A live shell that started elsewhere, or in a folder since
+                remade at that path, is replaced.
 
         Returns:
             The captured output and exit code.

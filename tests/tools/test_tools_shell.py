@@ -534,6 +534,30 @@ async def test_a_shell_starts_in_its_threads_own_folder(tmp_path: Path) -> None:
         await service.aclose()
 
 
+@pytest.mark.parametrize("asks_first", [False, True])
+async def test_a_folder_remade_at_the_same_path_gets_a_new_shell(
+    tmp_path: Path, asks_first: bool
+) -> None:
+    own = tmp_path.resolve() / "own"
+
+    async def start_dir(thread_key: str) -> Path | None:
+        return own
+
+    service = ShellService(str(tmp_path), 5.0, 10_000, start_dir=start_dir)
+    own.mkdir()
+    try:
+        await service.run("a", "KEPT=yes")
+        assert (await service.run("a", "echo $KEPT"))["stdout"] == "yes"
+        own.rmdir()
+        own.mkdir()
+        (own / "new.txt").touch()
+        if asks_first:
+            assert await service.cwd("a") == str(own)
+        assert (await service.run("a", "ls"))["stdout"] == "new.txt"
+    finally:
+        await service.aclose()
+
+
 async def test_subagents_get_a_shell_per_parent_with_a_folder(tmp_path: Path) -> None:
     async def start_dir(thread_key: str) -> Path | None:
         return tmp_path if thread_key == "a" else None

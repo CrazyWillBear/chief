@@ -697,8 +697,8 @@ ignored files go with it. Code never merges or pushes. The git itself is in
 refused. A repo may not overlap chief's code, the instance or a blocked path. A repo
 can be changed but not cleared.
 
-`ShellService.start_dir` asks `worktree` on every call. A shell whose start dir changed
-is replaced, losing its variables and jobs. Subagents of a member with a worktree share
+`ShellService.start_dir` asks `worktree` on every call. A shell whose start dir changed,
+or was removed and made again at the same path, is replaced, losing its variables and jobs. Subagents of a member with a worktree share
 one shell that starts there; all others share the `default` one. The leader's shell stays
 put, and its prompt gives the path. A member's file tools may write in its own worktree
 with no card ([SECURITY.md](./SECURITY.md)).

@@ -859,7 +859,8 @@ does not keep the model out, so two mechanisms do:
 - **Squad git is boxed** (`squads/repo_git.py`): a squad's repo has its own config,
   filters and hooks, which members can edit, so every git command the daemon runs there
   goes through the shell's offline sandbox, with hooks and fsmonitor off. With no
-  working sandbox it does not run at all.
+  working sandbox it does not run at all. What it prints is capped (git is killed past
+  4 MB), and an error repeats only the last 500 characters, framed as untrusted.
 - **The instance git is boxed** (`GitBox`, `tools/shell/sandbox.py`): it works
   on files the shell can swap under it, so it runs inside the shell's sandbox.
   `secrets/` and the blocked paths are hidden, there is no network and the

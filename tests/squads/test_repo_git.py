@@ -217,6 +217,21 @@ def test_a_checkout_that_hangs_leaves_nothing_behind(
     assert git(repo, "worktree", "list").count("\n") == 0
 
 
+def test_a_filter_that_floods_is_cut_off(
+    tmp_path: Path, repo: Path, boxed: RepoGit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repo_git, "_TIMEOUT_SECONDS", 10.0)
+    (repo / ".gitattributes").write_text("*.txt filter=loud\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "attributes")
+    loud = "head -c 20000000 /dev/zero >&2; sleep 1000"
+    git(repo, "config", "filter.loud.smudge", loud)
+    with pytest.raises(SquadError, match="printed over"):
+        boxed.add(repo, tmp_path / "w" / "a", BRANCH)
+    assert not (tmp_path / "w" / "a").exists()
+    assert not boxed.has_branch(repo, BRANCH)
+
+
 def test_a_failed_add_leaves_a_folder_it_did_not_make(
     tmp_path: Path, repo: Path, boxed: RepoGit
 ) -> None:
