@@ -107,7 +107,7 @@ class Modes:
         chosen = self.squads.get(seat.key)
         return self.squads_on if chosen is None else chosen
 
-    def adopt(self, seat: SquadSeat, origin: SquadSeat | None = None) -> None:
+    def adopt(self, seat: SquadSeat) -> None:
         """Start a squad not seen before on the setting of the chat it came from.
 
         That is the chat whose session made it, else its leader's. Only once: a
@@ -115,19 +115,11 @@ class Modes:
 
         Args:
             seat: The squad.
-            origin: The squad the chat it came from leads, whose setting is the one
-                in force there; None when it leads none.
         """
         if seat.key in self.squads:
             return
-        chosen = self._pin(seat)
-        if origin is not None:
-            chosen = self.squads.get(origin.key, self._pin(origin))
-        self.squads[seat.key] = chosen
+        self.squads[seat.key] = self.sessions.get(seat.origin or seat.leader)
         self.save()
-
-    def _pin(self, seat: SquadSeat) -> bool | None:
-        return self.sessions.get(seat.origin or seat.leader)
 
     def save(self) -> None:
         """Write the modes back to disk."""
@@ -291,9 +283,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
             modes.squads[seat.key] = False
             modes.save()
         else:
-            origin = await context.squads.seat(seat.origin) if seat.origin else None
-            leads = origin is not None and origin.leader == seat.origin
-            modes.adopt(seat, origin if leads else None)
+            modes.adopt(seat)
         return seat
 
     @hooks.covers

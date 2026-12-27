@@ -395,12 +395,11 @@ class Site:
     def __init__(self) -> None:
         self.seat = SquadSeat("1@then", "site", "web:lead")
         self.threads = {"web:lead", "web:a"}
-        self.others: dict[str, SquadSeat] = {}
         self.told: list[dict[str, Any]] = []
         self.facts = SquadFacts(self._seat, self._instructions)
 
     async def _seat(self, thread: str) -> SquadSeat | None:
-        return self.seat if thread in self.threads else self.others.get(thread)
+        return self.seat if thread in self.threads else None
 
     async def _instructions(self, thread: str, limit: int) -> list[dict[str, Any]]:
         return self.told[-limit:]
@@ -545,30 +544,6 @@ async def test_a_squad_made_from_a_chat_with_no_pin_follows_the_squad_default(
     site.seat = SquadSeat("1@then", "site", "web:lead", origin="web:chat")
     registry, _ = wire(tmp_path, [], squads=site.facts)
     assert await covers(registry, "web:a")
-
-
-@pytest.mark.parametrize(("pin", "theirs"), [("on", "off"), ("off", "on")])
-async def test_a_squad_made_by_another_squads_leader_starts_on_that_squads_setting(
-    tmp_path: Path, pin: str, theirs: str
-) -> None:
-    site = Site()
-    site.seat = SquadSeat("2@then", "site", "web:lead", origin="web:chat")
-    registry, _ = wire(tmp_path, [], squads=site.facts)
-    await command(registry, "auto-mode-this-session", pin, "web:chat")
-    site.others["web:chat"] = SquadSeat("1@then", "shop", "web:chat")
-    await command(registry, "auto-mode-this-session", theirs, "web:chat")
-    assert await covers(registry, "web:a") is (theirs == "on")
-
-
-async def test_a_squad_made_by_the_leader_of_one_not_seen_yet_starts_on_its_pin(
-    tmp_path: Path,
-) -> None:
-    site = Site()
-    site.seat = SquadSeat("2@then", "site", "web:lead", origin="web:chat")
-    registry, _ = wire(tmp_path, [], squads=site.facts)
-    await command(registry, "auto-mode-this-session", "off", "web:chat")
-    site.others["web:chat"] = SquadSeat("1@then", "shop", "web:chat")
-    assert not await covers(registry, "web:a")
 
 
 @pytest.mark.parametrize("pinned", ["web:lead", "web:a"])

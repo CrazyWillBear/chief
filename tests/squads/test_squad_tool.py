@@ -135,6 +135,27 @@ async def test_lead_self_makes_the_caller_the_leader_and_takes_no_message(
         assert await state(app) == {"site": ("web:main", [])}
 
 
+@pytest.mark.parametrize("caller", ["web:lead", "web:a"])
+async def test_a_session_in_a_squad_cannot_create_another(
+    tmp_path: Path, sock_path: Path, caller: str
+) -> None:
+    create = {"action": "create", "name": "shop"}
+    provider = FakeProvider(
+        [
+            tool_turn("squad", {**create, "message": "SHOP-GO"}),
+            tool_turn("squad", {**create, "lead_self": True}),
+            text_turn("refused"),
+        ]
+    )
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        before = await threads(app)
+        await wake(app, caller, "MORE-GO")
+        refused = "error: this session is already in squad site"
+        assert await results(app, caller) == [refused, refused]
+        assert await state(app) == {"site": ("web:lead", ["web:a"])}
+        assert await threads(app) == before
+
+
 async def test_a_leader_recruits_two_members_and_each_runs_its_first_message(
     tmp_path: Path, sock_path: Path
 ) -> None:
