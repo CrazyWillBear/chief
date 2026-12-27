@@ -182,10 +182,6 @@ async def _daemon_up(
         return booted[-1]
 
     monkeypatch.setattr(boot_app, "build_app", build_with_fake)
-    monkeypatch.setattr(
-        "chief.boot.hooks.session_start_notice",
-        lambda repo_dir, *, source, status_path: _notice([], repo_dir, status_path),
-    )
     monkeypatch.setattr(entrypoint, "old_layout_note", lambda repo_dir: None)
     monkeypatch.setattr(AppStatus, "should_exit", False)
     reported = asyncio.Event()

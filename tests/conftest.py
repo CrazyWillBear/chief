@@ -85,6 +85,23 @@ def _isolate_update_marker(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_update_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep booted apps off the real update check: no git fetch, no notice.
+
+    A newer release on the origin would add a ``<hook source="core">`` message to
+    whichever session is running, which no boot test is about. Tests that call
+    ``chief.install.updatecheck`` directly still get the real function.
+    """
+
+    async def no_notice(turn: object) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "chief.boot.hooks.session_start_notice", lambda *args, **kwargs: no_notice
+    )
+
+
+@pytest.fixture(autouse=True)
 def _unpin_programs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Undo the safe-program lookup a test booting ``amain`` arms process-wide."""
     monkeypatch.setattr("chief.safebin._pinned", None)
