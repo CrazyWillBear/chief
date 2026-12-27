@@ -207,3 +207,22 @@ async def remove_member(squads: SquadService, squad: Squad, key: str) -> str:
             "left, so it is deleted"
         )
     return f"removed {short_name(key)} from squad {squad.name}"
+
+
+async def check_unchanged(
+    squads: SquadView, context: ToolContext, squad: Squad
+) -> None:
+    """Refuse when the squad or the caller's place in it moved during a card.
+
+    Args:
+        squads: Holds the squads.
+        context: The calling session.
+        squad: The squad as the card showed it.
+
+    Raises:
+        SquadError: If it did.
+    """
+    if squad_of(await squads.all(), context.thread_key) != squad:
+        raise SquadError(
+            f"squad {squad.name} changed while the owner decided; nothing was changed"
+        )
