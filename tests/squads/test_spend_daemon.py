@@ -26,6 +26,7 @@ from tests.squads.test_squad_daemon import (
     wakes_done,
 )
 from tests.squads.test_squad_tool import answer, next_card, open_cards, results, turn
+from tests.subagents.test_subagents_async import AGENT_MD, SPAWN_PASSES, SUB_PROMPT
 
 REMOVE_B = {"action": "remove", "name": "site", "session": "b"}
 
@@ -47,21 +48,49 @@ async def alerts(app: App) -> list[str]:
     return [str(m["content"]) for m in messages if "reached its" in str(m["content"])]
 
 
-async def test_a_members_turn_and_the_leaders_woken_turn_both_count(
+async def test_member_subagent_and_woken_leader_calls_count_but_owner_chat_does_not(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([])
-    provider.route(LEADER, [costed(0.10, "leader ok") for _ in range(3)])
-    provider.route("WORK-A", [costed(0.25, "WORK-A done")])
-    async with squad_of_two(tmp_path, sock_path, provider) as app:
-        await app.dispatcher.handle(from_chief("web:a", "WORK-A"))
+    provider.route(
+        LEADER,
+        [costed(5.00, "talked"), *[costed(0.10, "leader ok") for _ in range(3)]],
+    )
+    provider.route(SUB_PROMPT, [costed(1.00, "found it")])
+    provider.route(
+        "SPAWN-WORK",
+        [
+            costed(
+                0.25,
+                "",
+                ToolCall(
+                    id="s1",
+                    name="spawn_agent",
+                    arguments={
+                        "name": "researcher",
+                        "task": "dig into it",
+                        "wait": True,
+                    },
+                ),
+            ),
+            costed(0.25, "done"),
+        ],
+    )
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "researcher.md").write_text(AGENT_MD)
+    async with squad_of_two(
+        tmp_path, sock_path, provider, agents_dir=agents, **SPAWN_PASSES
+    ) as app:
+        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-TALK"))
+        await app.dispatcher.handle(from_chief("web:a", "SPAWN-WORK"))
         assert await on_web(app, "/squad stop site") == (
             "squad site stopped; its members are held until /squad resume"
         )
         await heard(app, "web:lead", "was stopped")
         await wakes_done(app)
         assert await on_web(app, "/squad list") == (
-            "squad site (stopped): led by lead; members: a; spent $0.35, no limit"
+            "squad site (stopped): led by lead; members: a; spent $1.60, no limit"
         )
 
 
