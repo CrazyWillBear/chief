@@ -13,7 +13,8 @@ or a ``shell.blocked_paths`` dir comes back through read_file or edit_file —
 the same paths the shell sandbox hides. The check is by file identity
 (device + inode), not path text, so symlinks, ``..``, a different letter case
 on macOS, firmlinks, and hardlinks all land on the refusal. write_file may
-still store a new secret there.
+still store a new secret there. A ``sealed`` folder (auto mode's decision
+records) is refused to all three.
 
 The tools follow no symlink when they open a file (``nofollow``): the gate
 (``CoreRules.pin``) and ``read_file`` resolve the path first, so the file that
@@ -141,7 +142,10 @@ def _write(target: Path, content: str) -> None:
 
 
 def register_file_tools(
-    registry: ToolRegistry, root: Path, blocked: Sequence[Path] = ()
+    registry: ToolRegistry,
+    root: Path,
+    blocked: Sequence[Path] = (),
+    sealed: Sequence[Path] = (),
 ) -> None:
     """Register read_file (read-only) and write_file/edit_file.
 
@@ -151,6 +155,7 @@ def register_file_tools(
         registry: The registry to add the tools to.
         root: Directory relative paths resolve against.
         blocked: Directories refused like ``secrets/`` (``shell.blocked_paths``).
+        sealed: Directories no tool reads or writes.
     """
     hidden = (root / "secrets", *blocked)
 
@@ -158,12 +163,16 @@ def register_file_tools(
         p = Path(path)
         return p if p.is_absolute() else root / p
 
-    def refused(path: str) -> str:
-        return f"error: {path} is in secrets/ or a blocked path; you may not read it"
+    def refused(path: str, verb: str = "read") -> str:
+        return f"error: {path} is in secrets/ or a blocked path; you may not {verb} it"
+
+    # Not part of ``hidden``: its hardlink scan would stat every file in them.
+    def unreadable(target: Path) -> bool:
+        return is_within(target, sealed) or _is_hidden(target, hidden)
 
     async def read_file(path: str) -> str:
         target = real_path(resolve(path))
-        if _is_hidden(target, hidden):
+        if unreadable(target):
             return refused(path)
         if not target.is_file():
             return f"error: no such file: {path}"
@@ -174,6 +183,8 @@ def register_file_tools(
 
     async def write_file(path: str, content: str) -> str:
         target = resolve(path)
+        if is_within(target, sealed):
+            return refused(path, "write")
         try:
             _write(target, content)
         except OSError as exc:
@@ -182,7 +193,7 @@ def register_file_tools(
 
     async def edit_file(path: str, old: str, new: str) -> str:
         target = resolve(path)
-        if _is_hidden(target, hidden):
+        if unreadable(target):
             return refused(path)
         if not target.is_file():
             return f"error: no such file: {path}"

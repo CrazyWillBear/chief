@@ -1,13 +1,13 @@
 """Assemble chief's default native toolset onto a ToolRegistry.
 
 One place wires every in-process tool the agent gets at boot: the
-self-management tools (``session``/``switch_model``/``end_turn_silent``/
-``monitor``/``schedule``), the
+self-management tools (``session``/``switch_model``/``monitor``/``schedule``), the
 file tools (``read_file``/``write_file``/``edit_file``), the host
 ``shell``, ``restart``, ``update``, skills, and subagent spawn. Package discovery
 is the ``chief-pkg`` CLI run through ``shell`` and install is document-driven, so
 neither is its own native tool. Channel- and capability-specific tools arrive later
-as package-registered tools; this is only the always-on core set.
+as package-registered tools, and ``text_owner`` is registered in ``boot/app.py``,
+beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -16,7 +16,6 @@ from pathlib import Path
 from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
 from chief.agent.session_tools import register_session_tools
-from chief.agent.silent_tool import register_end_turn_silent_tool
 from chief.agent.squad_link import SquadLink
 from chief.approval_tools import (
     CardOutcomes,
@@ -53,7 +52,7 @@ from chief.tools.shell.service import ShellGuard, ShellService, register_shell_t
 
 
 async def build_shell(
-    config: Config, root: Path, read_only: Sequence[Path]
+    config: Config, root: Path, read_only: Sequence[Path], sealed: Sequence[Path]
 ) -> tuple[tuple[Path, ...], Sandbox, ShellService]:
     """Probe the shell sandbox and build the shell service on it.
 
@@ -61,6 +60,7 @@ async def build_shell(
         config: Supplies the shell settings and the owner socket path.
         root: The instance dir; its ``secrets/`` is always hidden.
         read_only: What the shell may not change (``boot/walls.py``).
+        sealed: Folders hidden from it like the blocked paths.
 
     Returns:
         The blocked dirs (the file tools refuse them too), the sandbox, and
@@ -75,7 +75,7 @@ async def build_shell(
     socket.touch()
     sandbox = await probe_sandbox(
         root / "secrets",
-        blocked,
+        (*blocked, *sealed),
         sockets=(socket,),
         strip_env=SECRET_ENV_NAMES,
         enabled=config.shell_sandbox,
@@ -122,6 +122,7 @@ def register_native_tools(
     tool_profiles: Mapping[str, ToolProfile],
     shell_guards: Sequence[ShellGuard] = (),
     blocked: Sequence[Path] = (),
+    sealed: Sequence[Path] = (),
     model_aliases: frozenset[str] = frozenset(),
     ask: AskApproval | None = None,
     approvals: ApprovalBroker | None = None,
@@ -148,6 +149,7 @@ def register_native_tools(
         root: Repo root the file tools resolve relative paths against.
         tool_profiles: Configured ``tool_profiles`` for ``spawn_agent``.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
+        sealed: Folders the file tools neither read nor write.
         shell_guards: Guards the ``shell`` tool consults.
         model_aliases: Configured ``provider_aliases`` keys that
             ``switch_model``, ``session`` and ``spawn_agent``'s ``model``
@@ -175,14 +177,13 @@ def register_native_tools(
         ask=ask,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
-    register_end_turn_silent_tool(registry)
 
     def squads() -> SquadLink:
         return manager.squads  # attached after the tools are registered
 
     register_monitor_tools(registry, monitor_service, squads)
     register_cron_tools(registry, cron_service, ask=ask, squads=squads)
-    register_file_tools(registry, root, blocked)
+    register_file_tools(registry, root, blocked, sealed)
     register_shell_tool(registry, shell_service, guards=shell_guards, network=network)
     register_restart_tool(registry, restart_request, audit)
     register_update_tool(

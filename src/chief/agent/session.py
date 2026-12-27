@@ -24,6 +24,7 @@ from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
+from chief.agent.text_owner import TEXT_OWNER_RULE
 from chief.agent.timestamps import user_message
 from chief.agent.turn_budget import (
     BUDGET_STOP_TEXT,
@@ -123,6 +124,7 @@ class Session:
         stop_text: Callable[[], Awaitable[str | None]] | None = None,
         charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
         on_activity: Callable[[], None] | None = None,
+        text_owner: bool = False,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -179,6 +181,8 @@ class Session:
                 from then on.
             on_activity: Called whenever the session starts a turn, or starts or
                 ends a tool call, so a page showing it can be refreshed.
+            text_owner: Only the ``text_owner`` tool reaches the owner on this
+                thread; the prompt says so and the loop reminds a silent turn.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -189,6 +193,7 @@ class Session:
         self._stop_text = stop_text or never_stopped
         self._charged_to = charged_to or never_charged
         self.effort = effort
+        self._text_owner = text_owner
         self._provider = provider
         self._tools = tools
         self._store = store
@@ -556,7 +561,7 @@ class Session:
                 await self._commit(opening)
             if ticket is not None:
                 ticket.started()
-            return TurnResult(text=held)
+            return TurnResult(text=held, from_host=True)
         model = self.model
         status = await self._budget.status() if self._budget else None
         if status is not None and status.state is BudgetState.EXHAUSTED:
@@ -633,6 +638,7 @@ class Session:
                 on_usage=self._on_usage(spend, woken_by),
                 effort=self.effort,
                 undelivered=unstreamed(self._origin_channel),
+                text_owner=self._text_owner,
             )
         except BaseException:
             # A provider/network raise mid-turn must not orphan the turn: the
@@ -644,9 +650,9 @@ class Session:
             self._messages.extend([*persisted, *transcript[baseline:]])
             raise
         if spend.stop() and not result.text:
-            result = replace(result, text=BUDGET_STOP_TEXT)
-        elif not result.text and not result.silent:
-            result = replace(result, text=await self._stop_text() or "")
+            result = replace(result, text=BUDGET_STOP_TEXT, from_host=True)
+        elif not result.text and (held := await self._stop_text()):
+            result = replace(result, text=held, from_host=True)
         new_messages = [*persisted, *transcript[baseline:]]
         self._messages.extend(new_messages)
         if result.last_prompt_tokens:
@@ -746,13 +752,15 @@ class Session:
         )
 
     def _base_system(self) -> str:
-        """Add the thread's origin channel and instructions path to the base prompt."""
+        """Add what is true of this thread alone to the base prompt."""
         prompt = self._system_prompt
         if self._origin_channel:
             prompt = (
                 f"{prompt}\n\nYou are talking with the owner over "
                 f"the '{self._origin_channel}' channel."
             )
+        if self._text_owner:
+            prompt = f"{prompt} {TEXT_OWNER_RULE}"
         # Named even before the file exists, so the agent knows where to write.
         if self._session_instructions_path:
             prompt = (

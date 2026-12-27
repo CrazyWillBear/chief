@@ -9,6 +9,7 @@ import pytest
 from chief import instance_git, instance_repo
 from chief.boot.walls import prepare_read_only
 from chief.config import Config
+from chief.decision_records import DECISIONS_DIR
 from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_git import InstanceHistory
@@ -46,6 +47,17 @@ async def test_ensure_creates_repo_and_one_baseline(
     assert count(tmp_path) == 1
     await history.ensure()
     assert count(tmp_path) == 1
+
+
+async def test_auto_modes_decision_records_are_never_committed(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, f"{DECISIONS_DIR}/one.json", "what was said")
+    write(tmp_path, "data/hooks/auto-tool-approval/modes.json")
+    await history.commit_turn("t", "one")
+    tracked = git(tmp_path, "ls-files").splitlines()
+    assert "data/hooks/auto-tool-approval/modes.json" in tracked
+    assert not any(name.startswith(DECISIONS_DIR) for name in tracked)
 
 
 async def test_ensure_appends_to_an_existing_exclude_file(tmp_path: Path) -> None:
@@ -231,6 +243,38 @@ async def test_rollback_restores_nothing_it_could_not_save(
     write(tmp_path, ".git/chief-index.lock", "")
     assert (await history.rollback(sha)).startswith("error: ")
     assert (tmp_path / "notes.md").read_text() == "unsaved"
+
+
+@pytest.mark.parametrize("how", ["exits 1", "times out"])
+@pytest.mark.parametrize("step", ["restore", "reset"])
+async def test_a_rollback_git_cannot_finish_says_so_and_loses_no_edit(
+    tmp_path: Path,
+    history: InstanceHistory,
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
+    how: str,
+) -> None:
+    write(tmp_path, "notes.md", "v1")
+    await history.commit_turn("t1", "one")
+    write(tmp_path, "notes.md", "v2")
+    sha = await history.commit_turn("t1", "two")
+    assert sha
+    write(tmp_path, "notes.md", "unsaved")
+
+    def failing(root: Path, *args: str, **kwargs: Any) -> Any:
+        if args[0] != step:
+            return run_git(root, *args, **kwargs)
+        if how == "times out":
+            raise subprocess.TimeoutExpired(args, 1)
+        return subprocess.CompletedProcess(args, 1, "", "no space left on device")
+
+    monkeypatch.setattr("chief.instance_git.run_git", failing)
+    assert (await history.rollback(sha)).startswith("error: ")
+    monkeypatch.undo()
+    # The edit was committed before anything was restored over it.
+    assert git(tmp_path, "show", "HEAD:notes.md") == "unsaved"
+    assert not (await history.rollback(sha)).startswith("error: ")
+    assert (tmp_path / "notes.md").read_text() == "v1"
 
 
 async def test_rollback_refuses_bad_input(history: InstanceHistory) -> None:

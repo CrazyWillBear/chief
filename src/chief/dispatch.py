@@ -45,6 +45,10 @@ peer, monitor, cron, or the owner typing from the web); its notice goes to the
 owner's surfaces instead (``set_owner_notice``). The hub frames still
 fire, so the cockpit (always the owner) sees the turn. And only an owner's
 message ever answers an approval card.
+
+On the owner's own iMessage threads the model's words are not sent either: only
+its ``text_owner`` calls reach the phone. Their frames say ``unsent``. What chief
+itself writes (errors, refusals, notices, command answers) still goes out.
 """
 
 import asyncio
@@ -58,6 +62,7 @@ from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
 from chief.agent.session import Session
+from chief.agent.text_owner import only_text_owner
 from chief.approvals import ApprovalBroker
 from chief.bus import Event, EventBus
 from chief.hub import ObserverHub
@@ -739,6 +744,9 @@ class Dispatcher:
         tk = message.thread_key
         # Absolute: ignores the sender, so owner-from-web is quiet here too.
         quiet = not self._audience(message.channel, tk)
+        unsent = only_text_owner(message.channel, tk, self._audience)
+        speaks = not quiet and not unsent  # the model's words go out as they come
+        mark = {"unsent": True} if unsent else {}
         policy = await self._policy(message.channel, tk)
         # Web turns stream their own delta (adapter); for every other channel
         # tapped() re-checks the live subscription at emit time.
@@ -754,18 +762,18 @@ class Dispatcher:
             self.tapped(tk, {"type": "inbound", "thread": tk, "text": text})
 
         async def on_delta(text: str) -> None:
-            if not quiet:
+            if speaks:
                 await adapter.send_delta(tk, text)
             if non_web and (frame := delta_frame(policy, tk, text)):
-                self.tapped(tk, frame)
+                self.tapped(tk, {**frame, **mark})
 
         async def on_interim(text: str) -> None:
             # An answer an injected message overtook still reaches the owner
-            # (the cockpit only, on a quiet thread).
-            if not quiet:
+            # (the cockpit only, where the model's words are not sent).
+            if speaks:
                 await adapter.send(tk, text)
             if non_web:
-                self.tapped(tk, {"type": "final", "thread": tk, "text": text})
+                self.tapped(tk, {"type": "final", "thread": tk, "text": text, **mark})
 
         async def on_tool(call: ToolCall) -> None:
             # Web turns get tool ticks too — the WebAdapter never emits them.
@@ -838,15 +846,14 @@ class Dispatcher:
             return False
         await self._stopped(tk, result.text, False)
         if not quiet:
-            if not result.silent:
+            if speaks or result.from_host:
                 await adapter.send(tk, result.text)
             if result.notice:
                 await adapter.send(tk, result.notice)
         elif result.notice and self._owner_notice is not None:
             # Every notice is the owner's, and a quiet thread can't carry it.
             await self._owner_notice(f"thread {tk}: {result.notice}")
-        # The cockpit shows what happened instead of an empty bubble.
-        self._turn_end(message, "(no reply sent)" if result.silent else result.text)
+        self._turn_end(message, result.text, unsent and not result.from_host)
         return True
 
     async def _stopped(self, thread_key: str, text: str, failed: bool) -> None:
@@ -879,12 +886,13 @@ class Dispatcher:
         if self._hub is not None and self._hub.is_watched(thread_key):
             self._hub.to_watchers(thread_key, frame)
 
-    def _turn_end(self, message: Message, reply: str) -> None:
+    def _turn_end(self, message: Message, reply: str, unsent: bool = False) -> None:
         # Every completed turn emits the coarse tick; only non-web threads also
         # get the tapped rich `final` (web turns stream theirs via WebAdapter).
         if self._hub is None:
             return
         tk = message.thread_key
         if message.channel != WEB_CHANNEL:
-            self.tapped(tk, {"type": "final", "thread": tk, "text": reply})
+            mark = {"unsent": True} if unsent else {}
+            self.tapped(tk, {"type": "final", "thread": tk, "text": reply, **mark})
         self._hub.tick(tk, message.channel, reply[:PREVIEW_CHARS])

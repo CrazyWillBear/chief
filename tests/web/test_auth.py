@@ -44,6 +44,7 @@ def test_rotating_secret_logs_everyone_out() -> None:
 def test_no_password_never_authes() -> None:
     auth = Auth("", "server-secret")
     assert not auth.enabled
+    assert not auth.check_password("")  # the blank form matches the blank setting
     assert auth.cookie_value() == ""
     assert not auth.is_authed(request_with_cookie(""))
 

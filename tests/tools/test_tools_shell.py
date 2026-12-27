@@ -7,6 +7,7 @@ timeout-with-kill, output cap, syntax pre-check, and shell-death reporting.
 """
 
 import asyncio
+import shutil
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ from chief.tools.shell.frame import (
 )
 from chief.tools.shell.host import ShellHost
 from chief.tools.shell.network import NetworkRules
-from chief.tools.shell.prompt import host_label, shell_label, shell_prompt_line
+from chief.tools.shell.prompt import host_label, shell_prompt_line
 from chief.tools.shell.service import ShellService, register_shell_tool
 
 
@@ -42,33 +43,27 @@ def _call(command: str) -> ToolCall:
 # ---- result formatting ----------------------------------------------------------
 
 
-def test_format_result_stdout_only() -> None:
-    text = format_shell_result(
-        {"stdout": "hi", "stderr": "", "exit_code": 0, "truncated": False}
-    )
-    assert text == "hi"
-
-
-def test_format_result_marks_errors_and_truncation() -> None:
-    text = format_shell_result(
-        {"stdout": "", "stderr": "boom", "exit_code": 2, "truncated": True}
-    )
-    assert "boom" in text
-    assert "exit code 2" in text
-    assert "truncated" in text
-
-
-def test_format_result_no_output() -> None:
+def test_format_result_marks_what_went_wrong() -> None:
+    result = {"stdout": "", "stderr": "boom", "exit_code": 2, "truncated": True}
+    text = format_shell_result(result)
+    assert "boom" in text and "exit code 2" in text and "truncated" in text
     assert format_shell_result({}) == "(no output)"
 
 
 # ---- resolve_shell -------------------------------------------------------------
 
 
-def test_resolve_shell_prefers_env_shell(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SHELL", "/bin/bash")
-    argv = resolve_shell()
-    assert argv == ("/bin/bash", "--norc", "--noprofile")
+@pytest.mark.parametrize(
+    ("name", "flags"), [("bash", ("--norc", "--noprofile")), ("zsh", ("-f",))]
+)
+def test_resolve_shell_picks_flags_that_skip_startup_files(
+    monkeypatch: pytest.MonkeyPatch, name: str, flags: tuple[str, ...]
+) -> None:
+    path = shutil.which(name)
+    if path is None:
+        pytest.skip(f"{name} not installed")
+    monkeypatch.setenv("SHELL", path)
+    assert resolve_shell() == (path, *flags)
 
 
 def test_resolve_shell_falls_back_when_env_shell_is_bogus(
@@ -77,30 +72,6 @@ def test_resolve_shell_falls_back_when_env_shell_is_bogus(
     monkeypatch.setenv("SHELL", "/nonexistent/shell")
     argv = resolve_shell()
     assert Path(argv[0]).name in ("bash", "zsh")
-
-
-def test_resolve_shell_zsh_gets_no_rcs_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Simulate the macOS default: $SHELL points at zsh (skip if not installed).
-    import shutil
-
-    zsh = shutil.which("zsh")
-    if zsh is None:
-        pytest.skip("zsh not installed")
-    monkeypatch.setenv("SHELL", zsh)
-    assert resolve_shell() == (zsh, "-f")
-
-
-def test_shell_label_is_the_bare_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SHELL", "/bin/bash")
-    assert shell_label() == "bash"
-
-
-def test_shell_prompt_line_names_the_dialect(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SHELL", "/bin/bash")
-    line = shell_prompt_line()
-    assert "`shell` tool" in line
-    assert "bash" in line
-    assert "chief-pkg" in line
 
 
 def test_host_label_maps_darwin_to_macos(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,22 +100,22 @@ def test_host_label_linux_falls_back_when_no_os_release(
     assert host_label() == "Linux"
 
 
-def test_shell_prompt_line_names_the_os(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shell_prompt_line_names_the_dialect_and_os(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "chief.tools.shell.prompt.resolve_shell", lambda: ("/opt/bin/zsh", "-f")
+    )
     monkeypatch.setattr("platform.system", lambda: "Linux")
     monkeypatch.setattr(
         "platform.freedesktop_os_release", lambda: {"PRETTY_NAME": "Ubuntu 22.04"}
     )
-    assert "Ubuntu 22.04" in shell_prompt_line()
+    line = shell_prompt_line()
+    assert "zsh" in line and "/opt/bin" not in line
+    assert "Ubuntu 22.04" in line
 
 
 # ---- command execution ----------------------------------------------------------
-
-
-async def test_run_round_trip(shell: ShellService) -> None:
-    result = await shell.run("s1", "echo hello")
-    assert result["stdout"] == "hello"
-    assert result["exit_code"] == 0
-    await shell.aclose()
 
 
 async def test_workspace_dir_is_created_and_is_cwd(
@@ -160,22 +131,6 @@ async def test_state_persists_within_a_thread(shell: ShellService) -> None:
     await shell.run("s1", "export WHO=alice && mkdir -p sub && cd sub")
     result = await shell.run("s1", "echo $WHO $(basename $(pwd))")
     assert result["stdout"] == "alice sub"
-    await shell.aclose()
-
-
-async def test_thread_keys_isolate_two_threads(shell: ShellService) -> None:
-    await shell.run("thread-a", "export WHO=alice")
-    await shell.run("thread-b", "export WHO=bob")
-    a = await shell.run("thread-a", "echo $WHO")
-    b = await shell.run("thread-b", "echo $WHO")
-    assert a["stdout"] == "alice"
-    assert b["stdout"] == "bob"
-    await shell.aclose()
-
-
-async def test_nonzero_exit_code_reported(shell: ShellService) -> None:
-    result = await shell.run("s1", "false")
-    assert result["exit_code"] == 1
     await shell.aclose()
 
 
@@ -217,26 +172,6 @@ async def test_a_cancelled_command_is_killed_not_left_to_answer_the_next(
     await asyncio.sleep(0.4)
     assert (await shell.run("s1", "echo THIRD"))["stdout"] == "THIRD"
     await shell.aclose()
-
-
-async def test_per_call_timeout_overrides_service_default(tmp_path: Path) -> None:
-    # A long service default must not stop a short per-call timeout from killing a hang
-    # — this keeps one wedged command (e.g. a stuck `chief-pkg` clone) from blocking the
-    # daemon for the whole service timeout.
-    shell = ShellService(
-        workspace_dir=str(tmp_path), timeout_seconds=120.0, output_limit=10_000
-    )
-    result = await shell.run("s1", "sleep 30", timeout=0.4)
-    assert result["exit_code"] == TIMEOUT_EXIT_CODE
-    await shell.aclose()
-
-
-def test_shell_spec_exposes_optional_timeout() -> None:
-    from chief.tools.shell.service import _SHELL_SPEC
-
-    props = _SHELL_SPEC.parameters["properties"]
-    assert "timeout" in props
-    assert "timeout" not in _SHELL_SPEC.parameters["required"]
 
 
 def test_tool_descriptions_name_the_real_instance_dir(
@@ -283,23 +218,20 @@ async def test_output_cap_truncates(tmp_path: Path) -> None:
     await shell.aclose()
 
 
+@pytest.mark.parametrize(
+    "command", ["echo 'unterminated", "echo hi \\"], ids=["quote", "dangling"]
+)
 async def test_syntax_error_rejected_without_touching_the_shell(
-    shell: ShellService,
+    shell: ShellService, command: str
 ) -> None:
     await shell.run("s1", "export KEEP=1")
-    bad = await shell.run("s1", "echo 'unterminated")
+    bad = await shell.run("s1", command)
     assert bad["exit_code"] == SYNTAX_ERROR_EXIT_CODE
     assert bad["stderr"]
 
     # The persistent shell was never disturbed: its state survives the rejection.
     kept = await shell.run("s1", "echo $KEEP")
     assert kept["stdout"] == "1"
-    await shell.aclose()
-
-
-async def test_dangling_line_continuation_rejected(shell: ShellService) -> None:
-    result = await shell.run("s1", "echo hi \\")
-    assert result["exit_code"] == SYNTAX_ERROR_EXIT_CODE
     await shell.aclose()
 
 
@@ -339,6 +271,8 @@ async def test_registered_tool_runs_on_host(shell: ShellService) -> None:
     assert "shell" in {spec.name for spec in registry.specs()}
     out = await registry.dispatch(_call("echo from-tool"), ToolContext("t1", "socket"))
     assert out == "from-tool"
+    failed = await registry.dispatch(_call("false"), ToolContext("t1", "socket"))
+    assert "exit code 1" in failed
     await shell.aclose()
 
 

@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from chief.adapters.base import Message
+from chief.daemon import App
 from chief.home import chief_home
 from chief.provider.base import ProviderEvent
 from tests.boot.auto_mode import JUDGE_FILE, install_auto_mode
@@ -38,6 +39,7 @@ class Cockpit:
         self._audit = tmp_path / "audit.jsonl"
         self.client: httpx.AsyncClient
         self.frames: Any
+        self.app: App
 
     def _reply(
         self, state: dict[str, Any], questions: dict[str, Any]
@@ -54,6 +56,11 @@ class Cockpit:
         await web_send(self.client, text)
         seen = await next_reply(self.frames)
         return [frame for frame in seen if frame["type"] == "approval"]
+
+    async def command(self, text: str) -> None:
+        """Run an owner slash command in the thread."""
+        message = Message(channel="web", sender="owner", thread_key="web:x", text=text)
+        await self.app.dispatcher.handle(message)
 
     async def answer(self, card: int, answer: str) -> None:
         body = {"id": card, "answer": answer}
@@ -95,14 +102,11 @@ async def cockpit(
     box = Cockpit(tmp_path, FakeProvider(script))
     settings = {**judged(tmp_path, monkeypatch, box), **overrides}
     async with web_cockpit(tmp_path, sock_path, box.provider, **settings) as (
-        app,
+        box.app,
         box.client,
         box.frames,
     ):
-        on = Message(
-            channel="web", sender="owner", thread_key="web:x", text="/auto-mode on"
-        )
-        await app.dispatcher.handle(on)
+        await box.command("/auto-mode on")
         yield box
 
 

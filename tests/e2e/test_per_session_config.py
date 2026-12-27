@@ -269,7 +269,6 @@ SUB_READONLY = {
     "read_file",
     "load_skill",
     "approval_result",
-    "end_turn_silent",
     "send_msg",
     "finish",
 }

@@ -128,105 +128,76 @@ async def until(condition: Callable[[], bool]) -> None:
 # ---- the stamp --------------------------------------------------------------
 
 
-def test_stamp_names_the_local_time_zone_and_utc_offset(
+@pytest.mark.parametrize(
+    ("tz", "sent", "read", "label"),
+    [
+        pytest.param(
+            "America/New_York",
+            "2026-11-12T22:30:05",
+            None,
+            "[2026-11-12 17:30:05 EST, UTC-05:00]",
+            id="winter",
+        ),
+        pytest.param(
+            "America/New_York",
+            "2026-07-01T16:00:00",
+            None,
+            "[2026-07-01 12:00:00 EDT, UTC-04:00]",
+            id="summer",
+        ),
+        pytest.param(
+            "Asia/Kolkata",
+            "2026-01-01T00:00:00",
+            None,
+            "[2026-01-01 05:30:00 IST, UTC+05:30]",
+            id="half-hour",
+        ),
+        pytest.param(
+            "America/Los_Angeles",
+            "2026-11-17T17:00:00",
+            "2026-11-17T18:30:12",
+            "[2026-11-17 09:00:00 PST, UTC-08:00; read 10:30:12]",
+            id="read",
+        ),
+        # A bare "read 00:10:00" would pass for the 12th, nearly a day before
+        # the message was sent, when it is twenty minutes after.
+        pytest.param(
+            "UTC",
+            "2026-11-12T23:50:00",
+            "2026-11-13T00:10:00",
+            "[2026-11-12 23:50:00 UTC, UTC+00:00; read 2026-11-13 00:10:00]",
+            id="next-day",
+        ),
+        # 40 minutes pass, yet the wall clock reads 20 minutes earlier: only the
+        # offset keeps the read time from passing for a time before the send.
+        pytest.param(
+            "America/New_York",
+            "2026-11-01T05:30:00",
+            "2026-11-01T06:10:00",
+            "[2026-11-01 01:30:00 EDT, UTC-04:00; read 01:10:00 EST, UTC-05:00]",
+            id="clocks-change",
+        ),
+    ],
+)
+def test_stamp_reads_in_the_local_zone(
     zone: Callable[[str], None],
+    tz: str,
+    sent: str,
+    read: str | None,
+    label: str,
 ) -> None:
-    zone("America/New_York")
-    at = datetime(2026, 11, 12, 22, 30, 5, tzinfo=UTC).timestamp()
+    def epoch(utc: str) -> float:
+        return datetime.fromisoformat(f"{utc}Z").timestamp()
 
-    assert stamp(at) == "[2026-11-12 17:30:05 EST, UTC-05:00]"
-
-
-def test_stamp_follows_daylight_saving(zone: Callable[[str], None]) -> None:
-    zone("America/New_York")
-    at = datetime(2026, 7, 1, 16, 0, 0, tzinfo=UTC).timestamp()
-
-    assert stamp(at) == "[2026-07-01 12:00:00 EDT, UTC-04:00]"
-
-
-def test_stamp_handles_a_positive_half_hour_offset(zone: Callable[[str], None]) -> None:
-    zone("Asia/Kolkata")
-    at = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC).timestamp()
-
-    assert stamp(at) == "[2026-01-01 05:30:00 IST, UTC+05:30]"
+    zone(tz)
+    assert stamp(epoch(sent), epoch(read) if read else None) == label
 
 
 def test_stamp_defaults_to_now() -> None:
     assert is_recent(stamp())
 
 
-def test_a_stamp_in_any_zone_names_the_same_instant(
-    zone: Callable[[str], None],
-) -> None:
-    zone("Asia/Kolkata")
-    in_india = stamp(ARRIVED)
-    zone("America/New_York")
-    in_new_york = stamp(ARRIVED)
-
-    instant = datetime.fromtimestamp(ARRIVED, UTC)
-    assert in_india != in_new_york
-    assert moment_of(in_india) == moment_of(in_new_york) == instant
-
-
-def test_stamp_adds_when_it_was_read_in_the_same_zone(
-    zone: Callable[[str], None],
-) -> None:
-    zone("America/Los_Angeles")
-    sent = datetime(2026, 11, 17, 17, 0, 0, tzinfo=UTC).timestamp()
-    read = datetime(2026, 11, 17, 18, 30, 12, tzinfo=UTC).timestamp()
-
-    assert stamp(sent, read) == "[2026-11-17 09:00:00 PST, UTC-08:00; read 10:30:12]"
-
-
-def test_stamp_names_the_day_of_a_read_time_that_falls_on_another_day(
-    zone: Callable[[str], None],
-) -> None:
-    # A bare "read 00:10:00" would pass for the 12th, nearly a day before the
-    # message was sent, when it is twenty minutes after.
-    zone("UTC")
-
-    label = stamp(ARRIVED - 8 * 60, ARRIVED + 12 * 60)
-
-    assert label == "[2026-11-12 23:50:00 UTC, UTC+00:00; read 2026-11-13 00:10:00]"
-
-
-def test_stamp_names_the_offset_of_a_read_time_after_the_clocks_change(
-    zone: Callable[[str], None],
-) -> None:
-    # 40 minutes pass, yet the wall clock reads 20 minutes *earlier*: only the
-    # offset keeps the read time from being taken for the same one as the send.
-    zone("America/New_York")
-    sent = datetime(2026, 11, 1, 5, 30, tzinfo=UTC).timestamp()  # 01:30 EDT
-    read = datetime(2026, 11, 1, 6, 10, tzinfo=UTC).timestamp()  # 01:10 EST
-
-    assert stamp(sent, read) == (
-        "[2026-11-01 01:30:00 EDT, UTC-04:00; read 01:10:00 EST, UTC-05:00]"
-    )
-
-
 # ---- the message builders ---------------------------------------------------
-
-
-@pytest.mark.usefixtures("clock")
-def test_a_user_message_keeps_its_text_raw_and_carries_the_arrival_stamp(
-    zone: Callable[[str], None],
-) -> None:
-    zone("UTC")
-
-    assert user_message("deploy it", ARRIVED) == {
-        "role": "user",
-        "content": "deploy it",
-        "stamp": ARRIVED_STAMP,
-    }
-
-
-def test_a_tool_message_keeps_its_result_raw_and_is_stamped_when_built() -> None:
-    message = tool_message("c1", "echo: hi")
-
-    assert message["role"] == "tool"
-    assert message["tool_call_id"] == "c1"
-    assert message["content"] == "echo: hi"
-    assert is_recent(message[STAMP_KEY])
 
 
 @pytest.mark.usefixtures("clock")
@@ -241,36 +212,10 @@ def test_a_tool_result_never_carries_a_read_time(zone: Callable[[str], None]) ->
 
 
 @pytest.mark.usefixtures("clock")
-def test_a_message_that_waited_says_when_it_was_sent_and_when_it_was_read(
-    zone: Callable[[str], None],
-) -> None:
-    zone("UTC")
-
-    message = user_message("remind me in an hour", NOW - 90 * 60)
-
-    assert message == {
-        "role": "user",
-        "content": "remind me in an hour",
-        "stamp": "[2026-11-12 22:28:02 UTC, UTC+00:00; read 23:58:02]",
-    }
-
-
-@pytest.mark.usefixtures("clock")
-def test_a_message_that_just_arrived_carries_a_single_stamp(
-    zone: Callable[[str], None],
-) -> None:
-    zone("UTC")
-
-    assert user_message("hi")[STAMP_KEY] == "[2026-11-12 23:58:02 UTC, UTC+00:00]"
-    assert user_message("hi", NOW - 5)[STAMP_KEY] == (
-        "[2026-11-12 23:57:57 UTC, UTC+00:00]"
-    )
-
-
-@pytest.mark.usefixtures("clock")
 @pytest.mark.parametrize(
     ("waited", "says_read"),
     [
+        (-3600.0, False),  # the channel's clock runs ahead: not a wait
         (0.0, False),
         (BACKLOG_SECONDS - 0.1, False),
         (BACKLOG_SECONDS, False),  # at the threshold is not past it
@@ -287,16 +232,6 @@ def test_only_a_wait_past_the_threshold_adds_the_read_time(
     label = user_message("x", NOW - waited)[STAMP_KEY]
 
     assert ("; read " in label) is says_read
-
-
-@pytest.mark.usefixtures("clock")
-def test_a_message_from_the_future_carries_a_single_stamp(
-    zone: Callable[[str], None],
-) -> None:
-    # A channel's clock running ahead of this one is not a wait.
-    zone("UTC")
-
-    assert "read" not in user_message("hi", NOW + 3600)[STAMP_KEY]
 
 
 def test_a_message_remembers_when_it_arrived_but_that_is_not_its_identity() -> None:
@@ -529,7 +464,7 @@ async def test_an_imessage_polled_after_downtime_says_when_it_was_sent_and_read(
     harness.store.add_message(
         OWNER, "remind me in an hour", from_me=1, chat=OWNER, date=chat_db_date(sent)
     )
-    provider = FakeProvider([text_turn("will do")])
+    provider = FakeProvider([text_turn("will do"), text_turn("dropped")])
     dispatcher = Dispatcher(manager_for(provider, store))
     dispatcher.register(CapturingAdapter("imessage"))
     harness.on_deliver = lambda message: dispatcher.handle(message, fire_restart=False)

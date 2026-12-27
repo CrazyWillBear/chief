@@ -19,8 +19,18 @@ from chief.tools.files import is_within
 from chief.tools.nofollow import real_path
 
 FILE_TOOLS = frozenset({"write_file", "edit_file"})
-_HOUSEKEEPING_TOOLS = frozenset(
-    {"schedule", "session", "monitor", "squad", "squad_post", "squad_task", "finish"}
+# ``text_owner`` refuses every thread but the owner's, so it reaches no one else.
+_OUTRIGHT_TOOLS = frozenset(
+    {
+        "schedule",
+        "session",
+        "monitor",
+        "text_owner",
+        "squad",
+        "squad_post",
+        "squad_task",
+        "finish",
+    }
 )
 # Folded, as a case-insensitive disk (macOS) opens any spelling of them.
 _SESSION_FLOOR_NAMES = frozenset(
@@ -107,11 +117,11 @@ class CoreRules:
 
         Returns:
             True for the offline shell, the housekeeping and exa tools, a
-            message to the owner, and a file write in ``housekeeping``.
+            message or text to the owner, and a file write in ``housekeeping``.
         """
         if call.name == "shell":
             return self.shell_offline
-        if call.name in _HOUSEKEEPING_TOOLS:
+        if call.name in _OUTRIGHT_TOOLS:
             return True
         if self.mcp_servers.get(call.name) == EXA_SERVER:
             return True

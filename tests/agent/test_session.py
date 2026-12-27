@@ -15,6 +15,7 @@ from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import read_owner_file
 from chief.agent.squad_link import STOPPED_TEXT, NoSquads, SquadLink
+from chief.agent.text_owner import TEXT_OWNER_RULE
 from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks.pretool import CURRENT_TURN
@@ -32,6 +33,7 @@ from chief.persistence.session_files import (
     session_dir,
 )
 from chief.persistence.store import MessageStore
+from chief.policy import Audience
 from chief.provider.base import (
     DEFAULT_SAMPLING,
     Completion,
@@ -110,6 +112,7 @@ def make_manager(
     compactor: Compactor | None = None,
     budget: Budget | None = None,
     squads: SquadLink | None = None,
+    audience: Audience | None = None,
 ) -> SessionManager:
     manager = SessionManager(
         provider=provider,
@@ -126,6 +129,7 @@ def make_manager(
         on_turn_end=on_turn_end,
         compactor=compactor,
         budget=budget,
+        audience=audience,
     )
     if squads is not None:
         manager.set_squads(squads)
@@ -710,12 +714,24 @@ async def test_run_turn_commits_but_does_not_fire_restart(
     assert events.count("restart") == 1
 
 
-async def test_get_or_create_returns_the_same_session(store: MessageStore) -> None:
-    provider = FakeProvider([])
+async def test_a_burst_of_first_messages_shares_one_session(
+    store: MessageStore,
+) -> None:
+    """Two sessions on one thread would each hold half the conversation."""
+    count = 10
+    provider = FakeProvider([text_turn(f"reply {n}") for n in range(count)])
     manager = make_manager(provider, store)
-    a = await manager.get_or_create("cli:t", "cli")
-    b = await manager.get_or_create("cli:t", "cli")
-    assert a is b
+
+    async def message(n: int) -> None:
+        session = await manager.get_or_create("cli:new", "cli")
+        await session.run_turn(f"message {n}", noop_delta, sender="owner")
+
+    await asyncio.gather(*(message(n) for n in range(count)))
+    saved = await store.load("cli:new")
+    # Every exchange is whole, and the last call saw all the others.
+    assert [m["role"] for m in saved] == ["user", "assistant"] * count
+    assert {m["content"] for m in saved[::2]} == {f"message {n}" for n in range(count)}
+    assert len(provider.calls[-1]) == 2 * count  # the system message, and no reply
 
 
 async def test_delete_refuses_and_preserves_a_busy_thread(store: MessageStore) -> None:
@@ -790,7 +806,7 @@ async def test_imessage_thread_is_told_to_write_plain_text(
     # An iMessage reply lands on a phone as raw text, so markdown would show as
     # literal asterisks. The note reaches the prompt through the thread's own
     # Instructions.md, seeded at creation from the shipped template.
-    provider = FakeProvider([text_turn("a"), text_turn("b")])
+    provider = FakeProvider([text_turn("a"), text_turn("dropped"), text_turn("b")])
     manager = make_manager(provider, store)
     phone = await manager.get_or_create("+15550001111", "imessage")
     await phone.run_turn("hi", noop_delta, sender="owner")
@@ -803,7 +819,7 @@ async def test_imessage_thread_is_told_to_write_plain_text(
 
     web = await manager.get_or_create("web:t", "web")
     await web.run_turn("hi", noop_delta, sender="owner")
-    assert "no markdown" not in provider.calls[1][0]["content"]
+    assert "no markdown" not in provider.calls[2][0]["content"]
     assert not (session_dir("web:t") / INSTRUCTIONS_FILE).exists()
 
 
@@ -864,7 +880,8 @@ async def test_an_unreadable_template_skips_seeding_and_the_thread_still_starts(
         path.parent.mkdir(parents=True)
         path.write_bytes(template)
     monkeypatch.setattr("chief.agent.manager.code_dir", lambda: tmp_path)
-    manager = make_manager(FakeProvider([text_turn("hi")]), store)
+    provider = FakeProvider([text_turn("hi"), text_turn("dropped")])
+    manager = make_manager(provider, store)
     phone = await manager.get_or_create("+15550006666", "imessage")
     result = await phone.run_turn("hi", noop_delta, sender="owner")
     assert result.text == "hi"
@@ -1088,6 +1105,7 @@ async def test_only_a_channel_that_drops_mid_turn_text_tags_it_not_delivered(
         [
             [Completion(text="looking", tool_calls=(call,))],
             text_turn("done"),
+            text_turn("done"),  # the answer to an iMessage turn's reminder
         ]
     )
     session = await make_manager(provider, store).get_or_create(f"{channel}:t", channel)
@@ -1097,6 +1115,26 @@ async def test_only_a_channel_that_drops_mid_turn_text_tags_it_not_delivered(
     stored = [m["content"] for m in await store.load(f"{channel}:t")]
     assert "looking" in stored
     assert not any("chief:" in str(c) or "--- turn" in str(c) for c in stored)
+
+
+async def test_only_an_owner_imessage_thread_is_told_to_use_text_owner(
+    store: MessageStore,
+) -> None:
+    # A row from before the rule: the prompt carries it, not the thread's file.
+    await store.ensure_session("+1555", "imessage")
+    for thread, channel, told in (
+        ("+1555", "imessage", True),
+        ("+1999", "imessage", False),
+        ("web:main", "web", False),
+    ):
+        provider = FakeProvider([text_turn("hi"), text_turn("dropped")])
+        manager = make_manager(
+            provider, store, audience=lambda _channel, thread: thread != "+1999"
+        )
+        session = await manager.get_or_create(thread, channel)
+        await session.run_turn("go", noop_delta, sender="owner")
+        assert (TEXT_OWNER_RULE in provider.calls[0][0]["content"]) is told
+        assert len(provider.calls) == (2 if told else 1)
 
 
 async def _save_mail(store: MessageStore, *texts: str) -> None:

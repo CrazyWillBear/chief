@@ -5,6 +5,7 @@ fixed text from the definition file, so nothing under judgment can word it.
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Any
 
@@ -29,6 +30,22 @@ class Check:
     question: str
     threshold: float
     reason: str
+
+
+@dataclass(frozen=True)
+class Checked:
+    """What asking a definition's checks came to.
+
+    Attributes:
+        checks: Every check asked, with the threshold it was held to.
+        tripped: Those that tripped, in declared order.
+        scores: Each check's 0-1 score by name; None when a model answered,
+            which names the checks without scoring them.
+    """
+
+    checks: tuple[Check, ...]
+    tripped: tuple[Check, ...]
+    scores: Mapping[str, float] | None = None
 
 
 _FIELDS = {field.name for field in fields(Check)}

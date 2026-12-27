@@ -5,8 +5,8 @@ from dataclasses import dataclass
 
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_seeded
-from chief.agent.silent_tool import IMESSAGE_CHANNEL
 from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError

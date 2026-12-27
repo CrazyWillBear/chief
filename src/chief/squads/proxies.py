@@ -5,7 +5,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
 
 from chief.agent.manager import SessionManager
-from chief.agent.silent_tool import IMESSAGE_CHANNEL
+from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.approvals import Approval
 from chief.gate_cards import AskApproval
 from chief.persistence.squads import Squad, SquadStore

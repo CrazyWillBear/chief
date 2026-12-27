@@ -26,11 +26,11 @@ code; the only real difference is what goes in `owner_handles`.
   `owner_handles` = the **owner's phone** (the number that will text the
   dedicated account). Use only if the owner wants a separate identity.
 
-**🤖 echo guard (both modes):** chief prefixes every reply to an owner handle
-with 🤖, and the adapter skips any row starting with 🤖. In self-DM mode this
-is the *sole* thing stopping chief's own replies (which re-enter the store as
-new `is_from_me = 1` rows) from re-dispatching in an infinite loop. It must
-stay airtight.
+**🤖 echo guard (self-DM mode):** chief prefixes every text it sends to an
+owner handle with 🤖, and the adapter skips any row starting with 🤖. This is
+the *sole* thing stopping chief's own texts (which re-enter the store as new
+`is_from_me = 1` rows) from re-dispatching in an infinite loop. It must stay
+airtight.
 
 ## Steps
 
@@ -82,8 +82,9 @@ scoped to that one chat then (see the build-imessage skill).
 5. First outbound send triggers a macOS **Automation → Messages** prompt; tell
    the owner to approve it (the same prompt covers `imsg send`). Verify per
    mode: for self-DM, have the owner text their **own** self-chat; for a
-   dedicated ID, have them text the dedicated account from their phone. Confirm
-   your reply (prefixed 🤖) arrives.
+   dedicated ID, have them text the dedicated account from their phone. Then
+   confirm chief's answer arrives: the iMessage thread answers with
+   `text_owner` (its final reply is not sent), prefixed 🤖 in self-DM mode.
 6. Verify the outbound CLI: `imsg --version` (or `command -v imsg`) with the
    `shell` tool confirms it is on PATH. With the owner's go-ahead, send one
    test text to a **non-owner** handle the owner names — `imsg send --to

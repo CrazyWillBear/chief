@@ -1,7 +1,10 @@
 """What a compaction keeps word for word, and how kept tool output is trimmed."""
 
+import itertools
 import json
 from typing import Any
+
+import pytest
 
 from chief.agent.compaction import Compactor
 from chief.agent.compaction_keep import (
@@ -35,30 +38,6 @@ def split(messages: list[dict[str, Any]], *, keep_recent: int = KEEP_RECENT) -> 
     return split_tail(messages, keep_chat=KEEP_CHAT, keep_recent=keep_recent)
 
 
-def test_forty_plain_messages_keep_the_last_ten() -> None:
-    messages = chat(20)
-    kept = split(messages)
-    assert kept.tail == messages[-10:]
-    assert kept.old == messages[:-10]
-    assert kept.pinned is None
-
-
-def test_five_exchanges_with_two_tool_steps_keep_all_fourteen() -> None:
-    messages = [
-        *chat(1),
-        {"role": "user", "content": "q2"},
-        *step(1),
-        {"role": "assistant", "content": "a2"},
-        *chat(1),
-        {"role": "user", "content": "q4"},
-        *step(2),
-        {"role": "assistant", "content": "a4"},
-        *chat(1),
-    ]
-    assert len(messages) == 14
-    assert split(messages) is None  # nothing is old enough to fold
-
-
 def test_a_long_tool_run_keeps_its_request_the_last_nine_steps_and_the_reply() -> None:
     request = {"role": "user", "content": "do the thing"}
     steps = [m for i in range(30) for m in step(i)]
@@ -73,98 +52,58 @@ def test_a_long_tool_run_keeps_its_request_the_last_nine_steps_and_the_reply() -
     assert kept.old == [*messages[:-19][1:]]
 
 
-def test_the_tail_never_starts_on_a_tool_result() -> None:
-    messages = [
-        {"role": "user", "content": "go"},
-        *[m for i in range(8) for m in step(i)],
+def _turns() -> list[list[dict[str, Any]]]:
+    """The message runs a transcript is built from, each valid on its own."""
+    calls = [step(7)[0]["tool_calls"][0], step(8)[0]["tool_calls"][0]]
+    parallel = {"role": "assistant", "content": None, "tool_calls": calls}
+    answer = {"role": "assistant", "content": "done"}
+    ask = {"role": "user", "content": "go"}
+    return [
+        [ask, answer],
+        [ask, *step(1), *step(2), answer],
+        [ask, parallel, step(7)[1], step(8)[1], answer],
+        [{**step(3)[0], "synthetic": "approval #1"}, step(3)[1], answer],
+        [ask, *step(4)],  # died or ended in silence after the tool ran
     ]
-    for keep_recent in range(1, 12):
-        kept = split(messages, keep_recent=keep_recent)
-        assert kept.tail == [] or kept.tail[0]["role"] != "tool"
 
 
-def test_a_synthetic_pair_is_never_split_by_the_cut() -> None:
-    """The cut may land on the pair's tool result or on its call: either way
-    both halves go to the same side, as for a call the model made."""
-    pair = [{**step(1)[0], "synthetic": "approval #1 → approved"}, step(1)[1]]
-    messages: list[dict[str, Any]] = [
-        {"role": "user", "content": "go"},
-        {"role": "assistant", "content": "asked"},
-        *pair,
-        {"role": "assistant", "content": "noted"},
-    ]
-    for keep_recent in range(1, 5):
-        kept = split(messages, keep_recent=keep_recent)
+@pytest.mark.parametrize("keep_chat", [1, 3, 10])
+@pytest.mark.parametrize("keep_recent", [1, 2, 3, 5, 20])
+def test_every_split_keeps_the_transcript_whole(
+    keep_chat: int, keep_recent: int
+) -> None:
+    note = {"role": "system", "content": NOTE_PREFIX + "old"}
+    shapes = [s for n in range(4) for s in itertools.product(_turns(), repeat=n)]
+    for shape, head in itertools.product(shapes, ([], [note])):
+        # A number on each message tells equal ones apart.
+        body = [m for turn in shape for m in turn]
+        messages = [{**m, "n": n} for n, m in enumerate([*head, *body])]
+        kept = split_tail(messages, keep_chat=keep_chat, keep_recent=keep_recent)
+        chats = [m for m in messages if m["role"] == "user" or m["content"] == "done"]
+        fits = len(chats) < keep_chat and len(body) <= keep_recent
         if kept is None:
+            # Allowed only when there is little to fold: at most the note, the
+            # pinned request and results whose call the cap cut off.
+            assert fits or len(body) <= keep_recent + 1, messages
             continue
-        assert (pair[0] in kept.tail) == (pair[1] in kept.tail)
-        assert (pair[0] in kept.old) == (pair[1] in kept.old)
-
-
-def test_parallel_results_are_not_split_from_their_call() -> None:
-    calls = [
-        {"id": name, "type": "function", "function": {"name": "t", "arguments": "{}"}}
-        for name in ("a", "b")
-    ]
-    messages: list[dict[str, Any]] = [
-        {"role": "user", "content": "go"},
-        {"role": "assistant", "content": None, "tool_calls": calls},
-        {"role": "tool", "tool_call_id": "a", "content": "ra"},
-        {"role": "tool", "tool_call_id": "b", "content": "rb"},
-        {"role": "assistant", "content": "done"},
-    ]
-    kept = split(messages, keep_recent=2)  # would start on the second result
-    assert kept.tail == [messages[-1]]
-    assert kept.pinned == messages[0]
-
-
-def test_keep_recent_is_a_hard_maximum() -> None:
-    messages = [
-        {"role": "user", "content": "go"},
-        *[m for i in range(30) for m in step(i)],
-    ]
-    kept = split(messages, keep_recent=6)
-    assert len(kept.tail) <= 6
-
-
-def test_the_request_is_pinned_when_the_tail_starts_inside_its_turn() -> None:
-    request = {"role": "user", "content": "the request"}
-    messages = [
-        *chat(5),
-        request,
-        *step(1),
-        *step(2),
-        {"role": "assistant", "content": "ok"},
-    ]
-    kept = split(messages, keep_recent=3)
-    assert kept.pinned == request
-    assert kept.kept[0] == request
-
-
-def test_a_tail_that_starts_on_a_user_message_pins_nothing() -> None:
-    kept = split(chat(20))
-    assert kept.tail[0]["role"] == "user" and kept.pinned is None
-
-
-def test_an_old_note_is_folded_and_never_kept() -> None:
-    note = {"role": "system", "content": "[compacted history summary]\nold"}
-    messages = [note, *chat(20)]
-    kept = split(messages)
-    assert kept.tail == messages[-10:]
-    assert kept.old[0] == note
-
-
-def test_nothing_to_fold_but_the_note_is_nothing_to_compact() -> None:
-    note = {"role": "system", "content": "[compacted history summary]\nold"}
-    assert split([note, *chat(5)]) is None
-    assert split([note]) is None
-    assert split([]) is None
-
-
-def test_a_pinned_request_with_only_the_note_before_it_is_nothing_to_compact() -> None:
-    note = {"role": "system", "content": "[compacted history summary]\nold"}
-    request = {"role": "user", "content": "go"}
-    assert split([note, request, *step(1)]) is None
+        assert not fits, "folded a transcript that fits"
+        # Nothing is lost, repeated or moved.
+        assert sorted([*kept.old, *kept.kept], key=lambda m: m["n"]) == messages
+        assert [m["n"] for m in kept.old] == sorted(m["n"] for m in kept.old)
+        assert kept.tail == messages[len(messages) - len(kept.tail) :]
+        assert len(kept.tail) <= keep_recent
+        assert len([m for m in kept.tail if m in chats]) <= keep_chat
+        assert not head or kept.old[0]["n"] == 0
+        # Every call stays on the same side as its results.
+        for side in (kept.old, kept.tail):
+            called = [c["id"] for m in side for c in m.get("tool_calls") or ()]
+            assert called == [m["tool_call_id"] for m in side if m["role"] == "tool"]
+        # A tail that opens inside a turn has the request it is working on.
+        if kept.tail and kept.tail[0]["role"] != "user":
+            asks = [m for m in messages[: -len(kept.tail)] if m["role"] == "user"]
+            assert kept.pinned == (asks[-1] if asks else None)
+        else:
+            assert kept.pinned is None
 
 
 def test_trim_text_keeps_both_ends_and_marks_the_cut() -> None:

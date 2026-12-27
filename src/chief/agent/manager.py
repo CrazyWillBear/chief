@@ -15,8 +15,8 @@ from chief.agent.compaction import Compactor, CompactResult
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import Session, unanswered_calls
-from chief.agent.silent_tool import IMESSAGE_CHANNEL
 from chief.agent.squad_link import NoSquads, SquadLink
+from chief.agent.text_owner import IMESSAGE_CHANNEL, only_text_owner
 from chief.agent.timestamps import tool_message
 from chief.agent.wipe import StoreWipe, wipe_thread
 from chief.budget import Budget
@@ -24,6 +24,7 @@ from chief.home import code_dir
 from chief.hooks import HookRegistry
 from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
+from chief.policy import Audience
 from chief.provider.base import Provider
 from chief.tools import ToolDispatcher
 
@@ -59,6 +60,7 @@ class SessionManager:
         hooks_timeout_seconds: float = 10.0,
         on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
         files: SessionFiles | None = None,
+        audience: Audience | None = None,
     ) -> None:
         """Wire the shared dependencies every session is built from.
 
@@ -86,6 +88,8 @@ class SessionManager:
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Run after every session turn (see ``Session``).
             files: Per-thread ``Settings.yaml`` store; default is the standard one.
+            audience: Tells whether a thread's surface is the owner's; None
+                treats every thread as the owner's.
         """
         self._provider = provider
         self._tools_factory = tools_factory
@@ -109,6 +113,7 @@ class SessionManager:
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
         self._files = files or SessionFiles()
+        self._audience: Audience = audience or (lambda _channel, _thread: True)
         self._sessions: dict[str, Session] = {}
         # Per-thread MCP visibility; McpManager fills its name sets.
         self.mcp = McpGlobs(self._files)
@@ -171,6 +176,7 @@ class SessionManager:
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),
                 on_turn_end=self._turn_ended,
+                text_owner=only_text_owner(origin, thread_key, self._audience),
             )
             self._sessions[thread_key] = session
             return session

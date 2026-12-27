@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from subprocess import CompletedProcess
 
+from chief.decision_records import DECISIONS_DIR
 from chief.tools.nofollow import open_resolved, real_path
 from chief.tools.shell.sandbox import RESTORE_DIR
 
@@ -28,6 +29,7 @@ IGNORED = (
     "data/chief.lock",
     "data/audit.jsonl",
     "data/update_status.json",
+    f"{DECISIONS_DIR}/",  # conversation text, deleted after a week
     "__pycache__/",
     ".venv/",
     ".cache/",

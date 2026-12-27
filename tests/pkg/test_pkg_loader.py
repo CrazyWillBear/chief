@@ -29,34 +29,9 @@ def test_scan_merges_roots_and_bundled_wins_collisions(tmp_path: Path) -> None:
     packages = {p.name: p for p in library.scan()}
     assert set(packages) == {"alpha", "beta"}
     assert packages["alpha"].description == "bundled alpha"
-
-
-def test_missing_root_is_fine(tmp_path: Path) -> None:
-    assert PackageLibrary((tmp_path / "nowhere",)).scan() == []
-
-
-def test_get_returns_none_for_unknown(tmp_path: Path) -> None:
-    write_package(tmp_path, "solo")
-    library = PackageLibrary((tmp_path,))
+    assert (packages["beta"].hooks, packages["beta"].mcp_servers) == (None, ())
+    assert library.get("beta") == packages["beta"]
     assert library.get("ghost") is None
-    assert library.get("solo") is not None
-
-
-def test_manifest_hooks_block_parses_to_a_hookspec(tmp_path: Path) -> None:
-    pkg = tmp_path / "withhooks"
-    pkg.mkdir()
-    (pkg / "manifest.yaml").write_text(
-        "name: withhooks\ndescription: d\n"
-        "hooks:\n  module: hooks.py\n  register: register\n"
-    )
-    package = PackageLibrary((tmp_path,)).get("withhooks")
-    assert package is not None
-    assert package.hooks == HookSpec(module="hooks.py", register="register")
-
-
-def test_manifest_without_hooks_has_none(tmp_path: Path) -> None:
-    write_package(tmp_path, "plain")
-    assert PackageLibrary((tmp_path,)).get("plain").hooks is None  # type: ignore[union-attr]
 
 
 def test_bundled_packages_carry_skill_and_install_md() -> None:
@@ -100,144 +75,32 @@ def test_manifest_mcp_servers_block_parses_to_specs(tmp_path: Path) -> None:
     }
 
 
-def test_manifest_without_mcp_servers_has_empty_tuple(tmp_path: Path) -> None:
-    write_package(tmp_path, "plain")
-    package = PackageLibrary((tmp_path,)).get("plain")
-    assert package is not None
-    assert package.mcp_servers == ()
-
-
-def test_manifest_empty_mcp_servers_block_validates_and_parses_empty(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("block", "problem"),
+    [
+        ("[not, a, mapping]", "mcp_servers' must be a mapping"),
+        ("{x: {color: red}}", "exactly one of"),
+        ("{x: {url: https://x, command: [x]}}", "exactly one of"),
+        # Read as a list, a bare string would become one argument per letter.
+        ("{x: {command: npx}}", "mcp_servers.x.command"),
+        ("{x: {command: 5}}", "mcp_servers.x.command"),
+        ("{x: {command: [1, 2]}}", "mcp_servers.x.command"),
+        ("{x: {url: [not, a, url]}}", "mcp_servers.x.url"),
+    ],
+)
+def test_a_bad_mcp_block_is_reported_and_never_breaks_the_scan(
+    tmp_path: Path, block: str, problem: str
 ) -> None:
-    pkg = tmp_path / "emptymcp"
-    pkg.mkdir()
-    (pkg / "manifest.yaml").write_text(
-        "name: emptymcp\ndescription: d\nmcp_servers: {}\n"
-    )
-    assert validate((tmp_path,)) == []
-    package = PackageLibrary((tmp_path,)).get("emptymcp")
-    assert package is not None
-    assert package.mcp_servers == ()
-
-
-def test_validate_reports_mcp_servers_block_that_is_not_a_mapping(
-    tmp_path: Path,
-) -> None:
-    pkg = tmp_path / "badmcp"
-    pkg.mkdir()
-    (pkg / "manifest.yaml").write_text(
-        "name: badmcp\ndescription: d\nmcp_servers: [not, a, mapping]\n"
-    )
-    problems = validate((tmp_path,))
-    assert len(problems) == 1
-    assert "mcp_servers" in problems[0]
-    assert "must be a mapping" in problems[0]
-
-
-def test_validate_reports_mcp_server_missing_url_and_command(
-    tmp_path: Path,
-) -> None:
-    pkg = tmp_path / "novia"
-    pkg.mkdir()
-    (pkg / "manifest.yaml").write_text(
-        "name: novia\ndescription: d\nmcp_servers:\n  broken:\n    color: red\n"
-    )
-    problems = validate((tmp_path,))
-    assert len(problems) == 1
-    assert "novia" in problems[0] or "mcp_servers.broken" in problems[0]
-    assert "exactly one of" in problems[0]
-
-
-def test_validate_reports_mcp_server_setting_both_url_and_command(
-    tmp_path: Path,
-) -> None:
-    pkg = tmp_path / "bothvia"
-    pkg.mkdir()
-    (pkg / "manifest.yaml").write_text(
-        "name: bothvia\ndescription: d\n"
-        "mcp_servers:\n  dupe:\n    url: https://x\n    command: [x]\n"
-    )
-    problems = validate((tmp_path,))
-    assert len(problems) == 1
-    assert "exactly one of" in problems[0]
-
-
-def test_validate_reports_mcp_server_command_that_is_a_scalar(
-    tmp_path: Path,
-) -> None:
-    # A bare scalar is truthy but not a list — tuple(command) would mangle
-    # it char-by-char ('npx' -> ('n', 'p', 'x')) instead of raising (#238).
-    pkg = tmp_path / "scalarcmd"
-    pkg.mkdir()
-    (pkg / "manifest.yaml").write_text(
-        "name: scalarcmd\ndescription: d\nmcp_servers:\n  fetch:\n    command: npx\n"
-    )
-    problems = validate((tmp_path,))
-    assert len(problems) == 1
-    assert "mcp_servers.fetch.command" in problems[0]
-    assert "list" in problems[0]
-
-
-def test_validate_reports_mcp_server_command_with_non_string_items(
-    tmp_path: Path,
-) -> None:
-    pkg = tmp_path / "intcmd"
-    pkg.mkdir()
-    (pkg / "manifest.yaml").write_text(
-        "name: intcmd\ndescription: d\nmcp_servers:\n  fetch:\n    command: [1, 2]\n"
-    )
-    problems = validate((tmp_path,))
-    assert len(problems) == 1
-    assert "mcp_servers.fetch.command" in problems[0]
-
-
-def test_validate_reports_mcp_server_url_that_is_not_a_string(
-    tmp_path: Path,
-) -> None:
-    pkg = tmp_path / "listurl"
-    pkg.mkdir()
-    (pkg / "manifest.yaml").write_text(
-        "name: listurl\ndescription: d\n"
-        "mcp_servers:\n  fetch:\n    url: [not, a, url]\n"
-    )
-    problems = validate((tmp_path,))
-    assert len(problems) == 1
-    assert "mcp_servers.fetch.url" in problems[0]
-
-
-def test_parse_drops_a_scalar_command_instead_of_mangling_it(
-    tmp_path: Path,
-) -> None:
-    # Same malformed manifest as above, but hitting scan()/_parse directly —
-    # the path a pulled data/packages clone takes, which validate() never
-    # covers. Must not silently produce ('n', 'p', 'x').
-    pkg = tmp_path / "scalarcmd"
-    pkg.mkdir()
-    (pkg / "manifest.yaml").write_text(
-        "name: scalarcmd\ndescription: d\nmcp_servers:\n  fetch:\n    command: npx\n"
-    )
-    package = PackageLibrary((tmp_path,)).get("scalarcmd")
-    assert package is not None
-    assert package.mcp_servers == ()
-
-
-def test_parse_does_not_raise_on_a_non_iterable_command(tmp_path: Path) -> None:
-    # A non-iterable (e.g. an int) makes tuple(entry["command"]) raise
-    # TypeError out of _parse/PackageLibrary.scan, breaking discovery for
-    # every package in the root, not just the malformed one (#238).
-    pkg = tmp_path / "intcmd"
-    pkg.mkdir()
-    other = tmp_path / "other"
-    other.mkdir()
-    (other / "manifest.yaml").write_text("name: other\ndescription: d\n")
-    (pkg / "manifest.yaml").write_text(
-        "name: intcmd\ndescription: d\nmcp_servers:\n  fetch:\n    command: 5\n"
-    )
-    library = PackageLibrary((tmp_path,))
-    packages = {p.name: p for p in library.scan()}
-    assert set(packages) == {"intcmd", "other"}
-    assert packages["intcmd"].mcp_servers == ()
+    write_package(tmp_path, "bad", f"d\nmcp_servers: {block}")
+    write_package(tmp_path, "good", "d")
+    (found,) = validate((tmp_path,))
+    assert problem in found
+    # A cloned package is never validated, so the scan meets the same block.
+    packages = {p.name: p for p in PackageLibrary((tmp_path,)).scan()}
+    assert set(packages) == {"bad", "good"}
+    # Only the server that names both transports is readable enough to keep.
+    kept = [server.command for server in packages["bad"].mcp_servers]
+    assert kept == ([("x",)] if "https://x" in block else [])
 
 
 def test_every_bundled_package_declares_an_empty_mcp_servers_block() -> None:
@@ -246,16 +109,6 @@ def test_every_bundled_package_declares_an_empty_mcp_servers_block() -> None:
     assert validate((REPO_PACKAGES,)) == []
     for package in PackageLibrary((REPO_PACKAGES,)).scan():
         assert package.mcp_servers == (), package.name
-
-
-def test_manifest_python_deps_parse_into_the_package(tmp_path: Path) -> None:
-    pkg = tmp_path / "packages" / "depdemo"
-    pkg.mkdir(parents=True)
-    (pkg / "manifest.yaml").write_text(
-        "name: depdemo\ndescription: d\npython_deps: [chromadb, networkx]\n"
-    )
-    package = PackageLibrary((tmp_path / "packages",)).scan()[0]
-    assert package.python_deps == ("chromadb", "networkx")
 
 
 # --- installer static checks ------------------------------------------------

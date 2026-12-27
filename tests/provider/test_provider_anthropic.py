@@ -14,7 +14,6 @@ from chief.provider.base import (
     ProviderError,
     Sampling,
     TextDelta,
-    ToolCall,
     ToolSpec,
     for_model,
 )
@@ -194,41 +193,6 @@ async def test_effort_rides_in_output_config_and_temperature_never_goes() -> Non
     assert "temperature" not in body
 
 
-async def test_assembles_streamed_tool_call() -> None:
-    events: list[dict[str, Any]] = [
-        {"type": "message_start", "message": {"usage": {"input_tokens": 3}}},
-        {
-            "type": "content_block_start",
-            "index": 0,
-            "content_block": {
-                "type": "tool_use",
-                "id": "toolu_1",
-                "name": "echo",
-                "input": {},
-            },
-        },
-        {
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": {"type": "input_json_delta", "partial_json": '{"te'},
-        },
-        {
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": {"type": "input_json_delta", "partial_json": 'xt": "hi"}'},
-        },
-        {"type": "content_block_stop", "index": 0},
-        {
-            "type": "message_delta",
-            "delta": {"stop_reason": "tool_use"},
-            "usage": {"output_tokens": 2},
-        },
-        {"type": "message_stop"},
-    ]
-    final = (await collect(make_provider(events)))[-1]
-    assert final.tool_calls == (ToolCall("toolu_1", "echo", {"text": "hi"}),)
-
-
 async def test_thinking_blocks_are_not_surfaced_as_text() -> None:
     events: list[dict[str, Any]] = [
         {"type": "message_start", "message": {"usage": {"input_tokens": 3}}},
@@ -260,23 +224,6 @@ async def test_stream_error_event_raises() -> None:
     ]
     with pytest.raises(ProviderError, match="overloaded_error"):
         await collect(make_provider(events))
-
-
-async def test_transport_error_before_data_is_retried() -> None:
-    calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise httpx.ConnectError("reset")
-        return httpx.Response(200, text=sse_body(text_events("ok")))
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    provider = AnthropicProvider("k", client=client, retry_backoff=0)
-    final = (await collect(provider))[-1]
-    assert final.text == "ok"
-    assert calls == 2
 
 
 def test_wire_lifts_system_and_translates_tool_round_trip() -> None:

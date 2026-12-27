@@ -1,11 +1,15 @@
 """Budget: cycle accounting, thresholds, session refusal/downgrade/notice."""
 
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
 from chief.agent.turn_budget import BUDGET_STOP_TEXT
-from chief.budget import Budget, BudgetState, SquadSpend
+from chief.budget import Budget, BudgetState, BudgetStatus, SquadSpend
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SpendRow
 from chief.persistence.store import MessageStore
@@ -26,21 +30,46 @@ def make_budget(engine: AsyncEngine, cap: float) -> Budget:
     return Budget(make_session_factory(engine), cap_usd=cap)
 
 
-async def test_status_transitions_ok_warn_exhausted(engine: AsyncEngine) -> None:
+@pytest.mark.parametrize(
+    ("cap", "spent", "state"),
+    [
+        (1.0, 0.0, BudgetState.OK),
+        (1.0, 0.75, BudgetState.WARN),  # a threshold counts as crossed when met
+        (1.0, 0.74, BudgetState.OK),
+        (1.0, 0.99, BudgetState.WARN),
+        (1.0, 1.0, BudgetState.EXHAUSTED),
+        (0.0, 100.0, BudgetState.OK),  # no cap
+    ],
+)
+async def test_status_at_each_threshold(
+    engine: AsyncEngine, cap: float, spent: float, state: BudgetState
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=cap, warn_ratio=0.75)
+    await budget.record("t", spent)
+    assert await budget.status() == BudgetStatus(state, spent, cap)
+
+
+async def test_only_this_calendar_months_spend_counts(engine: AsyncEngine) -> None:
+    factory = make_session_factory(engine)
+    month = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    async with factory() as db:
+        for when, cost in (
+            (month - timedelta(microseconds=1), 50.0),
+            (month, 0.25),
+            (datetime.now(UTC), 0.5),
+        ):
+            db.add(SpendRow(thread_key="t", cost=cost, created_at=when))
+        await db.commit()
+    assert (await make_budget(engine, cap=1.0).status()).spent == 0.75
+
+
+async def test_spend_on_every_thread_counts_and_outlives_a_restart(
+    engine: AsyncEngine,
+) -> None:
     budget = make_budget(engine, cap=1.0)
-    assert (await budget.status()).state is BudgetState.OK
-    await budget.record("t", 0.85)
-    assert (await budget.status()).state is BudgetState.WARN
-    await budget.record("t", 0.2)
-    status = await budget.status()
-    assert status.state is BudgetState.EXHAUSTED
-    assert status.spent == 1.05
-
-
-async def test_zero_cap_means_unlimited(engine: AsyncEngine) -> None:
-    budget = make_budget(engine, cap=0.0)
-    await budget.record("t", 100.0)
-    assert (await budget.status()).state is BudgetState.OK
+    await asyncio.gather(*(budget.record(f"t{n}", 0.25) for n in range(4)))
+    await budget.record("t", -5.0)  # a provider's bad number never refunds
+    assert (await make_budget(engine, cap=1.0).status()).state is BudgetState.EXHAUSTED
 
 
 def make_manager(
@@ -82,12 +111,19 @@ async def test_exhausted_with_downgrade_switches_model(
 ) -> None:
     budget = make_budget(engine, cap=1.0)
     await budget.record("t", 2.0)
-    provider = FakeProvider([costed_turn("cheap reply", 0.001)])
+    call = ToolCall(id="c", name="look", arguments={})
+    provider = FakeProvider(
+        [
+            [Completion(text="", tool_calls=(call,), usage=Usage(cost=0.01))],
+            costed_turn("cheap reply", 0.01),
+        ]
+    )
     manager = make_manager(provider, store, budget, downgrade="small-model")
     session = await manager.get_or_create("cli:t", "cli")
     result = await session.run_turn("hi", noop_delta, sender="owner")
-    assert result.text == "cheap reply"
-    assert len(provider.calls) == 1
+    # Already over the cap, so the mid-turn stop leaves the cheap turn to finish.
+    assert (result.text, result.notice) == ("cheap reply", None)
+    assert provider.models == ["small-model", "small-model"]
 
 
 async def test_crossing_warn_threshold_sets_notice(

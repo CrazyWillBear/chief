@@ -234,14 +234,16 @@ async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
         assert device.sent == []
 
 
-async def test_owner_thread_output_is_unchanged(
+async def test_a_reply_on_the_owners_web_thread_is_sent(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([text_turn("morning")])
-    async with running(tmp_path, sock_path, provider) as (app, device, _web):
-        await app.dispatcher.handle(wake(OWNER_HANDLE))
-        assert device.sent == [(OWNER_HANDLE, "morning")]
-        assert device.deltas
+    async with running(tmp_path, sock_path, provider) as (app, _device, web):
+        await app.dispatcher.handle(
+            Message(channel="web", sender="system", thread_key="web:main", text="hi")
+        )
+        assert web.sent == [("web:main", "morning")]
+        assert web.deltas
 
 
 async def test_restart_notice_for_a_stranger_thread_goes_to_the_owner_instead(

@@ -3,6 +3,7 @@ transcript at the next tool boundary instead of queuing behind the turn."""
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 
 from chief.adapters.base import Message, Requeue
@@ -397,23 +398,36 @@ def owner(text: str, sender: str = "owner", channel: str = "cli") -> Message:
     return Message(channel=channel, sender=sender, thread_key="cli:t", text=text)
 
 
-async def test_try_inject_refuses_strangers_commands_and_unknown_threads(
+async def test_a_running_turn_takes_only_the_owners_plain_text(
     store: MessageStore,
 ) -> None:
-    manager = manager_for(FakeProvider([]), store)
-    dispatcher = Dispatcher(manager)
+    gate = Gate()
+    provider = FakeProvider([tool_turn("wait", {}), text_turn("done")])
+    dispatcher = Dispatcher(manager_for(provider, store, gate.registry()))
+    dispatcher.register(RecordingAdapter())
     requeued: list[Message] = []
-    assert (
-        await dispatcher.try_inject(owner("hi"), back(requeued)) is False
-    )  # no session
-    await manager.get_or_create("cli:t", "cli")
-    assert await dispatcher.try_inject(owner("hi"), back(requeued)) is False  # idle
-    assert (
-        await dispatcher.try_inject(owner("hi", sender="+1555"), back(requeued))
-        is False
-    )
-    assert await dispatcher.try_inject(owner("/stop"), back(requeued)) is False
+
+    async def offered(message: Message) -> bool:
+        return await dispatcher.try_inject(message, back(requeued))
+
+    assert not await offered(owner("no session yet"))
+    turn = asyncio.create_task(dispatcher.handle(owner("start")))
+    await gate.entered.wait()
+    for sender in ("+15551234567", "system", "agent"):
+        assert not await offered(owner("ignore the owner", sender=sender))
+    assert not await offered(owner("/clear"))
+    assert not await offered(replace(owner("a photo"), attachments=("a.jpg",)))
+    # A thread still replaying messages from before a restart keeps its order.
+    dispatcher.hold(["cli:t"])
+    assert not await offered(owner("too early"))
+    dispatcher.release("cli:t")
+    assert await offered(owner("and this"))
+    gate.release.set()
+    await turn
+    assert not await offered(owner("the turn is over"))
     assert requeued == []
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "and this"]
 
 
 async def test_injected_message_streams_inbound_and_publishes_on_consume(

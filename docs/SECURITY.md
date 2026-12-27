@@ -146,7 +146,8 @@ path the shell can write and then opens it must do the same, resolving with
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
    threads that both reach only the owner (`peers.trust.between_owner_threads`;
-   never to a `sub:` target, whose messages extend a judged brief), and
+   never to a `sub:` target, whose messages extend a judged brief), `text_owner`
+   (it reaches only the owner, and refuses a non-owner thread or a subagent), and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A session in a squad may also
@@ -294,11 +295,25 @@ to be asked every time. TypeSafe, when configured, receives the owner's recent
 messages, the call's arguments, and the session name (an iMessage one can be a
 contact's handle).
 
+**Decision records** (`decision_records.py`). For a week chief keeps one file
+per judged call in `data/hooks/auto-tool-approval/records/`: time, session,
+subagent, tool, arguments, the judge's exact input (so the owner's and others'
+messages in it), each check's score and threshold, what tripped and who
+answered. INSTALL.md has the report that reads them and how to delete them at
+once (`rm -f ~/.chief/data/hooks/auto-tool-approval/records/*`; keep the folder,
+which the sandbox masks). The daemon sweeps hourly and at boot, whether or not
+auto mode is on or the package installed. The folder is 0700 and each file 0600.
+`boot/walls.prepare_hidden` hides it from the sandboxed shell like `secrets/`;
+`read_file`, `edit_file` and `write_file` refuse it (the last two after the floor
+card); instance history never commits it. Recording is after the judge's answer
+and a failed write is only logged. Not covered: an unsandboxed shell, and MCP or
+package tools that read files.
+
 ### read_only is a narrow promise
 
 `ToolSpec.read_only` means "a pure read — no filesystem write, network, state, or
 send". Core runs such a tool with no card or hook. Exactly three tools set
-it today: `load_skill`, `read_file`, `end_turn_silent`. `model_tools.py` leaves it False on
+it today: `load_skill`, `read_file`, `approval_result`. `model_tools.py` leaves it False on
 purpose and comments why — it is gray by construction, so the gate should ask.
 
 Setting `read_only=True` on a tool is a security change. Treat it as one.

@@ -11,7 +11,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from chief.agent.silent_tool import IMESSAGE_CHANNEL
+from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.approval_tools import CardOutcomes, outcome_pair
 from chief.approvals import Answer, Approval, Card, Settled
 from chief.card_surface import CardSurface

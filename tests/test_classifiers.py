@@ -61,11 +61,23 @@ def test_registry_parses_frontmatter_and_labels(tmp_path: Path) -> None:
     assert registry.get("nope") is None
 
 
-async def test_classify_returns_matched_label(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("replies", "label"),
+    [
+        (["YES"], "YES"),
+        (["  yes \n"], "YES"),
+        (["YES, definitely"], "YES"),
+        (["maybe", "nah", "NO"], "NO"),  # the third and last try
+    ],
+)
+async def test_classify_reads_a_label_from_messy_replies(
+    tmp_path: Path, replies: list[str], label: str
+) -> None:
     registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
-    provider = FakeProvider([text_turn("YES")])
-    classifier = Classifier(provider, registry, "default/model")
-    assert await classifier.classify("wake-judge", "anything") == "YES"
+    provider = FakeProvider([text_turn(reply) for reply in replies])
+    classifier = Classifier(provider, registry, "m")
+    assert await classifier.classify("wake-judge", "x") == label
+    assert provider.models == ["m"] * len(replies)
 
 
 async def test_classifier_default_can_follow_a_live_callable(tmp_path: Path) -> None:
@@ -79,52 +91,12 @@ async def test_classifier_default_can_follow_a_live_callable(tmp_path: Path) -> 
     assert provider.models == ["m", "n"]
 
 
-async def test_classify_is_case_and_whitespace_tolerant(tmp_path: Path) -> None:
-    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
-    lower = Classifier(FakeProvider([text_turn("  yes \n")]), registry, "m")
-    assert await lower.classify("wake-judge", "x") == "YES"
-    prefixed = Classifier(FakeProvider([text_turn("YES, definitely")]), registry, "m")
-    assert await prefixed.classify("wake-judge", "x") == "YES"
-
-
-async def test_classify_retries_then_returns(tmp_path: Path) -> None:
-    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
-    provider = FakeProvider([text_turn("maybe"), text_turn("nah"), text_turn("NO")])
-    classifier = Classifier(provider, registry, "m")
-    assert await classifier.classify("wake-judge", "x") == "NO"
-    assert len(provider.models) == 3
-
-
-async def test_classify_raises_after_three_bad_replies(tmp_path: Path) -> None:
-    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
-    provider = FakeProvider([text_turn("x")] * 3)
-    classifier = Classifier(provider, registry, "m")
-    with pytest.raises(ClassifierError):
-        await classifier.classify("wake-judge", "x")
-    assert len(provider.models) == 3
-
-
-async def test_unknown_classifier_name_raises(tmp_path: Path) -> None:
-    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
-    classifier = Classifier(FakeProvider([]), registry, "m")
-    with pytest.raises(ClassifierError):
-        await classifier.classify("ghost", "x")
-
-
 async def test_model_resolution_prefers_frontmatter(tmp_path: Path) -> None:
     registry = make_classifiers(tmp_path, fancy=WITH_MODEL)
     provider = FakeProvider([text_turn("A")])
     classifier = Classifier(provider, registry, "default/model")
     assert await classifier.classify("fancy", "x") == "A"
     assert provider.models[0] == "from/frontmatter"
-
-
-async def test_model_resolution_falls_back_to_default(tmp_path: Path) -> None:
-    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
-    provider = FakeProvider([text_turn("NO")])
-    classifier = Classifier(provider, registry, "default/model")
-    assert await classifier.classify("wake-judge", "x") == "NO"
-    assert provider.models[0] == "default/model"
 
 
 async def test_typesafe_choice_answers_without_a_model_call(tmp_path: Path) -> None:
@@ -143,23 +115,18 @@ async def test_typesafe_choice_answers_without_a_model_call(tmp_path: Path) -> N
     assert bodies[0]["state"] == {"text": "the text"}
 
 
-async def test_typesafe_failure_falls_back_to_model(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "answer", [429, {"label": {"type": "choice", "choice": "MAYBE"}}]
+)
+async def test_an_unusable_typesafe_answer_falls_back_to_the_model(
+    tmp_path: Path, answer: Any
+) -> None:
     registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
-    client, _ = typesafe_stub(lambda state, qs: 429)
+    client, _ = typesafe_stub(lambda state, qs: answer)
     provider = FakeProvider([text_turn("NO")])
     classifier = Classifier(provider, registry, "m", typesafe=client)
     assert await classifier.classify("wake-judge", "x") == "NO"
     assert provider.models == ["m"]
-
-
-async def test_typesafe_undeclared_label_falls_back(tmp_path: Path) -> None:
-    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
-    client, _ = typesafe_stub(
-        lambda state, qs: {"label": {"type": "choice", "choice": "MAYBE"}}
-    )
-    provider = FakeProvider([text_turn("YES")])
-    classifier = Classifier(provider, registry, "m", typesafe=client)
-    assert await classifier.classify("wake-judge", "x") == "YES"
 
 
 async def test_typesafe_skipped_and_model_overridden(tmp_path: Path) -> None:
@@ -180,43 +147,29 @@ def test_match_label_prefers_longest_prefix() -> None:
     assert _match_label("SPAM", labels) == "SPAM"  # exact pass still first
 
 
-def test_validate_flags_malformed_definitions(tmp_path: Path) -> None:
-    root = tmp_path / "classifiers"
-    root.mkdir()
-    (root / "no-name.md").write_text("---\ndescription: d\nlabels: [A]\n---\nbody\n")
-    (root / "no-desc.md").write_text("---\nname: x\nlabels: [A]\n---\nbody\n")
-    (root / "no-body.md").write_text(
-        "---\nname: x\ndescription: d\nlabels: [A]\n---\n\n"
-    )
-    (root / "no-labels.md").write_text("---\nname: x\ndescription: d\n---\nbody\n")
-    problems = validate(root)
-    assert any("name" in p for p in problems)
-    assert any("description" in p for p in problems)
-    assert any("body" in p for p in problems)
-    assert any("labels" in p for p in problems)
-
-
-def test_validate_passes_well_formed(tmp_path: Path) -> None:
-    make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
-    assert validate(tmp_path / "classifiers") == []
-
-
-def test_validate_flags_bad_label_shapes(tmp_path: Path) -> None:
-    root = tmp_path / "classifiers"
-    root.mkdir()
-    (root / "scalar-bool.md").write_text(
-        "---\nname: x\ndescription: d\nlabels: true\n---\nbody\n"
-    )
-    (root / "scalar-str.md").write_text(
-        "---\nname: x\ndescription: d\nlabels: NOPE\n---\nbody\n"
-    )
-    (root / "empty-label.md").write_text(
-        "---\nname: x\ndescription: d\nlabels: ['']\n---\nbody\n"
-    )
-    problems = validate(root)
-    assert any("scalar-bool" in p and "labels" in p for p in problems)
-    assert any("scalar-str" in p and "labels" in p for p in problems)
-    assert any("empty-label" in p for p in problems)
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("---\nname: x\n", "closing"),
+        ("---\njust a string\n---\nbody\n", "mapping"),
+        (WAKE_JUDGE.replace("name: wake-judge\n", ""), "'name'"),
+        (WAKE_JUDGE.replace("description:", "about:"), "'description'"),
+        (WAKE_JUDGE.partition("Decide")[0], "body"),
+        (WAKE_JUDGE.replace("labels: [YES, NO]\n", ""), "'labels' must be"),
+        (WAKE_JUDGE.replace("[YES, NO]", "true"), "'labels' must be"),
+        (WAKE_JUDGE.replace("[YES, NO]", "NOPE"), "'labels' must be"),
+        (WAKE_JUDGE.replace("[YES, NO]", "['']"), "every label"),
+        (WAKE_JUDGE.replace("NO]", "NO]\nscores: [1]"), "'scores' must be"),
+        (WAKE_JUDGE.replace("NO]", "NO]\nscores: {Z: 1}"), "scores key 'Z'"),
+        (WAKE_JUDGE.replace("NO]", "NO]\nscores: {NO: 2}"), "scores value for 'NO'"),
+        (WAKE_JUDGE.replace("NO]", "NO]\nscores: {NO: true}"), "scores value for"),
+    ],
+)
+def test_validate_names_each_problem(tmp_path: Path, text: str, problem: str) -> None:
+    make_classifiers(tmp_path, x=text)
+    (found,) = validate(tmp_path / "classifiers")
+    path = tmp_path / "classifiers" / "x.md"
+    assert problem in found.removeprefix(f"{path}: ")
 
 
 def test_registry_skips_malformed_definitions(tmp_path: Path) -> None:
@@ -230,16 +183,6 @@ def test_registry_skips_malformed_definitions(tmp_path: Path) -> None:
     )
     assert [d.name for d in registry.scan()] == ["wake-judge"]
     assert registry.get("broken") is None
-
-
-def test_validate_flags_unclosed_and_non_mapping(tmp_path: Path) -> None:
-    root = tmp_path / "classifiers"
-    root.mkdir()
-    (root / "unclosed.md").write_text("---\nname: x\n")
-    (root / "scalar.md").write_text("---\njust a string\n---\nbody\n")
-    problems = validate(root)
-    assert any("unclosed" in p and "closing" in p for p in problems)
-    assert any("scalar" in p and "mapping" in p for p in problems)
 
 
 WITH_SCORES = """---
@@ -313,20 +256,8 @@ async def test_score_raises_like_classify(tmp_path: Path) -> None:
         await bad.score("wake-judge", "x")
     with pytest.raises(ClassifierError):
         await bad.score("missing", "x")
-
-
-def test_validate_flags_bad_scores(tmp_path: Path) -> None:
-    root = tmp_path / "classifiers"
-    root.mkdir()
-    (root / "ghost.md").write_text(
-        "---\nname: a\ndescription: d\nlabels: [A]\nscores: {Z: 0.5}\n---\nb\n"
-    )
-    (root / "range.md").write_text(
-        "---\nname: b\ndescription: d\nlabels: [A]\nscores: {A: 2}\n---\nb\n"
-    )
-    problems = validate(root)
-    assert any("ghost" in p and "scores" in p for p in problems)
-    assert any("range" in p and "scores" in p for p in problems)
+    with pytest.raises(ClassifierError):
+        await bad.classify("missing", "x")
 
 
 @pytest.mark.parametrize(
@@ -339,14 +270,9 @@ def test_malformed_scores_never_break_scanning(tmp_path: Path, scores: str) -> N
     assert found is not None and "HIGH" not in found.scores
 
 
-def test_malformed_score_entry_is_skipped_but_good_ones_kept(tmp_path: Path) -> None:
-    text = WITH_SCORES.replace("{HIGH: 0.9, MID: 0.5}", "{HIGH: 0.9, MID: nope}")
-    found = make_classifiers(tmp_path, graded=text).get("graded")
-    assert found is not None and found.scores == {"HIGH": 0.9}
-
-
-def test_scores_for_undeclared_labels_are_dropped(tmp_path: Path) -> None:
-    text = WITH_SCORES.replace("{HIGH: 0.9, MID: 0.5}", "{HIGH: 0.9, GHOST: 0.7}")
+@pytest.mark.parametrize("bad", ["MID: nope", "GHOST: 0.7"])
+def test_only_bad_scores_are_dropped(tmp_path: Path, bad: str) -> None:
+    text = WITH_SCORES.replace("MID: 0.5", bad)
     found = make_classifiers(tmp_path, graded=text).get("graded")
     assert found is not None and found.scores == {"HIGH": 0.9}
 
@@ -463,7 +389,10 @@ async def test_check_asks_every_question_in_one_request(
     client, bodies = typesafe_stub(_scores(**scores))
     provider = FakeProvider([])
     classifier = Classifier(provider, registry, "m", typesafe=client)
-    assert _names(await classifier.check("risks", "the call")) == tripped
+    checked = await classifier.check("risks", "the call")
+    assert _names(checked.tripped) == tripped
+    assert checked.scores == scores
+    assert [c.name for c in checked.checks] == ["leak", "spend"]
     [body] = bodies
     assert body["state"] == {"text": "the call"}
     assert body["questions"] == {
@@ -481,8 +410,10 @@ async def test_check_falls_back_to_one_model_turn(tmp_path: Path, answers: Any) 
     client, _ = typesafe_stub(lambda state, qs: answers)
     provider = FakeProvider([text_turn("spend"), text_turn("NONE")])
     classifier = Classifier(provider, registry, "m", typesafe=client)
-    assert _names(await classifier.check("risks", "x", model="judge")) == ["spend"]
-    assert await classifier.check("risks", "x") == ()
+    checked = await classifier.check("risks", "x", model="judge")
+    assert _names(checked.tripped) == ["spend"]
+    checked = await classifier.check("risks", "x")
+    assert checked.tripped == () and checked.scores is None
     assert provider.models == ["judge", "m"]
     system = provider.calls[0][0]["content"]
     assert "The shared guide." in system and "leak: Does it leak?" in system

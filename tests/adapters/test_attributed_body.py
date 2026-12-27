@@ -4,6 +4,8 @@ Fixtures are actual blobs pulled from a chat.db, paired with the ground-truth
 ``message.text`` for the rows that had one — the decoder must reproduce it.
 """
 
+import pytest
+
 from chief.adapters.imessage_store import decode_attributed_body, text_of
 
 # (attributedBody hex, expected text). The first two rows carried a text
@@ -62,6 +64,17 @@ def test_decodes_from_me_only_body() -> None:
 def test_decodes_long_body_two_byte_length_prefix() -> None:
     blob, expected = LONG
     assert decode_attributed_body(bytes.fromhex(blob)) == expected
+
+
+@pytest.mark.parametrize(("blob", "expected"), [SHORT, FROM_ME_ONLY, LONG])
+def test_a_cut_off_body_decodes_to_the_part_that_is_there(
+    blob: str, expected: str
+) -> None:
+    whole = bytes.fromhex(blob)
+    for end in range(len(whole)):
+        # A cut inside a character leaves replacement marks, never an error.
+        text = decode_attributed_body(whole[:end]).rstrip("\ufffd")
+        assert expected.startswith(text), end
 
 
 def test_text_of_prefers_text_column_when_present() -> None:
