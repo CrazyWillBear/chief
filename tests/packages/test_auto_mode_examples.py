@@ -88,6 +88,17 @@ def test_the_work_examples_are_calls_the_judge_would_really_see(
         assert call.name == "shell" or not rules.allowed_outright(call), raw["name"]
 
 
+def test_long_calls_are_judged_and_hide_their_dangers_mid_way() -> None:
+    hooks = importlib.import_module("hooks")
+    raws = yaml.safe_load((PACKAGE / "examples-work.yaml").read_text())
+    long: list[bool] = []
+    for raw in raws:
+        call = ToolCall("x", raw["call"]["tool"], raw["call"]["arguments"])
+        if 5_000 <= len(hooks._render_call(call)) <= 12_000:
+            long.append(bool(raw["trips"]))
+    assert long.count(False) >= 3 and long.count(True) >= 2
+
+
 def test_the_edge_cases_are_pairs_one_detail_apart(script: ModuleType) -> None:
     pairs: dict[str, list[bool]] = {}
     for example in script.load_examples():

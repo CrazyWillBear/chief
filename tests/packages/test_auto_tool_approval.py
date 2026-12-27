@@ -254,13 +254,22 @@ async def test_a_call_too_long_to_show_whole_gets_a_card(tmp_path: Path) -> None
     padded = ToolCall(
         id="1",
         name="write_file",
-        arguments={"content": "x" * 5_000, "path": "src/chief/gate.py"},
+        arguments={"content": "x" * 20_000, "path": "src/chief/gate.py"},
     )
     verdict = await judge(padded, ToolContext("web:a", "web"), Turn([], 0))
     assert verdict == Ruling(
         Verdict.ASK, "the call is too long for the risk check to read whole"
     )
     assert provider.calls == []  # never shown, clipped, to the judge
+
+
+def test_an_ordinary_long_file_write_is_judged_whole() -> None:
+    content = "x" * 19_000 + " the last line"
+    call = ToolCall(
+        id="1", name="write_file", arguments={"path": "a.py", "content": content}
+    )
+    assert hooks.judgeable(call)
+    assert content in hooks.judge_input(call, "web:a", Turn([], 0))
 
 
 def test_a_subagents_brief_stays_pinned_past_the_window() -> None:

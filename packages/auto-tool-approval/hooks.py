@@ -39,7 +39,7 @@ CONTEXT_MESSAGES = 10
 MESSAGE_CHARS = 1_000
 # A call longer than this is never judged: the owner gets a card. Clipping it
 # would let the judge pass arguments it never saw (the model picks key order).
-CALL_CHARS = 4_000
+CALL_CHARS = 20_000
 KNOWN_SENDERS = ("owner", "peer", "system", "agent")
 
 TOO_LONG = "the call is too long for the risk check to read whole"

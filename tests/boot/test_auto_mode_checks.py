@@ -193,7 +193,7 @@ async def test_with_typesafe_down_the_model_decides_and_junk_cards(
 async def test_a_call_too_long_to_show_whole_cards_unjudged(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    script = [write(tmp_path / "out.txt", "x" * 5_000), text_turn("a")]
+    script = [write(tmp_path / "out.txt", "x" * 20_000), text_turn("a")]
     async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
         [card] = await box.say()
         assert "too long" in card["note"]
