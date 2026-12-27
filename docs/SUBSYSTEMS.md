@@ -633,3 +633,12 @@ squad keeps its sessions; `--sessions` also deletes those made for it.
 Each squad session's system prompt has a `<squad>` section naming the squad, its
 role, the leader and the members, rebuilt every turn, so nobody is woken for a join
 or a leave.
+
+From a shell, `chief squad <words>` and `chief session <words>` send the same words
+as `/squad` and `/session` to the running daemon over its socket, and print the
+reply. The words travel as JSON, so a name or message arrives as typed. `/session`
+(`session_command.py`) lists, makes and deletes web sessions: `list [--json]`,
+`new <name> [--model] [--effort] [--message]` (a `--message` runs its first turn
+inline and replies to the new chat) and `delete <name>`. It refuses the owner's
+`web:main` and a leader with members, through the same rules as the web route.
+Both commands parse their words with the shared `verbs.py`.

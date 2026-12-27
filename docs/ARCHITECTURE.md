@@ -164,9 +164,10 @@ through the adapter named on the `Message` that started it.
   `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model` (`/model default` clears the override), `/model-global <model>` (the default for every thread), `/effort`, `/compact`, `/idle-compact`,
-  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, `/squad`, …). These run *before* a turn.
+  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, `/squad`, `/session`, …). These run *before* a turn.
+  Commands that take words (`/squad`, `/session`) parse them with `src/chief/verbs.py`.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
-  every membership rule, `command.py` is `/squad`), rows in
+  every membership rule, `command.py` is `/squad`, `session_command.py` is `/session`), rows in
   `src/chief/persistence/squads.py`, wired by `src/chief/boot/squads.py`. See
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads).
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
