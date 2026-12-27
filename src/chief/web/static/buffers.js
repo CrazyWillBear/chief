@@ -103,14 +103,22 @@ function showPin(tk, pinned){
 }
 
 async function delBuf(tk){
+  const home = squadOf(state.squads, tk);
+  if (home?.leader === tk && home.members.length) return leaderOut(home, true);
   if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`,
     "Everything said in this chat is erased. This can't be undone.", "Delete")) return;
+  await eraseChat(tk);
+}
+
+/* the server deletes the chat, then the page drops it; false when refused */
+async function eraseChat(tk){
   const reason = await postJSON("/delete", {thread: tk});
-  if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return; }
+  if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return false; }
   unread.delete(tk); delete ephemeral[tk]; delete pending[tk];
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
   if (state.current === tk) switchTo("web:main");
   await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
+  return true;
 }
 
 /* one refresh at a time, so an older answer can't land after a newer one */

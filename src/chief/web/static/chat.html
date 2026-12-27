@@ -11,6 +11,7 @@
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
       New chat</button>
     <ul id="buflist"></ul>
+    <div id="dragout" hidden>Drop here to take it out of the squad</div>
     <footer id="status">
       <p id="posture" hidden></p>
       <details id="monitors" hidden><summary></summary><ul></ul></details>
@@ -18,6 +19,7 @@
     </footer>
   </nav>
   <div id="scrim"></div>
+  <div id="rowmenu" popover></div>
   <section id="pane">
     <header id="topbar">
       <button class="magnet" id="menu" type="button" aria-label="Chats">
@@ -79,6 +81,29 @@
   <h2 id="ask-title"></h2><p id="ask-body"></p>
   <div class="row"><button class="box" value="">Cancel</button>
     <button value="ok" class="box on" id="ask-ok"></button></div>
+</form></dialog>
+<dialog id="squad-ask"><form method="dialog" id="sq-form">
+  <h2 id="sq-title"></h2><p id="sq-body"></p>
+  <fieldset id="sq-how">
+    <label><input type="radio" name="how" value="promote" checked>
+      Promote a member <select name="member" id="sq-member"></select></label>
+    <label><input type="radio" name="how" value="create">A new session leads it</label>
+    <label><input type="radio" name="how" value="delete">Delete the squad</label>
+  </fieldset>
+  <fieldset id="sq-new">
+    <label>Name <input name="name" id="sq-name" required autocomplete="off"></label>
+    <label>Model <input name="model" list="sq-models" autocomplete="off"></label>
+    <label>Effort <input name="effort" list="sq-efforts" autocomplete="off"></label>
+  </fieldset>
+  <fieldset id="sq-chats">
+    <label>Delete the chats made for this squad
+      <input type="checkbox" class="switch" name="chats"></label>
+  </fieldset>
+  <datalist id="sq-models"></datalist>
+  <datalist id="sq-efforts"><option value="low"><option value="medium"><option value="high">
+  </datalist>
+  <div class="row"><button class="box" type="button" id="sq-cancel">Cancel</button>
+    <button class="box on" value="ok" id="sq-ok">OK</button></div>
 </form></dialog>
 <script src="/app.js"></script>
 </body></html>

@@ -1,0 +1,150 @@
+/* the sidebar's squad moves: drag and drop, the row menu, and the dialog that asks
+   for a new session, a deleted squad, or a leader's successor */
+const DRAG_TYPE = "application/x-chief-thread";
+const navEl = el("buffers"), dragout = el("dragout");
+const sqDialog = el("squad-ask"), sqForm = el("sq-form");
+let dragged = null;  /* the thread being dragged: dataTransfer can't be read in dragover */
+
+/* a squad request: a refusal's text is shown, else the sidebar refreshes */
+async function sendSquad(path, body){
+  const reason = await postJSON(path, body);
+  if (reason) notice(reason, "bad"); else await loadSessions();
+  return !reason;
+}
+
+/* the move a drag or a menu item asks for; a leader leaving asks first */
+async function doMove(from, to){
+  const move = squadMove(state.squads, from, to);
+  if (!move) return;
+  if (move.leaderLeaves) return leaderOut(move.leaderLeaves, false);
+  await sendSquad(`/squads/${move.path}`, move.body);
+}
+
+/* where a drag is over: a row, a squad's header or the take-out zone; else null */
+function dropTarget(target){
+  if (target.closest("#dragout")) return {out: true};
+  const li = target.closest("#buflist li");
+  if (!li) return null;
+  if (li.dataset.squad) return {squad: li.dataset.squad};
+  return sessionOf(li.dataset.thread)?.draft ? null : {thread: li.dataset.thread};
+}
+
+/* lights the one drop target a drag is over, and no other */
+function lightDrop(target){
+  for (const x of navEl.querySelectorAll(".over")) x.classList.remove("over");
+  target?.classList.add("over");
+}
+
+navEl.addEventListener("dragstart", (e) => {
+  const li = e.target.closest("#buflist li");
+  if (!li?.dataset.thread) return;
+  dragged = li.dataset.thread;
+  e.dataTransfer.setData(DRAG_TYPE, dragged);
+  e.dataTransfer.effectAllowed = "move";
+  /* shown a tick late: hiding it during dragstart can blank the drag image */
+  setTimeout(() => { dragout.hidden = !squadOf(state.squads, dragged); });
+});
+navEl.addEventListener("dragover", (e) => {
+  const to = dropTarget(e.target);
+  const drop = to && e.dataTransfer.types.includes(DRAG_TYPE)
+    && squadMove(state.squads, dragged, to);
+  lightDrop(drop ? e.target.closest("#dragout, #buflist li") : null);
+  if (drop) e.preventDefault();
+});
+navEl.addEventListener("drop", (e) => {
+  e.preventDefault();  /* or Firefox opens the dragged text as a link */
+  const to = dropTarget(e.target), from = dragged;
+  lightDrop(null);
+  if (to && from) doMove(from, to);
+});
+navEl.addEventListener("dragend", () => {
+  dragged = null; dragout.hidden = true; lightDrop(null);
+});
+
+/* the row menu: every move a drag makes, so a touch screen can make it too */
+function openRowMenu(tk, anchor){
+  const menu = el("rowmenu"), home = squadOf(state.squads, tk), moves = [];
+  if (home) moves.push([`Take out of ${home.name}`, {out: true}]);
+  else {
+    for (const g of state.squads) moves.push([`Add to ${g.name}`, {squad: g.name}]);
+    for (const s of state.sessions)
+      if (s.thread !== tk && !s.draft && !squadOf(state.squads, s.thread))
+        moves.push([`Join a new squad led by ${threadTitle(s.thread)}`, {thread: s.thread}]);
+  }
+  const items = moves.map(([label, to]) => {
+    const b = make("button", "", label); b.type = "button";
+    b.onclick = () => { menu.hidePopover(); doMove(tk, to); };
+    return b;
+  });
+  menu.replaceChildren(...(items.length ? items
+    : [make("p", "", "Nothing to move it to yet.")]));
+  const r = anchor.getBoundingClientRect();
+  Object.assign(menu.style, {inset: "auto", top: `${r.bottom + 4}px`,
+    right: `${innerWidth - r.right}px`});
+  menu.showPopover(); items[0]?.focus();
+}
+
+const SQ_OK = {new: "Create", delete: "Delete", leader: "Continue"};
+const showField = (id, on) => { el(id).hidden = !on; el(id).disabled = !on; };
+
+/* shows the fields this dialog's mode and leader choice need; the rest are disabled */
+function syncSquadForm(){
+  const mode = sqDialog.dataset.mode, how = sqForm.elements.how.value;
+  showField("sq-how", mode === "leader");
+  showField("sq-new", mode === "new" || (mode === "leader" && how === "create"));
+  showField("sq-chats", mode === "delete" || (mode === "leader" && how === "delete"));
+  const name = el("sq-name");
+  name.setCustomValidity(sessionOf("web:" + name.value.trim())
+    ? "A chat has that name already" : "");
+}
+sqForm.oninput = sqForm.onchange = syncSquadForm;
+el("sq-cancel").onclick = () => sqDialog.close();
+
+/* the squad dialog: resolves to the owner's answers, or null when cancelled */
+function askSquad(title, body, mode, members = []){
+  el("sq-title").textContent = title; el("sq-body").textContent = body;
+  el("sq-ok").textContent = SQ_OK[mode];
+  sqForm.reset(); sqDialog.dataset.mode = mode;
+  el("sq-member").replaceChildren(...members.map((tk) => new Option(threadTitle(tk), tk)));
+  el("sq-models").replaceChildren(...state.models.map((m) => new Option(m)));
+  syncSquadForm();
+  sqDialog.returnValue = ""; sqDialog.showModal();
+  return new Promise((done) => {
+    sqDialog.onclose = () => done(sqDialog.returnValue === "ok" ? squadAnswers() : null);
+  });
+}
+function squadAnswers(){
+  const f = new FormData(sqForm);
+  return {how: f.get("how"), member: f.get("member") || "",
+    name: (f.get("name") || "").trim(), model: f.get("model") || "",
+    effort: f.get("effort") || "", chats: f.get("chats") === "on"};
+}
+
+/* a new session in a squad, named, with its model and effort */
+async function newInSquad(name){
+  const a = await askSquad(`New session in ${name}`, "The new chat joins the squad.", "new");
+  if (a) await sendSquad("/squads/add",
+    {squad: name, session: a.name, model: a.model, effort: a.effort});
+}
+
+/* the squad goes; its chats stay unless the owner ticks the box for the made ones */
+async function deleteSquad(name){
+  const a = await askSquad(`Delete squad ${name}?`,
+    "Its chats stay, unless you tick the box for the ones made for it.", "delete");
+  if (a) await sendSquad("/squads/delete", {squad: name, sessions: a.chats});
+}
+
+/* the leader leaves: a member or a new session leads the rest, or the squad goes.
+   With erase its chat is deleted too, as the owner's × asked */
+async function leaderOut(squad, erase){
+  const who = threadTitle(squad.leader);
+  const a = await askSquad(
+    erase ? `Delete \u201c${who}\u201d?` : `Take \u201c${who}\u201d out of ${squad.name}?`,
+    `${who} leads ${squad.name}. Choose who leads the rest now.`, "leader", squad.members);
+  if (!a) return;
+  const done = a.how === "delete"
+    ? await sendSquad("/squads/delete", {squad: squad.name, sessions: a.chats})
+    : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
+      session: a.how === "create" ? a.name : a.member, model: a.model, effort: a.effort});
+  if (done && erase) await eraseChat(squad.leader);
+}
