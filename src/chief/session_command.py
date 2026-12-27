@@ -19,8 +19,11 @@ from chief.verbs import Parsed, Verb, run_verb
 class Turns(Protocol):
     """The dispatcher, as the command uses it: it runs one message as a turn."""
 
-    async def handle(self, message: Message) -> None:
-        """Run the turn for ``message`` and send its reply."""
+    async def handle(self, message: Message, *, fire_restart: bool = True) -> None:
+        """Run the turn for ``message`` and send its reply.
+
+        ``fire_restart=False`` leaves a restart the turn asks for to the caller.
+        """
 
 
 class SessionCommand:
@@ -115,7 +118,9 @@ class SessionCommand:
             return f"error: session '{short_name(thread)}' already exists"
         reply = f"session {short_name(thread)} created"
         if text := parsed.values.get("message"):
-            await self._turns.handle(Message(WEB_CHANNEL, OWNER, thread, text))
+            await self._turns.handle(
+                Message(WEB_CHANNEL, OWNER, thread, text), fire_restart=False
+            )
             reply += "; its reply is in its web chat"
         return reply
 

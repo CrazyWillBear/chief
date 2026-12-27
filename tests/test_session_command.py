@@ -20,9 +20,11 @@ class Turns:
     """Records the messages a command runs as turns, in place of a dispatcher."""
 
     sent: list[Message] = field(default_factory=list)
+    restarts: list[bool] = field(default_factory=list)
 
-    async def handle(self, message: Message) -> None:
+    async def handle(self, message: Message, *, fire_restart: bool = True) -> None:
         self.sent.append(message)
+        self.restarts.append(fire_restart)
 
 
 @pytest.fixture
@@ -62,6 +64,8 @@ async def test_new_with_a_message_runs_a_turn_in_that_session(
         "web:bob",
         "hello there",
     )
+    # A restart the turn asks for waits for this /session reply to go out first.
+    assert turns.restarts == [False]
 
 
 @pytest.mark.parametrize(
