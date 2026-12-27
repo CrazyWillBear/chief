@@ -776,10 +776,11 @@ told as for a stop, and the owner gets one notice on the primary channel, only w
 squad was not already stopped. Raising the limit does not resume; `/squad resume` is
 refused while the spend is at or over it. While the squad is at its limit, removing a
 member asks the owner first: once out, its calls no longer count toward the squad. The
-owner notice is recorded through
-`Dispatcher.post_notice`; while the owner's primary session has a tool call unanswered
-it is sent live but not recorded (`Dispatcher.send_notice`), and a failed send is
-logged, not retried. The monthly budget still counts every call once, member or not.
+owner notice is recorded through `Dispatcher.post_notice`, which waits for the
+primary's running turn (a turn parked on a card holds the thread's lock), so the notice
+follows that turn. Only when the thread still holds an unanswered tool call is it sent
+live but not recorded (`Dispatcher.send_notice`); a failed send is logged, not retried.
+The monthly budget still counts every call once, member or not.
 
 ### The squad board
 

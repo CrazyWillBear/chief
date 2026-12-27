@@ -391,3 +391,23 @@ async def test_list_totals_each_squads_spend_and_notes_uncosted_calls(
     )
     [row] = json.loads(await run(command, "list --json"))
     assert (row["spent"], row["limit"], row["uncosted"]) == (1.25, None, True)
+
+
+async def test_the_limit_and_resume_commands_the_owner_is_told_take_a_quoted_name(
+    command: SquadCommand, squads: SquadService, budget: Budget
+) -> None:
+    await run(command, 'new "my site"')
+    [squad] = await squads.all()
+    await budget.record("web:lead", 3.0, squad.key)
+    assert await run(command, 'limit "my site" 2') == (
+        "squad my site limit set to $2.00; its spend already reaches it, "
+        "so it is stopped"
+    )
+    assert await run(command, 'resume "my site"') == (
+        'error: squad my site is at its $2.00 limit: raise it with /squad limit "my '
+        'site" <usd|off> first'
+    )
+    assert await run(command, 'limit "my site" off') == (
+        "squad my site has no spend limit"
+    )
+    assert await run(command, 'resume "my site"') == "squad my site resumed"
