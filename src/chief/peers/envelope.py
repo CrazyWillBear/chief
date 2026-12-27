@@ -8,8 +8,10 @@ which id to answer with ``reply_to``. Keep the header shape stable: core skills
 """
 
 import secrets
+import time
 from dataclasses import dataclass
 
+from chief.persistence.models import PeerMessageRow
 from chief.policy import frame_untrusted
 
 
@@ -27,6 +29,28 @@ class PeerMessage:
 def new_id() -> str:
     """Mint a fresh message id of the form ``m-<8 hex>``."""
     return f"m-{secrets.token_hex(4)}"
+
+
+def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
+    """Build the stored row for a message, unread until its receiver reads it.
+
+    Args:
+        message: The message; its ``to`` is the receiving thread.
+        rendered: The enveloped text the receiver reads.
+        label: Who the receiver's transcript says it is from.
+
+    Returns:
+        A new, unsaved ``peer_messages`` row.
+    """
+    return PeerMessageRow(
+        id=message.id,
+        sender=message.sender,
+        recipient=message.to,
+        text=rendered,
+        reply_to=message.reply_to,
+        sender_label=label,
+        created_at=time.time(),
+    )
 
 
 def session_label(thread_key: str) -> str:

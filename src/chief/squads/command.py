@@ -10,11 +10,21 @@ from chief.squads.roster import find
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
+from chief.squads.task_command import USAGE, tasks_command
+from chief.squads.tasks import TaskBoard
 from chief.squads.text import CARD_WARNING, SquadError, repo_text, short_name
 from chief.verbs import Parsed, UsageError, Verb, run_verb, split_words
 
 _SEED = {"model": True, "effort": True}
 _PROXY_USAGE = "[on|off|<session>]"
+_TASK_FLAGS = {
+    "name": True,
+    "desc": True,
+    "assign": True,
+    "after": True,
+    "status": True,
+    "result": True,
+}
 
 
 def _created(created: bool) -> str:
@@ -38,6 +48,7 @@ class SquadCommand:
         covered: Callable[[str], Awaitable[bool]],
         board: Board,
         stops: SquadStops,
+        tasks: TaskBoard,
     ) -> None:
         """Bind the command to the service and the stops.
 
@@ -47,9 +58,11 @@ class SquadCommand:
                 approval cards.
             board: Takes the owner's posts.
             stops: Stops and resumes a squad's members.
+            tasks: Makes and reads the owner's task changes.
         """
         self._squads = squads
         self._board = board
+        self._task_board = tasks
         self._covered = covered
         self._stops = stops
         self._verbs = {
@@ -96,6 +109,7 @@ class SquadCommand:
             ),
             "stop": Verb(self._stop, "stop [squad]", 0, 1),
             "resume": Verb(self._resume, "resume [squad]", 0, 1),
+            "tasks": Verb(self._tasks, USAGE, 1, 3, _TASK_FLAGS),
         }
 
     async def handle(self, args: str, message: Message) -> str:
@@ -262,6 +276,9 @@ class SquadCommand:
             return repo_text(find(await self._squads.all(), squad))
         where = path[0] if path else None
         return repo_text(await self._squads.set_repo(squad, where, landing))
+
+    async def _tasks(self, parsed: Parsed, message: Message) -> str:
+        return await tasks_command(self._task_board, parsed.words, parsed.values)
 
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [squad] = parsed.words

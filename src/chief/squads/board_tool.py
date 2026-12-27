@@ -1,8 +1,8 @@
 """The ``squad_post`` native tool: a session's posts to its squad's board."""
 
 from chief.provider.base import ToolSpec
-from chief.squads.board import PAGE_POSTS, POST_CHARS, Board
-from chief.squads.text import SquadError
+from chief.squads.board import PAGE_POSTS, Board
+from chief.squads.text import POST_CHARS, SquadError
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 _SPEC = ToolSpec(

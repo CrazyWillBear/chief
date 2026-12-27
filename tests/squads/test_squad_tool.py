@@ -505,6 +505,22 @@ async def test_members_shows_a_member_on_its_tool_and_one_waiting_on_a_card(
         await pending
 
 
+async def test_members_lists_each_members_open_tasks(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("ready for you", [text_turn("on it")])
+    provider.route(
+        "LEAD-LOOK",
+        [tool_turn("squad", {"action": "members"}), text_turn("looked")],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad tasks site add draft --assign a")
+        await wake(app, "web:lead", "LEAD-LOOK")
+        [report] = await results(app, "web:lead")
+        assert "; open tasks: #1 draft (todo)" in report
+
+
 async def test_with_every_member_slot_busy_the_owners_chat_still_runs(
     tmp_path: Path, sock_path: Path
 ) -> None:

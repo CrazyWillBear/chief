@@ -8,6 +8,8 @@ from chief.persistence.squads import Squad
 from chief.squads.shared import shared_dir
 
 WEB_PREFIX = "web:"
+CHIEF = "chief"  # the sender of chief's own mail
+POST_CHARS = 8_000  # the longest post, and task description
 CARD_WARNING = (
     "auto mode does not cover this squad, so expect more approval cards: install "
     "the auto-tool-approval package, or send /auto-mode-this-session on in its "
@@ -148,16 +150,17 @@ def wipe_refusal(squad: Squad, target: str) -> str:
     )
 
 
-def prompt_block(squad: Squad, thread_key: str) -> str:
+def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
     """Write the system-prompt section for one of a squad's sessions.
 
     Args:
         squad: The squad as it is now.
         thread_key: The leader or member the prompt is for.
+        tasks: The open-tasks section to end with, or empty when there is none.
 
     Returns:
         The section: the squad, the session's role, its leader and members, its
-        shared folder and how its message board works.
+        shared folder, how its message board works and its open tasks.
     """
     leads = thread_key == squad.leader
     if leads:
@@ -177,17 +180,16 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
     )
     work = _work_lines(squad, thread_key) if squad.repo is not None else []
     repo = "".join(f"\n{line}" for line in work)
-    return render_section(
-        "squad",
-        _INTRO,
+    body = (
         f"Squad: {squad.name}\n"
         f"Your role: {role}.\n"
         f"Leader: {listed([squad.leader])}\n"
         f"{label}: {listed(members)}{state}{repo}\n"
         f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
         "write files there without approval; use it for anything too long to post.\n"
-        f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}",
+        f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}"
     )
+    return render_section("squad", _INTRO, f"{body}\n{tasks}" if tasks else body)
 
 
 def _work_lines(squad: Squad, thread_key: str) -> list[str]:

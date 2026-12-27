@@ -346,7 +346,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
-    squads, squad_command, squad_routes, worktrees = build_squads(
+    squads, squad_command, squad_routes, worktrees, sweep_departures = build_squads(
         core,
         config,
         factory,
@@ -415,5 +415,6 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),
+            sweep_departures,
         ),
     )

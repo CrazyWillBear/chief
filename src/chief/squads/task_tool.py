@@ -1,0 +1,123 @@
+"""The ``squad_task`` native tool: a session's squad task board, read and changed."""
+
+from chief.provider.base import ToolSpec
+from chief.squads.task_rules import TaskChange
+from chief.squads.tasks import TaskBoard
+from chief.squads.text import SquadError
+from chief.tools import Tool, ToolContext, ToolRegistry
+
+_SPEC = ToolSpec(
+    name="squad_task",
+    description=(
+        "Your squad's task board, which is optional: use it when work has steps "
+        "that depend on each other. `list` shows the board, or one task with "
+        "`number`. The leader or the owner `create`s and `update`s tasks: any "
+        "field, and `status` (todo, in_progress, done or cancelled). An assignee "
+        "may only `update` its own task, to in_progress or done, and done needs a "
+        "`result` saying what it ended with. Omitted fields stay as they are; an "
+        "empty `assignees` or `depends_on` clears it. Assigning means go: "
+        "assignees are woken at once. Dependencies delay the go: a task waits until "
+        "everything it depends on is done, then its assignees are woken. Nobody "
+        "sets waiting by hand."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["list", "create", "update"]},
+            "number": {"type": "integer", "description": "the task's number"},
+            "name": {"type": "string"},
+            "description": {
+                "type": "string",
+                "description": "what the task is, for its assignees",
+            },
+            "depends_on": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "numbers of the tasks that must be done first",
+            },
+            "assignees": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "session names or thread keys",
+            },
+            "status": {
+                "type": "string",
+                "enum": ["todo", "in_progress", "done", "cancelled"],
+            },
+            "result": {
+                "type": "string",
+                "description": "what the task ended with, when it is done",
+            },
+        },
+        "required": ["action"],
+    },
+)
+
+
+def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
+    """Register the ``squad_task`` tool; the caller is the calling session.
+
+    Args:
+        registry: Tool registry to add the tool to.
+        tasks: The board the tool reads and changes.
+    """
+
+    async def squad_task(
+        context: ToolContext | None,
+        action: str,
+        number: int | None = None,
+        name: str | None = None,
+        description: str | None = None,
+        depends_on: list[int] | None = None,
+        assignees: list[str] | None = None,
+        status: str | None = None,
+        result: str | None = None,
+    ) -> str:
+        if context is None:
+            return "error: squad_task needs a session context"
+        try:
+            if number is not None and not _is_number(number):
+                raise SquadError("number must be a task number, such as 3")
+            if action == "list":
+                return await tasks.listing(context.thread_key, number)
+            change = TaskChange(
+                name=name,
+                description=description,
+                status=status,
+                result=result,
+                depends_on=_numbers(depends_on),
+                assignees=_names(assignees),
+            )
+            if action == "create":
+                return await tasks.create(context.thread_key, change)
+            if action == "update":
+                if number is None:
+                    raise SquadError("update needs `number`, the task to change")
+                return await tasks.update(context.thread_key, number, change)
+            raise SquadError(f"unknown action {action!r}; use list, create or update")
+        except SquadError as error:
+            return f"error: {error}"
+
+    registry.register(Tool(_SPEC, squad_task, wants_context=True))
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _numbers(values: list[int] | None) -> tuple[int, ...] | None:
+    """Task numbers from the tool's list; None leaves the field unchanged."""
+    if values is None:
+        return None
+    if not all(_is_number(value) for value in values):
+        raise SquadError("depends_on takes task numbers, such as [1, 2]")
+    return tuple(values)
+
+
+def _names(values: list[str] | None) -> tuple[str, ...] | None:
+    """Session names from the tool's list; None leaves the field unchanged."""
+    if values is None:
+        return None
+    if not all(isinstance(value, str) for value in values):
+        raise SquadError('assignees takes session names, such as ["a", "b"]')
+    return tuple(values)

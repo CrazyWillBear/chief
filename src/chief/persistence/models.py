@@ -123,6 +123,23 @@ class SquadPostRow(Base):
     created_at: Mapped[float] = mapped_column(Float)
 
 
+class SquadTaskRow(Base):
+    """One task on a squad's task board, numbered within its squad."""
+
+    __tablename__ = "squad_tasks"
+
+    squad_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    description: Mapped[str] = mapped_column(String, default="")
+    status: Mapped[str] = mapped_column(String)
+    result: Mapped[str] = mapped_column(String, default="")
+    depends_on: Mapped[list[int]] = mapped_column(JSON, default=list)
+    assignees: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Whether the owner or leader was already reminded that nothing is moving.
+    reminded: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class SquadWakeRow(Base):
     """A thread a post wakes, and who the post is from to that thread."""
 

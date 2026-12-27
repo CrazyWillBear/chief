@@ -10,10 +10,10 @@ from chief.persistence.board import BoardStore
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import Squad
 from chief.persistence.store import MessageStore
-from chief.squads.board import PAGE_POSTS, POST_CHARS, Board, mentioned
+from chief.squads.board import PAGE_POSTS, Board, mentioned
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
-from chief.squads.text import SquadError
+from chief.squads.text import POST_CHARS, SquadError
 from tests.squads.test_service import manager, squads, told, woken
 
 __all__ = ["manager", "squads", "told", "woken"]  # the service fixtures

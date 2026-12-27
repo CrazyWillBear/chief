@@ -1,7 +1,7 @@
 """Boot phase for squads: the service, its tool, ``/squad`` and the web routes."""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -30,8 +30,11 @@ from chief.squads.command import SquadCommand
 from chief.squads.notices import StopNotices
 from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
+from chief.squads.stall import StallReminder
 from chief.squads.stopping import SquadStops
-from chief.squads.text import short_name
+from chief.squads.task_tool import register_squad_task_tool
+from chief.squads.tasks import TaskBoard
+from chief.squads.text import CHIEF, short_name
 from chief.squads.tools import register_squad_tool
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
@@ -39,8 +42,6 @@ from chief.tools.shell.service import ShellService
 from chief.web.squad_routes import build_squad_routes
 
 logger = logging.getLogger(__name__)
-
-_SENDER = "chief"
 
 
 def build_squads(
@@ -58,7 +59,13 @@ def build_squads(
     blocked: Sequence[Path],
     git: RepoGit,
     shells: ShellService,
-) -> tuple[SquadService, SquadCommand, list[Route], Worktrees]:
+) -> tuple[
+    SquadService,
+    SquadCommand,
+    list[Route],
+    Worktrees,
+    Callable[[], Awaitable[None]],
+]:
     """Build the squad service, attach it to the manager, and give agents the tools.
 
     A member's approval cards show in its leader's thread from here on, and its
@@ -68,7 +75,8 @@ def build_squads(
 
     Args:
         core: The core services; its manager, cards and dispatcher follow the
-            squads, and its registry gets the ``squad`` and ``squad_post`` tools.
+            squads, and its registry gets the ``squad``, ``squad_post`` and
+            ``squad_task`` tools.
         config: Supplies the owner's handles and the member limit.
         factory: Opens the database the squads live in.
         store: The message store, which keeps the mail stop notices are sent as.
@@ -86,8 +94,9 @@ def build_squads(
 
     Returns:
         The squad service, the ``/squad`` and ``/proxy`` commands over it, the
-        web sidebar's routes, and the squads' worktrees, to start and close with
-        the daemon.
+        web sidebar's routes, the squads' worktrees, to start and close with
+        the daemon, and the sweep that drops departed assignees, for the boot
+        checks.
 
     Raises:
         ValueError: If the core has no approval-card path; the tool's risky
@@ -95,8 +104,8 @@ def build_squads(
     """
 
     async def tell(channel: str, thread_key: str, text: str) -> None:
-        message = PeerMessage(new_id(), _SENDER, thread_key, text)
-        await router.deliver(message, channel, render(message, _SENDER))
+        message = PeerMessage(new_id(), CHIEF, thread_key, text)
+        await router.deliver(message, channel, render(message, CHIEF))
 
     if core.ask is None:
         raise ValueError(
@@ -145,6 +154,8 @@ def build_squads(
 
     async def resync(squad_keys: set[str]) -> None:
         await core.cards.refresh()
+        # Before the worktrees: git can be slow, and the leader's notice need not wait.
+        await tasks.sweep()
         for key in squad_keys:
             await worktrees.sync(key)
 
@@ -185,5 +196,16 @@ def build_squads(
     core.manager.set_on_wipe(lambda _: changed())
     routes = build_squad_routes(service, model_aliases)
     stops = SquadStops(squads, core.manager, tell, wake)
-    command = SquadCommand(service, carded_less, board, stops)
-    return service, command, routes, worktrees
+    tasks = TaskBoard(service, squads.tasks, router)
+    register_squad_task_tool(core.registry, tasks)
+    stall = StallReminder(
+        service,
+        squads.tasks,
+        router,
+        core.manager,
+        approvals,
+        lambda key: bool(pool.live(key, ending=True)),
+    )
+    core.manager.add_on_turn_end(stall.turn_ended)
+    command = SquadCommand(service, carded_less, board, stops, tasks)
+    return service, command, routes, worktrees, tasks.sweep

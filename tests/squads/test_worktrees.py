@@ -22,6 +22,7 @@ from chief.squads.board import Board
 from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
+from chief.squads.tasks import TaskBoard
 from chief.squads.text import SquadError
 from chief.squads.worktrees import Worktrees
 from tests.squads.test_command import run
@@ -517,6 +518,7 @@ async def test_the_repo_command_sets_and_shows(box: Box) -> None:
         covered,
         cast(Board, None),  # no post, stop or resume here
         cast(SquadStops, None),
+        cast(TaskBoard, None),  # nor tasks
     )
     await run(command, "new site")
     assert await run(command, "repo site") == "squad site has no repo"

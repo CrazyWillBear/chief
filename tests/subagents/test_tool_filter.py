@@ -85,14 +85,19 @@ class Inner:
         self.ran: list[str] = []
 
     def specs(self) -> list[ToolSpec]:
-        return [spec("squad"), spec("squad_post"), spec("read_file", read_only=True)]
+        return [
+            spec("squad"),
+            spec("squad_post"),
+            spec("squad_task"),
+            spec("read_file", read_only=True),
+        ]
 
     async def dispatch(self, call: ToolCall, context: object = None) -> str:
         self.ran.append(call.name)
         return "ran"
 
 
-@pytest.mark.parametrize("name", ["squad", "squad_post"])
+@pytest.mark.parametrize("name", ["squad", "squad_post", "squad_task"])
 async def test_a_subagent_is_never_offered_or_allowed_a_squad_tool(name: str) -> None:
     inner = Inner()
     assert name in [s.name for s in FilteredTools(inner).specs()]

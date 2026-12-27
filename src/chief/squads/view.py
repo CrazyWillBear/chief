@@ -13,8 +13,10 @@ from pathlib import Path
 from chief.agent.squad_link import DeleteRefusedError
 from chief.hooks.context import SquadSeat
 from chief.persistence.squads import Squad, SquadStore
+from chief.persistence.tasks import SquadTask
 from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import find, squad_of
+from chief.squads.task_text import open_section
 from chief.squads.text import (
     inside_only,
     leader_choices,
@@ -124,11 +126,21 @@ class SquadView:
             The prompt sections, or an empty string when it has neither.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        sections = (
-            prompt_block(squad, thread_key) if squad else "",
-            proxy_section(await self._store.proxies(), thread_key),
-        )
+        block = ""
+        if squad is not None:
+            by_number = {task.number: task for task in await self.tasks(squad)}
+            section = open_section(squad, thread_key, by_number)
+            block = prompt_block(squad, thread_key, section)
+        sections = (block, proxy_section(await self._store.proxies(), thread_key))
         return "\n\n".join(filter(None, sections))
+
+    async def tasks(self, squad: Squad) -> list[SquadTask]:
+        """List a squad's task board, by number, closed tasks included.
+
+        Args:
+            squad: The squad.
+        """
+        return await self._store.tasks.all(squad.id)
 
     async def seat(self, thread_key: str) -> SquadSeat | None:
         """Look up the squad a thread leads or belongs to, for package hooks.

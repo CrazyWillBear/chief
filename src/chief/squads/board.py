@@ -12,12 +12,11 @@ from chief.peers.envelope import PeerMessage, render, session_label
 from chief.persistence.board import BoardStore
 from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import Squad
-from chief.squads.roster import find, squad_of
+from chief.squads.roster import find, squad_for
 from chief.squads.shared import shared_dir
-from chief.squads.text import SquadError, short_name, short_names
+from chief.squads.text import POST_CHARS, SquadError, short_name, short_names
 from chief.squads.view import SquadView
 
-POST_CHARS = 8_000
 PAGE_POSTS = 10
 _ALL = "all"
 # Code holds an @ that names no one: a decorator, a package scope.
@@ -131,7 +130,7 @@ class Board:
         Raises:
             SquadError: If the session is in no squad or ``before`` is no post.
         """
-        squad = _own(await self._squads.all(), thread_key)
+        squad = squad_for(await self._squads.all(), thread_key)
         # One more than a page, to know whether an older one is left.
         posts = await self._store.page(squad.id, PAGE_POSTS + 1, before)
         if posts is None:
@@ -152,7 +151,7 @@ class Board:
             raise SquadError("a post can't be empty")
         # Held until the post is stored, so its squad can't go or change leader.
         async with self._squads.holding() as squads:
-            squad = _own(squads, author) if author else find(squads, squad_name)
+            squad = squad_for(squads, author) if author else find(squads, squad_name)
             if len(text) > POST_CHARS:
                 raise SquadError(
                     f"a post can have at most {POST_CHARS:,} characters, and this has "
@@ -191,9 +190,3 @@ class Board:
         if author is None:
             return OWNER
         return await self._messenger.label(author, reader)
-
-
-def _own(squads: Sequence[Squad], thread_key: str) -> Squad:
-    if (squad := squad_of(squads, thread_key)) is None:
-        raise SquadError("this session is not in a squad")
-    return squad

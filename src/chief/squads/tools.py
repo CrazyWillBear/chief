@@ -145,7 +145,8 @@ class SquadTool:
 
     async def _members(self, context: ToolContext, name: str) -> str:
         squad = await self._own(context, name)
-        report = await member_report(squad, self._manager, self._cards.approvals)
+        tasks = await self._squads.tasks(squad)
+        report = await member_report(squad, self._manager, self._cards.approvals, tasks)
         return f"squad {squad.name}:\n{report}"
 
     async def _add(

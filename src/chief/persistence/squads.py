@@ -3,12 +3,14 @@
 Storage only: who may lead, join or be a proxy is decided in ``chief.squads.service``.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, exists, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.board import drop_orphans, give_up_seat, take_seat
+from chief.persistence.db import SessionFactory
 from chief.persistence.models import (
     SessionRow,
     SquadMemberRow,
@@ -16,6 +18,7 @@ from chief.persistence.models import (
     SquadWorktreeRow,
 )
 from chief.persistence.proxies import ProxyStore
+from chief.persistence.tasks import TaskStore
 from chief.persistence.worktrees import Worktree, worktree_of
 
 
@@ -101,6 +104,20 @@ async def _join(db: AsyncSession, squad_id: int, thread_key: str, made: bool) ->
 
 class SquadStore(ProxyStore):
     """Reads and writes squads, one commit per operation."""
+
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        changed: Callable[[], None] = lambda: None,
+    ) -> None:
+        """Bind the store to a session factory.
+
+        Args:
+            session_factory: Opens one database session per operation.
+            changed: Called after each write has committed.
+        """
+        super().__init__(session_factory, changed)
+        self.tasks = TaskStore(session_factory)
 
     async def all(self) -> list[Squad]:
         """List every squad with its members, oldest squad first."""

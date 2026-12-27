@@ -174,8 +174,11 @@ through the adapter named on the `Message` that started it.
   `tool_spec.py`, cards in `cards.py`, `report.py` for `members`, `worktrees.py` and
   `repo_git.py` for each session's git worktree;
   `board.py` is the message board, `board_tool.py` its `squad_post` tool, `shared.py`
-  the shared folder), rows in `src/chief/persistence/squads.py`, `board.py` and
-  `worktrees.py`, wired by `src/chief/boot/squads.py`, sidebar
+  the shared folder), rows in `src/chief/persistence/squads.py`, `board.py`,
+  `worktrees.py` and `tasks.py`. The task board is `tasks.py` (`TaskBoard`),
+  `task_rules.py`, `task_text.py`, `task_tool.py` (the `squad_task` tool),
+  `task_command.py` (`/squad tasks`) and `stall.py` (the leader's reminder).
+  Wired by `src/chief/boot/squads.py`, sidebar
   routes in `src/chief/web/squad_routes.py`. See
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads).
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
