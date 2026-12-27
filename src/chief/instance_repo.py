@@ -27,6 +27,7 @@ IGNORED = (
     "*.log",
     "data/chief.lock",
     "data/audit.jsonl",
+    "data/update_status.json",
     "__pycache__/",
     ".venv/",
     ".cache/",
