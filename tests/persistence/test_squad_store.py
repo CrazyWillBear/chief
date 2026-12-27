@@ -130,3 +130,22 @@ async def test_a_member_given_at_insert_joins_the_new_squad(
     assert squad.members == {"web:a": False}
     [stored] = await squads.all()
     assert stored.members == {"web:a": False}
+
+
+async def test_a_squad_limit_round_trips_and_clears(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    assert squad.limit_usd is None
+    await squads.set_limit(squad.id, 5.0)
+    [stored] = await squads.all()
+    assert stored.limit_usd == 5.0
+    await squads.set_limit(squad.id, None)
+    [stored] = await squads.all()
+    assert stored.limit_usd is None
+
+
+async def test_set_stopped_reports_only_a_change(squads: SquadStore) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    assert await squads.set_stopped(squad.id, True) is True
+    assert await squads.set_stopped(squad.id, True) is False
+    assert await squads.set_stopped(squad.id, False) is True
+    assert await squads.set_stopped(squad.id, False) is False

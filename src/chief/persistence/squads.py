@@ -27,6 +27,7 @@ class Squad:
         members: Each member's thread key, in join order, mapped to whether its
             session was created for the squad.
         stopped: Whether ``/squad stop`` holds its members (not its leader).
+        limit_usd: Dollars its members may spend before it stops; None for none.
     """
 
     id: int
@@ -36,6 +37,7 @@ class Squad:
     key: str
     members: dict[str, bool] = field(default_factory=dict)
     stopped: bool = False
+    limit_usd: float | None = None
 
 
 def _squad(row: SquadRow) -> Squad:
@@ -48,6 +50,7 @@ def _squad(row: SquadRow) -> Squad:
         row.leader_made,
         f"{row.id}@{created}",
         stopped=bool(row.stopped),
+        limit_usd=row.limit_usd,
     )
 
 
@@ -226,19 +229,46 @@ class SquadStore:
             await db.commit()
         self._changed()
 
-    async def set_stopped(self, squad_id: int, stopped: bool) -> None:
+    async def set_limit(self, squad_id: int, limit: float | None) -> None:
+        """Set or clear a squad's spend limit.
+
+        Args:
+            squad_id: The squad.
+            limit: The limit in dollars; None clears it.
+        """
+        async with self._factory() as db:
+            await db.execute(
+                update(SquadRow).where(SquadRow.id == squad_id).values(limit_usd=limit)
+            )
+            await db.commit()
+        self._changed()
+
+    async def set_stopped(self, squad_id: int, stopped: bool) -> bool:
         """Hold a squad's members, or let them run again.
 
         Args:
             squad_id: The squad.
             stopped: Whether its members are held.
+
+        Returns:
+            True only when this call changed the flag, so exactly one of several
+            racing calls sees True.
         """
         async with self._factory() as db:
-            await db.execute(
-                update(SquadRow).where(SquadRow.id == squad_id).values(stopped=stopped)
+            changed = await db.scalar(
+                update(SquadRow)
+                .where(
+                    SquadRow.id == squad_id,
+                    SquadRow.stopped.is_distinct_from(stopped),
+                )
+                .values(stopped=stopped)
+                .returning(SquadRow.id)
             )
             await db.commit()
+        if changed is None:
+            return False
         self._changed()
+        return True
 
     async def delete(self, squad_id: int) -> None:
         """Delete a squad, its member rows and its board; the sessions stay.

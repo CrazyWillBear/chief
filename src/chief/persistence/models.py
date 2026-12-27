@@ -82,6 +82,8 @@ class SquadRow(_Stamped, Base):
     leader_made: Mapped[bool] = mapped_column(Boolean, default=False)
     # Nullable so an older database gets the column from _reconcile_columns.
     stopped: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    # Dollars the squad's members may spend before it stops; None is no limit.
+    limit_usd: Mapped[float | None] = mapped_column(Float, default=None)
 
 
 class SquadMemberRow(_Stamped, Base):
@@ -171,13 +173,16 @@ class ScheduleRow(_Stamped, Base):
 
 
 class SpendRow(_Stamped, Base):
-    """One turn's dollar cost, for the per-cycle budget."""
+    """One model call's dollar cost, for the per-cycle budget."""
 
     __tablename__ = "spend"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     thread_key: Mapped[str] = mapped_column(String)
     cost: Mapped[float] = mapped_column(Float)
+    # The squad's key the cost is charged to, if any. Nullable so the column
+    # reconcile adds it to an existing database.
+    squad: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class StrangerRow(_Stamped, Base):

@@ -135,3 +135,57 @@ async def test_init_schema_is_idempotent(legacy_engine: AsyncEngine) -> None:
     async with legacy_engine.begin() as conn:
         cols = await conn.run_sync(_columns, "schedules")
     assert "command" in cols
+
+
+@pytest.fixture
+async def legacy_squad_engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
+    """An engine whose ``spend`` and ``squads`` tables predate the new columns."""
+    engine = make_engine(tmp_path / "squads.db")
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE TABLE spend (id INTEGER NOT NULL PRIMARY KEY, "
+                "thread_key VARCHAR NOT NULL, cost FLOAT NOT NULL, "
+                "created_at DATETIME NOT NULL)"
+            )
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO spend (id, thread_key, cost, created_at) "
+                "VALUES (1, 'web:t', 0.5, '2026-01-01')"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE TABLE squads (id INTEGER NOT NULL PRIMARY KEY, "
+                "name VARCHAR NOT NULL UNIQUE, leader VARCHAR NOT NULL UNIQUE, "
+                "leader_made BOOLEAN, created_at DATETIME NOT NULL, stopped BOOLEAN)"
+            )
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO squads (id, name, leader, leader_made, created_at, "
+                "stopped) VALUES (1, 'site', 'web:lead', 0, '2026-01-01', 0)"
+            )
+        )
+    yield engine
+    await engine.dispose()
+
+
+async def test_init_schema_adds_squad_spend_and_limit_and_keeps_rows(
+    legacy_squad_engine: AsyncEngine,
+) -> None:
+    await init_schema(legacy_squad_engine)
+    async with legacy_squad_engine.begin() as conn:
+        spend_cols = await conn.run_sync(_columns, "spend")
+        squad_cols = await conn.run_sync(_columns, "squads")
+        spend = (
+            await conn.execute(text("SELECT thread_key, cost, squad FROM spend"))
+        ).one()
+        squad = (
+            await conn.execute(text("SELECT name, stopped, limit_usd FROM squads"))
+        ).one()
+    assert "squad" in spend_cols
+    assert "limit_usd" in squad_cols
+    assert tuple(spend) == ("web:t", 0.5, None)
+    assert tuple(squad) == ("site", 0, None)
