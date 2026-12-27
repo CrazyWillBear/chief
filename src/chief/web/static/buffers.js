@@ -114,11 +114,15 @@ async function delBuf(tk){
 async function eraseChat(tk){
   const reason = await postJSON("/delete", {thread: tk});
   if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return false; }
+  forgetChat(tk); await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
+  return true;
+}
+
+/* the page's copy of a chat the server has deleted: its state and its row */
+function forgetChat(tk){
   unread.delete(tk); delete ephemeral[tk]; delete pending[tk];
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
   if (state.current === tk) switchTo("web:main");
-  await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
-  return true;
 }
 
 /* one refresh at a time, so an older answer can't land after a newer one */

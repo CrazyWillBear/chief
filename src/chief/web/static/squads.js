@@ -5,17 +5,20 @@ const navEl = el("buffers"), dragout = el("dragout");
 const sqDialog = el("squad-ask"), sqForm = el("sq-form");
 let dragged = null;  /* the thread being dragged: dataTransfer can't be read in dragover */
 
-/* a squad request: a refusal's text is shown, else the sidebar refreshes */
-async function sendSquad(path, body){
+/* a squad request: a refusal's text is shown, else the chats the server deleted
+   (`gone`) leave the page and the sidebar refreshes. True when it went through */
+async function sendSquad(path, body, gone = []){
   const reason = await postJSON(path, body);
-  if (reason) notice(reason, "bad"); else await loadSessions();
-  return !reason;
+  if (reason){ notice(reason, "bad"); return false; }
+  gone.forEach((tk) => forgetChat(tk));
+  await loadSessions(); return true;
 }
 
 /* the move a drag or a menu item asks for; a leader leaving asks first */
 async function doMove(from, to){
   const move = squadMove(state.squads, from, to);
   if (!move) return;
+  closeDrawer();  /* on a narrow screen the drawer would cover the notice */
   if (move.leaderLeaves) return leaderOut(move.leaderLeaves, false);
   await sendSquad(`/squads/${move.path}`, move.body);
 }
@@ -129,10 +132,13 @@ async function newInSquad(name){
 
 /* the squad goes; its chats stay unless the owner ticks the box for the made ones */
 async function deleteSquad(name){
+  const squad = state.squads.find((g) => g.name === name);
   const a = await askSquad(`Delete squad ${name}?`,
     "Its chats stay, unless you tick the box for the ones made for it.", "delete");
-  if (a) await sendSquad("/squads/delete", {squad: name, sessions: a.chats});
+  if (a) await deleteSquadNow(squad, a.chats);
 }
+const deleteSquadNow = (squad, chats) => sendSquad("/squads/delete",
+  {squad: squad.name, sessions: chats}, chats ? squad.made : []);
 
 /* the leader leaves: a member or a new session leads the rest, or the squad goes.
    With erase its chat is deleted too, as the owner's × asked */
@@ -142,8 +148,7 @@ async function leaderOut(squad, erase){
     erase ? `Delete \u201c${who}\u201d?` : `Take \u201c${who}\u201d out of ${squad.name}?`,
     `${who} leads ${squad.name}. Choose who leads the rest now.`, "leader", squad.members);
   if (!a) return;
-  const done = a.how === "delete"
-    ? await sendSquad("/squads/delete", {squad: squad.name, sessions: a.chats})
+  const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
       session: a.how === "create" ? a.name : a.member, model: a.model, effort: a.effort});
   if (done && erase) await eraseChat(squad.leader);
