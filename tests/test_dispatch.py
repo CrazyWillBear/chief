@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import Adapter, Message
 from chief.agent.compaction import Compactor
 from chief.agent.manager import SessionManager
+from chief.agent.squad_link import NoSquads
 from chief.approval_tools import outcome_pair
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import Event, EventBus
@@ -780,3 +781,103 @@ async def test_a_posted_notice_whose_live_send_fails_is_still_recorded(
 
     assert await dispatcher.post_notice("web", "web:main", "hello") is True
     assert [m["content"] for m in await store.load("web:main")] == ["hello"]
+
+
+class _SlowLookup(NoSquads):
+    """A squad lookup that waits, then refuses, fails or lets the text through."""
+
+    def __init__(self, answer: str | Exception | None = None) -> None:
+        self.looking = asyncio.Event()
+        self.release = asyncio.Event()
+        self._answer = answer
+
+    async def view_only(self, thread_key: str) -> str | None:
+        self.looking.set()
+        await self.release.wait()
+        if isinstance(self._answer, Exception):
+            raise self._answer
+        return self._answer
+
+
+async def _behind_a_running_turn(
+    provider: FakeProvider, store: MessageStore, squads: _SlowLookup, bus: EventBus
+) -> tuple[Dispatcher, RecordingAdapter, asyncio.Task[None], asyncio.Task[None]]:
+    """Send "urgent" behind a turn held at the model, up to its squad lookup."""
+    provider.gate = asyncio.Event()
+    manager = make_manager(provider, store)
+    dispatcher = Dispatcher(manager, bus=bus)
+    adapter = RecordingAdapter()
+    dispatcher.register(adapter)
+    running = asyncio.create_task(dispatcher.handle(owner_message("start")))
+    await provider.entered.wait()
+    manager.set_squads(squads)
+    urgent = asyncio.create_task(dispatcher.handle(owner_message("urgent")))
+    await squads.looking.wait()
+    return dispatcher, adapter, running, urgent
+
+
+# Refused too late, the message stays with the turn that already has it.
+@pytest.mark.parametrize("refusal", [None, "write to its leader"])
+async def test_a_message_can_be_sent_now_while_its_squad_lookup_runs(
+    store: MessageStore, refusal: str | None
+) -> None:
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    squads, bus = _SlowLookup(refusal), EventBus()
+    published: list[str] = []
+
+    async def record(event: Event) -> None:
+        published.append(event.payload["text"])
+
+    bus.subscribe(record)
+    dispatcher, adapter, *turns = await _behind_a_running_turn(
+        provider, store, squads, bus
+    )
+
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    squads.release.set()
+    assert provider.gate is not None
+    provider.gate.set()
+    await asyncio.gather(*turns)
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "urgent"]
+    assert published == ["start", "urgent"]
+    assert adapter.sent == [("cli:t", "one"), ("cli:t", "two")]
+
+
+async def test_a_refused_message_leaves_the_queue(store: MessageStore) -> None:
+    provider = FakeProvider([text_turn("one")])
+    squads = _SlowLookup("write to its leader")
+    dispatcher, adapter, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+
+    squads.release.set()
+    await urgent
+
+    assert dispatcher.send_now("cli:t", "urgent") is False
+    assert adapter.sent == [("cli:t", "not sent: write to its leader")]
+    assert provider.gate is not None
+    provider.gate.set()
+    await running
+    assert len(provider.calls) == 1
+
+
+async def test_a_failed_squad_lookup_leaves_nothing_queued(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("one")])
+    squads = _SlowLookup(OSError("disk I/O error"))
+    dispatcher, _, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+
+    squads.release.set()
+    with pytest.raises(OSError, match="disk I/O error"):
+        await urgent
+
+    assert dispatcher.send_now("cli:t", "urgent") is False
+    assert provider.gate is not None
+    provider.gate.set()
+    await running
+    assert len(provider.calls) == 1

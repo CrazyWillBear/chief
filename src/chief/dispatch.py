@@ -413,7 +413,7 @@ class Dispatcher:
         message = queued.message
 
         async def consumed() -> None:
-            self._inbound(message)  # published already, when it was queued
+            self._inbound(message)  # its own ``handle`` publishes it
 
         def leftover() -> None:
             queued.waiting = True
@@ -588,7 +588,7 @@ class Dispatcher:
     ) -> None:
         """Run the turn an outcome or mail is owed, then any restart it left due."""
         ran = await self._ended(
-            message, ticket, outcome=True, resume=resume, session=session
+            _Queued(message, ticket), outcome=True, resume=resume, session=session
         )
         # With nothing left to run, another turn took it and may still be sending
         # its reply; that turn fires the restart once the reply is out.
@@ -617,9 +617,9 @@ class Dispatcher:
             # A recorded outcome or mail wake: what it is about is stored (or
             # never was) and the turn it owes never ran; nothing else is ever
             # recorded with no text.
-            await self._ended(message, ticket, outcome=True, resume=True)
-        elif (routed := await self._command(message, ticket)) is not None:
-            await self._ended(*routed)
+            await self._ended(_Queued(message, ticket), outcome=True, resume=True)
+        elif (queued := await self._command(message, ticket)) is not None:
+            await self._ended(queued)
         if self._restart is not None:
             await self._restart.fire_if_requested()
 
@@ -637,55 +637,71 @@ class Dispatcher:
             return
         if (resuming := self._held.get(message.thread_key)) is not None:
             await resuming.wait()
-        if (routed := await self._command(message, ticket)) is None:
-            return
-        message, ticket = routed
-        if message.sender == OWNER:
-            await self._publish(message)
-        await self._ended(message, ticket)
+        if (queued := await self._command(message, ticket)) is not None:
+            await self._ended(queued, publish=message.sender == OWNER)
 
-    async def _command(
-        self, message: Message, ticket: TurnTicket
-    ) -> tuple[Message, TurnTicket] | None:
+    async def _command(self, message: Message, ticket: TurnTicket) -> _Queued | None:
         """Run the slash-command stage; None when it answered or refused."""
         outcome = await self._commands.run(message) if self._commands else None
         if isinstance(outcome, str):
             await self._answer_command(message, outcome)
             ticket.done()
             return None
+        queued = _Queued(message, ticket)
+        if outcome is None:
+            # Before the lookup's await: ``send_now`` can follow at once.
+            self._join(queued)
         # After the commands, which still work in a squad member's thread; a
         # skill is a turn, so it is refused with the rest of the owner's text.
-        if message.sender == OWNER and (
-            refusal := await self._manager.squads.view_only(message.thread_key)
-        ):
-            await self._answer_command(message, f"not sent: {refusal}")
-            ticket.done()
-            return None
+        if message.sender == OWNER:
+            try:
+                refusal = await self._manager.squads.view_only(message.thread_key)
+            except BaseException:
+                self._leave(queued)
+                raise
+            # Too late to refuse one that a running turn already has.
+            if refusal and queued.waiting:
+                self._leave(queued)
+                await self._answer_command(message, f"not sent: {refusal}")
+                ticket.done()
+                return None
         # A skill rewrite swaps in a fresh record, so a replay runs the rewritten
         # turn, not the command again.
         if isinstance(outcome, Message):
-            rewritten = self.track(outcome)
+            queued = _Queued(outcome, self.track(outcome))
             ticket.done()
-            return outcome, rewritten
-        return message, ticket
+        return queued
 
-    async def _ended(self, message: Message, ticket: TurnTicket, **turn: Any) -> bool:
-        """Run the turn, then end its record; False when there was none to run."""
-        queued = _Queued(message, ticket)
-        # Before the turn's first await: ``send_now`` can follow at once. An
-        # injected turn carries text only, so a photo keeps its place.
-        if message.sender == OWNER and not message.attachments:
+    def _join(self, queued: _Queued) -> None:
+        """List an owner's message for ``send_now``, once."""
+        # An injected turn carries text only, so a photo keeps its place.
+        if (
+            queued.message.sender == OWNER
+            and not queued.message.attachments
+            and queued not in self._queued
+        ):
             self._queued.append(queued)
+
+    def _leave(self, queued: _Queued) -> None:
+        if queued in self._queued:
+            self._queued.remove(queued)
+
+    async def _ended(
+        self, queued: _Queued, *, publish: bool = False, **turn: Any
+    ) -> bool:
+        """Run the turn, then end its record; False when there was none to run."""
+        self._join(queued)
         # Ended after the reply is sent, so a death mid-send still wakes the thread.
         try:
+            if publish:
+                await self._publish(queued.message)
             ran = await self._run_turn(queued, **turn)
         except Exception:
-            ticket.done()
+            queued.ticket.done()
             raise
         finally:
-            if queued in self._queued:
-                self._queued.remove(queued)
-        ticket.done()
+            self._leave(queued)
+        queued.ticket.done()
         return ran
 
     async def _answer_command(self, message: Message, answer: str) -> None:
