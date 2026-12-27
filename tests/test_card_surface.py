@@ -18,6 +18,8 @@ PHONE = "+15550000001"
 STRANGER = "+15559990000"
 MEMBER = ToolContext("web:a", "web")
 
+LEAD = Elsewhere("web", "web:lead", "a")
+
 
 def drain(frames: asyncio.Queue[Frame]) -> list[tuple[str, str]]:
     """Each waiting frame's type and what it shows (or the verdict)."""
@@ -46,14 +48,18 @@ class Rig:
             card_pointer(dispatcher, ("imessage", PHONE)),
         )
         self.place: Elsewhere | None = None
-        self.cards.set_placer(self.placer)
+        self.told: list[tuple[str, str, str]] = []
+        self.cards.set_placer(self.placer, self.tell)
 
     async def placer(self, thread_key: str) -> Elsewhere | None:
         return self.place
 
-    async def park(self, question: str = "ok?") -> Card:
+    async def tell(self, channel: str, thread_key: str, text: str) -> None:
+        self.told.append((channel, thread_key, text))
+
+    async def park(self, question: str = "ok?", notice: str = "") -> Card:
         return await self.approvals.park(
-            MEMBER.thread_key, lambda n: question, self.cards.sender(MEMBER)
+            MEMBER.thread_key, lambda n: question, self.cards.sender(MEMBER, notice)
         )
 
 
@@ -112,7 +118,7 @@ async def test_a_card_answered_while_being_placed_is_not_shown_again(rig: Rig) -
         rig.approvals.answer(card.id, "yes")
         return Elsewhere("web", "web:lead", "a")
 
-    rig.cards.set_placer(answered_meanwhile)
+    rig.cards.set_placer(answered_meanwhile, rig.tell)
     await rig.cards.refresh()
     assert drain(lead) == []
     assert await card.future == Answer(Approval.ONCE)
@@ -146,3 +152,121 @@ async def test_a_card_placed_with_a_stranger_sends_the_owner_a_pointer(
     [(thread, text)] = rig.device.sent
     assert thread == PHONE
     assert STRANGER in text and "ok?" not in text
+
+
+async def test_a_held_call_reaches_the_leader_agent_and_not_the_owner(rig: Rig) -> None:
+    rig.place = LEAD
+    lead, own = rig.hub.listen("web:lead"), rig.hub.listen("web:a")
+    card = await rig.park(notice="call: gray\nwhy: leak")
+    assert card.held
+    assert drain(lead) == drain(own) == [] and rig.device.sent == []
+    [(channel, thread, text)] = rig.told
+    assert (channel, thread) == ("web", "web:lead")
+    assert "#1" in text and "web:a" in text and "why: leak" in text
+
+    await rig.cards.refresh()
+    assert len(rig.told) == 1 and drain(lead) == []
+
+
+async def test_escalating_shows_the_owner_one_card_with_the_note(rig: Rig) -> None:
+    rig.place = LEAD
+    lead = rig.hub.listen("web:lead")
+    card = await rig.park(notice="why: leak")
+    assert await rig.cards.escalate(card, "it is fine") is True
+    shown = "member a: ok?\nleader's note: it is fine"
+    assert drain(lead) == [("approval", shown)]
+    assert await rig.cards.escalate(card, "") is False
+    assert drain(lead) == []
+    assert rig.approvals.resolve("web:lead", "yes 1") is True
+
+
+async def test_a_failed_escalation_leaves_the_call_held_to_try_again(rig: Rig) -> None:
+    rig.place = Elsewhere("imessage", PHONE, "a")
+    lead = rig.hub.listen(PHONE)
+    card = await rig.park(notice="why: leak")
+    working = rig.device.send
+
+    async def broken(thread_key: str, text: str) -> None:
+        raise RuntimeError("Messages is down")
+
+    rig.device.send = broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="Messages is down"):
+        await rig.cards.escalate(card, "first note")
+    assert (card.notice, card.question) == ("why: leak", "ok?")
+    assert [kind for kind, _ in drain(lead)] == ["approval", "approval_resolved"]
+    assert rig.approvals.resolve(PHONE, "yes 1") is False
+    await rig.cards.refresh()
+    assert len(rig.told) == 1
+
+    rig.device.send = working  # type: ignore[method-assign]
+    assert await rig.cards.escalate(card, "second note") is True
+    assert rig.device.sent == [(PHONE, "member a: ok?\nleader's note: second note")]
+    assert rig.approvals.resolve(PHONE, "yes 1") is True
+
+
+async def test_an_answer_during_a_failing_escalation_stands(rig: Rig) -> None:
+    rig.place = Elsewhere("imessage", PHONE, "a")
+    lead = rig.hub.listen(PHONE)
+    card = await rig.park(notice="why: leak")
+
+    async def answered_then_broken(thread_key: str, text: str) -> None:
+        rig.approvals.answer(card.id, "yes")
+        raise RuntimeError("Messages is down")
+
+    rig.device.send = answered_then_broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="Messages is down"):
+        await rig.cards.escalate(card, "")
+    assert await card.future == Answer(Approval.ONCE)
+    assert not card.held
+    assert [kind for kind, _ in drain(lead)] == ["approval"]
+
+
+async def test_a_closed_held_call_can_not_be_escalated(rig: Rig) -> None:
+    rig.place = LEAD
+    card = await rig.park(notice="why: leak")
+    rig.approvals.withdraw(card.id, "web:a")
+    assert await rig.cards.escalate(card, "") is False
+
+
+async def test_a_held_call_becomes_a_card_in_a_thread_that_left(rig: Rig) -> None:
+    rig.place = LEAD
+    lead, own = rig.hub.listen("web:lead"), rig.hub.listen("web:a")
+    card = await rig.park(notice="why: leak")
+    rig.place = None
+    await rig.cards.refresh()
+    assert not card.held
+    assert drain(own) == [("approval", "ok?")] and drain(lead) == []
+    assert rig.approvals.resolve("web:a", "yes 1") is True
+
+
+async def test_with_no_leader_to_tell_the_owner_is_asked_at_once(rig: Rig) -> None:
+    own = rig.hub.listen("web:a")
+    card = await rig.park(notice="why: leak")
+    assert not card.held and rig.told == []
+    assert drain(own) == [("approval", "ok?")]
+
+
+async def test_a_new_leader_hears_of_a_held_call_once(rig: Rig) -> None:
+    rig.place = LEAD
+    card = await rig.park(notice="why: leak")
+    rig.place = Elsewhere("web", "web:b", "a")
+    await rig.cards.refresh()
+    await rig.cards.refresh()
+    assert [thread for _, thread, _ in rig.told] == ["web:lead", "web:b"]
+    assert card.held
+
+
+async def test_the_leader_is_told_when_a_held_call_lapses(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig.place = LEAD
+    card = await rig.park(notice="why: leak")
+    await rig.cards.lapsed(card)
+    assert "#1" in rig.told[1][2] and "expired" in rig.told[1][2]
+
+    async def broken(channel: str, thread_key: str, text: str) -> None:
+        raise RuntimeError("database is gone")
+
+    rig.cards.set_placer(rig.placer, broken)
+    await rig.cards.lapsed(card)
+    assert "held call #1" in caplog.text

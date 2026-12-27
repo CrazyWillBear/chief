@@ -543,7 +543,8 @@ refuses a bad `tool_profiles` at boot).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`)
 before consulting the filters**, so a subagent can never spawn further subagents,
-restart the daemon or change a squad, even if its frontmatter names them. A restart
+restart the daemon or act for its parent in a squad, even if its frontmatter names
+them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
 For a subagent `send_msg` is always allowed, or a filtered agent could never
@@ -644,6 +645,11 @@ A member's approval cards, and its subagents', show in the leader's thread, tagg
 the member's name; the outcome goes to the member. `boot/squads.py` tells `CardSurface`
 where a thread's cards belong, and `ChangeLock` (`changes.py`), the service's lock, has
 open cards moved after every change, once it is stored and the lock is free. See
+[SECURITY.md](./SECURITY.md#approvals--approvalspy).
+
+A member's call that a check trips on is held, with no card: the leader is told and may
+ask the owner with the `squad` tool (`action=escalate`, in `tool.py`). Core allows that tool
+with no card, so an action that needs the owner must raise its own. See "Held calls" in
 [SECURITY.md](./SECURITY.md#approvals--approvalspy).
 
 **Members are view-only, and a squad's edge is closed.** `SquadView` (`view.py`)

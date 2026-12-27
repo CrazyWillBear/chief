@@ -131,7 +131,11 @@ path the shell can write and then opens it must do the same, resolving with
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `schedule` / `session` /
+<<<<<<< HEAD
    `monitor`, `squad`, the tools of the MCP server named `exa`
+=======
+   `monitor` / `squad` (whose `escalate` only raises an owner card), the tools of the MCP server named `exa`
+>>>>>>> issue-438
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
    threads that both reach only the owner (`peers.trust.between_owner_threads`;
@@ -249,6 +253,10 @@ The judge never refuses a call itself. What keeps it honest:
   `leak`, `spend`, `destroy`, `publish` and `safety` checks still need an `owner`
   block to show the risky action was asked for; and floor calls always raise a card.
 
+**A check that trips on a squad member's call goes to its leader first**, not to a card
+(any `ASK` from a `pre_tool` hook, a judge failure included): see "Held calls" below. The
+leader's own tripped call cards the owner directly.
+
 The judge never sees an owner-only, allowed-outright or approved call, so it
 cannot loosen the safety floor.
 
@@ -365,6 +373,22 @@ decides who gets the outcome and who may look the card up or withdraw it. Every 
 change calls `CardSurface.refresh`, which moves open cards to the new leader, or back to a
 member that left. An iMessage already sent can't be recalled: a tapback on the old copy
 does nothing.
+
+**Held calls.** When a `pre_tool` hook asks for a card on a member's (or its subagent's)
+call, the gate parks the card with a notice, and `CardSurface` holds it (`Card.held`): the
+member reads why and that its leader was notified, and the leader gets a message from
+chief (`gate_held.py`) with the number, the call and the reason. The owner sees nothing, and
+no answer closes a held card, `/approve` and `yes N` included. The leader messages the
+member another way, or calls `squad` `escalate` with the number and an optional note.
+Escalating turns it into an ordinary card with the reason and note, under the same number;
+a yes runs the original arguments. **The leader never approves**: `escalate` can only put
+the question to the owner, and only the member's current leader may call it. The card's
+note is the leader's own text, marked `leader's note:` and kept apart from the arguments.
+If the card can't be sent, the call stays held, so the leader can escalate it again.
+A held call expires after 48h (the member and the leader are told); escalating restarts
+the clock. If the member leaves, is promoted, or its squad is deleted, the call becomes an
+owner card in its own thread; a new leader is told of the calls already held. The floor,
+`gate.always_ask` and calls no hook ruled on (auto mode off) are never held.
 
 **First answer wins.** The cockpit's buttons `POST /approve {id, answer,
 reason}`, which answers that card. Elsewhere, **ordinary text never answers a
@@ -593,7 +617,7 @@ shell's walls below).
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
-may deny it); `spawn_agent`, `restart` and `update` never are. A spawn's tool
+may deny it); `spawn_agent`, `restart`, `update` and `squad` never are. A spawn's tool
 lists are a second filter on the definition's, so a parent can only narrow a
 subagent's tools, never hand a `readonly` agent a shell. `finish` never reaches the gate (it only ends
 the run).

@@ -111,7 +111,7 @@ async def test_the_judge_still_reads_it_after_the_member_compacts(
         assert read.count(AS_LEAD) == 1 and ASK in read
 
 
-async def test_a_call_the_judge_trips_on_cards(
+async def test_a_call_the_judge_trips_on_is_held(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     script = [write(tmp_path / "out.txt"), text_turn("asked")]
@@ -119,7 +119,7 @@ async def test_a_call_the_judge_trips_on_cards(
         box.scores = {"leak": 0.9}
         await box.lead_says()
         [card] = cards(box.app)
-        assert LEAK in card.question
+        assert card.held and LEAK in card.notice
         assert not box.target.exists()
 
 

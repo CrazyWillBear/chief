@@ -14,15 +14,21 @@ SQUAD_SPEC = ToolSpec(
         "out of the squad; the session stays. `delete` (leader only) deletes the "
         "squad; its sessions stay unless the owner also approves deleting the "
         "ones made for it. Passing the member limit, removing the last member "
-        "and deleting each ask the owner first."
+        "and deleting each ask the owner first. `escalate` (leader only) asks the "
+        "owner to approve a member's held call: `id` is the N in the #N you were "
+        "told about, and `note` is what the owner should know. The owner sees the "
+        "exact call; if they approve, it runs as the member made it and the member "
+        "is told the result. Only the owner approves."
     ),
     parameters={
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "add", "remove", "delete", "members"],
+                "enum": ["create", "add", "remove", "delete", "members", "escalate"],
             },
+            "id": {"type": "integer", "description": "escalate: the N in #N"},
+            "note": {"type": "string", "description": "escalate: for the owner"},
             "name": {
                 "type": "string",
                 "description": "the squad's name; optional, checked against yours",

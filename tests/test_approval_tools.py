@@ -10,6 +10,7 @@ from chief.approval_tools import (
     register_withdraw_tool,
 )
 from chief.approvals import ApprovalBroker, Card, Settled
+from chief.gate_held import held_still_pending
 from chief.gate_outcomes import Outcome, card_still_pending
 from chief.provider.base import ToolCall
 from chief.provider.images import SYNTHETIC_KEY
@@ -112,3 +113,10 @@ async def test_a_card_shown_elsewhere_still_belongs_to_its_own_thread() -> None:
 
     assert await ask(registry, 1, "web:a") == card_still_pending(1)
     assert "no approval #1" in await ask(registry, 1, "web:lead")
+
+
+async def test_a_held_call_reads_as_waiting_on_the_leader() -> None:
+    registry, approvals, _ = _result_registry()
+    card = await approvals.park("web:a", lambda n: "ok?", send)
+    card.notice = "call: gray"
+    assert await ask(registry, 1, "web:a") == held_still_pending(1)

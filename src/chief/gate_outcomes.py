@@ -67,7 +67,7 @@ def pending_denied(card_id: int, call: ToolCall, reason: str) -> Outcome:
 
 
 def pending_expired(card_id: int, call: ToolCall) -> Outcome:
-    """Build the outcome of a card the owner never answered.
+    """Build the outcome of a card nobody closed, held or not.
 
     Args:
         card_id: The card's number.
@@ -77,7 +77,7 @@ def pending_expired(card_id: int, call: ToolCall) -> Outcome:
         The outcome.
     """
     return _outcome(
-        "expired", card_id, call, "did not run: the owner did not answer within 48h."
+        "expired", card_id, call, "did not run: no owner approval came within 48h."
     )
 
 

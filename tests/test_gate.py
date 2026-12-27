@@ -19,6 +19,8 @@ from chief.card_surface import CardSurface
 from chief.config import AlwaysScope
 from chief.dispatch import Dispatcher
 from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
+from chief.gate_cards import Parked
+from chief.gate_held import held_notice, held_text
 from chief.gate_outcomes import (
     Outcome,
     pending_approved,
@@ -150,6 +152,7 @@ def make_gated(
                 "shell",
                 "write_file",
                 "schedule",
+                "squad",
                 "send_msg",
                 "mcp_exa_search",
                 "vault_rotate",
@@ -161,14 +164,17 @@ def make_gated(
     questions: list[str] = []
 
     async def answer_at_once(
-        context: ToolContext, question: Callable[[int], str], settle: Settle
-    ) -> int:
+        context: ToolContext,
+        question: Callable[[int], str],
+        settle: Settle,
+        notice: str,
+    ) -> Parked:
         questions.append(question(1))
         resolution = answer if isinstance(answer, Settled) else Answer(answer)
         outcome = await settle(1, resolution)
         if settled is not None:
             settled.append(outcome)
-        return 1
+        return Parked(1, held=False)
 
     async def announce(context: ToolContext, text: str) -> None:
         assert announced is not None
@@ -249,10 +255,13 @@ async def test_carded_call_returns_exact_pending_text_and_does_not_run(
     parked: list[Settle] = []
 
     async def hold(
-        context: ToolContext, question: Callable[[int], str], settle: Settle
-    ) -> int:
+        context: ToolContext,
+        question: Callable[[int], str],
+        settle: Settle,
+        notice: str,
+    ) -> Parked:
         parked.append(settle)
-        return 3
+        return Parked(3, held=False)
 
     ran: list[str] = []
 
@@ -485,9 +494,12 @@ async def test_announce_failure_does_not_break_the_call(tmp_path: Path) -> None:
     )
 
     async def park(
-        context: ToolContext, question: Callable[[int], str], settle: Settle
-    ) -> int:
-        return 1
+        context: ToolContext,
+        question: Callable[[int], str],
+        settle: Settle,
+        notice: str,
+    ) -> Parked:
+        return Parked(1, held=False)
 
     async def announce(context: ToolContext, text: str) -> None:
         raise RuntimeError("channel is gone")
@@ -961,12 +973,13 @@ async def test_owner_send_exa_and_housekeeping_run_without_card(
         ("send_msg", {"to": "+15551234567"}),
         ("mcp_exa_search", {}),
         ("schedule", {}),
+        ("squad", {"action": "escalate", "id": 1}),
         ("write_file", {"path": "notes.md"}),
     ):
         call = ToolCall(id="1", name=name, arguments=arguments)
         assert await gated.dispatch(call) == "ran:"
     assert questions == [] and seen == []
-    assert _outcomes(tmp_path) == ["core:allow"] * 4
+    assert _outcomes(tmp_path) == ["core:allow"] * 5
 
 
 async def test_an_exa_named_tool_no_server_is_on_record_for_cards(
@@ -1250,11 +1263,14 @@ class _Net:
             return answer
 
         async def park(
-            context: ToolContext, question: Callable[[int], str], settle: Settle
-        ) -> int:
+            context: ToolContext,
+            question: Callable[[int], str],
+            settle: Settle,
+            notice: str,
+        ) -> Parked:
             self.questions.append(question(1))
             self.settled.append(await settle(1, Answer(answer)))
-            return 1
+            return Parked(1, held=False)
 
         policy = GatePolicy(never=never, approved=set(approved))
 
@@ -1475,6 +1491,8 @@ class _Scoped:
         self.questions: list[str] = []
         self.promoted: list[str] = []
         self.held: list[tuple[int, Settle]] = []
+        self.notices: list[str] = []
+        self.holds = False
         self.site = site or ["site=a"]
         self._audit = tmp_path / "audit.jsonl"
         registry = ToolRegistry()
@@ -1501,12 +1519,16 @@ class _Scoped:
             return answer
 
         async def park(
-            context: ToolContext, question: Callable[[int], str], settle: Settle
-        ) -> int:
+            context: ToolContext,
+            question: Callable[[int], str],
+            settle: Settle,
+            notice: str,
+        ) -> Parked:
             number = len(self.questions) + 1
             self.questions.append(question(number))
             self.held.append((number, settle))
-            return number
+            self.notices.append(notice)
+            return Parked(number, held=self.holds and bool(notice))
 
         hooks = HookRegistry()
 
@@ -1658,3 +1680,63 @@ async def test_a_substitution_reaches_the_hooks_and_saves_nothing(
     await net.gate.dispatch(net.command)
     assert seen and net.promoted == []
     assert net.questions == [network_card_question(net.command, "/w", 1)]
+
+
+async def test_a_tripped_check_may_be_held_and_its_member_told_so(
+    tmp_path: Path,
+) -> None:
+    decider = fixed_decider(Verdict.ASK, reason="leaks data")
+    box = _Scoped(tmp_path, scope={}, pre_tool=decider)
+    box.holds = True
+    call = _call("t", item="x")
+    assert await box.gate.dispatch(call) == held_text(1, "leaks data")
+    assert box.notices == [held_notice(call, "leaks data")]
+    assert box.ran == []
+    assert (await box.settle(Approval.ONCE)).verdict == "approved"
+    assert box.ran == ["t"]
+    assert box.outcomes() == [
+        "hook:auto:ask+card:pending",
+        "hook:auto:ask+card:held",
+        "hook:auto:ask+card:once",
+    ]
+
+
+async def test_a_card_that_always_needs_the_owner_is_never_held(tmp_path: Path) -> None:
+    abstains = _Scoped(tmp_path, scope={}, pre_tool=fixed_decider(None))
+    abstains.holds = True
+    assert await abstains.gate.dispatch(_call("t")) == pending_text(1)
+    assert abstains.notices == [""]
+
+    seen: list[str] = []
+
+    async def park(
+        context: ToolContext,
+        question: Callable[[int], str],
+        settle: Settle,
+        notice: str,
+    ) -> Parked:
+        seen.append(notice)
+        return Parked(1, held=False)
+
+    gated, _ = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        park=park,
+        rules=CoreRules(always_ask=frozenset({"gray"})),
+        pre_tool=fixed_decider(Verdict.ASK, reason="leaks data"),
+    )
+    await gated.dispatch(_call("gray"))
+    assert seen == [""]
+
+
+async def test_a_card_raised_again_after_the_owner_approved_is_not_held(
+    tmp_path: Path,
+) -> None:
+    decider = fixed_decider(Verdict.ASK, reason="leaks data")
+    box = _Scoped(tmp_path, scope=_SITE, pre_tool=decider)
+    box.holds = True
+    await box.gate.dispatch(_call("p"))
+    box.site[0] = "site=b"
+    told = await box.settle()
+    assert told == scope_changed(1, _call("p"), pending_text(2, "leaks data"))
+    assert box.notices[1] == ""

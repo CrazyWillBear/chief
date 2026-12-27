@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
+from chief.card_surface import Tell
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
@@ -22,9 +23,6 @@ from chief.squads.text import (
     summary,
 )
 from chief.squads.view import SquadView
-
-# (channel, thread, text): deliver a message from chief to a session.
-Tell = Callable[[str, str, str], Awaitable[None]]
 
 
 class SquadService(SquadView):

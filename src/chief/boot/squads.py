@@ -1,4 +1,4 @@
-"""Boot phase for squads: the service, attached to the manager, and ``/squad``."""
+"""Boot phase for squads: the service, its tool, and ``/squad``."""
 
 import logging
 from functools import partial
@@ -35,14 +35,15 @@ def build_squads(
 ) -> SquadCommand:
     """Build the squad service, attach it to the manager, and give agents the tool.
 
-    A member's approval cards show in its leader's thread from here on.
+    A member's approval cards show in its leader's thread from here on, and its
+    leader is told of its held calls.
 
     Args:
         core: The core services; its manager and cards follow the squads, and
             its registry gets the ``squad`` tool.
         config: Supplies the owner's handles and the member limit.
         factory: Opens the database the squads live in.
-        router: Delivers a new leader's first message.
+        router: Delivers chief's own messages to leaders.
         primary: The owner's primary thread.
         model_aliases: Model aliases a created session may use.
         approvals: The open approval cards, which the tool's cards join.
@@ -84,14 +85,14 @@ def build_squads(
         core.cards.refresh,
     )
     core.manager.set_squads(service)
-    core.cards.set_placer(place)
+    core.cards.set_placer(place, tell)
     register_squad_tool(
         core.registry,
         service,
         core.manager,
         send=router.send,
         ask=core.ask,
-        approvals=approvals,
+        cards=core.cards,
         max_members=config.squads_max_members,
     )
 
