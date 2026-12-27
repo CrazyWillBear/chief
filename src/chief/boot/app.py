@@ -39,6 +39,7 @@ from chief.boot.wiring import (
 )
 from chief.budget import Budget
 from chief.bus import EventBus
+from chief.card_surface import CardSurface, card_pointer
 from chief.commands import CommandSet
 from chief.config import Config
 from chief.cron.service import CronService
@@ -50,7 +51,6 @@ from chief.gate import GatedTools
 from chief.gate_surface import (
     approval_asker,
     approval_parker,
-    card_pointer,
     channel_announcer,
     owner_notifier,
 )
@@ -185,15 +185,9 @@ async def _build_agent_core(
     notify_owner = owner_notifier(dispatcher, primary_target(config))
     screen.outage.attach(notify_owner)
     dispatcher.set_owner_notice(notify_owner)
-    ask = approval_asker(dispatcher, gate.approvals, audience, pointer)
-    park = approval_parker(
-        dispatcher,
-        gate.approvals,
-        gate.outcomes,
-        dispatcher.deliver_outcome,
-        audience,
-        pointer,
-    )
+    cards = CardSurface(dispatcher, gate.approvals, audience, pointer)
+    ask = approval_asker(cards)
+    park = approval_parker(cards, gate.outcomes, dispatcher.deliver_outcome)
     monitors = build_monitors(
         config, factory, bus, dispatcher.handle, classifier, screen
     )
@@ -220,6 +214,7 @@ async def _build_agent_core(
         idle,
         skills_poller,
         hooks,
+        cards,
         post_tool,
         ask,
         tools_factory,

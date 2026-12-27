@@ -15,6 +15,7 @@ from chief.approval_tools import CardOutcomes
 from chief.approvals import Answer, Approval, ApprovalBroker, Settled
 from chief.audit import AuditLog
 from chief.card_frame import CallQuestion
+from chief.card_surface import CardSurface
 from chief.config import AlwaysScope
 from chief.dispatch import Dispatcher
 from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
@@ -557,7 +558,7 @@ async def test_approval_asker_cards_a_tapped_thread(store: MessageStore) -> None
     dispatcher = _dispatcher(hub, approvals, store)
     dispatcher.register(_RecordingAdapter())
     queue = hub.listen("cli:t")
-    ask = approval_asker(dispatcher, approvals)
+    ask = approval_asker(CardSurface(dispatcher, approvals))
 
     task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
     await asyncio.sleep(0.01)
@@ -588,7 +589,7 @@ async def test_approval_asker_answer_from_the_broker_unblocks_the_card(
     approvals = ApprovalBroker()
     dispatcher = _dispatcher(hub, approvals, store)
     dispatcher.register(_RecordingAdapter())
-    ask = approval_asker(dispatcher, approvals)
+    ask = approval_asker(CardSurface(dispatcher, approvals))
 
     task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
     await asyncio.sleep(0.01)
@@ -609,7 +610,7 @@ async def test_approval_asker_cli_thread_also_sends_plain_text(
     dispatcher = _dispatcher(hub, approvals, store)
     adapter = _RecordingAdapter()
     dispatcher.register(adapter)
-    ask = approval_asker(dispatcher, approvals)
+    ask = approval_asker(CardSurface(dispatcher, approvals))
 
     task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
     await asyncio.sleep(0.01)
@@ -633,7 +634,7 @@ async def test_approval_asker_web_thread_skips_the_duplicate_final(
     dispatcher.register(web_adapter)
     web_context = ToolContext(thread_key="web:t", channel="web")
     queue = hub.listen("web:t")
-    ask = approval_asker(dispatcher, approvals)
+    ask = approval_asker(CardSurface(dispatcher, approvals))
 
     task = asyncio.ensure_future(ask(web_context, _gray_card))
     await asyncio.sleep(0.01)
@@ -657,7 +658,7 @@ async def test_approval_asker_untapped_thread_gets_no_frames(
     dispatcher = _dispatcher(hub, approvals, store)
     dispatcher.register(_RecordingAdapter())
     queue = hub.listen()  # watches no thread
-    ask = approval_asker(dispatcher, approvals)
+    ask = approval_asker(CardSurface(dispatcher, approvals))
 
     task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
     await asyncio.sleep(0.01)
@@ -707,7 +708,9 @@ class _Parked:
             audit=AuditLog(tmp_path / "audit.jsonl"),
             context=context,
             ask=_no_blocking_card,
-            park=approval_parker(dispatcher, self.approvals, self.outcomes, deliver),
+            park=approval_parker(
+                CardSurface(dispatcher, self.approvals), self.outcomes, deliver
+            ),
         )
 
     async def call(self) -> str:
@@ -1444,7 +1447,7 @@ async def test_the_answers_a_gate_card_shows_resolve_it(store: MessageStore) -> 
     dispatcher = _dispatcher(ObserverHub(), approvals, store)
     adapter = _RecordingAdapter()
     dispatcher.register(adapter)
-    ask = approval_asker(dispatcher, approvals)
+    ask = approval_asker(CardSurface(dispatcher, approvals))
 
     task = asyncio.ensure_future(ask(CONTEXT, _gray_card))
     await asyncio.sleep(0.01)

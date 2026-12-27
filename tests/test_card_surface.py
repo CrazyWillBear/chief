@@ -1,0 +1,148 @@
+"""Where a card shows: its own thread, or the one the placer names."""
+
+import asyncio
+from functools import partial
+
+import pytest
+
+from chief.approvals import Answer, Approval, ApprovalBroker, Card
+from chief.card_surface import CardSurface, Elsewhere, card_pointer
+from chief.hub import Frame, ObserverHub
+from chief.persistence.store import MessageStore
+from chief.policy import owner_audience
+from chief.tools import ToolContext
+from tests.fakes import CapturingAdapter
+from tests.test_gate import _dispatcher
+
+PHONE = "+15550000001"
+STRANGER = "+15559990000"
+MEMBER = ToolContext("web:a", "web")
+
+
+def drain(frames: asyncio.Queue[Frame]) -> list[tuple[str, str]]:
+    """Each waiting frame's type and what it shows (or the verdict)."""
+    seen = []
+    while not frames.empty():
+        frame = frames.get_nowait()
+        seen.append((frame["type"], frame.get("question") or frame["verdict"]))
+    return seen
+
+
+class Rig:
+    """A real broker, hub and dispatcher; the test says where cards go."""
+
+    def __init__(self, store: MessageStore) -> None:
+        self.approvals = ApprovalBroker()
+        self.hub = ObserverHub()
+        dispatcher = _dispatcher(self.hub, self.approvals, store)
+        self.device = CapturingAdapter("imessage")
+        self.web = CapturingAdapter("web")
+        dispatcher.register(self.device)
+        dispatcher.register(self.web)
+        self.cards = CardSurface(
+            dispatcher,
+            self.approvals,
+            partial(owner_audience, owner_handles=(PHONE,)),
+            card_pointer(dispatcher, ("imessage", PHONE)),
+        )
+        self.place: Elsewhere | None = None
+        self.cards.set_placer(self.placer)
+
+    async def placer(self, thread_key: str) -> Elsewhere | None:
+        return self.place
+
+    async def park(self, question: str = "ok?") -> Card:
+        return await self.approvals.park(
+            MEMBER.thread_key, lambda n: question, self.cards.sender(MEMBER)
+        )
+
+
+@pytest.fixture
+def rig(store: MessageStore) -> Rig:
+    return Rig(store)
+
+
+async def test_a_placed_card_reaches_a_web_leader_and_nobody_else(rig: Rig) -> None:
+    rig.place = Elsewhere("web", "web:lead", "a")
+    lead, member = rig.hub.listen("web:lead"), rig.hub.listen("web:a")
+
+    card = await rig.park()
+
+    assert drain(lead) == [("approval", "member a: ok?")]
+    assert "approval" not in dict(drain(member))
+    assert rig.web.sent == rig.device.sent == []
+    assert (card.thread_key, card.shown_in) == ("web:a", "web:lead")
+    rig.cards.closed(card, "once")
+    assert drain(lead) == [("approval_resolved", "once")]
+
+
+async def test_a_placed_card_is_sent_to_an_imessage_leader(rig: Rig) -> None:
+    rig.place = Elsewhere("imessage", PHONE, "a")
+    await rig.park()
+    assert rig.device.sent == [(PHONE, "member a: ok?")]
+    assert rig.approvals.answer_card(PHONE, "member a: ok?", "yes")
+
+
+async def test_a_refresh_moves_a_card_and_repeats_nothing(rig: Rig) -> None:
+    rig.place = Elsewhere("web", "web:lead", "a")
+    lead, own = rig.hub.listen("web:lead"), rig.hub.listen("web:a")
+    await rig.park()
+    drain(lead), drain(own)
+
+    await rig.cards.refresh()
+    assert drain(lead) == drain(own) == []
+
+    rig.place = Elsewhere("imessage", PHONE, "a")
+    await rig.cards.refresh()
+    assert [kind for kind, _ in drain(lead)] == ["approval_resolved"]
+    assert rig.device.sent == [(PHONE, "member a: ok?")]
+
+    rig.place = None
+    await rig.cards.refresh()
+    assert drain(own) == [("approval", "ok?")]
+    assert rig.approvals.resolve(PHONE, "yes 1") is False
+    assert rig.approvals.resolve("web:a", "yes 1") is True
+
+
+async def test_a_card_answered_while_being_placed_is_not_shown_again(rig: Rig) -> None:
+    card = await rig.park()
+    lead = rig.hub.listen("web:lead")
+
+    async def answered_meanwhile(thread_key: str) -> Elsewhere:
+        rig.approvals.answer(card.id, "yes")
+        return Elsewhere("web", "web:lead", "a")
+
+    rig.cards.set_placer(answered_meanwhile)
+    await rig.cards.refresh()
+    assert drain(lead) == []
+    assert await card.future == Answer(Approval.ONCE)
+
+
+async def test_a_failed_send_does_not_stop_the_other_cards(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    await rig.park("first?")
+    await rig.park("second?")
+    sent: list[str] = []
+
+    async def send(thread_key: str, text: str) -> None:
+        if "first?" in text:
+            raise RuntimeError("Messages is down")
+        sent.append(text)
+
+    rig.device.send = send  # type: ignore[method-assign]
+    rig.place = Elsewhere("imessage", PHONE, "a")
+    await rig.cards.refresh()
+    assert sent == ["member a: second?"]
+    assert "card #1" in caplog.text
+    assert rig.approvals.resolve(PHONE, "yes 1") is True
+
+
+async def test_a_card_placed_with_a_stranger_sends_the_owner_a_pointer(
+    rig: Rig,
+) -> None:
+    rig.place = Elsewhere("imessage", STRANGER, "a")
+    await rig.park()
+    [(thread, text)] = rig.device.sent
+    assert thread == PHONE
+    assert STRANGER in text and "ok?" not in text
