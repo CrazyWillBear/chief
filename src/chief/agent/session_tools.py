@@ -1,5 +1,7 @@
 """Native tool for the agent to manage its own sessions (threads)."""
 
+from typing import Any
+
 from chief.agent.manager import SessionManager
 from chief.agent.mcp_hide import approve_hide, parse_globs, unmatched_note
 from chief.agent.seeding import create_seeded
@@ -85,9 +87,22 @@ _SPEC = ToolSpec(
 )
 
 
-def _busy_error(thread_key: str) -> str:
+def busy_error(thread_key: str) -> str:
     """Refusal string when a delete/clear targets a thread mid-turn."""
     return f"error: session '{thread_key}' is mid-turn; try again once idle"
+
+
+def session_line(row: dict[str, Any], tag: str = "") -> str:
+    """One session as ``[channel] thread{tag} — N msgs, last …``.
+
+    Args:
+        row: A row from :meth:`SessionManager.list_sessions`.
+        tag: A note after the thread, such as who it belongs to.
+    """
+    return (
+        f"[{row['channel']}] {row['thread']}{tag}"
+        f" — {row['count']} msgs, last {row['last']}"
+    )
 
 
 def register_session_tools(
@@ -121,11 +136,7 @@ def register_session_tools(
         rows = await manager.list_sessions()
         if not rows:
             return "no sessions"
-        return "\n".join(
-            f"[{r['channel']}] {r['thread']}{_tag(r['channel'], r['thread'])}"
-            f" — {r['count']} msgs, last {r['last']}"
-            for r in rows
-        )
+        return "\n".join(session_line(r, _tag(r["channel"], r["thread"])) for r in rows)
 
     async def _create(
         context: ToolContext,
@@ -182,7 +193,7 @@ def register_session_tools(
         except DeleteRefusedError as refusal:
             return f"error: '{thread_key}' can't be deleted: {refusal}"
         if not deleted:
-            return _busy_error(thread_key)
+            return busy_error(thread_key)
         return f"session '{thread_key}' deleted"
 
     async def _clear(context: ToolContext, thread_key: str) -> str:
@@ -193,7 +204,7 @@ def register_session_tools(
                 "command, which runs before the turn."
             )
         if not await manager.clear(thread_key):
-            return _busy_error(thread_key)
+            return busy_error(thread_key)
         return f"session '{thread_key}' cleared"
 
     async def _mcp(

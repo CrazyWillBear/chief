@@ -96,6 +96,17 @@ def session_dir(thread_key: str, root: Path | None = None) -> Path:
     return root / name
 
 
+def deletable(thread_key: str) -> bool:
+    """Tell whether a thread is a disposable web scratch buffer.
+
+    The owner's primary chat and every real channel's thread are never deleted.
+
+    Args:
+        thread_key: The thread's key.
+    """
+    return thread_key.startswith("web:") and thread_key != "web:main"
+
+
 def nameable(thread_key: str) -> bool:
     """Tell whether a thread's folder name fits on disk, so its turns can run.
 
