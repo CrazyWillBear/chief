@@ -4,6 +4,7 @@ from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
+from chief.squads.notices import card_items
 from chief.squads.outcomes import Deletion
 from chief.squads.text import short_name, short_names
 
@@ -81,12 +82,12 @@ def state_of(
         approvals: Supplies the cards the session has open.
 
     Returns:
-        ``waiting for approval #N``, ``working`` (``, running X`` on a tool),
-        ``stopped`` or ``idle``.
+        ``held #N`` and ``waiting for approval #N``, or ``working``
+        (``, running X`` on a tool), ``stopped`` or ``idle``.
     """
     # By who asked: a member's card is shown, and answered, in its leader's thread.
     if cards := [c for c in approvals.open_cards() if c.thread_key == thread]:
-        return "waiting for approval " + ", ".join(f"#{card.id}" for card in cards)
+        return "; ".join(card_items(cards, held_as="held"))
     session = manager.peek(thread)
     if session is not None and session.busy:
         if session.current_tool is None:

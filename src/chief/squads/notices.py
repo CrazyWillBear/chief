@@ -109,17 +109,18 @@ class StopNotices:
         return items
 
 
-def card_items(cards: Sequence[Card]) -> list[str]:
+def card_items(cards: Sequence[Card], held_as: str = "held call") -> list[str]:
     """Name a session's open cards: its held calls apart from those asked.
 
     Args:
         cards: The cards, oldest first.
+        held_as: What to call the held ones.
     """
     held = [f"#{card.id}" for card in cards if card.held]
     asked = [f"#{card.id}" for card in cards if not card.held]
     items = []
     if held:
-        items.append("held call " + ", ".join(held))
+        items.append(f"{held_as} " + ", ".join(held))
     if asked:
         items.append("waiting for approval " + ", ".join(asked))
     return items

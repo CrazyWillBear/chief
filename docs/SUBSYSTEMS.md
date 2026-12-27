@@ -125,8 +125,9 @@ Opening a squad's name in the sidebar (`openPage`, `static/squad_page.js`) shows
 page in place of the chat; `switchTo` returns to the chat, which stays under the page.
 The page reads `GET /squads/page` and re-reads on the `squads` frame, on a member's
 `activity` and `tick`. Its sections: the state line (Stopped, with Stop or Resume);
-Members (idle, working with the tool it runs, waiting for approval, or stopped; each
-links to its thread; finished temporary sessions are folded below, read-only); Tasks
+Members (idle, working with the tool it runs, its call held, waiting for approval, or
+stopped; each links to its thread; finished temporary sessions are folded below,
+read-only); Tasks
 (columns by status, Waiting shown once there are tasks, Cancelled only when one exists);
 Board (posts, the owner's post form, older posts 50 at a time); Settings (repo,
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
