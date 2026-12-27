@@ -6,15 +6,17 @@ from chief.adapters.base import Message
 from chief.agent.manager import SessionManager
 from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
+from chief.squads.stopping import SquadStops
 from tests.fakes import disk_settings
 from tests.squads.test_service import HANDLE, manager, squads, state, told
+from tests.squads.test_stopping import stops, woken
 
-__all__ = ["manager", "squads", "told"]  # fixtures
+__all__ = ["manager", "squads", "stops", "told", "woken"]  # fixtures
 
 
 @pytest.fixture
-def command(squads: SquadService) -> SquadCommand:
-    return SquadCommand(squads)
+def command(squads: SquadService, stops: SquadStops) -> SquadCommand:
+    return SquadCommand(squads, stops)
 
 
 async def run(
@@ -111,6 +113,8 @@ async def test_flag_spellings_a_phone_produces(
         ("add site", "usage: /squad add"),
         ("add site a b", "usage: /squad add"),
         ("add nope a", "no squad called 'nope'"),
+        ("stop site extra", "usage: /squad stop [squad]"),
+        ("resume --force", "it takes no flags"),
         ("dance", "/squad new"),
         ("", "/squad new"),
     ],
@@ -152,3 +156,56 @@ async def test_an_imessage_thread_leads_the_squad_it_makes(
     command: SquadCommand,
 ) -> None:
     assert f"led by {HANDLE}" in await run(command, "new site", HANDLE, "imessage")
+
+
+async def test_stop_and_resume_a_squad_and_list_it(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await run(command, "new site")
+    await run(command, "add site a")
+    assert (
+        await run(command, "stop")
+        == "squad site stopped; its members are held until /squad resume"
+    )
+    assert await run(command, "list") == "site (stopped): led by lead; members: a"
+    assert await run(command, "stop") == "squad site is already stopped"
+    assert await run(command, "resume") == "squad site resumed"
+    assert await run(command, "list") == "site: led by lead; members: a"
+    assert await run(command, "resume") == "squad site is not stopped"
+
+
+async def test_stop_names_a_squad_from_any_thread(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await run(command, "new site")
+    assert await run(command, "stop site", "web:other") == (
+        "squad site stopped; its members are held until /squad resume"
+    )
+    assert await run(command, "stop", "web:other") == (
+        "error: name a squad: this chat is in none"
+    )
+    assert await run(command, "stop nope") == (
+        "error: no squad called 'nope' (squads: site)"
+    )
+
+
+async def test_an_imessage_leader_stops_and_resumes_its_squad(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await run(command, "new site", HANDLE, "imessage")
+    assert "stopped" in await run(command, "stop", HANDLE, "imessage")
+    assert [s.stopped for s in await squads.all()] == [True]
+    assert await run(command, "resume", HANDLE, "imessage") == "squad site resumed"
+    assert [s.stopped for s in await squads.all()] == [False]
+
+
+async def test_only_the_owner_stops_or_resumes_a_squad(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await run(command, "new site")
+    for sender in ("system", "peer"):
+        for verb in ("stop", "resume"):
+            reply = await run(command, verb, sender=sender)
+            assert reply == "error: only the owner can change squads"
+    assert await state(squads) == {"site": ("web:lead", [])}
+    assert [s.stopped for s in await squads.all()] == [False]

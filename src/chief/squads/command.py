@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from chief.adapters.base import OWNER, Message
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
+from chief.squads.stopping import SquadStops
 from chief.squads.text import SquadError, short_name
 
 # What a phone's keyboard makes of a typed ``"`` and ``--``.
@@ -95,13 +96,15 @@ def _created(created: bool) -> str:
 class SquadCommand:
     """Turns ``/squad ...`` into service calls and their results into replies."""
 
-    def __init__(self, squads: SquadService) -> None:
-        """Bind the command to the service.
+    def __init__(self, squads: SquadService, stops: SquadStops) -> None:
+        """Bind the command to the service and the stops.
 
         Args:
             squads: Holds every rule; the command only parses and replies.
+            stops: Stops and resumes a squad's members.
         """
         self._squads = squads
+        self._stops = stops
         self._verbs = {
             "list": _Verb(self._list, "list", 0, 0),
             "new": _Verb(
@@ -134,6 +137,8 @@ class SquadCommand:
                 1,
                 {"sessions": False},
             ),
+            "stop": _Verb(self._stop, "stop [squad]", 0, 1),
+            "resume": _Verb(self._resume, "resume [squad]", 0, 1),
         }
 
     async def handle(self, args: str, message: Message) -> str:
@@ -169,7 +174,8 @@ class SquadCommand:
         for squad in await self._squads.all():
             members = ", ".join(map(short_name, squad.members)) or "none yet"
             leader = short_name(squad.leader)
-            lines.append(f"{squad.name}: led by {leader}; members: {members}")
+            name = f"{squad.name} (stopped)" if squad.stopped else squad.name
+            lines.append(f"{name}: led by {leader}; members: {members}")
         return "\n".join(lines) or "no squads"
 
     async def _new(self, parsed: Parsed, message: Message) -> str:
@@ -203,6 +209,20 @@ class SquadCommand:
         if deleted:
             reply += "; it had no members left, so it is deleted"
         return reply
+
+    async def _stop(self, parsed: Parsed, message: Message) -> str:
+        name = parsed.words[0] if parsed.words else None
+        squad, changed = await self._stops.stop(name, message.thread_key)
+        if not changed:
+            return f"squad {squad.name} is already stopped"
+        return f"squad {squad.name} stopped; its members are held until /squad resume"
+
+    async def _resume(self, parsed: Parsed, message: Message) -> str:
+        name = parsed.words[0] if parsed.words else None
+        squad, changed = await self._stops.resume(name, message.thread_key)
+        if not changed:
+            return f"squad {squad.name} is not stopped"
+        return f"squad {squad.name} resumed"
 
     async def _rename(self, parsed: Parsed, message: Message) -> str:
         squad, name = parsed.words

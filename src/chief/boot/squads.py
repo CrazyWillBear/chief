@@ -11,6 +11,7 @@ from chief.persistence.squads import SquadStore
 from chief.policy import owner_audience
 from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
+from chief.squads.stopping import SquadStops
 
 _SENDER = "chief"
 
@@ -29,20 +30,21 @@ def build_squads(
         core: The core services; its manager gets the service.
         config: Supplies the owner's handles.
         factory: Opens the database the squads live in.
-        router: Delivers a new leader's first message.
+        router: Delivers a leader's notices and wakes a resumed member.
         primary: The owner's primary thread.
         model_aliases: Model aliases a created session may use.
 
     Returns:
-        The ``/squad`` command over the service.
+        The ``/squad`` command over the service and the stops.
     """
 
     async def tell(channel: str, thread_key: str, text: str) -> None:
         message = PeerMessage(new_id(), _SENDER, thread_key, text)
         await router.deliver(message, channel, render(message, _SENDER))
 
+    store = SquadStore(factory)
     service = SquadService(
-        SquadStore(factory),
+        store,
         core.manager,
         partial(owner_audience, owner_handles=config.imessage_owner_handles),
         primary,
@@ -50,4 +52,12 @@ def build_squads(
         tell,
     )
     core.manager.set_squads(service)
-    return SquadCommand(service)
+    stops = SquadStops(
+        store,
+        core.manager,
+        tell,
+        lambda channel, thread_key: router.wake_later(
+            channel, thread_key, core.dispatcher.wake_owed
+        ),
+    )
+    return SquadCommand(service, stops)
