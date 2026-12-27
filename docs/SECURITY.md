@@ -74,8 +74,10 @@ wake, or the owner typing into that thread from the web cockpit. The dispatcher
 runs such a turn *quiet*: no deltas, final text, notice, error reply or command
 answer reaches the adapter; the hub frames still fire, so the cockpit (always the
 owner) sees everything, and a notice (a bad settings file, a budget threshold)
-goes to the owner's primary surface instead, naming the thread. Tool announcements are skipped there too, and on the
-owner's own iMessage thread too, refusals included: it shows only approval cards,
+goes to the owner's primary surface instead, naming the thread. The one exception
+is the compaction notice, which only an open cockpit view of that thread shows.
+Tool announcements are skipped there too, and on the owner's own iMessage thread
+too, refusals included: it shows only approval cards,
 since a text per tool call is noise on a phone
 (`gate_surface.channel_announcer`). Reaching a non-owner always takes a
 deliberate, gated tool call. The web cockpit's send-guard confirm still fires on
