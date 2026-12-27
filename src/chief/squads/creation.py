@@ -38,8 +38,8 @@ class SquadCreation(SquadProxies):
             member: A session to join it, created if it doesn't exist.
             proxy: The thread, as (thread key, channel), to speak to the owner
                 for the leader; ignored if it may not be a proxy.
-            origin: The thread whose session asked for the squad; a package may
-                start the squad on that chat's setting.
+            origin: The thread whose auto-mode setting the squad starts on; None
+                means its leader's.
 
         Returns:
             The new squad.
@@ -73,7 +73,7 @@ class SquadCreation(SquadProxies):
                     await self._store_proxy(seat, through)
             joined = None if joining is None else (joining.thread_key, joining.made)
             squad = await self._store.insert(
-                name, seat.thread_key, seat.made, joined, origin
+                name, seat.thread_key, seat.made, joined, origin or seat.thread_key
             )
         make_shared_dir(squad.key)
         return squad

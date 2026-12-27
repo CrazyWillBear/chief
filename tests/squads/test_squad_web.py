@@ -12,8 +12,10 @@ from starlette.applications import Starlette
 
 from chief.adapters.base import SYSTEM, Message
 from chief.approvals import ApprovalBroker
+from chief.hooks.context import SquadSeat
 from chief.squads.outcomes import Deletion
 from chief.squads.service import SquadService
+from chief.squads.view import SquadView
 from chief.web.squad_routes import build_squad_routes
 from tests.boot.test_app import web_cockpit
 from tests.boot.test_auto_mode_checks import cockpit, write
@@ -266,6 +268,33 @@ async def test_a_squad_made_on_the_page_keeps_its_setting_through_a_leader_chang
         assert box.target.exists() is (pin == "on")
         assert len(box.asked) == (pin == "on")
         assert len(cards(box.app)) == (pin == "off")
+
+
+@pytest.mark.parametrize("on_page", [True, False])
+async def test_a_squad_the_owner_makes_whose_setting_could_not_be_read_is_off(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, on_page: bool
+) -> None:
+    read = SquadView.seat
+    failed: list[str] = []
+
+    async def seat(view: SquadView, thread_key: str) -> SquadSeat | None:
+        found = await read(view, thread_key)
+        if found and not failed:
+            failed.append(thread_key)
+            raise OSError("disk I/O error")
+        return found
+
+    monkeypatch.setattr(SquadView, "seat", seat)
+    async with cockpit(tmp_path, sock_path, monkeypatch, []) as box:
+        if on_page:
+            made = {"leader": "boss", "member": "next"}
+            reply = await box.client.post("/squads/create", json=made)
+            assert reply.status_code == 200
+        else:
+            await on_web(box.app, "/squad new --members next", "web:boss")
+        assert failed == ["web:boss"]
+        setting = await on_web(box.app, "/auto-mode-this-session", "web:boss")
+        assert setting.startswith("auto mode is manual for squad squad-1")
 
 
 class _KeepsBusyChat:

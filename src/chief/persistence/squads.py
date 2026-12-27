@@ -37,8 +37,7 @@ class Squad:
             to who is in the squad.
         limit_usd: Dollars its members may spend before it stops; None for none.
         temporary: The members that do one job, then finish.
-        origin: The thread whose session asked for it through the ``squad`` tool;
-            None when it was made any other way: by ``/squad new`` or the web page.
+        origin: The chat or leader whose auto-mode setting the squad was made with.
     """
 
     id: int
@@ -141,7 +140,7 @@ class SquadStore(SquadSettings):
             made: Whether the leader's session was created for it.
             member: A session to join it, as (thread key, whether it was made
                 for the squad).
-            origin: The thread whose session asked for it, if one did.
+            origin: The chat or leader whose auto-mode setting it is made with.
 
         Returns:
             The new squad.
