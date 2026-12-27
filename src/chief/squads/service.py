@@ -13,8 +13,9 @@ from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
 from chief.squads.creation import SquadCreation
+from chief.squads.outcomes import Deletion, LeaderChange
 from chief.squads.roster import check_free, find, free_name, key_in, made_by
-from chief.squads.seats import WEB_CHANNEL, Deletion, LeaderChange, Seat, Seats
+from chief.squads.seats import WEB_CHANNEL, Seat, Seats
 from chief.squads.text import (
     SquadError,
     leader_choices,

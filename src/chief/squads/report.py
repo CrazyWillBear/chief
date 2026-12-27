@@ -4,7 +4,7 @@ from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
-from chief.squads.seats import Deletion
+from chief.squads.outcomes import Deletion
 from chief.squads.text import short_name, short_names
 
 

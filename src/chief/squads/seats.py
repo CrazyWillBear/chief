@@ -10,6 +10,7 @@ from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError
+from chief.squads.outcomes import Deletion
 from chief.squads.roster import check_free
 from chief.squads.text import (
     WEB_PREFIX,
@@ -39,23 +40,6 @@ class Seat:
     def made(self) -> bool:
         """Whether the squad may delete the session along with itself."""
         return self.created and self.thread_key != _WEB_MAIN
-
-
-@dataclass(frozen=True)
-class LeaderChange:
-    """A new leader, and whether the old one stayed on as a member."""
-
-    seat: Seat
-    old_leader: str
-    old_leader_stays: bool
-
-
-@dataclass(frozen=True)
-class Deletion:
-    """The sessions deleted with a squad, and any that could not be."""
-
-    sessions: list[str]
-    kept: list[str]
 
 
 class Seats:

@@ -11,7 +11,7 @@ from starlette.applications import Starlette
 
 from chief.adapters.base import SYSTEM, Message
 from chief.approvals import ApprovalBroker
-from chief.squads.seats import Deletion
+from chief.squads.outcomes import Deletion
 from chief.squads.service import SquadService
 from chief.web.squad_routes import build_squad_routes
 from tests.boot.test_app import web_cockpit
