@@ -8,12 +8,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 
 from chief.boot.app import App
 from chief.owner import primary_target
+from chief.persistence.models import SpendRow
 from chief.provider.base import Completion, ToolCall, Usage
 from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import called, owner, running
+from tests.peers.test_peers import Ticks, called, owner, running
+from tests.squads.test_held_calls import tripping
+from tests.squads.test_notices_daemon import notices
 from tests.squads.test_squad_daemon import (
     LEADER,
     calls_with,
@@ -26,6 +30,7 @@ from tests.squads.test_squad_daemon import (
     wakes_done,
 )
 from tests.squads.test_squad_tool import answer, next_card, open_cards, results, turn
+from tests.squads.test_temporary_daemon import add_job, finish, provider_for
 from tests.subagents.test_subagents_async import AGENT_MD, SPAWN_PASSES, SUB_PROMPT
 
 REMOVE_B = {"action": "remove", "name": "site", "session": "b"}
@@ -253,3 +258,58 @@ async def test_removing_a_member_under_the_limit_asks_nothing(
 
         assert open_cards(app, "web:lead") == []
         assert await state(app) == {"site": ("web:lead", ["web:a"])}
+
+
+async def charges(app: App, thread: str) -> list[tuple[float, bool]]:
+    """What each call of a thread's cost, and whether a squad was charged it."""
+    async with app.store._factory() as db:
+        rows = await db.scalars(
+            select(SpendRow)
+            .where(SpendRow.thread_key == thread, SpendRow.cost > 0)
+            .order_by(SpendRow.id)
+        )
+        return [(row.cost, row.squad is not None) for row in rows]
+
+
+async def test_a_leader_woken_by_the_stop_notice_of_a_held_call_is_charged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = asyncio.Event()
+    # The leader's turns: on the held call, then on the member's stop notice.
+    leader = [costed(0.25, "noted"), costed(0.5, "seen"), text_turn("ok")]
+    async with tripping(tmp_path, sock_path, monkeypatch, leader) as box:
+        box.provider.route("held (#1)", [text_turn("carrying on")], hold=release)
+        ticks = Ticks(box.app)  # lead_says is reading box.ticks
+        box.app.dispatcher.hold(["web:a"])  # so no mail lands in the leader's chat
+        asked = asyncio.create_task(box.lead_says())
+        await ticks.wait("web:lead")
+        box.app.dispatcher.release("web:a")
+        await ticks.wait("web:lead", 2)  # the held call
+        release.set()
+        await asked
+        await ticks.wait("web:lead", 3)
+
+        [notice] = await notices(box.app)
+        assert "stopped: held call #1." in notice
+        assert await charges(box.app, "web:lead") == [(0.25, True), (0.5, True)]
+
+
+@pytest.mark.parametrize("last", [False, True])
+async def test_a_leader_woken_by_a_finished_member_is_charged_while_its_squad_stands(
+    tmp_path: Path, sock_path: Path, last: bool
+) -> None:
+    lead = [add_job(), text_turn("made it"), costed(0.5, "read it")]
+    provider = provider_for(lead=lead, job=[finish()])
+    # With the squad gone, the leader's prompt no longer calls it one.
+    provider.route("42 files", [costed(0.5, "read it")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        app.dispatcher.hold(["web:job"])
+        await app.dispatcher.handle(from_chief("web:lead", "go"))
+        if last:
+            await on_web(app, "/squad remove site a")
+        app.dispatcher.release("web:job")
+        await heard(app, "web:lead", "42 files")
+        await wakes_done(app)
+
+        assert ("site" in await state(app)) is not last
+        assert await charges(app, "web:lead") == [(0.5, not last)]

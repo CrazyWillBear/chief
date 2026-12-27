@@ -179,6 +179,17 @@ async def test_a_leader_is_charged_only_for_mail_from_its_members_chief_or_the_o
         assert await two.charged_to("web:lead", frozenset(woken_by)) is None
 
 
+async def test_a_leader_is_charged_for_mail_that_carries_its_own_squads_key(
+    two: SquadService,
+) -> None:
+    [site, other] = [s.key for s in await two.all()]
+    for sender in ("web:a (held call #1)", "web:job"):
+        assert await two.charged_to("web:lead", frozenset({sender, site})) == site
+        assert await two.charged_to("web:lead", frozenset({sender, other})) is None
+        gone = frozenset({sender, "9@2026-01-01T00:00:00"})
+        assert await two.charged_to("web:lead", gone) is None
+
+
 async def test_outsiders_and_removed_members_are_not_charged(
     two: SquadService,
 ) -> None:

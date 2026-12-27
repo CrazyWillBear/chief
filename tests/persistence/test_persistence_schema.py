@@ -191,3 +191,30 @@ async def test_init_schema_adds_squad_spend_and_limit_and_keeps_rows(
     assert "limit_usd" in squad_cols
     assert tuple(spend) == ("web:t", 0.5, None)
     assert tuple(squad) == ("site", 0, None, None)
+
+
+async def test_a_v0_25_0_peer_messages_table_gains_the_squad_key_and_keeps_its_mail(
+    tmp_path: Path,
+) -> None:
+    engine = make_engine(tmp_path / "old.db")
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE TABLE peer_messages (id VARCHAR NOT NULL PRIMARY KEY, "
+                "sender VARCHAR NOT NULL, recipient VARCHAR NOT NULL, "
+                "text VARCHAR NOT NULL, reply_to VARCHAR, "
+                "sender_label VARCHAR NOT NULL, created_at FLOAT NOT NULL, "
+                "delivered_at FLOAT)"
+            )
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO peer_messages VALUES "
+                "('m-1', 'web:a', 'web:lead', 'hi', NULL, 'peer', 1.0, NULL)"
+            )
+        )
+    await init_schema(engine)
+    store = MessageStore(make_session_factory(engine))
+    [mail] = await store.unread_mail("web:lead")
+    assert (mail.text, mail.squad_key) == ("hi", None)
+    await engine.dispose()

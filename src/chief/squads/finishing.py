@@ -140,7 +140,7 @@ class Finishing:
             f"Its result:\n{result}",
         ]
         label = await self._messenger.label(thread_key, squad.leader)
-        report = board_row(thread_key, squad.leader, "\n".join(lines), label)
+        report = board_row(thread_key, squad.leader, "\n".join(lines), label, squad.key)
         if done:  # the board changed, so a later stall is worth a new reminder
             after = {n: replace(task, reminded=False) for n, task in after.items()}
         return list(after.values()), [*stored, report], [*wakes, report]

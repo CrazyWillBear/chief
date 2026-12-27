@@ -176,7 +176,8 @@ class Session:
                 it may (``SquadLink.stop_text``). Checked before each turn and
                 before each model call.
             charged_to: Returns the squad a model call is charged to, given the
-                senders of the mail that opened the turn; None charges none.
+                senders of the mail that opened the turn and the squad keys it
+                carries; None charges none.
                 Asked at each call, so a session that joins or leaves is charged
                 from then on.
             on_activity: Called whenever the session starts a turn, or starts or
@@ -492,7 +493,9 @@ class Session:
                     await on_begin()
                 messages = opening()
                 mail = await self._inbox.take_mail()
-                woken_by = self._inbox.senders() if mail and mail_opens else frozenset()
+                woken_by = (
+                    self._inbox.mail_from() if mail and mail_opens else frozenset()
+                )
                 if on_mail is not None:
                     for message in mail:
                         on_mail(message["content"])

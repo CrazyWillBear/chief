@@ -17,13 +17,18 @@ from chief.policy import frame_untrusted, unframe_untrusted
 
 @dataclass(frozen=True)
 class PeerMessage:
-    """One message between two sessions (or a subagent and its parent)."""
+    """One message between two sessions (or a subagent and its parent).
+
+    ``squad_key`` names the squad a member's stop or finish is news of; it is
+    stored but never rendered.
+    """
 
     id: str
     sender: str
     to: str
     text: str
     reply_to: str | None = None
+    squad_key: str | None = None
 
 
 def new_id() -> str:
@@ -50,6 +55,7 @@ def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
         reply_to=message.reply_to,
         sender_label=label,
         created_at=time.time(),
+        squad_key=message.squad_key,
     )
 
 

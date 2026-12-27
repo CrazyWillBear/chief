@@ -96,7 +96,11 @@ class StopNotices:
             )
             return
         message = PeerMessage(
-            new_id(), report_as, squad.leader, _body(thread_key, reason, text)
+            new_id(),
+            report_as,
+            squad.leader,
+            _body(thread_key, reason, text),
+            squad_key=squad.key,
         )
         await self._router.deliver(message, channel, render(message, "chief"), PEER)
 

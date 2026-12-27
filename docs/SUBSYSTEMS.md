@@ -861,9 +861,11 @@ by its summary.
 **Spend and limit.** Each model call is charged to its squad as its cost lands
 (`Session._on_usage` → `Budget.record(thread_key, cost, squad)`). `SquadView.charged_to`
 names the squad: a member's calls always; a leader's only in a turn that mail from a
-member, from `chief` or from the owner opened, so its ordinary chat is not charged; a
-subagent of a member is charged to its squad, but a leader's subagents are not. Spend
-is keyed by the squad's id and creation time, so a squad deleted and made again starts
+member, from `chief` or from the owner opened, so its ordinary chat is not charged. A
+stop notice and a finished member's result carry their squad's key
+(`peer_messages.squad_key`), so the turn they open is charged too, unless that squad is
+gone. A subagent of a member is charged to its squad, but a leader's subagents are not.
+Spend is keyed by the squad's id and creation time, so a squad deleted and made again starts
 from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call reported no
 cost (an OAuth-proxy backend, say). `/squad list` shows `spent $X.XX` against its limit
 or `no limit`. `/squad limit <squad> <usd|off>` is owner-only: the leader agent cannot

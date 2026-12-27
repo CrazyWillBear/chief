@@ -103,8 +103,8 @@ class SquadLink(Protocol):
 
         Args:
             thread_key: The thread making the call.
-            woken_by: The senders of the mail that opened the turn; empty for a
-                typed turn.
+            woken_by: The senders of the mail that opened the turn and the squad
+                keys it carries; empty for a typed turn.
         """
         ...
 

@@ -73,6 +73,9 @@ class PeerMessageRow(Base):
     created_at: Mapped[float] = mapped_column(Float)
     # None until the message is in the recipient's transcript.
     delivered_at: Mapped[float | None] = mapped_column(Float, default=None)
+    # The key of the squad whose member's stop or finish this tells of, else None.
+    # Nullable so _reconcile_columns adds it.
+    squad_key: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class SquadRow(_Stamped, Base):

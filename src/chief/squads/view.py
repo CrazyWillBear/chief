@@ -85,14 +85,15 @@ class SquadView(HeldSquads):
     ) -> str | None:
         """Name the squad a model call by a thread is charged to, if any.
 
-        A member's calls always are. A leader's are only when mail from one of
-        its members, from chief, or from an owner post (sender ``""``) opened the
-        turn, so its ordinary chat with the owner is not charged.
+        A member's calls always are. A leader's are only when mail opened the
+        turn: from one of its members, from chief, from an owner post (sender
+        ``""``), or carrying the squad's key, as news of a member's stop or finish
+        does. So its ordinary chat with the owner is not charged.
 
         Args:
             thread_key: The thread making the call.
-            woken_by: The senders of the mail that opened the turn; empty for a
-                typed turn.
+            woken_by: The senders of the mail that opened the turn and the squad
+                keys it carries; empty for a typed turn.
 
         Returns:
             The squad's key, or None when the call is charged to no squad.
@@ -102,7 +103,7 @@ class SquadView(HeldSquads):
             return None
         if thread_key != squad.leader:
             return squad.key
-        if woken_by & {CHIEF, "", *squad.members}:
+        if woken_by & {CHIEF, "", squad.key, *squad.members}:
             return squad.key
         return None
 
