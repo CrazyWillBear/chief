@@ -18,17 +18,21 @@ follows the non-owner rule like any other turn's.
 """
 
 import asyncio
-import time
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
-from chief.peers.envelope import PeerMessage, new_id, render, session_label
+from chief.peers.envelope import (
+    PeerMessage,
+    mail_row,
+    new_id,
+    render,
+    session_label,
+)
 from chief.peers.loopguard import LOOP_WARNING, PairCounter
 from chief.peers.trust import SUBAGENT_PREFIX, label_for
-from chief.persistence.models import PeerMessageRow
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 
@@ -150,7 +154,7 @@ class PeerRouter:
     async def announce(
         self, sender: str, post_id: str, to: Sequence[str]
     ) -> str | None:
-        """Tell or wake each session a stored squad post is meant to wake.
+        """Tell or wake each session a stored post or message is meant to wake.
 
         Args:
             sender: Who posted, for the audit log and the loop count.
@@ -214,17 +218,7 @@ class PeerRouter:
             sender_label: Who the receiver's transcript says it is from:
                 from :func:`chief.peers.trust.label_for` for a session.
         """
-        await self._store.save_mail(
-            PeerMessageRow(
-                id=message.id,
-                sender=message.sender,
-                recipient=message.to,
-                text=rendered,
-                reply_to=message.reply_to,
-                sender_label=sender_label,
-                created_at=time.time(),
-            )
-        )
+        await self._store.save_mail(mail_row(message, rendered, sender_label))
         self._tell(channel, message.to, message.id)
 
     def _tell(self, channel: str, thread_key: str, mail_id: str) -> None:
