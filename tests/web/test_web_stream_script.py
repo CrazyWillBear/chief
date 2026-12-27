@@ -89,3 +89,11 @@ def test_client_rows_past_a_shrunken_transcript_are_dropped() -> None:
 
 def test_page_has_the_jump_to_latest_button() -> None:
     assert 'id="jump"' in CHAT_PAGE
+
+
+def test_a_reply_that_was_sent_nowhere_is_labelled() -> None:
+    script = read("stream.js")
+    assert "addMsg(r.role, r.text, r.unsent)" in script  # from history
+    assert 'addMsg("chief", "", f.unsent)' in script  # streamed
+    assert 'addMsg("chief", f.text, f.unsent)' in script  # whole
+    assert '.unsent::after{content:"not sent"' in read("chat.css")

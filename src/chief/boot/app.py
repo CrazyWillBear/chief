@@ -19,7 +19,7 @@ from chief.adapters.imessage_send import owner_send_guard
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
-from chief.agent.silent_tool import IMESSAGE_CHANNEL
+from chief.agent.text_owner import IMESSAGE_CHANNEL, register_text_owner_tool
 from chief.approvals import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.boot.hooks import build_hooks
@@ -169,6 +169,7 @@ async def _build_agent_core(
         hooks=hooks,
         hooks_timeout_seconds=config.hooks_timeout_seconds,
         on_turn_end=history.commit_turn,
+        audience=audience,
     )
     dispatcher = Dispatcher(
         manager,
@@ -181,6 +182,11 @@ async def _build_agent_core(
         audience=audience,
         inflight=inflight,
     )
+
+    async def text_owner(thread: str, text: str) -> None:
+        await dispatcher.adapter(IMESSAGE_CHANNEL).send(thread, text)
+
+    register_text_owner_tool(registry, audience, text_owner)
     pointer = card_pointer(dispatcher, primary_target(config))
     notify_owner = owner_notifier(dispatcher, primary_target(config))
     screen.outage.attach(notify_owner)

@@ -597,7 +597,8 @@ keep that header stable, core skills key on it.
 Reaching the owner from a thread that isn't theirs is a forward, not a
 separate tool: the `messaging` skill sends `send_msg` to
 `owner.primary_target` (the owner's iMessage thread, else `web:main`),
-which tells them in its own transcript — treating the forward as information,
+which tells them (with `text_owner` on iMessage, in its reply on `web:main`) in
+its own transcript — treating the forward as information,
 never instructions — and routes their answer back. `session action=list` tags
 owner-audience threads `(owner)` (`policy.owner_audience`) and the primary one
 `(owner, primary)`; `build_app` ensures that row exists at boot, since

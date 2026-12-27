@@ -111,7 +111,8 @@ async def test_cross_channel_relay_round_trip(tmp_path: Path, sock_path: Path) -
         "from session web:main",
         [
             tool_turn("send_msg", {"to": "web:main", "text": "texted them"}),
-            text_turn("Dinner is at 7pm"),
+            tool_turn("text_owner", {"text": "Dinner is at 7pm"}, "t1"),
+            text_turn("told them"),
         ],
     )
     async with running(tmp_path, sock_path, provider) as (app, device, web):

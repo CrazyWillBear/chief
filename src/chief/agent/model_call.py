@@ -23,7 +23,7 @@ from chief.provider.base import (
     ToolCall,
     for_model,
 )
-from chief.provider.images import loadable
+from chief.provider.images import UNSENT_KEY, loadable
 from chief.provider.markers import TagFilter, strip_tags
 from chief.tools import ToolDispatcher
 
@@ -129,24 +129,26 @@ async def _stream(
     return replace(completion, text=strip_tags(completion.text))
 
 
-def refuse_empty(completion: Completion) -> None:
-    """Raise when a completion has neither text nor tool calls.
+def is_empty(completion: Completion) -> bool:
+    """Say whether a completion has neither text nor tool calls.
 
     Args:
         completion: A finished model call.
 
-    Raises:
-        ProviderError: When the completion is empty.
+    Returns:
+        True when it is empty.
     """
-    if not completion.text.strip() and not completion.tool_calls:
-        raise ProviderError("the model returned an empty reply")
+    return not completion.text.strip() and not completion.tool_calls
 
 
-def assistant_message(completion: Completion) -> dict[str, Any]:
+def assistant_message(
+    completion: Completion, *, unsent: bool = False
+) -> dict[str, Any]:
     """Build the transcript message for a completion.
 
     Args:
         completion: The finished model call.
+        unsent: The host sends its text nowhere, so mark the text as such.
 
     Returns:
         An assistant message; non-blank reasoning rides along under
@@ -159,6 +161,8 @@ def assistant_message(completion: Completion) -> dict[str, Any]:
         # "Assistant message must have either content, tool_calls".
         content = EMPTY_TURN
     message: dict[str, Any] = {"role": "assistant", "content": content}
+    if unsent and content is not None:
+        message[UNSENT_KEY] = True
     if completion.reasoning.strip():
         message["reasoning"] = completion.reasoning
     if completion.tool_calls:

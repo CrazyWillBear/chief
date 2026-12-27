@@ -916,9 +916,10 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
 ) -> None:
     # #277: an authed POST /send for the owner's non-web 1:1 thread runs through
     # the REAL dispatcher → session turn → the thread's registered origin
-    # adapter, and the outbound reply mirrors to the web hub. Only the model
-    # (FakeProvider) and the device transport (the capturing adapter's send) are
-    # faked. (A stranger's thread stays quiet instead: test_owner_audience.)
+    # adapter (by text_owner, its only way out), and the final text mirrors to
+    # the web hub. Only the model (FakeProvider) and the device transport (the
+    # capturing adapter's send) are faked. (A stranger's thread stays quiet
+    # instead: test_owner_audience.)
     # An ephemeral port, so the test never collides with a live daemon on 8130.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -930,7 +931,10 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
         web_port=free_port,
         imessage_owner_handles=("+15551234567",),
     )
-    app, streams = await boot(config, FakeProvider([text_turn("on my way")]))
+    provider = FakeProvider(
+        [tool_turn("text_owner", {"text": "on my way"}), text_turn("told them")]
+    )
+    app, streams = await boot(config, provider)
     device = CapturingAdapter("imessage")
     app.dispatcher.register(device)
     assert app.web_server is not None
@@ -958,7 +962,7 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
         "type": "tick",
         "thread": "+15551234567",
         "channel": "imessage",
-        "preview": "on my way",
+        "preview": "told them",
     }
 
 

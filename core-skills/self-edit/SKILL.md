@@ -36,8 +36,8 @@ Never edit it. If something needs a change to core, tell the owner what and why.
   deliberate.
 - `restart`: reboots the daemon so config, MCP, package and prompt changes
   load. It commits nothing and runs no checks. It is refused when `config.yaml`
-  fails to load — fix the file and call it again. It fires after your reply is
-  sent; pass a `reason`, which is posted when you're back.
+  fails to load — fix the file and call it again. It fires after your turn
+  ends; pass a `reason`, which is posted when you're back.
 
 Nothing is versioned or rolled back for you. `data/config-history/` holds a copy
 of every `config.yaml` that booted healthy, so a bad config can be restored from

@@ -13,7 +13,7 @@ _RESTART_SPEC = ToolSpec(
     name="restart",
     description=(
         "Restart the daemon so config, MCP, package and prompt changes load. "
-        "Fires after your reply is sent. Commits nothing and runs no checks; "
+        "Fires after your turn ends. Commits nothing and runs no checks; "
         "refused if config.yaml fails to load. `reason` is posted when you're "
         "back."
     ),

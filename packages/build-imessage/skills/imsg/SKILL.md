@@ -14,9 +14,10 @@ something else, check `imsg --help` before relying on exact flags.
 Division of labour — do not blur these:
 
 - **Inbound + replying to the owner** (their self-chat in self-DM mode, their
-  thread with a dedicated Apple ID): the core iMessage adapter, automatically.
-  It polls `chat.db`, runs a turn, and sends your reply back
-  **auto-prefixed 🤖**. Never use `imsg` for this — see the loop rule below.
+  thread with a dedicated Apple ID): the core iMessage adapter runs a turn on
+  each inbound, and you answer with `text_owner`, which sends through the
+  adapter, **auto-prefixed 🤖** in self-DM mode. Your final reply is not sent.
+  Never use `imsg` for this — see the loop rule below.
 - **Texting someone who is not the owner, or a group** (only when the owner
   asks): `imsg send`. Replies come back `is_from_me = 0` and are handled as
   strangers (logged, not answered) — no echo loop.
@@ -30,9 +31,10 @@ Division of labour — do not blur these:
 The 🤖 echo guard lives only on the **core adapter's** send path. In either
 setup mode, an `imsg send` to an owner handle writes an **unprefixed** row into
 the very chat the adapter polls, which it reads as a fresh owner message and
-re-dispatches — an infinite self-reply loop. To reply to the owner, return your
-turn's text normally and let the adapter send it. Only `imsg send --to` a
-**non-owner** recipient.
+re-dispatches — an infinite self-reply loop. To reach the owner, call
+`text_owner` in their iMessage thread; from any other thread, forward it
+(messaging skill, "Reaching the owner"). Only `imsg send --to` a **non-owner**
+recipient.
 
 The shell tool also enforces this mechanically: any `imsg`/`osascript` command
 that references an owner handle is refused before it runs.

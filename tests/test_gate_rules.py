@@ -46,7 +46,8 @@ def test_housekeeping_and_exa_are_outright(tmp_path: Path) -> None:
             "mcp_exa_admin_x": "exa_admin",
         },
     )
-    for name in ("schedule", "session", "monitor", "mcp_exa_web_search_exa"):
+    outright = ("schedule", "session", "monitor", "text_owner")
+    for name in (*outright, "mcp_exa_web_search_exa"):
         assert rules.allowed_outright(_call(name)), name
     # A server merely named like exa, and a name no server is on record for.
     for name in ("restart", "mcp_exa_admin_x", "mcp_exa_foo"):

@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import Adapter, Message
 from chief.agent.compaction import Compactor
 from chief.agent.manager import SessionManager
-from chief.agent.silent_tool import register_end_turn_silent_tool
 from chief.approval_tools import outcome_pair
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import Event, EventBus
@@ -29,13 +28,12 @@ from chief.provider.base import (
     ProviderEvent,
     ReasoningDelta,
     TextDelta,
-    ToolCall,
     ToolSpec,
 )
 from chief.restart.controller import RestartController
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
-from chief.tools import Tool, ToolContext, ToolRegistry
+from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.restart.test_inflight import boot
@@ -633,45 +631,15 @@ async def test_web_origin_turn_omits_the_rich_final(store: MessageStore) -> None
     ]
 
 
-async def test_a_silent_turn_sends_nothing(store: MessageStore) -> None:
-    class Phone(RecordingAdapter):
-        name = "imessage"
-
-    registry = ToolRegistry()
-    register_end_turn_silent_tool(registry)
-    context = ToolContext("+1555", "imessage")
-
-    class Bound(ToolRegistry):
-        def specs(self) -> list[ToolSpec]:
-            return registry.specs()
-
-        async def dispatch(
-            self, call: ToolCall, context_: ToolContext | None = None
-        ) -> str:
-            return await registry.dispatch(call, context)
-
-    manager = SessionManager(
-        provider=FakeProvider([tool_turn("end_turn_silent", {})]),
-        tools_factory=lambda thread, channel: Bound(),
-        store=store,
-        default_model="m",
-        system_prompt="s",
-        max_concurrent=4,
-    )
-    dispatcher = Dispatcher(manager)
-    adapter = Phone()
-    dispatcher.register(adapter)
-    await dispatcher.handle(
-        Message(channel="imessage", sender="owner", thread_key="+1555", text="alert")
-    )
-    assert adapter.sent == []
-
-
 async def test_only_the_owner_is_told_a_compaction_is_running(
     store: MessageStore,
 ) -> None:
-    async def run(sender: str, thread: str) -> list[str]:
-        provider = FakeProvider([text_turn("note"), text_turn("reply")])
+    class Phone(RecordingAdapter):
+        name = "imessage"
+
+    async def run(sender: str, thread: str, channel: str = "cli") -> list[str]:
+        script = [text_turn("note"), text_turn("reply"), text_turn("dropped")]
+        provider = FakeProvider(script)
         manager = SessionManager(
             provider=provider,
             tools_factory=lambda thread, channel: ToolRegistry(),
@@ -681,18 +649,20 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
             max_concurrent=4,
             compactor=Compactor(provider, "m", FixedWindow(100), keep_recent=2),
         )
-        await store.ensure_session(thread, "cli")
+        await store.ensure_session(thread, channel)
         await store.append(thread, chat(10))
         dispatcher = Dispatcher(manager)
-        adapter = RecordingAdapter()
+        adapter = Phone() if channel == "imessage" else RecordingAdapter()
         dispatcher.register(adapter)
         await dispatcher.handle(
-            Message(channel="cli", sender=sender, thread_key=thread, text="hi")
+            Message(channel=channel, sender=sender, thread_key=thread, text="hi")
         )
         return [text for _, text in adapter.sent]
 
     assert COMPACT_NOTICE in await run("owner", "cli:a")
     assert COMPACT_NOTICE not in await run("system", "cli:b")
+    # Chief's own notice, so it goes out where only text_owner texts the owner.
+    assert await run("owner", "+1555", "imessage") == [COMPACT_NOTICE]
 
 
 class _Exec(BaseException):

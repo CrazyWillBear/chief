@@ -1,13 +1,13 @@
 """Assemble chief's default native toolset onto a ToolRegistry.
 
 One place wires every in-process tool the agent gets at boot: the
-self-management tools (``session``/``switch_model``/``end_turn_silent``/
-``monitor``/``schedule``), the
+self-management tools (``session``/``switch_model``/``monitor``/``schedule``), the
 file tools (``read_file``/``write_file``/``edit_file``), the host
 ``shell``, ``restart``, ``update``, skills, and subagent spawn. Package discovery
 is the ``chief-pkg`` CLI run through ``shell`` and install is document-driven, so
 neither is its own native tool. Channel- and capability-specific tools arrive later
-as package-registered tools; this is only the always-on core set.
+as package-registered tools, and ``text_owner`` is registered in ``boot/app.py``,
+beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -16,7 +16,6 @@ from pathlib import Path
 from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
 from chief.agent.session_tools import register_session_tools
-from chief.agent.silent_tool import register_end_turn_silent_tool
 from chief.approval_tools import (
     CardOutcomes,
     register_approval_result_tool,
@@ -171,7 +170,6 @@ def register_native_tools(
         ask=ask,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
-    register_end_turn_silent_tool(registry)
     register_monitor_tools(registry, monitor_service)
     register_cron_tools(registry, cron_service, ask=ask)
     register_file_tools(registry, root, blocked, sealed)

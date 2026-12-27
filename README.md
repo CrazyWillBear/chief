@@ -121,12 +121,13 @@ wherever `CHIEF_HOME` points; back that up
 
 Every inbound message (web, iMessage, socket) becomes a `Message(channel,
 sender, thread_key, text)` on the event bus and hits one turn loop. The reply
-goes back out the channel it came in on.
+goes back out the channel it came in on, except on your own iMessage thread,
+where the agent's words reach your phone only through `text_owner`.
 
 The agent loop is Chief's own, not a vendor SDK. The default tool set is small
 (`read_file`, `grep`, `write_file`, `edit_file`, `shell`, `restart`,
 `session`,
-`switch_model`, `end_turn_silent`, `monitor`, `schedule`, `load_skill`,
+`switch_model`, `text_owner`, `monitor`, `schedule`, `load_skill`,
 `spawn_agent`, `send_msg`); packages
 register anything else, and package install itself is document-driven through
 `shell` rather than a dedicated tool.

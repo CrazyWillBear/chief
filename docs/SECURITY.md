@@ -113,7 +113,8 @@ path the shell can write and then opens it must do the same, resolving with
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
    threads that both reach only the owner (`peers.router.between_owner_threads`;
-   never to a `sub:` target, whose messages extend a judged brief), and
+   never to a `sub:` target, whose messages extend a judged brief), `text_owner`
+   (it reaches only the owner, and refuses a non-owner thread or a subagent), and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
@@ -254,7 +255,7 @@ package tools that read files.
 
 `ToolSpec.read_only` means "a pure read — no filesystem write, network, state, or
 send". Core runs such a tool with no card or hook. Exactly three tools set
-it today: `load_skill`, `read_file`, `end_turn_silent`. `model_tools.py` leaves it False on
+it today: `load_skill`, `read_file`, `approval_result`. `model_tools.py` leaves it False on
 purpose and comments why — it is gray by construction, so the gate should ask.
 
 Setting `read_only=True` on a tool is a security change. Treat it as one.

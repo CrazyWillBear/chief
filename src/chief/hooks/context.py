@@ -32,8 +32,8 @@ class TurnResult:
             the system prompt and tool specs (``usage`` sums every tool-loop
             call, and completion tokens include reasoning the transcript
             never keeps).
-        silent: The model ended the turn with ``end_turn_silent``: there is
-            no reply to send.
+        from_host: Chief wrote ``text`` (a refusal or an error), not the model,
+            so it is sent even where the model's own words are not.
         notes: What the turn's model calls found a provider refusing
             (``Completion.notes``), for the owner.
         rejected_effort: An effort level a provider refused during the turn.
@@ -43,7 +43,7 @@ class TurnResult:
     usage: Usage = Usage()
     notice: str | None = None
     last_prompt_tokens: int = 0
-    silent: bool = False
+    from_host: bool = False
     notes: tuple[str, ...] = ()
     rejected_effort: str | None = None
 
