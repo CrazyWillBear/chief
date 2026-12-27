@@ -74,7 +74,9 @@ from chief.policy import owner_audience
 from chief.provider.base import Provider
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
+from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
+from chief.squads.command import SquadCommand
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
@@ -329,7 +331,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     squads = build_squads(
         core, config, factory, peers.router, primary[1], model_aliases
     )
-    commands.register("squad", squads.handle)
+    commands.register("squad", SquadCommand(squads).handle)
+    sessions = SessionCommand(core.manager, squads, core.dispatcher, model_aliases)
+    commands.register("session", sessions.handle)
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)

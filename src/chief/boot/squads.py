@@ -9,7 +9,6 @@ from chief.peers.router import PeerRouter
 from chief.persistence.db import SessionFactory
 from chief.persistence.squads import SquadStore
 from chief.policy import owner_audience
-from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
 
 _SENDER = "chief"
@@ -22,7 +21,7 @@ def build_squads(
     router: PeerRouter,
     primary: str,
     model_aliases: frozenset[str],
-) -> SquadCommand:
+) -> SquadService:
     """Build the squad service and make the session manager obey it.
 
     Args:
@@ -34,7 +33,7 @@ def build_squads(
         model_aliases: Model aliases a created session may use.
 
     Returns:
-        The ``/squad`` command over the service.
+        The squad service, for the commands that run over it.
     """
 
     async def tell(channel: str, thread_key: str, text: str) -> None:
@@ -50,4 +49,4 @@ def build_squads(
         tell,
     )
     core.manager.set_squads(service)
-    return SquadCommand(service)
+    return service
