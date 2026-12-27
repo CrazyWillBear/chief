@@ -8,6 +8,7 @@ from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.persistence.worktrees import Worktree
 from chief.squads.task_text import (
+    branches_of,
     go_text,
     open_section,
     outcome,
@@ -103,42 +104,56 @@ def test_results_text_lists_each_dependency_with_its_result() -> None:
         task(12, status="todo", depends_on=(9, 10)),
     )
 
-    assert results_text(tasks[12], tasks, {}) == (
+    assert results_text(tasks[12], tasks) == (
         "Results of what #12 waited on:\n#9 schema: tables made\n#10 api: no result"
     )
 
 
-def test_results_text_names_each_dependencys_branch() -> None:
+def test_results_text_names_the_branch_recorded_once_its_assignee_has_left() -> None:
+    # The assignee is gone from the squad, so no worktree is left to name it from.
     tasks = board(
-        task(9, status="done", name="schema", result="tables made", assignees=(A,)),
+        task(
+            9,
+            status="done",
+            name="schema",
+            result="tables made",
+            assignees=(A,),
+            branches=("squad/site/a",),
+        ),
         task(12, status="todo", depends_on=(9,)),
     )
 
-    assert results_text(tasks[12], tasks, {A: worktree(A)}) == (
+    assert results_text(tasks[12], tasks) == (
         "Results of what #12 waited on:\n#9 schema (branch squad/site/a): tables made"
     )
 
 
 def test_results_text_joins_the_branches_of_two_assignees() -> None:
     tasks = board(
-        task(9, status="done", name="schema", result="made", assignees=(A, B)),
+        task(
+            9,
+            status="done",
+            name="schema",
+            result="made",
+            assignees=(A, B),
+            branches=("squad/site/a", "squad/site/b"),
+        ),
         task(12, status="todo", depends_on=(9,)),
     )
-    worktrees = {A: worktree(A), B: worktree(B)}
 
-    assert results_text(tasks[12], tasks, worktrees) == (
+    assert results_text(tasks[12], tasks) == (
         "Results of what #12 waited on:\n"
         "#9 schema (branch squad/site/a, squad/site/b): made"
     )
 
 
-def test_results_text_adds_no_branch_for_an_assignee_without_a_worktree() -> None:
+def test_results_text_adds_no_branch_when_none_was_recorded() -> None:
     tasks = board(
         task(9, status="done", name="schema", result="made", assignees=(A,)),
         task(12, status="todo", depends_on=(9,)),
     )
 
-    assert results_text(tasks[12], tasks, {}) == (
+    assert results_text(tasks[12], tasks) == (
         "Results of what #12 waited on:\n#9 schema: made"
     )
 
@@ -146,7 +161,22 @@ def test_results_text_adds_no_branch_for_an_assignee_without_a_worktree() -> Non
 def test_results_text_is_empty_without_dependencies() -> None:
     tasks = board(task(1, status="todo"))
 
-    assert results_text(tasks[1], tasks, {}) == ""
+    assert results_text(tasks[1], tasks) == ""
+
+
+def test_branches_of_names_the_worktree_branch_of_each_assignee() -> None:
+    dep = task(9, status="done", assignees=(A, B))
+
+    assert branches_of(dep, {A: worktree(A), B: worktree(B)}) == (
+        "squad/site/a",
+        "squad/site/b",
+    )
+
+
+def test_branches_of_skips_an_assignee_with_no_worktree() -> None:
+    dep = task(9, status="done", assignees=(A, B))
+
+    assert branches_of(dep, {A: worktree(A)}) == ("squad/site/a",)
 
 
 def test_a_task_assigned_ready_says_it_is_being_woken() -> None:

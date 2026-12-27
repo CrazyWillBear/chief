@@ -26,6 +26,7 @@ from tests.peers.test_peers import (
 )
 from tests.squads.test_board_daemon import bodies, settled
 from tests.squads.test_notices_daemon import notices
+from tests.squads.test_repo_git import git
 from tests.squads.test_squad_cards import results
 from tests.squads.test_squad_daemon import calls_with, on_web, squad_of_two, state
 from tests.squads.test_squad_tool import answer, next_card, until
@@ -378,3 +379,95 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         assert len(calls_with(second, IS_LEAD)) == 7
         assert len(second.calls) == 13  # every call is one of the sessions above
         assert await state(app) == {"site": (LEAD, [A, B])}
+
+
+TEMP = "web:temp"
+
+
+async def test_a_departed_members_branch_still_reaches_the_task_that_waited_on_it(
+    instance: Path,
+    repo: Path,
+    sock_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    go_temp = asyncio.Event()  # the temporary member's work waits until #1 is set up
+    go_b = asyncio.Event()  # b's work waits until the temporary member has left
+    provider = FakeProvider([])
+    box = Cockpit(tmp_path, provider)
+    settings = {**judged(tmp_path, monkeypatch, box), "gate_approved": ()}
+    provider.route(
+        IS_LEAD,
+        [
+            tool_turn(
+                "squad",
+                {
+                    "action": "add",
+                    "name": "site",
+                    "session": "temp",
+                    "temporary": True,
+                    "message": "TEMP-GO write the draft",
+                },
+            ),
+            tool("create", name="draft", assignees=[TEMP]),
+            tool("create", name="build", assignees=[B]),
+            tool("create", name="review", assignees=[B], depends_on=[1, 2]),
+            text_turn("assigned"),
+            text_turn("temp finished"),
+            text_turn("b built"),
+            # the leader's later wakes (b's done and stop notices) get plain replies
+            text_turn("noted"),
+            text_turn("noted"),
+            text_turn("noted"),
+        ],
+    )
+    # Routes are first match, and each later wake carries the earlier ones' text, so
+    # the most specific marker comes first and the greeting last.
+    provider.route("Task #3 is ready", [text_turn("reviewing")])
+    provider.route(
+        "Task #2 is ready",
+        [
+            tool("update", number=2, status="done", result="built b.txt"),
+            text_turn("built"),
+        ],
+        hold=go_b,
+    )
+    provider.route(
+        "Task #1 is ready",
+        [
+            tool_turn(
+                "shell",
+                {
+                    "command": "echo draft > a.txt && git add a.txt && "
+                    "git -c user.name=temp -c user.email=temp@x commit -qm draft"
+                },
+            ),
+            finish("wrote a.txt"),
+        ],
+        hold=go_temp,
+    )
+    provider.route("TEMP-GO", [text_turn("ready")])
+    async with running(
+        instance, sock_path, provider, agents_dir=instance / "agents", **settings
+    ) as (app, _, _web):
+        for thread in (LEAD, B):
+            await app.store.ensure_session(thread, "web")
+        await on_web(app, "/squad new site")
+        await on_web(app, f'/squad repo site "{repo}"')
+        await on_web(app, "/squad add site b")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(from_chief(LEAD, "LEAD-GO build the site"))
+        await ticks.wait(LEAD)  # the temporary member is in, with both tasks set up
+        assert app.peers is not None
+        router = app.peers.router
+        go_temp.set()
+        await ticks.wait(LEAD, 2)  # the leader hears that temp finished #1
+        await until(lambda: len(router._tasks) == 1)  # only b's parked wake is left
+        assert await state(app) == {"site": (LEAD, [B])}  # temp has left
+        go_b.set()  # b finishes #2 only after the departure, so #3 is woken without it
+        await settled(app)  # b's update and the wake for #3, in one turn or two
+        assert await state(app) == {"site": (LEAD, [B])}
+        mail = " ".join(str(m["content"]) for m in await mail_in(app, B))
+        assert "#1 draft (branch squad/site/temp): wrote a.txt" in mail
+        assert "#2 build (branch squad/site/b): built b.txt" in mail
+        assert "squad/site/temp" in git(repo, "branch", "--list")  # kept, as its own
