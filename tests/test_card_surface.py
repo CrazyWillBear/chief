@@ -180,6 +180,47 @@ async def test_escalating_shows_the_owner_one_card_with_the_note(rig: Rig) -> No
     assert rig.approvals.resolve("web:lead", "yes 1") is True
 
 
+async def test_a_failed_escalation_leaves_the_call_held_to_try_again(rig: Rig) -> None:
+    rig.place = Elsewhere("imessage", PHONE, "a")
+    lead = rig.hub.listen(PHONE)
+    card = await rig.park(notice="why: leak")
+    working = rig.device.send
+
+    async def broken(thread_key: str, text: str) -> None:
+        raise RuntimeError("Messages is down")
+
+    rig.device.send = broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="Messages is down"):
+        await rig.cards.escalate(card, "first note")
+    assert (card.notice, card.question) == ("why: leak", "ok?")
+    assert [kind for kind, _ in drain(lead)] == ["approval", "approval_resolved"]
+    assert rig.approvals.resolve(PHONE, "yes 1") is False
+    await rig.cards.refresh()
+    assert len(rig.told) == 1
+
+    rig.device.send = working  # type: ignore[method-assign]
+    assert await rig.cards.escalate(card, "second note") is True
+    assert rig.device.sent == [(PHONE, "member a: ok?\nleader's note: second note")]
+    assert rig.approvals.resolve(PHONE, "yes 1") is True
+
+
+async def test_an_answer_during_a_failing_escalation_stands(rig: Rig) -> None:
+    rig.place = Elsewhere("imessage", PHONE, "a")
+    lead = rig.hub.listen(PHONE)
+    card = await rig.park(notice="why: leak")
+
+    async def answered_then_broken(thread_key: str, text: str) -> None:
+        rig.approvals.answer(card.id, "yes")
+        raise RuntimeError("Messages is down")
+
+    rig.device.send = answered_then_broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="Messages is down"):
+        await rig.cards.escalate(card, "")
+    assert await card.future == Answer(Approval.ONCE)
+    assert not card.held
+    assert [kind for kind, _ in drain(lead)] == ["approval"]
+
+
 async def test_a_closed_held_call_can_not_be_escalated(rig: Rig) -> None:
     rig.place = LEAD
     card = await rig.park(notice="why: leak")

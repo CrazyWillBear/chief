@@ -378,6 +378,7 @@ Escalating turns it into an ordinary card with the reason and note, under the sa
 a yes runs the original arguments. **The leader never approves**: `escalate` can only put
 the question to the owner, and only the member's current leader may call it. The card's
 note is the leader's own text, marked `leader's note:` and kept apart from the arguments.
+If the card can't be sent, the call stays held, so the leader can escalate it again.
 A held call expires after 48h (the member and the leader are told); escalating restarts
 the clock. If the member leaves, is promoted, or its squad is deleted, the call becomes an
 owner card in its own thread; a new leader is told of the calls already held. The floor,

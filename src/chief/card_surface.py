@@ -161,13 +161,25 @@ class CardSurface:
 
         Returns:
             False when the call is no longer held, so nothing was asked.
+
+        Raises:
+            Exception: Whatever sending the card raised; the call stays held, so
+                the leader can escalate it again.
         """
         async with card.placing:
             if card.future.done() or not card.held:
                 return False
+            held = card.notice, card.question, card.shown_in
             card.question = noted(card.question, note)
             self.approvals.release(card)
-            await self._place(card, first=True)
+            try:
+                await self._place(card, first=True)
+            except BaseException:
+                # The web page may have shown it already, and been answered there.
+                if not card.future.done():
+                    self.closed(card, "moved")
+                    card.notice, card.question, card.shown_in = held
+                raise
             return True
 
     async def lapsed(self, card: Card) -> None:
