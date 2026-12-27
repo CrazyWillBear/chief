@@ -152,6 +152,7 @@ class SessionManager:
                 ),
                 # Through self: the squad service is attached later.
                 squad_reader=lambda: self._squads.block(thread_key),
+                stopped=partial(self.stopped, thread_key),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),

@@ -9,9 +9,11 @@ from typing import Any
 
 import pytest
 
+from chief.agent.compaction import Compactor
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import read_owner_file
+from chief.agent.squad_link import STOPPED_TEXT, NoSquads
 from chief.home import code_dir
 from chief.hooks.pretool import CURRENT_TURN
 from chief.hooks.runner import (
@@ -39,6 +41,7 @@ from chief.provider.base import (
 from chief.provider.sampling import SamplingPolicy
 from chief.restart.controller import RestartController
 from chief.tools import Tool, ToolRegistry
+from tests.agent.test_compaction import FixedWindow, chat
 from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
 from tests.provider.test_sampling import Backend, refuse_effort_except
 
@@ -68,6 +71,16 @@ async def noop_delta(text: str) -> None:
     pass
 
 
+class HeldSquad(NoSquads):
+    """A squad link that holds the threads in ``held``, as a stopped squad does."""
+
+    def __init__(self, held: set[str]) -> None:
+        self.held = held
+
+    async def stopped(self, thread_key: str) -> bool:
+        return thread_key in self.held
+
+
 def make_manager(
     provider: Provider,
     store: MessageStore,
@@ -77,6 +90,7 @@ def make_manager(
     skills_reader: Any = None,
     on_turn_end: Any = None,
     registry: ToolRegistry | None = None,
+    compactor: Compactor | None = None,
 ) -> SessionManager:
     return SessionManager(
         provider=provider,
@@ -91,6 +105,7 @@ def make_manager(
         instructions_reader=instructions_reader or (lambda: ""),
         skills_reader=skills_reader or (lambda: ""),
         on_turn_end=on_turn_end,
+        compactor=compactor,
     )
 
 
@@ -1143,3 +1158,114 @@ async def test_a_resumed_mail_turn_answers_mail_stored_before_the_death(
 
     assert result is not None and result.text == "answered"
     assert await session.run_outcome_turn(noop_delta, "system", resume=True) is None
+
+
+async def test_a_stopped_turn_makes_no_call_and_keeps_its_message(
+    store: MessageStore,
+) -> None:
+    held = {"cli:t"}
+    provider = FakeProvider([text_turn("never sent")])
+    manager = make_manager(provider, store)
+    manager.set_squads(HeldSquad(held))
+    session = await manager.get_or_create("cli:t", "cli")
+
+    result = await session.run_turn("hello", noop_delta, "owner")
+
+    assert result.text == STOPPED_TEXT
+    assert provider.calls == []
+    assert [m["content"] for m in await store.load("cli:t")] == ["hello"]
+
+
+async def test_a_stopped_mail_turn_stores_the_mail_and_answers_it_after_the_stop(
+    store: MessageStore,
+) -> None:
+    held = {"cli:t"}
+    provider = FakeProvider([text_turn("read")])
+    manager = make_manager(provider, store)
+    manager.set_squads(HeldSquad(held))
+    session = await manager.get_or_create("cli:t", "cli")
+    await _save_mail(store, "one")
+
+    result = await session.run_outcome_turn(noop_delta, "system")
+
+    assert result is not None and result.text == STOPPED_TEXT
+    assert provider.calls == []
+    assert [m["content"] for m in await store.load("cli:t")] == ["one"]
+    assert await store.unread_mail("cli:t") == []
+
+    held.clear()
+    result = await session.run_outcome_turn(noop_delta, "system", resume=True)
+    assert result is not None and result.text == "read"
+    assert len(provider.calls) == 1
+    assert provider.calls[0][-1]["content"].endswith("one")
+
+
+async def test_a_stop_during_a_tool_keeps_the_result_and_makes_no_second_call(
+    store: MessageStore,
+) -> None:
+    held: set[str] = set()
+
+    async def stop_now(**_: Any) -> str:
+        held.add("cli:t")
+        return "ok"
+
+    registry = ToolRegistry()
+    registry.register(Tool(ToolSpec("stop_now", "", {"type": "object"}), stop_now))
+    provider = FakeProvider([tool_turn("stop_now", {}), text_turn("carried on")])
+    manager = make_manager(provider, store, registry=registry)
+    manager.set_squads(HeldSquad(held))
+    session = await manager.get_or_create("cli:t", "cli")
+
+    result = await session.run_turn("go", noop_delta, "owner")
+
+    assert result.text == STOPPED_TEXT
+    assert len(provider.calls) == 1
+    stored = await store.load("cli:t")
+    assert [m["role"] for m in stored] == ["user", "assistant", "tool"]
+    assert stored[-1]["content"] == "ok"
+
+    held.clear()
+    resumed = await session.run_outcome_turn(noop_delta, "system", resume=True)
+    assert resumed is not None and resumed.text == "carried on"
+    assert len(provider.calls) == 2 and provider.calls[1][-1]["role"] == "tool"
+    assert await session.run_outcome_turn(noop_delta, "system", resume=True) is None
+    assert len(provider.calls) == 2
+
+
+async def test_a_message_held_by_a_stop_is_answered_once_it_lifts(
+    store: MessageStore,
+) -> None:
+    held = {"cli:t"}
+    provider = FakeProvider([text_turn("answered")])
+    manager = make_manager(provider, store)
+    manager.set_squads(HeldSquad(held))
+    session = await manager.get_or_create("cli:t", "cli")
+    await session.run_turn("hello", noop_delta, "owner")
+    assert provider.calls == []
+
+    held.clear()
+    result = await session.run_outcome_turn(noop_delta, "system", resume=True)
+
+    assert result is not None and result.text == "answered"
+    assert len(provider.calls) == 1
+    assert await session.run_outcome_turn(noop_delta, "system", resume=True) is None
+    assert len(provider.calls) == 1
+
+
+async def test_a_stopped_thread_cannot_be_compacted(store: MessageStore) -> None:
+    held = {"cli:t"}
+    provider = FakeProvider([text_turn("note")])
+    compactor = Compactor(provider, "m", FixedWindow(10_000_000))
+    manager = make_manager(provider, store, compactor=compactor)
+    manager.set_squads(HeldSquad(held))
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", chat(20))
+    session = await manager.get_or_create("cli:t", "cli")
+
+    result = await session.compact()
+
+    assert (result.status, result.message) == ("busy", STOPPED_TEXT)
+    assert provider.calls == []
+
+    held.clear()
+    assert (await session.compact()).status == "compacted"
