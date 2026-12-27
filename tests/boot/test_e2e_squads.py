@@ -11,7 +11,14 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from playwright.async_api import Browser, Locator, Page, async_playwright, expect
+from playwright.async_api import (
+    Browser,
+    Locator,
+    Page,
+    Route,
+    async_playwright,
+    expect,
+)
 
 from chief.boot.app import App, build_app
 from chief.config import Config
@@ -617,6 +624,8 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
 
     await page.locator("#sp-newtask").click()
     dialog = page.locator("#task-dialog")
+    # the leader leads the squad, so only the member is offered
+    await expect(dialog.locator('input[name="assignee"]')).to_have_count(1)
     await dialog.get_by_label("Name").fill("Write the docs")
     await dialog.get_by_label("alpha").check()
     await dialog.get_by_role("button", name="Save").click()
@@ -629,6 +638,9 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
     await expect(page.locator("#sp-posts")).to_contain_text(
         '<img src=x onerror="window.pwned=1">'
     )
+    await expect(
+        page.locator("#sp-posts li", has_text="PING-ALPHA").locator(".meta")
+    ).to_have_text("the owner, just now")
     await expect(page.locator('#sp-columns [data-status="done"]')).to_contain_text(
         "shipped"
     )
@@ -833,3 +845,48 @@ async def test_a_task_made_to_wait_on_another_says_so_on_its_card(
         "Second"
     )
     await expect(page.locator("#sp-columns")).to_contain_text("Waits on #1")
+
+
+async def test_the_page_shows_the_leaders_proxy_and_retries_a_failed_read(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """The leader's proxy select shows the proxy the server holds, however it changed;
+    a read that failed is made again on the page's next read, and Save keeps it."""
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    failed = False
+
+    async def fail_first_read(route: Route) -> None:
+        nonlocal failed
+        if failed:
+            await route.continue_()
+        else:
+            failed = True
+            await route.abort()
+
+    page = await signed_in(browser, base_url)
+    await page.route(lambda url: "/proxy?" in url, fail_first_read)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#squadpage")).to_be_visible()
+
+    await page.locator("#sp-limit").fill("5")
+    async with page.expect_response(lambda r: r.url.endswith("/squads/limit")):
+        await page.locator("#sp-limit-form button").click()
+    await expect(page.locator("#sp-proxy-form")).to_be_visible()
+    proxy = page.locator("#sp-proxy")
+    await expect(proxy).to_have_value("")
+
+    response = await page.request.post(
+        f"{base_url}/proxy", data={"thread": "web:beta", "proxy": "web:main"}
+    )
+    assert response.ok
+    await expect(proxy).to_have_value("web:main")
+
+    async with page.expect_response(
+        lambda r: r.url.endswith("/proxy") and r.request.method == "POST"
+    ):
+        await page.locator("#sp-proxy-form button").click()
+    await expect(proxy).to_have_value("web:main")
+    assert await _squads(app).proxies() == {"web:beta": "web:main"}

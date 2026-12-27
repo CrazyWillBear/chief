@@ -117,7 +117,7 @@ function renderFinished(){
   placeRows(list, state.finished.map((f) => {
     const li = doneOf[f.thread] ||= finishedRow(f.thread), [open] = li.children;
     const here = f.thread === state.current && !state.page;
-    [threadTitle(f.thread), ago(new Date(f.at * 1000).toISOString(), Date.now()), f.squad]
+    [threadTitle(f.thread), agoAt(f.at, Date.now()), f.squad]
       .forEach((text, i) => { open.children[i].textContent = text; });
     markOpen(open, here); return li;
   }));

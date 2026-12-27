@@ -16,7 +16,6 @@ let pageView = null;     /* the open squad as the server last read it */
 let pageSig = {};        /* section -> the JSON it last painted */
 let pagePosts = POST_STEP;
 let pageFlight = false, pageDirty = false;  /* one read at a time; a change mid-read reads again */
-let pageProxyFor = null; /* the leader whose proxy the select shows */
 let taskNumber = null;   /* the task on the dialog; null for a new one */
 let taskSnap = null;     /* the task as its form opened: a save sends only what changed */
 
@@ -24,8 +23,9 @@ let taskSnap = null;     /* the task as its form opened: a save sends only what 
 function openPage(name){
   if (state.page === name) return;
   closeDrawer();
-  state.page = name; pageView = null; pageSig = {}; pagePosts = POST_STEP; pageProxyFor = null;
+  state.page = name; pageView = null; pageSig = {}; pagePosts = POST_STEP;
   Object.values(spForm).forEach((f) => f.reset());
+  spForm.proxy.hidden = true;  /* the last squad's proxy row stays hidden until this one's is read */
   taskDialog.close();
   el("pane").classList.add("on-page"); el("squadpage").hidden = false;
   el("squadpage").scrollTop = 0;
@@ -85,7 +85,7 @@ function paintPage(view){
   el("sp-repo").defaultValue = view.repo || "";
   el("sp-landing").defaultValue = view.landing || "";
   el("sp-limit").defaultValue = view.limit == null ? "" : String(view.limit);
-  if (pageProxyFor !== view.leader) fillPageProxy(view.leader);
+  if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
 }
 
 function paintHead(view){
@@ -157,7 +157,8 @@ function taskCard(t){
 function paintPosts(view, numbers){
   setItems(el("sp-posts"), view.posts.map((p) => {
     const li = make("li", "post"), body = make("div", "md");
-    li.append(make("p", "meta", `${p.author}, ${ago(p.at, Date.now())} ago`), body);
+    const age = agoAt(p.at, Date.now());
+    li.append(make("p", "meta", `${p.author}, ${age === "now" ? "just now" : age + " ago"}`), body);
     setMarkdown(body, p.text); linkTasks(body, numbers);  /* markdown renders no raw HTML */
     return li;
   }));
@@ -214,7 +215,8 @@ function openTaskForm(number){
     status: t.status, result: t.result, depends_on: t.depends_on, assignees: t.assignees};
   taskField("name").value = t.name; taskField("description").value = t.description;
   taskField("result").value = t.result; taskField("status").value = t.status;
-  const names = [...new Set([...pageView.members.map((m) => m.name), ...t.assignees])];
+  const members = pageView.members.filter((m) => m.role === "member").map((m) => m.name);
+  const names = [...new Set([...members, ...t.assignees])];
   checks(el("task-assignees"), "assignee", names.map((n) => [n, n]), t.assignees);
   const others = numbersOf().filter((n) => n !== number);
   const deps = [...new Set([...others, ...t.depends_on])];
@@ -268,10 +270,13 @@ async function savePage(form, path, body){
   return true;
 }
 
+/* fills the leader's proxy select. A read that fails is forgotten, so the page's next
+   read makes it again; a read overtaken by a newer one (or a closed page) changes nothing */
 async function fillPageProxy(leader){
-  const name = state.page;
-  pageProxyFor = leader;
-  await fillProxy(leader, el("sp-proxy"), spForm.proxy, () => state.page === name);
+  const name = state.page, sig = pageSig.proxy;
+  const wanted = () => state.page === name && pageSig.proxy === sig;
+  if (!await fillProxy(leader, el("sp-proxy"), spForm.proxy, wanted) && wanted())
+    delete pageSig.proxy;
 }
 
 el("sp-stop").onclick = () => {
@@ -298,7 +303,7 @@ spForm.limit.onsubmit = (e) => {
 };
 spForm.proxy.onsubmit = async (e) => {
   e.preventDefault();
-  const leader = pageProxyFor;
+  const leader = pageView.leader;  /* the form shows only once a read has landed */
   if (await savePage(spForm.proxy, "/proxy", {thread: leader, proxy: el("sp-proxy").value}))
     fillPageProxy(leader);
 };
