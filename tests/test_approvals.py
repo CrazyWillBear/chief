@@ -185,3 +185,25 @@ async def test_approvals_command_lists_every_open_card_with_its_age() -> None:
     assert "#1 web:my-portfolio · 2h 5m · Run trade #1?" in out
     assert "#2 imessage:+1 · 0m · Send it?" in out
     assert "yes N" in out, "it says how to answer"
+
+
+async def test_a_card_shown_elsewhere_is_answered_there_and_only_there() -> None:
+    broker = ApprovalBroker()
+    card = await broker.park("web:a", lambda n: "ok?", send)
+    second = await broker.park("web:a", lambda n: "sure?", send)
+    for moved in (card, second):
+        moved.shown_in = "web:lead"
+        moved.shown_as = f"member a: {moved.question}"
+
+    assert broker.pending("web:lead") == [card, second]
+    assert broker.pending("web:a") == []
+    assert broker.resolve("web:a", "yes 1") is False
+    assert broker.answer_card("web:a", "member a: ok?", "yes") is False
+    assert broker.answer_card("web:lead", "ok?", "yes") is False
+    # Taking the call back stays with the thread that made it.
+    assert broker.withdraw(1, "web:lead") is False
+
+    assert broker.resolve("web:lead", "yes 1") is True
+    assert broker.answer_card("web:lead", "member a: sure?", "yes") is True
+    assert await card.future == Answer(Approval.ONCE)
+    assert await second.future == Answer(Approval.ONCE)

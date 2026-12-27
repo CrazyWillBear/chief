@@ -103,3 +103,12 @@ def test_outcome_pair_is_a_synthetic_call_and_its_result() -> None:
         outcome_pair(3, Outcome("approved", "x"))[0]["tool_calls"][0]["id"]
         != (call["id"])
     )
+
+
+async def test_a_card_shown_elsewhere_still_belongs_to_its_own_thread() -> None:
+    registry, approvals, _ = _result_registry()
+    card = await approvals.park("web:a", lambda n: "ok?", send)
+    card.shown_in = "web:lead"
+
+    assert await ask(registry, 1, "web:a") == card_still_pending(1)
+    assert "no approval #1" in await ask(registry, 1, "web:lead")

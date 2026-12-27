@@ -20,7 +20,7 @@ from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
-from chief.approvals import PENDING_NOTE
+from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
