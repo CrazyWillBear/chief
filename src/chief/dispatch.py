@@ -141,16 +141,23 @@ class _Queued:
     message: Message
     ticket: TurnTicket
     waiting: bool = True  # False once a turn has it: its own, or a running one
+    refusal: str | None = None  # why its thread no longer takes the owner's text
 
     def begin(self) -> None:
         """Claim the message for its own turn, unless a running turn took it."""
         if not self.waiting:
             raise _TakenError
+        if self.refusal:
+            raise _RefusedError
         self.waiting = False
 
 
 class _TakenError(Exception):
     """A queued message already joined the turn it was waiting behind."""
+
+
+class _RefusedError(Exception):
+    """A message refused while a running turn had it came back untaken."""
 
 
 class Dispatcher:
@@ -388,7 +395,8 @@ class Dispatcher:
         """Move a queued owner message into the turn it is waiting behind.
 
         It keeps its place in the queue until the turn takes it, so if the turn
-        ends first the message still runs as a turn of its own.
+        ends first the message still runs as a turn of its own, or is refused if
+        its thread is a squad member's by then.
 
         Args:
             thread_key: The thread the message waits on.
@@ -403,6 +411,7 @@ class Dispatcher:
                 q
                 for q in self._queued
                 if q.waiting
+                and not q.refusal
                 and q.message.thread_key == thread_key
                 and q.message.text == text
             ),
@@ -655,14 +664,16 @@ class Dispatcher:
         # skill is a turn, so it is refused with the rest of the owner's text.
         if message.sender == OWNER:
             try:
-                refusal = await self._manager.squads.view_only(message.thread_key)
+                queued.refusal = await self._manager.squads.view_only(
+                    message.thread_key
+                )
             except BaseException:
                 self._leave(queued)
                 raise
-            # Too late to refuse one that a running turn already has.
-            if refusal and queued.waiting:
+            # One that a running turn already has is refused only if it comes back.
+            if queued.refusal and queued.waiting:
                 self._leave(queued)
-                await self._answer_command(message, f"not sent: {refusal}")
+                await self._refuse(queued)
                 ticket.done()
                 return None
         # A skill rewrite swaps in a fresh record, so a replay runs the rewritten
@@ -703,6 +714,9 @@ class Dispatcher:
             self._leave(queued)
         queued.ticket.done()
         return ran
+
+    async def _refuse(self, queued: _Queued) -> None:
+        await self._answer_command(queued.message, f"not sent: {queued.refusal}")
 
     async def _answer_command(self, message: Message, answer: str) -> None:
         """Deliver a command's answer or a refusal; never stored, and not a turn."""
@@ -843,6 +857,9 @@ class Dispatcher:
                     on_mail=on_mail,
                 )
         except _TakenError:
+            return False
+        except _RefusedError:
+            await self._refuse(queued)
             return False
         except ProviderError as exc:
             # A backend failure is the owner's to see (e.g. proxy down, bad

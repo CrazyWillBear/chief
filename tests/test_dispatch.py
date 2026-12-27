@@ -881,3 +881,38 @@ async def test_a_failed_squad_lookup_leaves_nothing_queued(
     provider.gate.set()
     await running
     assert len(provider.calls) == 1
+
+
+async def test_a_message_refused_after_it_was_sent_now_never_runs_if_untaken(
+    store: MessageStore,
+) -> None:
+    """The turn that had it dies, so it comes back to a chat now in a squad."""
+    provider = FakeProvider([ProviderError("down"), text_turn("ran")])
+    waking = asyncio.Event()
+    provider.route("WAKE", [text_turn("woken"), text_turn("ran")], hold=waking)
+    squads = _SlowLookup("write to its leader")
+    dispatcher, adapter, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+    wake = asyncio.create_task(dispatcher.handle(owner_message("WAKE", "system")))
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    squads.release.set()
+    assert provider.gate is not None
+    provider.gate.set()
+    await running
+    async with asyncio.timeout(2):
+        while len(provider.calls) < 2:  # the wake's turn holds the thread
+            await asyncio.sleep(0)
+    assert dispatcher.send_now("cli:t", "urgent") is False
+    waking.set()
+    await asyncio.gather(wake, urgent)
+
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "WAKE"]
+    assert len(provider.calls) == 2
+    # Either may reach the thread first.
+    assert sorted(text for _, text in adapter.sent[1:]) == [
+        "not sent: write to its leader",
+        "woken",
+    ]
