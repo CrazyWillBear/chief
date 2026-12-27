@@ -125,6 +125,15 @@ def leader_only(squad: Squad, member: str) -> str:
     )
 
 
+def finished_only(thread_key: str) -> str:
+    """Refuse to reach a session that has finished its one job.
+
+    Args:
+        thread_key: The finished session.
+    """
+    return f"{listed([thread_key])} has finished its job and can only be read"
+
+
 def inside_only(squad: Squad) -> str:
     """Refuse a member that aims outside its squad.
 

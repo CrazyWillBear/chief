@@ -16,6 +16,7 @@ from chief.tools import ToolContext
 STOPPED_TEXT = (
     "held: this session's squad is stopped; it carries on after /squad resume"
 )
+FINISHED_TEXT = "finished: this session's job is done, so it takes no more turns"
 
 
 class DeleteRefusedError(Exception):
@@ -79,8 +80,20 @@ class SquadLink(Protocol):
         """Tell whether a thread is a squad's member; its leader is not."""
         ...
 
-    async def stopped(self, thread_key: str) -> bool:
-        """Whether a thread is a member of a stopped squad (its leader is not)."""
+    async def stop_text(self, thread_key: str) -> str | None:
+        """Say why a thread takes no model call; None when it may.
+
+        Either its squad is stopped (which never holds the leader), or it is a
+        temporary session that has finished.
+        """
+        ...
+
+    async def finished(self) -> set[str]:
+        """List the temporary sessions that have finished, squad gone or not."""
+        ...
+
+    def temporary(self, thread_key: str) -> bool:
+        """Tell whether a thread was a temporary member when squads were last read."""
         ...
 
 
@@ -136,6 +149,14 @@ class NoSquads:
         """Return False: no thread is a member."""
         return False
 
-    async def stopped(self, thread_key: str) -> bool:
-        """Return that nothing is stopped."""
+    async def stop_text(self, thread_key: str) -> str | None:
+        """Hold nothing."""
+        return None
+
+    async def finished(self) -> set[str]:
+        """Return no sessions."""
+        return set()
+
+    def temporary(self, thread_key: str) -> bool:
+        """Return False: no thread is a member."""
         return False

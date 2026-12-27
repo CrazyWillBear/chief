@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 
-from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT, DeleteRefusedError
 from chief.hooks.context import SquadSeat
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.tasks import SquadTask
@@ -18,6 +18,7 @@ from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import find, squad_of
 from chief.squads.task_text import open_section
 from chief.squads.text import (
+    finished_only,
     inside_only,
     leader_choices,
     leader_only,
@@ -107,14 +108,29 @@ class SquadView:
         squads = await self._store.all()
         return {member: s.leader for s in squads for member in s.members}
 
-    async def stopped(self, thread_key: str) -> bool:
-        """Whether a thread is held by a stopped squad: a member, not its leader.
+    async def finished(self) -> set[str]:
+        """List the temporary sessions that have finished, squad gone or not."""
+        return {done.thread_key for done in await self._store.finished.all()}
+
+    def temporary(self, thread_key: str) -> bool:
+        """Tell whether a thread was a temporary member when squads were last read.
+
+        Args:
+            thread_key: The thread.
+        """
+        return thread_key in self._store.temporary
+
+    async def stop_text(self, thread_key: str) -> str | None:
+        """Say why a thread takes no model call; None when it may.
 
         Args:
             thread_key: The thread whose turn is about to make a model call.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        return squad is not None and squad.stopped and thread_key != squad.leader
+        if squad is not None:
+            held = squad.stopped and thread_key != squad.leader
+            return STOPPED_TEXT if held else None
+        return FINISHED_TEXT if await self._store.finished.get(thread_key) else None
 
     async def block(self, thread_key: str) -> str:
         """Describe a thread's squad and proxy for its system prompt.
@@ -177,10 +193,12 @@ class SquadView:
             thread_key: The thread.
 
         Returns:
-            The refusal, naming the leader to write to; None when it is no
-            member, so the owner can.
+            The refusal, naming a member's leader to write to; None when it is
+            neither a member nor finished, so the owner can.
         """
         squad = squad_of(await self._store.all(), thread_key)
+        if squad is None and await self._store.finished.get(thread_key):
+            return finished_only(thread_key)
         if squad is None or thread_key == squad.leader:
             return None
         return leader_only(squad, thread_key)
@@ -221,8 +239,12 @@ class SquadView:
                 its squad's leader may do.
 
         Returns:
-            The refusal, naming a leader; None when it may.
+            The refusal, naming a leader or a finished session; None when it may.
         """
+        finished = await self.finished()
+        # The caller too: what it does after finishing must reach no one.
+        if gone := next((key for key in (target, caller) if key in finished), None):
+            return finished_only(gone)
         if caller == target:
             return None
         squads = await self._store.all()

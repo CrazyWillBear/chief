@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
+from chief.agent.squad_link import STOPPED_TEXT
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
 from chief.squads.service import SquadService
@@ -43,8 +44,8 @@ async def test_stop_holds_the_squad_and_tells_its_leader(
     squad, changed = await stops.stop("site", "web:lead")
 
     assert (squad.name, changed) == ("site", True)
-    assert await squads.stopped("web:a") is True
-    assert await squads.stopped("web:lead") is False
+    assert await squads.stop_text("web:a") == STOPPED_TEXT
+    assert await squads.stop_text("web:lead") is None
     assert told == [
         (
             "web",
@@ -77,7 +78,7 @@ async def test_no_name_means_the_squad_this_thread_is_in(
     squad, _ = await stops.stop(None, "web:a")
 
     assert squad.name == "site"
-    assert await squads.stopped("web:b") is True
+    assert await squads.stop_text("web:b") == STOPPED_TEXT
 
 
 async def test_no_name_from_a_thread_in_no_squad_is_refused(
@@ -108,7 +109,7 @@ async def test_resume_releases_the_members_wakes_them_and_tells_the_leader(
     _, changed = await stops.resume("site", "web:lead")
 
     assert changed is True
-    assert await squads.stopped("web:a") is False
+    assert await squads.stop_text("web:a") is None
     assert sorted(woken) == [("web", "web:a"), ("web", "web:b")]
     assert told == [
         (

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from chief.agent.manager import SessionManager
-from chief.agent.squad_link import DeleteRefusedError, NoSquads
+from chief.agent.squad_link import STOPPED_TEXT, DeleteRefusedError, NoSquads
 from chief.persistence.session_files import session_dir
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolSpec
@@ -38,8 +38,8 @@ class Link(NoSquads):
     async def is_member(self, thread_key: str) -> bool:
         return thread_key in MEMBERS
 
-    async def stopped(self, thread_key: str) -> bool:
-        return thread_key in self.held
+    async def stop_text(self, thread_key: str) -> str | None:
+        return STOPPED_TEXT if thread_key in self.held else None
 
 
 def make_manager(

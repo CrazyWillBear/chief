@@ -162,7 +162,7 @@ class SessionManager:
                 ),
                 # Through self: the squad service is attached later.
                 squad_reader=lambda: self._squads.block(thread_key),
-                stopped=partial(self.stopped, thread_key),
+                stop_text=lambda: self._squads.stop_text(thread_key),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),
@@ -265,8 +265,16 @@ class SessionManager:
         return await self._store.channel(thread_key)
 
     async def list_sessions(self) -> list[dict[str, Any]]:
-        """List every known thread with its model override and sidebar pin."""
-        rows = await self._store.list_sessions()
+        """List every thread still in use, with its model override and sidebar pin.
+
+        Finished temporary sessions are left out; ``store.list_sessions`` has them.
+        """
+        finished = await self._squads.finished()
+        rows = [
+            row
+            for row in await self._store.list_sessions()
+            if row["thread"] not in finished
+        ]
         for row in rows:
             row["model"] = self._files.model(row["thread"])
             row["pinned"] = self._files.pinned(row["thread"])
@@ -406,8 +414,8 @@ class SessionManager:
         return self._member_semaphore
 
     async def stopped(self, thread_key: str) -> bool:
-        """Whether a thread is held by a stopped squad (see ``SquadLink``)."""
-        return await self._squads.stopped(thread_key)
+        """Whether a thread takes no model call (see ``SquadLink.stop_text``)."""
+        return await self._squads.stop_text(thread_key) is not None
 
     async def refresh(self, thread_key: str) -> bool:
         """Wipe a thread for a fresh schedule, unless a stopped squad holds it.

@@ -187,7 +187,7 @@ class CommandSet:
         """Delete the web scratch buffers, keeping real channels and squads."""
         scratch = {
             row["thread"]
-            for row in await self._store.list_sessions()
+            for row in await self._manager.list_sessions()
             if row["channel"] == "web" and row["thread"] != "web:main"
         }
         targets = scratch - await self._manager.grouped()

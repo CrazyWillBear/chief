@@ -24,7 +24,6 @@ from chief.agent.loop import OnTool, OnToolResult, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
-from chief.agent.squad_link import STOPPED_TEXT
 from chief.agent.timestamps import user_message
 from chief.agent.turn_budget import (
     BUDGET_STOP_TEXT,
@@ -55,9 +54,9 @@ logger = logging.getLogger(__name__)
 COMPACT_BACKOFF_TURNS = 5
 
 
-async def never_stopped() -> bool:
-    """Report that the thread's squad is not stopped (the default)."""
-    return False
+async def never_stopped() -> str | None:
+    """Give no reason to hold the thread (the default)."""
+    return None
 
 
 def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
@@ -116,7 +115,7 @@ class Session:
         clear_effort: Callable[[], None] | None = None,
         squad_reader: Callable[[], Awaitable[str]] | None = None,
         member_slot: Callable[[], Awaitable[asyncio.Semaphore | None]] | None = None,
-        stopped: Callable[[], Awaitable[bool]] | None = None,
+        stop_text: Callable[[], Awaitable[str | None]] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -163,9 +162,9 @@ class Session:
                 read fresh each turn; empty when it is in none.
             member_slot: Returns the cap a squad member's turns run under, in
                 place of ``turn_semaphore``; None for every other thread.
-            stopped: Returns whether the thread's squad is stopped; a stopped
-                thread takes no model call until it is resumed. Checked before
-                each turn and before each model call.
+            stop_text: Returns why the thread takes no model call, or None when
+                it may (``SquadLink.stop_text``). Checked before each turn and
+                before each model call.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -173,7 +172,7 @@ class Session:
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
         self._read_squad = squad_reader
-        self._stopped = stopped or never_stopped
+        self._stop_text = stop_text or never_stopped
         self.effort = effort
         self._provider = provider
         self._tools = tools
@@ -532,12 +531,12 @@ class Session:
     ) -> TurnResult:
         # A stopped squad's member keeps its message for after /squad resume:
         # stored and marked read, no model call, no hooks or compaction.
-        if await self._stopped():
+        if held := await self._stop_text():
             if opening:
                 await self._commit(opening)
             if ticket is not None:
                 ticket.started()
-            return TurnResult(text=STOPPED_TEXT)
+            return TurnResult(text=held)
         model = self.model
         status = await self._budget.status() if self._budget else None
         if status is not None and status.state is BudgetState.EXHAUSTED:
@@ -591,7 +590,7 @@ class Session:
         spend = SpendStop(status)
 
         async def stop() -> bool:
-            return spend.stop() or await self._stopped()
+            return spend.stop() or await self._stop_text() is not None
 
         try:
             result = await run_turn(
@@ -626,8 +625,8 @@ class Session:
             raise
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT)
-        elif not result.text and not result.silent and await self._stopped():
-            result = replace(result, text=STOPPED_TEXT)
+        elif not result.text and not result.silent:
+            result = replace(result, text=await self._stop_text() or "")
         new_messages = [*persisted, *transcript[baseline:]]
         self._messages.extend(new_messages)
         if result.last_prompt_tokens:
@@ -810,8 +809,8 @@ class Session:
         """
         if self._compactor is None:
             return CompactResult("failed", "compaction is not configured")
-        if await self._stopped():
-            return CompactResult("busy", STOPPED_TEXT)
+        if held := await self._stop_text():
+            return CompactResult("busy", held)
         if self._lock.locked():
             return CompactResult("busy", "thread is mid-turn — try again in a moment")
         async with self._lock:

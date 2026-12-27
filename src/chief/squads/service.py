@@ -61,7 +61,15 @@ class SquadService(SquadCreation):
         # Held across every check and its write. Never call ``manager.delete``
         # under it: that takes it again, through ``deleting``.
         self._lock = ChangeLock(on_change)
-        seats = Seats(manager, audience, primary, model_aliases, wake, store.proxies)
+        seats = Seats(
+            manager,
+            audience,
+            primary,
+            model_aliases,
+            wake,
+            store.proxies,
+            self.finished,
+        )
         super().__init__(store, self._lock, manager, seats, primary, tell_owner)
         self._tell = tell
         self._primary = primary
