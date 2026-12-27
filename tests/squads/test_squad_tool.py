@@ -473,6 +473,23 @@ async def test_a_member_past_the_limit_asks_first(
             assert "web:b" not in await threads(app)
 
 
+async def test_an_unknown_model_past_the_limit_is_refused_without_a_card(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "LEAD-GO",
+        [
+            tool_turn("squad", {"action": "add", "session": "b", "model": "sonet"}),
+            text_turn("tried"),
+        ],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider, squads_max_members=1) as app:
+        await asyncio.wait_for(turn(app, "web:lead", "LEAD-GO"), 5)
+        [reply] = await results(app, "web:lead")
+        assert "unknown model 'sonet'" in reply
+
+
 async def test_the_add_card_shows_the_model_effort_and_first_message(
     tmp_path: Path, sock_path: Path
 ) -> None:

@@ -528,6 +528,15 @@ async def test_an_invalid_add_on_a_full_squad_gets_its_own_error(
         await squads.add("site", STRANGER, limit=1)
 
 
+async def test_an_unknown_model_on_a_full_squad_gets_its_own_error(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a", limit=1)
+    with pytest.raises(SquadError, match="unknown model"):
+        await squads.add("site", "new", model="sonet", limit=1)
+
+
 async def asked_first(thread_key: str) -> bool:
     return True
 

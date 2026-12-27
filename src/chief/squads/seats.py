@@ -9,7 +9,7 @@ from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.persistence.squads import Squad
 from chief.policy import Audience
-from chief.provider.model_names import UnknownModelError
+from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.squads.outcomes import Deletion
 from chief.squads.roster import check_free
 from chief.squads.text import (
@@ -94,7 +94,7 @@ class Seats:
 
         Raises:
             SquadError: If an existing session is given a model or effort, or
-                a new one can't have that name, or it has finished.
+                a new one can't have that name or model, or it has finished.
         """
         who = " ".join(who.split())  # as clean_name stores a new session's name
         for key in (who, WEB_PREFIX + who):
@@ -109,7 +109,19 @@ class Seats:
                 )
             return Seat(key, known, created=False)
         name = clean_name(short_name(who))
+        self._check_model(model)
         return Seat(WEB_PREFIX + name, WEB_CHANNEL, created=True)
+
+    def _check_model(self, model: str | None) -> None:
+        """Refuse a model no backend would take."""
+        if model is None:
+            return
+        try:
+            validate_model_name(
+                model, aliases=self._aliases, default_model=self._manager.default_model
+            )
+        except UnknownModelError as error:
+            raise SquadError(str(error)) from error
 
     async def fresh(self, base: str) -> Seat:
         """Plan a new web session under the first name nothing has yet.
@@ -147,17 +159,15 @@ class Seats:
         Raises:
             SquadError: If the model is unknown or the name was just taken.
         """
-        try:
-            created = await create_seeded(
-                self._manager,
-                self._aliases,
-                seat.thread_key,
-                seat.channel,
-                model=model,
-                effort=effort,
-            )
-        except UnknownModelError as error:
-            raise SquadError(str(error)) from error
+        self._check_model(model)
+        created = await create_seeded(
+            self._manager,
+            self._aliases,
+            seat.thread_key,
+            seat.channel,
+            model=model,
+            effort=effort,
+        )
         if seat.created and not created:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
 
