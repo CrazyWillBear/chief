@@ -16,6 +16,9 @@ from tests.fakes import FakeProvider, text_turn
 class Link:
     text = "BLOCK-ONE"
 
+    def __init__(self) -> None:
+        self.held: set[str] = set()
+
     @asynccontextmanager
     async def deleting(self, thread_key: str) -> AsyncIterator[None]:
         if thread_key == "web:lead":
@@ -29,7 +32,7 @@ class Link:
         return {"web:lead"}
 
     async def stopped(self, thread_key: str) -> bool:
-        return False
+        return thread_key in self.held
 
 
 def make_manager(store: MessageStore, provider: FakeProvider) -> SessionManager:
@@ -72,3 +75,19 @@ async def test_the_squad_block_is_read_again_every_turn(store: MessageStore) -> 
     first, second = (call[0]["content"] for call in provider.calls)
     assert "BLOCK-ONE" in first
     assert "BLOCK-TWO" in second and "BLOCK-ONE" not in second
+
+
+async def test_a_fresh_schedule_leaves_a_stopped_members_transcript(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store, FakeProvider([]))
+    link = Link()
+    link.held.add("web:a")
+    manager.set_squads(link)
+    for thread in ("web:a", "web:b"):
+        await store.append(thread, [{"role": "user", "content": "old"}])
+
+    assert await manager.refresh("web:a") is False
+    assert await store.load("web:a") == [{"role": "user", "content": "old"}]
+    assert await manager.refresh("web:b") is True
+    assert await store.load("web:b") == []
