@@ -5,6 +5,11 @@ from chief.persistence.session_files import nameable
 from chief.persistence.squads import Squad
 
 WEB_PREFIX = "web:"
+CARD_WARNING = (
+    "auto mode does not cover this squad, so expect more approval cards: install "
+    "the auto-tool-approval package, or send /auto-mode-this-session on in its "
+    "leader's chat"
+)
 _INTRO = "This session is in a squad, a team of sessions with one leader:"
 
 

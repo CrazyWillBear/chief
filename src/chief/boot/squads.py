@@ -1,10 +1,12 @@
 """Boot phase for squads: the service, attached to the manager, and ``/squad``."""
 
+import logging
 from functools import partial
 
 from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
+from chief.hooks.pretool import covered
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
 from chief.persistence.db import SessionFactory
@@ -14,6 +16,8 @@ from chief.squads.command import SquadCommand
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
 from chief.squads.text import short_name
+
+logger = logging.getLogger(__name__)
 
 _SENDER = "chief"
 
@@ -68,4 +72,9 @@ def build_squads(
     )
     core.manager.set_squads(service)
     core.cards.set_placer(place)
-    return SquadCommand(service)
+
+    async def carded_less(thread_key: str) -> bool:
+        hooks, timeout = core.hooks.covers(), config.hooks_timeout_seconds
+        return await covered(hooks, thread_key, timeout, logger)
+
+    return SquadCommand(service, carded_less)

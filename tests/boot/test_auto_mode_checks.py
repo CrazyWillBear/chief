@@ -70,6 +70,20 @@ class Cockpit:
         return [entry["outcome"] for entry in entries if "tool" in entry]
 
 
+def judged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, box: Cockpit
+) -> dict[str, Any]:
+    """Install the package with ``box`` as its TypeSafe; the config it needs."""
+    monkeypatch.chdir(chief_home())
+    monkeypatch.setattr("chief.boot.hooks.TypeSafeClient", lambda *a, **k: box.typesafe)
+    return {
+        "classifiers_dir": install_auto_mode(tmp_path, monkeypatch),
+        "models": {"default": "test-model", "approval": JUDGE},
+        "typesafe_api_key": "k",
+        "typesafe_screen_tools": (),
+    }
+
+
 @asynccontextmanager
 async def cockpit(
     tmp_path: Path,
@@ -78,17 +92,8 @@ async def cockpit(
     script: list[list[ProviderEvent]],
     **overrides: Any,
 ) -> AsyncIterator[Cockpit]:
-    monkeypatch.chdir(chief_home())
-    classifiers = install_auto_mode(tmp_path, monkeypatch)
     box = Cockpit(tmp_path, FakeProvider(script))
-    monkeypatch.setattr("chief.boot.hooks.TypeSafeClient", lambda *a, **k: box.typesafe)
-    settings: dict[str, Any] = {
-        "classifiers_dir": classifiers,
-        "models": {"default": "test-model", "approval": JUDGE},
-        "typesafe_api_key": "k",
-        "typesafe_screen_tools": (),
-        **overrides,
-    }
+    settings = {**judged(tmp_path, monkeypatch, box), **overrides}
     async with web_cockpit(tmp_path, sock_path, box.provider, **settings) as (
         app,
         box.client,
