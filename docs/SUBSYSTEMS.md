@@ -856,7 +856,9 @@ by its summary.
 (`Session._on_usage` → `Budget.record(thread_key, cost, squad)`). `SquadView.charged_to`
 names the squad: a member's calls always; a leader's only in a turn that mail from a
 member, from `chief` or from the owner opened, so its ordinary chat is not charged; a
-subagent of a member is charged to its squad, but a leader's subagents are not. Spend
+subagent of a member is charged to its squad, but a leader's subagents are not. A
+compaction's calls are charged like the turn's it runs in; `/compact` and idle
+compaction like a typed turn's, so a member's count and a leader's do not. Spend
 is keyed by the squad's id and creation time, so a squad deleted and made again starts
 from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call reported no
 cost (an OAuth-proxy backend, say). `/squad list` shows `spent $X.XX` against its limit

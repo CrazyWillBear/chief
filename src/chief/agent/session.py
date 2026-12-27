@@ -568,7 +568,9 @@ class Session:
             if self._downgrade_model is None:
                 return await refuse_over_budget(self._commit, opening, status)
             model = self._downgrade_model
-        await self._maybe_compact(on_compact)
+        spend = SpendStop(status)
+        on_usage = self._on_usage(spend, woken_by)
+        await self._maybe_compact(on_usage, on_compact)
         turn = self._turn_context(user_text, sender, is_group)
         system = await self._assemble_system(turn)
         self._last_system = system
@@ -612,7 +614,6 @@ class Session:
         start = baseline - len(opening)
         if not opening or opening[0].get(INJECTED_KEY):
             start -= 1
-        spend = SpendStop(status)
 
         async def stop() -> bool:
             return spend.stop() or await self._stop_text() is not None
@@ -635,7 +636,7 @@ class Session:
                 on_interim=on_interim,
                 on_reasoning=on_reasoning,
                 stop=stop,
-                on_usage=self._on_usage(spend, woken_by),
+                on_usage=on_usage,
                 effort=self.effort,
                 undelivered=unstreamed(self._origin_channel),
                 text_owner=self._text_owner,
@@ -770,7 +771,7 @@ class Session:
         return prompt
 
     async def _maybe_compact(
-        self, on_compact: Callable[[], Awaitable[None]] | None = None
+        self, on_usage: OnUsage, on_compact: Callable[[], Awaitable[None]] | None
     ) -> None:
         """Fold old history into a note once the transcript outgrows the window."""
         if self._compactor is None:
@@ -788,6 +789,7 @@ class Session:
                 overhead=self._overhead,
                 thread=thread,
                 tools=self._tools.specs(),
+                on_usage=on_usage,
             )
         except CompactionError as error:
             # The history is untouched, so the turn runs on all of it. Retrying
@@ -873,6 +875,8 @@ class Session:
                 force=True,
                 focus=focus,
                 tools=self._tools.specs(),
+                # Outside a turn, so no mail woke it and no turn is there to stop.
+                on_usage=self._on_usage(SpendStop(None), frozenset()),
             )
         except CompactionError as error:
             logger.warning("compaction of %s failed: %s", self.thread_key, error)

@@ -16,6 +16,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.prompt import read_owner_file
 from chief.agent.squad_link import STOPPED_TEXT, NoSquads, SquadLink
 from chief.agent.text_owner import TEXT_OWNER_RULE
+from chief.agent.turn_budget import BUDGET_STOP_TEXT
 from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks.pretool import CURRENT_TURN
@@ -38,6 +39,7 @@ from chief.provider.base import (
     DEFAULT_SAMPLING,
     Completion,
     Provider,
+    ProviderError,
     ProviderEvent,
     Sampling,
     ToolCall,
@@ -1413,6 +1415,101 @@ async def test_a_turns_calls_are_counted_once_each_in_the_monthly_budget(
     session = await manager.get_or_create("cli:t", "cli")
     await session.run_turn("hi", noop_delta, sender="owner")
     assert (await budget.status()).spent == 0.5
+
+
+async def test_a_failed_turns_spend_counts(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=10)
+    call = ToolCall(id="c1", name="look", arguments={})
+    provider = FakeProvider(
+        [
+            [Completion(text="", tool_calls=(call,), usage=Usage(cost=3.0))],
+            ProviderError("down"),
+        ]
+    )
+    manager = make_manager(provider, store, budget=budget)
+    session = await manager.get_or_create("cli:t", "cli")
+    with pytest.raises(ProviderError):
+        await session.run_turn("hi", noop_delta, sender="owner")
+    assert (await budget.status()).spent == 3.0
+
+
+async def compacting_manager(
+    provider: FakeProvider,
+    store: MessageStore,
+    budget: Budget,
+    squads: SquadLink | None = None,
+) -> SessionManager:
+    """A manager whose ``cli:t`` has a history already past the threshold."""
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", chat(10))
+    compactor = Compactor(provider, "m", FixedWindow(100), keep_recent=2)
+    return make_manager(
+        provider, store, compactor=compactor, budget=budget, squads=squads
+    )
+
+
+async def test_a_compactions_spend_counts(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=10)
+    provider = FakeProvider([costed("note", 2.0), text_turn("reply")])
+    manager = await compacting_manager(provider, store, budget)
+    session = await manager.get_or_create("cli:t", "cli")
+    await session.run_turn("hi", noop_delta, sender="owner")
+    assert len(provider.calls) == 2
+    assert (await budget.status()).spent == 2.0
+
+
+async def test_every_call_of_a_failed_compaction_counts(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=10)
+    over_cap = "x" * 40_000
+    provider = FakeProvider([costed(over_cap, 0.5), costed("", 0.25)])
+    manager = await compacting_manager(provider, store, budget)
+    assert (await manager.compact("cli:t")).status == "failed"
+    assert (await budget.status()).spent == 0.75
+
+
+async def test_a_compaction_that_spends_the_budget_ends_its_turn(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=1)
+    provider = FakeProvider([costed("note", 1.5), text_turn("never reached")])
+    manager = await compacting_manager(provider, store, budget)
+    session = await manager.get_or_create("cli:t", "cli")
+    result = await session.run_turn("hi", noop_delta, sender="owner")
+    assert result.text == BUDGET_STOP_TEXT
+    assert result.notice is not None and "budget exhausted" in result.notice
+    assert len(provider.calls) == 1
+
+
+async def test_a_turns_compaction_is_charged_like_the_turns_other_calls(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    link = Charging()
+    budget = Budget(make_session_factory(engine), cap_usd=0.0)
+    provider = FakeProvider([costed("note", 0.5), costed("ok", 0.25)])
+    manager = await compacting_manager(provider, store, budget, link)
+    session = await manager.get_or_create("cli:t", "cli")
+    await _save_mail(store, "one")  # from cli:a
+    await session.run_outcome_turn(noop_delta, "system")
+    assert link.asked == [("cli:t", frozenset({"cli:a"}))] * 2
+    assert (await budget.squad_spend("1@site")).spent == 0.75
+
+
+async def test_a_forced_compaction_is_charged_like_a_typed_turn(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    link = Charging()
+    budget = Budget(make_session_factory(engine), cap_usd=0.0)
+    provider = FakeProvider([costed("note", 0.5)])
+    manager = await compacting_manager(provider, store, budget, link)
+    assert (await manager.compact("cli:t")).status == "compacted"
+    assert link.asked == [("cli:t", frozenset())]
+    assert (await budget.squad_spend("1@site")).spent == 0.5
 
 
 async def test_activity_fires_as_a_turn_starts_and_around_each_tool(

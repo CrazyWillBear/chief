@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from chief.agent.compaction_keep import CHARS_PER_TOKEN, Split, is_note, trim_messages
+from chief.agent.loop import OnUsage
 from chief.provider.base import (
     Completion,
     Provider,
@@ -79,6 +80,7 @@ async def write_note(
     cap: int,
     trim_tokens: int,
     tools: Sequence[ToolSpec] = (),
+    on_usage: OnUsage | None = None,
 ) -> str:
     """Have ``model`` write the note that stands in for ``transcript``.
 
@@ -91,6 +93,8 @@ async def write_note(
         cap: Tokens the note may take (chars over four).
         trim_tokens: Tool-output budget when the request has to be reduced.
         tools: The thread's tool specs, so its tool calls are well-formed.
+        on_usage: Sees each model call's usage as it lands, whether or not a
+            note comes of it.
 
     Returns:
         The note, no longer than ``cap``.
@@ -105,7 +109,7 @@ async def write_note(
         {"role": "user", "content": prompt},
     ]
     try:
-        return await _ladder(provider, model, request, cap, tools)
+        return await _ladder(provider, model, request, cap, tools, on_usage)
     except ProviderError as error:
         if not is_context_overflow(error):
             raise CompactionError(f"model call failed: {error}") from error
@@ -117,7 +121,7 @@ async def write_note(
         len(request),
     )
     try:
-        return await _ladder(provider, model, reduced, cap, tools)
+        return await _ladder(provider, model, reduced, cap, tools, on_usage)
     except ProviderError as error:
         raise CompactionError(f"model call failed: {error}") from error
 
@@ -128,11 +132,12 @@ async def _ladder(
     request: list[dict[str, Any]],
     cap: int,
     tools: Sequence[ToolSpec],
+    on_usage: OnUsage | None,
 ) -> str:
     """Ask for the note, sending it back to trim for as long as it is over the cap."""
     messages = list(request)
     for reminder in (*_REMINDERS, None):
-        note = await _complete(provider, model, messages, tools)
+        note = await _complete(provider, model, messages, tools, on_usage)
         used = len(note) // CHARS_PER_TOKEN
         if not note:
             raise CompactionError("the model wrote an empty note")
@@ -155,12 +160,15 @@ async def _complete(
     model: str,
     messages: list[dict[str, Any]],
     tools: Sequence[ToolSpec],
+    on_usage: OnUsage | None,
 ) -> str:
     text = ""
     stream = provider.stream(model=model, messages=messages, tools=list(tools))
     async for event in stream:
         if isinstance(event, Completion):
             text = event.text
+            if on_usage is not None:
+                await on_usage(event.usage)
     return text.strip()
 
 
