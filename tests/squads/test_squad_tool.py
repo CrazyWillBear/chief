@@ -353,9 +353,10 @@ async def test_the_leaders_own_made_session_is_never_deleted_by_its_own_delete(
     async with running(tmp_path, sock_path, provider) as (app, _, _web):
         ticks = Ticks(app)
         await app.dispatcher.handle(owner("web", "web:main", "MAKE-GO"))
-        # The made leader web:site-lead gets the message and deletes its squad.
-        card = await next_card(app, "web:site-lead")
-        answer(app, "web:site-lead", f"yes {card}")
+        # The made leader web:site-lead gets the message and deletes its squad. Its
+        # card shows in the chat that asked for the squad, its proxy.
+        card = await next_card(app, "web:main")
+        answer(app, "web:main", f"yes {card}")
         await ticks.wait("web:site-lead")
         assert await state(app) == {}
         assert "web:site-lead" in await threads(app)

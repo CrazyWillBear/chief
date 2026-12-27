@@ -3,8 +3,8 @@
 The owner's ``/squad`` command is the other way in. ``squad`` is housekeeping for
 the gate, so every session may call it and the checks here are its only gate:
 the caller must lead the squad for any change, and the risky steps (passing the
-member limit, taking out the last member, deleting) raise the owner's cards
-here, which no approved list or hook skips.
+member limit, taking out the last member, deleting) raise the owner's cards here,
+as does a proxy change by anyone; no approved list or hook skips them.
 """
 
 from collections.abc import Awaitable, Callable
@@ -16,12 +16,13 @@ from chief.card_surface import CardSurface
 from chief.gate_cards import AskApproval
 from chief.persistence.squads import Squad
 from chief.squads import cards
-from chief.squads.report import member_report
+from chief.squads.proxy_text import direct_note, proxy_state
+from chief.squads.report import deletion_report, member_report
 from chief.squads.roster import find, key_in, made_by, squad_of
-from chief.squads.seats import Deletion, Seat
+from chief.squads.seats import Seat
 from chief.squads.service import SquadService
-from chief.squads.text import SquadError, SquadFullError, short_name, short_names
-from chief.squads.tool import escalate
+from chief.squads.text import SquadError, SquadFullError, short_name
+from chief.squads.tool import escalate, squad_proxy
 from chief.squads.tool_spec import SQUAD_SPEC
 from chief.tools import Tool, ToolContext, ToolRegistry
 
@@ -61,13 +62,14 @@ class SquadTool:
         effort: str = "",
         id: int | None = None,  # noqa: A002 - tool arg
         note: str = "",
+        proxy: str = "",
     ) -> str:
         """Run one action; a refused one returns ``error: ...`` instead of raising.
 
         Args:
             context: The calling session.
-            action: create, add, remove, delete, members or escalate.
-            name: The squad's name, checked against the caller's own.
+            action: create, add, remove, delete, members, escalate or proxy.
+            name: The squad's name; only proxy takes one that isn't the caller's.
             session: The session an add or remove names.
             message: The first message a session created or added gets.
             lead_self: For create: make the caller the leader.
@@ -75,6 +77,7 @@ class SquadTool:
             effort: The reasoning effort for a session made here.
             id: For escalate: the held call's number.
             note: For escalate: what the owner should know.
+            proxy: For proxy: ``on``, ``off`` or a session; empty only reports.
 
         Returns:
             What happened, or the refusal.
@@ -96,13 +99,15 @@ class SquadTool:
                 return await self._remove(context, name, session)
             if action == "delete":
                 return await self._delete(context, name)
+            if action == "proxy":
+                return await squad_proxy(self._squads, self._ask, context, name, proxy)
             if action == "escalate":
                 return await escalate(self._squads, self._cards, context, id, note)
         except SquadError as exc:
             return f"error: {exc}"
         return (
             f"error: unknown action {action!r}; "
-            "use create, add, remove, delete, members or escalate"
+            "use create, add, remove, delete, members, escalate or proxy"
         )
 
     async def _create(
@@ -130,9 +135,20 @@ class SquadTool:
             return f"created squad {made.name}; you lead it"
         if not message:
             raise SquadError("create needs a message for the new leader")
-        made = await self._squads.create(name or None, None, model=model, effort=effort)
+        # Stored before the brief is sent, so the brief counts as an instruction.
+        made = await self._squads.create(
+            name or None,
+            None,
+            model=model,
+            effort=effort,
+            proxy=(context.thread_key, context.channel),
+        )
+        speaks = proxy_state(made.leader, await self._squads.proxy_of(made.leader))
         reply = await self._send(context.thread_key, made.leader, message)
-        return f"created squad {made.name}, led by {short_name(made.leader)}; {reply}"
+        return (
+            f"created squad {made.name}, led by {short_name(made.leader)}; "
+            f"{speaks}; {reply}"
+        )
 
     async def _members(self, context: ToolContext, name: str) -> str:
         squad = await self._own(context, name)
@@ -151,6 +167,7 @@ class SquadTool:
         squad = await self._led(context, name, "add or remove sessions")
         if not session:
             raise SquadError("add needs a session")
+        before = await self._squads.proxies()
         try:
             seat = await self._squads.add(
                 squad.name,
@@ -178,6 +195,7 @@ class SquadTool:
                 squad.name, session, model=model, effort=effort
             )
         done = f"added {short_name(seat.thread_key)} to squad {squad.name}"
+        done += direct_note(before, await self._squads.proxies())
         return await self._introduce(context, seat, message, done)
 
     async def _remove(self, context: ToolContext, name: str, session: str) -> str:
@@ -215,7 +233,7 @@ class SquadTool:
         deletion = await self._squads.delete(
             squad.name, sessions=sessions, keep=context.thread_key
         )
-        return _deleted(squad, deletion)
+        return deletion_report(squad, deletion)
 
     async def _introduce(
         self, context: ToolContext, seat: Seat, message: str, done: str
@@ -253,16 +271,6 @@ class SquadTool:
                 f"squad {squad.name} changed while the owner decided; "
                 "nothing was changed"
             )
-
-
-def _deleted(squad: Squad, deletion: Deletion) -> str:
-    kept = [
-        key for key in (squad.leader, *squad.members) if key not in deletion.sessions
-    ]
-    text = f"deleted squad {squad.name}"
-    if deletion.sessions:
-        text += f" and sessions {short_names(deletion.sessions)}"
-    return f"{text}; kept {short_names(kept)}"
 
 
 def register_squad_tool(

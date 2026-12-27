@@ -2,14 +2,20 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from functools import partial
 
 from chief.agent.manager import SessionManager
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
+from chief.approvals import Approval
+from chief.gate_cards import AskApproval
 from chief.persistence.squads import Squad, SquadStore
+from chief.squads.cards import proxy_question
+from chief.squads.proxy_text import proxy_state
 from chief.squads.roster import squad_of
 from chief.squads.seats import WEB_CHANNEL, Seat, Seats
 from chief.squads.text import WEB_PREFIX, SquadError, short_name, short_names
 from chief.squads.view import SquadView
+from chief.tools import ToolContext
 
 ON, OFF = "on", "off"
 
@@ -106,6 +112,38 @@ class SquadProxies(SquadView):
             seat, proxy = await self._resolve(who, through, channel)
             await self._store_proxy(seat, proxy)
         return seat.thread_key, _key(proxy)
+
+    async def ask_proxy(
+        self, ask: AskApproval | None, context: ToolContext, who: str, through: str
+    ) -> str:
+        """Show or change a session's proxy for an agent, asking the owner first.
+
+        Args:
+            ask: The shared approval-card path; without it every change is refused.
+            context: The calling session.
+            who: The session's name or thread key.
+            through: As for :meth:`check_proxy`; empty changes nothing.
+
+        Returns:
+            How the session reaches the owner now, or that the owner refused.
+
+        Raises:
+            SquadError: If the change can't be made, or not by this caller.
+        """
+        channel = context.channel if who == context.thread_key else None
+        if not through:
+            key = (await self._existing(who, channel)).thread_key
+            return proxy_state(key, await self.proxy_of(key))
+        key, proxy = await self.check_proxy(who, through, channel)
+        if problem := await self.reach_problem(context.thread_key, key):
+            raise SquadError(problem)
+        if proxy == await self.proxy_of(key):
+            return f"{proxy_state(key, proxy)} already"
+        # A proxy's words count as instructions, so nothing may skip this card.
+        question = partial(proxy_question, key, proxy)
+        if ask is None or await ask(context, question) is Approval.DENY:
+            return "proxy not changed: the owner did not approve it"
+        return proxy_state(*await self.set_proxy(key, proxy or OFF, channel))
 
     async def proxy_choices(self, thread_key: str) -> list[str]:
         """List the sessions that may be a thread's proxy, the primary one first.
