@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 
 from chief.adapters.base import OWNER, Adapter, HandleMessage, Message
+from chief.socket_client import FRAME_LIMIT
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ class SocketAdapter(Adapter):
         self._socket_path.parent.mkdir(parents=True, exist_ok=True)
         self._socket_path.unlink(missing_ok=True)
         self._server = await asyncio.start_unix_server(
-            self._on_connect, path=str(self._socket_path)
+            self._on_connect, path=str(self._socket_path), limit=FRAME_LIMIT
         )
 
     async def stop(self) -> None:

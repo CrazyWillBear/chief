@@ -7,6 +7,13 @@ outbound ``{"thread", "text"}``; inbound ``{"type": "delta"|"final", "text", ...
 
 import asyncio
 import json
+from collections.abc import Sequence
+
+#: The most one frame may hold, both ways: a long message, or a reply to it.
+FRAME_LIMIT = 4 * 1024 * 1024
+
+#: How a reply starts when the daemon refused the request, not answered it.
+_REFUSALS = ("error: ", "usage: ", "unknown command ")
 
 
 def encode(thread: str, text: str) -> bytes:
@@ -20,6 +27,51 @@ def encode(thread: str, text: str) -> bytes:
         The newline-terminated JSON bytes to write.
     """
     return json.dumps({"thread": thread, "text": text}).encode() + b"\n"
+
+
+def command_line(name: str, words: Sequence[str]) -> str:
+    """Build the text that sends ``/name`` with its words exactly as given.
+
+    Args:
+        name: The command, without the slash.
+        words: The words, as the terminal received them.
+
+    Returns:
+        The text to send, its words JSON-encoded after the name.
+    """
+    return f"/{name} {json.dumps(list(words))}"
+
+
+def read_command_words(args: str) -> list[str] | None:
+    """Read the words :func:`command_line` wrote, if ``args`` holds them.
+
+    Args:
+        args: The argument text of a command.
+
+    Returns:
+        The words, or None when ``args`` is not a JSON list of strings.
+    """
+    if not args.startswith("["):
+        return None
+    try:
+        words = json.loads(args)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(words, list) and all(isinstance(word, str) for word in words):
+        return words
+    return None
+
+
+def refused(reply: str) -> bool:
+    """Tell whether a reply refuses the request rather than answering it.
+
+    Args:
+        reply: The daemon's reply text.
+
+    Returns:
+        True for an ``error:``, ``usage:`` or unknown-command reply.
+    """
+    return reply.startswith(_REFUSALS)
 
 
 async def send_once(
@@ -44,10 +96,12 @@ async def send_once(
             closes early, or stays silent past ``read_timeout``.
     """
     try:
-        reader, writer = await asyncio.open_unix_connection(socket_path)
-    except (ConnectionRefusedError, FileNotFoundError) as exc:
+        reader, writer = await asyncio.open_unix_connection(
+            socket_path, limit=FRAME_LIMIT
+        )
+    except OSError as exc:
         raise ConnectionError(
-            f"cannot reach daemon at {socket_path} — is chief running?"
+            f"cannot reach daemon at {socket_path} — is chief running? ({exc})"
         ) from exc
     try:
         writer.write(encode(thread, text))
