@@ -799,6 +799,7 @@ def test_owner_send_guard_blocks_imsg_to_owner() -> None:
     refusal = guard('imsg send --to "+16505550000" --text "hi"')
     assert refusal is not None
     assert "self-reply loop" in refusal
+    assert "text_owner" in refusal and "normal reply" in refusal
 
 
 def test_owner_send_guard_blocks_bare_digits_and_osascript() -> None:

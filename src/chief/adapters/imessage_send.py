@@ -47,9 +47,10 @@ def owner_send_guard(
                     "error: blocked — this command references an owner handle "
                     "via an out-of-band Messages sender (imsg/osascript). "
                     "Anything sent to the owner's own handle echoes back into "
-                    "your inbox and starts an infinite self-reply loop. Answer "
-                    "the owner in your normal reply instead; imsg is only for "
-                    "OTHER recipients."
+                    "your inbox and starts an infinite self-reply loop. In "
+                    "the owner's own iMessage thread, text them with "
+                    "text_owner; anywhere else, answer in your normal reply. "
+                    "imsg is only for OTHER recipients."
                 )
         return None
 

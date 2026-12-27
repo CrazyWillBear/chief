@@ -226,6 +226,20 @@ async def test_a_reminder_answered_with_a_text_sends_it_once(
     assert reminders(provider) == [False, True, False]
 
 
+async def test_an_empty_answer_is_silence_unless_the_backend_is_dead(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    empty: list[ProviderEvent] = [Completion(text="")]
+    provider = FakeProvider([empty, text_turn("nothing new"), empty, empty])
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        assert device.sent == []
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        [(_thread, error)] = device.sent
+    assert "empty reply" in error
+    assert reminders(provider) == [False, True, False, True]
+
+
 async def test_a_failed_send_is_an_error_and_counts_as_nothing_sent(
     tmp_path: Path, sock_path: Path
 ) -> None:

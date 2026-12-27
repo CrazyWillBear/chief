@@ -129,17 +129,16 @@ async def _stream(
     return replace(completion, text=strip_tags(completion.text))
 
 
-def refuse_empty(completion: Completion) -> None:
-    """Raise when a completion has neither text nor tool calls.
+def is_empty(completion: Completion) -> bool:
+    """Say whether a completion has neither text nor tool calls.
 
     Args:
         completion: A finished model call.
 
-    Raises:
-        ProviderError: When the completion is empty.
+    Returns:
+        True when it is empty.
     """
-    if not completion.text.strip() and not completion.tool_calls:
-        raise ProviderError("the model returned an empty reply")
+    return not completion.text.strip() and not completion.tool_calls
 
 
 def assistant_message(

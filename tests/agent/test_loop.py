@@ -502,6 +502,39 @@ async def test_an_owner_message_during_the_reminder_still_joins_the_turn() -> No
     assert result.text == "b"
 
 
+async def test_an_empty_first_answer_is_reminded_and_not_stored() -> None:
+    empty = [Completion(text="", usage=Usage(prompt_tokens=10))]
+    phone = _Phone([empty, text_turn("nothing to say")])
+    result = await phone.run()
+    assert phone.reminders() == [False, True]
+    assert phone.messages == [{"role": "user", "content": "go"}]
+    assert (result.text, result.last_prompt_tokens) == ("", 0)
+
+    phone = _Phone([empty, _text("7pm"), empty])
+    await phone.run()
+    assert phone.sent == ["7pm"]
+    assert phone.reminders() == [False, True, False]
+    assert [m["role"] for m in phone.messages] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+
+
+async def test_a_backend_that_only_ever_answers_empty_is_still_an_error() -> None:
+    empty = [Completion(text="")]
+    for script, options in (
+        ([empty, empty], {}),
+        ([empty], {"stop": lambda: True}),  # no reminder to wait for
+        ([empty], {"max_iterations": 1}),
+    ):
+        phone = _Phone(script)
+        with pytest.raises(ProviderError, match="empty reply"):
+            await phone.run(**options)
+        assert phone.messages == [{"role": "user", "content": "go"}]
+
+
 async def test_no_reminder_once_the_turn_must_stop() -> None:
     for options in ({"stop": lambda: True}, {"max_iterations": 1}):
         phone = _Phone([text_turn("bye")])

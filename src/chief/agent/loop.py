@@ -15,7 +15,7 @@ from chief.agent.inbox import Injections, OnInterim
 from chief.agent.model_call import (
     OnDelta,
     assistant_message,
-    refuse_empty,
+    is_empty,
     stream_once,
 )
 from chief.agent.text_owner import REMINDER, TEXT_OWNER, TEXTED
@@ -23,7 +23,7 @@ from chief.agent.timestamps import tool_message
 from chief.hooks.context import TurnResult
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import CURRENT_TURN, Turn
-from chief.provider.base import Completion, Provider, ToolCall, Usage
+from chief.provider.base import Completion, Provider, ProviderError, ToolCall, Usage
 from chief.tools import ToolDispatcher
 
 # Fires as each requested tool call fires, so an observer can emit a name-only
@@ -119,11 +119,16 @@ async def run_turn(
         text_owner: Only ``text_owner`` reaches the owner here: every message
             is stored as unsent, and a turn about to end without one successful
             call gets one :data:`REMINDER`. Neither the reminder nor a plain
-            text answer to it is stored or streamed.
+            text answer to it is stored or streamed, nor is an empty first
+            answer stored.
 
     Returns:
         The final text and summed usage, with what providers refused along
         the way; an error text on hitting the cap.
+
+    Raises:
+        ProviderError: The model answered with nothing at all, and again after
+            a reminder where one was due.
     """
     usage = Usage()
     last_prompt = 0
@@ -133,7 +138,7 @@ async def run_turn(
     notes: list[str] = []
     rejected: str | None = None
 
-    texted = reminded = False
+    answered = texted = reminded = False
     reminder: list[dict[str, Any]] = []  # sent with the next call only
 
     def finish(
@@ -167,11 +172,22 @@ async def run_turn(
         usage = usage + completion.usage
         if on_usage is not None:
             await on_usage(completion.usage)
-        if iteration == 0:
+        # A spent budget pays for no reminder, and the last iteration leaves no
+        # call to send one with.
+        can_remind = (
+            text_owner
+            and not (texted or reminded)
+            and iteration < max_iterations - 1
+            and not (stop is not None and stop())
+        )
+        nothing = not answered and is_empty(completion)
+        if nothing and not can_remind:
             # Answering a fresh message with nothing at all is a dead backend,
             # not a reply; raised after usage so a billed call is still counted.
-            refuse_empty(completion)
-        dropped = bool(reminder) and not completion.tool_calls
+            # Where a reminder can follow, silence may be meant: ask first.
+            raise ProviderError("the model returned an empty reply")
+        answered = answered or not nothing
+        dropped = nothing or (bool(reminder) and not completion.tool_calls)
         if reminder and not dropped:
             await _stream_held(completion, on_delta, on_reasoning)
         reminder = []
@@ -187,11 +203,7 @@ async def run_turn(
         inbox = injections if iteration < max_iterations - 1 else None
         if not completion.tool_calls:
             if inbox is None or not inbox.pending():
-                owes_text = text_owner and not texted and not reminded
-                # A spent budget pays for no reminder, and the last iteration
-                # leaves no call to send one with.
-                spent = stop is not None and stop()
-                if not owes_text or spent or iteration == max_iterations - 1:
+                if not can_remind:
                     return finish(reply, prompt_tokens=last_prompt)
                 reminded, reminder = True, [REMINDER]
                 continue

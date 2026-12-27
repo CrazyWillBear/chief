@@ -326,7 +326,9 @@ briefing); what is stored stays as said.
    in the same turn.
    An empty *first* completion (no text, no tool calls) raises
    `ProviderError` after its usage is counted and appends nothing; an empty
-   one later in the turn is stored as `EMPTY_TURN`. An `error` chunk in an
+   one later in the turn is stored as `EMPTY_TURN`. On the owner's own iMessage
+   threads an empty first one is silence, not an error: it is reminded (step 3)
+   and not stored, and only an empty answer to that raises. An `error` chunk in an
    OpenAI-compatible stream raises too.
 2. Appends the assistant message — with its `reasoning`, display-only, when
    the model sent any, and marked `unsent` on the owner's own iMessage threads.
