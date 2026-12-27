@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from chief.provider.base import ToolCall
 from chief.screen import SCREEN_WITHHELD
 from tests.boot.test_app import boot, make_config, read_finals, send_frame, shutdown
 from tests.fakes import (
@@ -78,3 +79,26 @@ async def test_unscreened_results_are_withheld_with_one_notice_per_outage(
     rows = [line for line in audit if json.loads(line)["kind"] == "screen_withheld"]
     assert [json.loads(row)["why"] for row in rows] == ["unavailable", "timeout"]
     assert not any("SECRET" in row for row in rows)
+
+
+async def test_a_screen_that_breaks_outright_withholds_the_result(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The screen turns its own failures into a refusal; this is the wall behind
+    # it, for a failure inside the screen that it does not catch.
+    async def broken(call: ToolCall, result: str) -> None:
+        raise RuntimeError("bug in the screen")
+
+    monkeypatch.setattr("chief.boot.hooks.tool_screen_hook", lambda *a, **k: broken)
+    provider = FakeProvider(
+        [tool_turn("shell", {"command": "echo SECRET"}), text_turn("ok")]
+    )
+    config = make_config(tmp_path, sock_path, gate_approved=("shell",))
+    app, streams = await boot(config, provider)
+    try:
+        send_frame(streams, "run it")
+        await read_finals(streams, 1)
+    finally:
+        await shutdown(app, streams)
+    (seen,) = [m["content"] for m in provider.calls[-1] if m["role"] == "tool"]
+    assert SCREEN_WITHHELD in seen and "SECRET" not in seen
