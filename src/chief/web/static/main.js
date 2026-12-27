@@ -1,7 +1,8 @@
 const el = (id) => document.getElementById(id);
 const log = el("log"), scroller = el("scroll"), input = el("input"),
   pop = el("complete");
-const state = {current: null, sessions: [], commands: [], matches: [], sel: -1};
+const state = {current: null, sessions: [], squads: [], models: [], commands: [],
+  matches: [], sel: -1};
 const unread = new Set();
 const snippets = {};  /* thread -> last reply preview, shown in the sidebar */
 
@@ -142,8 +143,8 @@ input.addEventListener("keydown", (e) => {
 
 /* Alt+digit opens that chat, counting from the top of the list */
 document.addEventListener("keydown", (e) => {
-  if (!el("ask").open && e.altKey && /^[1-9]$/.test(e.key)){
-    const s = sidebarOrder(state.sessions)[e.key - 1];
+  if (!document.querySelector("dialog[open]") && e.altKey && /^[1-9]$/.test(e.key)){
+    const s = sidebarOrder(state.sessions, state.squads)[e.key - 1];
     if (s){ e.preventDefault(); switchTo(s.thread); }
   }
 });
