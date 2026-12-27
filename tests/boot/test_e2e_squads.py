@@ -3,6 +3,7 @@ menu and the dialogs, through Chromium against a real daemon. Only the LLM is
 stubbed. Opt-in: marked ``browser`` like the cockpit tests.
 """
 
+import json
 import re
 import time
 from collections.abc import AsyncIterator
@@ -21,7 +22,15 @@ pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
 
 
 @pytest.fixture
-async def live(tmp_path: Path, sock_path: Path) -> AsyncIterator[tuple[App, str]]:
+def provider() -> FakeProvider:
+    """The scripted model: a test routes the turns it expects before they run."""
+    return FakeProvider([])
+
+
+@pytest.fixture
+async def live(
+    tmp_path: Path, sock_path: Path, provider: FakeProvider
+) -> AsyncIterator[tuple[App, str]]:
     """A live daemon serving the web UI on localhost. Yields (app, base_url)."""
     port = free_port()
     config = Config(
@@ -32,7 +41,7 @@ async def live(tmp_path: Path, sock_path: Path) -> AsyncIterator[tuple[App, str]
         web_host="127.0.0.1",
         web_port=port,
     )
-    app = await build_app(config, provider=FakeProvider([]))
+    app = await build_app(config, provider=provider)
     await app.start()
     base_url = f"http://127.0.0.1:{port}"
     await wait_served(base_url)
@@ -493,7 +502,7 @@ async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
     page = await signed_in(browser, base_url)
     await _row(page, "beta").locator(".open").click()
     await page.locator("#policy-btn").click()
-    through = page.get_by_label("Reach me through")
+    through = page.locator("#policy").get_by_label("Reach me through")
     await expect(through).to_have_value("")
     async with page.expect_response(lambda r: r.request.method == "POST"):
         await through.select_option(label="Main")
@@ -567,3 +576,185 @@ async def test_a_chat_open_while_it_finishes_turns_read_only_in_place(
     await expect(page.locator("#title")).to_have_text("alpha")
     await expect(page.locator("#finished summary")).to_have_text("Finished (1)")
     await expect(page.locator("#buflist li", has_text="alpha")).to_have_count(0)
+
+
+async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """The owner's post wakes the leader and the member it names; the member's post
+    and its task change show on the open page with no reload, and markup is text."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 5)
+    provider.route(
+        "PING-ALPHA",
+        [
+            tool_turn(
+                "squad_post",
+                {"text": 'Done with #1 <img src=x onerror="window.pwned=1">'},
+                "post-1",
+            ),
+            tool_turn(
+                "squad_task",
+                {
+                    "action": "update",
+                    "number": 1,
+                    "status": "done",
+                    "result": "shipped",
+                },
+                "task-1",
+            ),
+            text_turn("ok"),
+        ],
+    )
+    provider.route("Write the docs", [text_turn("on it")])
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#squadpage")).to_be_visible()
+
+    await page.locator("#sp-newtask").click()
+    dialog = page.locator("#task-dialog")
+    await dialog.get_by_label("Name").fill("Write the docs")
+    await dialog.get_by_label("alpha").check()
+    await dialog.get_by_role("button", name="Save").click()
+    await expect(page.locator('#sp-columns [data-status="todo"]')).to_contain_text(
+        "Write the docs"
+    )
+
+    await page.locator("#sp-post").fill("@alpha PING-ALPHA go on #1")
+    await page.locator("#sp-post-form button").click()
+    await expect(page.locator("#sp-posts")).to_contain_text(
+        '<img src=x onerror="window.pwned=1">'
+    )
+    await expect(page.locator('#sp-columns [data-status="done"]')).to_contain_text(
+        "shipped"
+    )
+    assert await page.evaluate("window.pwned") is None
+    assert any(
+        "PING-ALPHA" in json.dumps(call) and "Your role: leader" in json.dumps(call)
+        for call in provider.calls
+    )
+
+    await page.locator("#sp-posts .task-ref", has_text="#1").first.click()
+    await expect(dialog).to_contain_text("shipped")
+    await expect(page.locator("#sp-members li", has_text="alpha")).to_contain_text(
+        "idle"
+    )
+
+
+async def test_a_card_waiting_on_the_owner_badges_its_squad_until_answered(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route(
+        "LEAD-WRITE",
+        [
+            tool_turn("write_file", {"path": "probe.txt", "content": "hi"}),
+            text_turn("wrote"),
+        ],
+    )
+    page = await signed_in(browser, base_url)
+    await _row(page, "beta").locator(".open").click()
+    await page.fill("#input", "LEAD-WRITE")
+    await page.press("#input", "Enter")
+
+    badge = _squad(page, "crew").locator(".squad-badge")
+    await expect(badge).to_have_text("1 waiting on you")
+    await (
+        page.locator(".approval").get_by_role("button", name="Don\u2019t allow").click()
+    )
+    await expect(badge).to_be_hidden()
+
+
+async def test_the_page_stops_and_resumes_its_squad(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+
+    stop = page.locator("#sp-stop")
+    await stop.click()
+    await expect(stop).to_have_text("Resume")
+    await expect(page.locator("#sp-spend")).to_contain_text("Stopped")
+    await expect(_squad(page, "crew").locator(".squad-stopped")).to_be_visible()
+
+    await stop.click()
+    await expect(stop).to_have_text("Stop")
+    await expect(_squad(page, "crew").locator(".squad-stopped")).to_be_hidden()
+
+
+async def test_the_owner_sets_a_squads_spending_limit_on_its_page(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+
+    await page.get_by_label("Spending limit in dollars").fill("12.5")
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        await page.locator("#sp-limit-form button").click()
+    await expect(page.locator("#sp-spend")).to_contain_text("$12.50 limit")
+    [crew] = await _squads(app).all()
+    assert crew.limit_usd == 12.5
+
+
+async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url, width=390, height=700)
+    await page.locator("#menu").click()
+    await expect(page.locator("#buffers")).to_be_visible()
+    await _squad(page, "crew").locator(".squad-name").focus()
+    await page.keyboard.press("Enter")
+    await expect(page.locator("#squadpage")).to_be_visible()
+    await expect(page.locator("#sp-columns")).to_contain_text("No tasks yet.")
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    await page.locator("#sp-newtask").focus()
+    await page.keyboard.press("Enter")
+    dialog = page.locator("#task-dialog")
+    await expect(dialog).to_be_visible()
+    await expect(dialog.get_by_label("Name")).to_be_focused()
+    await page.keyboard.type("Keyboard task")
+    await page.keyboard.press("Enter")
+    await expect(dialog).to_be_hidden()
+    await expect(page.locator('#sp-columns [data-status="todo"]')).to_contain_text(
+        "Keyboard task"
+    )
+
+    await page.locator("#sp-newtask").focus()
+    await page.keyboard.press("Enter")
+    await expect(dialog).to_be_visible()
+    await page.keyboard.press("Escape")
+    await expect(dialog).to_be_hidden()
+
+
+async def test_the_page_lists_a_squads_finished_sessions_to_read(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    await _squads(app).add_member(crew.id, "web:gamma", made=False)
+    [crew] = await _squads(app).all()
+    await app.cleanup._finished.finish(crew, "web:alpha", time.time(), [], [])
+
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#sp-finished summary")).to_have_text("Finished (1)")
+    await page.locator("#sp-finished summary").click()
+    await page.locator("#sp-finished").get_by_role("button", name="alpha").click()
+    await expect(page.locator("#finishedonly")).to_be_visible()
+    await expect(page.locator("#title")).to_have_text("alpha")

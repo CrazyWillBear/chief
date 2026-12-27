@@ -125,7 +125,7 @@ function connect(tk){
   src.onopen = () => {
     if (src !== es) return;
     /* a reconnect may have missed squad and chat changes: refetch the sidebar */
-    if (el("conn").className === "down") loadSessions();
+    if (el("conn").className === "down"){ loadSessions(); refreshPage(); }
     setConn("live", "Connected"); lastFrame = Date.now();
     if (draft) return;
     /* the server replays every open card, so one answered meanwhile goes */
@@ -166,8 +166,10 @@ function openThread(tk){
 
 function onFrame(f){
   lastFrame = Date.now();
-  if (f.type === "squads"){ loadSessions(); return; }
-  if (f.type === "tick") bumpThread(f.thread, f.preview);
+  if (f.type === "squads"){ loadSessions(); refreshPage(); return; }
+  /* a member's card or task changed, or it began a turn: the open squad page re-reads */
+  if (f.type === "activity"){ refreshPage(f.thread); return; }
+  if (f.type === "tick"){ bumpThread(f.thread, f.preview); refreshPage(f.thread); }
   if (f.type === "pin"){ showPin(f.thread, f.pinned); return; }
   if (f.thread !== state.current) return;
   /* cards are never in history, so they don't wait for it */

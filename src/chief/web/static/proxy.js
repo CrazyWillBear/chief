@@ -1,14 +1,19 @@
 
 const proxySelect = el("proxy"), proxyRow = el("proxy-row");
 
-async function loadProxy(tk){
-  proxyRow.hidden = true;  /* until read: the last chat's choice isn't this one's */
+/* reads a thread's proxy into a select and shows its row; `stillWanted` drops a read
+   that has been overtaken. Used by the policy panel and by the squad page. */
+async function fillProxy(tk, select, row, stillWanted){
+  row.hidden = true;  /* until read: the last chat's choice isn't this one's */
   const p = await getJSON("/proxy?thread=" + encodeURIComponent(tk));
-  if (!p || tk !== state.current) return;
-  proxySelect.replaceChildren(new Option("This chat", ""),
+  if (!p || !stillWanted()) return;
+  select.replaceChildren(new Option("This chat", ""),
     ...p.choices.map((key) => new Option(threadTitle(key), key)));
-  proxySelect.value = p.proxy || "";
-  proxyRow.hidden = !p.choices.length;  /* a member, say, can't have one */
+  select.value = p.proxy || "";
+  row.hidden = !p.choices.length;  /* a member, say, can't have one */
+}
+function loadProxy(tk){
+  return fillProxy(tk, proxySelect, proxyRow, () => tk === state.current);
 }
 
 el("policy").addEventListener("beforetoggle", (e) => {
