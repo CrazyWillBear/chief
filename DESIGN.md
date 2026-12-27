@@ -73,7 +73,8 @@ a plain envelope (`id`, `from`, `to`, `reply_to?`, `text`), async, addressed by
 `thread_key`, delivered in-daemon only. A busy receiver reads it at its next
 tool-loop step; an idle one starts a turn. The receiver keeps its own authority —
 the header only names the sender — and its output goes out on its own channel
-(delegate-and-report-back, cross-channel relay, long-lived specialist threads). A
+(on the owner's own iMessage thread, only through `text_owner`). Uses:
+delegate-and-report-back, cross-channel relay, long-lived specialist threads. A
 per-pair rolling-window count warns both sides of a likely loop; nothing is refused.
 
 ### Model configuration
@@ -225,7 +226,7 @@ records everything.
 
 The default native tool set is deliberately small — `read_file`, `grep`,
 `write_file`, `edit_file`, `shell`, `restart`, `load_skill`, `session`,
-`switch_model`, `end_turn_silent`, `monitor`, `schedule`, `spawn_agent`,
+`switch_model`, `text_owner`, `monitor`, `schedule`, `spawn_agent`,
 `send_msg` — with the
 create/list/delete verbs folded into one action argument on
 `session`/`monitor`/`schedule`/`spawn_agent`. `send_msg` is a deliberate
@@ -234,6 +235,9 @@ readily than a `session action=send` verb. There is no `self_edit` or `install_p
 tool: writing is `write_file`/`edit_file`, and package install is
 document-driven through `shell`. Everything channel- or capability-specific
 arrives as package-registered tools.
+
+`text_owner` is the one channel-specific native tool: on the owner's own iMessage
+threads it is the only way the agent's words reach the phone.
 
 ## Bootstrap & onboarding
 

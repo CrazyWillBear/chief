@@ -83,7 +83,7 @@ function paint(tk, rows){
   rows.forEach((r) => {
     if (r.role === "tool") addTool(r.call_id, r.name);
     else if (r.role === "thinking") addThinking(r.text);
-    else addMsg(r.role, r.text);
+    else addMsg(r.role, r.text, r.unsent);
   });
   placeEphemeral(tk);
   log.append(...cards);
@@ -206,7 +206,7 @@ function render(f){
     liveThink.textContent += f.text;
   }
   else if (f.type === "delta"){
-    if (!live) live = addMsg("chief", "");
+    if (!live) live = addMsg("chief", "", f.unsent);
     setBody(live, live.raw + f.text);  /* re-parse: marks span deltas */
   } else onFinal(f);
   follow();
@@ -219,7 +219,7 @@ function onFinal(f){
   else {
     /* cut off by an error: what had streamed may not be stored either */
     if (live) finals.push({row: live, text: live.raw});
-    live = addMsg("chief", f.text);
+    live = addMsg("chief", f.text, f.unsent);
   }
   finals.push({row: live, text: f.text}); live = null;
 }

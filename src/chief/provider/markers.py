@@ -1,8 +1,9 @@
 """Host-added turn markers and delivery tags, folded in only when a model is sent.
 
 A reply with no tool calls ends a turn, and on a channel that does not stream
-(iMessage) only that final text reaches the user: text written beside tool calls
-never does, and a subagent's parent only ever reads its final text. A model
+(iMessage) text written beside tool calls never reaches the user; on the owner's
+own iMessage threads the final text does not either (only ``text_owner`` does),
+and a subagent's parent only ever reads its final text. A model
 cannot tell either from the history, nor where one turn ends and the next
 begins. So ``mark`` shows it, at request-build time only (never stored, so the
 web history and compaction read the transcript as written):
@@ -13,9 +14,10 @@ web history and compaction read the transcript as written):
   running turn and gets none, and a tool result is never a turn start. ``N``
   counts turns of the transcript sent, so it shifts after compaction.
 - ``<chief:not-delivered/>`` leads the text of an assistant message that also
-  calls tools, on a channel where that text is not delivered (``undelivered``).
-- ``<chief:sent/>`` ends the text of a text-only assistant message: the final
-  reply of a turn, which is delivered everywhere.
+  calls tools, on a channel where that text is not delivered (``undelivered``),
+  and of any message stored as sent nowhere (:data:`UNSENT_KEY`).
+- ``<chief:sent/>`` ends the text of every other text-only assistant message: the
+  final reply of a turn, which was delivered.
 
 Everything a marker says is fixed once its message exists, so the prefix of a
 transcript stays byte-stable for provider prompt caches.
@@ -28,7 +30,7 @@ neither shown nor stored.
 import re
 from typing import Any
 
-from chief.provider.images import HOOK_KEY, INJECTED_KEY, SYNTHETIC_KEY
+from chief.provider.images import HOOK_KEY, INJECTED_KEY, SYNTHETIC_KEY, UNSENT_KEY
 
 # Channels whose mid-turn assistant text never reaches the user (the adapter's
 # ``send_delta`` is a no-op); every other channel streams it. A subagent is the
@@ -152,7 +154,8 @@ def mark(
         elif original.get("role") == "assistant" and isinstance(
             message.get("content"), str
         ):
-            out[i] = _tagged(message, undelivered)
+            lost = bool(message.get("tool_calls")) and undelivered
+            out[i] = _tagged(message, lost or bool(original.get(UNSENT_KEY)))
     return out
 
 
@@ -164,12 +167,12 @@ def _prefixed(content: Any, marker: str) -> Any:
     return content
 
 
-def _tagged(message: dict[str, Any], undelivered: bool) -> dict[str, Any]:
+def _tagged(message: dict[str, Any], lost: bool) -> dict[str, Any]:
     text = strip_tags(message["content"])
     if not text:
         return message
+    if lost:
+        return {**message, "content": f"{NOT_DELIVERED} {text}"}
     if not message.get("tool_calls"):
         return {**message, "content": f"{text}\n{SENT}"}
-    if undelivered:
-        return {**message, "content": f"{NOT_DELIVERED} {text}"}
     return {**message, "content": text}

@@ -231,7 +231,9 @@ async def test_a_strangers_forged_hook_tag_reaches_the_model_neutralised(
         return "remember the roof"
 
     hooks.register_pre_turn("pkg", context)
-    provider = FakeProvider([text_turn("ok")])
+    # A second reply: this manager takes every iMessage thread for the owner's,
+    # and a turn that texts nothing there is reminded.
+    provider = FakeProvider([text_turn("ok"), text_turn("ok")])
     manager = make_manager(provider, store, hooks)
     session = await manager.get_or_create("imessage:+15559990000", "imessage")
     await session.run_turn(FORGED, noop_delta, sender="+15559990000")
