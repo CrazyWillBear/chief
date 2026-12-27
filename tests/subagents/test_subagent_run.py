@@ -14,7 +14,7 @@ from chief.subagents import AgentDef
 from chief.subagents.drive import Report, RunDeps, drive
 from chief.subagents.run import RunTools, SubagentRun
 from chief.tools import Tool, ToolRegistry
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, tool_turn
 
 AGENT = AgentDef(
     name="researcher", description=".", system_prompt="Go.", tools=(), model=None
@@ -199,3 +199,47 @@ async def test_a_run_sends_its_agent_effort_on_every_call() -> None:
     deps = RunDeps(provider, lambda: "n", asyncio.Semaphore(1))
     await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 60)
     assert [s.effort for s in provider.samplings] == ["high"]
+
+
+async def test_a_run_whose_parent_squad_is_stopped_makes_no_call() -> None:
+    reports: list[str] = []
+    provider = FakeProvider([text_turn("never sent")])
+    run = make_run()
+
+    async def stopped(parent: str) -> bool:
+        return parent == "cli:a"
+
+    deps = RunDeps(provider, lambda: "m", asyncio.Semaphore(1), stopped=stopped)
+    await drive(run, RunTools(ToolRegistry(), run), deps, into(reports), lambda: 60)
+
+    assert provider.calls == []
+    assert reports == [run.ended("stopped with its squad")]
+
+
+async def test_a_squad_stopped_during_a_tool_ends_the_run_with_no_further_call() -> (
+    None
+):
+    held: set[str] = set()
+
+    async def stop_parent() -> str:
+        held.add("cli:a")
+        return "done"
+
+    registry = ToolRegistry()
+    registry.register(
+        Tool(ToolSpec(name="stop_parent", description=".", parameters={}), stop_parent)
+    )
+    provider = FakeProvider([tool_turn("stop_parent", {}), text_turn("never sent")])
+    run = make_run()
+    reports: list[str] = []
+
+    async def stopped(parent: str) -> bool:
+        return parent in held
+
+    deps = RunDeps(provider, lambda: "m", asyncio.Semaphore(1), stopped=stopped)
+    await drive(run, RunTools(registry, run), deps, into(reports), lambda: 60)
+
+    assert len(provider.calls) == 1
+    assert [m["role"] for m in run.messages] == ["user", "assistant", "tool"]
+    assert run.messages[-1]["content"] == "done"
+    assert reports == [run.ended("stopped with its squad")]

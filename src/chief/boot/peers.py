@@ -62,6 +62,7 @@ def build_peers(
         budget=core.budget,
         post_tool=core.post_tool,
         downgrade_model=config.models.get("downgrade"),
+        stopped=core.manager.stopped,
     )
     pool = SubagentPool(
         deps,

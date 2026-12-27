@@ -24,6 +24,11 @@ from chief.tools import ToolDispatcher
 logger = logging.getLogger(__name__)
 
 
+async def _never_stopped(parent: str) -> bool:
+    """No squad is stopped (the default)."""
+    return False
+
+
 @dataclass
 class RunDeps:
     """What every run's loop shares.
@@ -37,6 +42,8 @@ class RunDeps:
         post_tool: Tool-result screen (the core injection screen runs inside
             the subagent).
         downgrade_model: Model to fall back to once the budget is spent.
+        stopped: Returns whether a parent thread's squad is stopped; a run
+            whose parent is stopped makes no further call and ends.
     """
 
     provider: Provider
@@ -45,6 +52,7 @@ class RunDeps:
     budget: Budget | None = None
     post_tool: PostTool | None = None
     downgrade_model: str | None = None
+    stopped: Callable[[str], Awaitable[bool]] = _never_stopped
 
 
 # Hands a run's ending (result or kill notice) to the pool, for its parent.
@@ -76,6 +84,8 @@ async def drive(
     """
     try:
         while True:
+            if await deps.stopped(run.parent_key):
+                return await report(run, run.ended("stopped with its squad"))
             status = await deps.budget.status() if deps.budget is not None else None
             model = _model(run, deps, status)
             spend = SpendStop(status)
@@ -87,7 +97,11 @@ async def drive(
                 await spend.on_usage(usage)
 
             async def stop(spend: SpendStop = spend) -> bool:
-                return run.finished_result is not None or spend.stop()
+                return (
+                    run.finished_result is not None
+                    or spend.stop()
+                    or await deps.stopped(run.parent_key)
+                )
 
             if model is None:
                 return await report(run, run.ended("stopped: budget exhausted"))
@@ -111,9 +125,10 @@ async def drive(
                     run.running = False
             if run.finished_result is not None:
                 return await report(run, strip_tags(run.finished_result))
-            if spend.stop() and run.messages[-1].get("role") != "assistant":
-                # The stop cut the turn off after a tool batch (a final answer
-                # that spent the rest is still delivered): downgrade or stop.
+            cut = run.messages[-1].get("role") != "assistant"
+            if cut and (spend.stop() or await deps.stopped(run.parent_key)):
+                # A stop cut the turn off after a tool batch (a final answer that
+                # spent the rest is still delivered): downgrade, or end as stopped.
                 continue
             if not run.inbox and not run.messaged_parent:
                 return await report(run, result.text)
