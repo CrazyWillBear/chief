@@ -619,7 +619,8 @@ and replies, and any other surface calls the same service. Members are `web` thr
 other than the owner's primary one; a leader is an owner-only `web` or `imessage`
 thread (`seats.py`). A name that matches no session creates one, with an optional
 model and effort. Only an owner's message may change a squad: a schedule's or a
-peer's text can reach a command too, and gets `list` alone.
+peer's text can reach a command too, and gets `list` alone. `/squad new` ends with a
+warning to expect more cards when no package's `covers` hook answers for the leader.
 
 **A squad with members always has a leader.** `SessionManager.delete` runs inside
 `SquadService.deleting` (the `SquadLink` seam, `agent/squad_link.py`), which raises
