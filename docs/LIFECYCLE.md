@@ -113,7 +113,8 @@ daemon running.
 ### Web — `WebAdapter` (`web/adapter.py`) + `build_web_app` (`web/app.py`)
 
 `POST /send` authenticates, builds a `Message(channel="web", sender="owner")`,
-fires a task, returns 202 immediately. A web-origin turn's outbound is
+fires a task, returns 202 immediately (409 for text to a squad's member, which the
+dispatcher refuses on every channel). A web-origin turn's outbound is
 **broadcast to every open SSE client** through the `ObserverHub` (`hub.py`), not
 addressed per-connection — every browser sees every frame and filters
 client-side on the `thread` field. A completed turn on **any other** channel
@@ -399,9 +400,9 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
    recorded in `data/state/inflight_turns.json` (`restart/inflight.py`) by whoever
    first holds them: the iMessage FIFO at enqueue (the cursor is already
-   saved), `Dispatcher.handle` at entry, `try_inject` until the running turn it was
-   offered to has stored it (an inbox leftover hands its record to the requeue
-   path). A record is flagged `started` once its user message is stored and
+   saved), `Dispatcher.handle` at entry, `try_inject` from before its squad lookup
+   until the running turn it was offered to has stored it (an inbox leftover, or a
+   failed lookup, hands the record to the requeue path). A record is flagged `started` once its user message is stored and
    ends once the reply is sent, or on failure; a cancel keeps it. The next
    boot (`restart/resume.py`) holds each affected thread on the dispatcher
    before any adapter starts (a held thread takes no injections either),

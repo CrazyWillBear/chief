@@ -927,7 +927,7 @@ async def test_a_peer_message_runs_a_turn_but_is_never_published_nor_an_answer(
     card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
     peer = owner_message("yes 1", sender="peer")
 
-    assert dispatcher.try_inject(peer, lambda _m, _t: None) is False
+    assert await dispatcher.try_inject(peer, lambda _m, _t: None) is False
     await dispatcher.handle(peer)
 
     assert adapter.sent == [("cli:t", "noted")]

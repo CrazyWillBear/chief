@@ -12,16 +12,19 @@ from uuid import uuid4
 import pytest
 
 from chief.adapters import imessage, imessage_store
-from chief.adapters.base import Message, Requeue
+from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import BOT_PREFIX, IMessageAdapter
 from chief.adapters.imessage_send import owner_send_guard
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
+from chief.agent.squad_link import NoSquads
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.dispatch import Dispatcher
 from chief.persistence.store import MessageStore
 from chief.restart.controller import RestartController
-from tests.fakes import FakeProvider
+from chief.restart.inflight import InflightLog
+from tests.fakes import FakeProvider, text_turn
+from tests.restart.test_inflight import leftovers, make_dispatcher, msg
 from tests.test_dispatch import make_manager
 
 OWNER = "+15550001111"
@@ -157,7 +160,7 @@ class Harness:
         # Optional poll-stage approval resolver (dispatcher.resolve_approval).
         self.resolve_approval: Callable[[Message], bool] | None = None
         # Optional poll-stage mid-turn injector (dispatcher.try_inject).
-        self.inject: Callable[[Message, Requeue], bool] | None = None
+        self.inject: Inject | None = None
         # imessage.mode = dedicated: chief on its own Apple ID, so the four
         # self-DM compensations are off.
         self.dedicated = False
@@ -725,7 +728,7 @@ async def test_owner_text_mid_turn_injects_ahead_of_the_busy_worker(
     async def on_deliver(message: Message) -> None:
         await release.wait()  # the first turn is still running
 
-    def inject(message: Message, back: Requeue) -> bool:
+    async def inject(message: Message, back: Requeue) -> bool:
         if message.text == "start":
             return False  # idle thread: no turn to take it, runs normally
         offered.append(message.text)
@@ -750,6 +753,57 @@ async def test_owner_text_mid_turn_injects_ahead_of_the_busy_worker(
     await adapter.drain()
     assert [m.text for m in harness.delivered] == ["start", "actually wait"]
     await adapter.stop()
+
+
+@pytest.mark.parametrize("dies", [False, True], ids=["fails", "cancelled"])
+async def test_a_text_survives_a_lost_squad_lookup_mid_turn(
+    store: MessageStore, tmp_path: Path, dies: bool
+) -> None:
+    """The iMessage cursor is already past the text when the lookup runs."""
+    looking = asyncio.Event()
+
+    class LostLookup(NoSquads):
+        async def view_only(self, thread_key: str) -> str | None:
+            looking.set()
+            if dies:
+                await asyncio.Event().wait()
+            raise sqlite3.OperationalError("disk I/O error")
+
+    provider = FakeProvider([text_turn("never arrives")])
+    provider.gate = asyncio.Event()
+    dispatcher, _ = make_dispatcher(provider, store, InflightLog(tmp_path))
+    turn = asyncio.create_task(dispatcher.handle(msg("long job", thread=OWNER)))
+    await provider.entered.wait()
+    dispatcher._manager.set_squads(LostLookup())
+    queued: list[str] = []
+
+    async def on_message(message: Message, ticket: TurnTicket) -> None:
+        queued.append(message.text)
+
+    texts = FakeStore(tmp_path / "chat.db")
+    texts.add_message(OWNER, "also this")
+    adapter = IMessageAdapter(
+        on_message,
+        db_path=texts.path,
+        cursor_path=tmp_path / "cursor",
+        owner_handles=(OWNER,),
+        inject=dispatcher.try_inject,
+        dedicated=True,
+        track=dispatcher.track,
+    )
+    poll = asyncio.create_task(adapter.poll_once())
+    async with asyncio.timeout(2):
+        await looking.wait()
+    if dies:
+        poll.cancel()
+    await asyncio.gather(poll, return_exceptions=True)
+    await adapter.drain()
+    await adapter.stop()
+    turn.cancel()
+    await asyncio.gather(turn, return_exceptions=True)
+
+    assert queued == ([] if dies else ["also this"])
+    assert leftovers(tmp_path) == [("long job", True), ("also this", False)]
 
 
 async def test_non_answer_still_runs_a_turn(tmp_path: Path) -> None:

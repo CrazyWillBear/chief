@@ -1,0 +1,81 @@
+"""Who may type to, message, wake or wipe a squad's sessions."""
+
+import pytest
+
+from chief.squads.service import SquadService
+from tests.squads.test_service import manager, squads, told
+
+__all__ = ["manager", "squads", "told"]  # the service fixtures
+
+
+@pytest.fixture
+async def two(squads: SquadService) -> SquadService:
+    """``site``: web:lead over web:a and web:b; ``shop``: web:boss over web:c."""
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "b")
+    await squads.create("shop", "boss")
+    await squads.add("shop", "c")
+    return squads
+
+
+@pytest.mark.parametrize(
+    ("caller", "target", "names"),
+    [
+        ("web:a", "web:a", None),
+        ("web:a", "web:b", None),
+        ("web:a", "web:lead", None),
+        ("web:a", "web:other", "web:lead"),
+        ("web:a", "web:boss", "web:lead"),
+        ("web:a", "web:c", "web:lead"),
+        ("web:other", "web:a", "web:lead"),
+        ("web:other", "web:lead", None),
+        ("web:other", "web:main", None),
+        ("web:lead", "web:a", None),
+        ("web:lead", "web:other", None),
+        ("web:lead", "web:c", None),
+    ],
+)
+async def test_who_may_reach_whom(
+    two: SquadService, caller: str, target: str, names: str | None
+) -> None:
+    problem = await two.reach_problem(caller, target)
+    assert (problem is None) if names is None else (problem and names in problem)
+
+
+@pytest.mark.parametrize(
+    ("caller", "target", "names"),
+    [
+        ("web:lead", "web:a", None),
+        ("web:lead", "web:other", None),
+        ("web:other", "web:main", None),
+        ("web:a", "web:a", None),
+        ("web:a", "web:b", "web:lead"),
+        ("web:a", "web:lead", "web:lead"),
+        ("web:a", "web:other", "web:lead"),
+        ("web:other", "web:a", "web:lead"),
+        ("web:other", "web:lead", "web:lead"),
+        ("web:lead", "web:c", "web:boss"),
+    ],
+)
+async def test_only_a_squads_leader_may_wipe_its_sessions(
+    two: SquadService, caller: str, target: str, names: str | None
+) -> None:
+    problem = await two.reach_problem(caller, target, wipes=True)
+    assert (problem is None) if names is None else (problem and names in problem)
+
+
+async def test_only_a_member_is_view_only_and_only_while_it_is_one(
+    two: SquadService,
+) -> None:
+    refusal = await two.view_only("web:a")
+    assert refusal is not None and "web:lead" in refusal
+    assert await two.view_only("web:lead") is None
+    assert await two.view_only("web:other") is None
+    assert await two.leaders() == {
+        "web:a": "web:lead",
+        "web:b": "web:lead",
+        "web:c": "web:boss",
+    }
+    await two.remove("site", "a")
+    assert await two.view_only("web:a") is None

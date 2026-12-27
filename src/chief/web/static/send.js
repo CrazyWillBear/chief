@@ -87,6 +87,7 @@ async function send(interrupt){
       if (cmd) dropEph(tk, cmd);
       if (!input.value){ input.value = text; fitInput(); }
       notice(`Not sent: ${reason || "server error"}.`, "bad");
+      loadSessions();  /* the chat may have joined a squad since */
     }
   }
   settled?.();

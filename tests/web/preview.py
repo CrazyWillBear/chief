@@ -16,7 +16,7 @@ from typing import Any
 
 import uvicorn
 
-from chief.adapters.base import Message
+from chief.adapters.base import Message, Requeue
 from chief.approvals import Card
 from chief.card_frame import card_frame
 from chief.gate_text import card_question
@@ -184,9 +184,10 @@ async def main() -> None:
             resolved = {"type": "approval_resolved", "thread": tk, "id": card.id}
             hub.to_watchers(tk, resolved)
 
-        app, parts = build_app(
-            engine, handle=handle, inject=lambda *_: False, send_now=send_now
-        )
+        async def inject(message: Message, requeue: Requeue) -> bool:
+            return False
+
+        app, parts = build_app(engine, handle=handle, inject=inject, send_now=send_now)
         _, _, _, store, manager, hub, approvals = parts
         await seed(store)
         print(f"web UI preview: http://127.0.0.1:{PORT}")

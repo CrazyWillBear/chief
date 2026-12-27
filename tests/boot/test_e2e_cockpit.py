@@ -286,6 +286,47 @@ async def test_cockpit_pinned_chats_stay_on_top(
         await browser.close()
 
 
+async def test_a_squad_members_chat_is_view_only_and_links_to_its_leader(
+    cockpit: tuple[App, str, CapturingAdapter, FakeProvider],
+) -> None:
+    app, base_url, _, provider = cockpit
+    await app.store.ensure_session("web:boss", "web")
+    await app.store.ensure_session("web:helper", "web")
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        page = await browser.new_page()
+        await _login(page, base_url)
+        note, box = page.locator("#viewonly"), page.locator("#input")
+        log = page.locator("#log")
+
+        async def say(text: str) -> None:
+            await box.fill(text)
+            await box.press("Enter")
+
+        # The open chat turns view-only as the squad is made in it.
+        await page.locator("#buflist li", has_text="helper").first.click()
+        await _wait(lambda: app.hub.is_watched("web:helper"))
+        await expect(note).to_be_hidden()
+        await say("/squad new site --leader boss")
+        await expect(log).to_contain_text("squad site created")
+        await say("/squad add site helper")
+        await expect(note).to_contain_text("boss")
+
+        await say("/model v/x")
+        await expect(log).to_contain_text("model set to v/x")
+        await say("do this")
+        await expect(page.locator("#toast")).to_contain_text("web:boss")
+        await expect(box).to_have_value("do this")  # the draft is kept
+        await expect(page.locator("#queued .pending")).to_have_count(0)
+        assert provider.calls == []
+
+        await _button(page, "Open boss").click()
+        await expect(page.locator("#title")).to_have_text("boss")
+        await expect(note).to_be_hidden()
+
+        await browser.close()
+
+
 def _button(page: Page, name: str) -> Locator:
     return page.get_by_role("button", name=name, exact=True)
 

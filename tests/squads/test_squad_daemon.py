@@ -147,9 +147,9 @@ async def test_no_route_deletes_a_leader_with_members(
             if m["role"] == "tool"
         ]
         removed = await on_web(app, "/squad remove site lead", "web:main")
-        for refusal in (result, removed):
-            assert "error" in refusal
-            assert all(choice in refusal for choice in CHOICES)
+        assert "error" in removed and all(choice in removed for choice in CHOICES)
+        # An outside session may not delete a squad's session at all.
+        assert "error" in result and "leader, web:lead" in result
         pruned = await on_web(app, "/prune", "web:main")
         assert pruned == "pruned 1 web buffer(s), kept 2 in squads"
         assert "web:spare" not in await threads(app)
@@ -204,7 +204,7 @@ async def test_the_prompt_follows_roles_and_members_without_a_wake(
     provider = FakeProvider([text_turn(str(n)) for n in range(6)])
 
     async def prompt(app: App, thread: str) -> str:
-        await app.dispatcher.handle(owner("web", thread, "hi"))
+        await app.dispatcher.handle(Message("web", "system", thread, "hi"))
         return str(provider.calls[-1][0]["content"])
 
     async with squad_of_two(tmp_path, sock_path, provider) as app:

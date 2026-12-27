@@ -6,14 +6,14 @@ from contextlib import asynccontextmanager
 import pytest
 
 from chief.agent.manager import SessionManager
-from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.squad_link import DeleteRefusedError, NoSquads
 from chief.persistence.session_files import session_dir
 from chief.persistence.store import MessageStore
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, text_turn
 
 
-class Link:
+class Link(NoSquads):
     text = "BLOCK-ONE"
 
     @asynccontextmanager

@@ -30,7 +30,8 @@ _SPEC = ToolSpec(
         "action=delete needs `thread_key` and removes the thread entirely. "
         "action=clear needs `thread_key` and wipes its transcript, keeping the "
         "row. delete/clear refuse your own thread and any thread mid-turn; "
-        "delete refuses a squad's leader while the squad has members. "
+        "delete refuses a squad's leader while the squad has members, and only "
+        "a squad's leader may delete or clear its sessions. "
         "action=mcp sets which tools of `opt_in` MCP servers (hidden from "
         "every thread by default) a thread sees: `mcp` is a list of globs over "
         "full tool names (e.g. mcp_big_*), [] hides them again, omitted reports "
@@ -170,6 +171,12 @@ def register_session_tools(
             return f"session '{thread_key}' already exists — stream policy updated"
         return f"session '{thread_key}' already exists"
 
+    async def _wipe_problem(context: ToolContext, thread_key: str) -> str | None:
+        problem = await manager.squads.reach_problem(
+            context.thread_key, thread_key, wipes=True
+        )
+        return f"error: {problem}" if problem else None
+
     async def _delete(context: ToolContext, thread_key: str) -> str:
         if thread_key == context.thread_key:
             return (
@@ -177,6 +184,8 @@ def register_session_tools(
                 "races the in-flight transcript commit; the owner must remove "
                 "it (or clear it with the /clear command)."
             )
+        if problem := await _wipe_problem(context, thread_key):
+            return problem
         try:
             deleted = await manager.delete(thread_key)
         except DeleteRefusedError as refusal:
@@ -192,6 +201,8 @@ def register_session_tools(
                 "races the in-flight transcript commit. Use the /clear owner "
                 "command, which runs before the turn."
             )
+        if problem := await _wipe_problem(context, thread_key):
+            return problem
         if not await manager.clear(thread_key):
             return _busy_error(thread_key)
         return f"session '{thread_key}' cleared"

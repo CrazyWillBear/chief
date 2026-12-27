@@ -232,6 +232,9 @@ async function onCommand(f){
   /* by text: one that runs a skill starts a turn and never gets an answer */
   const i = sent.findIndex((e) => e.text === f.command);
   if (i >= 0) dropEph(tk, sent.splice(i, 1)[0]);
+  /* a queued message can be refused too, if its chat joined a squad meanwhile */
+  if (settlePending(pending[tk] || [], f.command)) renderPending();
+  if (/^\/squad\b/.test(f.command)) loadSessions();
   if (!live && !isWorking()) await resync(tk, true);
   if (tk !== state.current) return;
   addEph("owner", f.command); addEph("chief", f.text); follow();

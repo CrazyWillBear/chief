@@ -364,6 +364,11 @@ class SessionManager:
         """
         self._squads = squads
 
+    @property
+    def squads(self) -> SquadLink:
+        """The squad rules; read per use, as the service is attached late."""
+        return self._squads
+
     async def grouped(self) -> set[str]:
         """List every thread that leads or belongs to a squad."""
         return await self._squads.grouped()

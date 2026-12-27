@@ -41,7 +41,7 @@ async def handle(message: Message) -> None:
     HANDLED.append(message)
 
 
-def inject(message: Message, requeue: Requeue) -> bool:
+async def inject(message: Message, requeue: Requeue) -> bool:
     INJECTED.append(message)
     return INJECT_TAKES[0]
 
