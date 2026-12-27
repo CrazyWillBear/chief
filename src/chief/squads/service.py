@@ -8,7 +8,6 @@ through :class:`SquadService`, and every route that deletes a session passes
 from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
-from chief.agent.squad_link import DeleteRefusedError
 from chief.card_surface import Tell
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
@@ -65,8 +64,9 @@ class SquadService(SquadView):
         channel: str | None = None,
         model: str | None = None,
         effort: str | None = None,
+        member: str | None = None,
     ) -> Squad:
-        """Create a squad with no members yet.
+        """Create a squad, optionally with one member.
 
         Args:
             name: Its name; None generates one.
@@ -76,12 +76,14 @@ class SquadService(SquadView):
                 channel, used if the thread has no session row yet.
             model: A created leader's model.
             effort: A created leader's reasoning effort.
+            member: A session to join it, created if it doesn't exist.
 
         Returns:
             The new squad.
 
         Raises:
-            SquadError: If the name is taken or the leader can't lead it.
+            SquadError: If a name, the leader or the member is refused; nothing
+                is written then.
         """
         async with self._lock:
             squads = await self._store.all()
@@ -92,8 +94,16 @@ class SquadService(SquadView):
                 seat = await self._seats.find(leader, model, effort, channel)
             check_free(squads, seat.thread_key)
             self._seats.check_leader(seat)
+            joining = (
+                None
+                if member is None
+                else await self._seats.joining(squads, member, leader=seat.thread_key)
+            )
             await self._seats.fill(seat, model, effort)
-            return await self._store.insert(name, seat.thread_key, seat.made)
+            if joining is not None:
+                await self._seats.fill(joining, None, None)
+            joined = None if joining is None else (joining.thread_key, joining.made)
+            return await self._store.insert(name, seat.thread_key, seat.made, joined)
 
     async def add(
         self,
@@ -123,12 +133,7 @@ class SquadService(SquadView):
         async with self._lock:
             squads = await self._store.all()
             found = find(squads, squad)
-            seat = await self._seats.find(who, model, effort)
-            check_free(squads, seat.thread_key)
-            if (
-                problem := self._seats.member_problem(seat.thread_key, seat.channel)
-            ) is not None:
-                raise SquadError(problem)
+            seat = await self._seats.joining(squads, who, model, effort)
             if limit is not None and len(found.members) >= limit:
                 raise SquadFullError(
                     f"squad {found.name} is full: it has {limit} members"
@@ -187,16 +192,19 @@ class SquadService(SquadView):
         *,
         model: str | None = None,
         effort: str | None = None,
+        leaving: bool = False,
     ) -> LeaderChange:
         """Give a squad a new leader and tell it what it now leads.
 
-        The old leader stays as a member if it may be one, else it leaves.
+        The old leader stays as a member if it may be one, else it leaves. With
+        ``leaving`` it always leaves, and the squad may be left with no members.
 
         Args:
             squad: The squad's name.
             who: A member, a session in no squad, or a name to create one with.
             model: A created leader's model.
             effort: A created leader's reasoning effort.
+            leaving: The old leader goes whether or not it may be a member.
 
         Returns:
             Who leads now and what became of the old leader.
@@ -214,8 +222,9 @@ class SquadService(SquadView):
             check_free([s for s in squads if s.id != found.id], key)
             self._seats.check_leader(seat)
             old_channel = await self._manager.channel(old) or ""
-            stays = self._seats.member_problem(old, old_channel) is None
-            if found.members and not stays and not set(found.members) - {key}:
+            stays = not leaving and self._seats.member_problem(old, old_channel) is None
+            emptied = found.members and not stays and not set(found.members) - {key}
+            if emptied and not leaving:
                 raise SquadError(
                     f"squad {found.name} would have no members left, because "
                     f"{short_name(old)} can lead but not be a member; add another "
@@ -248,14 +257,16 @@ class SquadService(SquadView):
         async with self._lock:
             found = find(await self._store.all(), squad)
             made = [key for key in made_by(found) if sessions and key != keep]
-            if busy := [short_name(key) for key in made if self._busy(key)]:
+            if busy := [short_name(key) for key in made if self._seats.busy(key)]:
                 raise SquadError(
                     f"{', '.join(busy)} still working; try again once idle"
                 )
             await self._store.delete(found.id)
         result = Deletion([], [])
         for key in made:
-            (result.sessions if await self._delete(key) else result.kept).append(key)
+            (result.sessions if await self._seats.discard(key) else result.kept).append(
+                key
+            )
         return result
 
     def check_leader(self, thread_key: str, channel: str) -> None:
@@ -269,13 +280,3 @@ class SquadService(SquadView):
             SquadError: If it is not an owner-only web or iMessage thread.
         """
         self._seats.check_leader(Seat(thread_key, channel, False))
-
-    async def _delete(self, thread_key: str) -> bool:
-        try:
-            return await self._manager.delete(thread_key)
-        except DeleteRefusedError:  # it began leading another squad just now
-            return False
-
-    def _busy(self, thread_key: str) -> bool:
-        session = self._manager.peek(thread_key)
-        return session is not None and session.busy

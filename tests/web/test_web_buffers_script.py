@@ -1,6 +1,7 @@
 """The web client's buffer sidebar (``buffers.js``): pure helpers under
 node, page wiring as text. Skipped without node."""
 
+import json
 from typing import Any
 
 from chief.persistence.session_files import session_dir
@@ -64,3 +65,101 @@ def test_pinned_chats_lead_and_each_group_keeps_its_usual_order() -> None:
     rows = "[{t:1}, {t:2, pinned:true}, {t:3}, {t:4, pinned:true}]"
     both = f"((r) => [sidebarOrder(r), r].map((l) => l.map((s) => s.t)))({rows})"
     assert call(both) == [[2, 4, 1, 3], [1, 2, 3, 4]]
+
+
+SITE = '{name: "site", leader: "web:lead", members: ["web:a", "web:b"]}'
+SHOP = '{name: "shop", leader: "web:shop", members: []}'
+SQUADS = f"[{SITE}, {SHOP}]"
+
+
+def move(frm: str, to: dict[str, Any]) -> Any:
+    return call(f'squadMove({SQUADS}, "{frm}", {json.dumps(to)})')
+
+
+def order(rows: str, squads: str = SQUADS) -> list[str]:
+    threads: list[str] = call(f"sidebarOrder({rows}, {squads}).map((s) => s.thread)")
+    return threads
+
+
+def test_a_squad_lists_its_leader_first_then_members_in_join_order() -> None:
+    rows = (
+        '[{thread: "web:b"}, {thread: "web:lead"}, '
+        '{thread: "web:x"}, {thread: "web:a"}]'
+    )
+    assert order(rows) == ["web:lead", "web:a", "web:b", "web:x"]
+
+
+def test_a_squad_sits_where_its_newest_session_would() -> None:
+    rows = (
+        '[{thread: "web:x"}, {thread: "web:b"}, '
+        '{thread: "web:lead"}, {thread: "web:a"}]'
+    )
+    assert order(rows) == ["web:x", "web:lead", "web:a", "web:b"]
+
+
+def test_a_missing_member_session_is_skipped() -> None:
+    rows = '[{thread: "web:a"}, {thread: "web:lead"}]'
+    assert order(rows) == ["web:lead", "web:a"]
+
+
+def test_a_pinned_leader_lifts_the_whole_squad() -> None:
+    rows = (
+        '[{thread: "web:x"}, {thread: "web:b"}, {thread: "web:lead", pinned: true},'
+        ' {thread: "web:a"}]'
+    )
+    assert order(rows) == ["web:lead", "web:a", "web:b", "web:x"]
+
+
+def test_a_pinned_member_does_not_lift_its_squad() -> None:
+    rows = (
+        '[{thread: "web:x"}, {thread: "web:b", pinned: true}, {thread: "web:lead"},'
+        ' {thread: "web:a"}]'
+    )
+    assert order(rows) == ["web:x", "web:lead", "web:a", "web:b"]
+
+
+def test_sorting_leaves_the_sessions_as_they_were() -> None:
+    rows = '[{thread: "web:x"}, {thread: "web:lead", pinned: true}]'
+    both = (
+        f"((r) => [sidebarOrder(r, {SQUADS}).length, r.map((s) => s.thread)])({rows})"
+    )
+    assert call(both) == [2, ["web:x", "web:lead"]]
+
+
+def test_a_move_out_of_a_squad_removes_a_member_or_asks_its_leader() -> None:
+    assert move("web:a", {"out": True}) == {
+        "path": "remove",
+        "body": {"squad": "site", "session": "web:a"},
+    }
+    assert move("web:shop", {"out": True}) == {"leaderLeaves": call(f"{SHOP}")}
+    asked = move("web:lead", {"out": True})
+    assert asked == {"leaderLeaves": call(f"{SITE}")}
+    assert move("web:x", {"out": True}) is None
+
+
+def test_a_move_onto_a_squad_adds_and_onto_its_own_squad_does_nothing() -> None:
+    assert move("web:x", {"squad": "site"}) == {
+        "path": "add",
+        "body": {"squad": "site", "session": "web:x"},
+    }
+    assert move("web:a", {"squad": "site"}) is None
+    assert move("web:a", {"thread": "web:b"}) is None
+    assert move("web:x", {"thread": "web:a"}) == {
+        "path": "add",
+        "body": {"squad": "site", "session": "web:x"},
+    }
+
+
+def test_a_move_onto_a_lone_chat_makes_a_squad_led_by_it() -> None:
+    assert move("web:x", {"thread": "web:y"}) == {
+        "path": "create",
+        "body": {"leader": "web:y", "member": "web:x"},
+    }
+    assert move("web:x", {"thread": "web:x"}) is None
+
+
+def test_a_member_dropped_on_a_lone_chat_goes_to_the_service_to_refuse() -> None:
+    assert move("web:a", {"thread": "web:y"}) == {
+        "path": "create",
+        "body": {"leader": "web:y", "member": "web:a"},
+    }

@@ -2,47 +2,85 @@
 const CHANNEL_NAMES = {imessage: "iMessage", cli: "Terminal"};
 const PIN_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
   'd="M7 3h6l-.5 5 2.5 3v1.5H5V11l2.5-3zM10 12.5V18"/></svg>';
+const MORE_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" ' +
+  'r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>';
+const PLUS_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
+  'd="M10 4v12M4 10h12"/></svg>';
 
 /* rows are kept and updated in place: a replaced or moved one would lose its
    focus and cut its ripple off */
-const rowOf = {};  /* thread -> its <li> */
+const rowOf = {};   /* thread -> its <li> */
+const headOf = {};  /* squad name -> its header <li> */
 
 function chatRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
   open.append(span("name"), span("when"), span("snippet"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
-  const pin = make("button", "pin"); pin.type = "button";
-  pin.innerHTML = PIN_ICON;
-  pin.onclick = () => togglePin(li.dataset.thread);
   const x = make("button", "kill", "\u00d7"); x.type = "button";
   x.onclick = () => delBuf(li.dataset.thread);
-  li.dataset.thread = thread; li.append(open, x, pin); return li;
+  const pin = make("button", "pin"); pin.type = "button"; pin.innerHTML = PIN_ICON;
+  pin.onclick = () => togglePin(li.dataset.thread);
+  const more = make("button", "more"); more.type = "button"; more.innerHTML = MORE_ICON;
+  more.onclick = () => openRowMenu(li.dataset.thread, more);
+  const acts = make("div", "acts"); acts.append(x, pin, more);
+  li.dataset.thread = thread; li.append(open, acts); return li;
+}
+
+/* a squad's header: its name, then its new-session and delete-squad controls */
+function squadRow(name){
+  const li = make("li", "squad"), acts = make("div", "acts");
+  const add = make("button", "add"); add.type = "button"; add.innerHTML = PLUS_ICON;
+  const del = make("button", "kill", "\u00d7"); del.type = "button";
+  add.title = "New session in " + name; del.title = "Delete squad " + name;
+  add.setAttribute("aria-label", add.title); del.setAttribute("aria-label", del.title);
+  add.onclick = () => newInSquad(li.dataset.squad);
+  del.onclick = () => deleteSquad(li.dataset.squad);
+  acts.append(add, del);
+  li.dataset.squad = name; li.append(span("squad-name", name), acts); return li;
+}
+
+function renderRow(s, squad){
+  const li = rowOf[s.thread] ||= chatRow(s.thread), [open, acts] = li.children;
+  const [x, pin, more] = acts.children;
+  const title = threadTitle(s.thread), here = s.thread === state.current;
+  const snip = snippets[s.thread], isNew = unread.has(s.thread);
+  const member = !!squad && squad.leader !== s.thread;
+  const role = squad ? (member ? "Squad member" : "Squad leader") : "";
+  const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
+  const sub = [channel, snip && plainSnippet(snip)].filter(Boolean).join(": ");
+  li.classList.toggle("unread", isNew); open.classList.toggle("on", here);
+  li.classList.toggle("member", member); li.draggable = !s.draft;
+  if (here) open.setAttribute("aria-current", "true");
+  else open.removeAttribute("aria-current");
+  open.title = s.channel === "web" ? title : s.thread;
+  [title, s.draft ? "" : ago(s.last, Date.now()), sub,
+    [isNew ? "New messages" : "", role].filter(Boolean).join(". ")]
+    .forEach((text, i) => { open.children[i].textContent = text; });
+  x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
+  x.setAttribute("aria-label", x.title);
+  /* a squad's members are not pinned on their own: their own pin waits for them */
+  li.classList.toggle("pinned", !!s.pinned && !member);
+  pin.hidden = !s.last || member;  /* no time yet: nothing stored for the server */
+  pin.title = (s.pinned ? "Unpin " : "Pin ") + title;
+  pin.setAttribute("aria-label", pin.title);
+  more.hidden = !!s.draft; more.title = "Move " + title;
+  more.setAttribute("aria-label", more.title);
+  return li;
 }
 
 function renderBuffers(){
-  const rows = sidebarOrder(state.sessions).map((s) => {
-    const li = rowOf[s.thread] ||= chatRow(s.thread), [open, x, pin] = li.children;
-    const title = threadTitle(s.thread), here = s.thread === state.current;
-    const snip = snippets[s.thread], isNew = unread.has(s.thread);
-    const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
-    const sub = [channel, snip && plainSnippet(snip)].filter(Boolean).join(": ");
-    li.classList.toggle("unread", isNew); open.classList.toggle("on", here);
-    if (here) open.setAttribute("aria-current", "true");
-    else open.removeAttribute("aria-current");
-    open.title = s.channel === "web" ? title : s.thread;
-    [title, s.draft ? "" : ago(s.last, Date.now()), sub, isNew ? "New messages" : ""]
-      .forEach((text, i) => { open.children[i].textContent = text; });
-    x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
-    x.setAttribute("aria-label", x.title);
-    li.classList.toggle("pinned", !!s.pinned);
-    pin.hidden = !s.last;  /* no time yet: nothing stored for the server to pin */
-    pin.title = (s.pinned ? "Unpin " : "Pin ") + title;
-    pin.setAttribute("aria-label", pin.title);
-    return li;
-  });
+  const rows = [];
+  let home;  /* the squad the row before was in */
+  for (const s of sidebarOrder(state.sessions, state.squads)){
+    const squad = squadOf(state.squads, s.thread);
+    if (squad && squad !== home) rows.push(headOf[squad.name] ||= squadRow(squad.name));
+    home = squad; rows.push(renderRow(s, squad));
+  }
   const list = el("buflist");
   [...list.children].filter((li) => !rows.includes(li)).forEach((li) => {
-    li.remove(); delete rowOf[li.dataset.thread];
+    li.remove();
+    if (li.classList.contains("squad")) delete headOf[li.dataset.squad];
+    else delete rowOf[li.dataset.thread];
   });
   if (rows.some((li, i) => list.children[i] !== li)){
     const focused = document.activeElement;  /* moving its row would drop focus */
@@ -65,18 +103,37 @@ function showPin(tk, pinned){
 }
 
 async function delBuf(tk){
+  const home = squadOf(state.squads, tk);
+  if (home?.leader === tk && home.members.length) return leaderOut(home, true);
   if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`,
     "Everything said in this chat is erased. This can't be undone.", "Delete")) return;
+  await eraseChat(tk);
+}
+
+/* the server deletes the chat, then the page drops it; false when refused */
+async function eraseChat(tk){
   const reason = await postJSON("/delete", {thread: tk});
-  if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return; }
+  if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return false; }
+  forgetChat(tk); await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
+  return true;
+}
+
+/* the page's copy of a chat the server has deleted: its state and its row */
+function forgetChat(tk){
   unread.delete(tk); delete ephemeral[tk]; delete pending[tk];
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
   if (state.current === tk) switchTo("web:main");
-  await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
 }
 
-async function loadSessions(){
-  const rows = await getJSON("/sessions") || [...state.sessions];
+/* one refresh at a time, so an older answer can't land after a newer one */
+let sessionsLoad = Promise.resolve();
+const loadSessions = () => sessionsLoad = sessionsLoad.then(fetchSessions, fetchSessions);
+
+/* the chats and the squads; a failed fetch keeps what the sidebar showed */
+async function fetchSessions(){
+  const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
+  if (squads){ state.squads = squads.squads; state.models = squads.models; }
+  const rows = fetched || [...state.sessions];
   if (!rows.some((s) => s.thread === "web:main"))
     rows.push({thread: "web:main", channel: "web", model: null, count: 0});
   /* a new chat lives client-side until its first turn stores it */
@@ -108,4 +165,8 @@ function nameDraft(text){
 const closeDrawer = () => document.body.classList.remove("drawer");
 el("menu").onclick = () => document.body.classList.add("drawer");
 el("scrim").onclick = closeDrawer;
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+/* a dialog or menu open over the drawer takes its own Escape */
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !document.querySelector("dialog[open], :popover-open"))
+    closeDrawer();
+});

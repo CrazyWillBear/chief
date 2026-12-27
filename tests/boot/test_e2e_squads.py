@@ -1,0 +1,484 @@
+"""Browser e2e for squads in the sidebar (#442): drags, the take-out zone, the row
+menu and the dialogs, through Chromium against a real daemon. Only the LLM is
+stubbed. Opt-in: marked ``browser`` like the cockpit tests.
+"""
+
+import re
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+from playwright.async_api import Browser, Locator, Page, async_playwright, expect
+
+from chief.boot.app import App, build_app
+from chief.config import Config
+from chief.persistence.squads import SquadStore
+from tests.boot.browser import PASSWORD, free_port, login, wait_served
+from tests.fakes import FakeProvider
+
+pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+
+
+@pytest.fixture
+async def live(tmp_path: Path, sock_path: Path) -> AsyncIterator[tuple[App, str]]:
+    """A live daemon serving the web UI on localhost. Yields (app, base_url)."""
+    port = free_port()
+    config = Config(
+        models={"default": "test-model"},
+        db_path=tmp_path / "chief.db",
+        socket_path=sock_path,
+        web_password=PASSWORD,
+        web_host="127.0.0.1",
+        web_port=port,
+    )
+    app = await build_app(config, provider=FakeProvider([]))
+    await app.start()
+    base_url = f"http://127.0.0.1:{port}"
+    await wait_served(base_url)
+    try:
+        yield app, base_url
+    finally:
+        await app.stop()
+
+
+@pytest.fixture
+async def browser() -> AsyncIterator[Browser]:
+    async with async_playwright() as pw:
+        chromium = await pw.chromium.launch()
+        try:
+            yield chromium
+        finally:
+            await chromium.close()
+
+
+async def signed_in(
+    browser: Browser, base_url: str, width: int = 1280, height: int = 800
+) -> Page:
+    page = await browser.new_page(viewport={"width": width, "height": height})
+    await login(page, base_url)
+    return page
+
+
+async def _seed(app: App, *threads: str) -> None:
+    for thread in threads:
+        await app.store.ensure_session(thread, "web")
+
+
+def _squads(app: App) -> SquadStore:
+    return SquadStore(app.store._factory)
+
+
+async def _crew(
+    app: App,
+    *,
+    made: bool = False,
+    member: tuple[str, bool] | None = ("web:alpha", False),
+) -> None:
+    """Store the squad crew, led by beta, with alpha as its member by default."""
+    await _squads(app).insert("crew", "web:beta", made=made, member=member)
+
+
+def _row(page: Page, title: str) -> Locator:
+    return page.locator("#buflist li", has_text=title).first
+
+
+def _squad(page: Page, name: str) -> Locator:
+    return page.locator("#buflist li.squad", has_text=name)
+
+
+async def _open_menu(page: Page, title: str) -> Locator:
+    """Open a row's menu from its ⋯ button; returns the menu."""
+    await _row(page, title).locator(".more").click()
+    menu = page.locator("#rowmenu")
+    await expect(menu).to_be_visible()
+    return menu
+
+
+async def _drop_on_take_out(page: Page, source: Locator) -> None:
+    """Drag a row onto the take-out zone by hand: the zone shows only once a drag
+    has started, so a drag_to aimed at it would find nothing to aim at."""
+    zone = page.locator("#dragout")
+    start = await source.bounding_box()
+    assert start
+    await page.mouse.move(start["x"] + 20, start["y"] + 10)
+    await page.mouse.down()
+    await page.mouse.move(start["x"] + 30, start["y"] + 20, steps=4)
+    await expect(zone).to_be_visible()
+    box = await zone.bounding_box()
+    assert box
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    await page.mouse.move(x, y, steps=8)
+    await page.mouse.up()
+
+
+async def test_dragging_a_chat_onto_another_makes_a_squad_led_by_the_one_dropped_on(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").drag_to(_row(page, "beta"))
+
+    header = page.locator("#buflist li.squad")
+    await expect(header).to_have_count(1)
+    [squad] = await _squads(app).all()
+    assert (squad.leader, list(squad.members)) == ("web:beta", ["web:alpha"])
+    await expect(header).to_contain_text(squad.name)
+
+
+async def test_dropping_a_chat_on_a_squads_header_adds_it_under_the_leader(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _row(page, "gamma").drag_to(_squad(page, "crew"))
+
+    await expect(page.locator("#buflist li.member")).to_have_count(2)
+    [squad] = await _squads(app).all()
+    assert list(squad.members) == ["web:alpha", "web:gamma"]
+    threads = await page.locator("#buflist li[data-thread]").evaluate_all(
+        "(rows) => rows.map((li) => li.dataset.thread)"
+    )
+    squad_rows = [t for t in threads if t != "web:main"]
+    assert squad_rows == ["web:beta", "web:alpha", "web:gamma"]
+
+
+async def test_dropping_a_member_on_the_take_out_zone_takes_it_out(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _drop_on_take_out(page, _row(page, "alpha"))
+
+    # a squad with no member left is dissolved: beta is a plain chat again
+    await expect(_squad(page, "crew")).to_have_count(0)
+    assert await _squads(app).all() == []
+    await expect(_row(page, "beta")).to_be_visible()
+
+
+async def test_dragging_the_leader_out_asks_who_leads_the_rest(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _drop_on_take_out(page, _row(page, "beta"))
+
+    dialog = page.locator("#squad-ask")
+    await expect(dialog).to_be_visible()
+    await expect(page.locator("#sq-title")).to_contain_text("beta")
+    await dialog.locator("#sq-ok").click()  # the default: promote the first member
+
+    await expect(dialog).not_to_be_visible()
+    await expect(_row(page, "alpha").locator(".sr")).to_contain_text("Squad leader")
+    [squad] = await _squads(app).all()
+    assert (squad.leader, list(squad.members)) == ("web:alpha", [])
+
+
+async def test_a_leader_with_no_one_else_is_asked_without_a_promotion(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:beta")
+    await _crew(app, member=None)
+    page = await signed_in(browser, base_url)
+    await _drop_on_take_out(page, _row(page, "beta"))
+
+    dialog = page.locator("#squad-ask")
+    await expect(dialog).to_be_visible()
+    await expect(dialog.locator("input[value=promote]")).to_be_disabled()
+    await expect(dialog.locator("input[value=create]")).to_be_checked()
+    await dialog.get_by_label("Name").fill("lead2")
+    await dialog.locator("#sq-ok").click()
+
+    await expect(dialog).not_to_be_visible()
+    await expect(_row(page, "lead2").locator(".sr")).to_contain_text("Squad leader")
+    [squad] = await _squads(app).all()
+    assert (squad.leader, list(squad.members)) == ("web:lead2", [])
+
+
+async def test_a_leader_can_be_replaced_by_a_new_session_with_no_model_or_effort(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _drop_on_take_out(page, _row(page, "beta"))
+
+    dialog = page.locator("#squad-ask")
+    await expect(dialog).to_be_visible()
+    await dialog.locator("input[value=create]").check()
+    await dialog.get_by_label("Name").fill("lead2")
+    await dialog.locator("#sq-ok").click()
+
+    await expect(dialog).not_to_be_visible()
+    await expect(_row(page, "lead2").locator(".sr")).to_contain_text("Squad leader")
+    [squad] = await _squads(app).all()
+    assert (squad.leader, list(squad.members)) == ("web:lead2", ["web:alpha"])
+    await expect(_row(page, "beta")).to_be_visible()
+
+
+async def test_cancelling_a_squad_dialog_changes_nothing_even_after_an_ok(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    dialog = page.locator("#squad-ask")
+
+    await _squad(page, "crew").locator(".add").click()
+    await dialog.get_by_label("Name").fill("delta")
+    await dialog.locator("#sq-ok").click()
+    await expect(page.locator("#buflist li.member", has_text="delta")).to_have_count(1)
+
+    await _squad(page, "crew").locator(".kill").click()
+    await expect(dialog).to_be_visible()
+    await dialog.locator("#sq-cancel").click()
+    await expect(dialog).not_to_be_visible()
+    assert [s.name for s in await _squads(app).all()] == ["crew"]
+
+    await _squad(page, "crew").locator(".kill").click()
+    await expect(dialog).to_be_visible()
+    await page.keyboard.press("Escape")
+    await expect(dialog).not_to_be_visible()
+    assert [s.name for s in await _squads(app).all()] == ["crew"]
+    await expect(_squad(page, "crew")).to_have_count(1)
+
+
+async def test_deleting_a_leader_with_members_asks_who_leads_the_rest(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, made=True)
+    page = await signed_in(browser, base_url)
+    await _row(page, "beta").locator(".kill").click()
+
+    dialog = page.locator("#squad-ask")
+    await expect(dialog).to_be_visible()
+    await dialog.get_by_label("Delete the squad").check()
+    await dialog.locator("#sq-ok").click()
+
+    await expect(_row(page, "beta")).to_have_count(0)
+    assert await _squads(app).all() == []
+    await expect(_row(page, "alpha")).to_be_visible()
+
+
+async def test_deleting_a_squad_keeps_its_chats_unless_the_box_is_ticked(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, made=True, member=("web:alpha", True))
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".kill").click()
+
+    dialog = page.locator("#squad-ask")
+    await expect(dialog).to_be_visible()
+    await expect(
+        dialog.get_by_label("Delete the chats made for this squad")
+    ).not_to_be_checked()
+    await dialog.locator("#sq-ok").click()
+
+    await expect(page.locator("#buflist li.squad")).to_have_count(0)
+    assert await _squads(app).all() == []
+    await expect(_row(page, "beta")).to_be_visible()
+    await expect(_row(page, "alpha")).to_be_visible()
+
+
+async def test_deleting_a_squad_with_the_box_ticked_deletes_the_chats_made_for_it(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, made=True, member=("web:alpha", True))
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".kill").click()
+
+    dialog = page.locator("#squad-ask")
+    await dialog.get_by_label("Delete the chats made for this squad").check()
+    await dialog.locator("#sq-ok").click()
+
+    await expect(_row(page, "beta")).to_have_count(0)
+    await expect(_row(page, "alpha")).to_have_count(0)
+    assert await _squads(app).all() == []
+
+
+async def test_new_session_in_a_squad_asks_for_its_name_model_and_effort(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, member=None)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".add").click()
+
+    dialog = page.locator("#squad-ask")
+    await expect(dialog).to_be_visible()
+    await dialog.get_by_label("Name").fill("delta")
+    await dialog.get_by_label("Model").fill("test-model")
+    await dialog.get_by_label("Effort").fill("low")
+    await dialog.locator("#sq-ok").click()
+
+    await expect(page.locator("#buflist li.member", has_text="delta")).to_have_count(1)
+    [squad] = await _squads(app).all()
+    assert list(squad.members) == ["web:delta"]
+
+
+async def test_a_new_session_cannot_take_the_name_of_an_existing_chat(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, member=None)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".add").click()
+
+    dialog = page.locator("#squad-ask")
+    await expect(dialog).to_be_visible()
+    await dialog.get_by_label("Name").fill("alpha")
+    await dialog.locator("#sq-ok").click()
+
+    await expect(dialog).to_be_visible()
+    message = await dialog.get_by_label("Name").evaluate("(e) => e.validationMessage")
+    assert message
+    assert [s.name for s in await _squads(app).all()] == ["crew"]
+
+
+async def _tab_to(page: Page, target: Locator) -> None:
+    """Press Tab until ``target`` has focus; bounded, so a miss fails, not hangs."""
+    for _ in range(10):
+        if await target.evaluate("(el) => el === document.activeElement"):
+            return
+        await page.keyboard.press("Tab")
+    raise AssertionError(f"Tab never reached {target}")
+
+
+async def _choose(page: Page, title: str, label: str, *, keyboard: bool) -> None:
+    """Pick a row's menu item by its label: with the mouse, or from the keyboard alone
+    (Tab to the row's ⋯, Enter to open it, Tab to the item, Enter to take it)."""
+    if not keyboard:
+        menu = await _open_menu(page, title)
+        await menu.get_by_role("button", name=label).click()
+        return
+    await _row(page, title).locator(".open").focus()
+    await _tab_to(page, _row(page, title).locator(".more"))
+    await page.keyboard.press("Enter")
+    await _tab_to(page, page.locator("#rowmenu").get_by_role("button", name=label))
+    await page.keyboard.press("Enter")
+
+
+@pytest.mark.parametrize("keyboard", [False, True], ids=["mouse", "keyboard"])
+async def test_the_row_menu_makes_each_move_a_drag_makes(
+    live: tuple[App, str], browser: Browser, keyboard: bool
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+
+    await _choose(page, "gamma", "Add to crew", keyboard=keyboard)
+    await expect(page.locator("#buflist li.member", has_text="gamma")).to_have_count(1)
+    [crew] = await _squads(app).all()
+    assert list(crew.members) == ["web:alpha", "web:gamma"]
+
+    await _choose(page, "alpha", "Take out of crew", keyboard=keyboard)
+    await expect(_row(page, "alpha")).not_to_have_class(re.compile("member"))
+    [crew] = await _squads(app).all()
+    assert list(crew.members) == ["web:gamma"]
+
+    await _choose(page, "alpha", "Join a new squad led by Main", keyboard=keyboard)
+    await expect(page.locator("#buflist li.squad")).to_have_count(2)
+    squads = {s.leader: list(s.members) for s in await _squads(app).all()}
+    assert squads == {"web:beta": ["web:gamma"], "web:main": ["web:alpha"]}
+
+
+async def test_a_squad_change_from_another_client_shows_without_a_reload(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    watcher = await signed_in(browser, base_url)
+    await expect(watcher.locator("#conn-label")).to_have_text("Connected")
+    await watcher.evaluate("() => { window.loadedOnce = true; }")
+
+    sender = await signed_in(browser, base_url)
+    await sender.locator("#input").fill("/squad add crew gamma")
+    await sender.locator("#sendbtn").click()
+
+    gamma = watcher.locator("#buflist li.member", has_text="gamma")
+    await expect(gamma).to_have_count(1)
+    assert await watcher.evaluate("() => window.loadedOnce === true")
+    [crew] = await _squads(app).all()
+    assert list(crew.members) == ["web:alpha", "web:gamma"]
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_the_row_menu_stays_inside_the_window_on_a_low_row(
+    live: tuple[App, str], browser: Browser, width: int
+) -> None:
+    app, base_url = live
+    await _seed(app, *(f"web:chat{n}" for n in range(12)))
+    page = await signed_in(browser, base_url, width=width, height=500)
+    if width < 760:
+        await page.locator("#menu").click()
+        await expect(page.locator("#buffers")).to_be_visible()
+
+    await page.locator("#buflist li").last.locator(".more").click()
+    menu = page.locator("#rowmenu")
+    await expect(menu).to_be_visible()
+    box = await menu.bounding_box()
+    view = page.viewport_size
+    assert box
+    assert view
+    assert box["x"] >= 0
+    assert box["y"] >= 0
+    assert box["x"] + box["width"] <= view["width"]
+    assert box["y"] + box["height"] <= view["height"]
+
+
+async def test_the_main_chat_cannot_be_a_member_and_the_refusal_is_shown(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    await _row(page, "Main").drag_to(_row(page, "alpha"))
+
+    toast = page.locator("#toast")
+    await expect(toast).to_be_visible()
+    await expect(toast).to_have_class("bad")
+    await expect(toast).to_contain_text("can't be a member")
+    assert await _squads(app).all() == []
+
+
+async def test_at_phone_width_a_refusal_shows_above_the_drawer(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url, width=390)
+    await page.locator("#menu").click()
+    await expect(page.locator("#buffers")).to_be_visible()
+
+    menu = await _open_menu(page, "Main")
+    await menu.get_by_role("button", name="Join a new squad led by alpha").click()
+
+    toast = page.locator("#toast")
+    await expect(toast).to_be_visible()
+    await expect(page.locator("#buffers")).not_to_be_visible()  # drawer has slid away
+    box = await toast.bounding_box()
+    assert box
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    on_top = await page.evaluate(
+        "([x, y]) => !!document.elementFromPoint(x, y)?.closest('#toast')", [x, y]
+    )
+    assert on_top

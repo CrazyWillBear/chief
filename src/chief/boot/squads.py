@@ -1,7 +1,9 @@
-"""Boot phase for squads: the service, its tool, and ``/squad``."""
+"""Boot phase for squads: the service, its tool, ``/squad`` and the web routes."""
 
 import logging
 from functools import partial
+
+from starlette.routing import Route
 
 from chief.approvals import ApprovalBroker
 from chief.boot.wiring import Core
@@ -18,6 +20,7 @@ from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
 from chief.squads.text import short_name
 from chief.squads.tools import register_squad_tool
+from chief.web.squad_routes import build_squad_routes
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +35,7 @@ def build_squads(
     primary: str,
     model_aliases: frozenset[str],
     approvals: ApprovalBroker,
-) -> SquadCommand:
+) -> tuple[SquadCommand, list[Route]]:
     """Build the squad service, attach it to the manager, and give agents the tool.
 
     A member's approval cards show in its leader's thread from here on, and its
@@ -49,7 +52,7 @@ def build_squads(
         approvals: The open approval cards, which the tool's cards join.
 
     Returns:
-        The ``/squad`` command over the service.
+        The ``/squad`` command over the service, and the web sidebar's routes.
 
     Raises:
         ValueError: If the core has no approval-card path; the tool's risky
@@ -64,7 +67,10 @@ def build_squads(
         raise ValueError(
             "the squad tool needs the approval-card path, which is not wired"
         )
-    store = SquadStore(factory)
+    # Every open page reloads its squads on this: a write, or a session deleted
+    # under one, changes what the sidebar shows.
+    changed = partial(core.hub.broadcast, {"type": "squads"})
+    store = SquadStore(factory, changed)
 
     async def place(thread_key: str) -> Elsewhere | None:
         squad = squad_of(await store.all(), thread_key)
@@ -100,4 +106,6 @@ def build_squads(
         hooks, timeout = core.hooks.covers(), config.hooks_timeout_seconds
         return await covered(hooks, thread_key, timeout, logger)
 
-    return SquadCommand(service, carded_less)
+    core.manager.set_on_wipe(lambda _: changed())
+    routes = build_squad_routes(service, model_aliases)
+    return SquadCommand(service, carded_less), routes

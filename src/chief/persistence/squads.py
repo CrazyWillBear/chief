@@ -3,6 +3,7 @@
 Storage only: who may lead or join is decided in ``chief.squads.service``.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, exists, literal_column, select, update
@@ -67,13 +68,19 @@ async def leave(db: AsyncSession, thread_key: str) -> None:
 class SquadStore:
     """Reads and writes squads, one commit per operation."""
 
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        changed: Callable[[], None] = lambda: None,
+    ) -> None:
         """Bind the store to a session factory.
 
         Args:
             session_factory: Opens one database session per operation.
+            changed: Called after each write has committed.
         """
         self._factory = session_factory
+        self._changed = changed
 
     async def all(self) -> list[Squad]:
         """List every squad with its members, oldest squad first."""
@@ -95,22 +102,39 @@ class SquadStore:
                     squad.members[member.thread_key] = member.made
         return list(squads.values())
 
-    async def insert(self, name: str, leader: str, made: bool) -> Squad:
-        """Create a squad with no members.
+    async def insert(
+        self, name: str, leader: str, made: bool, member: tuple[str, bool] | None = None
+    ) -> Squad:
+        """Create a squad, and optionally put one session in it, in one commit.
 
         Args:
             name: Its name.
             leader: The leading thread's key.
             made: Whether the leader's session was created for it.
+            member: A session to join it, as (thread key, whether it was made
+                for the squad).
 
         Returns:
             The new squad.
         """
+        members: dict[str, bool] = {}
         async with self._factory() as db:
             row = SquadRow(name=name, leader=leader, leader_made=made)
             db.add(row)
+            await db.flush()
+            if member is not None:
+                thread_key, member_made = member
+                db.add(
+                    SquadMemberRow(
+                        thread_key=thread_key, squad_id=row.id, made=member_made
+                    )
+                )
+                members[thread_key] = member_made
             await db.commit()
-            return _squad(row)
+            squad = _squad(row)
+        self._changed()
+        squad.members.update(members)
+        return squad
 
     async def add_member(self, squad_id: int, thread_key: str, made: bool) -> None:
         """Add a thread to a squad.
@@ -123,6 +147,7 @@ class SquadStore:
         async with self._factory() as db:
             db.add(SquadMemberRow(thread_key=thread_key, squad_id=squad_id, made=made))
             await db.commit()
+        self._changed()
 
     async def remove(self, thread_key: str) -> None:
         """Take a thread out of its squad (see :func:`leave`).
@@ -133,6 +158,7 @@ class SquadStore:
         async with self._factory() as db:
             await leave(db, thread_key)
             await db.commit()
+        self._changed()
 
     async def rename(self, squad_id: int, name: str) -> None:
         """Rename a squad.
@@ -146,6 +172,7 @@ class SquadStore:
                 update(SquadRow).where(SquadRow.id == squad_id).values(name=name)
             )
             await db.commit()
+        self._changed()
 
     async def set_leader(
         self, squad: Squad, leader: str, made: bool, demote: bool
@@ -176,6 +203,7 @@ class SquadStore:
                 .values(leader=leader, leader_made=made)
             )
             await db.commit()
+        self._changed()
 
     async def delete(self, squad_id: int) -> None:
         """Delete a squad and its member rows; the sessions stay.
@@ -189,3 +217,4 @@ class SquadStore:
             )
             await db.execute(delete(SquadRow).where(SquadRow.id == squad_id))
             await db.commit()
+        self._changed()

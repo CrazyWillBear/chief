@@ -1,8 +1,45 @@
 
+/* the squad a session leads or belongs to, or undefined */
+const squadOf = (squads, tk) =>
+  squads.find((g) => g.leader === tk || g.members.includes(tk));
+
 /* the sidebar's order, top down: pinned chats lead, and each group keeps the
-   order it came in. state.sessions stays newest first, so unpinning is exact */
-const sidebarOrder = (sessions) =>
-  [...sessions].sort((a, b) => !!b.pinned - !!a.pinned);
+   order it came in. state.sessions stays newest first, so unpinning is exact.
+   A squad is one unit: its leader, then its members in join order, placed where
+   its newest session sits. Only a pinned leader lifts it; a member's pin is idle */
+const sidebarOrder = (sessions, squads = []) => {
+  const byThread = new Map(sessions.map((s) => [s.thread, s]));
+  const units = [], placed = new Set();
+  for (const s of sessions){
+    const squad = squadOf(squads, s.thread);
+    if (!squad){ units.push({pinned: !!s.pinned, rows: [s]}); continue; }
+    if (placed.has(squad)) continue;
+    placed.add(squad);
+    const rows = [squad.leader, ...squad.members]
+      .map((tk) => byThread.get(tk)).filter(Boolean);
+    units.push({pinned: !!byThread.get(squad.leader)?.pinned, rows});
+  }
+  return units.sort((a, b) => b.pinned - a.pinned).flatMap((u) => u.rows);
+};
+
+/* the request a drop makes, or null when nothing changes. `to` is {out: true} for
+   the take-out zone, else {thread} for a row, or {squad} for a squad's header.
+   A leader leaving a squad that has members needs a choice: {leaderLeaves}. */
+function squadMove(squads, from, to){
+  const home = squadOf(squads, from);
+  if (to.out){
+    if (!home) return null;
+    if (home.leader === from) return {leaderLeaves: home};
+    return {path: "remove", body: {squad: home.name, session: from}};
+  }
+  if (to.thread === from) return null;
+  const into = to.squad ?? squadOf(squads, to.thread)?.name;
+  if (into === undefined){
+    return {path: "create", body: {leader: to.thread, member: from}};
+  }
+  if (home?.name === into) return null;
+  return {path: "add", body: {squad: into, session: from}};
+}
 
 /* mirrors /delete: web scratch chats only, never the primary */
 const deletable = (s) => s.channel === "web" && s.thread !== "web:main";

@@ -124,6 +124,8 @@ function connect(tk){
     "/events" + (draft ? "" : "?thread=" + encodeURIComponent(tk)));
   src.onopen = () => {
     if (src !== es) return;
+    /* a reconnect may have missed squad and chat changes: refetch the sidebar */
+    if (el("conn").className === "down") loadSessions();
     setConn("live", "Connected"); lastFrame = Date.now();
     if (draft) return;
     /* the server replays every open card, so one answered meanwhile goes */
@@ -164,6 +166,7 @@ function openThread(tk){
 
 function onFrame(f){
   lastFrame = Date.now();
+  if (f.type === "squads"){ loadSessions(); return; }
   if (f.type === "tick") bumpThread(f.thread, f.preview);
   if (f.type === "pin"){ showPin(f.thread, f.pinned); return; }
   if (f.thread !== state.current) return;

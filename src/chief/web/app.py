@@ -1,6 +1,6 @@
 """The web UI's ASGI app: login, chat, sessions, SSE stream, monitor list."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -51,6 +51,7 @@ def build_web_app(
     owner_handles: tuple[str, ...],
     oauth: OAuthBroker | None = None,
     shell_problem: str | None = None,
+    squad_routes: Sequence[Route] = (),
 ) -> Starlette:
     """Assemble the routes around the shared core services.
 
@@ -77,6 +78,7 @@ def build_web_app(
             on; omitted when there is no broker.
         shell_problem: Why the shell is unsandboxed (None = sandboxed); shown
             in the sidebar's boot check.
+        squad_routes: The sidebar's squad routes, behind the owner login.
 
     Returns:
         The ASGI app.
@@ -202,6 +204,7 @@ def build_web_app(
                     *build_live_routes(hub, approvals, busy),
                     *build_policy_routes(store, channel_defaults, adapter.name),
                     *build_status_routes(monitors, shell_problem),
+                    *squad_routes,
                 ]
             ),
             *(build_oauth_routes(oauth) if oauth is not None else []),

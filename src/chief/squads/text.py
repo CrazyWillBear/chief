@@ -176,3 +176,9 @@ def summary(squad: Squad, old_leader: str) -> str:
         f"Members: {_listed(list(squad.members))}\n"
         f"The leader before you, {_listed([old_leader])}, {fate}."
     )
+
+
+def kept_notice(kept: list[str]) -> str:
+    """Tell the owner which chats a squad's delete kept, as they were busy."""
+    names = ", ".join(short_name(key) for key in kept)
+    return f"Deleted the squad, but kept these, still working: {names}"
