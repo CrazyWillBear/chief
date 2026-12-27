@@ -122,6 +122,7 @@ class Session:
         member_slot: Callable[[], Awaitable[asyncio.Semaphore | None]] | None = None,
         stop_text: Callable[[], Awaitable[str | None]] | None = None,
         charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
+        on_activity: Callable[[], None] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -176,6 +177,8 @@ class Session:
                 senders of the mail that opened the turn; None charges none.
                 Asked at each call, so a session that joins or leaves is charged
                 from then on.
+            on_activity: Called whenever the session starts a turn, or starts or
+                ends a tool call, so a page showing it can be refreshed.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -211,6 +214,7 @@ class Session:
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
+        self._on_activity = on_activity or (lambda: None)
         self._session_started = False
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
@@ -478,6 +482,7 @@ class Session:
             await self._gate.enter_turn()
             self._inbox.open()
             try:
+                self._on_activity()
                 if on_begin is not None:
                     await on_begin()
                 messages = opening()
@@ -675,6 +680,7 @@ class Session:
 
         async def started(call: ToolCall) -> None:
             self.current_tool = call.name
+            self._on_activity()
             if inner is not None:
                 await inner(call)
 
@@ -685,6 +691,7 @@ class Session:
 
         async def ended(call: ToolCall, result: str) -> None:
             self.current_tool = None
+            self._on_activity()
             if inner is not None:
                 await inner(call, result)
 

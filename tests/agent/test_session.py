@@ -1375,3 +1375,22 @@ async def test_a_turns_calls_are_counted_once_each_in_the_monthly_budget(
     session = await manager.get_or_create("cli:t", "cli")
     await session.run_turn("hi", noop_delta, sender="owner")
     assert (await budget.status()).spent == 0.5
+
+
+async def test_activity_fires_as_a_turn_starts_and_around_each_tool(
+    store: MessageStore,
+) -> None:
+    async def quick() -> str:
+        return "done"
+
+    registry = ToolRegistry()
+    registry.register(Tool(ToolSpec(name="slow", description="", parameters={}), quick))
+    provider = FakeProvider([tool_turn("slow", {}), text_turn("ok")])
+    manager = make_manager(provider, store, registry=registry)
+    session = await manager.get_or_create("cli:t", "cli")
+    seen: list[tuple[str, str | None]] = []
+    manager.set_on_activity(lambda key: seen.append((key, session.current_tool)))
+
+    await session.run_turn("go", noop_delta, sender="owner")
+
+    assert seen == [("cli:t", None), ("cli:t", "slow"), ("cli:t", None)]

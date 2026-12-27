@@ -9,13 +9,14 @@ from typing import Any, cast
 import httpx
 from starlette.applications import Starlette
 
+from chief.adapters.base import SYSTEM, Message
 from chief.squads.seats import Deletion
 from chief.squads.service import SquadService
 from chief.web.squad_routes import build_squad_routes
 from tests.boot.test_app import web_cockpit
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, owner
-from tests.squads.test_squad_daemon import on_web, state
+from tests.squads.test_squad_daemon import on_web, squad_of_two, state
 from tests.squads.test_temporary_daemon import finish, provider_for, reported
 
 SQUAD_ROUTES = (
@@ -247,3 +248,32 @@ async def test_a_finished_session_is_listed_apart_and_still_opens(
         assert "count" in json.dumps(history)
         sent = await client.post("/send", json={"thread": "web:job", "text": "hello"})
         assert "has finished its job" in sent.text
+
+
+async def test_a_members_turn_and_post_send_the_page_frames_but_others_do_not(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "go post", [tool_turn("squad_post", {"text": "hi team"}), text_turn("posted")]
+    )
+    provider.route("hi team", [text_turn("read")])  # the leader reads the post
+    provider.route("solo", [text_turn("fine")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await app.store.ensure_session("web:solo", "web")
+        ticks, frames = Ticks(app), app.hub.listen()
+
+        # The owner's own text is refused in a member's thread; a system turn runs it.
+        await app.dispatcher.handle(Message("web", SYSTEM, "web:a", "go post"))
+        await ticks.wait("web:a")
+        seen = drained(frames)
+        assert {"type": "activity", "thread": "web:a"} in seen
+        assert {"type": "squads"} in seen
+
+        await app.dispatcher.handle(owner("web", "web:solo", "solo"))
+        await ticks.wait("web:solo")
+        assert not [
+            f
+            for f in drained(frames)
+            if f["type"] == "activity" and f["thread"] == "web:solo"
+        ]

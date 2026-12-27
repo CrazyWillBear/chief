@@ -55,7 +55,8 @@ class Rig:
         )
         self.place: Elsewhere | None = None
         self.told: list[tuple[str, str, str]] = []
-        self.cards.set_placer(self.placer, self.tell)
+        self.changed: list[str] = []
+        self.cards.set_placer(self.placer, self.tell, self.changed.append)
 
     async def placer(self, thread_key: str) -> Elsewhere | None:
         return self.place
@@ -124,7 +125,7 @@ async def test_a_card_answered_while_being_placed_is_not_shown_again(rig: Rig) -
         rig.approvals.answer(card.id, "yes")
         return led("web", "web:lead")
 
-    rig.cards.set_placer(answered_meanwhile, rig.tell)
+    rig.cards.set_placer(answered_meanwhile, rig.tell, rig.changed.append)
     await rig.cards.refresh()
     assert drain(lead) == []
     assert await card.future == Answer(Approval.ONCE)
@@ -273,7 +274,7 @@ async def test_the_leader_is_told_when_a_held_call_lapses(
     async def broken(channel: str, thread_key: str, text: str) -> None:
         raise RuntimeError("database is gone")
 
-    rig.cards.set_placer(rig.placer, broken)
+    rig.cards.set_placer(rig.placer, broken, rig.changed.append)
     await rig.cards.lapsed(card)
     assert "held call #1" in caplog.text
 
@@ -304,3 +305,19 @@ async def test_a_leader_escalates_a_members_call_into_its_proxys_thread(
     held = await rig.park("again?", notice="write_file: risky")
     await rig.cards.lapsed(held)
     assert rig.told[-1][:2] == ("web", "web:lead")
+
+
+async def test_a_card_tells_the_page_of_its_thread_when_shown_and_closed(
+    rig: Rig,
+) -> None:
+    rig.place = led("web", "web:lead")
+    card = await rig.park()
+    assert rig.changed == ["web:a"]
+    rig.cards.closed(card, "once")
+    assert rig.changed == ["web:a", "web:a"]
+
+
+async def test_a_held_card_tells_the_page_of_its_thread(rig: Rig) -> None:
+    rig.place = LEAD
+    await rig.park(notice="why: leak")
+    assert rig.changed == ["web:a"]
