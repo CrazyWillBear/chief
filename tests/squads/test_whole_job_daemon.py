@@ -184,6 +184,7 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
         assert first.models.count("v/two") == 1
         assert len(calls_with(first, MAIN_ASK)) == 2
         assert len(calls_with(first, IS_LEAD)) == 6
+        assert len(first.calls) == 12  # every call is one of the sessions above
         assert box.target.read_text() == "x"
         assert any(
             r.startswith("approved #1: write_file")
@@ -208,6 +209,7 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
         assert second.models.count("v/two") == 1  # resumed, then finished
         assert len(calls_with(second, MAIN_ASK)) == 1
         assert len(calls_with(second, IS_LEAD)) == 2
+        assert len(second.calls) == 4  # the researcher made no call after the restart
         assert await state(app) == {"site": (SITE_LEAD, [RESEARCHER])}
         store = SquadStore(app.store._factory)
         [squad] = await store.all()
@@ -285,6 +287,7 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         assert len(calls_with(first, A_MARK)) == 4
         assert len(calls_with(first, B_MARK)) == 1
         assert len(calls_with(first, IS_LEAD)) == 5
+        assert len(first.calls) == 10  # every call is one of the sessions above
         left = killed(instance, "dead")
         await app.peers.router.aclose()
 
@@ -338,8 +341,9 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         await ticks.wait(B, 2)  # the held turn ends, then the approval wakes B again
         await settled(app)
         assert box.target.read_text() == "x"
-        # b: resumed shell, merge reply, write, held reply, approval reply
+        # b: resumed shell, task update, merge reply, write, held reply, approval reply
         assert len(calls_with(second, B_MARK)) == 6
         # leader: done wake, risk notice (escalates), escalate result
         assert len(calls_with(second, IS_LEAD)) == 3
+        assert len(second.calls) == 9  # every call is one of the sessions above
         assert await state(app) == {"site": (LEAD, [A, B])}
