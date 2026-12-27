@@ -422,9 +422,11 @@ escalate. If the proxy no longer reaches only the owner (a handle taken out of
 **Held calls.** When a `pre_tool` hook asks for a card on a member's (or its subagent's)
 call, the gate parks the card with a notice, and `CardSurface` holds it (`Card.held`): the
 member reads why and that its leader was notified, and the leader gets a message from
-chief (`gate_held.py`) with the number, the call and the reason. The owner sees nothing, and
-no answer closes a held card, `/approve` and `yes N` included. The leader messages the
-member another way, or calls `squad` `escalate` with the number and an optional note.
+chief (`gate_held.py`) with the number, the call and the reason, and, for a call that
+asks for network access, that it does and the folder it would run in. The owner sees
+nothing, and no answer closes a held card, `/approve` and `yes N` included. The leader
+messages the member another way, or calls `squad` `escalate` with the number and an
+optional note.
 Escalating turns it into an ordinary card with the reason and note, under the same number;
 a yes runs the original arguments. **The leader never approves**: `escalate` can only put
 the question to the owner, and only the member's current leader may call it. The card's
