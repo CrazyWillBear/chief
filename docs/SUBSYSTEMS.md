@@ -1,4 +1,4 @@
-# SUBSYSTEMS — web, monitors, classifiers, subagents, peers
+# SUBSYSTEMS — web, monitors, classifiers, subagents, peers, squads
 
 The parts that sit beside the turn loop. For the loop itself see
 [LIFECYCLE.md](./LIFECYCLE.md); for the gate and approvals see
