@@ -9,12 +9,12 @@ so a restart loses nothing and a thread already overdue compacts on the first
 pass.
 """
 
-import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
 from chief.agent.compaction import CompactResult
 from chief.agent.manager import SessionManager
+from chief.periodic import Periodic
 from chief.persistence.settings import IdleState
 from chief.persistence.store import MessageStore
 
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 CHECK_SECONDS = 60.0
 
 
-class IdleCompactService:
+class IdleCompactService(Periodic):
     """Compacts each idle thread once, until its next turn."""
 
     def __init__(
@@ -44,27 +44,13 @@ class IdleCompactService:
                 off. Live: ``/idle-compact global`` sets it while running.
             check_seconds: How long the loop sleeps between passes.
         """
+        super().__init__(check_seconds)
         self._store = store
         self._manager = manager
         self.global_s = global_s
-        self._interval = check_seconds
-        self._task: asyncio.Task[None] | None = None
         # Threads whose current idle stretch (named by the turn it follows) has
         # failed to compact once; a second failure gives the stretch up.
         self._failed: dict[str, datetime] = {}
-
-    def start(self) -> None:
-        """Start the loop."""
-        self._task = asyncio.create_task(self._loop())
-
-    async def stop(self) -> None:
-        """Cancel the loop and wait for it to end."""
-        if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
 
     async def tick(self, now: datetime | None = None) -> None:
         """Compact every thread that is due, once each.
@@ -80,18 +66,6 @@ class IdleCompactService:
                 # The thread stays open and is looked at again next pass; the
                 # others must not wait on it.
                 logger.exception("idle compaction check of %s failed", state.thread_key)
-
-    async def _loop(self) -> None:
-        while True:
-            try:
-                await self.tick()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # Same rule as the cron loop: one bad pass (a transient DB
-                # error) must not end idle compaction until the next restart.
-                logger.exception("idle compaction pass failed; retrying")
-            await asyncio.sleep(self._interval)
 
     async def _visit(self, state: IdleState, now: datetime) -> None:
         limit = self.global_s if state.setting is None else state.setting

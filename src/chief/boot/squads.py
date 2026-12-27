@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
 from chief.squads.board import Board
 from chief.squads.board_tool import register_squad_post_tool
+from chief.squads.cleanup import FinishedCleanup
 from chief.squads.command import SquadCommand
 from chief.squads.finish_tool import register_finish_tool
 from chief.squads.finishing import Finishing
@@ -46,6 +48,27 @@ from chief.web.squad_routes import build_squad_routes
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class Squads:
+    """What the rest of the boot needs of the squads.
+
+    Attributes:
+        service: The squad service.
+        command: The ``/squad`` and ``/proxy`` commands over it.
+        routes: The web sidebar's routes.
+        worktrees: The squads' worktrees, to start and close with the daemon.
+        cleanup: Deletes finished sessions; to start and stop with the daemon.
+        sweep: Drops departed assignees, for the boot checks.
+    """
+
+    service: SquadService
+    command: SquadCommand
+    routes: list[Route]
+    worktrees: Worktrees
+    cleanup: FinishedCleanup
+    sweep: Callable[[], Awaitable[None]]
+
+
 def build_squads(
     core: Core,
     config: Config,
@@ -61,13 +84,7 @@ def build_squads(
     blocked: Sequence[Path],
     git: RepoGit,
     shells: ShellService,
-) -> tuple[
-    SquadService,
-    SquadCommand,
-    list[Route],
-    Worktrees,
-    Callable[[], Awaitable[None]],
-]:
+) -> Squads:
     """Build the squad service, attach it to the manager, and give agents the tools.
 
     A member's approval cards show in its leader's thread from here on, and its
@@ -95,10 +112,7 @@ def build_squads(
         shells: The agents' shells.
 
     Returns:
-        The squad service, the ``/squad`` and ``/proxy`` commands over it, the
-        web sidebar's routes, the squads' worktrees, to start and close with
-        the daemon, and the sweep that drops departed assignees, for the boot
-        checks.
+        What the daemon runs and the rest of the boot uses.
 
     Raises:
         ValueError: If the core has no approval-card path; the tool's risky
@@ -224,4 +238,5 @@ def build_squads(
     )
     core.manager.add_on_turn_end(stall.turn_ended)
     command = SquadCommand(service, carded_less, board, stops, tasks)
-    return service, command, routes, worktrees, tasks.sweep
+    cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
+    return Squads(service, command, routes, worktrees, cleanup, tasks.sweep)

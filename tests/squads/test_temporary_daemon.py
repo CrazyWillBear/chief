@@ -5,11 +5,13 @@ Only the model and the device transports are fakes.
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.provider.base import ProviderEvent
+from chief.squads.cleanup import KEEP_SECONDS
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import called, killed, mail_in, rebooted
 from tests.squads.test_board_daemon import LEAD, A, settled, turn
@@ -257,3 +259,18 @@ async def test_unmerged_work_is_kept_and_a_clean_worktree_goes(
         assert not (trees / "tidy").exists()
         [kept] = [r for r in await reports(app) if "is kept" in r]
         assert str(trees / "job") in kept and "squad/site/job" in kept
+
+
+async def test_the_daemon_deletes_the_chat_a_week_after_it_finished(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = provider_for(job=[finish()])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await on_web(app, BY_OWNER)
+        await reported(app, "42 files")
+        await on_web(app, "/squad delete site")
+        await app.cleanup.tick(time.time() + KEEP_SECONDS - 60)
+        assert await app.store.load(JOB) != []
+        await app.cleanup.tick(time.time() + KEEP_SECONDS)
+        assert await app.store.load(JOB) == []
+        assert await app.store.channel(JOB) is None
