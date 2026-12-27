@@ -21,7 +21,7 @@ from chief.squads.roster import find, key_in, made_by, squad_of
 from chief.squads.seats import Deletion, Seat
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError, SquadFullError, short_name, short_names
-from chief.squads.tool import escalate
+from chief.squads.tool import escalate, set_repo
 from chief.squads.tool_spec import SQUAD_SPEC
 from chief.tools import Tool, ToolContext, ToolRegistry
 
@@ -61,12 +61,14 @@ class SquadTool:
         effort: str = "",
         id: int | None = None,  # noqa: A002 - tool arg
         note: str = "",
+        path: str = "",
+        landing: str = "",
     ) -> str:
         """Run one action; a refused one returns ``error: ...`` instead of raising.
 
         Args:
             context: The calling session.
-            action: create, add, remove, delete, members or escalate.
+            action: create, add, remove, delete, members, escalate or repo.
             name: The squad's name, checked against the caller's own.
             session: The session an add or remove names.
             message: The first message a session created or added gets.
@@ -75,6 +77,8 @@ class SquadTool:
             effort: The reasoning effort for a session made here.
             id: For escalate: the held call's number.
             note: For escalate: what the owner should know.
+            path: For repo: a folder in the git repo the squad works on.
+            landing: For repo: how the squad's work lands.
 
         Returns:
             What happened, or the refusal.
@@ -98,11 +102,14 @@ class SquadTool:
                 return await self._delete(context, name)
             if action == "escalate":
                 return await escalate(self._squads, self._cards, context, id, note)
+            if action == "repo":
+                squad = await self._led(context, name, "set its repo")
+                return await set_repo(self._squads, squad, path, landing)
         except SquadError as exc:
             return f"error: {exc}"
         return (
             f"error: unknown action {action!r}; "
-            "use create, add, remove, delete, members or escalate"
+            "use create, add, remove, delete, members, escalate or repo"
         )
 
     async def _create(

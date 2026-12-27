@@ -18,17 +18,39 @@ SQUAD_SPEC = ToolSpec(
         "owner to approve a member's held call: `id` is the N in the #N you were "
         "told about, and `note` is what the owner should know. The owner sees the "
         "exact call; if they approve, it runs as the member made it and the member "
-        "is told the result. Only the owner approves."
+        "is told the result. Only the owner approves. `repo` (leader only) sets the "
+        "git repo the squad works on (`path`) and how its work lands (`landing`); "
+        "each session then gets its own worktree and branch. With neither it shows "
+        "them."
     ),
     parameters={
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "add", "remove", "delete", "members", "escalate"],
+                "enum": [
+                    "create",
+                    "add",
+                    "remove",
+                    "delete",
+                    "members",
+                    "escalate",
+                    "repo",
+                ],
             },
             "id": {"type": "integer", "description": "escalate: the N in #N"},
             "note": {"type": "string", "description": "escalate: for the owner"},
+            "path": {
+                "type": "string",
+                "description": "repo: the full path of a git repo with a commit",
+            },
+            "landing": {
+                "type": "string",
+                "description": (
+                    "repo: how work lands, as the owner decided, e.g. 'open a pull "
+                    "request' or 'merge into dev'"
+                ),
+            },
             "name": {
                 "type": "string",
                 "description": "the squad's name; optional, checked against yours",

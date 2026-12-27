@@ -71,6 +71,13 @@ class _Shell:
             return CommandResult("", syntax_error, SYNTAX_ERROR_EXIT_CODE, False)
         return await self._locked(command, timeout, output_limit)
 
+    async def move(self, workdir: str) -> None:
+        """Start in ``workdir`` from now on, ending a shell that started elsewhere."""
+        async with self._lock:
+            if workdir != self._workdir:
+                await self._terminate()
+                self._workdir = workdir
+
     async def cwd(self) -> str:
         """Where the next command would run: the start dir with no live shell."""
         if self._proc is None or self._proc.returncode is not None:
@@ -208,17 +215,21 @@ class ShellHost:
         self._sentinel = sentinel or f"__CHIEF_SENTINEL_{secrets.token_hex(12)}__"
         self._shells: dict[str, _Shell] = {}
 
-    async def cwd(self, thread_key: str) -> str:
+    async def cwd(self, thread_key: str, start: str | None = None) -> str:
         """Where a thread's next command would run.
 
         Args:
             thread_key: The thread whose shell is asked.
+            start: The thread's start dir; None for the host's.
 
         Returns:
             Its shell's current directory, or the start dir if it has none.
         """
-        shell = self._shells.get(thread_key)
-        return self._workdir if shell is None else await shell.cwd()
+        start = start or self._workdir
+        if (shell := self._shells.get(thread_key)) is None:
+            return start
+        await shell.move(start)
+        return await shell.cwd()
 
     async def execute(
         self,
@@ -227,6 +238,7 @@ class ShellHost:
         *,
         timeout: float | None = None,
         network_cwd: str | None = None,
+        start: str | None = None,
     ) -> CommandResult:
         """Run a command on a thread's persistent shell, spawning it if needed.
 
@@ -236,6 +248,8 @@ class ShellHost:
             timeout: Seconds before the command is killed; None uses the default.
             network_cwd: Run instead in a one-shot shell with a network, starting
                 in this directory; the thread's shell is left alone.
+            start: Existing directory the thread's shell starts in; None for the
+                host's. A live shell that started elsewhere is replaced.
 
         Returns:
             The captured output and exit code.
@@ -245,11 +259,12 @@ class ShellHost:
             shell = _Shell(
                 self._network_argv or self._argv, self._sentinel, network_cwd
             )
-        elif thread_key in self._shells:
-            shell = self._shells[thread_key]
         else:
-            shell = _Shell(self._argv, self._sentinel, self._workdir)
-            self._shells[thread_key] = shell
+            start = start or self._workdir
+            shell = self._shells.setdefault(
+                thread_key, _Shell(self._argv, self._sentinel, start)
+            )
+            await shell.move(start)
         try:
             return await shell.run(
                 command,

@@ -8,7 +8,6 @@ through :class:`SquadService`, and every route that deletes a session passes
 from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
-from chief.agent.squad_link import DeleteRefusedError
 from chief.card_surface import Tell
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
@@ -23,6 +22,7 @@ from chief.squads.text import (
     summary,
 )
 from chief.squads.view import SquadView
+from chief.squads.worktrees import Worktrees, landing_note
 
 
 class SquadService(SquadView):
@@ -37,6 +37,7 @@ class SquadService(SquadView):
         model_aliases: frozenset[str],
         tell: Tell,
         on_change: Callable[[], Awaitable[None]],
+        worktrees: Worktrees,
     ) -> None:
         """Wire the service; attach it with ``SessionManager.set_squads``.
 
@@ -48,6 +49,7 @@ class SquadService(SquadView):
             model_aliases: Model aliases a created session may use.
             tell: Delivers a new leader's first message.
             on_change: Called after each change is stored, with the lock free.
+            worktrees: Vets a squad's repo; its ``sync`` belongs in ``on_change``.
         """
         # Held across every check and its write. Never call ``manager.delete``
         # under it: that takes it again, through ``deleting``.
@@ -56,6 +58,8 @@ class SquadService(SquadView):
         self._manager = manager
         self._seats = Seats(manager, audience, primary, model_aliases)
         self._tell = tell
+        self._primary = primary
+        self._worktrees = worktrees
 
     async def create(
         self,
@@ -180,6 +184,31 @@ class SquadService(SquadView):
             await self._store.rename(found.id, name)
             return name
 
+    async def set_repo(
+        self, squad: str, path: str | None, landing: str | None
+    ) -> Squad:
+        """Set a squad's repo, its note on how work lands, or both.
+
+        Args:
+            squad: The squad's name.
+            path: A folder in the repo; None keeps the one it has.
+            landing: The note; None keeps the one it has.
+
+        Returns:
+            The squad, once its sessions have their worktrees.
+
+        Raises:
+            SquadError: If the repo can't be used, or a note comes with none.
+        """
+        async with self._lock:
+            found = find(await self._store.all(), squad)
+            repo = await self._worktrees.check(path) if path else found.repo
+            if repo is None:
+                raise SquadError(f"squad {found.name} has no repo; give its path")
+            note = landing_note(landing) if landing else found.landing
+            await self._store.set_repo(found.id, repo, note)
+        return find(await self._store.all(), found.name)
+
     async def set_leader(
         self,
         squad: str,
@@ -248,15 +277,12 @@ class SquadService(SquadView):
         async with self._lock:
             found = find(await self._store.all(), squad)
             made = [key for key in made_by(found) if sessions and key != keep]
-            if busy := [short_name(key) for key in made if self._busy(key)]:
-                raise SquadError(
-                    f"{', '.join(busy)} still working; try again once idle"
-                )
+            self._seats.check_idle(made)
+            if found.leader in made:
+                # News of a kept worktree would wake the leader about to go.
+                await self._worktrees.hand_over(found.key, self._primary)
             await self._store.delete(found.id)
-        result = Deletion([], [])
-        for key in made:
-            (result.sessions if await self._delete(key) else result.kept).append(key)
-        return result
+        return await self._seats.delete(made)
 
     def check_leader(self, thread_key: str, channel: str) -> None:
         """Refuse a thread that can't lead a squad.
@@ -269,13 +295,3 @@ class SquadService(SquadView):
             SquadError: If it is not an owner-only web or iMessage thread.
         """
         self._seats.check_leader(Seat(thread_key, channel, False))
-
-    async def _delete(self, thread_key: str) -> bool:
-        try:
-            return await self._manager.delete(thread_key)
-        except DeleteRefusedError:  # it began leading another squad just now
-            return False
-
-    def _busy(self, thread_key: str) -> bool:
-        session = self._manager.peek(thread_key)
-        return session is not None and session.busy

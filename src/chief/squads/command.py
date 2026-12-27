@@ -5,9 +5,10 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from chief.adapters.base import OWNER, Message
+from chief.squads.roster import find
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
-from chief.squads.text import CARD_WARNING, SquadError, short_name
+from chief.squads.text import CARD_WARNING, SquadError, repo_text, short_name
 
 # What a phone's keyboard makes of a typed ``"`` and ``--``.
 _CURLY_QUOTES = str.maketrans("“”„", '"""')
@@ -132,6 +133,13 @@ class SquadCommand:
                 2,
                 _SEED,
             ),
+            "repo": _Verb(
+                self._repo,
+                "repo <squad> [path] [--land <how work lands>]",
+                1,
+                2,
+                {"land": True},
+            ),
             "delete": _Verb(
                 self._delete,
                 "delete <squad> [--sessions]",
@@ -225,6 +233,14 @@ class SquadCommand:
         fate = "stays as a member" if change.old_leader_stays else "left the squad"
         new += _created(change.seat.created)
         return f"{new} now leads squad {squad}; {old} {fate}"
+
+    async def _repo(self, parsed: Parsed, message: Message) -> str:
+        squad, *path = parsed.words
+        landing = parsed.values.get("land")
+        if not path and landing is None:
+            return repo_text(find(await self._squads.all(), squad))
+        where = path[0] if path else None
+        return repo_text(await self._squads.set_repo(squad, where, landing))
 
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [squad] = parsed.words

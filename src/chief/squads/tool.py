@@ -1,10 +1,14 @@
-"""The ``squad`` tool's ``escalate``: a leader asks the owner about a held call.
+"""The ``squad`` tool's ``escalate`` and ``repo`` actions.
 
-Core allows ``squad`` with no card (``gate_rules``), so this raises the owner's
-card for the member's own call.
+Core allows ``squad`` with no card (``gate_rules``), so ``escalate`` raises the
+owner's card for the member's own call. ``repo`` needs none: git runs in the
+shell's sandbox, and members gain only their own worktrees.
 """
 
 from chief.card_surface import CardSurface
+from chief.persistence.squads import Squad
+from chief.squads.service import SquadService
+from chief.squads.text import repo_text
 from chief.squads.view import SquadView
 from chief.tools import ToolContext
 
@@ -38,3 +42,23 @@ async def escalate(
         f"asked the owner to approve #{card_id}; the member is told the result, "
         "so there is nothing to wait for."
     )
+
+
+async def set_repo(squads: SquadService, squad: Squad, path: str, landing: str) -> str:
+    """Set the repo of a squad the caller leads, or show it when nothing is given.
+
+    Args:
+        squads: Holds the rules.
+        squad: The caller's squad.
+        path: A folder in the repo; empty keeps the one it has.
+        landing: How the squad's work lands; empty keeps the note it has.
+
+    Returns:
+        The repo, the note and each session's worktree.
+
+    Raises:
+        SquadError: If the repo can't be used.
+    """
+    if path or landing:
+        squad = await squads.set_repo(squad.name, path or None, landing or None)
+    return repo_text(squad)

@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from functools import partial
+from pathlib import Path
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -12,9 +13,12 @@ from chief.agent.squad_link import DeleteRefusedError
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
+from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
+from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError, SquadFullError
+from chief.squads.worktrees import Worktrees
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
 
@@ -61,14 +65,24 @@ def make_service(
     async def tell(channel: str, thread_key: str, text: str) -> None:
         told.append((channel, thread_key, text))
 
+    async def no_news(leader: str, text: str) -> None:
+        raise AssertionError(text)
+
+    factory = make_session_factory(engine)
+    store = SquadStore(factory)
+    # No sandbox, so any git these tests ran by mistake would be refused.
+    worktrees = Worktrees(
+        store, WorktreeStore(factory), RepoGit(()), Path("/nowhere"), (), no_news
+    )
     service = SquadService(
-        SquadStore(make_session_factory(engine)),
+        store,
         manager,
         partial(owner_audience, owner_handles=(HANDLE,)),
         primary,
         frozenset({"opus"}),
         tell,
         on_change,
+        worktrees,
     )
     manager.set_squads(service)
     return service

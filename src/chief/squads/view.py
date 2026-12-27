@@ -7,6 +7,7 @@ The dispatcher, the message router, the web page and the tools reach it through
 
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 
 from chief.agent.squad_link import DeleteRefusedError
 from chief.hooks.context import SquadSeat
@@ -19,6 +20,7 @@ from chief.squads.text import (
     prompt_block,
     wipe_refusal,
 )
+from chief.tools.nofollow import real_path
 
 
 class SquadView:
@@ -94,6 +96,25 @@ class SquadView:
         """
         squad = squad_of(await self._store.all(), thread_key)
         return SquadSeat(squad.key, squad.name, squad.leader) if squad else None
+
+    async def worktree(self, thread_key: str) -> Path | None:
+        """Find the worktree a member works in.
+
+        Args:
+            thread_key: The thread.
+
+        Returns:
+            Its folder; None for a leader, whose shell is not moved, a thread
+            with none, and a folder that is gone.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        if squad is None or thread_key not in squad.members:
+            return None
+        if (made := squad.worktrees.get(thread_key)) is None:
+            return None
+        folder = Path(made.path)
+        # Any member's shell could swap in a link that leads somewhere else.
+        return folder if folder.is_dir() and real_path(folder) == folder else None
 
     async def view_only(self, thread_key: str) -> str | None:
         """Say why the owner can't type to a thread.

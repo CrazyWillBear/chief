@@ -6,6 +6,7 @@ needs the manager; the service is attached afterwards.
 
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 from typing import Protocol
 
 from chief.hooks.context import SquadSeat
@@ -39,6 +40,10 @@ class SquadLink(Protocol):
 
     async def seat(self, thread_key: str) -> SquadSeat | None:
         """Look up the squad a thread leads or belongs to."""
+        ...
+
+    async def worktree(self, thread_key: str) -> Path | None:
+        """Find the git worktree a squad's member works in, if it has one."""
         ...
 
     async def view_only(self, thread_key: str) -> str | None:
@@ -82,6 +87,10 @@ class NoSquads:
 
     async def seat(self, thread_key: str) -> SquadSeat | None:
         """Return no squad."""
+        return None
+
+    async def worktree(self, thread_key: str) -> Path | None:
+        """Return no worktree."""
         return None
 
     async def view_only(self, thread_key: str) -> str | None:

@@ -1,10 +1,12 @@
 """Which sessions may lead or join a squad, and creating one that is missing."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_seeded
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
+from chief.agent.squad_link import DeleteRefusedError
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError
 from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
@@ -185,3 +187,37 @@ class Seats:
         if channel != WEB_CHANNEL:
             return f"{thread_key} can't be a member: only web chats can"
         return None
+
+    def check_idle(self, thread_keys: Sequence[str]) -> None:
+        """Refuse to delete sessions while any of them is mid-turn.
+
+        Args:
+            thread_keys: The sessions about to go.
+
+        Raises:
+            SquadError: Naming the busy ones.
+        """
+        sessions = {key: self._manager.peek(key) for key in thread_keys}
+        busy = [
+            short_name(k) for k, session in sessions.items() if session and session.busy
+        ]
+        if busy:
+            raise SquadError(f"{', '.join(busy)} still working; try again once idle")
+
+    async def delete(self, thread_keys: Sequence[str]) -> Deletion:
+        """Delete sessions; never call it with the squads' lock held.
+
+        Args:
+            thread_keys: The sessions.
+
+        Returns:
+            Which went, and which could not be deleted.
+        """
+        result = Deletion([], [])
+        for key in thread_keys:
+            try:
+                gone = await self._manager.delete(key)
+            except DeleteRefusedError:  # it began leading another squad just now
+                gone = False
+            (result.sessions if gone else result.kept).append(key)
+        return result

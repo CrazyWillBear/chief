@@ -79,8 +79,13 @@ class RepoGit:
         Raises:
             SquadError: If git refuses.
         """
-        new = ("worktree", "add", "--no-track", "-b", branch)
-        self._out(repo, *new, str(folder), "HEAD")
+        # Two steps, so a failed checkout deletes only a branch made here.
+        self._out(repo, "branch", "--no-track", branch, "HEAD")
+        try:
+            self._out(repo, "worktree", "add", str(folder), branch)
+        except SquadError:
+            self._drop_branch(repo, branch)
+            raise
 
     def has_branch(self, repo: Path, branch: str) -> bool:
         """Tell whether a branch exists.
@@ -129,12 +134,16 @@ class RepoGit:
         """
         repo = Path(worktree.repo)
         self._out(repo, "worktree", "remove", worktree.path)
+        self._drop_branch(repo, worktree.branch)
+
+    def _drop_branch(self, repo: Path, branch: str) -> None:
+        """Delete a branch; one that has to stay is only logged."""
         try:
-            if self.has_branch(repo, worktree.branch):
-                self._out(repo, "branch", "-D", worktree.branch)
+            if self.has_branch(repo, branch):
+                self._out(repo, "branch", "-D", branch)
         except SquadError:
             # Checked out somewhere else, say. A branch left over loses nothing.
-            logger.warning("could not delete %s", worktree.branch, exc_info=True)
+            logger.warning("could not delete %s", branch, exc_info=True)
 
     def _elsewhere(self, folder: Path, tip: str, own: str) -> bool:
         """Whether a branch other than ``own``, local or remote, holds a commit."""

@@ -185,3 +185,17 @@ def test_a_branch_checked_out_elsewhere_is_left(
     boxed.remove(tree)
     assert not Path(tree.path).exists()
     assert boxed.has_branch(repo, BRANCH)
+
+
+def test_a_failed_checkout_leaves_nothing_behind(
+    tmp_path: Path, repo: Path, boxed: RepoGit
+) -> None:
+    (repo / ".gitattributes").write_text("*.txt filter=broken\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "attributes")
+    git(repo, "config", "filter.broken.smudge", "false")
+    git(repo, "config", "filter.broken.required", "true")
+    with pytest.raises(SquadError):
+        boxed.add(repo, tmp_path / "w" / "a", BRANCH)
+    assert not (tmp_path / "w" / "a").exists()
+    assert not boxed.has_branch(repo, BRANCH)
