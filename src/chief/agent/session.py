@@ -344,6 +344,11 @@ class Session:
         """
         self._outcomes.extend(messages)
 
+    @property
+    def outcome_queued(self) -> bool:
+        """Whether a closed card's outcome is waiting for the next outcome turn."""
+        return bool(self._outcomes)
+
     async def run_outcome_turn(
         self,
         on_delta: OnDelta,

@@ -128,12 +128,16 @@ def approval_parker(
             logger.exception(
                 "parked approval #%d on %s failed", card.id, ctx.thread_key
             )
+        finally:
+            # A failed settle must not leave the card "waiting" for good.
+            outcomes.settled(card.id)
 
     async def park(
         ctx: ToolContext, question: Callable[[int], str], settle: Settle, notice: str
     ) -> Parked:
         send = cards.sender(ctx, notice)
         card = await cards.approvals.park(ctx.thread_key, question, send)
+        outcomes.parked(ctx.thread_key, card.id)
         task = asyncio.create_task(follow_up(ctx, card, settle))
         follow_ups.add(task)
         task.add_done_callback(follow_ups.discard)
