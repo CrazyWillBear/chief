@@ -12,12 +12,22 @@ function threadTitle(tk){
   return tk.startsWith("web:") ? tk.slice(4) : tk;
 }
 
-/* a new chat's thread key, from its first message; `taken` are existing keys */
+/* a new chat's thread key, from its first message; `taken` are existing keys.
+   The server percent-encodes the key into a folder name (at most 255 bytes), so
+   the cut counts encoded bytes, and whole characters: never half an emoji. */
+const NAME_CHARS = 40, NAME_BYTES = 150;
+function cutName(line){
+  let name = "", chars = 0, bytes = 0;
+  for (const c of line){
+    chars++; bytes += /[a-z0-9]/.test(c) ? 1 : 3 * new Blob([c]).size;
+    if (chars > NAME_CHARS || bytes > NAME_BYTES) return name.replace(/\s+\S*$/, "");
+    name += c;
+  }
+  return name;
+}
 function chatKey(text, taken){
   const line = text.startsWith("/") ? "" : text.replace(/\s+/g, " ").trim();
-  let name = line.slice(0, 40);
-  if (line.length > 40) name = name.replace(/\s+\S*$/, "");
-  name = name.replace(/[\s.,;:!?]+$/, "") || "Chat";
+  const name = cutName(line.toWellFormed()).replace(/[\s.,;:!?]+$/, "") || "Chat";
   const used = new Set(taken.map((t) => t.toLowerCase()));
   let key = "web:" + name;
   for (let n = 2; used.has(key.toLowerCase()); n++) key = `web:${name} ${n}`;

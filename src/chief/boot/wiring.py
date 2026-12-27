@@ -235,7 +235,7 @@ def build_adapters(
         approvals: Broker the web UI answers cards through.
         broker: OAuth broker for the web UI's MCP logins.
         shell_problem: Why the shell is unsandboxed (None = sandboxed), for
-            the web statusbar.
+            the web sidebar.
 
     Returns:
         The adapters; the web server exists only when a web password is set.

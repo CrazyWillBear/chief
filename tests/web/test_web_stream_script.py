@@ -65,9 +65,16 @@ def test_frames_held_during_a_load_replay_only_past_what_history_shows() -> None
         ' {type: "delta", text: "new"}]'
     )
     owner, tool = '{role: "owner", text: "hi"}', '{role: "tool", call_id: "c1"}'
-    assert call(f"firstUnstored({frames}, [])") == 0
-    assert call(f"firstUnstored({frames}, [{owner}])") == 1
-    assert call(f"firstUnstored({frames}, [{owner}, {tool}])") == 2
+    assert call(f"firstUnstored({frames}, [], 0)") == 0
+    assert call(f"firstUnstored({frames}, [{owner}], 0)") == 1
+    assert call(f"firstUnstored({frames}, [{owner}, {tool}], 0)") == 2
+
+
+def test_a_repeated_message_is_not_mistaken_for_the_one_before_it() -> None:
+    frames = '[{type: "inbound", text: "continue"}]'
+    said = '{role: "owner", text: "continue"}'
+    assert call(f"firstUnstored({frames}, [{said}], 1)") == 0
+    assert call(f"firstUnstored({frames}, [{said}, {said}], 1)") == 1
 
 
 def test_the_client_waits_out_several_heartbeats_before_reconnecting() -> None:
@@ -76,8 +83,8 @@ def test_the_client_waits_out_several_heartbeats_before_reconnecting() -> None:
 
 
 def test_client_rows_past_a_shrunken_transcript_are_dropped() -> None:
-    rows = "[{anchor: 0}, {anchor: 3}, {anchor: 9}]"
-    assert call(f"liveEphemeral({rows}, 3)") == [{"anchor": 0}, {"anchor": 3}]
+    rows = "[{after: 0}, {after: 3}, {after: 9}]"
+    assert call(f"liveEphemeral({rows}, 3)") == [{"after": 0}, {"after": 3}]
 
 
 def test_page_has_the_jump_to_latest_button() -> None:

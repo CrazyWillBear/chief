@@ -173,6 +173,16 @@ async def test_send_dispatches_an_owner_message(web: WebParts) -> None:
     assert message.text == "hi"
 
 
+async def test_a_chat_name_too_long_to_store_is_refused(web: WebParts) -> None:
+    client, *_ = web
+    await login(client)
+    body = {"thread": "web:" + "会" * 40, "text": "hi"}
+    response = await client.post("/send", json=body)
+    assert response.status_code == 400
+    await asyncio.sleep(0)
+    assert HANDLED == []
+
+
 async def test_plain_send_queues_and_never_injects(web: WebParts) -> None:
     client, *_ = web
     await login(client)

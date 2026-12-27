@@ -189,10 +189,12 @@ async def run_turn(
             # Before the inbox is read: an owner message still waiting is
             # handed back for its own turn rather than swallowed in silence.
             return finish("", silent=True)
-        for user_message in await inbox.take() if inbox is not None else []:
-            messages.append(user_message)
-            if on_commit is not None:
-                await on_commit(user_message)
+        if inbox is not None:
+            for user_message in await inbox.take():
+                messages.append(user_message)
+                if on_commit is not None:
+                    await on_commit(user_message)
+            inbox.committed()
         if stop is not None and stop():
             return finish(last_text)
     return finish("error: turn exceeded the tool-call iteration limit")

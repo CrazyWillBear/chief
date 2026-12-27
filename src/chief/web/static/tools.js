@@ -15,7 +15,8 @@ function addApproval(id, question){
     b.onclick = () => answerCard(card, {id, answer, reason: reason.value});
     btns.appendChild(b);
   });
-  card.append(make("h2", null, parts.title), pre("detail", parts.detail));
+  card.append(make("h2", null, parts.title), make("p", "ref", parts.ref),
+    pre("detail", parts.detail));
   if (parts.note) card.append(make("p", "note", parts.note));
   card.append(reason, btns);
   log.appendChild(card); follow();

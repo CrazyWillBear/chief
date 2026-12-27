@@ -811,11 +811,12 @@ async def test_nothing_is_announced_on_an_imessage_thread() -> None:
 
     announce = channel_announcer(_Dispatcher(), lambda channel, thread: True)  # type: ignore[arg-type]
     await announce(ToolContext(thread_key="+15550001111", channel="imessage"), "⚙ x")
-    await announce(ToolContext(thread_key="web:main", channel="web"), "⚙ y")
+    await announce(ToolContext(thread_key="web:main", channel="web"), "⚙ x")
+    await announce(ToolContext(thread_key="cli:t", channel="cli"), "⚙ y")
     # Refusals are muted too.
     denied = announce_text(ToolCall(id="1", name="rm_rf", arguments={}), denied=True)
     await announce(ToolContext(thread_key="+15550001111", channel="imessage"), denied)
-    assert sent == [("web:main", "⚙ y")]
+    assert sent == [("cli:t", "⚙ y")]
     # Never to a non-owner thread, refusal or not.
     stranger = channel_announcer(_Dispatcher(), lambda channel, thread: False)  # type: ignore[arg-type]
     await stranger(ToolContext(thread_key="+15559990000", channel="imessage"), denied)

@@ -118,7 +118,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .heading h1{font-size:1.25rem; font-weight:700;}
 .heading p{font-size:.8rem; color:var(--muted);}
 .heading h1,.heading p{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-#menu{display:none;}
+#menu,#offline{display:none;}
 #topbar .magnet + .magnet{margin-left:-.25rem;}
 #policy,dialog{color:var(--ink); background:var(--page); border:2px solid var(--line);
   border-radius:12px;}
@@ -178,6 +178,7 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
 /* narrow screens: the sidebar slides over the chat */
 @media (max-width:760px){
   #menu{display:grid;}
+  #offline{display:block; color:var(--bad);}  /* its usual place is in the drawer */
   #topbar{padding:.5rem .75rem;}
   #buffers{position:fixed; inset:0 auto 0 0; width:min(82vw,300px); z-index:10;
     padding-right:1.1rem;

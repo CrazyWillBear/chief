@@ -18,9 +18,10 @@ function finalText(streamed, final){
   return s.includes(f) ? streamed : null;
 }
 
-/* client-only rows still placeable: anchored past the stored rows means the
-   transcript shrank (/clear, compaction), and they belonged to what it lost */
-const liveEphemeral = (list, stored) => list.filter((e) => e.anchor <= stored);
+/* client-only rows still placeable: after more of the owner's messages than
+   are stored means the transcript shrank (/clear, compaction), and they belonged
+   to what it lost */
+const liveEphemeral = (list, owners) => list.filter((e) => e.after <= owners);
 
 /* whether the rows on screen say what is stored. Tool and thinking rows don't
    count (a stream policy may hide them), nor how chief's text splits into rows
@@ -39,13 +40,16 @@ function sameTranscript(shown, stored){
 
 /* frames held back while history loaded -> index of the first one that history
    does not already show. Storage is in order, so everything before a stored
-   frame is stored too. */
-function firstUnstored(frames, rows){
+   frame is stored too. `shown` is how many of the owner's messages were on screen:
+   no more can be new than history has beyond them, however alike their text. */
+function firstUnstored(frames, rows, shown){
+  let fresh = rows.filter((r) => r.role === "owner").length - shown;
   const last = (role) => rows.filter((r) => r.role === role).at(-1)?.text;
   const owner = last("owner"), chief = last("chief");
   const calls = new Set(rows.filter((r) => r.role === "tool").map((r) => r.call_id));
+  const isNew = new Set(frames.filter((f) => f.type === "inbound" && fresh-- > 0));
   return 1 + frames.findLastIndex((f) =>
-    (f.type === "inbound" && owner != null && squash(f.text) === squash(owner)) ||
+    (isNew.has(f) && owner != null && squash(f.text) === squash(owner)) ||
     (f.type === "final" && chief != null && squash(f.text) === squash(chief)) ||
     (f.type === "tool" && !!f.call_id && calls.has(f.call_id)));
 }

@@ -19,12 +19,12 @@ function renderBuffers(){
     const li = rowOf[s.thread] ||= chatRow(s.thread), [open, x] = li.children;
     const title = threadTitle(s.thread), here = s.thread === state.current;
     const snip = snippets[s.thread], isNew = unread.has(s.thread);
-    const sub = snip ? plainSnippet(snip)
-      : s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
+    const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
+    const sub = [channel, snip && plainSnippet(snip)].filter(Boolean).join(": ");
     li.classList.toggle("unread", isNew); open.classList.toggle("on", here);
     if (here) open.setAttribute("aria-current", "true");
     else open.removeAttribute("aria-current");
-    open.title = title;
+    open.title = s.channel === "web" ? title : s.thread;
     [title, s.draft ? "" : ago(s.last, Date.now()), sub, isNew ? "New messages" : ""]
       .forEach((text, i) => { open.children[i].textContent = text; });
     x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;

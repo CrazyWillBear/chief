@@ -3,6 +3,7 @@ node, page wiring as text. Skipped without node."""
 
 from typing import Any
 
+from chief.persistence.session_files import session_dir
 from chief.web.assets import CHAT_PAGE, read
 from tests.node_js import needs_node, run_js
 
@@ -33,6 +34,13 @@ def test_a_new_chat_is_named_by_its_first_message() -> None:
     assert call('chatKey("/help", [])') == "web:Chat"
     long = call(f'chatKey("{"word " * 30}", [])')
     assert len(long) <= 44 and long.endswith("word")
+
+
+def test_any_first_message_gives_a_name_the_server_can_store() -> None:
+    for text in ("会" * 60, "😀" * 60, "A" * 60, "é " * 60, "a" * 39 + "😀b"):
+        key = call(f'chatKey("{text}", [])')
+        assert key.startswith("web:") and key[4:] in text
+        assert len(session_dir(key).name) < 200
 
 
 def test_a_chat_can_never_be_named_onto_the_primary_or_a_draft() -> None:

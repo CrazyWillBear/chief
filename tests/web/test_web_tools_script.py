@@ -48,10 +48,19 @@ def test_a_card_shows_the_call_verbatim_and_what_always_saves() -> None:
     parts = card(card_question(shell, 3, saves="shell(git *)"), 3)
     assert parts == {
         "title": "Run this command?",
+        "ref": "Request #3, shell",
         "detail": "{'command': 'git push'}",
         "note": "“Always allow” will cover 'shell(git *)'.",
         "always": True,
     }
+
+
+def test_tools_with_the_same_plain_name_are_told_apart() -> None:
+    refs = [
+        card(card_question(ToolCall(id="c", name=name, arguments={}), 3), 3)["ref"]
+        for name in ("edit_file", "mcp_edit_file")
+    ]
+    assert refs == ["Request #3, edit_file", "Request #3, mcp_edit_file"]
 
 
 def test_a_once_only_card_offers_no_always() -> None:

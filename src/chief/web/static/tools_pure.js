@@ -54,7 +54,8 @@ function callHint(args){
 function cardParts(question, id){
   const mark = ` (#${id})? `, cut = question.lastIndexOf(mark);
   if (cut < 0)
-    return {title: "Chief needs your OK", detail: question, note: "", always: true};
+    return {title: "Chief needs your OK", ref: `Request #${id}`, detail: question,
+      note: "", always: true};
   const head = question.slice(0, cut), tail = question.slice(cut + mark.length);
   const note = tail.split("\n").map((line) => line
     .replace(new RegExp(`(^| / )(yes|always|no) ${id}(?!\\d)`, "g"), " ")
@@ -65,6 +66,8 @@ function cardParts(question, id){
     ? (call[1] === "shell" ? "Run this command?" : `Allow \u201c${plainName(call[1])}\u201d?`)
     : head.startsWith("approve network access") ? "Allow network access?"
     : "Chief needs your OK";
-  return {title, detail: call ? call[2] : capital(head.replace(/^approve /, "")), note,
+  /* the plain title can read alike for two tools: `ref` has the exact name */
+  const ref = `Request #${id}` + (call ? `, ${call[1]}` : "");
+  return {title, ref, detail: call ? call[2] : capital(head.replace(/^approve /, "")), note,
     always: new RegExp(`(^|\\s)always ${id}(?!\\d)`).test(tail)};
 }

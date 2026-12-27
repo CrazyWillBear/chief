@@ -6,7 +6,7 @@
 let es = null, lastFrame = 0, held = null, resyncSeq = 0, retry = null;
 let live = null, liveThink = null, pinned = true;
 let finals = [];       /* rows made by final frames since the last resync */
-const ephemeral = {};  /* thread -> [{anchor, role, text, node}] never stored */
+const ephemeral = {};  /* thread -> [{after, role, text, node}] never stored */
 const sentCmds = {};   /* thread -> this tab's command rows awaiting answers */
 const STALE_MS = 40000;  /* well above HEARTBEAT_SECONDS in live.py */
 
@@ -29,12 +29,11 @@ function working(label){
 }
 const isWorking = () => !el("working").hidden;
 
-const storedRows = () => [...log.children].filter(
-  (n) => !["eph", "empty", "approval"].some((c) => n.classList.contains(c)));
-
-/* a row the server never stores: shown now, re-placed after each repaint */
+/* a row the server never stores: shown now, re-placed after each repaint. Its
+   place is the end of the turn it was made in: `after` that many of the owner's
+   messages, which live frames and history always agree on */
 function addEph(role, text){
-  const e = {anchor: storedRows().length, role, text};
+  const e = {after: ownerRows().length, role, text};
   (ephemeral[state.current] ||= []).push(e); e.node = ephNode(e); return e;
 }
 function ephNode(e){
@@ -46,11 +45,11 @@ function dropEph(tk, e){
   if (e.node) e.node.remove();
 }
 function placeEphemeral(tk){
-  const base = storedRows();
-  ephemeral[tk] = liveEphemeral(ephemeral[tk] || [], base.length);
+  const owners = ownerRows();
+  ephemeral[tk] = liveEphemeral(ephemeral[tk] || [], owners.length);
   ephemeral[tk].forEach((e) => {
     e.node = ephNode(e);
-    const ref = base[e.anchor]; if (ref) log.insertBefore(e.node, ref);
+    const ref = owners[e.after]; if (ref) log.insertBefore(e.node, ref);
   });
 }
 /* an error or notice arrives like a reply but is never stored: keep its row */
@@ -58,9 +57,10 @@ function keepUnstored(tk, rows){
   const stored = rows.filter((r) => r.role === "chief").map((r) => squash(r.text));
   finals.forEach(({row, text}) => {
     if (!row.isConnected || stored.some((s) => s.includes(squash(text)))) return;
-    const anchor = storedRows().indexOf(row);
+    const after = ownerRows().filter((o) =>
+      o.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).length;
     row.classList.add("eph");
-    (ephemeral[tk] ||= []).push({anchor, role: "chief", text, node: row});
+    (ephemeral[tk] ||= []).push({after, role: "chief", text, node: row});
   });
   finals = [];
 }
@@ -100,7 +100,7 @@ async function resync(tk, repaint){
   const seq = ++resyncSeq; held ||= [];
   const rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
   if (seq !== resyncSeq) return;
-  const frames = held; held = null;
+  const frames = held, shown = ownerRows().length; held = null;
   if (rows){
     keepUnstored(tk, rows);
     if (repaint || !sameTranscript(shownRows(), rows)) paint(tk, rows);
@@ -108,7 +108,7 @@ async function resync(tk, repaint){
       rows.filter((r) => r.role === "owner").map((r) => r.text));
     renderPending();
   } else notice("Couldn\u2019t load this chat. Chief may be restarting.", "bad");
-  const from = rows ? firstUnstored(frames, rows) : 0;
+  const from = rows ? firstUnstored(frames, rows, shown) : 0;
   frames.forEach((f, i) => { track(f); if (i >= from) render(f); });
   /* a turn ended meanwhile: this history may predate it */
   if (frames.some((f) => f.type === "tick")) resync(tk);
@@ -117,11 +117,15 @@ async function resync(tk, repaint){
 /* subscribe first, then load history (in onopen): nothing falls between them */
 function connect(tk){
   if (es) es.close();
-  clearTimeout(retry); lastFrame = Date.now(); held = []; resyncSeq++;
-  const src = es = new EventSource("/events?thread=" + encodeURIComponent(tk));
+  clearTimeout(retry); lastFrame = Date.now(); resyncSeq++;
+  const draft = !!sessionOf(tk)?.draft;  /* nothing stored, but other chats move */
+  held = draft ? null : [];
+  const src = es = new EventSource(
+    "/events" + (draft ? "" : "?thread=" + encodeURIComponent(tk)));
   src.onopen = () => {
     if (src !== es) return;
     setConn("live", "Connected"); lastFrame = Date.now();
+    if (draft) return;
     /* the server replays every open card, so one answered meanwhile goes */
     log.querySelectorAll(".approval").forEach((c) => c.remove());
     resync(tk, true);
@@ -139,6 +143,7 @@ function connect(tk){
 }
 function setConn(cls, text){
   el("conn").className = cls; el("conn-label").textContent = text;
+  el("offline").hidden = cls !== "down";
 }
 
 /* a sleeping laptop leaves a socket that looks open and says nothing */
@@ -153,10 +158,8 @@ addEventListener("online", checkStale);
 function openThread(tk){
   log.replaceChildren(); finals = []; live = null; liveThink = null; pinned = true;
   working(null); renderPending();
-  if (sessionOf(tk)?.draft){
-    if (es) es.close();
-    es = null; held = null; resyncSeq++; showEmpty();
-  } else connect(tk);
+  if (sessionOf(tk)?.draft) showEmpty();
+  connect(tk);
 }
 
 function onFrame(f){
@@ -173,7 +176,8 @@ function onFrame(f){
   else if (held) held.push(f);
   else {
     track(f); render(f);
-    if (f.type === "tick") resync(f.thread);
+    /* a turn ended, or chief said something outside one: is it stored? */
+    if (f.type === "tick" || (f.type === "final" && !isWorking())) resync(f.thread);
   }
 }
 
@@ -223,8 +227,10 @@ function onFinal(f){
    client-only rows. Idle, the thread repaints first — /clear and /compact
    rewrite what is stored. A command sent from elsewhere arrives the same way. */
 async function onCommand(f){
-  const tk = f.thread, mine = (sentCmds[tk] || []).shift();
-  if (mine) dropEph(tk, mine);
+  const tk = f.thread, sent = sentCmds[tk] || [];
+  /* by text: one that runs a skill starts a turn and never gets an answer */
+  const i = sent.findIndex((e) => e.text === f.command);
+  if (i >= 0) dropEph(tk, sent.splice(i, 1)[0]);
   if (!live && !isWorking()) await resync(tk, true);
   if (tk !== state.current) return;
   addEph("owner", f.command); addEph("chief", f.text); follow();

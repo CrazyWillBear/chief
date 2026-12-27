@@ -67,7 +67,9 @@ details[open]::details-content{height:auto; opacity:1;}
 /* a decision chief is waiting on */
 .approval{padding:1rem 1.15rem 1.15rem; border-radius:12px;
   border:2px solid var(--ink);}
-.approval h2{font-size:1.2rem; margin-bottom:.55rem;}
+.approval h2{font-size:1.2rem;}
+.approval .ref{margin-bottom:.55rem; font-size:.86rem; color:var(--muted);
+  overflow-wrap:anywhere;}
 .approval .detail{margin:0; padding:.1rem 0 .1rem 1rem;
   border-left:2px solid var(--soft); font:.84rem/1.55 var(--mono); white-space:pre-wrap;
   overflow-wrap:anywhere; max-height:18rem; overflow-y:auto;}

@@ -38,11 +38,8 @@ async function sendNow(p){
   }
 }
 
-/* stored owner rows only: reconcilePending compares against stored history */
-function ownerRows(text){
-  return [...log.querySelectorAll(".msg.owner:not(.eph)")]
-    .filter((d) => d.raw === text).length;
-}
+/* the owner's stored messages on screen */
+const ownerRows = () => [...log.querySelectorAll(".msg.owner:not(.eph)")];
 
 /* an inbound frame: the turn took the text, so it moves into the transcript */
 function onInbound(thread, text){
@@ -65,7 +62,8 @@ async function send(interrupt){
   const cmd = text.startsWith("/") ? addEph("owner", text) : null;
   if (cmd) (sentCmds[tk] ||= []).push(cmd);
   const item = cmd ? null
-    : {text, mode: interrupt ? "injected" : "queued", seen: ownerRows(text)};
+    : {text, mode: interrupt ? "injected" : "queued", 
+      seen: ownerRows().filter((d) => d.raw === text).length};
   if (item){ (pending[tk] ||= []).push(item); renderPending(); }
   input.value = ""; fitInput(); hidePop(); toBottom();
   let outcome = null, reason = "can't reach chief", settled;

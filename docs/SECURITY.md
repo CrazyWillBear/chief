@@ -143,7 +143,8 @@ path the shell can write and then opens it must do the same, resolving with
    A command caught after failing runs twice, and what its offline run did
    stays done even if the network is then refused.
 
-Calls that run without a card are announced (except on iMessage). A card is
+Calls that run without a card are announced (except on
+iMessage and web, where the live steps show them). A card is
 deliberately *not* announced — it already shows the call, and a second line
 would double it. On a web or iMessage thread a carded call returns at once with
 `waiting for owner approval (#N); you'll be told the result.` and the turn goes
@@ -595,7 +596,8 @@ with no password **no HTTP listener exists at all**.
 Default bind is `127.0.0.1:8130` — loopback only. `web_password` is deliberately
 **not** read from YAML: only from `CHIEF_WEB_PASSWORD` or `secrets/web_password`.
 
-`/app.css` and `/app.js` are intentionally unauthenticated; every other route
+`/app.css`, `/app.js`, `/theme.js` and the two font files are static and
+intentionally unauthenticated; every other route
 re-checks `is_authed` — except `/oauth/callback`, whose check is the link's
 `state` instead (next section).
 
@@ -802,10 +804,10 @@ Limits:
   owner's to run in a terminal (`core-skills/package-manager`).
 - With `shell.sandbox: false`, or a sandbox tool missing, unusable or not
   hiding the canary, the shell runs **unsandboxed**, by the owner's choice.
-  Boot then logs `shell is NOT sandboxed`, the web statusbar shows it in red,
+  Boot then logs `shell is NOT sandboxed`, the web sidebar shows it in red,
   and the owner is messaged once each time that status changes
   (`data/shell-sandbox-status`). On a web-only install that message is dropped
-  if no browser is connected at boot; the statusbar still shows it.
+  if no browser is connected at boot; the sidebar still shows it.
 - Credentials outside `secrets/` and `blocked_paths` (other tools' login
   files, e.g. `~/.config/gh`), and secret env vars other than the three above
   (a backend's `api_key_env`), are readable.

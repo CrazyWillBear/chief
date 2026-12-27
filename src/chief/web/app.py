@@ -62,7 +62,7 @@ def build_web_app(
             (``Dispatcher.try_inject``).
         send_now: Moves a queued message into the running turn
             (``Dispatcher.send_now``).
-        monitors: Source of the statusbar monitor list.
+        monitors: Source of the sidebar monitor list.
         store: Backs the session list and per-thread transcript history.
         palette: Yields the current ``/command`` names for input completion.
         manager: Deletes buffers (row and live session) for the sidebar.
@@ -75,7 +75,7 @@ def build_web_app(
         oauth: Mounts the password-free ``/oauth/callback`` an MCP login ends
             on; omitted when there is no broker.
         shell_problem: Why the shell is unsandboxed (None = sandboxed); shown
-            in the statusbar's boot-check segment.
+            in the sidebar's boot check.
 
     Returns:
         The ASGI app.

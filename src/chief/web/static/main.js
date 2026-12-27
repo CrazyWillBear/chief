@@ -142,7 +142,7 @@ input.addEventListener("keydown", (e) => {
 
 /* Alt+digit opens that chat, counting from the top of the list */
 document.addEventListener("keydown", (e) => {
-  if (e.altKey && /^[1-9]$/.test(e.key)){
+  if (!el("ask").open && e.altKey && /^[1-9]$/.test(e.key)){
     const s = state.sessions[e.key - 1];
     if (s){ e.preventDefault(); switchTo(s.thread); }
   }

@@ -399,8 +399,8 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
    recorded in `data/inflight_turns.json` (`restart/inflight.py`) by whoever
    first holds them: the iMessage FIFO at enqueue (the cursor is already
-   saved), `Dispatcher.handle` at entry, `try_inject` while a message waits in
-   a running turn's inbox (an inbox leftover hands its record to the requeue
+   saved), `Dispatcher.handle` at entry, `try_inject` until the running turn it was
+   offered to has stored it (an inbox leftover hands its record to the requeue
    path). A record is flagged `started` once its user message is stored and
    ends once the reply is sent, or on failure; a cancel keeps it. The next
    boot (`restart/resume.py`) holds each affected thread on the dispatcher

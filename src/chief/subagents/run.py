@@ -61,6 +61,9 @@ class SubagentRun:
         taken, self.inbox = self.inbox, []
         return taken
 
+    def committed(self) -> None:
+        """Do nothing: a run's inbox keeps no record to end."""
+
     def progress(self) -> str:
         """Return the last assistant text so far, cut short.
 

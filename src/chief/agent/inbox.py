@@ -40,6 +40,10 @@ class Injections(Protocol):
         """Drain the waiting messages as user messages."""
         ...
 
+    def committed(self) -> None:
+        """Note that every message taken so far is stored."""
+        ...
+
 
 @dataclass(frozen=True)
 class Injected:
@@ -51,6 +55,7 @@ class Injected:
             frame, publish to the bus).
         on_leftover: Sync hook to requeue it when the turn ends first.
         at: When it arrived, in epoch seconds (the offer, by default).
+        on_committed: Sync hook fired once it is stored in the transcript.
         sender: Who sent it, stored on the message (``SENDER_KEY``). Required:
             a peer's message must never inherit the owner's tag.
     """
@@ -59,6 +64,7 @@ class Injected:
     on_consumed: Callable[[], Awaitable[None]]
     on_leftover: Callable[[], None]
     at: float = field(default_factory=time.time)
+    on_committed: Callable[[], None] = field(kw_only=True, default=lambda: None)
     sender: str = field(kw_only=True)
 
 
@@ -69,6 +75,7 @@ class Inbox:
         """Create a closed, empty inbox."""
         self._open = False
         self._items: list[Injected] = []
+        self._taken: list[Injected] = []  # by the loop, not yet stored
 
     def open(self) -> None:
         """Start accepting offers."""
@@ -105,10 +112,17 @@ class Inbox:
         while self._items:
             item = self._items.pop(0)
             await item.on_consumed()
+            self._taken.append(item)
             taken.append(
                 user_message(item.text, item.at, sender=item.sender, injected=True)
             )
         return taken
+
+    def committed(self) -> None:
+        """Fire the stored hook of every message taken so far."""
+        taken, self._taken = self._taken, []
+        for item in taken:
+            item.on_committed()
 
     def close(self) -> None:
         """Stop accepting and hand every untaken item back for requeueing."""

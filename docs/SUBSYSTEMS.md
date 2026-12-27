@@ -46,7 +46,7 @@ both spliced in (#267, #265, keeps `app.py` under the file-length cap):
 | `GET /policy` | a thread's resolved stream policy + provenance (override vs channel default) |
 | `POST /policy` | set (or, with `policy: null`, clear) the thread's override |
 | `GET /monitors` | plaintext monitor list |
-| `GET /app.css`, `GET /app.js` | static assets, unauthenticated |
+| `GET /app.css`, `GET /app.js`, `GET /theme.js`, `GET /lato-*.woff2` | static assets, unauthenticated |
 | `GET /oauth/callback` | where an MCP login's browser redirect lands (`web/oauth_routes.py`), unauthenticated — the link's `state` is the check, see [SECURITY.md](./SECURITY.md) |
 
 Auth is covered in [SECURITY.md](./SECURITY.md) — the short version is that it
@@ -58,12 +58,12 @@ Server side, `manager.list_sessions()` returns `{thread, channel, model, count,
 last}` per thread, newest-activity first, falling back to creation time for empty
 threads. `model` is the thread's override, null on the default.
 
-Client side: buffers get an index number and a channel badge for non-web threads.
-A `×` kill control appears **only** for web buffers that aren't `web:main`.
-`Alt+0..9` jumps to buffer N. A buffer whose channel isn't `web` is attached
-**read-only** — input disabled, banner shown — because typing into an iMessage
-thread from the web console would send as the owner on a channel the console
-doesn't own.
+Client side: a chat from another channel names it under the title. A `×` delete
+control appears **only** for web chats that aren't `web:main`. `Alt+1..9` opens
+the Nth chat from the top. A new chat is named by its first message and exists
+only in the page until then. An iMessage group is **read-only** (input hidden,
+banner shown), having no core send path; sending in any other chat whose surface
+reaches a non-owner asks first (`send_guard`).
 
 Deletion is guarded twice: the route rejects anything not prefixed `web:` and
 rejects `web:main` outright (400), then `manager.delete()` returns `False` if the

@@ -325,12 +325,11 @@ class Dispatcher:
         if session is None:
             return False
         # Waiting in the inbox it is in no transcript yet: recorded until the
-        # loop takes it, or handed back with the message to the caller's queue
+        # loop has stored it, or handed back with the message to the caller's queue
         # (a cancelled turn hands it back too, so the record must go along).
         ticket = self.track(message)
 
         async def consumed() -> None:
-            ticket.done()  # in the transcript; the turn's own record covers it
             self._inbound(message)
             await self._publish(message)
 
@@ -339,7 +338,12 @@ class Dispatcher:
 
         if session.inject(
             Injected(
-                message.text, consumed, leftover, message.at, sender=message.sender
+                message.text,
+                consumed,
+                leftover,
+                message.at,
+                on_committed=ticket.done,  # the turn's own record covers it now
+                sender=message.sender,
             )
         ):
             return True
@@ -375,7 +379,6 @@ class Dispatcher:
         message = queued.message
 
         async def consumed() -> None:
-            queued.ticket.done()
             self._inbound(message)  # published already, when it was queued
 
         def leftover() -> None:
@@ -383,7 +386,12 @@ class Dispatcher:
 
         queued.waiting = not session.inject(
             Injected(
-                message.text, consumed, leftover, message.at, sender=message.sender
+                message.text,
+                consumed,
+                leftover,
+                message.at,
+                on_committed=queued.ticket.done,
+                sender=message.sender,
             )
         )
         return not queued.waiting

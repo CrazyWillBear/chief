@@ -237,6 +237,39 @@ async def test_the_last_iteration_leaves_injections_for_requeue() -> None:
     assert log == ["leftover:too late"]
 
 
+async def test_a_message_counts_as_stored_only_after_its_commit() -> None:
+    log: list[str] = []
+    inbox = Inbox()
+    inbox.open()
+
+    async def consumed() -> None:
+        log.append("taken")
+
+    async def commit(message: dict[str, Any]) -> None:
+        if message["role"] == "user":
+            log.append("stored")
+
+    inbox.offer(
+        Injected(
+            "more",
+            consumed,
+            lambda: None,
+            on_committed=lambda: log.append("done"),
+            sender="owner",
+        )
+    )
+    await run_turn(
+        provider=FakeProvider([text_turn("one"), text_turn("two")]),
+        model="m",
+        messages=[{"role": "user", "content": "go"}],
+        tools=ToolRegistry(),
+        on_delta=noop_delta,
+        injections=inbox,
+        on_commit=commit,
+    )
+    assert log == ["taken", "stored", "done"]
+
+
 # ---- session ----
 
 
