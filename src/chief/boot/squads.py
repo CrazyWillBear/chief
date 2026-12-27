@@ -12,9 +12,12 @@ from chief.config import Config
 from chief.hooks.pretool import covered
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
+from chief.persistence.board import BoardStore
 from chief.persistence.db import SessionFactory
 from chief.persistence.squads import SquadStore
 from chief.policy import owner_audience
+from chief.squads.board import Board
+from chief.squads.board_tool import register_squad_post_tool
 from chief.squads.command import SquadCommand
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
@@ -36,17 +39,17 @@ def build_squads(
     model_aliases: frozenset[str],
     approvals: ApprovalBroker,
 ) -> tuple[SquadCommand, list[Route]]:
-    """Build the squad service, attach it to the manager, and give agents the tool.
+    """Build the squad service, attach it to the manager, and give agents the tools.
 
     A member's approval cards show in its leader's thread from here on, and its
     leader is told of its held calls.
 
     Args:
         core: The core services; its manager and cards follow the squads, and
-            its registry gets the ``squad`` tool.
+            its registry gets the ``squad`` and ``squad_post`` tools.
         config: Supplies the owner's handles and the member limit.
         factory: Opens the database the squads live in.
-        router: Delivers chief's own messages to leaders.
+        router: Delivers chief's own messages to leaders and wakes a post's readers.
         primary: The owner's primary thread.
         model_aliases: Model aliases a created session may use.
         approvals: The open approval cards, which the tool's cards join.
@@ -102,10 +105,13 @@ def build_squads(
         max_members=config.squads_max_members,
     )
 
+    board = Board(BoardStore(factory), service, router)
+    register_squad_post_tool(core.registry, board)
+
     async def carded_less(thread_key: str) -> bool:
         hooks, timeout = core.hooks.covers(), config.hooks_timeout_seconds
         return await covered(hooks, thread_key, timeout, logger)
 
     core.manager.set_on_wipe(lambda _: changed())
     routes = build_squad_routes(service, model_aliases)
-    return SquadCommand(service, carded_less), routes
+    return SquadCommand(service, carded_less, board), routes

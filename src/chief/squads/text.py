@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from chief.hooks.runner import render_section
 from chief.persistence.session_files import nameable
 from chief.persistence.squads import Squad
+from chief.squads.shared import shared_dir
 
 WEB_PREFIX = "web:"
 CARD_WARNING = (
@@ -13,6 +14,15 @@ CARD_WARNING = (
     "leader's chat"
 )
 _INTRO = "This session is in a squad, a team of sessions with one leader:"
+
+_BOARD = (
+    "post with squad_post. Every post wakes the leader, and @name wakes that "
+    "member; anyone else reads it when their next turn starts."
+)
+_LEADER_WAKES = (
+    " Waking members is your job: when a post, yours or another's, matters to a "
+    "member now, mention them in a post (@all for everyone)."
+)
 
 
 class SquadError(ValueError):
@@ -141,9 +151,11 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
         thread_key: The leader or member the prompt is for.
 
     Returns:
-        The section: the squad, the session's role, its leader and members.
+        The section: the squad, the session's role, its leader and members, its
+        shared folder and how its message board works.
     """
-    if thread_key == squad.leader:
+    leads = thread_key == squad.leader
+    if leads:
         role = "leader. You direct the members and speak to the owner for the squad"
         members = list(squad.members)
     else:
@@ -152,14 +164,17 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
             "in this squad"
         )
         members = [member for member in squad.members if member != thread_key]
-    label = "Members" if thread_key == squad.leader else "Other members"
+    label = "Members" if leads else "Other members"
     return render_section(
         "squad",
         _INTRO,
         f"Squad: {squad.name}\n"
         f"Your role: {role}.\n"
         f"Leader: {_listed([squad.leader])}\n"
-        f"{label}: {_listed(members)}",
+        f"{label}: {_listed(members)}\n"
+        f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
+        "write files there without approval; use it for anything too long to post.\n"
+        f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}",
     )
 
 

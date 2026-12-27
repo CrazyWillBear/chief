@@ -565,10 +565,10 @@ pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
 `ToolFilterError` (the same check, `config.coerce_profiles.list_problem`,
 refuses a bad `tool_profiles` at boot).
 
-**`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`)
-before consulting the filters**, so a subagent can never spawn further subagents,
-restart the daemon or act for its parent in a squad, even if its frontmatter names
-them. A restart
+**`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
+`squad_post`) before consulting the filters**, so a subagent can never spawn further
+subagents, restart the daemon, act for its parent in a squad or post on its board,
+even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
 For a subagent `send_msg` is always allowed, or a filtered agent could never
@@ -618,6 +618,10 @@ framed untrusted, or a subagent). Anything else that delivers one session's word
 another takes its label there too, then goes through `PeerRouter.deliver`;
 a wake's own turn runs as `system` either way, since one may read both. Core allows
 the call outright when both threads reach only the owner (`between_owner_threads`).
+
+A squad's board posts are read the same way: `MessageStore.unread_mail` merges them in
+(see [the board](#the-squad-board)). `MailStore` (`persistence/mail.py`), a base class of
+`MessageStore`, holds these reads.
 
 The envelope
 (`peers/envelope.py`) renders `[message m-<8 hex> from session <key> re m-…]`;
@@ -726,4 +730,36 @@ the next one asks the owner. `squads.max_concurrent` caps member turns running a
 across all members. A member's turn takes it in place of the global session cap, so
 the owner's turns never wait on it. `squads.max_subagents` caps member subagent turns
 running at once across all members, and one member holds at most `MEMBER_SUBAGENTS`
-(3) of them. No subagent is offered `squad`.
+(3) of them. No subagent is offered `squad` or `squad_post`.
+
+### The squad board
+
+Each squad has one message board, which every one of its sessions reads.
+`squad_post(text)` (`squads/board_tool.py`) posts to it from any squad session, and
+`/squad post <squad> <text>` posts as the owner, from any thread. `Board`
+(`squads/board.py`) holds the rules for both.
+
+- **Who wakes.** The leader, unless it is the author, and each `@name` in the text.
+  `@all` wakes everyone and is for the leader and the owner only. An unknown name, `@all`
+  from a member, or a post over `POST_CHARS` (8,000) is refused with the reason, and
+  nothing is stored. The reply names who was woken.
+- **Everyone else** gets no turn, and reads the post at the start of its next one. A
+  session in the middle of a turn that the post wakes reads it after its next tool
+  batch, like mail.
+- **Labels** are fixed when the post is stored: the owner's is `owner` for everyone; a
+  leader's is `lead` for those it mentions and `peer` for the rest; a member's is `peer`.
+- **Reading back.** `squad_post` with no text returns the newest 10 posts, and
+  `before=<post id>` the 10 before that one.
+
+A post is stored once, in `squad_posts` (`persistence/board.py`). `squad_wakes` holds
+whom it wakes and the label they read it under; `squad_readers` holds how far each
+session has read. `MessageStore.append` moves that position in the commit that stores
+the post in the transcript, so a crash neither loses nor repeats one. At boot
+`wake_unread` wakes only sessions with an unread post that was to wake them. A session
+that joins starts `RECENT_POSTS` (10) back and is not woken for them. `clear` keeps the
+board and what is unread; deleting the squad deletes the board.
+
+**The shared folder**, `data/squads/<squad key>/` (`squads/shared.py`), is for anything
+too long to post. Each squad session's `<squad>` section names it. It is named by the
+squad's `key`, so a rename leaves it alone, and it stays when the squad is deleted. A
+squad session writes there with no card and no judge ([SECURITY.md](./SECURITY.md)).
