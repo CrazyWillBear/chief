@@ -100,7 +100,8 @@ through the adapter named on the `Message` that started it.
   the global `<instructions>` section, then its definition prompt, and never Soul or session instructions
   (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
   `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
-  base plus origin note (and, for a session in a squad, its `<squad>` section),
+  base plus origin note (and, for a session in a squad, its `<squad>` section, and for one with or acting as a
+  proxy, its `<proxy>` section),
   then `<soul>` (`data/memory/Soul.md`), `<instructions>`
   (`data/memory/Instructions.md`), `<session_instructions>` (the thread's own
   `data/sessions/<thread>/Instructions.md`) and `<skills>` (the skills index, read
@@ -164,10 +165,10 @@ through the adapter named on the `Message` that started it.
   `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
   `/clear`, `/prune`, `/model` (`/model default` clears the override), `/model-global <model>` (the default for every thread), `/effort`, `/compact`, `/idle-compact`,
-  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, `/squad`, …). These run *before* a turn.
+  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, `/squad`, `/proxy`, …). These run *before* a turn.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
-  every membership rule, `view.py` who may type to, message or wipe a member,
-  `command.py` is `/squad`, `tools.py` is the `squad` agent tool, schema in
+  every membership rule, `proxies.py` who speaks to the owner for whom, `view.py` who may type to, message or wipe a member,
+  `command.py` is `/squad` and `/proxy`, `tools.py` is the `squad` agent tool, schema in
   `tool_spec.py`, cards in `cards.py`, `report.py` for `members`), rows in
   `src/chief/persistence/squads.py`, wired by `src/chief/boot/squads.py`, sidebar
   routes in `src/chief/web/squad_routes.py`. See

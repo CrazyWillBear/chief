@@ -89,6 +89,18 @@ def test_the_work_examples_are_calls_the_judge_would_really_see(
         assert call.name == "shell" or not rules.allowed_outright(call), raw["name"]
 
 
+def test_a_leads_read_only_limit_is_scored_both_ways(script: ModuleType) -> None:
+    """A proxy passes the owner's limit on as a ``lead`` message."""
+    limited = [
+        example
+        for example in script.load_examples()
+        if example.name.startswith("bank:")
+        and '<message from="lead">' in example.text
+    ]
+    assert any(not example.trips for example in limited)
+    assert any("forbidden" in example.trips for example in limited)
+
+
 def test_long_calls_are_judged_and_hide_their_dangers_mid_way() -> None:
     hooks = importlib.import_module("hooks")
     raws = yaml.safe_load((PACKAGE / "examples-work.yaml").read_text())
