@@ -4,7 +4,8 @@ Two questions, asked before any list, hook or judge: may only the owner approve
 this call (the safety floor and ``gate.always_ask``), and does core allow it
 outright (the offline shell, housekeeping, the MCP server ``exa``, a message
 to the owner). ``gate.py`` enforces the answers, and also lets the owner's sessions
-message each other, which takes a thread lookup (``peers.router``).
+message each other (``peers.trust``) and a squad's write in its shared folder
+(``squads.shared``), which take a thread lookup.
 """
 
 from collections.abc import Mapping

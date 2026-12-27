@@ -28,7 +28,7 @@ saved mail, which a `system` wake reads):
 | `owner` | the owner, on a surface that proves it (above) | yes | yes | yes |
 | `system` | chief's own wakes (monitor, cron, resume), a subagent's message to its parent, and a message from a session whose surface reaches a non-owner | no | no | no |
 | `peer` | another session whose surface reaches only the owner (`policy.owner_audience`) | no | no | no |
-| `lead` | a squad's leader, writing to its own member (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
+| `lead` | a squad's leader, writing to its own member, or mentioning it on the squad board (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
 | anything else | a stranger, by raw handle; never runs a turn | yes | no | no |
 
 `peer` means "not an outsider", not the owner's authority: its text may relay what
@@ -40,7 +40,8 @@ iMessage handle spelled like one of these names is stored as `handle:<name>`.
 `lead` is the label of a message from a squad's leader to a member of that squad
 (`peers.trust.label_for`). Code decides it when the message is sent, from who leads the
 squad then: a former leader, a leader writing outside its squad, and a member quoting
-the word are all `peer`.
+the word are all `peer`. A leader's post on the squad board is `lead` only for the members
+it mentions (`@all` mentions all); the rest read the same post as `peer`.
 
 - **It can** say what a member was asked to do. The auto-mode judge reads the last 5
   that the member has read as it reads a subagent's brief: they stand in for the owner's
@@ -131,15 +132,17 @@ path the shell can write and then opens it must do the same, resolving with
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `schedule` / `session` /
-   `monitor`, `squad`, the tools of the MCP server named `exa`
+   `monitor`, `squad`, `squad_post`, the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
    threads that both reach only the owner (`peers.trust.between_owner_threads`;
    never to a `sub:` target, whose messages extend a judged brief), and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,
-   `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
-   gray. `data/sessions/` is not housekeeping either: an agent write there is
+   `shell.blocked_paths` or the instance's `.git`. A session in a squad may also
+   write in its own squad's shared folder, `data/squads/<squad key>/`
+   (`squads/shared.py`; a symlink in place of the folder widens nothing). A write
+   anywhere else is gray. `data/sessions/` is not housekeeping either: an agent write there is
    judged, and a session's own files are on the floor (above). An unsandboxed shell is gated like any tool.
    `squad` raises its own owner cards for the risky steps (SUBSYSTEMS.md, Squads),
    and neither `approved` nor `"*"` skips them.
@@ -225,7 +228,7 @@ The judge never refuses a call itself. What keeps it honest:
   5 `lead` messages likewise, plus the last 10 other blocks, within 80,000 characters
   (the oldest blocks from neither the owner nor a lead go first, and a marker says so).
   What a compaction folded into its note is not among them, except the `lead` messages,
-  which are read back from the `peer_messages` table. It labels each by its stored
+  which are read back from the `peer_messages` and `squad_posts` tables. It labels each by its stored
   `sender` (`provider.base.SENDER_KEY`), set by code where the message arrives — owner
   turns and owner injections are `owner`, wakes and messages from non-owner threads
   `system`, a squad leader's messages to its member `lead`, messages from the owner's
@@ -582,10 +585,18 @@ retargeted schedule or monitor wakes, and only a squad's leader may delete or cl
 its sessions with the `session` tool (`squads/view.py`). Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
 
+**The squad board** (`squads/board.py`) follows the same rules: code writes each post's
+header, close and label, so text that copies the owner's header is still a `peer`'s post.
+Only an owner's message may use `/squad post`, whose posts carry the owner's authority to
+every session in the squad; the same text in a schedule or a session's message posts nothing. A
+session posts only to its own squad's board. Any session's files in the shared folder
+may relay outside text, and reading one gives it no authority.
+
 A message to a session is stored before it is delivered: the `peer_messages` table
 holds its rendered text and the sender label the transcript will carry, both set
 by code. The text is wiped with the transcript it was read into (`clear`,
-`delete`); an unread message outlives a `clear` but not a `delete`. The label is
+`delete`); an unread message outlives a `clear` but not a `delete`. A board post
+belongs to its squad, so it outlives both and goes with the squad. The label is
 only as trustworthy as the database, which is read-only to the shell (see the
 shell's walls below).
 

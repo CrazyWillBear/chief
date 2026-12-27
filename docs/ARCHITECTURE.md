@@ -53,8 +53,9 @@ through the adapter named on the `Message` that started it.
   it. Layout: [CONFIG.md](./CONFIG.md#on-disk-layout).
 - **Sessions / transcripts** — sqlite at `data/state/chief.db`. Schema (`SessionRow`,
   `MessageRow`) in `src/chief/persistence/models.py`; every read/write op is a
-  method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
-  settings columns, its base class, in `persistence/settings.py`). `SessionManager`
+  method on `MessageStore` in `src/chief/persistence/store.py` (its base
+  classes: unread mail in `persistence/mail.py`, the per-thread settings columns in
+  `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
   Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS; a symlinked folder is never followed, and removal unlinks the link): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); a new iMessage thread's file is seeded at creation from the template in `core-sessions/imessage/` (only new threads are seeded)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
@@ -168,8 +169,10 @@ through the adapter named on the `Message` that started it.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
   every membership rule, `view.py` who may type to, message or wipe a member,
   `command.py` is `/squad`, `tools.py` is the `squad` agent tool, schema in
-  `tool_spec.py`, cards in `cards.py`, `report.py` for `members`), rows in
-  `src/chief/persistence/squads.py`, wired by `src/chief/boot/squads.py`. See
+  `tool_spec.py`, cards in `cards.py`, `report.py` for `members`;
+  `board.py` is the message board, `board_tool.py` its `squad_post` tool, `shared.py`
+  the shared folder), rows in `src/chief/persistence/squads.py` and
+  `src/chief/persistence/board.py`, wired by `src/chief/boot/squads.py`. See
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads).
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`

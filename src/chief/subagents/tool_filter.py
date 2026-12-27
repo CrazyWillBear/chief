@@ -34,7 +34,8 @@ class FilteredTools(FilteredDispatcher):
     A tool must pass every layer — an agent file's filter, then a spawn's — so
     a later layer can only narrow. For a detached subagent, ``send_msg`` is
     always allowed (else a filtered agent could never reach its parent) and
-    ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec.
+    ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec,
+    and a squad belongs to its sessions.
     """
 
     refusal = "error: tool '{name}' not allowed for this agent"
@@ -51,7 +52,7 @@ class FilteredTools(FilteredDispatcher):
             inner: The dispatcher being filtered.
             admits: The filter layers; none admits every tool.
             subagent: True for a detached subagent, which always gets
-                ``send_msg`` and never ``restart`` or ``update``.
+                ``send_msg`` and never a tool in ``SUBAGENT_NEVER``.
         """
         super().__init__(inner)
         self._admits = tuple(admits)
