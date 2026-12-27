@@ -4,8 +4,7 @@ Two questions, asked before any list, hook or judge: may only the owner approve
 this call (the safety floor and ``gate.always_ask``), and does core allow it
 outright (the offline shell, housekeeping, the MCP server ``exa``, a message
 to the owner). ``gate.py`` enforces the answers, and also lets the owner's sessions
-message each other (``peers.trust``) and a squad's write in its shared folder
-(``squads.shared``), which take a thread lookup.
+message each other, which takes a thread lookup (``peers.router``).
 """
 
 from collections.abc import Mapping
@@ -18,10 +17,8 @@ from chief.provider.base import ToolCall
 from chief.tools.files import is_within
 from chief.tools.nofollow import real_path
 
-FILE_TOOLS = frozenset({"write_file", "edit_file"})
-_HOUSEKEEPING_TOOLS = frozenset(
-    {"schedule", "session", "monitor", "squad", "squad_post"}
-)
+_FILE_TOOLS = frozenset({"write_file", "edit_file"})
+_HOUSEKEEPING_TOOLS = frozenset({"schedule", "session", "monitor", "squad"})
 # Folded, as a case-insensitive disk (macOS) opens any spelling of them.
 _SESSION_FLOOR_NAMES = frozenset(
     name.casefold() for name in (SETTINGS_FILE, INSTRUCTIONS_FILE)
@@ -136,7 +133,7 @@ class CoreRules:
     def _target(self, call: ToolCall) -> Path | None:
         """Resolve a file tool's path the way ``register_file_tools`` does."""
         path = call.arguments.get("path")
-        if self.instance is None or call.name not in FILE_TOOLS:
+        if self.instance is None or call.name not in _FILE_TOOLS:
             return None
         # No file has a NUL in its name, and resolving one raises.
         if not isinstance(path, str) or not path or "\0" in path:

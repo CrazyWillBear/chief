@@ -392,7 +392,7 @@ class Session:
                 await self._store.append(self.thread_key, opening)
                 self._messages.extend(opening)
             elif not (resume and self._owes_reply()):
-                if not await self._store.owes_wake(self.thread_key):
+                if not await self._store.unread_mail(self.thread_key):
                     return None
                 mail_opens = True
             # Mail stays unread until the turn is admitted, so a pending restart

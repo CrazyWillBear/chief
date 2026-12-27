@@ -79,25 +79,24 @@ def test_conflicts_unknown_profiles_and_a_send_msg_deny_raise(
 
 
 class Inner:
-    """A dispatcher that offers the squad tools and records what runs."""
+    """A dispatcher that offers the squad tool and records what runs."""
 
     def __init__(self) -> None:
         self.ran: list[str] = []
 
     def specs(self) -> list[ToolSpec]:
-        return [spec("squad"), spec("squad_post"), spec("read_file", read_only=True)]
+        return [spec("squad"), spec("read_file", read_only=True)]
 
     async def dispatch(self, call: ToolCall, context: object = None) -> str:
         self.ran.append(call.name)
         return "ran"
 
 
-@pytest.mark.parametrize("name", ["squad", "squad_post"])
-async def test_a_subagent_is_never_offered_or_allowed_a_squad_tool(name: str) -> None:
+async def test_a_subagent_is_never_offered_or_allowed_the_squad_tool() -> None:
     inner = Inner()
-    assert name in [s.name for s in FilteredTools(inner).specs()]
+    assert "squad" in [s.name for s in FilteredTools(inner).specs()]
     subagent = FilteredTools(inner, subagent=True)
     assert [s.name for s in subagent.specs()] == ["read_file"]
-    refused = await subagent.dispatch(ToolCall(id="1", name=name, arguments={}))
+    refused = await subagent.dispatch(ToolCall(id="1", name="squad", arguments={}))
     assert "not allowed" in refused
     assert inner.ran == []

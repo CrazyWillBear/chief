@@ -14,7 +14,6 @@ from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.squads.service import SquadService
-from chief.squads.shared import shared_dir
 from chief.squads.text import SquadError, SquadFullError
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
@@ -375,12 +374,6 @@ async def test_the_block_names_the_squad_role_leader_and_members(
     assert "Members: web:a, web:b" in leader
     assert "role: member" in member and "Leader: web:lead" in member
     assert "Other members: web:b\n" in member
-    [squad] = await squads.all()
-    for block in (leader, member):
-        assert f"Shared folder: {shared_dir(squad.key)}." in block
-        assert "squad_post" in block
-    assert "Waking members is your job" in leader
-    assert "Waking members" not in member
     assert await squads.grouped() == {"web:lead", "web:a", "web:b"}
 
 

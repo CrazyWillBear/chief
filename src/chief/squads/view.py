@@ -1,7 +1,6 @@
 """What squads mean for everyone else: who may type to, message or wipe whom.
 
-Reads only; the one lock it takes holds squads still while a session is deleted
-or a post is stored.
+Reads only; the one lock it takes holds squads still while a session is deleted.
 The dispatcher, the message router, the web page and the tools reach it through
 ``SessionManager.squads``.
 """
@@ -52,12 +51,6 @@ class SquadView:
             if squad and squad.leader == thread_key and squad.members:
                 raise DeleteRefusedError(leader_choices(squad))
             yield
-
-    @asynccontextmanager
-    async def holding(self) -> AsyncIterator[list[Squad]]:
-        """Hold squads still, handing out every squad, oldest first."""
-        async with self._held:
-            yield await self._store.all()
 
     async def all(self) -> list[Squad]:
         """List every squad, oldest first."""

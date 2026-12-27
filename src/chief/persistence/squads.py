@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, exists, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from chief.persistence.board import drop_orphans, give_up_seat, take_seat
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import SquadMemberRow, SquadRow
 
@@ -46,7 +45,7 @@ async def leave(db: AsyncSession, thread_key: str) -> None:
     """Take a thread out of its squad, within the caller's transaction.
 
     A squad this leaves with no members is deleted, and so is an empty squad
-    the thread leads; its board goes with it.
+    the thread leads.
 
     Args:
         db: The open database session; the caller commits.
@@ -64,8 +63,6 @@ async def leave(db: AsyncSession, thread_key: str) -> None:
             ~exists().where(SquadMemberRow.squad_id == SquadRow.id),
         )
     )
-    await give_up_seat(db, thread_key)
-    await drop_orphans(db)
 
 
 class SquadStore:
@@ -124,8 +121,7 @@ class SquadStore:
         async with self._factory() as db:
             row = SquadRow(name=name, leader=leader, leader_made=made)
             db.add(row)
-            await db.flush()  # gives the row its id
-            await take_seat(db, row.id, leader)
+            await db.flush()
             if member is not None:
                 thread_key, member_made = member
                 db.add(
@@ -133,7 +129,6 @@ class SquadStore:
                         thread_key=thread_key, squad_id=row.id, made=member_made
                     )
                 )
-                await take_seat(db, row.id, thread_key)
                 members[thread_key] = member_made
             await db.commit()
             squad = _squad(row)
@@ -151,7 +146,6 @@ class SquadStore:
         """
         async with self._factory() as db:
             db.add(SquadMemberRow(thread_key=thread_key, squad_id=squad_id, made=made))
-            await take_seat(db, squad_id, thread_key)
             await db.commit()
         self._changed()
 
@@ -192,10 +186,8 @@ class SquadStore:
             demote: Whether the old leader stays, as a member.
         """
         async with self._factory() as db:
-            was_member = await db.scalar(
-                delete(SquadMemberRow)
-                .where(SquadMemberRow.thread_key == leader)
-                .returning(SquadMemberRow.thread_key)
+            await db.execute(
+                delete(SquadMemberRow).where(SquadMemberRow.thread_key == leader)
             )
             if demote:
                 db.add(
@@ -205,10 +197,6 @@ class SquadStore:
                         made=squad.leader_made,
                     )
                 )
-            else:
-                await give_up_seat(db, squad.leader)
-            if was_member is None:
-                await take_seat(db, squad.id, leader)
             await db.execute(
                 update(SquadRow)
                 .where(SquadRow.id == squad.id)
@@ -218,7 +206,7 @@ class SquadStore:
         self._changed()
 
     async def delete(self, squad_id: int) -> None:
-        """Delete a squad, its member rows and its board; the sessions stay.
+        """Delete a squad and its member rows; the sessions stay.
 
         Args:
             squad_id: The squad.
@@ -228,6 +216,5 @@ class SquadStore:
                 delete(SquadMemberRow).where(SquadMemberRow.squad_id == squad_id)
             )
             await db.execute(delete(SquadRow).where(SquadRow.id == squad_id))
-            await drop_orphans(db)
             await db.commit()
         self._changed()

@@ -25,7 +25,7 @@ class ToolFilterError(ValueError):
     """An allow/deny conflict, an unknown profile, or a denied ``send_msg``."""
 
 
-SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update", "squad", "squad_post"})
+SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update", "squad"})
 
 
 class FilteredTools(FilteredDispatcher):
@@ -35,7 +35,7 @@ class FilteredTools(FilteredDispatcher):
     a later layer can only narrow. For a detached subagent, ``send_msg`` is
     always allowed (else a filtered agent could never reach its parent) and
     ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec,
-    and a squad belongs to its sessions.
+    and a squad session speaks for its own work.
     """
 
     refusal = "error: tool '{name}' not allowed for this agent"
@@ -52,7 +52,7 @@ class FilteredTools(FilteredDispatcher):
             inner: The dispatcher being filtered.
             admits: The filter layers; none admits every tool.
             subagent: True for a detached subagent, which always gets
-                ``send_msg`` and never a tool in ``SUBAGENT_NEVER``.
+                ``send_msg`` and never a ``SUBAGENT_NEVER`` tool.
         """
         super().__init__(inner)
         self._admits = tuple(admits)
