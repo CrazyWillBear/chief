@@ -262,7 +262,8 @@ prompt, soul, instructions, session instructions and package edits take effect
 on existing threads immediately.
 
 `_assemble_system` composes, in order: the base prompt plus an origin note
-naming the channel, and a line naming the session's instructions file
+naming the channel (plus, on the owner's own iMessage threads, `TEXT_OWNER_RULE`:
+only `text_owner` reaches the owner), and a line naming the session's instructions file
 (`data/sessions/<thread>/Instructions.md`, present even before the file exists);
 then the sections `<soul>` (`data/memory/Soul.md`),
 `<instructions>` (`data/memory/Instructions.md`), `<session_instructions>` (the
@@ -328,10 +329,16 @@ briefing); what is stored stays as said.
    one later in the turn is stored as `EMPTY_TURN`. An `error` chunk in an
    OpenAI-compatible stream raises too.
 2. Appends the assistant message — with its `reasoning`, display-only, when
-   the model sent any.
+   the model sent any, and marked `unsent` on the owner's own iMessage threads.
 3. **No tool calls, and no owner message injected mid-turn waiting → return
    `TurnResult`.** The only success exit. With one waiting, the text answer
    goes out via `on_interim` and the loop continues on the injected text.
+   On the owner's own iMessage threads a turn about to end without one
+   successful `text_owner` call first gets one more model call with `REMINDER`
+   at the end of the request, once per turn, whatever started it. The reminder
+   is never stored, and neither is a text-only answer to it; an answer that
+   calls a tool is stored and the loop goes on. A spent budget or the last
+   iteration skips it.
 4. Per `ToolCall`: the key is `(name, canonical-json args)`. Seen more than
    `REPEAT_LIMIT` times *this turn* → refused with a course-correcting error
    string instead of running. Otherwise `tools.dispatch(call)`, then the
@@ -383,6 +390,11 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
   iMessage doesn't stream; socket and web do.
 - **Final** is `adapter.send(thread_key, result.text)`, then optionally a second
   send for `result.notice`.
+- **On the owner's own iMessage threads** the model's deltas, interim answers and
+  final text go to the cockpit only, marked `unsent`; its `text_owner` calls
+  (`agent/text_owner.py`) are sent as they run. What chief itself writes still
+  goes out: `result.notice`, errors, command answers, and a `result.text` that is
+  `from_host` (a budget refusal or stop, the iteration-cap error).
 - iMessage prefixes `BOT_PREFIX` **only when the thread is an owner handle**,
   then passes handle and text to JXA as **argv, never spliced into the script**.
 - Socket writes to the writer stored for that thread; with no live connection the

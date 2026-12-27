@@ -91,9 +91,9 @@ function setBody(row, text){
   if (row.classList.contains("chief")) setMarkdown(row.lastChild, text);
   else row.lastChild.textContent = text;
 }
-function addMsg(role, text){
+function addMsg(role, text, unsent){
   dropEmpty();
-  const row = make("div", "msg " + role);
+  const row = make("div", "msg " + role + (unsent ? " unsent" : ""));
   row.append(span("sr", role === "owner" ? "You: " : "Chief: "),
     make("div", role === "chief" ? "body md" : "body"));
   setBody(row, text); log.appendChild(row); follow(); return row;

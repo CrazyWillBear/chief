@@ -13,6 +13,8 @@
 .owner.eph .body,.pending .body{background:none; color:var(--ink);
   border:2px solid var(--line);}
 .chief.eph{padding:.6rem 1rem; border:2px dashed var(--soft); border-radius:12px;}
+/* stored here, never sent to the owner's phone */
+.unsent::after{content:"not sent"; font-size:.8rem; color:var(--muted);}
 #queued:empty{display:none;}
 #queued{display:flex; flex-direction:column; align-items:flex-end; gap:.6rem;
   padding-top:1.1rem;}

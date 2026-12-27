@@ -10,7 +10,7 @@ from chief.agent.prompt import DEFAULT_SYSTEM_PROMPT, boot_prompt
 from chief.agent.timestamps import tool_message, user_message
 from chief.persistence.store import MessageStore
 from chief.provider.base import Completion, TextDelta, ToolCall, for_model
-from chief.provider.images import HOOK_KEY, INJECTED_KEY
+from chief.provider.images import HOOK_KEY, INJECTED_KEY, UNSENT_KEY
 from chief.provider.markers import (
     MARKERS_NOTE,
     NOT_DELIVERED,
@@ -179,6 +179,14 @@ async def test_a_copied_tag_beside_tool_calls_is_cleaned_everywhere() -> None:
     assert "".join(sink.chunks) == "on it ok"
     assert messages[1]["content"] == "on it"
     assert provider.calls[1][1]["content"] == f"{NOT_DELIVERED} on it"
+
+
+def test_an_unsent_reply_is_tagged_not_delivered_and_an_older_one_stays_sent() -> None:
+    messages = transcript()
+    messages[7][UNSENT_KEY] = True
+    sent = for_model(messages, marked=True, undelivered=True)
+    assert sent[3]["content"] == f"done one\n{SENT}"
+    assert sent[7] == {"role": "assistant", "content": f"{NOT_DELIVERED} done two"}
 
 
 def test_only_imessage_loses_mid_turn_text() -> None:

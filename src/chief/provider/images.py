@@ -29,8 +29,18 @@ HOOK_KEY = "hook"
 # tool call): its value is the cockpit label. It starts a turn like a user
 # message does, and a model is never shown it.
 SYNTHETIC_KEY = "synthetic"
+# Set on an assistant message whose text the host sent nowhere (an iMessage
+# thread the owner reads only through ``text_owner``).
+UNSENT_KEY = "unsent"
 # What a stored message is, for chief's own use: never sent to a model.
-STORED_ONLY_KEYS = (IMAGES_KEY, INJECTED_KEY, HOOK_KEY, SYNTHETIC_KEY, MAIL_ID_KEY)
+STORED_ONLY_KEYS = (
+    IMAGES_KEY,
+    INJECTED_KEY,
+    HOOK_KEY,
+    SYNTHETIC_KEY,
+    MAIL_ID_KEY,
+    UNSENT_KEY,
+)
 # A flat per-image estimate for the compaction threshold: a ~1568px photo is
 # about 1.6k tokens to Claude; counting its base64 (~400k chars) would trip
 # compaction on the first picture.

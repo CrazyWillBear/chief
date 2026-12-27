@@ -11,7 +11,6 @@ import pytest
 import chief.boot.wiring
 from chief.adapters.imessage import IMessageAdapter
 from chief.gate_text import pending_text
-from chief.provider.base import ProviderEvent
 from tests.adapters.test_imessage import OWNER, FakeStore
 from tests.boot.test_app import DAILY_CHECKIN, boot, carding_config, shutdown
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -51,8 +50,8 @@ def fake_messages(
 
 
 @pytest.mark.parametrize(
-    ("tapback", "final"),
-    [(ONCE_TAPBACK, text_turn("done")), (DENY_TAPBACK, text_turn("ok"))],
+    ("tapback", "final_text"),
+    [(ONCE_TAPBACK, "done"), (DENY_TAPBACK, "ok")],
     ids=["once", "deny"],
 )
 async def test_imessage_tapback_answers_a_parked_card_and_the_result_is_a_turn(
@@ -60,13 +59,18 @@ async def test_imessage_tapback_answers_a_parked_card_and_the_result_is_a_turn(
     sock_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     tapback: int,
-    final: list[ProviderEvent],
+    final_text: str,
 ) -> None:
     store, sent = fake_messages(tmp_path, monkeypatch)
     provider = FakeProvider(
-        [tool_turn("schedule", DAILY_CHECKIN), text_turn("asked"), final]
+        [
+            tool_turn("schedule", DAILY_CHECKIN),
+            tool_turn("text_owner", {"text": "asked"}, "t1"),
+            text_turn("waiting"),
+            tool_turn("text_owner", {"text": final_text}, "t2"),
+            text_turn("told them"),
+        ]
     )
-    final_text = "done" if tapback == ONCE_TAPBACK else "ok"
     config = carding_config(
         tmp_path,
         sock_path,
@@ -95,7 +99,7 @@ async def test_imessage_tapback_answers_a_parked_card_and_the_result_is_a_turn(
 
         # Cards only: no "⚙" line and no approved/denied/expired message.
         assert sent[mark:] == [card, "asked", final_text]
-        outcome = provider.calls[2][-1]["content"]
+        outcome = provider.calls[3][-1]["content"]
         schedules = await app.cron_service.list_enabled()
         if tapback == ONCE_TAPBACK:
             assert len(schedules) == 1

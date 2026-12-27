@@ -225,7 +225,7 @@ records everything.
 
 The default native tool set is deliberately small — `read_file`, `grep`,
 `write_file`, `edit_file`, `shell`, `restart`, `load_skill`, `session`,
-`switch_model`, `end_turn_silent`, `monitor`, `schedule`, `spawn_agent`,
+`switch_model`, `text_owner`, `monitor`, `schedule`, `spawn_agent`,
 `send_msg` — with the
 create/list/delete verbs folded into one action argument on
 `session`/`monitor`/`schedule`/`spawn_agent`. `send_msg` is a deliberate

@@ -37,7 +37,7 @@ async def refuse_over_budget(
         "cycle) and no downgrade model is configured; not running this turn"
     )
     await commit([*opening, {"role": "assistant", "content": text}])
-    return TurnResult(text=text)
+    return TurnResult(text=text, from_host=True)
 
 
 #: The reply when the budget runs out mid-turn before the model said anything.

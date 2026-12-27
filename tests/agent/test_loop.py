@@ -4,8 +4,10 @@ from typing import Any
 
 import pytest
 
+from chief.agent.inbox import Inbox, Injected
 from chief.agent.loop import run_turn
-from chief.agent.silent_tool import register_end_turn_silent_tool
+from chief.agent.text_owner import REMINDER, TEXT_OWNER, register_text_owner_tool
+from chief.hooks.context import TurnResult
 from chief.provider.base import (
     Completion,
     ProviderError,
@@ -360,41 +362,6 @@ async def test_stop_ends_the_turn_after_the_tool_batch_without_a_model_call() ->
     assert messages[-1]["role"] == "tool"
 
 
-async def test_end_turn_silent_ends_the_turn_with_nothing_to_send() -> None:
-    registry = echo_registry()
-    register_end_turn_silent_tool(registry)
-    call = ToolCall(id="c1", name="end_turn_silent", arguments={})
-    provider = FakeProvider([[Completion(text="stale alert", tool_calls=(call,))]])
-    result = await run_turn(
-        provider=provider,
-        model="m",
-        messages=[{"role": "user", "content": "go"}],
-        tools=_Bound(registry, ToolContext("+1555", "imessage")),
-        on_delta=DeltaSink(),
-    )
-    assert (result.silent, result.text) == (True, "")
-    assert len(provider.calls) == 1
-
-
-async def test_a_refused_end_turn_silent_does_not_end_the_turn() -> None:
-    registry = echo_registry()
-    register_end_turn_silent_tool(registry)
-    call = ToolCall(id="c1", name="end_turn_silent", arguments={})
-    provider = FakeProvider(
-        [[Completion(text="", tool_calls=(call,))], text_turn("hi")]
-    )
-    messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
-    result = await run_turn(
-        provider=provider,
-        model="m",
-        messages=messages,
-        tools=_Bound(registry, ToolContext("web:t", "web")),
-        on_delta=DeltaSink(),
-    )
-    assert (result.silent, result.text) == (False, "hi")
-    assert "iMessage" in messages[2]["content"]
-
-
 class _Bound:
     """A registry with a fixed context, as a session's dispatcher has."""
 
@@ -408,52 +375,150 @@ class _Bound:
         return await self._registry.dispatch(call, self._context)
 
 
-def test_end_turn_silent_raises_no_approval_card() -> None:
-    registry = ToolRegistry()
-    register_end_turn_silent_tool(registry)
-    (spec,) = registry.specs()
-    assert spec.read_only
+class _Phone:
+    """One ``text_owner`` thread's turn and everything it emitted."""
+
+    def __init__(self, script: list[Any], error: Exception | None = None) -> None:
+        self.provider = FakeProvider(script)
+        self.sent: list[str] = []
+        self.messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+        self.committed: list[dict[str, Any]] = []
+        self.sink = DeltaSink()
+        self._error = error
+
+    async def run(self, **options: Any) -> TurnResult:
+        async def send(thread: str, text: str) -> None:
+            if self._error is not None:
+                raise self._error
+            self.sent.append(text)
+
+        async def commit(message: dict[str, Any]) -> None:
+            self.committed.append(message)
+
+        registry = echo_registry()
+        register_text_owner_tool(registry, lambda channel, thread: True, send)
+        return await run_turn(
+            provider=self.provider,
+            model="m",
+            messages=self.messages,
+            tools=_Bound(registry, ToolContext("+1555", "imessage")),
+            on_delta=self.sink,
+            on_commit=commit,
+            **{"text_owner": True, "undelivered": True, **options},
+        )
+
+    def reminders(self) -> list[bool]:
+        """Whether each model call ended with the reminder."""
+        return [c[-1]["content"] == REMINDER["content"] for c in self.provider.calls]
 
 
-async def test_end_turn_silent_beside_another_call_is_refused() -> None:
-    """The model has not seen the other call's result yet, so it cannot know
-    silence is right."""
-    registry = echo_registry()
-    register_end_turn_silent_tool(registry)
-    calls = (
-        ToolCall(id="c1", name="echo", arguments={"text": "check"}),
-        ToolCall(id="c2", name="end_turn_silent", arguments={}),
+def _text(text: str, call_id: str = "t1") -> list[ProviderEvent]:
+    return tool_turn(TEXT_OWNER, {"text": text}, call_id)
+
+
+async def test_a_turn_that_texts_nothing_is_reminded_once() -> None:
+    first = [Completion(text="stale alert", usage=Usage(prompt_tokens=10))]
+    second = [Completion(text="nothing to say", usage=Usage(prompt_tokens=20))]
+    phone = _Phone([first, second])
+    result = await phone.run()
+    assert phone.reminders() == [False, True]
+    assert phone.provider.calls[1][0] == phone.provider.calls[0][0]
+    reply = {"role": "assistant", "content": "stale alert", "unsent": True}
+    assert phone.messages == [{"role": "user", "content": "go"}, reply]
+    assert phone.committed == [reply]
+    assert result.text == "stale alert"
+    assert result.last_prompt_tokens == 10  # the prompt the stored reply answered
+    assert result.usage.prompt_tokens == 30
+
+
+async def test_the_answer_to_a_reminder_is_not_streamed() -> None:
+    phone = _Phone([text_turn("quiet"), text_turn("still quiet")])
+    await phone.run()
+    assert "".join(phone.sink.chunks) == "quiet"
+
+
+async def test_a_reminder_answered_with_a_text_is_stored_from_that_call_on() -> None:
+    call = ToolCall(id="t1", name=TEXT_OWNER, arguments={"text": "7pm"})
+    phone = _Phone(
+        [
+            text_turn("dinner is at 7"),
+            [Completion(text="right, ", reasoning="oops", tool_calls=(call,))],
+            text_turn("done"),
+        ]
     )
-    provider = FakeProvider([[Completion(text="", tool_calls=calls)], text_turn("hi")])
-    messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
-    result = await run_turn(
-        provider=provider,
-        model="m",
-        messages=messages,
-        tools=_Bound(registry, ToolContext("+1555", "imessage")),
-        on_delta=DeltaSink(),
-    )
-    assert (result.silent, result.text) == (False, "hi")
-    assert "alone" in messages[3]["content"]
-
-
-async def test_refused_silent_calls_do_not_use_up_the_repeat_limit() -> None:
-    registry = echo_registry()
-    register_end_turn_silent_tool(registry)
-    silent = ToolCall(id="s", name="end_turn_silent", arguments={})
-    batches: list[list[ProviderEvent]] = [
-        [Completion(text="", tool_calls=(silent, silent))],
-        [Completion(text="", tool_calls=(silent, silent))],
-        [Completion(text="", tool_calls=(silent,))],
+    thoughts = DeltaSink()
+    result = await phone.run(on_reasoning=thoughts)
+    assert phone.sent == ["7pm"]
+    assert phone.reminders() == [False, True, False]
+    assert [m["role"] for m in phone.messages] == [
+        "user",
+        "assistant",
+        "assistant",
+        "tool",
+        "assistant",
     ]
-    result = await run_turn(
-        provider=FakeProvider(batches),
-        model="m",
-        messages=[{"role": "user", "content": "go"}],
-        tools=_Bound(registry, ToolContext("+1555", "imessage")),
-        on_delta=DeltaSink(),
+    assert phone.committed == phone.messages[1:]
+    assert REMINDER["content"] not in str(phone.provider.calls[2])
+    assert "".join(phone.sink.chunks) == "dinner is at 7right, done"
+    assert thoughts.chunks == ["oops"]
+    assert result.text == "done"
+
+
+async def test_a_turn_that_texted_is_not_reminded() -> None:
+    phone = _Phone([_text("on it"), _text("done", "t2"), text_turn("bye")])
+    await phone.run()
+    assert phone.sent == ["on it", "done"]
+    assert phone.reminders() == [False, False, False]
+
+
+async def test_a_failed_text_counts_as_nothing_sent() -> None:
+    phone = _Phone(
+        [_text("hi"), text_turn("bye"), text_turn("bye")], RuntimeError("no Messages")
     )
-    assert result.silent
+    await phone.run()
+    assert "error:" in phone.messages[2]["content"]
+    assert phone.reminders() == [False, False, True]
+
+
+async def test_an_owner_message_during_the_reminder_still_joins_the_turn() -> None:
+    inbox = Inbox()
+    inbox.open()
+
+    async def owner_writes(usage: Usage) -> None:
+        if len(phone.provider.calls) == 2:
+            inbox.offer(Injected("wait", nothing, lambda: None, sender="owner"))
+
+    async def nothing() -> None:
+        pass
+
+    phone = _Phone([text_turn("a"), text_turn("dropped"), text_turn("b")])
+    interim = DeltaSink()
+    result = await phone.run(
+        injections=inbox, on_interim=interim, on_usage=owner_writes
+    )
+    assert [m["content"] for m in phone.messages] == ["go", "a", "wait", "b"]
+    assert interim.chunks == []
+    assert phone.reminders() == [False, True, False]
+    assert result.text == "b"
+
+
+async def test_no_reminder_once_the_turn_must_stop() -> None:
+    for options in ({"stop": lambda: True}, {"max_iterations": 1}):
+        phone = _Phone([text_turn("bye")])
+        assert (await phone.run(**options)).text == "bye"
+        assert phone.reminders() == [False]
+
+
+async def test_a_thread_whose_reply_is_sent_gets_no_reminder_or_mark() -> None:
+    phone = _Phone([text_turn("hi")])
+    await phone.run(text_owner=False)
+    assert phone.reminders() == [False]
+    assert phone.messages[1] == {"role": "assistant", "content": "hi"}
+
+
+async def test_the_iteration_limit_error_is_the_hosts_own_text() -> None:
+    phone = _Phone([_text("a")])
+    assert (await phone.run(max_iterations=1)).from_host
 
 
 async def test_sampling_notes_from_every_call_reach_the_turn_result() -> None:
