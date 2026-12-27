@@ -15,9 +15,8 @@ from typing import Any
 
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
-from chief.squads.board import POST_CHARS
 from chief.squads.roster import key_in
-from chief.squads.text import SquadError, short_name
+from chief.squads.text import POST_CHARS, SquadError, short_name
 
 NAME_CHARS = 200
 RESULT_CHARS = 2_000

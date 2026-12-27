@@ -2,10 +2,13 @@
 
 import pytest
 
+from chief.persistence.tasks import SquadTask, TaskStore
 from chief.squads.service import SquadService
+from chief.squads.text import prompt_block
 from tests.squads.test_service import manager, squads, told
+from tests.squads.test_tasks import task_store
 
-__all__ = ["manager", "squads", "told"]  # the service fixtures
+__all__ = ["manager", "squads", "task_store", "told"]  # the service fixtures
 
 
 @pytest.fixture
@@ -123,3 +126,34 @@ async def test_a_seats_key_outlives_a_rename_and_a_new_leader_but_not_the_squad(
     await two.create("next", "boss")
     fresh = await two.seat("web:boss")
     assert fresh is not None and fresh.key != before.key
+
+
+async def test_a_block_names_the_open_tasks_each_session_is_to_see(
+    two: SquadService, task_store: TaskStore
+) -> None:
+    [site, _] = await two.all()
+    await task_store.save(
+        site.id,
+        [
+            SquadTask(1, "draft", "a first pass", assignees=("web:a",)),
+            SquadTask(2, "review", assignees=("web:b",)),
+            SquadTask(3, "old", status="done", assignees=("web:a",)),
+        ],
+    )
+    assert [task.name for task in await two.tasks(site)] == ["draft", "review", "old"]
+    leader = await two.block("web:lead")
+    assert "#1 [todo] draft (a)\n#2 [todo] review (b)" in leader
+    member = await two.block("web:a")
+    assert "a first pass" in member and "#2" not in member and "#3" not in member
+    other = await two.block("web:b")
+    assert "#2 [todo] review" in other and "#1" not in other
+
+
+async def test_a_block_without_open_tasks_is_the_same_as_before(
+    two: SquadService, task_store: TaskStore
+) -> None:
+    [site, _] = await two.all()
+    expected = prompt_block(site, "web:a")
+    assert await two.block("web:a") == expected
+    await task_store.save(site.id, [SquadTask(1, "old", status="done")])
+    assert await two.block("web:a") == expected

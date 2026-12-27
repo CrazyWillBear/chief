@@ -3,11 +3,15 @@
 from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker
 from chief.persistence.squads import Squad
+from chief.persistence.tasks import SquadTask
 from chief.squads.text import short_name
 
 
 async def member_report(
-    squad: Squad, manager: SessionManager, approvals: ApprovalBroker
+    squad: Squad,
+    manager: SessionManager,
+    approvals: ApprovalBroker,
+    tasks: list[SquadTask],
 ) -> str:
     """One line per session of a squad, the leader first.
 
@@ -15,6 +19,7 @@ async def member_report(
         squad: The squad to report on.
         manager: Supplies each session's model, last activity and turn.
         approvals: Supplies the cards each session has open.
+        tasks: The squad's task board; each member's open tasks are named.
 
     Returns:
         The report, one line per session.
@@ -29,9 +34,18 @@ async def member_report(
         state = _state(thread, manager, approvals)
         lines.append(
             f"- {short_name(thread)} ({role}, model {model}): {state}; "
-            f"last active {last}"
+            f"last active {last}{_open_tasks(thread, tasks)}"
         )
     return "\n".join(lines)
+
+
+def _open_tasks(thread: str, tasks: list[SquadTask]) -> str:
+    """Name a session's open tasks, or nothing when it has none."""
+    mine = [task for task in tasks if task.open and thread in task.assignees]
+    if not mine:
+        return ""
+    named = ", ".join(f"#{task.number} {task.name} ({task.status})" for task in mine)
+    return f"; open tasks: {named}"
 
 
 def _state(thread: str, manager: SessionManager, approvals: ApprovalBroker) -> str:

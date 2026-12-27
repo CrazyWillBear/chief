@@ -14,10 +14,9 @@ from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import Squad
 from chief.squads.roster import find, squad_for
 from chief.squads.shared import shared_dir
-from chief.squads.text import SquadError, short_name, short_names
+from chief.squads.text import POST_CHARS, SquadError, short_name, short_names
 from chief.squads.view import SquadView
 
-POST_CHARS = 8_000
 PAGE_POSTS = 10
 _ALL = "all"
 # Code holds an @ that names no one: a decorator, a package scope.
