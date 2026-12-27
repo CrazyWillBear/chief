@@ -1,0 +1,168 @@
+"""The git commands behind squad worktrees, each run inside the shell's sandbox.
+
+A repo's config, hooks and filters can name programs, and squad members can edit
+them, so no command here ever runs bare in the daemon.
+"""
+
+import logging
+import subprocess
+from pathlib import Path
+
+from chief.gitrun import run_git
+from chief.persistence.worktrees import Worktree
+from chief.squads.text import SquadError
+
+logger = logging.getLogger(__name__)
+
+#: Long enough to check out a big repo.
+_TIMEOUT_SECONDS = 300.0
+_SETTINGS = (
+    # A hook's exit code would fail the command, and nothing here needs one.
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=false",
+    # A repo that hides new files must not make a worktree holding one look clean.
+    "status.showUntrackedFiles=all",
+)
+
+
+class RepoGit:
+    """Runs git in an owner's repo, walled off like the agent's shell."""
+
+    def __init__(self, wrap: tuple[str, ...]) -> None:
+        """Bind to the sandbox.
+
+        Args:
+            wrap: The sandbox's argv prefix; with ``()`` every command is refused.
+        """
+        self._wrap = wrap
+
+    def inspect(self, path: Path) -> tuple[Path, Path]:
+        """Find the repository a folder is in.
+
+        Args:
+            path: The folder.
+
+        Returns:
+            Its top folder, and the git dir its worktrees share.
+
+        Raises:
+            SquadError: If it is no git checkout, or has no commit yet.
+        """
+        where = ("rev-parse", "--path-format=absolute")
+        found = self._out(path, *where, "--show-toplevel", "--git-common-dir")
+        top, common = found.splitlines()
+        self._out(path, "rev-parse", "--verify", "HEAD^{commit}")
+        return Path(top), Path(common)
+
+    def dirty(self, folder: Path) -> bool:
+        """Tell whether a checkout has uncommitted changes or new files.
+
+        Args:
+            folder: The checkout.
+
+        Raises:
+            SquadError: If git can't say.
+        """
+        # No optional locks: a look must not rewrite the owner's index.
+        status = ("--no-optional-locks", "status", "--porcelain")
+        flags = ("--untracked-files=all", "--ignore-submodules=none")
+        return bool(self._out(folder, *status, *flags))
+
+    def add(self, repo: Path, folder: Path, branch: str) -> None:
+        """Make a worktree on a new branch from the repo's last commit.
+
+        Args:
+            repo: The repository's top folder.
+            folder: Where the worktree goes; it must not exist.
+            branch: The new branch.
+
+        Raises:
+            SquadError: If git refuses.
+        """
+        new = ("worktree", "add", "--no-track", "-b", branch)
+        self._out(repo, *new, str(folder), "HEAD")
+
+    def has_branch(self, repo: Path, branch: str) -> bool:
+        """Tell whether a branch exists.
+
+        Args:
+            repo: The repository's top folder.
+            branch: Its name.
+
+        Raises:
+            SquadError: If git can't say.
+        """
+        ref = f"refs/heads/{branch}"
+        return bool(self._out(repo, "for-each-ref", "--format=%(refname)", ref))
+
+    def keep_reason(self, worktree: Worktree) -> str | None:
+        """Say why a worktree can't be removed without losing work.
+
+        Args:
+            worktree: The worktree.
+
+        Returns:
+            The reason, or None when it is clean and another branch has all
+            its commits. Whatever git can't answer is a reason too.
+        """
+        folder, repo = Path(worktree.path), Path(worktree.repo)
+        try:
+            if self.dirty(folder):
+                return "it has uncommitted changes"
+            tips = ["HEAD"]
+            if self.has_branch(repo, worktree.branch):
+                tips.append(f"refs/heads/{worktree.branch}")
+            if all(self._elsewhere(folder, tip, worktree.branch) for tip in tips):
+                return None
+            return "it has commits that are on no other branch"
+        except SquadError as error:
+            return str(error)
+
+    def remove(self, worktree: Worktree) -> None:
+        """Remove a worktree and its branch, once :meth:`keep_reason` has none.
+
+        Args:
+            worktree: The worktree.
+
+        Raises:
+            SquadError: If git refuses, as it does for one that is not clean.
+        """
+        repo = Path(worktree.repo)
+        self._out(repo, "worktree", "remove", worktree.path)
+        try:
+            if self.has_branch(repo, worktree.branch):
+                self._out(repo, "branch", "-D", worktree.branch)
+        except SquadError:
+            # Checked out somewhere else, say. A branch left over loses nothing.
+            logger.warning("could not delete %s", worktree.branch, exc_info=True)
+
+    def _elsewhere(self, folder: Path, tip: str, own: str) -> bool:
+        """Whether a branch other than ``own``, local or remote, holds a commit."""
+        found = self._out(
+            folder,
+            "for-each-ref",
+            f"--contains={tip}",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        )
+        return any(ref != f"refs/heads/{own}" for ref in found.splitlines())
+
+    def _out(self, folder: Path, *args: str) -> str:
+        """Run one git command in the sandbox and return what it printed."""
+        if not self._wrap:
+            raise SquadError(
+                "a squad's repo needs the shell sandbox, which is not working here"
+            )
+        settings = [arg for setting in _SETTINGS for arg in ("-c", setting)]
+        try:
+            done = run_git(
+                folder, *settings, *args, timeout=_TIMEOUT_SECONDS, wrap=self._wrap
+            )
+        except (OSError, UnicodeDecodeError, subprocess.SubprocessError) as error:
+            logger.exception("git %s failed in %s", args, folder)
+            raise SquadError(f"git could not run in {folder}") from error
+        if done.returncode != 0:
+            said = done.stderr.strip() or f"exit code {done.returncode}"
+            raise SquadError(f"git in {folder}: {said}")
+        return done.stdout.strip()

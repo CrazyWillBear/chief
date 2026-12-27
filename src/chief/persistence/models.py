@@ -80,6 +80,10 @@ class SquadRow(_Stamped, Base):
     leader: Mapped[str] = mapped_column(String, unique=True)
     # Whether the leader's session was created for this squad.
     leader_made: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Nullable so _reconcile_columns adds them: the git repo the squad works on,
+    # and the owner's note on how its work lands.
+    repo: Mapped[str | None] = mapped_column(String, default=None)
+    landing: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class SquadMemberRow(_Stamped, Base):
@@ -91,6 +95,21 @@ class SquadMemberRow(_Stamped, Base):
     squad_id: Mapped[int] = mapped_column(Integer, index=True)
     # Whether the session was created for this squad.
     made: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SquadWorktreeRow(_Stamped, Base):
+    """A git worktree made for a squad's session, until it is settled."""
+
+    __tablename__ = "squad_worktrees"
+
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True)
+    # ``Squad.key``, never the row id, which SQLite may give to a later squad.
+    squad_key: Mapped[str] = mapped_column(String, index=True)
+    # Who hears what became of it; the squad may be gone by then.
+    leader: Mapped[str] = mapped_column(String)
+    repo: Mapped[str] = mapped_column(String)
+    path: Mapped[str] = mapped_column(String)
+    branch: Mapped[str] = mapped_column(String)
 
 
 class MonitorRow(_Stamped, Base):

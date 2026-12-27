@@ -171,13 +171,16 @@ class Sandbox:
     """The shell argv to spawn, and why it is unsandboxed (None = sandboxed).
 
     ``network_argv`` is the same sandbox with a network, for a call the gate
-    granted one; None when unsandboxed. ``git`` is bare then too.
+    granted one; None when unsandboxed. ``git`` is bare then too. ``wrapper`` is
+    the offline prefix alone, for the daemon's own git in an owner's repo; ``()``
+    when unsandboxed.
     """
 
     argv: tuple[str, ...]
     problem: str | None
     network_argv: tuple[str, ...] | None = None
     git: GitBox = GitBox()
+    wrapper: tuple[str, ...] = ()
 
 
 def build_sandbox(
@@ -232,7 +235,8 @@ def build_sandbox(
     if token in probe.stdout.decode(errors="replace"):
         return Sandbox(argv, "sandbox starts but does not hide secrets/")
     online = network_prefix((secrets_dir, *blocked)) if network_prefix else ()
-    return Sandbox((*wrapper, *argv), None, (*online, *argv) if online else None)
+    network_argv = (*online, *argv) if online else None
+    return Sandbox((*wrapper, *argv), None, network_argv, wrapper=wrapper)
 
 
 async def probe_sandbox(

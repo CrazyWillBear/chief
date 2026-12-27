@@ -9,7 +9,8 @@ from sqlalchemy import delete, exists, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import SquadMemberRow, SquadRow
+from chief.persistence.models import SquadMemberRow, SquadRow, SquadWorktreeRow
+from chief.persistence.worktrees import Worktree, worktree_of
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,10 @@ class Squad:
         key: Its identity, which no other squad ever gets.
         members: Each member's thread key, in join order, mapped to whether its
             session was created for the squad.
+        repo: The git repo the squad works on, if it has one.
+        landing: The owner's note on how the squad's work lands.
+        worktrees: Each session's worktree. Not compared: making one is no change
+            to who is in the squad.
     """
 
     id: int
@@ -32,12 +37,23 @@ class Squad:
     leader_made: bool
     key: str
     members: dict[str, bool] = field(default_factory=dict)
+    repo: str | None = None
+    landing: str | None = None
+    worktrees: dict[str, Worktree] = field(default_factory=dict, compare=False)
 
 
 def _squad(row: SquadRow) -> Squad:
     # SQLite drops the zone, so a row just made must be written without it too.
     created = row.created_at.replace(tzinfo=None).isoformat()
-    return Squad(row.id, row.name, row.leader, row.leader_made, f"{row.id}@{created}")
+    return Squad(
+        row.id,
+        row.name,
+        row.leader,
+        row.leader_made,
+        f"{row.id}@{created}",
+        repo=row.repo,
+        landing=row.landing,
+    )
 
 
 async def leave(db: AsyncSession, thread_key: str) -> None:
@@ -93,6 +109,10 @@ class SquadStore:
                 squad = squads.setdefault(row.id, _squad(row))
                 if member is not None:
                     squad.members[member.thread_key] = member.made
+            keyed = {squad.key: squad for squad in squads.values()}
+            for made in await db.scalars(select(SquadWorktreeRow)):
+                if (owner := keyed.get(made.squad_key)) is not None:
+                    owner.worktrees[made.thread_key] = worktree_of(made)
         return list(squads.values())
 
     async def insert(self, name: str, leader: str, made: bool) -> Squad:
@@ -144,6 +164,24 @@ class SquadStore:
         async with self._factory() as db:
             await db.execute(
                 update(SquadRow).where(SquadRow.id == squad_id).values(name=name)
+            )
+            await db.commit()
+
+    async def set_repo(
+        self, squad_id: int, repo: str | None, landing: str | None
+    ) -> None:
+        """Set the repo a squad works on and how its work lands.
+
+        Args:
+            squad_id: The squad.
+            repo: The repository's top folder.
+            landing: The note on how work lands.
+        """
+        async with self._factory() as db:
+            await db.execute(
+                update(SquadRow)
+                .where(SquadRow.id == squad_id)
+                .values(repo=repo, landing=landing)
             )
             await db.commit()
 
