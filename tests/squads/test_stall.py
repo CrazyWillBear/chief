@@ -194,9 +194,9 @@ async def test_two_turns_ending_together_send_one_reminder(
         # member's turn ends while the leader's turn still holds its lock.
         if member_turn_ends:
             member_turn_ends.clear()
-            await stall.turn_ended(A)
+            await reminder.turn_ended(A)
 
-    stall = StallReminder(
+    reminder = StallReminder(
         make_service(engine, manager, told, on_change=end_member_turn),
         task_store,
         router,
@@ -207,5 +207,5 @@ async def test_two_turns_ending_together_send_one_reminder(
     leader = await manager.get_or_create(LEAD, "web")
     member = await manager.get_or_create(A, "web")
     async with leader.lock, member.lock:
-        await stall.turn_ended(LEAD)
+        await reminder.turn_ended(LEAD)
     assert len(await store.unread_mail(LEAD)) == 1
