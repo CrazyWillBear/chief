@@ -923,9 +923,9 @@ The leader makes one with `squad` `action=add`, `temporary` and a `message`; the
 with `/squad add <squad> <name> --temporary --message <text>` or the page. It must be a
 new session, and it counts toward `squads.max_members` until it finishes.
 
-The first message the owner gives any member, with `/squad add --message`, `/session new
---squad --message` or the page, is saved as mail from the owner: sender and label `owner`,
-header `from the owner`, no untrusted frame (`SquadService.brief`).
+The first message the owner gives any member, with `/squad add --message`,
+`/session new --squad --message` or the page, is saved as mail from the owner: sender
+and label `owner`, header `from the owner`, no untrusted frame (`SquadService.brief`).
 
 - **`finish(result)`** (`finish_tool.py`) is offered only to it, never to another member,
   a chat outside squads or a subagent (`FinishScope`), and must be called alone in its
