@@ -167,7 +167,8 @@ through the adapter named on the `Message` that started it.
   `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, `/squad`, …). These run *before* a turn.
 - **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
   every membership rule, `command.py` is `/squad`), rows in
-  `src/chief/persistence/squads.py`, wired by `src/chief/boot/squads.py`. See
+  `src/chief/persistence/squads.py`, wired by `src/chief/boot/squads.py`, sidebar
+  routes in `src/chief/web/squad_routes.py`. See
   [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads).
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`

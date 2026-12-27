@@ -28,7 +28,8 @@ CSS into `/app.css`, served as separate assets so the HTML stays cacheable.
 
 Routes, assembled in one `Starlette(routes=[...])` block in `app.py` — `/approve`
 and `/events` are built by `web/live.py`, `/policy` by `web/policy_routes.py`,
-both spliced in (#267, #265, keeps `app.py` under the file-length cap):
+`/squads*` by `web/squad_routes.py`, all spliced in (#267, #265, keeps `app.py`
+under the file-length cap):
 
 | Route | Purpose |
 |---|---|
@@ -39,6 +40,12 @@ both spliced in (#267, #265, keeps `app.py` under the file-length cap):
 | `GET /sessions` | JSON buffer list |
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
+| `GET /squads` | the squads and the model list: `{models, squads: [{name, leader, members, made}]}` |
+| `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it |
+| `POST /squads/add` | `{squad, session, model?, effort?}`: add a session as a member, creating it if new |
+| `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
+| `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
+| `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it |
 | `GET /history` | transcript for one thread — tool calls collapsed to name + call id |
 | `GET /history/tool` | one tool call's args + result, fetched lazily |
 | `GET /commands` | `/command` palette |
@@ -66,6 +73,21 @@ The pin is `pinned: true` in the thread's `Settings.yaml`, so it is shared by
 every device, outlives a restart and `/clear`, and goes with a deleted thread. It
 is display only: no turn reads it and the agent has no tool for it. `POST /pin`
 broadcasts a `pin` frame so every open page re-orders at once.
+
+A squad is one unit in that list: a header (its name, `+` for a new session, `×`
+to delete) over its leader, then its members, marked "Squad leader" or "Squad
+member" for screen readers. A pinned leader lifts the whole group. A member's own
+pin is kept but idle while it is grouped, and applies again once it leaves.
+
+Moves are drags, or the row's `⋯` menu, which is the only route on touch. Drop a
+chat on another to make a squad led by the one dropped on; drop a chat on a header
+to add it; drag a member onto the take-out zone (shown while a grouped row is
+dragged) to remove it. A member dropped straight into another squad is refused by
+the service (`check_free`): take it out first. `squadMove()` (`buffers_pure.js`)
+decides which request a move makes, so the menu lists only the legal ones.
+Dragging a leader out, or deleting its chat, opens a dialog: promote a member,
+create a new leader, or delete the squad. Every squad change broadcasts a `squads`
+frame, and the page reloads the list on it and on reconnect.
 
 Client side: a chat from another channel names it under the title. A `×` delete
 control appears **only** for web chats that aren't `web:main`. `Alt+1..9` opens
@@ -625,6 +647,14 @@ leader, or delete the squad. The service lock is held across that delete, so nev
 call `manager.delete` while holding it. `/prune` skips every session in a squad.
 Losing its last member, by `/squad remove` or a deleted session, deletes a squad;
 `MessageStore.delete_session` drops the member row in the same commit.
+
+The sidebar's moves reach the service through `web/squad_routes.py`, which holds no
+rules: a `SquadError` is a 409 with its text, success an empty 200. `create(...,
+member=)` seats the first member in the same write, so a drop that makes a squad
+notifies once. `set_leader(..., leaving=True)` always takes the old leader out and
+may leave the squad with no members, unlike a plain `remove`, which dissolves it.
+Every write notifies `SquadStore`'s `changed` hook; `boot/squads.py` turns it into
+a `squads` frame, so every open page refetches `GET /squads`.
 
 A replaced leader stays on as a member if it may be one. The new leader gets a
 code-written summary as its first message, through `PeerRouter.deliver`. Deleting a
