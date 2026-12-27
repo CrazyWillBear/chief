@@ -3,7 +3,7 @@
 A minimal, self-hosted agent daemon you shape into whatever you need.
 
 Chief is a small core plus packages. The same daemon can be a general assistant
-on a Mac mini that you text, or a swarm of sessions on a Linux box working
+on a Mac mini that you text, or a squad of sessions on a Linux box working
 through one specific job. What it becomes is up to the packages you install, the
 config you set, and the edits you (or it) make.
 
@@ -21,6 +21,10 @@ The core stays small on purpose:
 - **Sessions**: one per thread, each with its own serial queue; threads run
   concurrently. Sessions can create other sessions, spawn subagents, and message
   each other (`session`, `spawn_agent`, `send_msg`).
+- **Squads**: a team of sessions led by one. Drag chats together on the web page,
+  use `/squad`, or ask Chief. The leader is the point of contact; members share a
+  message board and an optional task board, can each have a git worktree, and
+  their approval cards show in the leader's chat.
 - **Event bus, monitors, and schedules**: a monitor on a channel (a regex, a
   yes/no judgment, or a classifier) wakes the agent on matching events; cron and
   interval schedules cover recurring work.
@@ -51,13 +55,15 @@ your own self-chat, or as a contact if it has its own Apple ID), it watches the 
 handles errands on a schedule. The web UI is there for approvals and longer
 work.
 
-**A software swarm.** Chief headless on a Linux box with one job. A lead session
-splits the work, spawns subagents or dedicated sessions for each piece, and they
-coordinate over `send_msg`. Monitors and schedules keep it running without you.
-The tool gate bounds what it can run; approve the tools it needs up front, since
-a call whose approval card nobody answers never runs. A budget cap bounds spend if you
-set one and configure no `downgrade` model (with one, it switches models and
-keeps going).
+**A software squad.** Chief headless on a Linux box with one job. A lead session
+runs a squad: it adds members (lasting sessions, or temporary ones that finish
+their piece), messages them to start, and hears when each stops. Monitors and
+schedules keep it running without you. The tool gate bounds what it can run.
+Auto mode covers squads when `auto-tool-approval` is installed; otherwise expect
+approval cards, and approve the tools it needs up front, since a call whose card
+nobody answers never runs. Cap a squad's spend with `/squad limit`. A budget cap
+bounds spend if you set one and configure no `downgrade` model (with one, it
+switches models and keeps going).
 
 ## Install
 

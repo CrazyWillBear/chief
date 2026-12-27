@@ -69,19 +69,19 @@ def test_seeding_fills_what_is_missing_and_keeps_edits(tmp_path: Path) -> None:
     code, home = tmp_path / "code", tmp_path / "home"
     _write(code / "core-skills/README.md", "about the source side\n")
     _write(code / "core-skills/self-edit/SKILL.md", "shipped\n")
-    _write(code / "core-skills/swarm/SKILL.md", "shipped\n")
+    _write(code / "core-skills/other/SKILL.md", "shipped\n")
     _write(code / "core-classifiers/README.md", "about the source side\n")
     _write(code / "core-classifiers/wake-judge.md", "shipped\n")
     _write(code / "core-agents/README.md", "about the source side\n")
     _write(code / "core-agents/general.md", "shipped\n")
-    _write(home / "skills/swarm/SKILL.md", "chief's own edit\n")
+    _write(home / "skills/other/SKILL.md", "chief's own edit\n")
     _write(home / "agents/general.md", "chief's own edit\n")
 
     seeded = seed_instance(code, home)
 
     assert sorted(seeded) == ["classifiers/wake-judge.md", "skills/self-edit/SKILL.md"]
     assert (home / "skills/self-edit/SKILL.md").read_text() == "shipped\n"
-    assert (home / "skills/swarm/SKILL.md").read_text() == "chief's own edit\n"
+    assert (home / "skills/other/SKILL.md").read_text() == "chief's own edit\n"
     assert (home / "agents/general.md").read_text() == "chief's own edit\n"
     assert not (home / "skills/README.md").exists()
     assert not (home / "classifiers/README.md").exists()
@@ -108,16 +108,16 @@ def test_seeding_replaces_an_unedited_older_copy(tmp_path: Path) -> None:
     _commit(code, "skills/self-edit/SKILL.md", "oldest\n")
     _commit(code, "core-skills/self-edit/SKILL.md", "older\n")
     _commit(code, "core-skills/self-edit/SKILL.md", "current\n")
-    _commit(code, "core-skills/swarm/SKILL.md", "older\n")
-    _commit(code, "core-skills/swarm/SKILL.md", "current\n")
+    _commit(code, "core-skills/other/SKILL.md", "older\n")
+    _commit(code, "core-skills/other/SKILL.md", "current\n")
     _commit(code, "core-skills/messaging/SKILL.md", "current\n")
     _write(home / "skills/self-edit/SKILL.md", "oldest\n")
-    _write(home / "skills/swarm/SKILL.md", "chief's own edit\n")
+    _write(home / "skills/other/SKILL.md", "chief's own edit\n")
     _write(home / "skills/messaging/SKILL.md", "current\n")
 
     assert seed_instance(code, home) == ["skills/self-edit/SKILL.md"]
     assert (home / "skills/self-edit/SKILL.md").read_text() == "current\n"
-    assert (home / "skills/swarm/SKILL.md").read_text() == "chief's own edit\n"
+    assert (home / "skills/other/SKILL.md").read_text() == "chief's own edit\n"
 
     _write(home / "skills/self-edit/SKILL.md", "older\n")
 
@@ -163,7 +163,7 @@ def test_seeding_keeps_an_edited_package_classifier_and_reports_it(
     _commit(code, "packages/p/classifiers/j.md", "older\n")
     _commit(code, "packages/p/classifiers/j.md", "current\n")
     _write(home / "classifiers/j.md", "edited\n")
-    kept: list[tuple[str, Path]] = []
+    kept: list[tuple[str, Path | None]] = []
 
     assert seed_instance(code, home, packages=("p",), kept=kept) == []
     assert (home / "classifiers/j.md").read_text() == "edited\n"
@@ -180,7 +180,7 @@ def test_a_classifier_pinned_to_a_model_on_the_current_version_is_left_alone(
     _commit(code, "packages/p/classifiers/j.md", "model: a\ncurrent\n")
     pinned = "model: openai/gpt-4.1-nano\ncurrent\n"
     _write(home / "classifiers/j.md", pinned)
-    kept: list[tuple[str, Path]] = []
+    kept: list[tuple[str, Path | None]] = []
 
     assert seed_instance(code, home, packages=("p",), kept=kept) == []
     assert (home / "classifiers/j.md").read_text() == pinned
@@ -197,7 +197,7 @@ def test_a_classifier_pinned_to_a_model_on_an_older_version_is_kept(
     _commit(code, "packages/p/classifiers/j.md", "model: a\ncurrent\n")
     pinned = "model: openai/gpt-4.1-nano\nolder\n"
     _write(home / "classifiers/j.md", pinned)
-    kept: list[tuple[str, Path]] = []
+    kept: list[tuple[str, Path | None]] = []
 
     assert seed_instance(code, home, packages=("p",), kept=kept) == []
     assert (home / "classifiers/j.md").read_text() == pinned
@@ -231,31 +231,32 @@ def test_a_listed_package_absent_from_the_checkout_is_skipped(tmp_path: Path) ->
 _JUDGE = "packages/auto-tool-approval/classifiers/tool-approval.md"
 
 
-def _judge_versions() -> list[bytes]:
-    """Every committed version of the bundled judge file, from the real history."""
+def _versions(*paths: str) -> list[bytes]:
+    """Every committed version at any of ``paths``, from the real history."""
     shas = subprocess.run(
-        ["git", "log", "--format=%H", "--", _JUDGE],
+        ["git", "log", "--format=%H", "--", *paths],
         cwd=code_dir(),
         capture_output=True,
         text=True,
         check=True,
     ).stdout.split()
-    versions = [
+    shown = [
         subprocess.run(
-            ["git", "show", f"{sha}:{_JUDGE}"],
+            ["git", "show", f"{sha}:{path}"],
             cwd=code_dir(),
             capture_output=True,
             check=False,
         )
         for sha in shas
+        for path in paths
     ]
-    return [shown.stdout for shown in versions if shown.returncode == 0]
+    return [blob.stdout for blob in shown if blob.returncode == 0]
 
 
 def test_every_shipped_judge_version_is_replaced(tmp_path: Path) -> None:
     """A box on any judge prompt core ever shipped takes the current one at boot."""
     shipped = (code_dir() / _JUDGE).read_bytes()
-    older = [blob for blob in _judge_versions() if blob != shipped]
+    older = [blob for blob in _versions(_JUDGE) if blob != shipped]
     if not older:
         pytest.skip("this checkout's history has no older judge file (shallow?)")
     for number, blob in enumerate(older):
@@ -268,6 +269,64 @@ def test_every_shipped_judge_version_is_replaced(tmp_path: Path) -> None:
 
         assert "classifiers/tool-approval.md" in seeded, number
         assert target.read_bytes() == shipped, number
+
+
+def test_every_shipped_swarm_version_is_retired_for_squads(tmp_path: Path) -> None:
+    """A box on any swarm skill core shipped loses it at boot; squads replaces it."""
+    versions = _versions("core-skills/swarm/SKILL.md", "skills/swarm/SKILL.md")
+    if not versions:
+        pytest.skip("this checkout's history has no swarm skill (shallow?)")
+    for number, blob in enumerate(versions):
+        home = tmp_path / f"home{number}"
+        target = home / "skills/swarm/SKILL.md"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(blob)
+        kept: list[tuple[str, Path | None]] = []
+
+        seed_instance(code_dir(), home, kept=kept)
+
+        assert not target.parent.exists(), number
+        assert kept == [], number
+        assert (home / "skills/squads/SKILL.md").exists(), number
+
+
+def _swarm_history(code: Path) -> None:
+    """Core shipped a swarm skill once and no longer does."""
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "core-skills/swarm/SKILL.md", "older\n")
+    _commit(code, "core-skills/swarm/SKILL.md", "current\n")
+    (code / "core-skills/swarm/SKILL.md").unlink()
+
+
+def test_an_unedited_swarm_copy_is_removed_and_its_other_files_stay(
+    tmp_path: Path,
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    _swarm_history(code)
+    _write(home / "skills/swarm/SKILL.md", "older\n")
+    _write(home / "skills/swarm/notes.md", "chief's notes\n")
+    kept: list[tuple[str, Path | None]] = []
+
+    seed_instance(code, home, kept=kept)
+
+    assert not (home / "skills/swarm/SKILL.md").exists()
+    assert (home / "skills/swarm/notes.md").read_text() == "chief's notes\n"
+    assert kept == []
+
+
+def test_an_edited_swarm_copy_is_kept_and_reported_once_as_retired(
+    tmp_path: Path,
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    _swarm_history(code)
+    _write(home / "skills/swarm/SKILL.md", "chief's own edit\n")
+    kept: list[tuple[str, Path | None]] = []
+
+    seed_instance(code, home, kept=kept)
+
+    assert (home / "skills/swarm/SKILL.md").read_text() == "chief's own edit\n"
+    assert kept == [("skills/swarm/SKILL.md", None)]
 
 
 def test_the_checkout_seeds_the_general_agent() -> None:

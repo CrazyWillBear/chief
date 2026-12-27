@@ -35,6 +35,14 @@ message id at once; it never waits for an answer.
 costs a turn. If you see "WARNING: You've been sending a lot of messages", stop
 unless the exchange is genuinely still needed.
 
+## Squads
+
+In a squad (your `<squad>` section says so), `send_msg` is scoped: a member reaches
+only its own squad, a session outside reaches a squad only through its leader, and
+the leader reaches anyone. A member never forwards to the owner itself; it tells its
+leader. A leader's message to its member counts as an instruction. Load the
+`squads` skill to run or work in one.
+
 ## Reaching the owner from another session
 
 The owner talks to one continuous agent: their own iMessage thread. When your

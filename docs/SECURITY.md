@@ -1165,9 +1165,13 @@ own reply for input.
     token or URL. Two things sit outside that: a pasted address's single-use code
     can reach the transcript, and the file tools can read the token file itself —
     see "MCP OAuth", "Tokens at rest".
+15. **A squad's edge is code.** A member takes no owner text and reaches only its
+    squad. `lead` is set from who leads when the message is sent, never from its
+    text. A leader can escalate a held call but never approve one.
 
 Tests for this layer: `tests/test_gate.py`, `test_approvals.py`,
 `test_audit_and_bus.py`, `test_budget.py`, `test_instance_lock.py`,
 `test_auth.py`, `test_dispatch.py`, `test_owner_audience.py`, `test_peers.py`,
 `test_subagents_async.py`, and for MCP logins `test_mcp_oauth.py`,
-`test_mcp_oauth_boot.py`, `test_mcp_token_store.py`.
+`test_mcp_oauth_boot.py`, `test_mcp_token_store.py`. For squads,
+`tests/squads/test_scope_daemon.py` and `tests/squads/test_held_calls.py`.

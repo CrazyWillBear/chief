@@ -662,6 +662,10 @@ schedule's or a peer's text can reach a command too, and gets `list` alone. Agen
 change squads through the `squad` tool, described below. `/squad new` ends with a
 warning to expect more cards when no package's `covers` hook answers for the leader.
 
+The `squads` skill (`core-skills/squads/SKILL.md`) is guidance: when to use a squad and
+how to run one. The rules above are enforced in code, not by that skill, and
+`tests/squads/test_skill.py` checks that every tool, action and command it names exists.
+
 **A squad with members always has a leader.** `SessionManager.delete` runs inside
 `SquadService.deleting` (the `SquadLink` seam, `agent/squad_link.py`), which raises
 `DeleteRefusedError` for a leader with members, so the web route, the `session` tool
@@ -886,7 +890,8 @@ new session, and it counts toward `squads.max_members` until it finishes.
   waited on them. So a death leaves either a member still at work, which boot resumes, or
   a finished session whose unread result boot delivers; the job never runs twice.
 - **One message.** The leader gets the result as that mail and no stop notice for it. One
-  that stops without finishing is still a member, and its leader hears of the stop.
+  that stops without finishing is still a member, and its leader hears of the stop unless
+  it has messaged or posted to the leader since the leader last wrote to it.
 - **After it.** The leader is woken, its subagents are cancelled and the schedules and
   monitors that would wake it deleted, all before the worktree sync, since git can be
   slow. Its worktree follows the usual rule: removed when clean and merged, else

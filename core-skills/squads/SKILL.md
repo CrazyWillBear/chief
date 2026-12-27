@@ -1,0 +1,114 @@
+---
+name: squads
+description: Run or work in a squad, a team of sessions with one leader. When to use one, starting members, tasks, the board, notices and held calls, worktrees and landing work, proxies, winding down.
+---
+
+# Squads
+
+A squad is a team of sessions with exactly one leader. Your system prompt has a
+`<squad>` section when you are in one. Read the `messaging` skill for how messages work.
+
+## Which helper
+
+- **Subagent** (`spawn_agent`): quick help inside your own session. Not visible to the
+  owner, gone on a restart.
+- **Temporary session**: a real session for one job, with its own model, effort and
+  worktree. Survives a restart, and leaves once it finishes.
+- **Member**: a session that stays and takes on many jobs.
+
+Use subagents unless the helpers must last, be seen, or talk to each other. Use the
+fewest sessions that fit: every message costs a turn.
+
+## Starting one
+
+1. Agree with the owner on the job, who does what, and on which models.
+2. `squad action=create` with a `message` briefing a new leader. That keeps your chat
+   clean, and the new leader reaches the owner through your chat. Use
+   `squad action=create lead_self=true` only when the owner wants you to lead.
+3. As leader, `squad action=add session=<name> message=<job>` for each member. The
+   message is what starts it working, so say what it owns, what done looks like, any
+   limits, and that it sends you its result with `send_msg` when done. A member may
+   never load this skill. Your messages to members count as instructions.
+
+Set `model` and `effort` when you create or add a session: a cheaper model or low
+effort for mechanical work, a stronger one for design, debugging and review. Left out,
+it gets the default model. Going past 6 members asks the owner.
+
+## Running it
+
+`squad action=members` shows each session's model, last activity and what it is
+doing. Trust it over asking for status.
+
+- **`send_msg`**: one session needs to act or answer.
+- **`squad_post`**: what others should know. Every post wakes the leader. `@name` wakes
+  that member; the rest read it on their next turn. `@all` is for the leader.
+  `squad_post before=<id>` reads older posts. Put long things in the shared folder
+  and post where they are.
+- **`squad_task`**: optional. Use it only when work has an order or many parts.
+  Assigning wakes the assignee at once; a task waits until what it depends on is done.
+  Members mark their own task `squad_task action=update status=in_progress`, then
+  `squad_task action=update status=done result=<summary>`.
+
+A member reaches only its squad. Members don't report to the owner; the leader does.
+No status pings or acknowledgements.
+
+## Temporary sessions
+
+`squad action=add session=<name> temporary=true message=<job>` makes one. When its job
+is done it calls `finish`, alone, with its result; the leader gets the result and it
+leaves. One that stops without finishing stays, and you hear of the stop under
+"Notices and held calls".
+
+## Notices and held calls
+
+The leader is told when a member stops: finished, error, a held call, waiting for
+approval, or subagents still running. You need not poll. Only finished and error are
+final. A notice comes only if the member has read something from you since it last
+wrote to you. So after a progress note, question or post, no notice follows until you
+write to it again. A member sends its result with `send_msg` when it is done. If one
+went idle after only a note (`squad action=members`), ask it for the result. Check a
+result before passing it on.
+
+A member's approval cards show in the leader's chat and only the owner can answer
+them. When a risk check stops a member's call, the call is held and the leader is told
+why. Either send the member another way to do it, or
+`squad action=escalate id=<N> note=<why>` to ask the owner. You can never approve.
+A held call expires after 48 hours. The member does not retry it by other means.
+
+Auto mode comes from the `auto-tool-approval` package. Without it, tell the owner to
+expect a card for most risky calls (`messaging` says how to reach them).
+
+## Code work
+
+`squad action=repo path=<repo> landing=<how>` gives the leader and each member a
+worktree on branch `squad/<squad>/<name>`, made from the last commit, so uncommitted
+changes are not in it. Members commit on their own branch.
+
+Before calling code work finished, a member has a review subagent check it
+(`spawn_agent wait=true tool_profile=readonly`) and fixes what it finds.
+
+Nothing is merged or pushed for you. If how work lands is not decided, ask the owner
+first (`messaging` says how to reach them) and only then record the answer with
+`squad action=repo landing=<how>`. Until then work stays on the squad's branches. The
+leader does the merging.
+
+## Proxies
+
+With a proxy, the owner is not reading the leader's chat: send results, questions and
+problems to the proxy. If you made the squad, you are its leader's proxy. See
+"Proxies" in the `messaging` skill.
+
+## Stop and spend
+
+The owner can `/squad stop` and `/squad resume` a squad, cap its spend with
+`/squad limit <squad> <usd|off>` and see the total with `/squad list`. While stopped,
+don't wait on members.
+
+## Winding down
+
+Report the result and **ask the owner** before cleaning up. On a yes: make sure work
+worth keeping is committed and landed, delete schedules and monitors aimed at squad
+sessions (`schedule action=list`, `monitor action=list`), then
+`squad action=delete`. It asks the owner on a card, and again before deleting the
+sessions made for the squad. To drop one member, `squad action=remove session=<name>`.
+The shared folder stays, and a worktree with unmerged work is kept.
