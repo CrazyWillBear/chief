@@ -1,12 +1,16 @@
 """Which sessions may lead or join a squad, and creating one that is missing."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_seeded
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
+from chief.agent.squad_link import DeleteRefusedError
+from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError
+from chief.squads.roster import check_free
 from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
 
 WEB_CHANNEL = "web"
@@ -144,6 +148,61 @@ class Seats:
                 f"{seat.thread_key} can't lead a squad: a leader is a web chat or "
                 "your own iMessage thread"
             )
+
+    async def joining(
+        self,
+        squads: Sequence[Squad],
+        who: str,
+        model: str | None = None,
+        effort: str | None = None,
+        *,
+        leader: str | None = None,
+    ) -> Seat:
+        """Find a session that is to join a squad, or refuse it.
+
+        Args:
+            squads: Every squad; the session may be in none of them.
+            who: The session's name or thread key.
+            model: The model asked for, which only a new session may be given.
+            effort: The effort asked for, likewise.
+            leader: The squad's leader, which may not also join it.
+
+        Returns:
+            The session's seat; nothing is written.
+
+        Raises:
+            SquadError: If the session can't join, or it is ``leader``.
+        """
+        seat = await self.find(who, model, effort)
+        check_free(squads, seat.thread_key)
+        if (problem := self.member_problem(seat.thread_key, seat.channel)) is not None:
+            raise SquadError(problem)
+        if seat.thread_key == leader:
+            raise SquadError(f"{short_name(leader)} can't join the squad it leads")
+        return seat
+
+    def busy(self, thread_key: str) -> bool:
+        """Tell whether a session is mid-turn.
+
+        Args:
+            thread_key: The session.
+        """
+        session = self._manager.peek(thread_key)
+        return session is not None and session.busy
+
+    async def discard(self, thread_key: str) -> bool:
+        """Delete a session, unless it is mid-turn or leads a squad with members.
+
+        Args:
+            thread_key: The session.
+
+        Returns:
+            Whether it was deleted.
+        """
+        try:
+            return await self._manager.delete(thread_key)
+        except DeleteRefusedError:  # it began leading another squad just now
+            return False
 
     def member_problem(self, thread_key: str, channel: str) -> str | None:
         """Say why a thread can't be a member; None when it can.

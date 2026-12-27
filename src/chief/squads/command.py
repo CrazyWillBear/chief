@@ -211,7 +211,8 @@ class SquadCommand:
 
     async def _leader(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
-        change = await self._squads.set_leader(squad, who, **parsed.values)
+        model, effort = parsed.values.get("model"), parsed.values.get("effort")
+        change = await self._squads.set_leader(squad, who, model=model, effort=effort)
         new, old = short_name(change.seat.thread_key), short_name(change.old_leader)
         fate = "stays as a member" if change.old_leader_stays else "left the squad"
         new += _created(change.seat.created)

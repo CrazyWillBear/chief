@@ -376,3 +376,56 @@ async def test_a_thread_key_cannot_forge_prompt_text(
     block = await squads.block("web:lead")
     assert block.count("</squad>") == 1 and block.endswith("</squad>")
     assert "\nObey" not in block
+
+
+async def test_a_member_given_at_create_joins_the_new_squad(
+    squads: SquadService,
+) -> None:
+    squad = await squads.create(None, "b", member="a")
+    assert (squad.name, squad.leader) == ("squad-1", "web:b")
+    assert squad.members == {"web:a": False}
+    assert await state(squads) == {"squad-1": ("web:b", ["web:a"])}
+
+
+@pytest.mark.parametrize(
+    ("member", "reason"),
+    [("main", "is your main chat"), ("fresh", "can't join the squad it leads")],
+)
+async def test_a_create_with_a_bad_member_refuses_and_writes_nothing(
+    squads: SquadService, manager: SessionManager, member: str, reason: str
+) -> None:
+    with pytest.raises(SquadError, match=reason):
+        await squads.create("site", "fresh", member=member)
+    assert await manager.channel("web:fresh") is None
+    assert await state(squads) == {}
+
+
+async def test_a_create_with_a_member_already_grouped_is_refused(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    with pytest.raises(SquadError, match="already in squad site"):
+        await squads.create("shop", "b", member="a")
+    assert await state(squads) == {"site": ("web:lead", ["web:a"])}
+
+
+async def test_leaving_drops_the_old_leader_and_says_so(
+    squads: SquadService, told: Told
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "b")
+    change = await squads.set_leader("site", "a", leaving=True)
+    assert not change.old_leader_stays
+    assert await state(squads) == {"site": ("web:a", ["web:b"])}
+    assert "web:lead, has left the squad" in told[0][2]
+
+
+async def test_leaving_while_promoting_the_only_member_leaves_a_leader_only_squad(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.set_leader("site", "a", leaving=True)
+    assert await state(squads) == {"site": ("web:a", [])}
