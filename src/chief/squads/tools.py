@@ -16,11 +16,10 @@ from chief.gate_cards import AskApproval
 from chief.persistence.squads import Squad
 from chief.squads import cards
 from chief.squads.report import member_report
-from chief.squads.roster import find, made_by, squad_of
+from chief.squads.roster import find, key_in, made_by, squad_of
 from chief.squads.seats import Deletion, Seat
 from chief.squads.service import SquadService
 from chief.squads.text import (
-    WEB_PREFIX,
     SquadError,
     SquadFullError,
     short_name,
@@ -182,10 +181,7 @@ class SquadTool:
         squad = await self._led(context, name, "add or remove sessions")
         if not session:
             raise SquadError("remove needs a session")
-        inside = (squad.leader, *squad.members)
-        key = session if session in inside else WEB_PREFIX + session
-        if key not in inside:
-            raise SquadError(f"{session} is not in squad {squad.name}")
+        key = key_in(squad, session)
         if key == squad.leader:
             raise SquadError("the leader can't be removed; use action=delete instead")
         if list(squad.members) == [key]:

@@ -12,10 +12,9 @@ from chief.agent.squad_link import DeleteRefusedError
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.link import SquadView
-from chief.squads.roster import check_free, find, free_name, made_by
+from chief.squads.roster import check_free, find, free_name, key_in, made_by
 from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
 from chief.squads.text import (
-    WEB_PREFIX,
     SquadError,
     SquadFullError,
     leader_choices,
@@ -149,10 +148,7 @@ class SquadService(SquadView):
         """
         async with self._lock:
             found = find(await self._store.all(), squad)
-            inside = (found.leader, *found.members)
-            key = who if who in inside else WEB_PREFIX + who
-            if key not in inside:
-                raise SquadError(f"{short_name(who)} is not in squad {found.name}")
+            key = key_in(found, who)
             if key == found.leader and found.members:
                 raise SquadError(
                     f"can't remove {short_name(key)}: {leader_choices(found)}"
