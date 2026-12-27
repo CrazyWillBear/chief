@@ -8,7 +8,7 @@ off. Only the model (the judge's answers included) and the devices are faked.
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,14 @@ from chief.tools import ToolContext
 from tests.boot.auto_mode import install_auto_mode
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, mail_in, owner, running
+
+
+async def _cancel(turn: asyncio.Task[Any]) -> None:
+    """Cancel a turn and wait until it stops, before the app shuts down under it."""
+    turn.cancel()
+    with suppress(asyncio.CancelledError):
+        await turn
+
 
 JUDGE = "approval-model"
 
@@ -124,7 +132,7 @@ async def test_a_message_from_or_to_a_non_owner_thread_is_judged_or_carded(
             assert await mail_in(app, to) == []
             # iMessage parks its card, cli blocks on it: nothing was allowed.
             assert outcomes(tmp_path) in ([], ["card:pending"])
-            turn.cancel()
+            await _cancel(turn)
             return
         await turn
         await ticks.wait(to)
@@ -152,7 +160,7 @@ async def test_always_ask_still_cards_a_message_between_owner_sessions(
         )
         await carded(app, "cli:a")
         assert await mail_in(app, "cli:b") == []
-        turn.cancel()
+        await _cancel(turn)
 
 
 async def test_a_message_to_a_subagent_is_judged_even_if_a_session_has_its_name(
