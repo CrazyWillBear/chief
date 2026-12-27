@@ -17,8 +17,14 @@ from chief.agent.restart_gate import NullTicket
 from chief.boot.app import App
 from chief.bus import Event
 from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import called, owner, user_texts
+from tests.peers.test_peers import Ticks, called, mail_in, owner, user_texts
 from tests.squads.test_squad_daemon import on_web, squad_of_two
+from tests.subagents.test_subagents_async import (
+    AGENT_MD,
+    SPAWN_PASSES,
+    SUB_PROMPT,
+    spawn,
+)
 
 LEADER = "web:lead"
 TOOLS = ("send_msg", "session", "schedule", "monitor", "read_file", "spawn_agent")
@@ -26,11 +32,16 @@ TOOLS = ("send_msg", "session", "schedule", "monitor", "read_file", "spawn_agent
 
 @asynccontextmanager
 async def squad(
-    tmp_path: Path, sock_path: Path, provider: FakeProvider
+    tmp_path: Path, sock_path: Path, provider: FakeProvider, **overrides: Any
 ) -> AsyncIterator[App]:
     """Squad ``site`` (web:lead over web:a and web:b), and web:other outside it."""
     async with squad_of_two(
-        tmp_path, sock_path, provider, gate_approved=TOOLS, skills_dir=tmp_path / "sk"
+        tmp_path,
+        sock_path,
+        provider,
+        gate_approved=TOOLS,
+        skills_dir=tmp_path / "sk",
+        **overrides,
     ) as app:
         await on_web(app, "/squad add site b")
         await app.store.ensure_session("web:other", "web")
@@ -124,3 +135,149 @@ async def test_owner_text_replayed_into_a_member_is_refused(
     async with squad(tmp_path, sock_path, provider) as app:
         await app.dispatcher.replay(owner("web", "web:a", "queued"), NullTicket())
         assert await app.store.load("web:a") == [] and provider.calls == []
+
+
+async def test_messages_stay_inside_the_squad(tmp_path: Path, sock_path: Path) -> None:
+    provider = FakeProvider([])
+    provider.route("from session", [text_turn("noted")] * 3)  # each receiver
+    async with squad(tmp_path, sock_path, provider) as app:
+
+        async def send(sender: str, to: str) -> str:
+            return await use(app, provider, sender, "send_msg", to=to, text="hi")
+
+        for sender, to in (("web:a", "web:other"), ("web:other", "web:a")):
+            refused = await send(sender, to)
+            assert "error" in refused and LEADER in refused
+            assert await mail_in(app, to) == []
+        assert await app.store.unread_threads() == []
+
+        ticks = Ticks(app)
+        # In this order no sender has mail yet, which the route above would match.
+        for sender, to in (
+            (LEADER, "web:other"),
+            ("web:a", "web:b"),
+            ("web:a", LEADER),
+        ):
+            assert "sent m-" in await send(sender, to)
+            await ticks.wait(to, 2 if to == LEADER else 1)
+            assert len(await mail_in(app, to)) == 1
+
+
+async def rows(app: App, tool: str) -> list[str]:
+    """The thread each stored schedule or monitor wakes."""
+    if tool == "schedule":
+        return [row.wake_thread for row in await app.cron_service.list_enabled()]
+    return [row.wake_thread for row in await app.monitor_service.list_monitors()]
+
+
+CREATE: dict[str, dict[str, Any]] = {
+    "schedule": {"description": "d", "spec": "0 9 * * *", "prompt": "p"},
+    "monitor": {"description": "d", "pattern": "x"},
+}
+
+
+@pytest.mark.parametrize("tool", ["schedule", "monitor"])
+async def test_a_member_aims_wakes_only_inside_its_squad(
+    tmp_path: Path, sock_path: Path, tool: str
+) -> None:
+    provider = FakeProvider([])
+    async with squad(tmp_path, sock_path, provider) as app:
+
+        async def aim(thread: str, action: str, **args: Any) -> str:
+            return await use(app, provider, thread, tool, action=action, **args)
+
+        create = CREATE[tool]
+        start = await rows(app, tool)
+        assert "created" in await aim("web:a", "create", **create)
+        assert "created" in await aim(
+            "web:a", "create", **create, target_session="web:b"
+        )
+        mine = [*start, "web:a", "web:b"]
+        for caller, target in (("web:a", "web:other"), ("web:other", "web:a")):
+            refused = await aim(caller, "create", **create, target_session=target)
+            assert "error" in refused and LEADER in refused
+        assert await rows(app, tool) == mine
+
+        row_id = {f"{tool}_id": len(mine)}
+        refused = await aim("web:a", "retarget", **row_id, target_session="web:other")
+        assert "error" in refused and LEADER in refused
+        assert await rows(app, tool) == mine
+        assert "now wakes web:a" in await aim("web:a", "retarget", **row_id)
+
+
+async def test_a_member_cannot_wipe_a_squadmate_with_a_fresh_schedule(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    async with squad(tmp_path, sock_path, provider) as app:
+
+        async def schedule(thread: str, **args: Any) -> str:
+            return await use(app, provider, thread, "schedule", **args)
+
+        fresh = {"action": "create", **CREATE["schedule"], "fresh": True}
+        for target in ("web:b", LEADER):
+            refused = await schedule("web:a", **fresh, target_session=target)
+            assert "error" in refused and LEADER in refused
+        # The leader may, and a member may not then turn it on a squadmate.
+        assert "created" in await schedule(LEADER, **fresh, target_session="web:a")
+        stored = (await app.cron_service.list_enabled())[-1]
+        assert stored.fresh and stored.wake_thread == "web:a"
+        refused = await schedule(
+            "web:a", action="retarget", schedule_id=stored.id, target_session="web:b"
+        )
+        assert "error" in refused and LEADER in refused
+        assert (await rows(app, "schedule"))[-1] == "web:a"
+
+
+@pytest.mark.parametrize("action", ["delete", "clear"])
+async def test_only_the_leader_wipes_a_squads_sessions(
+    tmp_path: Path, sock_path: Path, action: str
+) -> None:
+    provider = FakeProvider([])
+    async with squad(tmp_path, sock_path, provider) as app:
+
+        async def wipe(caller: str, target: str) -> str:
+            return await use(
+                app, provider, caller, "session", action=action, thread_key=target
+            )
+
+        said = [{"role": "user", "content": "keep me"}]
+        for thread in ("web:b", "web:spare"):
+            await app.store.ensure_session(thread, "web")
+            await app.store.append(thread, said)
+        for caller, target in (
+            ("web:a", "web:b"),
+            ("web:a", LEADER),
+            ("web:a", "web:spare"),
+            ("web:other", "web:b"),
+            ("web:other", LEADER),
+        ):
+            refused = await wipe(caller, target)
+            assert "error" in refused and LEADER in refused
+        assert await app.store.load("web:b") == said
+        assert await app.store.load("web:spare") == said
+        assert await app.store.channel(LEADER) == "web"
+        assert "error" not in await wipe(LEADER, "web:b")
+        assert await app.store.load("web:b") == []
+        assert "error" not in await wipe("web:other", "web:spare")
+
+
+async def test_a_members_subagent_still_reaches_its_parent(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "researcher.md").write_text(AGENT_MD)
+    provider = FakeProvider([spawn(), text_turn("spawned")])
+    provider.route(
+        SUB_PROMPT,
+        [tool_turn("send_msg", {"text": "halfway"}), text_turn("findings")],
+    )
+    provider.route("from subagent", [text_turn("noted")])
+    async with squad(
+        tmp_path, sock_path, provider, agents_dir=tmp_path / "agents", **SPAWN_PASSES
+    ) as app:
+        await app.dispatcher.handle(Message("web", "system", "web:a", "go"))
+        async with asyncio.timeout(5):
+            while not (mail := await mail_in(app, "web:a")):
+                await asyncio.sleep(0.01)
+        assert "halfway" in mail[0]["content"]

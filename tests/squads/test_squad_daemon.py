@@ -147,9 +147,9 @@ async def test_no_route_deletes_a_leader_with_members(
             if m["role"] == "tool"
         ]
         removed = await on_web(app, "/squad remove site lead", "web:main")
-        for refusal in (result, removed):
-            assert "error" in refusal
-            assert all(choice in refusal for choice in CHOICES)
+        assert "error" in removed and all(choice in removed for choice in CHOICES)
+        # An outside session may not delete a squad's session at all.
+        assert "error" in result and "leader, web:lead" in result
         pruned = await on_web(app, "/prune", "web:main")
         assert pruned == "pruned 1 web buffer(s), kept 2 in squads"
         assert "web:spare" not in await threads(app)
