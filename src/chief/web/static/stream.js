@@ -165,6 +165,7 @@ function openThread(tk){
 function onFrame(f){
   lastFrame = Date.now();
   if (f.type === "tick") bumpThread(f.thread, f.preview);
+  if (f.type === "pin"){ showPin(f.thread, f.pinned); return; }
   if (f.thread !== state.current) return;
   /* cards are never in history, so they don't wait for it */
   if (f.type === "approval"){

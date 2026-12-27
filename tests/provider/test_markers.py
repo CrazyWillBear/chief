@@ -3,11 +3,13 @@
 import copy
 from typing import Any
 
+import pytest
+
 from chief.agent.loop import run_turn
 from chief.agent.prompt import DEFAULT_SYSTEM_PROMPT, boot_prompt
 from chief.agent.timestamps import tool_message, user_message
 from chief.persistence.store import MessageStore
-from chief.provider.base import Completion, ToolCall, for_model
+from chief.provider.base import Completion, TextDelta, ToolCall, for_model
 from chief.provider.images import HOOK_KEY, INJECTED_KEY
 from chief.provider.markers import (
     MARKERS_NOTE,
@@ -99,6 +101,84 @@ def test_a_copied_tag_is_not_doubled_in_the_request() -> None:
 def test_strip_tags_removes_every_chief_tag() -> None:
     assert strip_tags(f"{NOT_DELIVERED} hello {SENT}") == "hello"
     assert strip_tags("plain <b>text</b>") == "plain <b>text</b>"
+
+
+async def stream_reply(*chunks: str) -> tuple[list[str], list[dict[str, Any]], str]:
+    """Run a text-only turn; return the deltas, the transcript and the final text."""
+    text = "".join(chunks)
+    provider = FakeProvider([[*map(TextDelta, chunks), Completion(text=text)]])
+    messages: list[dict[str, Any]] = [user_message("go")]
+    sink = DeltaSink()
+    result = await run_turn(
+        provider=provider,
+        model="m",
+        messages=messages,
+        tools=echo_registry(),
+        on_delta=sink,
+    )
+    return sink.chunks, messages, result.text
+
+
+@pytest.mark.parametrize("cut", range(len(SENT) + 1))
+async def test_a_copied_tag_split_anywhere_never_streams(cut: int) -> None:
+    deltas, messages, final = await stream_reply(
+        f"hi {SENT[:cut]}", f"{SENT[cut:]} bye"
+    )
+    assert "".join(deltas) == "hi  bye"
+    assert messages[-1]["content"] == final == "hi  bye"
+
+
+async def test_a_copied_tag_streamed_a_character_at_a_time_never_streams() -> None:
+    deltas, messages, final = await stream_reply(*f"done\n{NOT_DELIVERED}")
+    assert "".join(deltas) == "done\n"
+    assert messages[-1]["content"] == final == "done"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "if a < b and c <= d: <div>x</div>",
+        "<chief:Sent/> <chief:sent /> <chiefs/> <chief:a/b>",
+        "ends on <",
+        "ends on <chief",
+        "ends on <chief:sent/",
+    ],
+)
+async def test_ordinary_angle_brackets_stream_unchanged(text: str) -> None:
+    deltas, messages, final = await stream_reply(*text)
+    assert "".join(deltas) == text
+    assert messages[-1]["content"] == final == text
+
+
+async def test_only_a_possible_tag_is_held_back() -> None:
+    deltas, _, _ = await stream_reply("hello ", "a <b> c", " x <", "div>", " <chi")
+    assert deltas == ["hello ", "a <b> c", " x ", "<div>", " ", "<chi"]
+
+
+async def test_a_copied_tag_beside_tool_calls_is_cleaned_everywhere() -> None:
+    provider = FakeProvider(
+        [
+            [
+                TextDelta(f"on it {SENT}"),
+                Completion(text=f"on it {SENT}", tool_calls=(CALL,)),
+            ],
+            text_turn("ok"),
+        ]
+    )
+    messages: list[dict[str, Any]] = [user_message("go")]
+    sink = DeltaSink()
+    await run_turn(
+        provider=provider,
+        model="m",
+        messages=messages,
+        tools=echo_registry(),
+        on_delta=sink,
+        undelivered=True,
+    )
+    assert sink.chunks[0] == "on it "
+    assert "".join(sink.chunks) == "on it ok"
+    assert messages[1]["content"] == "on it"
+    assert provider.calls[1][1]["content"] == f"{NOT_DELIVERED} on it"
 
 
 def test_only_imessage_loses_mid_turn_text() -> None:

@@ -1,4 +1,9 @@
 
+/* the sidebar's order, top down: pinned chats lead, and each group keeps the
+   order it came in. state.sessions stays newest first, so unpinning is exact */
+const sidebarOrder = (sessions) =>
+  [...sessions].sort((a, b) => !!b.pinned - !!a.pinned);
+
 /* mirrors /delete: web scratch chats only, never the primary */
 const deletable = (s) => s.channel === "web" && s.thread !== "web:main";
 

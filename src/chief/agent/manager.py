@@ -250,11 +250,27 @@ class SessionManager:
         return await self._store.channel(thread_key)
 
     async def list_sessions(self) -> list[dict[str, Any]]:
-        """List every known thread (the agent's own `session` list tool)."""
+        """List every known thread with its model override and sidebar pin."""
         rows = await self._store.list_sessions()
         for row in rows:
             row["model"] = self._files.model(row["thread"])
+            row["pinned"] = self._files.pinned(row["thread"])
         return rows
+
+    async def set_pinned(self, thread_key: str, pinned: bool) -> bool:
+        """Pin or unpin a thread in the web sidebar; nothing about its runs changes.
+
+        Args:
+            thread_key: Thread to pin or unpin.
+            pinned: Whether it stays at the top.
+
+        Returns:
+            False for an unknown thread, which is left alone.
+        """
+        if await self._store.channel(thread_key) is None:
+            return False
+        self._files.set(thread_key, "pinned", pinned or None)
+        return True
 
     @property
     def default_model(self) -> str:

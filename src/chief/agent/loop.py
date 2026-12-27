@@ -24,7 +24,6 @@ from chief.hooks.context import TurnResult
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import CURRENT_TURN, Turn
 from chief.provider.base import Provider, ToolCall, Usage
-from chief.provider.markers import strip_tags
 from chief.tools import ToolDispatcher
 
 # Fires as each requested tool call fires, so an observer can emit a name-only
@@ -133,8 +132,7 @@ async def run_turn(
         text: str, *, silent: bool = False, prompt_tokens: int = 0
     ) -> TurnResult:
         return TurnResult(
-            # A tag the model copied must never reach the user or the parent.
-            text=strip_tags(text),
+            text=text,
             usage=usage,
             last_prompt_tokens=prompt_tokens,
             silent=silent,
@@ -177,7 +175,7 @@ async def run_turn(
             if inbox is None or not inbox.pending():
                 return finish(completion.text, prompt_tokens=last_prompt)
             if on_interim is not None and completion.text:
-                await on_interim(strip_tags(completion.text))
+                await on_interim(completion.text)
         elif await _dispatch_calls(
             completion.tool_calls,
             tools,

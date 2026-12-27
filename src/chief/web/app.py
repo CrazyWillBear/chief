@@ -65,7 +65,7 @@ def build_web_app(
         monitors: Source of the sidebar monitor list.
         store: Backs the session list and per-thread transcript history.
         palette: Yields the current ``/command`` names for input completion.
-        manager: Deletes buffers (row and live session) for the sidebar.
+        manager: Lists, pins and deletes buffers for the sidebar.
         approvals: The broker the gate's cards run on; ``/approve`` resolves
             it directly, so a dashboard and an origin-channel answer race for
             the same pending future (#267).
@@ -143,6 +143,17 @@ def build_web_app(
             return PlainTextResponse("chief is still working in it", status_code=409)
         return PlainTextResponse("", status_code=200)
 
+    async def pin(request: Request) -> Response:
+        body = await request.json()
+        thread, pinned = str(body.get("thread", "")), body.get("pinned")
+        if not isinstance(pinned, bool):
+            return PlainTextResponse("pinned must be true or false", status_code=400)
+        if not await manager.set_pinned(thread, pinned):
+            return PlainTextResponse("that chat isn't saved yet", status_code=404)
+        # Every open page, not only those watching the thread: it is the sidebar.
+        hub.broadcast({"type": "pin", "thread": thread, "pinned": pinned})
+        return PlainTextResponse("", status_code=200)
+
     async def commands(request: Request) -> Response:
         return JSONResponse(palette())
 
@@ -171,6 +182,7 @@ def build_web_app(
                     *build_send_routes(store, adapter.name, handle, inject, send_now),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),
+                    Route("/pin", pin, methods=["POST"]),
                     Route("/history", history),
                     Route("/history/tool", history_tool),
                     Route("/commands", commands),
