@@ -98,6 +98,17 @@ async def heard(app: App, thread: str, text: str) -> None:
     await asyncio.wait_for(until(), timeout=5)
 
 
+async def wakes_done(app: App) -> None:
+    """Wait out the woken turns: shutdown cancelling one mid-query locks SQLite."""
+
+    async def until() -> None:
+        assert app.peers is not None
+        while app.peers.router._tasks:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(until(), timeout=5)
+
+
 def leader_turns() -> list[list[Any]]:
     """Enough leader answers for its notices and a talk of its own."""
     return [text_turn("leader ok") for _ in range(5)]
@@ -122,6 +133,7 @@ async def squad_of_two(
         await on_web(app, "/squad new site")
         await on_web(app, "/squad add site a")
         yield app
+        await wakes_done(app)
 
 
 @pytest.mark.parametrize("surface", ["web", "imessage", "terminal"])
@@ -371,6 +383,40 @@ async def test_messages_schedules_and_owner_text_wait_for_the_resume(
             assert note in json.dumps(call)
 
 
+async def test_a_fresh_schedule_leaves_a_stopped_members_transcript(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(LEADER, leader_turns())
+    provider.route(MEMBER, [text_turn("answered both")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad stop site")
+        await app.dispatcher.handle(owner("web", "web:a", "KEEP-ME"))
+        schedule_id = await app.cron_service.create(
+            description="tick",
+            spec="@every 0.05",
+            wake_channel="web",
+            wake_thread="web:a",
+            prompt="FRESH-TICK",
+            fresh=True,
+        )
+        # Restarted to read the new schedule now, not at its next poll.
+        await app.cron_service.stop()
+        app.cron_service.start()
+        try:
+            await heard(app, "web:a", "FRESH-TICK")
+        finally:
+            await app.cron_service.delete(schedule_id)
+        await heard(app, "web:a", "KEEP-ME")
+        assert calls_with(provider, MEMBER) == []
+
+        await on_web(app, "/squad resume site")
+        await settled(app, "web:a", "answered both")
+        [call] = calls_with(provider, MEMBER)
+        for note in ("KEEP-ME", "FRESH-TICK"):
+            assert note in json.dumps(call)
+
+
 async def test_a_subagent_of_a_stopped_member_makes_no_further_call(
     tmp_path: Path, sock_path: Path
 ) -> None:
@@ -433,6 +479,7 @@ async def test_a_stopped_member_makes_no_call_after_a_restart_until_resume(
         await settled(app, "web:a", "WORK-A done")
         # The resumed turn runs its read, then its answer: two calls, not one.
         assert len(calls_with(second, "WORK-A")) == 2
+        await wakes_done(app)
 
 
 async def test_input_arriving_while_a_stopped_member_finishes_its_tool_is_kept(
@@ -489,6 +536,7 @@ async def test_an_idle_stopped_members_held_mail_is_answered_after_a_restart(
         await settled(app, "web:a", "MAIL answered")
         [call] = calls_with(second, MEMBER)
         assert "MAIL-IDLE" in json.dumps(call)
+        await wakes_done(app)
 
 
 async def test_an_imessage_leader_stops_and_resumes_its_squad_without_a_name(
@@ -511,3 +559,4 @@ async def test_an_imessage_leader_stops_and_resumes_its_squad_without_a_name(
         assert "squad site resumed" in await say("/squad resume")
         await heard(app, OWNER_HANDLE, "was resumed")
         assert calls_with(provider, MEMBER) == []
+        await wakes_done(app)
