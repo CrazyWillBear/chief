@@ -21,6 +21,7 @@ from chief.squads.board_tool import register_squad_post_tool
 from chief.squads.command import SquadCommand
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
+from chief.squads.tasks import TaskBoard
 from chief.squads.text import CHIEF, short_name
 from chief.squads.tools import register_squad_tool
 from chief.web.squad_routes import build_squad_routes
@@ -112,4 +113,5 @@ def build_squads(
 
     core.manager.set_on_wipe(lambda _: changed())
     routes = build_squad_routes(service, model_aliases)
-    return SquadCommand(service, carded_less, board), routes
+    tasks = TaskBoard(service, store.tasks, router)
+    return SquadCommand(service, carded_less, board, tasks), routes

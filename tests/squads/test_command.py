@@ -11,12 +11,14 @@ from chief.persistence.store import MessageStore
 from chief.squads.board import Board
 from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
+from chief.squads.tasks import TaskBoard
 from chief.squads.text import CARD_WARNING
 from tests.fakes import disk_settings
 from tests.squads.test_board import FakeRouter
 from tests.squads.test_service import HANDLE, manager, squads, state, told
+from tests.squads.test_tasks import site, task_store, tasks
 
-__all__ = ["manager", "squads", "told"]  # fixtures
+__all__ = ["manager", "site", "squads", "task_store", "tasks", "told"]  # fixtures
 
 
 @pytest.fixture
@@ -26,13 +28,13 @@ def router(squads: SquadService) -> FakeRouter:
 
 @pytest.fixture
 def command(
-    squads: SquadService, engine: AsyncEngine, router: FakeRouter
+    squads: SquadService, engine: AsyncEngine, router: FakeRouter, tasks: TaskBoard
 ) -> SquadCommand:
     async def covered(thread_key: str) -> bool:
         return thread_key != "web:manual"
 
     board = Board(BoardStore(make_session_factory(engine)), squads, router)
-    return SquadCommand(squads, covered, board)
+    return SquadCommand(squads, covered, board, tasks)
 
 
 async def run(
@@ -203,3 +205,60 @@ async def test_only_the_owner_posts_with_the_command(
         assert await run(command, bad) != "" and router.woken == []
     assert "usage: /squad post" in await run(command, "post site")
     assert await store.unread_mail("web:lead") == []
+
+
+async def test_the_owner_runs_the_task_board(command: SquadCommand, site: None) -> None:
+    assert await run(command, "tasks site") == "no tasks"
+    draft = 'tasks site add "draft" --desc "a first pass" --assign a'
+    assert await run(command, draft) == "#1 assigned to a; they're being woken now."
+    review = "tasks site add review --after 1 --assign b"
+    assert await run(command, review) == (
+        "#2 assigned to b. Waiting on #1. "
+        "They'll be woken automatically when it's done."
+    )
+    assert await run(command, "tasks site") == (
+        "#1 [todo] draft (a)\n#2 [waiting on #1] review (b)"
+    )
+    assert await run(command, "tasks site #1") == await run(command, "tasks site 1")
+    assert "a first pass" in await run(command, "tasks site 1")
+    await run(command, "tasks site edit 1 --name final --status done")
+    assert (
+        await run(command, "tasks site") == "#1 [done] final (a)\n#2 [todo] review (b)"
+    )
+    await run(command, "tasks site edit 2 --after none --assign none")
+    assert await run(command, "tasks site 2") == "#2 [todo] review"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ("tasks", "usage: /squad tasks"),
+        ("tasks site add a b", "usage: /squad tasks"),
+        ("tasks site add", "expected /squad tasks"),
+        ("tasks site add a --name b", "expected /squad tasks"),
+        ("tasks site edit", "expected /squad tasks"),
+        ("tasks site edit x", "'x' is not a task number"),
+        ("tasks site edit 9 --status done", "there is no task #9"),
+        ("tasks site 1 --status done", "expected /squad tasks"),
+        ("tasks site add a --after 9", "there is no task #9 to depend on"),
+        ("tasks site add a --after 1,y", "'y' is not a task number"),
+        ("tasks site add a --assign nobody", "nobody"),
+        ("tasks site add a --status waiting", "only code sets waiting"),
+        ("tasks site add a --status", "--status needs a value"),
+        ("tasks nope", "no squad called 'nope'"),
+    ],
+)
+async def test_a_bad_task_command_says_what_is_valid_and_changes_nothing(
+    command: SquadCommand, site: None, args: str, expected: str
+) -> None:
+    assert expected in await run(command, args)
+    assert await run(command, "tasks site") == "no tasks"
+
+
+async def test_only_the_owner_runs_the_task_board(
+    command: SquadCommand, site: None
+) -> None:
+    for sender in ("system", "peer"):
+        for args in ("tasks site", "tasks site add a"):
+            reply = await run(command, args, sender=sender)
+            assert reply == "error: only the owner can change squads"

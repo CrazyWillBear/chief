@@ -9,6 +9,8 @@ from chief.adapters.base import OWNER, Message
 from chief.squads.board import Board
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
+from chief.squads.task_command import USAGE, tasks_command
+from chief.squads.tasks import TaskBoard
 from chief.squads.text import CARD_WARNING, SquadError, short_name
 
 # What a phone's keyboard makes of a typed ``"`` and ``--``.
@@ -17,6 +19,14 @@ _LONG_DASHES = ("—", "–")
 _NAME_THEN_TEXT = re.compile(r'\s*(?:["“”„]([^"“”„]+)["“”„]|(\S+))\s+(\S.*)', re.DOTALL)
 
 _SEED = {"model": True, "effort": True}
+_TASK_FLAGS = {
+    "name": True,
+    "desc": True,
+    "assign": True,
+    "after": True,
+    "status": True,
+    "result": True,
+}
 
 
 @dataclass(frozen=True)
@@ -113,6 +123,7 @@ class SquadCommand:
         squads: SquadService,
         covered: Callable[[str], Awaitable[bool]],
         board: Board,
+        tasks: TaskBoard,
     ) -> None:
         """Bind the command to the service.
 
@@ -121,9 +132,11 @@ class SquadCommand:
             covered: Tells whether a package decides a thread's calls in place of
                 approval cards.
             board: Takes the owner's posts.
+            tasks: Makes and reads the owner's task changes.
         """
         self._squads = squads
         self._board = board
+        self._task_board = tasks
         self._covered = covered
         self._verbs = {
             "list": _Verb(self._list, "list", 0, 0),
@@ -158,6 +171,7 @@ class SquadCommand:
                 1,
                 {"sessions": False},
             ),
+            "tasks": _Verb(self._tasks, USAGE, 1, 3, _TASK_FLAGS),
         }
 
     async def handle(self, args: str, message: Message) -> str:
@@ -249,6 +263,9 @@ class SquadCommand:
     async def _post(self, parsed: Parsed, message: Message) -> str:
         squad, text = parsed.words
         return await self._board.post_as_owner(squad, text)
+
+    async def _tasks(self, parsed: Parsed, message: Message) -> str:
+        return await tasks_command(self._task_board, parsed.words, parsed.values)
 
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [squad] = parsed.words
