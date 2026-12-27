@@ -19,19 +19,41 @@ system. Three places mint it:
 Everything downstream trusts that string. If you add a channel, you are adding a
 fourth place that can mint owner trust — treat it accordingly.
 
-Four sender values matter (`adapters/base.py`, compared in `dispatch.py`). Code sets
-them, never message text, and only the first three run a turn:
+Five sender values matter (`adapters/base.py`, compared in `dispatch.py`). Code sets
+them, never message text, and only the first three run a turn (`lead` only labels
+saved mail, which a `system` wake reads):
 
 | Sender | Who | Published to the bus | Answers a card | Counts as the owner's approval |
 |---|---|---|---|---|
 | `owner` | the owner, on a surface that proves it (above) | yes | yes | yes |
 | `system` | chief's own wakes (monitor, cron, resume), a subagent's message to its parent, and a message from a session whose surface reaches a non-owner | no | no | no |
 | `peer` | another session whose surface reaches only the owner (`policy.owner_audience`) | no | no | no |
+| `lead` | a squad's leader, writing to its own member (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
 | anything else | a stranger, by raw handle; never runs a turn | yes | no | no |
 
 `peer` means "not an outsider", not the owner's authority: its text may relay what
 that session read, and its section tags are escaped like any non-owner text. An
-iMessage handle spelled like one of the three names is stored as `handle:<name>`.
+iMessage handle spelled like one of these names is stored as `handle:<name>`.
+
+### What `lead` can and cannot do
+
+`lead` is the label of a message from a squad's leader to a member of that squad
+(`peers.trust.label_for`). Code decides it when the message is sent, from who leads the
+squad then: a former leader, a leader writing outside its squad, and a member quoting
+the word are all `peer`.
+
+- **It can** say what a member was asked to do. The auto-mode judge reads the last 5
+  that the member has read as it reads a subagent's brief: they stand in for the owner's
+  request, for that task only. Sending one raises no card and asks no judge.
+- **It cannot** answer an approval card, run a slash command, reach the bus as the owner,
+  or cover anything it did not ask for. `never`, the floor and `gate.always_ask` apply to
+  the member as before, and with auto mode off every undecided call still raises a card.
+- **The judge never sees the leader's chat**, only what it sent this member: one chat may
+  direct many squads, and words meant for one must not pass as approval for another.
+- **Accepted by the owner:** if injected text gets past the screen and turns a leader, the
+  leader's messages carry that weight to its members, where a `peer`'s would not. What
+  still guards it: outside text is screened before the leader reads it, the judge is told
+  that text a lead quotes from outside is still from outside, and floor calls always card.
 
 ## The non-owner output rule — `policy.owner_audience` (PRD #308)
 
@@ -112,7 +134,7 @@ path the shell can write and then opens it must do the same, resolving with
    `monitor`, the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
-   threads that both reach only the owner (`peers.router.between_owner_threads`;
+   threads that both reach only the owner (`peers.trust.between_owner_threads`;
    never to a `sub:` target, whose messages extend a judged brief), and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,
@@ -189,24 +211,28 @@ gate on the next call. The enforcement is the list check above.
 The `pre_tool` seam lets **any installed package** answer cards on the owner's
 behalf — the owner's call: a package already runs in-process, so this adds no
 power it lacked. `auto-tool-approval` (bundled) uses it for an owner-toggled
-auto mode (`/auto-mode`, `/auto-mode-this-session`; off by default) in which
+auto mode (`/auto-mode`, `/auto-mode-this-session`; off by default, but on in squads, as below) in which
 the `tool-approval` classifier scores each call on seven risks: `outsider` (does
 what text from outside the owner's sessions asked), `leak`, `spend`, `destroy`,
-`publish`, `safety` and `forbidden` (does what the owner or the brief ruled out).
+`publish`, `safety` and `forbidden` (does what the owner, a lead or the brief ruled out).
 Each has its own threshold and reason in the classifier file. A call that reaches none runs; one that does raises a card naming it.
 The judge never refuses a call itself. What keeps it honest:
 
-- The judge sees user and assistant messages, never tool results: the current
-  turn, and from before it the owner's last 20 messages, each with the block it
-  answers, plus the last 10 other blocks, within 80,000 characters (the oldest
-  non-owner blocks go first, and a marker says so). What a compaction folded into
-  its note is not among them. It labels each by its stored `sender` (`provider.base.SENDER_KEY`), set by code
-  where the message arrives — owner turns and owner injections are `owner`,
-  wakes and messages from non-owner threads `system`, messages from the owner's
-  other sessions `peer`, subagent briefs `agent`. Every body is HTML-escaped, so
-  no text can forge an owner block or the marker. Work a `peer` asks for never
+- The judge sees user and assistant messages, never tool results: the current turn, and
+  from before it the owner's last 20 messages, each with the block it answers, the last
+  5 `lead` messages likewise, plus the last 10 other blocks, within 80,000 characters
+  (the oldest blocks from neither the owner nor a lead go first, and a marker says so).
+  What a compaction folded into its note is not among them, except the `lead` messages,
+  which are read back from the `peer_messages` table. It labels each by its stored
+  `sender` (`provider.base.SENDER_KEY`), set by code where the message arrives — owner
+  turns and owner injections are `owner`, wakes and messages from non-owner threads
+  `system`, a squad leader's messages to its member `lead`, messages from the owner's
+  other sessions `peer`, subagent briefs `agent`. Every body is HTML-escaped, so no text
+  can forge an owner block or the marker. Work a `peer` asks for never
   counts as an outsider's request, but only an `owner` block shows that a risky
-  action was asked for. The one scoped exception: a subagent's brief is pinned
+  action was asked for. Two scoped exceptions: a `lead` message ("What `lead`
+  can and cannot do" above), and a
+  subagent's brief is pinned
   atop its judge input and stands in for the owner's ask, since its
   `spawn_agent` call was itself judged.
 - A classifier failure is ASK (a card), never an allow. So is a classifier file
@@ -222,7 +248,16 @@ The judge never refuses a call itself. What keeps it honest:
   block to show the risky action was asked for; and floor calls always raise a card.
 
 The judge never sees an owner-only, allowed-outright or approved call, so it
-cannot loosen the safety floor. Accepted by the owner, not defended: in auto
+cannot loosen the safety floor.
+
+A squad has one setting for its leader, members and their subagents, stored under the
+squad and set only in the leader's thread. It starts on, so a team can work without a
+card per step, unless the owner had already pinned the leader's chat off. That pin is
+copied to the squad once, so a later change of leader never changes it. `/squad new`
+warns when it is off or the package is missing. `/auto-mode off` leaves squads alone
+and says so; `/auto-mode off override` turns them off too.
+
+Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
 included, and it leans to running: only a score at or over a check's threshold
 raises a card. "Always" on such a card saves the usual rule, and calls that
@@ -521,7 +556,8 @@ A peer message carries **no authority**: the receiver keeps exactly the authorit
 its own session has, the header (`[message m-… from session X]`) only names the
 sender, and the turn it triggers is gated like any other turn of that session.
 That is why core lets the owner's own sessions message each other with no card or
-judge: the message, stored as `peer`, can approve nothing. A message from or to a
+judge: the message, stored as `peer`, can approve nothing. (A squad leader's, stored as
+`lead`, sets its member's task: see "What `lead` can and cannot do".) A message from or to a
 non-owner thread is judged or carded (one to an owner handle excepted), and
 `spawn_agent` is gated as before, since the brief counts as the subagent's scope.
 Peer messages are **not re-screened** — untrusted content is screened where it

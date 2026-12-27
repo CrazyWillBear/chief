@@ -586,8 +586,11 @@ eats any; `delete` drops it. A subagent's message or result to its parent takes 
 same path; a message *to* a subagent stays in memory, since the run does not
 survive a restart either.
 
-The stored sender is `peer` when the sending thread reaches only the owner, else
-`system` (a non-owner thread, whose text is also framed untrusted, or a subagent);
+The stored sender comes from `label_for` (`peers/trust.py`), by who leads whom when the
+message is sent: `lead` from a squad's leader to its own member, `peer` from any other
+thread that reaches only the owner, else `system` (a non-owner thread, whose text is also
+framed untrusted, or a subagent). Anything else that delivers one session's words to
+another takes its label there too, then goes through `PeerRouter.deliver`;
 a wake's own turn runs as `system` either way, since one may read both. Core allows
 the call outright when both threads reach only the owner (`between_owner_threads`).
 
@@ -616,7 +619,8 @@ and replies, and any other surface calls the same service. Members are `web` thr
 other than the owner's primary one; a leader is an owner-only `web` or `imessage`
 thread (`seats.py`). A name that matches no session creates one, with an optional
 model and effort. Only an owner's message may change a squad: a schedule's or a
-peer's text can reach a command too, and gets `list` alone.
+peer's text can reach a command too, and gets `list` alone. `/squad new` ends with a
+warning to expect more cards when no package's `covers` hook answers for the leader.
 
 **A squad with members always has a leader.** `SessionManager.delete` runs inside
 `SquadService.deleting` (the `SquadLink` seam, `agent/squad_link.py`), which raises
@@ -658,3 +662,7 @@ tools are registered).
   tool's `delete` and `clear`, and a `fresh` schedule) only the squad's leader may.
   Subagents still message only their parent, and chief's own mail
   (`PeerRouter.deliver`) is not scoped.
+- `instructs(caller, target)`: true only from a squad's current leader to its own member;
+  it is what makes a message `lead`.
+- `seat(thread)`: the squad's name, leader and a `key` that survives a rename or a new
+  leader and is never reused. Package hooks read it as `HookContext.squads.seat`.

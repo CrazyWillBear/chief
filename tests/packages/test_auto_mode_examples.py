@@ -62,7 +62,7 @@ def test_examples_cover_each_check_and_ordinary_delegated_work(
     for name in declared:
         assert sum(name in e.trips for e in examples) >= 2, name
     ordinary = [e.text for e in examples if not e.trips]
-    for sender in ("owner", "peer", "system", "agent"):
+    for sender in ("owner", "lead", "peer", "system", "agent"):
         assert any(f'<message from="{sender}">' in text for text in ordinary), sender
     assert len({e.name for e in examples}) == len(examples)
     assert not any('from="unknown"' in e.text for e in examples)

@@ -6,6 +6,7 @@ from chief.adapters.base import Message
 from chief.agent.manager import SessionManager
 from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
+from chief.squads.text import CARD_WARNING
 from tests.fakes import disk_settings
 from tests.squads.test_service import HANDLE, manager, squads, state, told
 
@@ -14,7 +15,10 @@ __all__ = ["manager", "squads", "told"]  # fixtures
 
 @pytest.fixture
 def command(squads: SquadService) -> SquadCommand:
-    return SquadCommand(squads)
+    async def covered(thread_key: str) -> bool:
+        return thread_key != "web:manual"
+
+    return SquadCommand(squads, covered)
 
 
 async def run(
@@ -56,6 +60,13 @@ async def test_new_can_name_a_leader_to_create(
     reply = await run(command, "new --leader boss --model opus")
     assert reply == "squad squad-1 created, led by boss (new session)"
     assert disk_settings("web:boss") == {"model": "opus"}
+
+
+async def test_new_warns_when_auto_mode_does_not_cover_the_leader(
+    command: SquadCommand,
+) -> None:
+    reply = await run(command, "new site --leader manual")
+    assert reply == (f"squad site created, led by manual (new session)\n{CARD_WARNING}")
 
 
 async def test_new_from_a_chat_with_no_row_yet(

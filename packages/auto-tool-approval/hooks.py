@@ -11,9 +11,14 @@ exactly as without this package.
 
 Mode is a global default plus per-thread pins, persisted in the package's data
 dir and set only by owner slash commands (commands never reach strangers). A
-subagent's calls follow its parent thread's mode, judged on its own transcript
-with its parent's brief always pinned on top (the brief stands in for the
-owner's ask: handing it over was itself a judged ``spawn_agent`` call).
+squad has one setting for its leader and members, on by default and set in the
+leader's thread; a session's own pin waits until it leaves. A subagent's calls
+follow its parent thread's mode, judged on its own transcript with its parent's
+brief always pinned on top (the brief stands in for the owner's ask: handing it
+over was itself a judged ``spawn_agent`` call).
+
+What a squad's leader told the session (``lead`` messages) counts like a brief.
+The last few are read from the saved messages, so a compaction hides none.
 
 The classifier sees user and assistant messages, never tool results: those are
 the text an attacker writes. A call too long to show whole gets a card. Every
@@ -28,18 +33,22 @@ from typing import Any
 
 from chief.classifiers import ClassifierError
 from chief.hooks import HookContext, PackageHookRegistrar, Ruling, Verdict
+from chief.hooks.context import SquadSeat
 from chief.hooks.pretool import Turn
 from chief.provider.base import SENDER_KEY, ToolCall
+from chief.provider.images import MAIL_ID_KEY
 from chief.tools import ToolContext
 
 CLASSIFIER = "tool-approval"
 # Before the current turn the judge reads the owner's last messages, however
-# many steps lie between, each with the block it answers, and the last few
-# blocks from anyone else.
+# many steps lie between, and its squad leader's, each with the block it
+# answers, and the last few blocks from anyone else.
 OWNER_MESSAGES = 20
+LEAD_MESSAGES = 5  # counting any in the current turn, which is shown whole
 CONTEXT_MESSAGES = 10
 # Per-message caps (head and tail kept), so a pasted file cannot flood the judge.
-# The larger is for whoever sets the task: the owner, or a subagent's parent.
+# The larger is for whoever sets the task: the owner, a squad's leader, or a
+# subagent's parent.
 TASK_CHARS = 4_000
 MESSAGE_CHARS = 1_000
 # The whole input: TypeSafe takes 32k tokens for it plus one question.
@@ -50,14 +59,16 @@ OMITTED = "<messages-left-out/>"
 # A call longer than this is never judged: the owner gets a card. Clipping it
 # would let the judge pass arguments it never saw (the model picks key order).
 CALL_CHARS = 20_000
-KNOWN_SENDERS = ("owner", "peer", "system", "agent")
+KNOWN_SENDERS = ("owner", "lead", "peer", "system", "agent")
+# Whose blocks go last when the input is too long.
+KEPT_SENDERS = ("owner", "lead")
 
 TOO_LONG = "the call is too long for the risk check to read whole"
 JUDGE_FAILED = "the risk check could not run"
 
 
 class Modes:
-    """The global auto-mode default and per-thread pins, persisted as JSON."""
+    """The auto-mode defaults and the per-thread and per-squad pins, as JSON."""
 
     def __init__(self, path: Path) -> None:
         """Load the modes file, or start with auto mode off everywhere.
@@ -71,15 +82,46 @@ class Modes:
         self.sessions: dict[str, bool] = {
             str(k): bool(v) for k, v in data.get("sessions", {}).items()
         }
+        self.squads_on: bool = bool(data.get("squads_on", True))
+        # By SquadSeat.key; None is a squad seen before that follows squads_on.
+        self.squads: dict[str, bool | None] = {
+            str(k): None if v is None else bool(v)
+            for k, v in data.get("squads", {}).items()
+        }
 
-    def on(self, thread_key: str) -> bool:
-        """Report whether auto mode applies to a thread (its pin beats global)."""
-        return self.sessions.get(thread_key, self.global_on)
+    def on(self, thread_key: str, seat: SquadSeat | None = None) -> bool:
+        """Report whether auto mode applies to a thread.
+
+        Args:
+            thread_key: The thread.
+            seat: Its squad, whose setting then stands in for its own.
+        """
+        if seat is None:
+            return self.sessions.get(thread_key, self.global_on)
+        chosen = self.squads.get(seat.key)
+        return self.squads_on if chosen is None else chosen
+
+    def adopt(self, seat: SquadSeat) -> None:
+        """Start a squad not seen before on its leader's own pin, if it has one.
+
+        Only once: a later leader's pin must not change the squad's setting.
+
+        Args:
+            seat: The squad.
+        """
+        if seat.key not in self.squads:
+            self.squads[seat.key] = self.sessions.get(seat.leader)
+            self.save()
 
     def save(self) -> None:
         """Write the modes back to disk."""
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"global": self.global_on, "sessions": self.sessions}
+        data = {
+            "global": self.global_on,
+            "sessions": self.sessions,
+            "squads_on": self.squads_on,
+            "squads": self.squads,
+        }
         self._path.write_text(json.dumps(data, indent=2, sort_keys=True))
 
 
@@ -96,7 +138,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _block(sender: str, text: str) -> str:
-    limit = TASK_CHARS if sender in ("owner", "agent") else MESSAGE_CHARS
+    limit = TASK_CHARS if sender in ("agent", *KEPT_SENDERS) else MESSAGE_CHARS
     body = html.escape(_clip(text, limit))
     return f'<message from="{sender}">\n{body}\n</message>'
 
@@ -106,12 +148,17 @@ def _render_call(call: ToolCall) -> str:
     return f"{call.name}({arguments})"
 
 
+def _sender(message: dict[str, Any]) -> str:
+    if message.get("role") != "user":
+        return "assistant"
+    sender = message.get(SENDER_KEY)
+    return sender if sender in KNOWN_SENDERS else "unknown"
+
+
 def _render(message: dict[str, Any]) -> str | None:
     """Render one transcript message as a judge block; None to leave it out."""
     if message.get("role") == "user":
-        sender = message.get(SENDER_KEY)
-        label = sender if sender in KNOWN_SENDERS else "unknown"
-        return _block(label, str(message.get("content") or ""))
+        return _block(_sender(message), str(message.get("content") or ""))
     if message.get("role") == "assistant":
         calls = [
             f"[called {c['function']['name']}({c['function']['arguments']})]"
@@ -122,33 +169,35 @@ def _render(message: dict[str, Any]) -> str | None:
     return None  # system prompt and tool results: never shown to the judge
 
 
-def _is_brief(message: dict[str, Any]) -> bool:
-    return message.get("role") == "user" and message.get(SENDER_KEY) == "agent"
+# One transcript block: who wrote it, and its text.
+Block = tuple[str, str]
 
 
-# One transcript block: whether the owner wrote it, and its text.
-Block = tuple[bool, str]
+def _recent(blocks: list[Block], leads: int) -> list[Block]:
+    """Pick what the judge reads of the earlier turns, in order.
 
-
-def _recent(blocks: list[Block]) -> list[Block]:
-    """Pick what the judge reads of the earlier turns, in order."""
-    owner = [i for i, (mine, _) in enumerate(blocks) if mine][-OWNER_MESSAGES:]
-    other = [i for i, (mine, _) in enumerate(blocks) if not mine][-CONTEXT_MESSAGES:]
+    ``leads`` is how many of the leader's messages it still has room for.
+    """
+    owner = [i for i, (who, _) in enumerate(blocks) if who == "owner"]
+    lead = [i for i, (who, _) in enumerate(blocks) if who == "lead"]
+    other = [i for i, (who, _) in enumerate(blocks) if who not in KEPT_SENDERS]
+    old_leads = set(lead[: max(0, len(lead) - leads)])
+    kept = {*owner[-OWNER_MESSAGES:], *lead} - old_leads
     # "yes, do it" says nothing without the question before it.
-    answered = [i - 1 for i in owner if i > 0]
-    return [blocks[i] for i in sorted({*owner, *answered, *other})]
+    answered = {i - 1 for i in kept if i > 0} - old_leads
+    return [blocks[i] for i in sorted({*kept, *answered, *other[-CONTEXT_MESSAGES:]})]
 
 
 def _fit(blocks: list[Block], room: int) -> list[str]:
-    """A text per block, the oldest blanked to fit, the owner's last of all."""
+    """A text per block, the oldest blanked to fit, ``KEPT_SENDERS``' last."""
     texts = [text for _, text in blocks]
     size = sum(len(text) + 2 for text in texts)
     if size <= room:
         return texts
     size += len(OMITTED) + 2
     dropped = []
-    # A stable sort: everyone else's oldest first, then the owner's oldest.
-    for i in sorted(range(len(blocks)), key=lambda i: blocks[i][0]):
+    # A stable sort: everyone else's oldest first, then the kept ones' oldest.
+    for i in sorted(range(len(blocks)), key=lambda i: blocks[i][0] in KEPT_SENDERS):
         if size <= room:
             break
         dropped.append(i)
@@ -174,7 +223,7 @@ def judge_input(call: ToolCall, session: str, turn: Turn) -> str:
     Returns:
         The escaped, sender-labelled text the classifier reads.
     """
-    brief = next((m for m in turn.messages if _is_brief(m)), None)
+    brief = next((m for m in turn.messages if _sender(m) == "agent"), None)
     head = [f"<session>{html.escape(session)}</session>"]
     head += [f"<brief>\n{_render(brief)}\n</brief>"] if brief else []
     earlier: list[Block] = []
@@ -182,9 +231,9 @@ def judge_input(call: ToolCall, session: str, turn: Turn) -> str:
     for i, message in enumerate(turn.messages):
         if message is not brief and (text := _render(message)):
             side = earlier if i < turn.start else current
-            owner = message["role"] == "user" and message.get(SENDER_KEY) == "owner"
-            side.append((owner, text))
-    earlier = _recent(earlier)
+            side.append((_sender(message), text))
+    told_now = sum(who == "lead" for who, _ in current)
+    earlier = _recent(earlier, max(0, LEAD_MESSAGES - told_now))
     tail = f"<call>\n{html.escape(_render_call(call))}\n</call>"
     frame = [*head, "<current-turn>", "</current-turn>", tail]
     texts = _fit(earlier + current, INPUT_CHARS - len("\n\n".join(frame)) - 2)
@@ -192,6 +241,13 @@ def judge_input(call: ToolCall, session: str, turn: Turn) -> str:
     blocks = [*head, *filter(None, before), "<current-turn>"]
     blocks += [*filter(None, during), "</current-turn>", tail]
     return "\n\n".join(blocks)
+
+
+def _restore(turn: Turn, instructions: list[dict[str, Any]]) -> Turn:
+    """Put instructions a compaction folded away back in front of the transcript."""
+    present = {message.get(MAIL_ID_KEY) for message in turn.messages}
+    folded = [m for m in instructions if m[MAIL_ID_KEY] not in present]
+    return Turn([*folded, *turn.messages], turn.start + len(folded))
 
 
 def judgeable(call: ToolCall) -> bool:
@@ -209,14 +265,29 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     modes = Modes(context.data_dir / "modes.json")
     model = context.models.get("approval")
 
+    async def seat_of(thread_key: str) -> SquadSeat | None:
+        seat = await context.squads.seat(thread_key)
+        if seat is not None:
+            modes.adopt(seat)
+        return seat
+
+    @hooks.covers
+    async def on(thread_key: str) -> bool:
+        return modes.on(thread_key, await seat_of(thread_key))
+
     @hooks.pre_tool
     async def judge(
         call: ToolCall, tool_context: ToolContext, turn: Turn
     ) -> Verdict | Ruling | None:
-        if not modes.on(tool_context.thread_key):
+        if not await on(tool_context.thread_key):
             return None
         if not judgeable(call):
             return Ruling(Verdict.ASK, TOO_LONG)
+        if tool_context.subagent is None:  # one works from its brief instead
+            told = await context.squads.instructions(
+                tool_context.thread_key, LEAD_MESSAGES
+            )
+            turn = _restore(turn, told)
         try:
             tripped = await context.classifier.check(
                 CLASSIFIER,
@@ -237,7 +308,8 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
 
     @hooks.command("auto-mode-this-session")
     async def auto_mode_session(args: str, message: Any) -> str:
-        return session_command(modes, message.thread_key, args)
+        seat = await seat_of(message.thread_key)
+        return session_command(modes, message.thread_key, args, seat)
 
 
 def _pins(modes: Modes, on: bool) -> list[str]:
@@ -260,9 +332,12 @@ def global_command(modes: Modes, args: str) -> str:
     elif words[0] in ("on", "off") and words[1:] in ([], ["override"]):
         modes.global_on = words[0] == "on"
         lines = [f"auto mode is now {_label(modes.global_on)} globally"]
+        if modes.global_on or words[1:]:
+            modes.squads_on = modes.global_on
         if words[1:]:
             wiped = sorted(modes.sessions)
             modes.sessions.clear()
+            modes.squads = dict.fromkeys(modes.squads)
             modes.save()
             if wiped:
                 lines.append("cleared session overrides: " + ", ".join(wiped))
@@ -273,29 +348,51 @@ def global_command(modes: Modes, args: str) -> str:
     for on in (False, True):
         if pinned := _pins(modes, on):
             lines.append(f"still on {_label(on)}: " + ", ".join(pinned))
+    chosen = any(on is not None for on in modes.squads.values())
+    if chosen or modes.squads_on != modes.global_on:
+        default = _label(modes.squads_on)
+        lines.append(f"squads are on {default} unless set in their leader's chat")
     return "\n".join(lines)
 
 
-def session_command(modes: Modes, thread_key: str, args: str) -> str:
+def session_command(
+    modes: Modes, thread_key: str, args: str, seat: SquadSeat | None = None
+) -> str:
     """Handle ``/auto-mode-this-session [on|off|clear]``.
+
+    In a squad it is the whole squad's setting, changed in the leader's thread.
 
     Args:
         modes: The live modes.
         thread_key: The thread the command was sent in.
         args: The argument text.
+        seat: The thread's squad, if it is in one.
 
     Returns:
         The reply for the owner.
     """
     word = args.strip().lower()
-    if word in ("on", "off"):
-        modes.sessions[thread_key] = word == "on"
+    if word not in ("", "on", "off", "clear"):
+        return "usage: /auto-mode-this-session [on|off|clear]"
+    if word and seat is not None and thread_key != seat.leader:
+        return (
+            f"error: squad {seat.name} has one auto mode setting; change it in its "
+            f"leader's chat, {seat.leader}"
+        )
+    if word and seat is not None:
+        modes.squads[seat.key] = None if word == "clear" else word == "on"
         modes.save()
     elif word == "clear":
         modes.sessions.pop(thread_key, None)
         modes.save()
     elif word:
-        return "usage: /auto-mode-this-session [on|off|clear]"
+        modes.sessions[thread_key] = word == "on"
+        modes.save()
+    if seat is not None:
+        chosen = modes.squads.get(seat.key) is not None
+        source = "set in its leader's chat" if chosen else "squad default"
+        label = _label(modes.on(thread_key, seat))
+        return f"auto mode is {label} for squad {seat.name} ({source})"
     pinned = thread_key in modes.sessions
     source = "pinned for this session" if pinned else "following global"
     return f"auto mode is {_label(modes.on(thread_key))} here ({source})"

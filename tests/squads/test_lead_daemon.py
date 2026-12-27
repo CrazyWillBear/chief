@@ -1,0 +1,193 @@
+"""A leader's messages as its member's task, through the real daemon and gate.
+
+The leader really sends, the member really wakes, and auto mode's real hook
+builds what the judge reads. Only the model and TypeSafe's transport are stubs.
+"""
+
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from chief.adapters.base import SYSTEM, Message
+from chief.boot.app import App
+from chief.provider.base import SENDER_KEY, ProviderEvent
+from chief.squads.text import CARD_WARNING
+from tests.boot.test_auto_mode_checks import LEAK, Cockpit, judged, write
+from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.peers.test_peers import Ticks, mail_in, owner
+from tests.squads.test_squad_cards import cards
+from tests.squads.test_squad_daemon import on_web, squad_of_two
+
+LEADER, MEMBER = "web:lead", "web:a"
+ASK = "write the release notes"
+LEADER_CHAT = "LEAD-GO: the owner's private words"
+AS_LEAD = '<message from="lead">'
+
+
+class Squad(Cockpit):
+    """web:lead over web:a with the package installed; ``script`` is web:a's."""
+
+    app: App
+    ticks: Ticks
+
+    async def lead_says(self, text: str = ASK, to: str = MEMBER) -> None:
+        """Have the leader message a session, and wait out the turn it starts."""
+        send = tool_turn("send_msg", {"to": to, "text": text})
+        self.provider.route(LEADER_CHAT, [send, text_turn("sent")])
+        done = self.ticks.seen.get(to, 0)
+        await self.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        await self.ticks.wait(to, done + 1)
+
+    async def wake(self) -> None:
+        await self.app.dispatcher.handle(Message("web", SYSTEM, MEMBER, "wake"))
+
+    def read_by_judge(self) -> list[str]:
+        return [str(body["state"]["text"]) for body in self.asked]
+
+    def calls(self, tool: str) -> list[str]:
+        """The gate's outcome for each call of a tool."""
+        entries = map(json.loads, self._audit.read_text().splitlines())
+        return [entry["outcome"] for entry in entries if entry.get("tool") == tool]
+
+
+@asynccontextmanager
+async def squad(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    script: list[list[ProviderEvent]],
+    **overrides: Any,
+) -> AsyncIterator[Squad]:
+    box = Squad(tmp_path, FakeProvider(script))
+    settings = {
+        **judged(tmp_path, monkeypatch, box),
+        "gate_approved": (),
+        "compaction_keep_chat": 1,
+        "compaction_keep_recent": 1,
+        **overrides,
+    }
+    async with squad_of_two(tmp_path, sock_path, box.provider, **settings) as box.app:
+        box.ticks = Ticks(box.app)
+        yield box
+
+
+async def test_the_leaders_message_reaches_the_judge_of_the_members_call(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("done")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        await box.lead_says()
+        [mail] = await mail_in(box.app, MEMBER)
+        assert mail[SENDER_KEY] == "lead"
+        [read] = box.read_by_judge()  # the leader's own send was never judged
+        assert AS_LEAD in read and ASK in read
+        assert "private words" not in read
+        assert box.calls("send_msg") == ["core:allow"]
+        assert box.calls("write_file") == ["hook:auto-tool-approval:allow"]
+        assert box.target.read_text() == "x" and cards(box.app) == []
+
+
+async def test_the_judge_still_reads_it_after_the_member_compacts(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [
+        text_turn("on it"),
+        text_turn("still on it"),
+        text_turn("the note"),
+        write(tmp_path / "out.txt"),
+        text_turn("done"),
+    ]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        await box.lead_says()
+        await box.wake()  # so there is something older to fold away
+        assert "compacted" in await on_web(box.app, "/compact", MEMBER)
+        assert await mail_in(box.app, MEMBER) == []
+        await box.wake()
+        [read] = box.read_by_judge()
+        assert read.count(AS_LEAD) == 1 and ASK in read
+
+
+async def test_a_call_the_judge_trips_on_cards(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("asked")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        box.scores = {"leak": 0.9}
+        await box.lead_says()
+        [card] = cards(box.app)
+        assert LEAK in card.question
+        assert not box.target.exists()
+
+
+async def test_an_always_ask_call_cards_whatever_the_leader_asked(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("asked")]
+    floor = {"gate_always_ask": ("write_file",)}
+    async with squad(tmp_path, sock_path, monkeypatch, script, **floor) as box:
+        await box.lead_says()
+        assert len(cards(box.app)) == 1
+        assert box.asked == [] and not box.target.exists()
+
+
+async def test_off_in_the_leaders_chat_covers_the_member_and_sends_stay_free(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("asked")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        assert "manual" in await on_web(box.app, "/auto-mode-this-session off")
+        await box.lead_says()
+        [mail] = await mail_in(box.app, MEMBER)
+        assert mail[SENDER_KEY] == "lead"
+        assert box.calls("send_msg") == ["core:allow"]
+        assert box.asked == [] and len(cards(box.app)) == 1
+
+
+async def test_a_member_that_leaves_follows_its_own_setting_and_gets_peer_mail(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("asked")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        await on_web(box.app, "/squad remove site a")
+        await box.lead_says()
+        [mail] = await mail_in(box.app, MEMBER)
+        assert mail[SENDER_KEY] == "peer"
+        assert box.asked == [] and len(cards(box.app)) == 1  # off by default
+
+
+async def test_a_new_squad_warns_only_when_auto_mode_does_not_cover_it(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        new = "/squad new --leader"
+        assert CARD_WARNING not in await on_web(box.app, f"{new} covered")
+        await box.app.store.ensure_session("web:pinned", "web")
+        await on_web(box.app, "/auto-mode-this-session off", "web:pinned")
+        assert CARD_WARNING in await on_web(box.app, f"{new} pinned")
+
+
+async def test_a_leader_change_keeps_the_setting_the_squad_started_with(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [text_turn("leading"), write(tmp_path / "out.txt"), text_turn("asked")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        await on_web(box.app, "/squad delete site")
+        await on_web(box.app, "/auto-mode-this-session off")
+        await on_web(box.app, "/squad new site")
+        await on_web(box.app, "/squad add site a")
+        await on_web(box.app, "/squad leader site a")
+        await box.ticks.wait(MEMBER)
+        await box.wake()
+        assert box.asked == [] and len(cards(box.app)) == 1
+
+
+async def test_a_new_squad_warns_without_the_package(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with squad_of_two(tmp_path, sock_path, FakeProvider([])) as app:
+        reply = await on_web(app, "/squad new --leader boss", "web:main")
+        assert reply.endswith(CARD_WARNING)

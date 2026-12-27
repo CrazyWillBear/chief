@@ -4,6 +4,7 @@ Reads only, and takes no lock. The dispatcher, the message router, the web page
 and the tools reach it through ``SessionManager.squads``.
 """
 
+from chief.hooks.context import SquadSeat
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads.roster import squad_of
 from chief.squads.text import inside_only, leader_only, prompt_block, wipe_refusal
@@ -46,6 +47,15 @@ class SquadView:
         squad = squad_of(await self._store.all(), thread_key)
         return prompt_block(squad, thread_key) if squad else ""
 
+    async def seat(self, thread_key: str) -> SquadSeat | None:
+        """Look up the squad a thread leads or belongs to, for package hooks.
+
+        Args:
+            thread_key: The thread.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        return SquadSeat(squad.key, squad.name, squad.leader) if squad else None
+
     async def view_only(self, thread_key: str) -> str | None:
         """Say why the owner can't type to a thread.
 
@@ -60,6 +70,15 @@ class SquadView:
         if squad is None or thread_key == squad.leader:
             return None
         return leader_only(squad, thread_key)
+
+    async def instructs(self, caller: str, target: str) -> bool:
+        """Report whether one session directs another: a leader, its own member.
+
+        Args:
+            caller: The session writing.
+            target: The session written to.
+        """
+        return (await self.leaders()).get(target) == caller
 
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False

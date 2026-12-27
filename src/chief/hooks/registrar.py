@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import overload
 
 from chief.hooks.posttool import PostToolHook
-from chief.hooks.pretool import PreToolHook
+from chief.hooks.pretool import CoversHook, PreToolHook
 from chief.hooks.registry import (
     CommandHook,
     HookRegistry,
@@ -133,6 +133,18 @@ class PackageHookRegistrar:
             ``fn`` unchanged, so this works as a decorator.
         """
         self._registry.register_pre_tool(self._package, fn)
+        return fn
+
+    def covers(self, fn: CoversHook) -> CoversHook:
+        """Register a ``covers`` hook under this package.
+
+        Args:
+            fn: The hook callable.
+
+        Returns:
+            ``fn`` unchanged, so this works as a decorator.
+        """
+        self._registry.register_covers(self._package, fn)
         return fn
 
     def scope(self, fn: ScopeHook) -> ScopeHook:

@@ -359,7 +359,11 @@ owner — strangers never get past the dispatcher.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
-`budget`, and `classifier`. Deliberately **no** sessions, gate, or restart.
+`budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.
+`squads` holds two reads: `await squads.seat(thread_key)` gives the thread's
+`SquadSeat` (`key`, stable for the squad's life; `name`; `leader`) or None, and
+`await squads.instructions(thread_key, limit)` the last `lead` messages the thread
+has read, oldest first, from the saved messages, so a compaction loses none.
 
 Reach for `classifier` before `provider` for any categorical judgement: it is
 the same primitive monitors use, so you get label validation and retries, and —
@@ -431,9 +435,12 @@ Rules that matter:
   timeout, or any other return counts as `ASK`. `turn.messages` is the live transcript
   and `turn.start` the index of the message that began the turn (messages
   injected mid-turn come after it); a user message's
-  `sender` key (`owner`, `system`, `peer`, `agent`; absent on old rows) is set by code
+  `sender` key (`owner`, `system`, `peer`, `lead`, `agent`; absent on old rows) is set by code
   and is the only trustworthy authorship signal. `auto-tool-approval` is the
   worked example.
+- A `covers` hook, `(thread_key) -> bool`, says whether your `pre_tool` hook
+  decides that thread's calls right now. Core asks it only to warn the owner that a
+  new squad will raise more cards; a raise or timeout counts as False.
 - A `scope` hook, `(call, context) -> str | None`, says what "always" covers for
   a tool that `gate.always_scope` maps to `{hook: <your package>}`: a browser
   package answers `site=<host>` for its click tool. One per package. A raise,

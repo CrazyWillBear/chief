@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from chief.adapters.base import OWNER, Message
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
-from chief.squads.text import SquadError, short_name
+from chief.squads.text import CARD_WARNING, SquadError, short_name
 
 # What a phone's keyboard makes of a typed ``"`` and ``--``.
 _CURLY_QUOTES = str.maketrans("“”„", '"""')
@@ -95,13 +95,18 @@ def _created(created: bool) -> str:
 class SquadCommand:
     """Turns ``/squad ...`` into service calls and their results into replies."""
 
-    def __init__(self, squads: SquadService) -> None:
+    def __init__(
+        self, squads: SquadService, covered: Callable[[str], Awaitable[bool]]
+    ) -> None:
         """Bind the command to the service.
 
         Args:
             squads: Holds every rule; the command only parses and replies.
+            covered: Tells whether a package decides a thread's calls in place of
+                approval cards.
         """
         self._squads = squads
+        self._covered = covered
         self._verbs = {
             "list": _Verb(self._list, "list", 0, 0),
             "new": _Verb(
@@ -185,10 +190,13 @@ class SquadCommand:
         squad = await self._squads.create(
             name, leader, channel=channel, model=model, effort=effort
         )
-        return (
+        reply = (
             f"squad {squad.name} created, led by {short_name(squad.leader)}"
             f"{_created(squad.leader_made)}"
         )
+        if not await self._covered(squad.leader):
+            reply += f"\n{CARD_WARNING}"
+        return reply
 
     async def _add(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words

@@ -16,7 +16,7 @@ import pytest
 
 from chief.boot.app import App
 from chief.home import chief_home
-from chief.peers.router import between_owner_threads
+from chief.peers.trust import between_owner_threads
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext

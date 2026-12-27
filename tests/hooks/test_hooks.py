@@ -27,9 +27,10 @@ from chief.hooks import (
     run_post_tool,
     run_post_turn,
 )
-from chief.hooks.context import TurnResult
+from chief.hooks.context import NO_SQUADS, SquadFacts, SquadSeat, TurnResult
 from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import VETO_NOTICE
+from chief.hooks.pretool import covered
 from chief.hooks.runner import (
     HOOK_HEADER,
     SESSION_INSTRUCTIONS_INTRO,
@@ -1028,6 +1029,7 @@ def load_fixture_hooks(
     installed: dict[str, Any],
     disabled: tuple[str, ...],
     classifiers: Path | None = None,
+    squads: SquadFacts = NO_SQUADS,
 ) -> None:
     load_hooks(
         library=PackageLibrary((root,)),
@@ -1044,6 +1046,7 @@ def load_fixture_hooks(
             ClassifierRegistry(classifiers or root / "classifiers"),
             "test-model",
         ),
+        squads=squads,
     )
 
 
@@ -1347,3 +1350,54 @@ async def test_other_package_timeout_still_passes_the_result() -> None:
         fail_closed=FailClosed("core", 5.0, SCREEN_WITHHELD, on_withhold),
     )
     assert out == "PAYLOAD"
+
+
+SQUAD_HOOK = (
+    "def register(context, hooks):\n"
+    "    @hooks.covers\n"
+    "    async def covers(thread):\n"
+    "        seat = await context.squads.seat(thread)\n"
+    "        told = await context.squads.instructions(thread, 5)\n"
+    "        return seat is not None and told == [thread, 5]\n"
+)
+
+
+async def test_a_package_reads_squads_and_says_which_threads_it_covers(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    async def seat(thread: str) -> SquadSeat | None:
+        return SquadSeat("k", "site", "web:lead") if thread == "web:a" else None
+
+    async def told(thread: str, limit: int) -> list[Any]:
+        return [thread, limit]
+
+    write_hook_package(tmp_path, "auto", SQUAD_HOOK)
+    log = logging.getLogger("t")
+    for facts, expected in ((SquadFacts(seat, told), True), (NO_SQUADS, False)):
+        registry = HookRegistry()
+        load_fixture_hooks(
+            tmp_path, engine, registry, FakeProvider([]), {"auto": {}}, (), squads=facts
+        )
+        assert await covered(registry.covers(), "web:a", 1, log) is expected
+        assert await covered(registry.covers(), "web:x", 1, log) is False
+
+
+async def test_a_covers_hook_that_fails_covers_nothing_and_stops_no_other() -> None:
+    async def crash(thread: str) -> bool:
+        raise RuntimeError("boom")
+
+    async def hang(thread: str) -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    async def yes(thread: str) -> bool:
+        return True
+
+    log = logging.getLogger("t")
+    registry = HookRegistry()
+    assert await covered(registry.covers(), "web:a", 0.01, log) is False
+    registry.register_covers("a", crash)
+    registry.register_covers("b", hang)
+    assert await covered(registry.covers(), "web:a", 0.01, log) is False
+    registry.register_covers("c", yes)
+    assert await covered(registry.covers(), "web:a", 0.01, log) is True

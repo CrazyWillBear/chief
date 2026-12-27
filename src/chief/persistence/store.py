@@ -165,6 +165,36 @@ class MessageStore(SessionSettings):
             )
             return list(rows)
 
+    async def read_mail(
+        self, thread_key: str, label: str, limit: int
+    ) -> list[PeerMessageRow]:
+        """List the last messages with one sender label that a thread has read.
+
+        Compaction does not touch them; ``clear`` deletes them.
+
+        Args:
+            thread_key: The receiving thread's key.
+            label: The sender label (``provider.base.SENDER_KEY``).
+            limit: How many to return at most.
+
+        Returns:
+            The rows, oldest first.
+        """
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(PeerMessageRow)
+                .where(
+                    PeerMessageRow.recipient == thread_key,
+                    PeerMessageRow.sender_label == label,
+                    PeerMessageRow.delivered_at.is_not(None),
+                )
+                .order_by(
+                    PeerMessageRow.created_at.desc(), literal_column("rowid").desc()
+                )
+                .limit(limit)
+            )
+            return list(rows)[::-1]
+
     async def unread_threads(self) -> list[tuple[str, str]]:
         """List the existing threads that have unread mail.
 

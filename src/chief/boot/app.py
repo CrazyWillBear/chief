@@ -14,9 +14,12 @@ deterministic fake (the one scripted fake CI allows, PRD #183).
 import logging
 from functools import partial
 from pathlib import Path
+from typing import Any
 
+from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import owner_send_guard
 from chief.agent.idle_compact import IdleCompactService
+from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
@@ -55,6 +58,7 @@ from chief.gate_surface import (
     owner_notifier,
 )
 from chief.home import chief_home
+from chief.hooks.context import SquadFacts, SquadSeat
 from chief.hooks.posttool import tool_screener
 from chief.hooks.pretool import tool_decider
 from chief.hooks.scope import scope_reader
@@ -65,7 +69,7 @@ from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
-from chief.peers.router import between_owner_threads
+from chief.peers.trust import between_owner_threads
 from chief.persistence.db import SessionFactory
 from chief.persistence.session_files import sweep_orphans
 from chief.persistence.state_dir import state_dir
@@ -106,13 +110,22 @@ async def _build_agent_core(
     bus = EventBus()
     hub = ObserverHub()
     registry = ToolRegistry()
-    # ``manager`` is assigned below in this scope; the lambda reads it per call.
+
+    # ``manager`` is assigned below in this scope; these read it per call.
+    async def seat(thread_key: str) -> SquadSeat | None:
+        return await manager.squads.seat(thread_key)
+
+    async def instructions(thread_key: str, limit: int) -> list[dict[str, Any]]:
+        rows = await store.read_mail(thread_key, LEAD, limit)
+        return [mail_message(row) for row in rows]
+
     hooks, classifier, screen = build_hooks(
         config,
         provider,
         budget,
         gate.audit,
         default_model=lambda: manager.default_model,
+        squads=SquadFacts(seat, instructions),
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)

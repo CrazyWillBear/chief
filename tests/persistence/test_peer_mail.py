@@ -12,13 +12,15 @@ from chief.provider.base import for_model
 from chief.provider.images import MAIL_ID_KEY
 
 
-def mail(mail_id: str, to: str = "cli:b", at: float = 1.0) -> PeerMessageRow:
+def mail(
+    mail_id: str, to: str = "cli:b", at: float = 1.0, label: str = "system"
+) -> PeerMessageRow:
     return PeerMessageRow(
         id=mail_id,
         sender="cli:a",
         recipient=to,
         text=f"body {mail_id}",
-        sender_label="system",
+        sender_label=label,
         created_at=at,
     )
 
@@ -130,3 +132,24 @@ async def test_threads_with_unread_mail_are_listed_once_with_their_channel(
     await store.save_mail(mail("m-4", to="cli:gone"))
     await store.append("web:c", [read("m-3")])
     assert await store.unread_threads() == [("cli:b", "cli")]
+
+
+async def test_the_last_instructions_read_outlive_a_compaction_but_not_a_clear(
+    store: MessageStore,
+) -> None:
+    for n in range(7):
+        await store.save_mail(mail(f"m-{n}", at=n, label="lead"))
+    await store.save_mail(mail("m-peer", at=8, label="peer"))
+    await store.save_mail(mail("m-late", at=9, label="lead"))
+    await store.save_mail(mail("m-c", to="cli:c", at=9, label="lead"))
+    await store.append("cli:c", [read("m-c")])
+    await store.append("cli:b", [read(f"m-{n}") for n in (*range(7), "peer")])
+
+    async def last(limit: int) -> list[str]:
+        return [r.id for r in await store.read_mail("cli:b", "lead", limit)]
+
+    assert await last(5) == ["m-2", "m-3", "m-4", "m-5", "m-6"]
+    await store.replace("cli:b", [])
+    assert await last(2) == ["m-5", "m-6"]
+    await store.clear("cli:b")
+    assert await last(5) == []
