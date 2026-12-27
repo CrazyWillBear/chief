@@ -10,11 +10,12 @@ import os
 import shutil
 from pathlib import Path
 
+from chief.home import code_dir
 from chief.install.launcher import BODY_SOURCE, refresh_launcher
 from tests.fakes import FakeProvider, text_turn
 from tests.peers.test_peers import running, said
 
-REPO = Path(__file__).parents[2]
+REPO = code_dir()
 CURRENT = BODY_SOURCE.read_text()
 # The launcher from before `squad` and `session` existed.
 OLD = CURRENT.replace("|squad|session)", ")")

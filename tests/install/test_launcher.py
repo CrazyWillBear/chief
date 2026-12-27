@@ -10,9 +10,11 @@ from typing import Any, cast
 import pytest
 
 from chief.entrypoint import accept_boot
+from chief.home import code_dir
 from chief.install.commands import main
 from chief.install.launcher import BODY_SOURCE, MARKER, refresh_launcher
 
+CODE = code_dir()  # the checkout this test runs from: the only one that may refresh
 CURRENT = BODY_SOURCE.read_text()
 
 
@@ -22,8 +24,10 @@ def _launcher_text(repo: Path, body: str, uv: Path = Path("/no/uv")) -> str:
     return f'{header}REPO_DIR="{repo}"\nUV_BIN="{uv}"\n{body}'
 
 
-def _installed(path: Path, body: str, uv: Path = Path("/no/uv")) -> Path:
-    path.write_text(_launcher_text(path.parent, body, uv))
+def _installed(
+    path: Path, body: str, uv: Path = Path("/no/uv"), repo: Path = CODE
+) -> Path:
+    path.write_text(_launcher_text(repo, body, uv))
     path.chmod(0o755)
     return path
 
@@ -39,7 +43,36 @@ def test_refresh_puts_the_checkout_body_under_the_installed_header(
 
     assert refresh_launcher(path)
 
-    assert path.read_text() == _launcher_text(tmp_path, CURRENT)
+    assert path.read_text() == _launcher_text(CODE, CURRENT)
+
+
+def test_a_launcher_from_another_checkout_is_left_alone(tmp_path: Path) -> None:
+    path = _installed(
+        tmp_path / "chief", body=f"{MARKER}\necho old\n", repo=tmp_path / "dev-clone"
+    )
+    before = path.read_text()
+
+    assert not refresh_launcher(path)
+    assert path.read_text() == before
+
+
+def test_a_launcher_that_is_not_utf8_is_left_alone(tmp_path: Path) -> None:
+    path = tmp_path / "chief"
+    path.write_bytes(b"\xff\xfe\x00 not text\n")
+
+    assert not refresh_launcher(path)
+    assert path.read_bytes() == b"\xff\xfe\x00 not text\n"
+
+
+def test_a_missing_checkout_body_leaves_the_launcher_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _installed(tmp_path / "chief", body=f"{MARKER}\necho old\n")
+    before = path.read_text()
+    monkeypatch.setattr("chief.install.launcher.BODY_SOURCE", tmp_path / "gone.sh")
+
+    assert not refresh_launcher(path)
+    assert path.read_text() == before
 
 
 def test_a_refreshed_launcher_stays_executable(tmp_path: Path) -> None:
@@ -136,7 +169,7 @@ def test_refresh_with_no_argument_uses_the_default_launcher(
     monkeypatch.setattr("chief.install.launcher.DEFAULT_LAUNCHER", path)
 
     assert refresh_launcher()
-    assert path.read_text() == _launcher_text(tmp_path, CURRENT)
+    assert path.read_text() == _launcher_text(CODE, CURRENT)
 
 
 def test_a_chief_command_brings_an_old_launcher_up_to_date(
@@ -147,7 +180,7 @@ def test_a_chief_command_brings_an_old_launcher_up_to_date(
 
     main(["squad", "list"])  # no daemon is running, so this fails; it still refreshes
 
-    assert path.read_text() == _launcher_text(tmp_path, CURRENT)
+    assert path.read_text() == _launcher_text(CODE, CURRENT)
 
 
 async def test_accepting_a_boot_brings_an_old_launcher_up_to_date(
@@ -162,5 +195,5 @@ async def test_accepting_a_boot_brings_an_old_launcher_up_to_date(
     with contextlib.suppress(asyncio.CancelledError):
         await task
 
-    assert path.read_text() == _launcher_text(tmp_path, CURRENT)
+    assert path.read_text() == _launcher_text(CODE, CURRENT)
     assert os.access(path, os.X_OK)
