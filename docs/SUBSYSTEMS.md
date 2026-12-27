@@ -512,7 +512,9 @@ has, a turn ending means idle — it waits for a message, then continues; it end
 on `finish(result)` or `subagents.idle_timeout_s` (kill notice with task and
 last progress). Every ending reaches the parent through
 `SubagentPool._result` → the router's inject-or-wake, as a message headed
-`[message m-… from subagent <id> (<name>)]`. A turn holds one of
+`[message m-… from subagent <id> (<name>)]`. While that message is being saved
+the run can no longer be messaged, listed or cancelled, but a restart or a wiped
+parent still covers it (`SubagentRun.ending`). A turn holds one of
 `subagents.max_concurrent` slots only while it runs, never while idle.
 
 Orphans: `SessionManager.set_on_wipe` → `pool.cancel_children`, so any clear or
