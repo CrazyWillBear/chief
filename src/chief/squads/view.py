@@ -1,0 +1,91 @@
+"""What squads mean for everyone else: who may type to, message or wipe whom.
+
+Reads only, and takes no lock. The dispatcher, the message router, the web page
+and the tools reach it through ``SessionManager.squads``.
+"""
+
+from chief.persistence.squads import Squad, SquadStore
+from chief.squads.roster import squad_of
+from chief.squads.text import inside_only, leader_only, prompt_block, wipe_refusal
+
+
+class SquadView:
+    """Answers questions about the squads as they are stored now."""
+
+    def __init__(self, store: SquadStore) -> None:
+        """Bind to the stored squads.
+
+        Args:
+            store: Holds the squads.
+        """
+        self._store = store
+
+    async def all(self) -> list[Squad]:
+        """List every squad, oldest first."""
+        return await self._store.all()
+
+    async def grouped(self) -> set[str]:
+        """List every thread that leads or belongs to a squad."""
+        squads = await self._store.all()
+        return {thread for s in squads for thread in (s.leader, *s.members)}
+
+    async def leaders(self) -> dict[str, str]:
+        """Map each member's thread to its leader's."""
+        squads = await self._store.all()
+        return {member: s.leader for s in squads for member in s.members}
+
+    async def block(self, thread_key: str) -> str:
+        """Describe a thread's squad for its system prompt.
+
+        Args:
+            thread_key: The thread whose turn is starting.
+
+        Returns:
+            The prompt section, or an empty string when it is in no squad.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        return prompt_block(squad, thread_key) if squad else ""
+
+    async def view_only(self, thread_key: str) -> str | None:
+        """Say why the owner can't type to a thread.
+
+        Args:
+            thread_key: The thread.
+
+        Returns:
+            The refusal, naming the leader to write to; None when it is no
+            member, so the owner can.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        if squad is None or thread_key == squad.leader:
+            return None
+        return leader_only(squad, thread_key)
+
+    async def reach_problem(
+        self, caller: str, target: str, *, wipes: bool = False
+    ) -> str | None:
+        """Say why one session may not message, wake or wipe another.
+
+        Args:
+            caller: The session asking.
+            target: The session it aims at.
+            wipes: Whether it would erase the target's transcript, which only
+                its squad's leader may do.
+
+        Returns:
+            The refusal, naming a leader; None when it may.
+        """
+        if caller == target:
+            return None
+        squads = await self._store.all()
+        ours, theirs = squad_of(squads, caller), squad_of(squads, target)
+        leads = ours is not None and caller == ours.leader
+        if ours and not leads and theirs != ours:
+            return inside_only(ours)
+        if theirs is None or (leads and theirs == ours):
+            return None
+        if wipes:
+            return wipe_refusal(theirs, target)
+        if ours or target == theirs.leader:
+            return None
+        return leader_only(theirs, target)

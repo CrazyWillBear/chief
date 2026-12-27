@@ -1,4 +1,4 @@
-"""What the session manager asks of squads, without importing them.
+"""What the rest of chief asks of squads, without importing them.
 
 The manager is built before the squad service (``chief.squads.service``), which
 needs the manager; the service is attached afterwards.
@@ -14,7 +14,7 @@ class DeleteRefusedError(Exception):
 
 
 class SquadLink(Protocol):
-    """The squad service as the session manager sees it."""
+    """The squad service as everything outside ``chief.squads`` sees it."""
 
     def deleting(self, thread_key: str) -> AbstractAsyncContextManager[None]:
         """Hold squads still while a session is deleted.
@@ -29,6 +29,20 @@ class SquadLink(Protocol):
 
     async def grouped(self) -> set[str]:
         """List every thread that leads or belongs to a squad."""
+        ...
+
+    async def leaders(self) -> dict[str, str]:
+        """Map each member's thread to its leader's."""
+        ...
+
+    async def view_only(self, thread_key: str) -> str | None:
+        """Say why the owner can't type to a thread; None when they can."""
+        ...
+
+    async def reach_problem(
+        self, caller: str, target: str, *, wipes: bool = False
+    ) -> str | None:
+        """Say why one session may not message, wake or wipe another."""
         ...
 
 
@@ -47,3 +61,17 @@ class NoSquads:
     async def grouped(self) -> set[str]:
         """Return no threads."""
         return set()
+
+    async def leaders(self) -> dict[str, str]:
+        """Return no members."""
+        return {}
+
+    async def view_only(self, thread_key: str) -> str | None:
+        """Refuse nothing."""
+        return None
+
+    async def reach_problem(
+        self, caller: str, target: str, *, wipes: bool = False
+    ) -> str | None:
+        """Refuse nothing."""
+        return None

@@ -75,6 +75,44 @@ def _listed(threads: list[str]) -> str:
     return ", ".join(" ".join(thread.split()) for thread in threads) or "none yet"
 
 
+def leader_only(squad: Squad, member: str) -> str:
+    """Send someone who tried to write to a member to its leader instead.
+
+    Args:
+        squad: The member's squad.
+        member: The member.
+    """
+    return (
+        f"{_listed([member])} is a member of squad {squad.name} and takes messages "
+        f"only from its squad; write to its leader, {_listed([squad.leader])}"
+    )
+
+
+def inside_only(squad: Squad) -> str:
+    """Refuse a member that aims outside its squad.
+
+    Args:
+        squad: The member's squad.
+    """
+    return (
+        f"a member of squad {squad.name} can reach only sessions in the squad; "
+        f"ask its leader, {_listed([squad.leader])}"
+    )
+
+
+def wipe_refusal(squad: Squad, target: str) -> str:
+    """Refuse to erase a squad's session for anyone but its leader.
+
+    Args:
+        squad: The squad.
+        target: The session in it.
+    """
+    return (
+        f"{_listed([target])} is in squad {squad.name}; only the owner or the "
+        f"squad's leader, {_listed([squad.leader])}, may delete or clear it"
+    )
+
+
 def prompt_block(squad: Squad, thread_key: str) -> str:
     """Write the system-prompt section for one of a squad's sessions.
 
@@ -89,7 +127,10 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
         role = "leader. You direct the members and speak to the owner for the squad"
         members = list(squad.members)
     else:
-        role = "member. You work for the leader"
+        role = (
+            "member. You work for the leader, and can message only the sessions "
+            "in this squad"
+        )
         members = [member for member in squad.members if member != thread_key]
     label = "Members" if thread_key == squad.leader else "Other members"
     return render_section(
