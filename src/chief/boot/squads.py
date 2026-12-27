@@ -18,7 +18,6 @@ from chief.persistence.db import SessionFactory
 from chief.persistence.squads import SquadStore
 from chief.policy import owner_audience
 from chief.squads.command import SquadCommand
-from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
 from chief.squads.text import short_name
 from chief.squads.tools import register_squad_tool
@@ -41,7 +40,8 @@ def build_squads(
     """Build the squad service, attach it to the manager, and give agents the tool.
 
     A member's approval cards show in its leader's thread from here on, and its
-    leader is told of its held calls.
+    leader is told of its held calls. The cards of a session with a proxy, and of
+    the members it leads, show in the proxy's thread.
 
     Args:
         core: The core services; its manager and cards follow the squads, and
@@ -74,19 +74,29 @@ def build_squads(
     changed = partial(core.hub.broadcast, {"type": "squads"})
     store = SquadStore(factory, changed)
 
+    owner_only = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+
     async def place(thread_key: str) -> Elsewhere | None:
-        squad = squad_of(await store.all(), thread_key)
-        if squad is None or squad.leader == thread_key:
-            return None
-        channel = await core.manager.channel(squad.leader)
-        if channel is None:  # no session to show it in: keep it answerable
-            return None
-        return Elsewhere(channel, squad.leader, short_name(thread_key))
+        channel_of = core.manager.channel
+        # A member reaches the owner through its leader, anyone else by itself.
+        speaker, name, leader = thread_key, f"session {short_name(thread_key)}", None
+        if leading := (await service.leaders()).get(thread_key):
+            channel = await channel_of(leading)
+            if channel is None:  # no session to show it in: keep it answerable
+                return None
+            speaker, name = leading, f"member {short_name(thread_key)}"
+            leader = (channel, leading)
+        if proxy := await service.proxy_of(speaker):
+            channel = await channel_of(proxy)
+            # The owner's handles may have changed since the proxy was chosen.
+            if channel is not None and owner_only(channel, proxy):
+                return Elsewhere(channel, proxy, name, leader)
+        return Elsewhere(*leader, name, leader) if leader else None
 
     service = SquadService(
         store,
         core.manager,
-        partial(owner_audience, owner_handles=config.imessage_owner_handles),
+        owner_only,
         primary,
         model_aliases,
         tell,

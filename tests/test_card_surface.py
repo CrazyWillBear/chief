@@ -18,7 +18,13 @@ PHONE = "+15550000001"
 STRANGER = "+15559990000"
 MEMBER = ToolContext("web:a", "web")
 
-LEAD = Elsewhere("web", "web:lead", "a")
+
+def led(channel: str, leader: str) -> Elsewhere:
+    """Where member ``a``'s cards show when its leader has no proxy."""
+    return Elsewhere(channel, leader, "member a", leader=(channel, leader))
+
+
+LEAD = led("web", "web:lead")
 
 
 def drain(frames: asyncio.Queue[Frame]) -> list[tuple[str, str]]:
@@ -69,7 +75,7 @@ def rig(store: MessageStore) -> Rig:
 
 
 async def test_a_placed_card_reaches_a_web_leader_and_nobody_else(rig: Rig) -> None:
-    rig.place = Elsewhere("web", "web:lead", "a")
+    rig.place = led("web", "web:lead")
     lead, member = rig.hub.listen("web:lead"), rig.hub.listen("web:a")
 
     card = await rig.park()
@@ -83,14 +89,14 @@ async def test_a_placed_card_reaches_a_web_leader_and_nobody_else(rig: Rig) -> N
 
 
 async def test_a_placed_card_is_sent_to_an_imessage_leader(rig: Rig) -> None:
-    rig.place = Elsewhere("imessage", PHONE, "a")
+    rig.place = led("imessage", PHONE)
     await rig.park()
     assert rig.device.sent == [(PHONE, "member a: ok?")]
     assert rig.approvals.answer_card(PHONE, "member a: ok?", "yes")
 
 
 async def test_a_refresh_moves_a_card_and_repeats_nothing(rig: Rig) -> None:
-    rig.place = Elsewhere("web", "web:lead", "a")
+    rig.place = led("web", "web:lead")
     lead, own = rig.hub.listen("web:lead"), rig.hub.listen("web:a")
     await rig.park()
     drain(lead), drain(own)
@@ -98,7 +104,7 @@ async def test_a_refresh_moves_a_card_and_repeats_nothing(rig: Rig) -> None:
     await rig.cards.refresh()
     assert drain(lead) == drain(own) == []
 
-    rig.place = Elsewhere("imessage", PHONE, "a")
+    rig.place = led("imessage", PHONE)
     await rig.cards.refresh()
     assert [kind for kind, _ in drain(lead)] == ["approval_resolved"]
     assert rig.device.sent == [(PHONE, "member a: ok?")]
@@ -116,7 +122,7 @@ async def test_a_card_answered_while_being_placed_is_not_shown_again(rig: Rig) -
 
     async def answered_meanwhile(thread_key: str) -> Elsewhere:
         rig.approvals.answer(card.id, "yes")
-        return Elsewhere("web", "web:lead", "a")
+        return led("web", "web:lead")
 
     rig.cards.set_placer(answered_meanwhile, rig.tell)
     await rig.cards.refresh()
@@ -137,7 +143,7 @@ async def test_a_failed_send_does_not_stop_the_other_cards(
         sent.append(text)
 
     rig.device.send = send  # type: ignore[method-assign]
-    rig.place = Elsewhere("imessage", PHONE, "a")
+    rig.place = led("imessage", PHONE)
     await rig.cards.refresh()
     assert sent == ["member a: second?"]
     assert "card #1" in caplog.text
@@ -147,7 +153,7 @@ async def test_a_failed_send_does_not_stop_the_other_cards(
 async def test_a_card_placed_with_a_stranger_sends_the_owner_a_pointer(
     rig: Rig,
 ) -> None:
-    rig.place = Elsewhere("imessage", STRANGER, "a")
+    rig.place = led("imessage", STRANGER)
     await rig.park()
     [(thread, text)] = rig.device.sent
     assert thread == PHONE
@@ -181,7 +187,7 @@ async def test_escalating_shows_the_owner_one_card_with_the_note(rig: Rig) -> No
 
 
 async def test_a_failed_escalation_leaves_the_call_held_to_try_again(rig: Rig) -> None:
-    rig.place = Elsewhere("imessage", PHONE, "a")
+    rig.place = led("imessage", PHONE)
     lead = rig.hub.listen(PHONE)
     card = await rig.park(notice="why: leak")
     working = rig.device.send
@@ -205,7 +211,7 @@ async def test_a_failed_escalation_leaves_the_call_held_to_try_again(rig: Rig) -
 
 
 async def test_an_answer_during_a_failing_escalation_stands(rig: Rig) -> None:
-    rig.place = Elsewhere("imessage", PHONE, "a")
+    rig.place = led("imessage", PHONE)
     lead = rig.hub.listen(PHONE)
     card = await rig.park(notice="why: leak")
 
@@ -249,7 +255,7 @@ async def test_with_no_leader_to_tell_the_owner_is_asked_at_once(rig: Rig) -> No
 async def test_a_new_leader_hears_of_a_held_call_once(rig: Rig) -> None:
     rig.place = LEAD
     card = await rig.park(notice="why: leak")
-    rig.place = Elsewhere("web", "web:b", "a")
+    rig.place = led("web", "web:b")
     await rig.cards.refresh()
     await rig.cards.refresh()
     assert [thread for _, thread, _ in rig.told] == ["web:lead", "web:b"]
@@ -270,3 +276,31 @@ async def test_the_leader_is_told_when_a_held_call_lapses(
     rig.cards.set_placer(rig.placer, broken)
     await rig.cards.lapsed(card)
     assert "held call #1" in caplog.text
+
+
+async def test_a_call_from_a_session_nobody_leads_is_never_held(rig: Rig) -> None:
+    rig.place = Elsewhere("imessage", PHONE, "session lead")
+    card = await rig.park(notice="write_file: risky")
+    assert not card.held
+    assert rig.told == []
+    assert rig.device.sent == [(PHONE, "session lead: ok?")]
+
+
+async def test_a_leader_escalates_a_members_call_into_its_proxys_thread(
+    rig: Rig,
+) -> None:
+    rig.place = Elsewhere("imessage", PHONE, "member a", leader=("web", "web:lead"))
+    card = await rig.park(notice="write_file: risky")
+    assert card.held
+    assert [(channel, thread) for channel, thread, _ in rig.told] == [
+        ("web", "web:lead")
+    ]
+    assert rig.device.sent == []
+
+    assert await rig.cards.escalate(card, "")
+    assert rig.device.sent == [(PHONE, "member a: ok?")]
+    assert card.shown_in == PHONE
+
+    held = await rig.park("again?", notice="write_file: risky")
+    await rig.cards.lapsed(held)
+    assert rig.told[-1][:2] == ("web", "web:lead")

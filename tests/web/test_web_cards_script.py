@@ -123,6 +123,6 @@ def test_an_unfamiliar_card_is_shown_whole() -> None:
 
 def test_a_members_card_names_the_member_and_shows_the_call_unchanged() -> None:
     question = card_question(ToolCall("c", "shell", {"command": "git push"}), 3)
-    assert card(tagged(question, "a")) == card(question) | {
+    assert card(tagged(question, "member a")) == card(question) | {
         "title": "Member a: Run this command?"
     }

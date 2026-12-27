@@ -65,21 +65,21 @@ def _dump(value: object) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False, default=str)
 
 
-def tagged(question: str, member: str) -> str:
-    """Name the squad member a question is from.
+def tagged(question: str, name: str) -> str:
+    """Name the session a question is from.
 
     Args:
         question: The question, with or without web parts.
-        member: The member's name.
+        name: What to call the session, such as ``member a``.
 
     Returns:
         The question with the name in its text and in its web title.
     """
-    name = " ".join(member.split())
-    text = f"member {name}: {question}"
+    name = " ".join(name.split())
+    text = f"{name}: {question}"
     if not isinstance(question, CallQuestion):
         return text
-    title = f"Member {name}: {question.parts['title']}"
+    title = f"{name[:1].upper()}{name[1:]}: {question.parts['title']}"
     return _reworded(question, text, title=title)
 
 
