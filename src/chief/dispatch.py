@@ -586,12 +586,20 @@ class Dispatcher:
 
     async def _ended(self, message: Message, ticket: TurnTicket, **turn: Any) -> bool:
         """Run the turn, then end its record; False when there was none to run."""
+        queued = _Queued(message, ticket)
+        # Before the turn's first await: ``send_now`` can follow at once. An
+        # injected turn carries text only, so a photo keeps its place.
+        if message.sender == OWNER and not message.attachments:
+            self._queued.append(queued)
         # Ended after the reply is sent, so a death mid-send still wakes the thread.
         try:
-            ran = await self._run_turn(message, ticket, **turn)
+            ran = await self._run_turn(queued, **turn)
         except Exception:
             ticket.done()
             raise
+        finally:
+            if queued in self._queued:
+                self._queued.remove(queued)
         ticket.done()
         return ran
 
@@ -636,14 +644,14 @@ class Dispatcher:
 
     async def _run_turn(
         self,
-        message: Message,
-        ticket: TurnTicket,
+        queued: _Queued,
         *,
         outcome: bool = False,
         resume: bool = False,
         session: Session | None = None,
     ) -> bool:
         """Run one turn and send its reply; False when nothing was left to run."""
+        message, ticket = queued.message, queued.ticket
         adapter = self.adapter(message.channel)
         session = session or await self._manager.get_or_create(
             message.thread_key, message.channel
@@ -696,10 +704,6 @@ class Dispatcher:
             if frame := thinking_frame(policy, tk, text):
                 self.tapped(tk, frame)
 
-        queued = _Queued(message, ticket)
-        # An injected turn carries text only, so a photo keeps its place.
-        if message.sender == OWNER and not message.attachments:
-            self._queued.append(queued)
         try:
             if outcome:
                 result = await session.run_outcome_turn(
@@ -752,9 +756,6 @@ class Dispatcher:
                 quiet,
             )
             return True
-        finally:
-            if queued in self._queued:
-                self._queued.remove(queued)
         if result is None:  # an earlier turn already took the outcomes or mail
             return False
         if not quiet:
