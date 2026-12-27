@@ -90,7 +90,7 @@ def test_the_judge_file_declares_the_six_checks_and_describes_a_peer() -> None:
     judge = ClassifierRegistry(PACKAGE / "classifiers").get("tool-approval")
     assert judge is not None and judge.labels == ()
     assert [(check.name, check.threshold) for check in judge.checks] == [
-        (name, 0.6)
+        (name, 0.65 if name == "destroy" else 0.6)
         for name in ("outsider", "leak", "spend", "destroy", "publish", "safety")
     ]
     body = " ".join(judge.prompt.split())

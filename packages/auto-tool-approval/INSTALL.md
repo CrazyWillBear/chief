@@ -30,7 +30,7 @@ The owner answers a card as usual, or says so in chat first ("i approve"): the
 judge reads the owner's recent messages, and what the owner asked for is no risk.
 
 **Too strict or too loose?** Each check in `classifiers/tool-approval.md` has its
-own `threshold` (0 to 1, shipped at 0.6). Raise it to be asked less about that
+own `threshold` (0 to 1). Raise it to be asked less about that
 risk, lower it to be asked more; the next call uses it, with no restart. An edited
 copy, thresholds included, is kept across updates; boot tells the owner once when
 the shipped prompt has moved on. The file is a floor path, so chief's edits to it always raise a card. A malformed `checks`
