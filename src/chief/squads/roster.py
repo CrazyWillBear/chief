@@ -18,6 +18,21 @@ def squad_of(squads: Sequence[Squad], thread_key: str) -> Squad | None:
     )
 
 
+def squad_for(squads: Sequence[Squad], thread_key: str) -> Squad:
+    """Find the squad a session leads or belongs to, or refuse.
+
+    Args:
+        squads: Every squad.
+        thread_key: The session.
+
+    Raises:
+        SquadError: If the session is in no squad.
+    """
+    if (squad := squad_of(squads, thread_key)) is None:
+        raise SquadError("this session is not in a squad")
+    return squad
+
+
 def made_by(squad: Squad) -> list[str]:
     """The sessions in a squad that were created for it, leader first.
 

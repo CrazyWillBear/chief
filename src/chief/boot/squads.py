@@ -21,14 +21,11 @@ from chief.squads.board_tool import register_squad_post_tool
 from chief.squads.command import SquadCommand
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
-from chief.squads.text import short_name
+from chief.squads.text import CHIEF, short_name
 from chief.squads.tools import register_squad_tool
 from chief.web.squad_routes import build_squad_routes
 
 logger = logging.getLogger(__name__)
-
-_SENDER = "chief"
-
 
 def build_squads(
     core: Core,
@@ -63,8 +60,8 @@ def build_squads(
     """
 
     async def tell(channel: str, thread_key: str, text: str) -> None:
-        message = PeerMessage(new_id(), _SENDER, thread_key, text)
-        await router.deliver(message, channel, render(message, _SENDER))
+        message = PeerMessage(new_id(), CHIEF, thread_key, text)
+        await router.deliver(message, channel, render(message, CHIEF))
 
     if core.ask is None:
         raise ValueError(

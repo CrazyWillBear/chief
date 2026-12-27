@@ -1,0 +1,289 @@
+"""The task board's writes: what a change does, the mail it sends, what is refused."""
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from chief.adapters.base import SYSTEM
+from chief.persistence.db import make_session_factory
+from chief.persistence.store import MessageStore
+from chief.persistence.tasks import TaskStore
+from chief.squads.service import SquadService
+from chief.squads.task_rules import TaskChange
+from chief.squads.tasks import TaskBoard
+from chief.squads.text import CHIEF, SquadError
+from tests.squads.test_board import LEAD, A, B, FakeRouter, router
+from tests.squads.test_service import manager, squads, told
+
+__all__ = ["manager", "router", "squads", "told"]  # the service fixtures
+
+
+@pytest.fixture
+def task_store(engine: AsyncEngine) -> TaskStore:
+    return TaskStore(make_session_factory(engine))
+
+
+@pytest.fixture
+def tasks(squads: SquadService, task_store: TaskStore, router: FakeRouter) -> TaskBoard:
+    return TaskBoard(squads, task_store, router)
+
+
+@pytest.fixture
+async def site(squads: SquadService) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "b")
+
+
+async def test_a_ready_task_wakes_its_assignee_with_the_go_text(
+    site: None, tasks: TaskBoard, router: FakeRouter, store: MessageStore
+) -> None:
+    reply = await tasks.create(
+        LEAD, TaskChange(name="draft", description="a first pass", assignees=(A,))
+    )
+    assert reply == "#1 assigned to a; they're being woken now."
+    [go] = await store.unread_mail(A)
+    assert (go.sender, go.sender_label) == (LEAD, "lead")
+    assert "Task #1 is ready for you: draft." in go.text
+    assert "a first pass" in go.text
+    assert "action=update" in go.text
+    assert router.woken == [(LEAD, [A])]
+    assert await store.unread_mail(LEAD) == []
+
+
+async def test_a_task_nobody_is_assigned_to_says_nothing_starts(
+    site: None, tasks: TaskBoard
+) -> None:
+    reply = await tasks.create(LEAD, TaskChange(name="draft"))
+    assert (
+        reply == "created #1. Nobody is assigned, so nothing starts until someone is."
+    )
+
+
+async def test_a_waiting_task_wakes_nobody_until_its_dependency_is_done(
+    site: None, tasks: TaskBoard, router: FakeRouter, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    reply = await tasks.create(
+        LEAD, TaskChange(name="review", assignees=(B,), depends_on=(1,))
+    )
+    assert reply == (
+        "#2 assigned to b. Waiting on #1. "
+        "They'll be woken automatically when it's done."
+    )
+    assert await store.unread_mail(B) == []
+    assert router.woken == [(LEAD, [A])]
+
+
+async def test_finishing_the_last_dependency_wakes_the_assignee_once(
+    site: None, tasks: TaskBoard, router: FakeRouter, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await tasks.create(LEAD, TaskChange(name="review", assignees=(B,), depends_on=(1,)))
+    router.woken.clear()
+    reply = await tasks.update(A, 1, TaskChange(status="done", result="sketch"))
+    assert reply == "#1 is now done. #2 is ready; woken: b."
+    results, go = await store.unread_mail(B)
+    assert (results.sender, results.sender_label) == (CHIEF, "peer")
+    assert "#1 draft: sketch" in results.text
+    assert (go.sender, go.sender_label) == (LEAD, "lead")
+    assert "Task #2 is ready for you: review." in go.text
+    [report] = await store.unread_mail(LEAD)
+    assert (report.sender, report.sender_label) == (A, "peer")
+    assert "#1 is now done." in report.text and "Result: sketch" in report.text
+    assert router.woken == [(LEAD, [B]), (A, [LEAD])]
+
+
+async def test_finishing_the_last_dependency_with_nobody_assigned_tells_the_leader(
+    site: None, tasks: TaskBoard, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await tasks.create(LEAD, TaskChange(name="review", depends_on=(1,)))
+    await tasks.update(A, 1, TaskChange(status="done", result="sketch"))
+    [report] = await store.unread_mail(LEAD)
+    assert "#2 is ready; nobody is assigned to it." in report.text
+    assert "Result: sketch" in report.text
+
+
+async def test_starting_a_task_tells_the_leader_nothing(
+    site: None, tasks: TaskBoard, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    reply = await tasks.update(A, 1, TaskChange(status="in_progress"))
+    assert reply == "#1 is now in_progress."
+    assert await store.unread_mail(LEAD) == []
+
+
+async def test_removing_the_last_unfinished_dependency_wakes_the_assignee(
+    site: None, tasks: TaskBoard, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await tasks.create(LEAD, TaskChange(name="review", assignees=(B,), depends_on=(1,)))
+    reply = await tasks.update(LEAD, 2, TaskChange(depends_on=()))
+    assert reply == "#2 is now todo. They're being woken now."
+    [go] = await store.unread_mail(B)
+    assert "Task #2 is ready for you: review." in go.text
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (TaskChange(depends_on=(2,)), "dependency cycle"),
+        (TaskChange(depends_on=(9,)), "there is no task #9 to depend on"),
+        (TaskChange(assignees=("web:other",)), "is not in squad site"),
+    ],
+)
+async def test_a_bad_dependency_or_assignee_is_refused_and_nothing_changes(
+    site: None, tasks: TaskBoard, change: TaskChange, message: str
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    await tasks.create(LEAD, TaskChange(name="review", depends_on=(1,)))
+    before = await tasks.listing(LEAD)
+    with pytest.raises(SquadError, match=message):
+        await tasks.update(LEAD, 1, change)
+    assert await tasks.listing(LEAD) == before
+
+
+async def test_nobody_sets_waiting_and_a_waiting_task_cannot_start(
+    site: None, tasks: TaskBoard
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    await tasks.create(LEAD, TaskChange(name="review", depends_on=(1,)))
+    with pytest.raises(SquadError, match="only code sets waiting"):
+        await tasks.update(LEAD, 2, TaskChange(status="waiting"))
+    with pytest.raises(SquadError, match="#2 can't start until #1 are done"):
+        await tasks.update(LEAD, 2, TaskChange(status="todo"))
+
+
+async def test_a_member_cannot_create_a_task(site: None, tasks: TaskBoard) -> None:
+    with pytest.raises(SquadError, match="only the leader or the owner can create"):
+        await tasks.create(A, TaskChange(name="extra"))
+
+
+@pytest.mark.parametrize(
+    ("actor", "change", "message"),
+    [
+        (A, TaskChange(assignees=(B,)), "members can only change a task's status"),
+        (A, TaskChange(status="cancelled"), "members can only set a task to"),
+        (A, TaskChange(status="done"), "finish the task with a result"),
+        (B, TaskChange(status="done", result="mine"), "#1 isn't assigned to you"),
+    ],
+)
+async def test_a_member_cannot_change_a_task_beyond_its_own_progress(
+    site: None, tasks: TaskBoard, actor: str, change: TaskChange, message: str
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    with pytest.raises(SquadError, match=message):
+        await tasks.update(actor, 1, change)
+
+
+async def test_the_leader_finishing_a_stopped_members_task_frees_its_dependents(
+    site: None, tasks: TaskBoard, squads: SquadService, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await tasks.create(LEAD, TaskChange(name="review", assignees=(B,), depends_on=(1,)))
+    await tasks.update(A, 1, TaskChange(status="in_progress"))
+    await squads.remove("site", "a")
+    reply = await tasks.update(LEAD, 1, TaskChange(status="done"))
+    assert reply == "#1 is now done. #2 is ready; woken: b."
+    *_, go = await store.unread_mail(B)
+    assert (go.sender, go.sender_label) == (LEAD, "lead")
+    assert await store.unread_mail(LEAD) == []
+
+
+async def test_cancelling_a_dependency_tells_the_leader_and_wakes_nobody(
+    site: None, tasks: TaskBoard, router: FakeRouter, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await tasks.create(LEAD, TaskChange(name="review", assignees=(B,), depends_on=(1,)))
+    reply = await tasks.update(None, 1, TaskChange(status="cancelled"), "site")
+    assert "#2 is waiting on #1. It stays waiting until you remove" in reply
+    assert await store.unread_mail(B) == []
+    [note] = await store.unread_mail(LEAD)
+    assert (note.sender, note.sender_label) == (CHIEF, SYSTEM)
+    assert "#2 is waiting on #1" in note.text
+    assert router.woken[-1] == (CHIEF, [LEAD])
+
+
+async def test_the_owners_change_is_reported_to_the_leader(
+    site: None, tasks: TaskBoard, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    reply = await tasks.update(None, 1, TaskChange(assignees=(A,)), "site")
+    assert reply == "#1 assigned to a; they're being woken now."
+    [go] = await store.unread_mail(A)
+    assert (go.sender, go.sender_label) == (LEAD, "lead")
+    [note] = await store.unread_mail(LEAD)
+    assert (note.sender, note.sender_label) == (CHIEF, SYSTEM)
+    assert "The owner changed the task board:" in note.text
+    assert "they're being woken now" in note.text
+
+
+async def test_a_member_finishing_twice_writes_nothing_the_second_time(
+    site: None, tasks: TaskBoard, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await tasks.update(A, 1, TaskChange(status="done", result="sketch"))
+    again = await tasks.update(A, 1, TaskChange(status="done", result="again"))
+    assert again == "nothing changed."
+    assert len(await store.unread_mail(LEAD)) == 1
+
+
+async def test_listing_names_every_task_or_one_with_its_description(
+    site: None, tasks: TaskBoard
+) -> None:
+    await tasks.create(
+        LEAD, TaskChange(name="draft", description="first pass", assignees=(A,))
+    )
+    await tasks.create(LEAD, TaskChange(name="review", depends_on=(1,)))
+    assert await tasks.listing(A) == "#1 [todo] draft (a)\n#2 [waiting on #1] review"
+    assert await tasks.listing(LEAD, 1) == "#1 [todo] draft (a)\n  first pass"
+    with pytest.raises(SquadError, match="there is no task #9"):
+        await tasks.listing(LEAD, 9)
+
+
+async def test_removing_a_member_unassigns_its_open_tasks_and_tells_the_leader(
+    site: None,
+    tasks: TaskBoard,
+    squads: SquadService,
+    router: FakeRouter,
+    store: MessageStore,
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await tasks.create(LEAD, TaskChange(name="review", assignees=(A,)))
+    await tasks.update(A, 1, TaskChange(status="in_progress"))
+    await squads.remove("site", "a")
+    await tasks.sweep()
+    assert await tasks.listing(LEAD) == "#1 [todo] draft\n#2 [todo] review"
+    [note] = await store.unread_mail(LEAD)
+    assert (note.sender, note.sender_label) == (CHIEF, SYSTEM)
+    assert "a left the squad, so they're unassigned from #1, #2." in note.text
+    assert router.woken[-1] == (CHIEF, [LEAD])
+
+
+async def test_a_sweep_with_nobody_gone_writes_and_wakes_nothing(
+    site: None, tasks: TaskBoard, router: FakeRouter, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    woken = list(router.woken)
+    await tasks.sweep()
+    assert router.woken == woken
+    assert await store.unread_mail(LEAD) == []
+
+
+async def test_a_failing_sweep_is_logged_and_not_raised(
+    site: None,
+    tasks: TaskBoard,
+    squads: SquadService,
+    task_store: TaskStore,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await squads.remove("site", "a")
+
+    async def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(task_store, "save", fail)
+    await tasks.sweep()
+    assert "could not unassign" in caplog.text
