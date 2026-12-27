@@ -34,9 +34,9 @@ both spliced in (#267, #265, keeps `app.py` under the file-length cap):
 |---|---|
 | `GET /` | login page or chat page |
 | `POST /login` | sets cookie, 303 to `/` |
-| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command) |
+| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 409 with the reason when the thread is a squad's member and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
-| `GET /sessions` | JSON buffer list |
+| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null |
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `GET /history` | transcript for one thread — tool calls collapsed to name + call id |
@@ -71,7 +71,8 @@ Client side: a chat from another channel names it under the title. A `×` delete
 control appears **only** for web chats that aren't `web:main`. `Alt+1..9` opens
 the Nth chat from the top. A new chat is named by its first message and exists
 only in the page until then. An iMessage group is **read-only** (input hidden,
-banner shown), having no core send path; sending in any other chat whose surface
+banner shown), having no core send path. A squad member's chat shows a note that
+links to its leader; its input stays, for slash commands; sending in any other chat whose surface
 reaches a non-owner asks first (`send_guard`).
 
 Deletion is guarded twice: the route rejects anything not prefixed `web:` and
@@ -633,3 +634,21 @@ squad keeps its sessions; `--sessions` also deletes those made for it.
 Each squad session's system prompt has a `<squad>` section naming the squad, its
 role, the leader and the members, rebuilt every turn, so nobody is woken for a join
 or a leave.
+
+**Members are view-only, and a squad's edge is closed.** `SquadView` (`view.py`)
+answers both questions from the stored rows, and everything outside `squads/` asks it
+through `SessionManager.squads` (read it per call: the service is attached after the
+tools are registered).
+
+- `view_only(thread)`: the owner's text to a member is refused with a pointer to its
+  leader. `Dispatcher._command` enforces it after the slash commands, so those still
+  work and a skill does not, on every channel and on a boot replay; `try_inject`
+  refuses an interrupt, and `/send` answers 409. Monitor, schedule and mail wakes
+  still run a member's turns.
+- `reach_problem(caller, target, wipes=False)`: a member reaches only its own squad,
+  an outside session reaches a squad only through its leader, and a leader reaches
+  anyone. `PeerRouter.send` applies it to messages, and the `schedule` and `monitor`
+  tools to the session a new or retargeted wake aims at. With `wipes` (the `session`
+  tool's `delete` and `clear`, and a `fresh` schedule) only the squad's leader may.
+  Subagents still message only their parent, and chief's own mail
+  (`PeerRouter.deliver`) is not scoped.

@@ -4,13 +4,15 @@ The reply body names what became of the message, so the client knows when its
 pending bubble resolves: ``queued`` and ``injected`` both stream an ``inbound``
 frame once the agent actually takes the text; ``command`` (a slash command,
 answered without the text joining a turn verbatim) never does, so the client
-settles it itself. Sent text never answers an approval card here: the cockpit
-answers cards by their buttons (``/approve``). ``/send/now`` turns a message that
-was ``queued`` into an ``injected`` one.
+settles it itself. Text to a squad's member is refused with a 409. Sent text
+never answers an approval card here: the cockpit answers cards by their buttons
+(``/approve``). ``/send/now`` turns a message that was ``queued`` into an
+``injected`` one.
 """
 
 import asyncio
 import re
+from collections.abc import Awaitable, Callable
 
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
@@ -32,6 +34,7 @@ def build_send_routes(
     handle: HandleMessage,
     inject: Inject,
     send_now: SendNow,
+    view_only: Callable[[str], Awaitable[str | None]],
 ) -> list[Route]:
     """Build the ``POST /send`` and ``POST /send/now`` routes.
 
@@ -45,6 +48,8 @@ def build_send_routes(
         handle: Runs a queued message as a turn.
         inject: Offers text to a thread's running turn.
         send_now: Moves a queued message into its thread's running turn.
+        view_only: Says why the owner can't type to a thread (a squad's member);
+            None when they can.
 
     Returns:
         The two routes.
@@ -90,6 +95,8 @@ def build_send_routes(
         if text.startswith("/"):
             queue(message)
             return PlainTextResponse("command", status_code=202)
+        if refusal := await view_only(thread_key):
+            return PlainTextResponse(refusal, status_code=409)
         if body.get("interrupt") is True and await inject(message, queue):
             return PlainTextResponse("injected", status_code=202)
         queue(message)

@@ -113,7 +113,8 @@ daemon running.
 ### Web — `WebAdapter` (`web/adapter.py`) + `build_web_app` (`web/app.py`)
 
 `POST /send` authenticates, builds a `Message(channel="web", sender="owner")`,
-fires a task, returns 202 immediately. A web-origin turn's outbound is
+fires a task, returns 202 immediately (409 for text to a squad's member, which the
+dispatcher refuses on every channel). A web-origin turn's outbound is
 **broadcast to every open SSE client** through the `ObserverHub` (`hub.py`), not
 addressed per-connection — every browser sees every frame and filters
 client-side on the `thread` field. A completed turn on **any other** channel

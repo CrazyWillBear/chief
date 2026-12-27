@@ -163,7 +163,7 @@ li:has(.pin[hidden]) .kill{right:.45rem;}
 /* something to send: the circle stays filled, and still leans */
 #f:has(#input:not(:placeholder-shown)) #sendbtn::before{
   transform:translate(var(--x,0px),var(--y,0px)) scale(1);}
-#readonly,#toast{padding:.55rem 1rem; margin-bottom:.5rem; border-radius:12px;
+#readonly,#viewonly,#toast{padding:.55rem 1rem; margin-bottom:.5rem; border-radius:12px;
   border:2px solid var(--line); background:var(--page);}
 #toast.bad{color:var(--bad); border-color:currentColor;}
 #jump{position:absolute; left:50%; bottom:calc(100% + .5rem); transform:translateX(-50%);

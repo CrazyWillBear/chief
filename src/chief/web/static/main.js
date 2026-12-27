@@ -60,7 +60,13 @@ function renderHeader(){
   el("policy-btn").hidden = !!(s && s.draft);
   el("readonly").hidden = !ro; el("f").hidden = ro;
   input.disabled = ro;
+  /* a squad's member: read here, but only slash commands can be sent */
+  const leader = s && s.leader;
+  el("viewonly").hidden = !leader;
+  if (leader) el("to-leader").textContent = "Open " + threadTitle(leader);
+  input.placeholder = leader ? "Commands only, like /model" : "Message chief";
 }
+el("to-leader").onclick = () => switchTo(sessionOf(state.current).leader);
 
 function switchTo(tk){
   state.current = tk; unread.delete(tk);
@@ -74,6 +80,7 @@ const dropEmpty = () => log.querySelector(".empty")?.remove();
 const STARTERS = ["What are you keeping an eye on for me?",
   "Remind me about something tomorrow morning", "What can you do?"];
 function showEmpty(){
+  if (sessionOf(state.current)?.leader) return;  /* nothing to start here */
   const box = make("div", "empty");
   box.append(make("h2", null, "What do you need?"));
   STARTERS.forEach((text) => {

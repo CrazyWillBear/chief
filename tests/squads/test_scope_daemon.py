@@ -16,6 +16,7 @@ from chief.adapters.base import Message
 from chief.agent.restart_gate import NullTicket
 from chief.boot.app import App
 from chief.bus import Event
+from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, called, mail_in, owner, user_texts
 from tests.squads.test_squad_daemon import on_web, squad_of_two
@@ -281,3 +282,25 @@ async def test_a_members_subagent_still_reaches_its_parent(
             while not (mail := await mail_in(app, "web:a")):
                 await asyncio.sleep(0.01)
         assert "halfway" in mail[0]["content"]
+
+
+async def test_the_web_routes_refuse_a_member_and_name_its_leader(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        for thread in (LEADER, "web:a", "web:other"):
+            await app.store.ensure_session(thread, "web")
+        await on_web(app, "/squad new site")
+        await on_web(app, "/squad add site a")
+        for interrupt in (False, True):
+            refused = await client.post(
+                "/send", json={"thread": "web:a", "text": "hi", "interrupt": interrupt}
+            )
+            assert refused.status_code == 409 and LEADER in refused.text
+        command = await client.post("/send", json={"thread": "web:a", "text": "/model"})
+        assert (command.status_code, command.text) == (202, "command")
+        assert await app.store.load("web:a") == []
+        listed = (await client.get("/sessions")).json()
+        leaders = {row["thread"]: row["leader"] for row in listed}
+        assert leaders["web:a"] == LEADER
+        assert leaders[LEADER] is None and leaders["web:other"] is None
