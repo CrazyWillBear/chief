@@ -84,12 +84,15 @@ async def test_squad_list_json_is_only_json_on_stdout(
 ) -> None:
     launcher = _launcher(tmp_path, CURRENT)
     env = _env(tmp_path, sock_path)
-    async with running(tmp_path, sock_path, FakeProvider([])):
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _device, _web):
         await _chief(launcher, env, "squad", "new", "site", "--leader", "lead")
         code, out, err = await _chief(launcher, env, "squad", "list", "--json")
+        rows = await app.store.list_sessions()
 
     assert (code, err) == (0, "")
     assert [squad["name"] for squad in json.loads(out)] == ["site"]
+    # A command's per-process job thread is only a socket key, never a session.
+    assert not [row for row in rows if row["thread"].startswith("command-job-")]
 
 
 async def test_session_new_with_a_message_runs_its_turn(
