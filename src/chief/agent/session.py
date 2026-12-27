@@ -42,7 +42,7 @@ from chief.hooks import (
 )
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
-from chief.provider.base import Provider, for_model
+from chief.provider.base import Provider, ToolCall, for_model
 from chief.provider.images import (
     HOOK_KEY,
     INJECTED_KEY,
@@ -114,6 +114,7 @@ class Session:
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
         squad_reader: Callable[[], Awaitable[str]] | None = None,
+        member_slot: Callable[[], Awaitable[asyncio.Semaphore | None]] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -158,6 +159,8 @@ class Session:
             clear_effort: Removes the thread's stored effort (a refused level).
             squad_reader: Returns the text on the thread's squad for the prompt,
                 read fresh each turn; empty when it is in none.
+            member_slot: Returns the cap a squad member's turns run under, in
+                place of ``turn_semaphore``; None for every other thread.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -173,6 +176,9 @@ class Session:
         self._messages = history
         self._lock = asyncio.Lock()
         self._semaphore = turn_semaphore
+        self._member_slot = member_slot
+        # The tool the running call is in, for the squad view; None between calls.
+        self.current_tool: str | None = None
         self._budget = budget
         self._downgrade_model = downgrade_model
         self._compactor = compactor
@@ -443,7 +449,10 @@ class Session:
         """Run one turn that holds the thread's lock, once the cap admits it."""
         # The per-thread lock is taken before the global semaphore so queued
         # turns on one busy thread can't starve every concurrency slot.
-        async with self._semaphore:
+        slot = (await self._member_slot() if self._member_slot else None) or (
+            self._semaphore
+        )
+        async with slot:
             # Held new turns wait here while a restart drains; active ones
             # are tracked so the restart waits for this turn to commit. The
             # restart itself fires at the outermost boundary (dispatcher /
@@ -476,6 +485,7 @@ class Session:
                     is_group,
                 )
             finally:
+                self.current_tool = None
                 try:
                     self._inbox.close()
                 finally:
@@ -577,8 +587,8 @@ class Session:
                     self._hooks, self._hooks_timeout_seconds, logger
                 ),
                 on_commit=self._live_append,
-                on_tool=on_tool,
-                on_tool_result=on_tool_result,
+                on_tool=self._tool_started(on_tool),
+                on_tool_result=self._tool_ended(on_tool_result),
                 injections=self._inbox,
                 on_interim=on_interim,
                 on_reasoning=on_reasoning,
@@ -614,6 +624,26 @@ class Session:
             )
         result = await settle_budget(self._budget, self.thread_key, result, status)
         return await self._settle_sampling(result)
+
+    def _tool_started(self, inner: OnTool | None) -> OnTool:
+        """Record the tool a call runs, then pass the call on."""
+
+        async def started(call: ToolCall) -> None:
+            self.current_tool = call.name
+            if inner is not None:
+                await inner(call)
+
+        return started
+
+    def _tool_ended(self, inner: OnToolResult | None) -> OnToolResult:
+        """Clear the running tool once its result lands, then pass it on."""
+
+        async def ended(call: ToolCall, result: str) -> None:
+            self.current_tool = None
+            if inner is not None:
+                await inner(call, result)
+
+        return ended
 
     async def _settle_sampling(self, result: TurnResult) -> TurnResult:
         """Drop a thread level the provider refused; tell the owner what changed."""

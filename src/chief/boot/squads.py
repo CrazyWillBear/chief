@@ -3,6 +3,7 @@
 import logging
 from functools import partial
 
+from chief.approvals import ApprovalBroker
 from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
@@ -16,6 +17,7 @@ from chief.squads.command import SquadCommand
 from chief.squads.roster import squad_of
 from chief.squads.service import SquadService
 from chief.squads.text import short_name
+from chief.squads.tools import register_squad_tool
 
 logger = logging.getLogger(__name__)
 
@@ -29,27 +31,38 @@ def build_squads(
     router: PeerRouter,
     primary: str,
     model_aliases: frozenset[str],
+    approvals: ApprovalBroker,
 ) -> SquadCommand:
-    """Build the squad service and make the session manager obey it.
+    """Build the squad service, attach it to the manager, and give agents the tool.
 
     A member's approval cards show in its leader's thread from here on.
 
     Args:
-        core: The core services; its manager and cards follow the squads.
-        config: Supplies the owner's handles.
+        core: The core services; its manager and cards follow the squads, and
+            its registry gets the ``squad`` tool.
+        config: Supplies the owner's handles and the member limit.
         factory: Opens the database the squads live in.
         router: Delivers a new leader's first message.
         primary: The owner's primary thread.
         model_aliases: Model aliases a created session may use.
+        approvals: The open approval cards, which the tool's cards join.
 
     Returns:
         The ``/squad`` command over the service.
+
+    Raises:
+        ValueError: If the core has no approval-card path; the tool's risky
+            steps cannot be asked without it.
     """
 
     async def tell(channel: str, thread_key: str, text: str) -> None:
         message = PeerMessage(new_id(), _SENDER, thread_key, text)
         await router.deliver(message, channel, render(message, _SENDER))
 
+    if core.ask is None:
+        raise ValueError(
+            "the squad tool needs the approval-card path, which is not wired"
+        )
     store = SquadStore(factory)
 
     async def place(thread_key: str) -> Elsewhere | None:
@@ -72,6 +85,15 @@ def build_squads(
     )
     core.manager.set_squads(service)
     core.cards.set_placer(place)
+    register_squad_tool(
+        core.registry,
+        service,
+        core.manager,
+        send=router.send,
+        ask=core.ask,
+        approvals=approvals,
+        max_members=config.squads_max_members,
+    )
 
     async def carded_less(thread_key: str) -> bool:
         hooks, timeout = core.hooks.covers(), config.hooks_timeout_seconds

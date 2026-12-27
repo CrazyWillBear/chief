@@ -47,6 +47,7 @@ class SessionManager:
         default_model: str,
         system_prompt: str,
         max_concurrent: int,
+        max_concurrent_members: int | None = None,
         budget: Budget | None = None,
         downgrade_model: str | None = None,
         compactor: Compactor | None = None,
@@ -69,6 +70,8 @@ class SessionManager:
             default_model: Model for threads with no override.
             system_prompt: System prompt for every session.
             max_concurrent: Cap on turns running at once across threads.
+            max_concurrent_members: Cap on squad members' turns running at once,
+                apart from ``max_concurrent``; None leaves members under it.
             budget: Spend budget, if any.
             downgrade_model: Cheaper model used when the budget runs low.
             compactor: Compacts long transcripts, if any.
@@ -90,6 +93,11 @@ class SessionManager:
         self._default_model = default_model
         self._system_prompt = system_prompt
         self._semaphore = asyncio.Semaphore(max_concurrent)
+        self._member_semaphore = (
+            None
+            if max_concurrent_members is None
+            else asyncio.Semaphore(max_concurrent_members)
+        )
         self._budget = budget
         self._downgrade_model = downgrade_model
         self._compactor = compactor
@@ -136,6 +144,7 @@ class SessionManager:
                 system_prompt=self._system_prompt,
                 history=history,
                 turn_semaphore=self._semaphore,
+                member_slot=partial(self._member_slot, thread_key),
                 budget=self._budget,
                 downgrade_model=self._downgrade_model,
                 compactor=self._compactor,
@@ -372,6 +381,16 @@ class SessionManager:
     async def grouped(self) -> set[str]:
         """List every thread that leads or belongs to a squad."""
         return await self._squads.grouped()
+
+    async def is_member(self, thread_key: str) -> bool:
+        """Tell whether a thread is a squad's member; its leader is not."""
+        return await self._squads.is_member(thread_key)
+
+    async def _member_slot(self, thread_key: str) -> asyncio.Semaphore | None:
+        """The cap a member's turns run under; None for any other thread."""
+        if self._member_semaphore is None or not await self.is_member(thread_key):
+            return None
+        return self._member_semaphore
 
     async def clear(self, thread_key: str) -> bool:
         """Wipe a thread's transcript, keeping its row.

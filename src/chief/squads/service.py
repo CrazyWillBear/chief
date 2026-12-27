@@ -5,19 +5,18 @@ through :class:`SquadService`, and every route that deletes a session passes
 :meth:`SquadService.deleting`, so a squad with members always has a leader.
 """
 
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
-from chief.squads.roster import check_free, find, free_name, squad_of
+from chief.squads.roster import check_free, find, free_name, key_in, made_by
 from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
 from chief.squads.text import (
-    WEB_PREFIX,
     SquadError,
+    SquadFullError,
     leader_choices,
     short_name,
     summary,
@@ -52,34 +51,18 @@ class SquadService(SquadView):
             tell: Delivers a new leader's first message.
             on_change: Called after each change is stored, with the lock free.
         """
-        super().__init__(store)
-        self._manager = manager
-        self._seats = Seats(manager, audience, primary, model_aliases)
-        self._tell = tell
         # Held across every check and its write. Never call ``manager.delete``
         # under it: that takes it again, through ``deleting``.
         self._lock = ChangeLock(on_change)
-
-    @asynccontextmanager
-    async def deleting(self, thread_key: str) -> AsyncIterator[None]:
-        """Hold squads still while a session is deleted.
-
-        Args:
-            thread_key: The session about to go.
-
-        Raises:
-            DeleteRefusedError: If it leads a squad that still has members.
-        """
-        async with self._lock:
-            squad = squad_of(await self._store.all(), thread_key)
-            if squad and squad.leader == thread_key and squad.members:
-                raise DeleteRefusedError(leader_choices(squad))
-            yield
+        super().__init__(store, self._lock)
+        self._manager = manager
+        self._seats = Seats(manager, audience, primary, model_aliases)
+        self._tell = tell
 
     async def create(
         self,
         name: str | None,
-        leader: str,
+        leader: str | None,
         *,
         channel: str | None = None,
         model: str | None = None,
@@ -90,6 +73,7 @@ class SquadService(SquadView):
         Args:
             name: Its name; None generates one.
             leader: The session to lead it; one that doesn't exist is created.
+                None makes a new web session named ``<name>-lead``.
             channel: Set when ``leader`` is the calling thread's own key: its
                 channel, used if the thread has no session row yet.
             model: A created leader's model.
@@ -104,7 +88,10 @@ class SquadService(SquadView):
         async with self._lock:
             squads = await self._store.all()
             name = free_name(squads, name)
-            seat = await self._seats.find(leader, model, effort, channel)
+            if leader is None:
+                seat = await self._seats.fresh(f"{name}-lead")
+            else:
+                seat = await self._seats.find(leader, model, effort, channel)
             check_free(squads, seat.thread_key)
             self._seats.check_leader(seat)
             await self._seats.fill(seat, model, effort)
@@ -117,6 +104,7 @@ class SquadService(SquadView):
         *,
         model: str | None = None,
         effort: str | None = None,
+        limit: int | None = None,
     ) -> Seat:
         """Add a session to a squad, creating it if it doesn't exist.
 
@@ -125,11 +113,13 @@ class SquadService(SquadView):
             who: The session's name or thread key.
             model: A created session's model.
             effort: A created session's reasoning effort.
+            limit: Most members the squad may have; None means no limit.
 
         Returns:
             The session that joined.
 
         Raises:
+            SquadFullError: If the squad already has ``limit`` members.
             SquadError: If there is no such squad or the session can't join.
         """
         async with self._lock:
@@ -141,6 +131,10 @@ class SquadService(SquadView):
                 problem := self._seats.member_problem(seat.thread_key, seat.channel)
             ) is not None:
                 raise SquadError(problem)
+            if limit is not None and len(found.members) >= limit:
+                raise SquadFullError(
+                    f"squad {found.name} is full: it has {limit} members"
+                )
             await self._seats.fill(seat, model, effort)
             await self._store.add_member(found.id, seat.thread_key, seat.made)
             return seat
@@ -160,10 +154,7 @@ class SquadService(SquadView):
         """
         async with self._lock:
             found = find(await self._store.all(), squad)
-            inside = (found.leader, *found.members)
-            key = who if who in inside else WEB_PREFIX + who
-            if key not in inside:
-                raise SquadError(f"{short_name(who)} is not in squad {found.name}")
+            key = key_in(found, who)
             if key == found.leader and found.members:
                 raise SquadError(
                     f"can't remove {short_name(key)}: {leader_choices(found)}"
@@ -239,12 +230,15 @@ class SquadService(SquadView):
         await self._tell(seat.channel, key, summary(changed, old))
         return LeaderChange(seat, old, stays)
 
-    async def delete(self, squad: str, *, sessions: bool = False) -> Deletion:
+    async def delete(
+        self, squad: str, *, sessions: bool = False, keep: str | None = None
+    ) -> Deletion:
         """Delete a squad; its sessions stay unless asked otherwise.
 
         Args:
             squad: The squad's name.
             sessions: Also delete the sessions in it that were created for it.
+            keep: A session to leave alone even if it was created for the squad.
 
         Returns:
             Which sessions went, and which could not be deleted.
@@ -255,8 +249,7 @@ class SquadService(SquadView):
         """
         async with self._lock:
             found = find(await self._store.all(), squad)
-            roles = {found.leader: found.leader_made, **found.members}
-            made = [key for key, is_made in roles.items() if is_made and sessions]
+            made = [key for key in made_by(found) if sessions and key != keep]
             if busy := [short_name(key) for key in made if self._busy(key)]:
                 raise SquadError(
                     f"{', '.join(busy)} still working; try again once idle"
@@ -266,6 +259,18 @@ class SquadService(SquadView):
         for key in made:
             (result.sessions if await self._delete(key) else result.kept).append(key)
         return result
+
+    def check_leader(self, thread_key: str, channel: str) -> None:
+        """Refuse a thread that can't lead a squad.
+
+        Args:
+            thread_key: The thread.
+            channel: Its channel.
+
+        Raises:
+            SquadError: If it is not an owner-only web or iMessage thread.
+        """
+        self._seats.check_leader(Seat(thread_key, channel, False))
 
     async def _delete(self, thread_key: str) -> bool:
         try:

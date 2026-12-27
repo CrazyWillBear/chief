@@ -230,6 +230,12 @@ class Config:
     # slot is held only while a subagent turn runs, never while it sits idle.
     subagents_max_concurrent: PositiveInt = 6
     subagents_idle_timeout_s: PositiveInt = 1800
+    # Squads: members per squad (going past it asks the owner); their turns'
+    # own cap, apart from max_concurrent_sessions; and the subagents a member
+    # may run through the shared pool (one member holds at most 3 of it).
+    squads_max_members: PositiveInt = 6
+    squads_max_concurrent: PositiveInt = 6
+    squads_max_subagents: PositiveInt = 6
     # Named subagent tool profiles (``tool_profile`` in an agent file or a
     # spawn); ``readonly`` is built in (chief.subagents.tool_filter).
     tool_profiles: dict[str, ToolProfile] = field(default_factory=dict)

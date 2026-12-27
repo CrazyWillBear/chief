@@ -541,9 +541,9 @@ pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
 `ToolFilterError` (the same check, `config.coerce_profiles.list_problem`,
 refuses a bad `tool_profiles` at boot).
 
-**`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`)
+**`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`)
 before consulting the filters**, so a subagent can never spawn further subagents,
-nor restart the daemon, even if its frontmatter names them. A restart
+restart the daemon or change a squad, even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
 For a subagent `send_msg` is always allowed, or a filtered agent could never
@@ -618,8 +618,9 @@ session was made for the squad.
 and replies, and any other surface calls the same service. Members are `web` threads
 other than the owner's primary one; a leader is an owner-only `web` or `imessage`
 thread (`seats.py`). A name that matches no session creates one, with an optional
-model and effort. Only an owner's message may change a squad: a schedule's or a
-peer's text can reach a command too, and gets `list` alone. `/squad new` ends with a
+model and effort. Only an owner's message may change a squad through `/squad`: a
+schedule's or a peer's text can reach a command too, and gets `list` alone. Agents
+change squads through the `squad` tool, described below. `/squad new` ends with a
 warning to expect more cards when no package's `covers` hook answers for the leader.
 
 **A squad with members always has a leader.** `SessionManager.delete` runs inside
@@ -666,3 +667,24 @@ tools are registered).
   it is what makes a message `lead`.
 - `seat(thread)`: the squad's name, leader and a `key` that survives a rename or a new
   leader and is never reused. Package hooks read it as `HookContext.squads.seat`.
+
+The `squad` tool (`squads/tools.py`; schema in `tool_spec.py`, owner cards in
+`cards.py`, the `members` report in `report.py`) runs the `/squad` actions for an
+agent. Any squad member or leader may call `members`. `create` needs a caller in no
+squad: with `lead_self` the caller leads the new squad; otherwise a new session leads
+it, gets the brief and runs its first turn, and the caller stays out of the squad.
+`add`, `remove` and `delete` need the caller to lead the squad, and the tool checks
+that, not the gate. `squad` is housekeeping and allowed outright, but four steps raise
+an owner card through the same `ask` path, and neither `approved` nor `"*"` skips
+them: passing `squads.max_members`, removing the last member, deleting the squad, and
+deleting the sessions made for it. Denying a card stops only that step, and a squad
+that changed while the owner decided is left as it is. Deleting a squad keeps the
+leader's own made session, and the reply says so. A stranger's message gets no turn,
+and a terminal or group session cannot lead.
+
+Three caps bound squads. `squads.max_members` is the most members a squad may have;
+the next one asks the owner. `squads.max_concurrent` caps member turns running at once
+across all members. A member's turn takes it in place of the global session cap, so
+the owner's turns never wait on it. `squads.max_subagents` caps member subagent turns
+running at once across all members, and one member holds at most `MEMBER_SUBAGENTS`
+(3) of them. No subagent is offered `squad`.

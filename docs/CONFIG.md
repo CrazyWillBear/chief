@@ -131,6 +131,9 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `stream.channel_defaults.<channel>` | `stream_channel_defaults` | `dict[str,StreamPolicy]` | `{imessage,web: rich}` | — |
 | `subagents.max_concurrent` | `subagents_max_concurrent` | positive `int` | `6` | — |
 | `subagents.idle_timeout_s` | `subagents_idle_timeout_s` | positive `int` | `1800` | — |
+| `squads.max_members` | `squads_max_members` | positive `int` | `6` | — |
+| `squads.max_concurrent` | `squads_max_concurrent` | positive `int` | `6` | — |
+| `squads.max_subagents` | `squads_max_subagents` | positive `int` | `6` | — |
 | `tool_profiles.<n>` | `tool_profiles` | `dict[str,ToolProfile]`: `{allow: [glob], deny: [glob]}` | `{}` | — |
 | `peers.loop_warn_count` | `peers_loop_warn_count` | positive `int` | `8` | — |
 | `peers.loop_window_s` | `peers_loop_window_s` | positive `int` | `600` | — |

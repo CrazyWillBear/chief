@@ -175,6 +175,7 @@ async def _build_agent_core(
         system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
         skills_reader=skills.prompt_lines,
         max_concurrent=config.max_concurrent_sessions,
+        max_concurrent_members=config.squads_max_concurrent,
         budget=budget,
         downgrade_model=config.models.get("downgrade"),
         compactor=build_compactor(config, provider),
@@ -335,7 +336,13 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
     squads = build_squads(
-        core, config, factory, peers.router, primary[1], model_aliases
+        core,
+        config,
+        factory,
+        peers.router,
+        primary[1],
+        model_aliases,
+        gate.approvals,
     )
     commands.register("squad", squads.handle)
     for package, name, handler in core.hooks.commands():

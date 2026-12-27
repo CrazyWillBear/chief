@@ -1,5 +1,7 @@
 """What squads are called and what sessions are told about theirs."""
 
+from collections.abc import Iterable
+
 from chief.hooks.runner import render_section
 from chief.persistence.session_files import nameable
 from chief.persistence.squads import Squad
@@ -15,6 +17,10 @@ _INTRO = "This session is in a squad, a team of sessions with one leader:"
 
 class SquadError(ValueError):
     """A squad change was refused; the message is for whoever asked."""
+
+
+class SquadFullError(SquadError):
+    """A squad is at its member limit, so a new member was refused."""
 
 
 def clean_name(name: str) -> str:
@@ -49,6 +55,15 @@ def short_name(thread_key: str) -> str:
         thread_key: The session's thread key.
     """
     return thread_key.removeprefix(WEB_PREFIX)
+
+
+def short_names(thread_keys: Iterable[str]) -> str:
+    """Name sessions for a reply or a card: their keys without ``web:``, comma-joined.
+
+    Args:
+        thread_keys: The sessions' thread keys.
+    """
+    return ", ".join(short_name(key) for key in thread_keys) or "none"
 
 
 def as_argument(name: str) -> str:

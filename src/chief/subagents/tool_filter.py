@@ -25,7 +25,7 @@ class ToolFilterError(ValueError):
     """An allow/deny conflict, an unknown profile, or a denied ``send_msg``."""
 
 
-SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update"})
+SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update", "squad"})
 
 
 class FilteredTools(FilteredDispatcher):

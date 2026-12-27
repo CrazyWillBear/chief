@@ -131,7 +131,7 @@ path the shell can write and then opens it must do the same, resolving with
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `schedule` / `session` /
-   `monitor`, the tools of the MCP server named `exa`
+   `monitor`, `squad`, the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
    threads that both reach only the owner (`peers.trust.between_owner_threads`;
@@ -141,6 +141,8 @@ path the shell can write and then opens it must do the same, resolving with
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
    gray. `data/sessions/` is not housekeeping either: an agent write there is
    judged, and a session's own files are on the floor (above). An unsandboxed shell is gated like any tool.
+   `squad` raises its own owner cards for the risky steps (SUBSYSTEMS.md, Squads),
+   and neither `approved` nor `"*"` skips them.
 5. **Approved** (`list:approved`, no hook) — `"*"` or an exact name in
    `approved` (neither covers a tool in `gate.always_scope`), or `CORE_APPROVED`: a hard-coded set, approved by core
    rather than by config: the MCP OAuth tools `server_login` and

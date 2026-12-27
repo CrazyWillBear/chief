@@ -103,6 +103,31 @@ class Seats:
         name = clean_name(short_name(who))
         return Seat(WEB_PREFIX + name, WEB_CHANNEL, created=True)
 
+    async def fresh(self, base: str) -> Seat:
+        """Plan a new web session under the first name nothing has yet.
+
+        Args:
+            base: The name to try first; ``-2``, ``-3``, ... follow it.
+
+        Returns:
+            A seat for a session that does not exist yet.
+
+        Raises:
+            SquadError: If a name can't be used.
+        """
+        name, number = clean_name(base), 1
+        candidate = name
+        while await self._taken(candidate):
+            number += 1
+            candidate = clean_name(f"{name}-{number}")
+        return Seat(WEB_PREFIX + candidate, WEB_CHANNEL, created=True)
+
+    async def _taken(self, name: str) -> bool:
+        for key in (name, WEB_PREFIX + name):
+            if await self._manager.channel(key) is not None:
+                return True
+        return False
+
     async def fill(self, seat: Seat, model: str | None, effort: str | None) -> None:
         """Make sure a seat's session exists, once every check has passed.
 

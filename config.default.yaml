@@ -260,6 +260,15 @@ subagents:
   max_concurrent: 6
   idle_timeout_s: 1800
 
+# Squads (`squad` tool). `max_members` is the most members a squad may have
+# before each extra one asks you; `max_concurrent` caps member turns running at
+# once, apart from max_concurrent_sessions; `max_subagents` caps the subagents
+# members run, at most 3 of them for any one member.
+# squads:
+#   max_members: 6
+#   max_concurrent: 6
+#   max_subagents: 6
+
 # Named subagent tool profiles, picked by `tool_profile` in an agent file or a
 # spawn_agent call. Globs match tool names; an empty `allow` means every tool,
 # then `deny` subtracts. `readonly` is built in (every tool flagged read-only;

@@ -200,7 +200,8 @@ class SquadCommand:
 
     async def _add(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
-        seat = await self._squads.add(squad, who, **parsed.values)
+        model, effort = parsed.values.get("model"), parsed.values.get("effort")
+        seat = await self._squads.add(squad, who, model=model, effort=effort)
         joined = f"{short_name(seat.thread_key)} joined squad {squad}"
         return joined + _created(seat.created)
 

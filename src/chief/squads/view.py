@@ -1,25 +1,56 @@
 """What squads mean for everyone else: who may type to, message or wipe whom.
 
-Reads only, and takes no lock. The dispatcher, the message router, the web page
-and the tools reach it through ``SessionManager.squads``.
+Reads only; the one lock it takes holds squads still while a session is deleted.
+The dispatcher, the message router, the web page and the tools reach it through
+``SessionManager.squads``.
 """
 
+from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+
+from chief.agent.squad_link import DeleteRefusedError
 from chief.hooks.context import SquadSeat
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads.roster import squad_of
-from chief.squads.text import inside_only, leader_only, prompt_block, wipe_refusal
+from chief.squads.text import (
+    inside_only,
+    leader_choices,
+    leader_only,
+    prompt_block,
+    wipe_refusal,
+)
 
 
 class SquadView:
     """Answers questions about the squads as they are stored now."""
 
-    def __init__(self, store: SquadStore) -> None:
+    def __init__(
+        self, store: SquadStore, lock: AbstractAsyncContextManager[None]
+    ) -> None:
         """Bind to the stored squads.
 
         Args:
             store: Holds the squads.
+            lock: The lock squad changes hold.
         """
         self._store = store
+        self._held = lock
+
+    @asynccontextmanager
+    async def deleting(self, thread_key: str) -> AsyncIterator[None]:
+        """Hold squads still while a session is deleted.
+
+        Args:
+            thread_key: The session about to go.
+
+        Raises:
+            DeleteRefusedError: If it leads a squad that still has members.
+        """
+        async with self._held:
+            squad = squad_of(await self._store.all(), thread_key)
+            if squad and squad.leader == thread_key and squad.members:
+                raise DeleteRefusedError(leader_choices(squad))
+            yield
 
     async def all(self) -> list[Squad]:
         """List every squad, oldest first."""
@@ -29,6 +60,14 @@ class SquadView:
         """List every thread that leads or belongs to a squad."""
         squads = await self._store.all()
         return {thread for s in squads for thread in (s.leader, *s.members)}
+
+    async def is_member(self, thread_key: str) -> bool:
+        """Tell whether a thread is a squad's member; its leader is not.
+
+        Args:
+            thread_key: The thread.
+        """
+        return thread_key in await self.leaders()
 
     async def leaders(self) -> dict[str, str]:
         """Map each member's thread to its leader's."""

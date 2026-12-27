@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from chief.persistence.squads import Squad
-from chief.squads.text import SquadError, clean_name, short_name
+from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
 
 
 def squad_of(squads: Sequence[Squad], thread_key: str) -> Squad | None:
@@ -16,6 +16,16 @@ def squad_of(squads: Sequence[Squad], thread_key: str) -> Squad | None:
     return next(
         (s for s in squads if thread_key == s.leader or thread_key in s.members), None
     )
+
+
+def made_by(squad: Squad) -> list[str]:
+    """The sessions in a squad that were created for it, leader first.
+
+    Args:
+        squad: The squad.
+    """
+    roles = {squad.leader: squad.leader_made, **squad.members}
+    return [key for key, is_made in roles.items() if is_made]
 
 
 def find(squads: Sequence[Squad], name: str) -> Squad:
@@ -36,6 +46,26 @@ def find(squads: Sequence[Squad], name: str) -> Squad:
             return squad
     known = ", ".join(squad.name for squad in squads) or "none"
     raise SquadError(f"no squad called {name!r} (squads: {known})")
+
+
+def key_in(squad: Squad, who: str) -> str:
+    """Find a session a squad leads or has as a member, by name or thread key.
+
+    Args:
+        squad: The squad.
+        who: The session's short name, or its thread key.
+
+    Returns:
+        The session's thread key.
+
+    Raises:
+        SquadError: If the session is not in the squad.
+    """
+    inside = (squad.leader, *squad.members)
+    key = who if who in inside else WEB_PREFIX + who
+    if key not in inside:
+        raise SquadError(f"{short_name(who)} is not in squad {squad.name}")
+    return key
 
 
 def check_free(squads: Sequence[Squad], thread_key: str) -> None:

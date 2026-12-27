@@ -857,6 +857,33 @@ def test_subagent_and_peer_values_must_be_positive_ints(
         load_config(path)
 
 
+def test_squad_defaults_and_yaml_override(tmp_path: Path) -> None:
+    default = load_config(tmp_path / "missing.yaml")
+    assert (
+        default.squads_max_members,
+        default.squads_max_concurrent,
+        default.squads_max_subagents,
+    ) == (6, 6, 6)
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "squads:\n  max_members: 2\n  max_concurrent: 3\n  max_subagents: 4\n"
+    )
+    config = load_config(path)
+    assert (
+        config.squads_max_members,
+        config.squads_max_concurrent,
+        config.squads_max_subagents,
+    ) == (2, 3, 4)
+
+
+@pytest.mark.parametrize("key", ["max_members", "max_concurrent", "max_subagents"])
+def test_squad_limits_must_be_positive(tmp_path: Path, key: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(f"squads:\n  {key}: 0\n")
+    with pytest.raises(ConfigError, match=f"{key}: .*greater than 0"):
+        load_config(path)
+
+
 def test_mode_flip_stays_inside_the_imessage_block(tmp_path: Path) -> None:
     """With no `mode:` under `imessage:`, a later block's `mode:` is untouched."""
     config = tmp_path / "config.yaml"
