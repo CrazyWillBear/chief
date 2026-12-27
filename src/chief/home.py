@@ -6,6 +6,7 @@ instance paths stay relative; only code-owned files are anchored to the
 checkout.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -27,6 +28,12 @@ _SEEDS = (
     ("core-skills", "skills"),
     ("core-classifiers", "classifiers"),
     ("core-agents", "agents"),
+)
+
+#: Core files no longer shipped: (source dir, instance dir, path under both).
+_RETIRED = (
+    # Replaced by the ``squads`` skill.
+    ("core-skills", "skills", "swarm/SKILL.md"),
 )
 
 
@@ -71,13 +78,14 @@ def seed_instance(
     code: Path,
     home: Path,
     packages: Collection[str] = (),
-    kept: list[tuple[str, Path]] | None = None,
+    kept: list[tuple[str, Path | None]] | None = None,
 ) -> list[str]:
     """Lay out the instance and copy in core's and the packages' classifiers.
 
     An existing file may be chief's own edit, so it is overwritten only when it
     is byte for byte an older version core shipped: nobody edited that, and it
-    goes on describing what core no longer does.
+    goes on describing what core no longer does. A core file core no longer
+    ships is removed the same way.
 
     Args:
         code: The checkout holding the source copies.
@@ -85,8 +93,10 @@ def seed_instance(
         packages: Bundled packages installed here; their ``classifiers/`` are
             seeded like core's.
         kept: Collects ``(instance-relative path, shipped copy)`` for each
-            package classifier left alone because it was edited; None skips
-            the report.
+            package classifier left alone because it was edited, and
+            ``(instance-relative path, None)`` for each retired core file left
+            alone for the same reason: "no longer shipped". None skips the
+            report.
 
     Returns:
         The instance-relative paths of the files copied.
@@ -100,7 +110,32 @@ def seed_instance(
         _seed_tree(
             code, home, f"packages/{name}/classifiers", "classifiers", seeded, kept
         )
+    for source_name, target_name, relative in _RETIRED:
+        _retire(code, home, source_name, target_name, relative, kept)
     return seeded
+
+
+def _retire(
+    code: Path,
+    home: Path,
+    source_name: str,
+    target_name: str,
+    relative: str,
+    kept: list[tuple[str, Path | None]] | None,
+) -> None:
+    """Remove an instance copy of a core file core no longer ships, if unedited."""
+    target = home / target_name / relative
+    if not target.is_file():
+        return
+    shipped_as = f"{target_name}/{relative}"
+    if not _shipped_before(code, target, f"{source_name}/{relative}", shipped_as):
+        if kept is not None:
+            kept.append((shipped_as, None))
+        return
+    target.unlink()
+    # The folder may hold the owner's own files; then it stays.
+    with contextlib.suppress(OSError):
+        target.parent.rmdir()
 
 
 def _seed_tree(
@@ -109,7 +144,7 @@ def _seed_tree(
     source_name: str,
     target_name: str,
     seeded: list[str],
-    kept: list[tuple[str, Path]] | None,
+    kept: list[tuple[str, Path | None]] | None,
 ) -> None:
     """Copy a checkout dir's files into the instance where missing or stale.
 
