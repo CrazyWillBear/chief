@@ -536,9 +536,7 @@ has, a turn ending means idle — it waits for a message, then continues; it end
 on `finish(result)` or `subagents.idle_timeout_s` (kill notice with task and
 last progress). Every ending reaches the parent through
 `SubagentPool._result` → the router's inject-or-wake, as a message headed
-`[message m-… from subagent <id> (<name>)]`. While that message is being saved
-the run can no longer be messaged, listed or cancelled, but a restart or a wiped
-parent still covers it (`SubagentRun.ending`). A turn holds one of
+`[message m-… from subagent <id> (<name>)]`. A turn holds one of
 `subagents.max_concurrent` slots only while it runs, never while idle.
 
 Orphans: `SessionManager.set_on_wipe` → `pool.cancel_children`, so any clear or
@@ -686,16 +684,6 @@ A member's call that a check trips on is held, with no card: the leader is told 
 ask the owner with the `squad` tool (`action=escalate`, in `tool.py`). Core allows that tool
 with no card, so an action that needs the owner must raise its own. See "Held calls" in
 [SECURITY.md](./SECURITY.md#approvals--approvalspy).
-
-
-**A leader hears when a member stops.** After each turn the dispatcher calls
-`StopNotices` (`notices.py`, attached by `set_on_stop`), which sends the leader one
-message from `chief`, saved as peer mail with the member's final text (cut at 2,000
-characters). It is owed only when the member has read the leader's mail since the
-leader last heard from it, and it is not sent while an outcome is queued or the member
-has unread mail. A stop with work still open (a card unanswered, a subagent running or
-its result not saved yet) says what it waits on; it is not the final report, which is
-`finished` or `error` and comes when that work clears.
 
 **Members are view-only, and a squad's edge is closed.** `SquadView` (`view.py`)
 answers both questions from the stored rows, and everything outside `squads/` asks it

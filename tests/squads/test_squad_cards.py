@@ -240,8 +240,6 @@ async def test_only_the_owner_answers_never_a_message_between_sessions(
 ) -> None:
     provider = carding()
     provider.route("from session", [text_turn("read"), text_turn("read")])
-    # The leader's turn on the stop notice the member's parked card sends it.
-    provider.route("from chief]", [text_turn("noted")])
     for thread, to in (("LEAD", "web:a"), ("OTHER", "web:lead")):
         provider.route(
             f"{thread}-GO",
@@ -257,11 +255,8 @@ async def test_only_the_owner_answers_never_a_message_between_sessions(
             ("web:other", "OTHER-GO", "web:lead"),
         ):
             await app.dispatcher.handle(Message("web", SYSTEM, thread, text))
-            # Past the member's stop notice, which the leader gets first.
             async with asyncio.timeout(5):
-                while not [
-                    m for m in await mail_in(app, to) if "yes 1" in m["content"]
-                ]:
+                while not await mail_in(app, to):
                     await asyncio.sleep(0.02)
             assert "yes 1" in (await mail_in(app, to))[-1]["content"]
         # Nor does the bare text, from anyone but the owner.

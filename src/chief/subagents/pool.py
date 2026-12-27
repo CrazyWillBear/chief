@@ -153,24 +153,16 @@ class SubagentPool:
         return await waiter
 
     def get(self, run_id: str) -> SubagentRun | None:
-        """Return the live run with this id, or None (also once it is ending)."""
-        run = self._runs.get(run_id)
-        return None if run is None or run.ending else run
+        """Return the live run with this id, or None."""
+        return self._runs.get(run_id)
 
-    def live(
-        self, parent: str | None = None, *, ending: bool = False
-    ) -> list[SubagentRun]:
+    def live(self, parent: str | None = None) -> list[SubagentRun]:
         """List live runs, oldest first.
 
         Args:
             parent: Thread key; only its children are listed when given.
-            ending: Also list runs that are over but whose report is not saved yet.
         """
-        return [
-            r
-            for r in self._runs.values()
-            if parent in (None, r.parent_key) and (ending or not r.ending)
-        ]
+        return [r for r in self._runs.values() if parent in (None, r.parent_key)]
 
     def describe(self, parent: str | None = None) -> str:
         """Render the ``/tasks`` / ``action=list`` listing of :meth:`live`.
@@ -189,7 +181,7 @@ class SubagentPool:
             run_id: Address of the run; an unknown id is ignored.
             text: The message text.
         """
-        run = self.get(run_id)
+        run = self._runs.get(run_id)
         if run is not None:
             run.inbox.append(user_message(text, sender="agent", injected=True))
             run.wake.set()
@@ -226,7 +218,7 @@ class SubagentPool:
             False when no such run is live, else True.
         """
         job = self._tasks.get(run_id)
-        run = self.get(run_id)
+        run = self._runs.get(run_id)
         if job is None or run is None:
             return False
         run.cancelled_by = by
@@ -240,7 +232,7 @@ class SubagentPool:
         Args:
             parent_key: Thread key of the wiped parent.
         """
-        for run in self.live(parent_key, ending=True):
+        for run in self.live(parent_key):
             self._audit.record(
                 "subagent_cancelled",
                 id=run.id,
@@ -274,9 +266,6 @@ class SubagentPool:
 
     async def _result(self, run: SubagentRun, text: str) -> None:
         """A run's ending (result, kill, timeout, failure) to its parent."""
-        # No longer live, so a cancel can't kill the save below; kept in ``_runs``
-        # until ``_forget``, so a restart mid-save still tells the parent.
-        run.ending = True
         if self._interrupt(run, text):
             return
         message = PeerMessage(new_id(), run.id, run.parent_key, text)

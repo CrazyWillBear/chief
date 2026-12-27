@@ -125,8 +125,6 @@ logger = logging.getLogger(__name__)
 WEB_CHANNEL = "web"
 PREVIEW_CHARS = 120
 COMPACT_NOTICE = "Compacting before getting back to you\u2026"
-# Told when a turn stops: its thread, the text it ended with, and whether it failed.
-TurnStopped = Callable[[str, str, bool], Awaitable[None]]
 
 
 @dataclass(eq=False)
@@ -189,7 +187,6 @@ class Dispatcher:
         self._adapters: dict[str, Adapter] = {}
         self._commands: CommandRunner | None = None
         self._owner_notice: Callable[[str], Awaitable[None]] | None = None
-        self._on_stop: TurnStopped | None = None
         self._inflight = inflight
         self._queued: list[_Queued] = []
         # Threads the boot is resuming: new messages wait behind the replay.
@@ -210,14 +207,6 @@ class Dispatcher:
             notify: Sends one notice to the owner's surfaces.
         """
         self._owner_notice = notify
-
-    def set_on_stop(self, notify: TurnStopped) -> None:
-        """Attach the hook told when a turn ends, to tell a squad's leader.
-
-        Args:
-            notify: Called with the thread, its final text and whether it failed.
-        """
-        self._on_stop = notify
 
     def register(self, adapter: Adapter) -> None:
         """Make an adapter reachable for outbound sends on its channel.
@@ -764,19 +753,20 @@ class Dispatcher:
             # A backend failure is the owner's to see (e.g. proxy down, bad
             # key): surface its message so it's actionable, not a dead end.
             logger.exception("turn failed for thread %s", tk)
-            await self._stopped(tk, f"error: {exc}", True)
             await self._reply(adapter, message, f"error: {exc}", quiet)
             return True
         except Exception:
             # Any other failure may carry internals — keep the generic text.
             logger.exception("turn failed for thread %s", tk)
-            generic = "error: something went wrong running that turn"
-            await self._stopped(tk, generic, True)
-            await self._reply(adapter, message, generic, quiet)
+            await self._reply(
+                adapter,
+                message,
+                "error: something went wrong running that turn",
+                quiet,
+            )
             return True
         if result is None:  # an earlier turn already took the outcomes or mail
             return False
-        await self._stopped(tk, result.text, False)
         if not quiet:
             if not result.silent:
                 await adapter.send(tk, result.text)
@@ -788,15 +778,6 @@ class Dispatcher:
         # The cockpit shows what happened instead of an empty bubble.
         self._turn_end(message, "(no reply sent)" if result.silent else result.text)
         return True
-
-    async def _stopped(self, thread_key: str, text: str, failed: bool) -> None:
-        if self._on_stop is None:
-            return
-        try:
-            await self._on_stop(thread_key, text, failed)
-        except Exception:
-            # The turn's own reply still goes out; only the leader's notice is lost.
-            logger.exception("could not report that %s stopped", thread_key)
 
     async def _reply(
         self, adapter: Adapter, message: Message, text: str, quiet: bool

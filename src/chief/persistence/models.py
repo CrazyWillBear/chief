@@ -57,8 +57,6 @@ class PeerMessageRow(Base):
     __tablename__ = "peer_messages"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    # A session's thread key or a subagent's run id. A stop notice from a squad
-    # member carries the member's key, plus " (<reason>)" while work is open.
     sender: Mapped[str] = mapped_column(String)
     recipient: Mapped[str] = mapped_column(String, index=True)
     # Rendered with its header, exactly as the recipient reads it.
