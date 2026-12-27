@@ -27,6 +27,7 @@ from chief.web.squad_routes import build_squad_routes
 
 logger = logging.getLogger(__name__)
 
+
 def build_squads(
     core: Core,
     config: Config,
