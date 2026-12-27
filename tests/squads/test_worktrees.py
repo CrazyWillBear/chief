@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import partial
@@ -163,6 +164,17 @@ async def test_the_prompt_names_the_worktree_and_the_leader_reads_the_note(
     assert "merge into dev" in await site.squads.block("web:lead")
     with pytest.raises(SquadError, match="500"):
         await site.squads.set_repo("site", None, "x" * 501)
+
+
+async def test_the_prompt_says_a_deleted_worktree_is_gone(site: Box) -> None:
+    for name in ("a", "lead"):
+        folder = await site.folder(f"web:{name}")
+        shutil.rmtree(folder)
+        block = " ".join((await site.squads.block(f"web:{name}")).split())
+        assert f"Your worktree {folder} is gone from disk" in block
+        assert "start there" not in block and "Commit your work" not in block
+        assert ("ask your leader" in block) == (name == "a")
+    assert "start there" in await site.squads.block("web:b")
 
 
 async def test_uncommitted_changes_are_reported_to_the_leader(site: Box) -> None:

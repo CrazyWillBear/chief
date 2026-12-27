@@ -13,7 +13,7 @@ from chief.persistence.finished import Finished
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.squads.changes import HeldSquads
-from chief.squads.prompt import prompt_block
+from chief.squads.prompt import prompt_block, worktree_folder
 from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
 from chief.squads.task_text import open_section
@@ -24,7 +24,6 @@ from chief.squads.text import (
     leader_only,
     wipe_refusal,
 )
-from chief.tools.nofollow import real_path
 
 
 class SquadView(HeldSquads):
@@ -157,11 +156,8 @@ class SquadView(HeldSquads):
         squad = squad_of(await self._store.all(), thread_key)
         if squad is None or thread_key not in squad.members:
             return None
-        if (made := squad.worktrees.get(thread_key)) is None:
-            return None
-        folder = Path(made.path)
-        # Any member's shell could swap in a link that leads somewhere else.
-        return folder if folder.is_dir() and real_path(folder) == folder else None
+        made = squad.worktrees.get(thread_key)
+        return worktree_folder(made) if made else None
 
     async def view_only(self, thread_key: str) -> str | None:
         """Say why the owner can't type to a thread.

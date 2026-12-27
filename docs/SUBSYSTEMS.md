@@ -779,7 +779,8 @@ tools are registered).
   Package hooks read it as `HookContext.squads.seat`.
 
 - `worktree(thread)`: the folder a member's shell starts in, or None (a leader, no repo,
-  or a folder that is gone or is now a symlink).
+  or a folder that is gone or is now a symlink). The prompt of a session whose folder is
+  gone says so.
 
 **A squad can have a git repo.** `/squad repo <squad> [path] [--land <note>]`, or the
 leader's `squad` `action=repo`, sets `squads.repo` and `squads.landing`, the note on how

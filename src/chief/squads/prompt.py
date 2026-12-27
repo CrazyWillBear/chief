@@ -1,9 +1,13 @@
 """The system-prompt section that tells a session about its squad."""
 
+from pathlib import Path
+
 from chief.hooks.runner import render_section
 from chief.persistence.squads import Squad
+from chief.persistence.worktrees import Worktree
 from chief.squads.shared import shared_dir
 from chief.squads.text import listed
+from chief.tools.nofollow import real_path
 
 _INTRO = "This session is in a squad, a team of sessions with one leader:"
 
@@ -64,12 +68,33 @@ def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
     return render_section("squad", _INTRO, f"{body}\n{tasks}" if tasks else body)
 
 
+def worktree_folder(made: Worktree) -> Path | None:
+    """Find a worktree's folder on disk.
+
+    Args:
+        made: The worktree as stored.
+
+    Returns:
+        The folder; None when it is gone or is now a symlink.
+    """
+    folder = Path(made.path)
+    # Any member's shell could swap in a link that leads somewhere else.
+    return folder if folder.is_dir() and real_path(folder) == folder else None
+
+
 def _work_lines(squad: Squad, thread_key: str) -> list[str]:
     """Tell a session where it works, and the leader how that work lands."""
     lines = [f"Repo: {squad.repo}"]
     leads = thread_key == squad.leader
     if (made := squad.worktrees.get(thread_key)) is None:
         lines.append("Your git worktree: none; do not work in the repo itself.")
+    elif worktree_folder(made) is None:
+        fix = (
+            "set the squad's repo again with squad action=repo path=..."
+            if leads
+            else "ask your leader to set the squad's repo again."
+        )
+        lines.append(f"Your worktree {made.path} is gone from disk; {fix}")
     elif leads:
         lines.append(
             f"Your git worktree: {made.path} (branch {made.branch}). Your shell does "
