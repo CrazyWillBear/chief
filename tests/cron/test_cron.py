@@ -162,6 +162,17 @@ async def test_fires_missed_while_asleep_or_down_are_not_made_up(rig: Rig) -> No
     assert await rig.tick(days=1) == ["cli:home"]
 
 
+async def test_a_new_schedule_never_inherits_a_deleted_ones_clock(rig: Rig) -> None:
+    rig.now = at(15, "08:00")
+    old = await rig.add(spec="0 0 1 1 *")
+    await rig.tick()
+    await rig.service.delete(old)
+    rig.now = at(15, "10:00")  # past today's 09:00
+    assert await rig.add(spec="0 9 * * *") == old  # sqlite reuses the id
+    assert await rig.tick() == []
+    assert await rig.tick(days=1) == ["cli:home"]
+
+
 async def test_quiet_hours_hold_a_prompt_to_their_end_but_not_a_command(
     rig: Rig,
 ) -> None:

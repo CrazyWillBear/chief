@@ -58,8 +58,9 @@ class CronService:
         self._run_command = run_command
         self._clear_session = clear_session
         self._task: asyncio.Task[None] | None = None
-        # Per-schedule anchor: last fire (or first sighting); next-fire is
-        # computed from here so restarts don't replay missed fires.
+        # Per-schedule anchor: last fire (or creation, or first sighting after a
+        # boot); next-fire is computed from here so restarts don't replay missed
+        # fires.
         self._anchor: dict[int, datetime] = {}
 
     def start(self) -> None:
@@ -117,6 +118,10 @@ class CronService:
                 fresh=fresh,
             )
             db.add(row)
+            await db.flush()
+            # sqlite hands a deleted schedule's id out again, and its clock would
+            # come along. Set before the commit, so no tick sees the row without.
+            self._anchor[row.id] = utcnow()
             await db.commit()
             return row.id
 
