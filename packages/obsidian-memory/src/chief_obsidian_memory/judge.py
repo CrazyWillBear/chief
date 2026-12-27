@@ -50,7 +50,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from chief.classifiers import Classifier
 from chief_obsidian_memory.clip import CHARS_PER_TOKEN, clip_chars, clip_tokens
-from chief_obsidian_memory.config import MemorySettings
+from chief_obsidian_memory.config import WAKE_SENDERS, MemorySettings
 from chief_obsidian_memory.retrieval import BOTH, KEYWORD, SEMANTIC
 
 if TYPE_CHECKING:
@@ -123,7 +123,7 @@ def turn_header(
     if sender == "owner":
         kind = "group chat" if is_group else "owner chat"
         who = "owner"
-    elif sender == "system":
+    elif sender in WAKE_SENDERS:
         group = is_group or (
             is_group is None and thread_key in settings.ambient_threads
         )

@@ -19,6 +19,9 @@ _TUPLE_KEYS = (
     "ambient_threads",
     "pinned_notes",
 )
+# ``TurnContext.sender`` of a turn nobody typed: a monitor or cron wake, or a
+# message from another of the owner's sessions.
+WAKE_SENDERS = ("system", "peer")
 _PACKAGE_NAME = "obsidian-memory"
 _DATA_ROOT = Path("data/hooks")
 

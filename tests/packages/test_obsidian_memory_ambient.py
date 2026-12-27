@@ -230,6 +230,7 @@ async def test_ambient_threads_gate_precedes_vault_access_and_cadence(
     for refused in (
         TurnContext("the roof leaks", [], "+15550100", "gc:1", "imessage"),
         TurnContext("the roof leaks", [], "system", "cron:x", None),
+        TurnContext("the roof leaks", [], "peer", "cron:x", None),
         TurnContext("the roof leaks", [], "+15550100", "gc:1", "imessage"),
     ):
         assert await recall(refused) is None
@@ -431,5 +432,6 @@ async def test_system_wake_recalls_only_on_an_allowlisted_thread(
     stranger = TurnContext("the roof leaks in the rain", [], "+1", "gc:1", "imessage")
     assert await recall(stranger) is None
     assert judge.calls == []
-    gc = TurnContext("the roof leaks in the rain", [], "system", "gc:1", "imessage")
-    assert await recall(gc) is not None
+    for sender in ("system", "peer"):
+        gc = TurnContext("the roof leaks in the rain", [], sender, "gc:1", "imessage")
+        assert await recall(gc) is not None, sender

@@ -1,6 +1,6 @@
 """Messages in flight, on disk, so a process death that kills one doesn't lose it.
 
-Every owner/system message is recorded the moment it reaches chief, by whoever
+Every message that runs a turn is recorded the moment it reaches chief, by whoever
 first holds it: the iMessage FIFO at enqueue (the cursor is already saved),
 the dispatcher at ``handle`` entry, an inject at the running turn's inbox. The
 record is flagged ``started`` once its user message is in the transcript, and

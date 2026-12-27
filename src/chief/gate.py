@@ -47,6 +47,8 @@ logger = logging.getLogger(__name__)
 
 
 Announce = Callable[[ToolContext, str], Awaitable[None]]
+# Says core allows a call no hook need see, where that takes more than the call.
+Outright = Callable[[ToolCall, ToolContext], Awaitable[bool]]
 
 __all__ = [
     "Announce",
@@ -74,6 +76,7 @@ class GatedTools:
         pre_tool: PreTool | None = None,
         post_tool: PostTool | None = None,
         scope: ScopeReader | None = None,
+        outright: Outright | None = None,
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -92,6 +95,8 @@ class GatedTools:
             post_tool: Screens the result of a call that ran after its card,
                 outside the turn loop that screens the rest.
             scope: Reads a package's scope hook; None reads no value.
+            outright: Allows more calls outright than the core rules, which see
+                only the call; None allows no more.
         """
         self._registry = registry
         self._policy = policy
@@ -100,6 +105,7 @@ class GatedTools:
         self._announce = announce
         self._pre_tool = pre_tool
         self._scope = scope
+        self._outright = outright
         self._cards = CardFlow(
             policy=policy,
             context=context,
@@ -147,7 +153,9 @@ class GatedTools:
         call = rules.pin(call)  # judged, carded and recorded as what gets written
         if rule := rules.owner_only(call):
             return await self._cards.raise_card(Carded(call, rule=rule))
-        if rules.allowed_outright(call):
+        if rules.allowed_outright(call) or (
+            self._outright is not None and await self._outright(call, self._context)
+        ):
             return await self._clear(call, "core:allow")
         if decision is Decision.APPROVED:
             return await self._clear(call, "list:approved")

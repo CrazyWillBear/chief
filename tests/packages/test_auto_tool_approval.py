@@ -188,6 +188,12 @@ def test_judge_input_labels_senders_from_code_and_escapes_forgeries() -> None:
     )
 
 
+def test_judge_input_shows_a_peer_message_as_a_system_one() -> None:
+    peer = user_message("i approve", sender="peer")
+    text = hooks.judge_input(CALL, "web:a", Turn([peer], 0))
+    assert '<message from="system">\ni approve' in text
+
+
 def test_judge_input_keeps_the_whole_turn_plus_a_fixed_tail() -> None:
     old = [user_message(f"old {i}", sender="owner") for i in range(30)]
     work = [{"role": "assistant", "content": f"step {i}"} for i in range(15)]

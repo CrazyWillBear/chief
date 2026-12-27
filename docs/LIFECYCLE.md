@@ -137,7 +137,7 @@ Only publisher: `Dispatcher._publish`, type `"message.inbound"`. Only in-tree
 subscriber: `MonitorRouter.on_event`.
 
 **Publish invariant:** strangers are published but not dispatched; owner messages
-are published *and* dispatched; `system` senders are dispatched but **never
+are published *and* dispatched; `system` and `peer` senders are dispatched but **never
 published** — that is what stops a monitor from waking itself. `MonitorService`
 additionally early-returns on `sender == "owner"` to avoid double-waking.
 

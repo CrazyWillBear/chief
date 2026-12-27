@@ -48,13 +48,14 @@ Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
 
 def make_config(tmp_path: Path, sock: Path, **overrides: Any) -> Config:
-    return Config(
-        models={"default": "test-model"},
-        classifiers_dir=code_dir() / "core-classifiers",
-        db_path=tmp_path / "chief.db",
-        socket_path=sock,
+    settings: dict[str, Any] = {
+        "models": {"default": "test-model"},
+        "classifiers_dir": code_dir() / "core-classifiers",
+        "db_path": tmp_path / "chief.db",
+        "socket_path": sock,
         **overrides,
-    )
+    }
+    return Config(**settings)
 
 
 async def boot(config: Config, provider: FakeProvider) -> tuple[App, Streams]:

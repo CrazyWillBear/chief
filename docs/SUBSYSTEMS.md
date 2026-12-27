@@ -563,6 +563,11 @@ eats any; `delete` drops it. A subagent's message or result to its parent takes 
 same path; a message *to* a subagent stays in memory, since the run does not
 survive a restart either.
 
+The stored sender is `peer` when the sending thread reaches only the owner, else
+`system` (a non-owner thread, whose text is also framed untrusted, or a subagent);
+a wake's own turn runs as `system` either way, since one may read both. Core allows
+the call outright when both threads reach only the owner (`between_owner_threads`).
+
 The envelope
 (`peers/envelope.py`) renders `[message m-<8 hex> from session <key> re m-…]`;
 keep that header stable, core skills key on it.

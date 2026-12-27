@@ -162,8 +162,9 @@ DISPLAY_ONLY_KEYS = ("reasoning",)
 # every other reader of stored content sees what was actually said.
 STAMP_KEY = "stamp"
 
-# Who a user message came from (``"owner"``, ``"system"`` for a wake, ``"agent"``
-# for a parent briefing its subagent), set by code at arrival so a reader that
+# Who a user message came from (``"owner"``, ``"system"`` for a wake, ``"peer"``
+# for another of the owner's sessions, ``"agent"`` for a parent briefing its
+# subagent), set by code at arrival so a reader that
 # must trust only the owner (a pre_tool hook) never has to parse text for it.
 # Stored only; a message without one predates the tag and is trusted by no one.
 SENDER_KEY = "sender"

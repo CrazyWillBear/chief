@@ -19,8 +19,19 @@ system. Three places mint it:
 Everything downstream trusts that string. If you add a channel, you are adding a
 fourth place that can mint owner trust — treat it accordingly.
 
-Three sender values matter (`dispatch.py`): `owner`, `system`, and anything else
-(a stranger).
+Four sender values matter (`adapters/base.py`, compared in `dispatch.py`). Code sets
+them, never message text, and only the first three run a turn:
+
+| Sender | Who | Published to the bus | Answers a card | Counts as the owner's approval |
+|---|---|---|---|---|
+| `owner` | the owner, on a surface that proves it (above) | yes | yes | yes |
+| `system` | chief's own wakes (monitor, cron, resume), a subagent's message to its parent, and a message from a session whose surface reaches a non-owner | no | no | no |
+| `peer` | another session whose surface reaches only the owner (`policy.owner_audience`) | no | no | no |
+| anything else | a stranger, by raw handle; never runs a turn | yes | no | no |
+
+`peer` means "not an outsider", not the owner's authority: its text may relay what
+that session read, and its section tags are escaped like any non-owner text. An
+iMessage handle spelled like one of the three names is stored as `handle:<name>`.
 
 ## The non-owner output rule — `policy.owner_audience` (PRD #308)
 
@@ -100,7 +111,9 @@ path the shell can write and then opens it must do the same, resolving with
    has no network and cannot write the floor), `schedule` / `session` /
    `monitor`, the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
-   renaming a server is a floor change), `send_msg` to an owner handle, and
+   renaming a server is a floor change), `send_msg` to an owner handle or between two
+   threads that both reach only the owner (`peers.router.between_owner_threads`;
+   never to a `sub:` target, whose messages extend a judged brief), and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A write anywhere else is
@@ -180,7 +193,8 @@ the `tool-approval` classifier answers ALLOW/DENY. What keeps it honest:
 - The judge sees user and assistant messages, never tool results, and labels
   each by its stored `sender` (`provider.base.SENDER_KEY`), set by code where
   the message arrives — owner turns and owner injections are `owner`, wakes and
-  peer injections `system`, subagent briefs `agent`. Every body is
+  messages from non-owner threads `system`, messages from the owner's other
+  sessions `peer` (shown to the judge as `system`), subagent briefs `agent`. Every body is
   HTML-escaped, so no text can forge an owner block. Only an `owner` block can
   approve; the owner overrules a DENY by saying so in chat. The one scoped
   exception: a subagent's brief is pinned atop its judge input and stands in
@@ -340,8 +354,8 @@ queues behind the very turn it would unblock.
 
 ## Strangers — `strangers.py`
 
-The stranger policy is binary and lives in the dispatcher: sender is neither
-owner nor system → log, publish, return. **A stranger never runs a turn** — no
+The stranger policy is binary and lives in the dispatcher: sender is not
+`owner`, `system` or `peer` → log, publish, return. **A stranger never runs a turn** — no
 model call, no tools, no cost. (What a stranger's words *can* reach — monitor
 wakes — passes the injection screen below.)
 
@@ -477,6 +491,10 @@ the scope rule and the untrusted frame above; all three stay.
 A peer message carries **no authority**: the receiver keeps exactly the authority
 its own session has, the header (`[message m-… from session X]`) only names the
 sender, and the turn it triggers is gated like any other turn of that session.
+That is why core lets the owner's own sessions message each other with no card or
+judge: the message, stored as `peer`, can approve nothing. A message from or to a
+non-owner thread is judged or carded (one to an owner handle excepted), and
+`spawn_agent` is gated as before, since the brief counts as the subagent's scope.
 Peer messages are **not re-screened** — untrusted content is screened where it
 first enters a session (monitor payloads, `shell`/`mcp_*` results, a subagent's
 own tool results), so a message is at most a relay of already-screened text.
@@ -986,7 +1004,7 @@ own reply for input.
    grant or refusal (step 9) adds its own `network:` one.
 7. **Announcement failure must never break a tool call.** Budget notices and the
    restart report are likewise best-effort.
-8. **`system` senders run turns but are never published to the bus** — otherwise
+8. **`system` and `peer` senders run turns but are never published to the bus** — otherwise
    monitors trigger themselves in a loop.
 9. **An unattended shell path is guarded exactly like the owner-driven one**, and
    a control card never renders attacker-shaped text unescaped.
