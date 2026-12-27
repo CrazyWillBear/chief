@@ -1,4 +1,4 @@
-"""Budget checks around a turn: the over-budget refusal and the post-turn settle.
+"""Budget checks around a turn: the over-budget refusal and the threshold notice.
 
 Kept out of :mod:`chief.agent.session` so the session stays under the file-length
 cap; both are pure functions over just the pieces they need.
@@ -74,24 +74,23 @@ class SpendStop:
 
 async def settle_budget(
     budget: Budget | None,
-    thread_key: str,
     result: TurnResult,
     before: BudgetStatus | None,
 ) -> TurnResult:
-    """Record the turn's cost and attach a threshold-crossing notice, if any.
+    """Attach a notice when the finished turn crossed a budget threshold.
+
+    The turn's cost was already recorded, call by call, as each call landed.
 
     Args:
-        budget: Spend budget; None skips recording.
-        thread_key: Thread the cost is charged to.
+        budget: Spend budget; None skips the check.
         result: The finished turn.
-        before: Budget status before the turn; None skips recording.
+        before: Budget status before the turn; None skips the check.
 
     Returns:
         ``result``, with a notice when the turn crossed a budget threshold.
     """
     if budget is None or before is None:
         return result
-    await budget.record(thread_key, result.usage.cost)
     after = await budget.status()
     if after.state is not before.state and after.state is not BudgetState.OK:
         notice = (

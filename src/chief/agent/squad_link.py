@@ -67,6 +67,18 @@ class SquadLink(Protocol):
         """Whether a thread is a member of a stopped squad (its leader is not)."""
         ...
 
+    async def charged_to(
+        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+    ) -> str | None:
+        """Name the squad a model call by this thread is charged to; None for none.
+
+        Args:
+            thread_key: The thread making the call.
+            woken_by: The senders of the mail that opened the turn; empty for a
+                typed turn.
+        """
+        ...
+
 
 class NoSquads:
     """The link before a squad service is attached: no thread is in a squad."""
@@ -113,3 +125,9 @@ class NoSquads:
     async def stopped(self, thread_key: str) -> bool:
         """Return that nothing is stopped."""
         return False
+
+    async def charged_to(
+        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+    ) -> str | None:
+        """Charge no squad."""
+        return None

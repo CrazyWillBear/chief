@@ -5,7 +5,7 @@ compaction, prompt assembly); splitting it would scatter one lifecycle.
 
 The system prompt is injected at call time rather than stored, so prompt
 edits apply to existing threads on the next turn. The budget is checked
-before each turn and recorded after.
+before each turn; each model call's cost is recorded as it lands.
 """
 
 import asyncio
@@ -20,7 +20,7 @@ from typing import Any
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import Inbox, Injected, OnInterim
-from chief.agent.loop import OnTool, OnToolResult, run_turn
+from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
@@ -43,7 +43,7 @@ from chief.hooks import (
 )
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
-from chief.provider.base import Provider, ToolCall, for_model
+from chief.provider.base import Provider, ToolCall, Usage, for_model
 from chief.provider.images import HOOK_KEY, INJECTED_KEY
 from chief.provider.markers import unstreamed
 from chief.tools import ToolDispatcher
@@ -58,6 +58,11 @@ COMPACT_BACKOFF_TURNS = 5
 async def never_stopped() -> bool:
     """Report that the thread's squad is not stopped (the default)."""
     return False
+
+
+async def never_charged(woken_by: frozenset[str]) -> str | None:
+    """Charge the thread's calls to no squad (the default)."""
+    return None
 
 
 def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
@@ -117,6 +122,7 @@ class Session:
         squad_reader: Callable[[], Awaitable[str]] | None = None,
         member_slot: Callable[[], Awaitable[asyncio.Semaphore | None]] | None = None,
         stopped: Callable[[], Awaitable[bool]] | None = None,
+        charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -132,7 +138,8 @@ class Session:
             system_prompt: Base system prompt, injected at call time.
             history: Loaded transcript; extended in place.
             turn_semaphore: Shared cap on turns running at once.
-            budget: Spend budget, checked before each turn and recorded after.
+            budget: Spend budget, checked before each turn; each model call's
+                cost is recorded as it lands.
             downgrade_model: Model used once the budget is exhausted; without
                 it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
@@ -166,6 +173,10 @@ class Session:
             stopped: Returns whether the thread's squad is stopped; a stopped
                 thread takes no model call until it is resumed. Checked before
                 each turn and before each model call.
+            charged_to: Returns the squad a model call is charged to, given the
+                senders of the mail that opened the turn; None charges none.
+                Asked at each call, so a session that joins or leaves is charged
+                from then on.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -174,6 +185,7 @@ class Session:
         self._clear_effort = clear_effort
         self._read_squad = squad_reader
         self._stopped = stopped or never_stopped
+        self._charged_to = charged_to or never_charged
         self.effort = effort
         self._provider = provider
         self._tools = tools
@@ -466,6 +478,7 @@ class Session:
                     await on_begin()
                 messages = opening()
                 mail = await self._inbox.take_mail()
+                woken_by = self._inbox.senders() if mail and mail_opens else frozenset()
                 if on_mail is not None:
                     for message in mail:
                         on_mail(message["content"])
@@ -484,6 +497,7 @@ class Session:
                     on_reasoning,
                     ticket,
                     is_group,
+                    woken_by,
                 )
             finally:
                 self.current_tool = None
@@ -524,6 +538,7 @@ class Session:
         on_reasoning: OnDelta | None,
         ticket: TurnTicket | None,
         is_group: bool | None,
+        woken_by: frozenset[str],
     ) -> TurnResult:
         # A stopped squad's member keeps its message for after /squad resume:
         # stored and marked read, no model call, no hooks or compaction.
@@ -606,7 +621,7 @@ class Session:
                 on_interim=on_interim,
                 on_reasoning=on_reasoning,
                 stop=stop,
-                on_usage=spend.on_usage,
+                on_usage=self._on_usage(spend, woken_by),
                 effort=self.effort,
                 undelivered=unstreamed(self._origin_channel),
             )
@@ -637,8 +652,19 @@ class Session:
                 self._hooks_timeout_seconds,
                 logger,
             )
-        result = await settle_budget(self._budget, self.thread_key, result, status)
+        result = await settle_budget(self._budget, result, status)
         return await self._settle_sampling(result)
+
+    def _on_usage(self, spend: SpendStop, woken_by: frozenset[str]) -> OnUsage:
+        """Count each model call as it lands: to the turn's stop, and the budget."""
+
+        async def on_usage(usage: Usage) -> None:
+            await spend.on_usage(usage)
+            if self._budget is not None:
+                charged = await self._charged_to(woken_by)
+                await self._budget.record(self.thread_key, usage.cost, charged)
+
+        return on_usage
 
     def _tool_started(self, inner: OnTool | None) -> OnTool:
         """Record the tool a call runs, then pass the call on."""

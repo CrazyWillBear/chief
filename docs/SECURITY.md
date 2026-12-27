@@ -675,8 +675,9 @@ ends its tool loop after the batch that uses up what the cycle had left; an
 empty reply becomes "stopped: the budget ran out mid-task". A turn that began
 already exhausted (so is on the downgrade model) is left to finish.
 
-Post-turn, `settle_budget` records cost and attaches a `notice` **only on a
-transition into a non-OK state** — so the owner is warned at the OK→WARN and
+Each model call's cost is recorded as it lands (`Session._on_usage`), so a
+turn that errors partway keeps the cost of the calls it made. Post-turn,
+`settle_budget` attaches a `notice` **only on a transition into a non-OK state** — so the owner is warned at the OK→WARN and
 WARN→EXHAUSTED edges, not every turn.
 
 Two real limits worth knowing:

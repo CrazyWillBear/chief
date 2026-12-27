@@ -8,6 +8,8 @@ from chief.persistence.squads import Squad
 from chief.squads.shared import shared_dir
 
 WEB_PREFIX = "web:"
+# The sender of chief's own notices, and of the mail a squad's tool sends.
+CHIEF_SENDER = "chief"
 CARD_WARNING = (
     "auto mode does not cover this squad, so expect more approval cards: install "
     "the auto-tool-approval package, or send /auto-mode-this-session on in its "
