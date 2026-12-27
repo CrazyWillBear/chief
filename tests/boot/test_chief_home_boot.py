@@ -135,11 +135,15 @@ JUDGE = "classifiers/tool-approval.md"
 SHIPPED_JUDGE = "packages/auto-tool-approval/classifiers/tool-approval.md"
 #: The judge before #426: ALLOW/DENY, and the last version that predates it.
 BEFORE_SCORED_JUDGE = "0a02900"
+SWARM = "skills/swarm/SKILL.md"
+SHIPPED_SWARM = "core-skills/swarm/SKILL.md"
+#: The last commit that still shipped the swarm skill, before squads replaced it.
+BEFORE_SQUADS = "376d558"
 
 
-def _judge_at(rev: str) -> bytes:
+def _file_at(rev: str, path: str = SHIPPED_JUDGE) -> bytes:
     shown = subprocess.run(
-        ["git", "show", f"{rev}:{SHIPPED_JUDGE}"],
+        ["git", "show", f"{rev}:{path}"],
         cwd=code_dir(),
         capture_output=True,
         check=False,
@@ -217,7 +221,7 @@ async def test_an_unedited_older_judge_is_replaced_at_boot(
     home = tmp_path / "home"
     _write(home / "data/installed.yaml", "auto-tool-approval:\n  source: bundled\n")
     (home / JUDGE).parent.mkdir(parents=True)
-    (home / JUDGE).write_bytes(_judge_at(BEFORE_SCORED_JUDGE))
+    (home / JUDGE).write_bytes(_file_at(BEFORE_SCORED_JUDGE))
 
     await _daemon_up(home, sock_path, tmp_path, monkeypatch)
 
@@ -240,7 +244,7 @@ async def test_no_registry_entry_leaves_an_old_judge_alone(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
-    old = _judge_at(BEFORE_SCORED_JUDGE)
+    old = _file_at(BEFORE_SCORED_JUDGE)
     (home / JUDGE).parent.mkdir(parents=True)
     (home / JUDGE).write_bytes(old)
 
@@ -269,6 +273,37 @@ async def test_an_edited_judge_is_kept_and_the_owner_told_once(
     assert told == [1, 1]
     assert (home / JUDGE).read_text() == "the owner's own threshold\n"
     assert (home / "data/stale-copies.json").is_file()
+
+
+async def test_an_unedited_swarm_skill_is_removed_at_boot_and_squads_seeded(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    (home / SWARM).parent.mkdir(parents=True)
+    (home / SWARM).write_bytes(_file_at(BEFORE_SQUADS, SHIPPED_SWARM))
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch)
+
+    assert not (home / SWARM).exists()
+    assert (home / "skills/squads/SKILL.md").is_file()
+
+
+async def test_an_edited_swarm_skill_is_kept_and_the_owner_told_once(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    _write(home / SWARM, "the owner's own swarm\n")
+    told: list[int] = []
+
+    async def count_notices(app: boot_app.App) -> None:
+        history = await app.store.load("web:main")
+        told.append(sum(f"no longer ships `{SWARM}`" in str(m) for m in history))
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)
+
+    assert told == [1, 1]
+    assert (home / SWARM).read_text() == "the owner's own swarm\n"
 
 
 async def test_an_owed_outcome_is_answered_before_the_stale_copy_notice(
