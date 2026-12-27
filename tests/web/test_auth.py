@@ -64,6 +64,9 @@ OPEN_ROUTES = {
     ("/app.css", "GET"),
     ("/app.js", "GET"),
     (CALLBACK_PATH, "GET"),
+    ("/theme.js", "GET"),
+    ("/lato-regular.woff2", "GET"),
+    ("/lato-bold.woff2", "GET"),
 }
 
 

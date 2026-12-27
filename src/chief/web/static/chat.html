@@ -1,12 +1,13 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Chief</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/app.css">
 </head><body>
 <div id="main">
   <nav id="buffers" aria-label="Chats">
     <div class="wordmark">Chief</div>
-    <button id="newbuf" type="button">
+    <button id="newbuf" class="box" type="button">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
       New chat</button>
     <ul id="buflist"></ul>
@@ -19,11 +20,15 @@
   <div id="scrim"></div>
   <section id="pane">
     <header id="topbar">
-      <button class="icon" id="menu" type="button" aria-label="Chats">
+      <button class="magnet" id="menu" type="button" aria-label="Chats">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>
       </button>
       <div class="heading"><h1 id="title"></h1><p id="model"></p></div>
-      <button class="icon" id="policy-btn" type="button" popovertarget="policy"
+      <button class="magnet" id="theme" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="orb"/><g class="rays"
+          ><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.28 5.28l1.42 1.42M17.3 17.3l1.42 1.42M5.28 18.72l1.42-1.42M17.3 6.7l1.42-1.42"/></g></svg>
+      </button>
+      <button class="magnet" id="policy-btn" type="button" popovertarget="policy"
         aria-label="Chat settings" title="Chat settings">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path
           d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle
@@ -45,7 +50,7 @@
       <label>Ask before messaging in someone else's chat
         <input type="checkbox" class="switch" id="pol-guard"></label>
       <p class="pol-foot"><span id="pol-src"></span>
-        <button id="pol-reset" type="button" hidden>Use the defaults</button></p>
+        <button id="pol-reset" class="link" type="button" hidden>Use the defaults</button></p>
     </div>
     <div id="scroll">
       <div id="log"></div>
@@ -54,7 +59,7 @@
       <div id="queued"></div>
     </div>
     <div id="dock">
-      <button id="jump" type="button" hidden>New messages below</button>
+      <button id="jump" class="box" type="button" hidden>New messages below</button>
       <div id="toast" role="status" aria-live="polite" hidden></div>
       <div id="readonly" hidden>You can read this group chat here, but not reply.
         Ask chief to message it for you.</div>
@@ -62,7 +67,7 @@
         <ul id="complete" hidden></ul>
         <textarea id="input" name="text" rows="1" aria-label="Message"
           placeholder="Message chief" autofocus></textarea>
-        <button id="sendbtn" type="submit" aria-label="Send" title="Send">
+        <button id="sendbtn" class="magnet" type="submit" aria-label="Send" title="Send">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path
             d="M10 16V4M5 9l5-5 5 5"/></svg></button>
       </form>
@@ -72,8 +77,8 @@
 </div>
 <dialog id="ask"><form method="dialog">
   <h2 id="ask-title"></h2><p id="ask-body"></p>
-  <div class="row"><button value="">Cancel</button>
-    <button value="ok" class="primary" id="ask-ok"></button></div>
+  <div class="row"><button class="box" value="">Cancel</button>
+    <button value="ok" class="box on" id="ask-ok"></button></div>
 </form></dialog>
 <script src="/app.js"></script>
 </body></html>

@@ -77,7 +77,7 @@ function showEmpty(){
   const box = make("div", "empty");
   box.append(make("h2", null, "What do you need?"));
   STARTERS.forEach((text) => {
-    const b = make("button", null, text); b.type = "button";
+    const b = make("button", "box", text); b.type = "button";
     b.onclick = () => { input.value = text; fitInput(); input.focus(); };
     box.append(b);
   });
@@ -166,6 +166,25 @@ async function posture(){
   const t = await getText("/posture"); if (t == null) return;
   el("posture").hidden = t === "ok"; el("posture").textContent = t;
 }
+
+/* ---- theme: the moon morphs into the sun (both are four cubic segments) ---- */
+const MOON = "M20.97 12.79C20.30 20.40 11.04 23.77 5.64 18.36C0.23 12.96 3.60 3.70 " +
+  "11.21 3.03C9.15 5.79 9.44 9.66 11.89 12.11C14.34 14.56 18.21 14.85 21.00 12.79Z";
+const SUN = "M16.98 12.44C16.61 16.67 11.47 18.54 8.46 15.53C5.46 12.53 7.33 7.39 " +
+  "11.57 7.02C13.04 6.89 14.49 7.42 15.54 8.47C16.58 9.51 17.11 10.96 16.98 12.44Z";
+function showTheme(){
+  const dark = document.documentElement.dataset.theme === "dark", b = el("theme");
+  b.querySelector(".orb").setAttribute("d", dark ? SUN : MOON);
+  b.title = dark ? "Switch to light mode" : "Switch to dark mode";
+  b.setAttribute("aria-label", b.title);
+}
+el("theme").onclick = () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; showTheme();
+  try { localStorage.setItem("theme", root.dataset.theme); }
+  catch { /* storage blocked: the choice just won't persist */ }
+};
+showTheme();
 
 /* ---- boot: deferred so every script part's top level has run ---- */
 queueMicrotask(async () => {

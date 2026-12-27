@@ -1,33 +1,41 @@
 
 const CHANNEL_NAMES = {imessage: "iMessage", cli: "Terminal"};
 
+/* rows are kept and updated in place: a replaced or moved one would lose its
+   focus and cut its ripple off */
+const rowOf = {};  /* thread -> its <li> */
+
+function chatRow(thread){
+  const li = make("li"), open = make("button", "box open"); open.type = "button";
+  open.append(span("name"), span("when"), span("snippet"), span("sr"));
+  open.onclick = () => switchTo(li.dataset.thread);
+  const x = make("button", "kill", "\u00d7"); x.type = "button";
+  x.onclick = () => delBuf(li.dataset.thread);
+  li.dataset.thread = thread; li.append(open, x); return li;
+}
+
 function renderBuffers(){
-  const focused = document.activeElement?.closest?.("#buflist li")?.dataset.thread;
   const rows = state.sessions.map((s) => {
-    const title = threadTitle(s.thread), li = make("li");
-    li.dataset.thread = s.thread;
-    li.classList.toggle("unread", unread.has(s.thread));
-    const open = make("button", "open"); open.type = "button"; open.title = title;
-    if (s.thread === state.current) open.setAttribute("aria-current", "true");
-    const snip = snippets[s.thread];
+    const li = rowOf[s.thread] ||= chatRow(s.thread), [open, x] = li.children;
+    const title = threadTitle(s.thread), here = s.thread === state.current;
+    const snip = snippets[s.thread], isNew = unread.has(s.thread);
     const sub = snip ? plainSnippet(snip)
       : s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
-    open.append(span("name", title),
-      span("when", s.draft ? "" : ago(s.last, Date.now())), span("snippet", sub));
-    if (unread.has(s.thread)) open.append(span("sr", "New messages"));
-    open.onclick = () => switchTo(s.thread);
-    li.append(open);
-    if (deletable(s) && !s.draft){
-      const x = make("button", "kill", "\u00d7");
-      x.type = "button"; x.title = "Delete " + title;
-      x.setAttribute("aria-label", x.title);
-      x.onclick = () => delBuf(s.thread);
-      li.append(x);
-    }
+    li.classList.toggle("unread", isNew); open.classList.toggle("on", here);
+    if (here) open.setAttribute("aria-current", "true");
+    else open.removeAttribute("aria-current");
+    open.title = title;
+    [title, s.draft ? "" : ago(s.last, Date.now()), sub, isNew ? "New messages" : ""]
+      .forEach((text, i) => { open.children[i].textContent = text; });
+    x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
+    x.setAttribute("aria-label", x.title);
     return li;
   });
-  el("buflist").replaceChildren(...rows);
-  if (focused) rows.find((r) => r.dataset.thread === focused)?.firstChild.focus();
+  const list = el("buflist");
+  [...list.children].filter((li) => !rows.includes(li)).forEach((li) => {
+    li.remove(); delete rowOf[li.dataset.thread];
+  });
+  if (rows.some((li, i) => list.children[i] !== li)) list.replaceChildren(...rows);
 }
 
 async function delBuf(tk){
@@ -64,6 +72,8 @@ el("newbuf").onclick = () => {
 function nameDraft(text){
   const s = sessionOf(state.current); if (!s?.draft) return state.current;
   s.thread = chatKey(text, state.sessions.map((x) => x.thread));
+  const li = rowOf[DRAFT]; delete rowOf[DRAFT];
+  if (li){ li.dataset.thread = s.thread; rowOf[s.thread] = li; }
   s.draft = false; s.last = new Date().toISOString();
   switchTo(s.thread); return s.thread;
 }

@@ -1019,9 +1019,14 @@ async def test_assets_are_served(web: WebParts) -> None:
     client, *_ = web
     css = await client.get("/app.css")
     assert css.headers["content-type"].startswith("text/css")
-    assert "--accent" in css.text
+    assert "--ink" in css.text
     js = await client.get("/app.js")
     assert "javascript" in js.headers["content-type"]
     assert "EventSource" in js.text
     assert "/approve" in js.text
     assert "addApproval" in js.text
+    # The login page needs these too, so they are served without a session.
+    assert "dataset.theme" in (await client.get("/theme.js")).text
+    font = await client.get("/lato-bold.woff2")
+    assert font.content.startswith(b"wOF2")
+    assert "url(/lato-bold.woff2)" in css.text

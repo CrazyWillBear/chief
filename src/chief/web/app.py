@@ -22,7 +22,7 @@ from chief.monitors.service import MonitorService
 from chief.persistence.store import MessageStore
 from chief.policy import StreamPolicy, guard_audience
 from chief.web.adapter import WebAdapter
-from chief.web.assets import CHAT_PAGE, LOGIN_PAGE, SCRIPT, STYLES
+from chief.web.assets import CHAT_PAGE, FONTS, LOGIN_PAGE, SCRIPT, STYLES, THEME_SCRIPT
 from chief.web.auth import COOKIE_NAME, Auth
 from chief.web.live import build_live_routes
 from chief.web.oauth_routes import build_oauth_routes
@@ -149,6 +149,16 @@ def build_web_app(
     async def app_js(request: Request) -> Response:
         return Response(SCRIPT, media_type="application/javascript")
 
+    async def theme_js(request: Request) -> Response:
+        return Response(THEME_SCRIPT, media_type="application/javascript")
+
+    async def font(request: Request) -> Response:
+        return Response(
+            FONTS[request.url.path.removeprefix("/")],
+            media_type="font/woff2",
+            headers={"cache-control": "max-age=604800"},
+        )
+
     return Starlette(
         routes=[
             Route("/", index),
@@ -169,5 +179,7 @@ def build_web_app(
             *(build_oauth_routes(oauth) if oauth is not None else []),
             Route("/app.css", app_css),
             Route("/app.js", app_js),
+            Route("/theme.js", theme_js),
+            *(Route(f"/{name}", font) for name in FONTS),
         ]
     )
