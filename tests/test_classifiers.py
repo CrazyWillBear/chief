@@ -463,7 +463,10 @@ async def test_check_asks_every_question_in_one_request(
     client, bodies = typesafe_stub(_scores(**scores))
     provider = FakeProvider([])
     classifier = Classifier(provider, registry, "m", typesafe=client)
-    assert _names(await classifier.check("risks", "the call")) == tripped
+    checked = await classifier.check("risks", "the call")
+    assert _names(checked.tripped) == tripped
+    assert checked.scores == scores
+    assert [c.name for c in checked.checks] == ["leak", "spend"]
     [body] = bodies
     assert body["state"] == {"text": "the call"}
     assert body["questions"] == {
@@ -481,8 +484,10 @@ async def test_check_falls_back_to_one_model_turn(tmp_path: Path, answers: Any) 
     client, _ = typesafe_stub(lambda state, qs: answers)
     provider = FakeProvider([text_turn("spend"), text_turn("NONE")])
     classifier = Classifier(provider, registry, "m", typesafe=client)
-    assert _names(await classifier.check("risks", "x", model="judge")) == ["spend"]
-    assert await classifier.check("risks", "x") == ()
+    checked = await classifier.check("risks", "x", model="judge")
+    assert _names(checked.tripped) == ["spend"]
+    checked = await classifier.check("risks", "x")
+    assert checked.tripped == () and checked.scores is None
     assert provider.models == ["judge", "m"]
     system = provider.calls[0][0]["content"]
     assert "The shared guide." in system and "leak: Does it leak?" in system

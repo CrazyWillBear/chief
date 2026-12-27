@@ -4,7 +4,8 @@ The sandboxed shell runs ungated, so whatever could widen what runs unasked
 (safety settings, the audit trail, code the daemon runs outside the sandbox) or
 forge who said what (the database, the in-flight record) is read-only to it
 (:func:`prepare_read_only`), and a file-tool write to the same paths is on the
-gate's floor (:func:`core_rules`).
+gate's floor (:func:`core_rules`). What holds private text is hidden from the
+shell and the file tools altogether (:func:`prepare_hidden`).
 """
 
 import logging
@@ -17,6 +18,7 @@ from chief.audit import AUDIT_NAME
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.contacts import CONTACTS_NAME
+from chief.decision_records import DECISIONS_DIR
 from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, save_approved
 from chief.home import code_dir
@@ -91,6 +93,22 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     else:
         logger.warning("%s is missing; the shell can create it", config_path)
     return tuple(paths)
+
+
+def prepare_hidden(root: Path) -> tuple[Path, ...]:
+    """Make what neither the shell nor the file tools may read or write.
+
+    Args:
+        root: The instance dir.
+
+    Returns:
+        auto mode's decision records folder, closed to other users.
+    """
+    # Made now: only an existing folder can be masked.
+    records = root / DECISIONS_DIR
+    records.mkdir(mode=0o700, parents=True, exist_ok=True)
+    records.chmod(0o700)
+    return (records,)
 
 
 def _unsandboxed_code(config: Config, root: Path) -> list[Path]:

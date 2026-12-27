@@ -9,6 +9,7 @@ import pytest
 from chief import instance_git, instance_repo
 from chief.boot.walls import prepare_read_only
 from chief.config import Config
+from chief.decision_records import DECISIONS_DIR
 from chief.gitrun import run_git
 from chief.home import code_dir
 from chief.instance_git import InstanceHistory
@@ -46,6 +47,17 @@ async def test_ensure_creates_repo_and_one_baseline(
     assert count(tmp_path) == 1
     await history.ensure()
     assert count(tmp_path) == 1
+
+
+async def test_auto_modes_decision_records_are_never_committed(
+    tmp_path: Path, history: InstanceHistory
+) -> None:
+    write(tmp_path, f"{DECISIONS_DIR}/one.json", "what was said")
+    write(tmp_path, "data/hooks/auto-tool-approval/modes.json")
+    await history.commit_turn("t", "one")
+    tracked = git(tmp_path, "ls-files").splitlines()
+    assert "data/hooks/auto-tool-approval/modes.json" in tracked
+    assert not any(name.startswith(DECISIONS_DIR) for name in tracked)
 
 
 async def test_ensure_appends_to_an_existing_exclude_file(tmp_path: Path) -> None:

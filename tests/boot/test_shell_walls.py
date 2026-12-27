@@ -1,13 +1,15 @@
 """Which paths boot hands the shell sandbox as read-only."""
 
 import logging
+import stat
 from pathlib import Path
 
 import pytest
 
-from chief.boot.walls import core_rules, prepare_read_only
+from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
+from chief.decision_records import DECISIONS_DIR
 from chief.home import code_dir
 from chief.persistence.session_files import SESSIONS_DIR
 
@@ -189,3 +191,14 @@ def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
     assert rules.owner_handles == {"15551234567"}
     assert rules.always_ask == {"vault_rotate"}
     assert rules.shell_offline
+
+
+def test_prepare_hidden_makes_the_decision_records_folder_private(
+    tmp_path: Path,
+) -> None:
+    records = tmp_path / DECISIONS_DIR
+    records.mkdir(parents=True, mode=0o755)
+    assert prepare_hidden(tmp_path) == (records,)
+    assert stat.S_IMODE(records.stat().st_mode) == 0o700
+    assert prepare_hidden(tmp_path / "new") == (tmp_path / "new" / DECISIONS_DIR,)
+    assert (tmp_path / "new" / DECISIONS_DIR).is_dir()

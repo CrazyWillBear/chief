@@ -19,6 +19,9 @@ The classifier sees user and assistant messages, never tool results: those are
 the text an attacker writes. A call too long to show whole gets a card. Every
 block's ``from`` label comes from the message's stored sender (``SENDER_KEY``),
 and every body is HTML-escaped, so no text can forge an owner block.
+
+Each judged call is recorded for a week (``chief.decision_records``), which
+``report_decisions.py`` reads.
 """
 
 import html
@@ -27,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from chief.classifiers import ClassifierError
+from chief.decision_records import DECISIONS_DIR, DecisionRecords
 from chief.hooks import HookContext, PackageHookRegistrar, Ruling, Verdict
 from chief.hooks.pretool import Turn
 from chief.provider.base import SENDER_KEY, ToolCall
@@ -208,6 +212,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     """
     modes = Modes(context.data_dir / "modes.json")
     model = context.models.get("approval")
+    records = DecisionRecords(context.data_dir / Path(DECISIONS_DIR).name)
 
     @hooks.pre_tool
     async def judge(
@@ -217,18 +222,19 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
             return None
         if not judgeable(call):
             return Ruling(Verdict.ASK, TOO_LONG)
+        text = judge_input(call, tool_context.thread_key, turn)
+        checked = None
         try:
-            tripped = await context.classifier.check(
-                CLASSIFIER,
-                judge_input(call, tool_context.thread_key, turn),
-                model=model,
-            )
+            checked = await context.classifier.check(CLASSIFIER, text, model=model)
         except ClassifierError:
             context.logger.warning("tool-approval judge failed; asking the owner")
             return Ruling(Verdict.ASK, JUDGE_FAILED)
-        if not tripped:
+        finally:
+            # A judge that timed out or raised is recorded too.
+            records.add(call, tool_context, text, checked)
+        if not checked.tripped:
             return Verdict.ALLOW
-        reasons = "; ".join(f"{check.name}: {check.reason}" for check in tripped)
+        reasons = "; ".join(f"{c.name}: {c.reason}" for c in checked.tripped)
         return Ruling(Verdict.ASK, reasons)
 
     @hooks.command("auto-mode")
