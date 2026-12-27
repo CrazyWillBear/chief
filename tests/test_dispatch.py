@@ -37,7 +37,7 @@ from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.restart.test_inflight import boot
 
 
@@ -997,3 +997,51 @@ async def test_wake_owed_does_not_recreate_a_deleted_thread(
 
     assert provider.calls == []
     assert await store.channel("cli:gone") is None
+
+
+async def test_a_posted_notice_is_recorded_and_sent(store: MessageStore) -> None:
+    web = CapturingAdapter("web")
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store))
+    dispatcher.register(web)
+
+    assert await dispatcher.post_notice("web", "web:main", "hello") is True
+
+    assert web.sent == [("web:main", "hello")]
+    assert [m["content"] for m in await store.load("web:main")] == ["hello"]
+
+
+async def test_a_posted_notice_waits_while_a_tool_call_is_unanswered(
+    store: MessageStore,
+) -> None:
+    call = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "x", "arguments": "{}"},
+    }
+    manager = make_manager(FakeProvider([]), store)
+    await manager.get_or_create("web:main", "web")
+    await store.append(
+        "web:main", [{"role": "assistant", "content": "", "tool_calls": [call]}]
+    )
+    web = CapturingAdapter("web")
+    dispatcher = Dispatcher(manager)
+    dispatcher.register(web)
+
+    assert await dispatcher.post_notice("web", "web:main", "hello") is False
+    assert web.sent == []
+
+
+async def test_a_posted_notice_whose_live_send_fails_is_still_recorded(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = CapturingAdapter("web")
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store))
+    dispatcher.register(web)
+
+    async def down(thread_key: str, text: str) -> None:
+        raise OSError("adapter down")
+
+    monkeypatch.setattr(web, "send", down)
+
+    assert await dispatcher.post_notice("web", "web:main", "hello") is True
+    assert [m["content"] for m in await store.load("web:main")] == ["hello"]
