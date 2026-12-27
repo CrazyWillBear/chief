@@ -34,3 +34,11 @@ risk, lower it to be asked more; the next call uses it, with no restart. The fil
 is a floor path, so chief's edits to it always raise a card. A malformed `checks`
 list cards every call until it is fixed. Thresholds only apply with a TypeSafe
 key; without one a model names the risks outright.
+
+To see how the checks score, the owner runs this in a terminal, from the
+instance directory (chief's own shell cannot read the key; one TypeSafe request
+per example; exits 1 when an example disagrees with its label):
+
+    uv run --project "$CHIEF_CODE" python <pkg>/score_examples.py --classifiers classifiers
+
+`<pkg>/examples.yaml` holds the made-up, labelled calls it scores.
