@@ -125,6 +125,9 @@ async def test_the_daemon_boots_from_chief_home(
     assert checked == [(code_dir(), home / "data/update_status.json")]
 
 
+#: The real functions, captured before any test patches them: a test may boot twice.
+_REAL_BUILD_APP = boot_app.build_app
+_REAL_RESUME = entrypoint.resume_messages
 JUDGE = "classifiers/tool-approval.md"
 SHIPPED_JUDGE = "packages/auto-tool-approval/classifiers/tool-approval.md"
 #: The judge before #426: ALLOW/DENY, and the last version that predates it.
@@ -167,10 +170,9 @@ async def _daemon_up(
     _write(home / "secrets/web_password", "from-the-instance\n")
     provider = FakeProvider([])
     booted: list[boot_app.App] = []
-    build = boot_app.build_app
 
     async def build_with_fake(config: Any) -> boot_app.App:
-        booted.append(await build(config, provider=provider))
+        booted.append(await _REAL_BUILD_APP(config, provider=provider))
         return booted[-1]
 
     monkeypatch.setattr(boot_app, "build_app", build_with_fake)
@@ -181,11 +183,10 @@ async def _daemon_up(
     monkeypatch.setattr(entrypoint, "old_layout_note", lambda repo_dir: None)
     monkeypatch.setattr(AppStatus, "should_exit", False)
     ready = asyncio.Event()
-    resume = entrypoint.resume_messages
 
     async def resume_then_ready(app: boot_app.App, plan: Any) -> Any:
         ready.set()
-        return await resume(app, plan)
+        return await _REAL_RESUME(app, plan)
 
     monkeypatch.setattr(entrypoint, "resume_messages", resume_then_ready)
 
@@ -242,3 +243,23 @@ async def test_no_registry_entry_leaves_an_old_judge_alone(
     await _daemon_up(home, sock_path, tmp_path, monkeypatch)
 
     assert (home / JUDGE).read_bytes() == old
+
+
+async def test_an_edited_judge_is_kept_and_the_owner_told_once(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    _write(home / "data/installed.yaml", "auto-tool-approval:\n  source: bundled\n")
+    _write(home / JUDGE, "the owner's own threshold\n")
+    told: list[int] = []
+
+    async def count_notices(app: boot_app.App) -> None:
+        history = await app.store.load("web:main")
+        told.append(sum(f"`{JUDGE}` has your edits" in str(m) for m in history))
+
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)
+    await _daemon_up(home, sock_path, tmp_path, monkeypatch, count_notices)
+
+    assert told == [1, 1]
+    assert (home / JUDGE).read_text() == "the owner's own threshold\n"
+    assert (home / "data/stale-copies.json").is_file()

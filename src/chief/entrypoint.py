@@ -25,6 +25,7 @@ from chief.restart.controller import restart_daemon
 from chief.restart.inflight import INFLIGHT_FILE
 from chief.restart.notice import take_restart_notice
 from chief.restart.resume import Resume, resume_interrupted, resume_plan
+from chief.stale_copies import report_stale_copies
 from chief.subagents.notices import take_notices
 
 if TYPE_CHECKING:  # the runtime import is lazy, inside amain.
@@ -208,6 +209,7 @@ async def amain() -> None:
     # Held on to until shutdown.
     packing = accept_boot(app, instance_dir)  # noqa: F841
     await report_restart(app, instance_dir)
+    await report_stale_copies(app, config.db_path.parent, kept)
     await deliver_subagent_notices(app, config.db_path.parent)
     logger.info("chief up — socket at %s", config.socket_path)
 
