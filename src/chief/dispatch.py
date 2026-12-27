@@ -42,9 +42,10 @@ Non-owner output rule (PRD #308): a turn in a thread whose surface reaches a
 non-owner (``audience`` says no) is *quiet* — no deltas, final text, notice,
 error or command reply reaches that adapter, whoever triggered the turn (a
 peer, monitor, cron, or the owner typing from the web); its notice goes to the
-owner's surfaces instead (``set_owner_notice``). The hub frames still
-fire, so the cockpit (always the owner) sees the turn. And only an owner's
-message ever answers an approval card.
+owner's surfaces instead (``set_owner_notice``), except a compaction notice,
+which only the cockpit tap gets. The hub frames still fire, so the cockpit
+(always the owner) sees the turn. And only an owner's message ever answers an
+approval card.
 
 On the owner's own iMessage threads the model's words are not sent either: only
 its ``text_owner`` calls reach the phone. Their frames say ``unsent``. What chief
@@ -785,7 +786,12 @@ class Dispatcher:
                 self.tapped(tk, frame)
 
         async def on_compact() -> None:
-            await self._send_notice(adapter, tk, quiet, COMPACT_NOTICE)
+            # The owner is typing in the cockpit when this fires, so a quiet
+            # thread's notice goes there alone, never to the owner's phone.
+            if quiet:
+                self._tap_notice(tk, COMPACT_NOTICE)
+            else:
+                await adapter.send(tk, COMPACT_NOTICE)
 
         async def on_reasoning(text: str) -> None:
             # Web turns too: the WebAdapter only carries reply text.
@@ -848,8 +854,13 @@ class Dispatcher:
         if not quiet and (speaks or result.from_host):
             await adapter.send(tk, result.text)
         self._turn_end(message, result.text, unsent and not result.from_host)
-        if result.notice:
-            await self._send_notice(adapter, tk, quiet, result.notice)
+        if result.notice and not quiet:
+            await adapter.send(tk, result.notice)
+        elif result.notice:
+            # Every notice is the owner's, and a quiet thread can't carry it.
+            if self._owner_notice is not None:
+                await self._owner_notice(f"thread {tk}: {result.notice}")
+            self._tap_notice(tk, result.notice)
         return True
 
     async def _stopped(self, thread_key: str, text: str, failed: bool) -> None:
@@ -868,17 +879,8 @@ class Dispatcher:
             await adapter.send(message.thread_key, text)
         self._turn_end(message, text)
 
-    async def _send_notice(
-        self, adapter: Adapter, thread_key: str, quiet: bool, text: str
-    ) -> None:
-        """Send a notice on its thread, or to the owner and cockpit when it is quiet."""
-        if not quiet:
-            await adapter.send(thread_key, text)
-            return
-        # Every notice is the owner's, and a quiet thread can't carry it; the tap
-        # shows it to the owner if their cockpit has that thread open.
-        if self._owner_notice is not None:
-            await self._owner_notice(f"thread {thread_key}: {text}")
+    def _tap_notice(self, thread_key: str, text: str) -> None:
+        """Show a notice to the cockpit when its owner has the thread open."""
         self.tapped(thread_key, {"type": "final", "thread": thread_key, "text": text})
 
     def _inbound(self, message: Message) -> None:

@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -411,6 +412,7 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
     owner_notes: list[str] = []
     hub = ObserverHub()
     cockpit = hub.listen("+1999")
+    web_cockpit = hub.listen("web:a")
 
     async def notify_owner(text: str) -> None:
         owner_notes.append(text)
@@ -444,15 +446,17 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
     assert COMPACT_NOTICE not in await run("system", "cli:b")
     # Chief's own notice, so it goes out where only text_owner texts the owner.
     assert await run("owner", "+1555", "imessage") == [COMPACT_NOTICE]
-    # The stranger's thread reaches someone else, so the owner is told instead.
+    # A stranger's thread reaches someone else: the owner's phone is not told.
     assert await run("owner", "+1999", "imessage") == []
-    assert owner_notes == [f"thread +1999: {COMPACT_NOTICE}"]
-    # The open cockpit thread shows the notice too, where its owner can see it.
-    notice_frame = {"type": "final", "thread": "+1999", "text": COMPACT_NOTICE}
-    assert notice_frame in _drain(cockpit)
-    # The web thread reaches only the owner, so its own adapter carries the notice.
-    assert COMPACT_NOTICE in await run("owner", "web:a", "web")
-    assert owner_notes == [f"thread +1999: {COMPACT_NOTICE}"]
+    assert owner_notes == []
+    # Only the open cockpit thread shows the notice, once, where its owner sees it.
+    notices = [f for f in _drain(cockpit) if f.get("text") == COMPACT_NOTICE]
+    assert notices == [{"type": "final", "thread": "+1999", "text": COMPACT_NOTICE}]
+    # The web thread reaches only the owner, so its own adapter carries the notice
+    # once, and the cockpit gets no copy of it.
+    assert (await run("owner", "web:a", "web")).count(COMPACT_NOTICE) == 1
+    assert owner_notes == []
+    assert not any(f.get("text") == COMPACT_NOTICE for f in _drain(web_cockpit))
 
 
 async def test_a_quiet_threads_budget_notice_follows_its_reply_in_the_cockpit(
@@ -462,11 +466,13 @@ async def test_a_quiet_threads_budget_notice_follows_its_reply_in_the_cockpit(
     cockpit = hub.listen("+1999")
     budget = Budget(make_session_factory(engine), cap_usd=1.0)
     provider = FakeProvider([[Completion(text="pricey", usage=Usage(cost=0.9))]])
+    notify_owner = AsyncMock()
     dispatcher = Dispatcher(
         make_manager(provider, store, budget),
         hub=hub,
         audience=lambda _channel, key: key != "+1999",
     )
+    dispatcher.set_owner_notice(notify_owner)
     dispatcher.register(RecordingAdapter())
     await dispatcher.handle(
         Message(channel="cli", sender="owner", thread_key="+1999", text="hi")
@@ -475,6 +481,7 @@ async def test_a_quiet_threads_budget_notice_follows_its_reply_in_the_cockpit(
     assert len(finals) == 2
     assert finals[0] == "pricey"
     assert finals[1].startswith("[budget warn")
+    notify_owner.assert_awaited_once_with(f"thread +1999: {finals[1]}")
 
 
 class _Exec(BaseException):
