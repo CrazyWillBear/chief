@@ -115,6 +115,12 @@ async def test_members_have_their_own_turn_cap_apart_from_the_global_one(
     await asyncio.wait_for(asyncio.gather(first, second), 5)
 
 
+def current_tool(manager: SessionManager) -> str | None:
+    """The tool the web:b session is running right now, if any."""
+    session = manager.peek("web:b")
+    return session.current_tool if session else None
+
+
 def probing(
     read: Callable[[], str | None], started: asyncio.Event, release: asyncio.Event
 ) -> tuple[ToolRegistry, list[str | None]]:
@@ -139,9 +145,7 @@ async def test_current_tool_is_the_call_in_flight_and_clears_after_the_turn(
 ) -> None:
     started, release = asyncio.Event(), asyncio.Event()
     provider = FakeProvider([tool_turn("probe", {}), text_turn("done")])
-    registry, seen = probing(
-        lambda: manager.peek("web:b").current_tool, started, release
-    )
+    registry, seen = probing(lambda: current_tool(manager), started, release)
     manager = make_manager(store, provider, tools=registry)
     session = await manager.get_or_create("web:b", "web")
     turn = asyncio.create_task(session.run_turn("go", ignore, "owner"))
@@ -158,7 +162,7 @@ async def test_current_tool_clears_when_a_turn_is_cancelled_mid_call(
 ) -> None:
     started, release = asyncio.Event(), asyncio.Event()
     provider = FakeProvider([tool_turn("probe", {})])
-    registry, _ = probing(lambda: manager.peek("web:b").current_tool, started, release)
+    registry, _ = probing(lambda: current_tool(manager), started, release)
     manager = make_manager(store, provider, tools=registry)
     session = await manager.get_or_create("web:b", "web")
     turn = asyncio.create_task(session.run_turn("go", ignore, "owner"))
