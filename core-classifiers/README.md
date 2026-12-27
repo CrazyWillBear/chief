@@ -1,6 +1,7 @@
 Source copies of core's classifiers, seeded into the instance's `classifiers/`
 when missing. An unedited older copy is replaced; an edited one is never
-overwritten.
+overwritten. Installed bundled packages' `classifiers/` (`packages/<name>/classifiers/`)
+are seeded the same way.
 
 One <name>.md per classifier (frontmatter: name, description, labels (a YAML
 list), optional model, optional `scores`; body: its classification prompt).

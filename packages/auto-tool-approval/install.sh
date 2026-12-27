@@ -9,9 +9,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # The cwd is not a uv project: point every uv call below at chief's checkout.
 export UV_PROJECT="$here/../.."
 
-# The judge is a core classifier, so its definition lives in classifiers/.
-# Never overwrite: the owner tunes this prompt in place, and a re-install must
-# not silently revert their edits.
+# The judge is a bundled package's classifier, so its definition lives in
+# classifiers/. Copy only when missing: boot is the updater, replacing an
+# unedited older copy and keeping an edited one, so a re-install must never
+# revert the owner's edits.
 mkdir -p classifiers
 if [ ! -f classifiers/tool-approval.md ]; then
   cp "$here/classifiers/tool-approval.md" \
