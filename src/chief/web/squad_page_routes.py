@@ -1,0 +1,177 @@
+"""Routes behind the squad page: one squad as JSON, and the changes the page makes.
+
+Each change is the call the ``/squad`` command makes, so the page and the command
+refuse the same things. A refusal is the service's own text, shown as a 409.
+"""
+
+from collections.abc import Mapping
+from typing import Any
+
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from chief.adapters.base import SYSTEM
+from chief.agent.manager import SessionManager
+from chief.approvals import ApprovalBroker
+from chief.peers.envelope import body_of
+from chief.persistence.models import SquadPostRow
+from chief.persistence.squads import Squad
+from chief.persistence.tasks import SquadTask
+from chief.squads.board import Board
+from chief.squads.report import roles, state_of
+from chief.squads.roster import find
+from chief.squads.service import SquadService
+from chief.squads.spend_command import limit_command
+from chief.squads.stopping import SquadStops
+from chief.squads.task_rules import TaskChange, unfinished
+from chief.squads.task_tool import names, numbers, task_number
+from chief.squads.tasks import TaskBoard
+from chief.squads.text import repo_text, short_name
+from chief.web.squad_routes import Body, answering, refusing, text_of
+
+POSTS_DEFAULT = 50
+POSTS_MAX = 1000
+
+
+def build_squad_page_routes(
+    squads: SquadService,
+    board: Board,
+    tasks: TaskBoard,
+    stops: SquadStops,
+    manager: SessionManager,
+    approvals: ApprovalBroker,
+) -> list[Route]:
+    """Build the squad page's read and the changes it makes.
+
+    Args:
+        squads: Holds the squads, their tasks, repos and proxies.
+        board: Reads each squad's board and posts the owner's words to it.
+        tasks: Creates and changes each squad's tasks.
+        stops: Stops, resumes and limits each squad's spend.
+        manager: Supplies each member's busy state, for its state on the page.
+        approvals: Supplies the cards each member has open, for its state.
+
+    Returns:
+        The ``/squads/page`` read, and the ``/squads`` posts that change a squad.
+    """
+
+    async def view(squad: Squad, limit: int) -> dict[str, Any]:
+        rows, older = await board.recent(squad.id, limit)
+        spend = await stops.spend(squad)
+        found = await squads.tasks(squad)
+        by_number = {task.number: task for task in found}
+        return {
+            "name": squad.name,
+            "leader": squad.leader,
+            "stopped": squad.stopped,
+            "repo": squad.repo,
+            "landing": squad.landing,
+            "limit": squad.limit_usd,
+            "spent": spend.spent,
+            "uncosted": spend.uncosted,
+            "proxy": await squads.proxy_of(squad.leader),
+            "members": [
+                {
+                    "thread": thread,
+                    "name": short_name(thread),
+                    "role": role,
+                    "state": state_of(squad, thread, manager, approvals),
+                }
+                for thread, role in roles(squad)
+            ],
+            "tasks": [_task(task, by_number) for task in found],
+            "posts": [_post(row) for row in rows],
+            "older": older,
+            "finished": [
+                done.thread_key
+                for done in await squads.finished_sessions()
+                if done.squad_key == squad.key
+            ],
+        }
+
+    async def page(request: Request) -> Response:
+        squad = find(await squads.all(), request.query_params.get("squad", ""))
+        limit = _posts_limit(request.query_params.get("posts", ""))
+        return JSONResponse(await view(squad, limit))
+
+    async def post(body: Body) -> str:
+        return await board.post_as_owner(text_of(body, "squad"), text_of(body, "text"))
+
+    async def save_task(body: Body) -> str:
+        change = TaskChange(
+            name=_field(body, "name"),
+            description=_field(body, "description"),
+            status=_field(body, "status"),
+            result=_field(body, "result"),
+            depends_on=numbers(body.get("depends_on")),
+            assignees=names(body.get("assignees")),
+        )
+        squad, number = text_of(body, "squad"), task_number(body.get("number"))
+        if number is None:
+            return await tasks.create(None, change, squad)
+        return await tasks.update(None, number, change, squad)
+
+    async def repo(body: Body) -> str:
+        squad = await squads.set_repo(
+            text_of(body, "squad"),
+            text_of(body, "path") or None,
+            text_of(body, "landing") or None,
+        )
+        return repo_text(squad)
+
+    async def limit(body: Body) -> str:
+        value = text_of(body, "limit") or "off"
+        return await limit_command(stops, text_of(body, "squad"), value, "")
+
+    async def stop(body: Body) -> None:
+        await stops.stop(text_of(body, "squad"), "")  # a named squad needs no thread
+
+    async def resume(body: Body) -> None:
+        await stops.resume(text_of(body, "squad"), "")
+
+    return [
+        Route("/squads/page", refusing(page), methods=["GET"]),
+        Route("/squads/post", answering(post), methods=["POST"]),
+        Route("/squads/tasks", answering(save_task), methods=["POST"]),
+        Route("/squads/repo", answering(repo), methods=["POST"]),
+        Route("/squads/limit", answering(limit), methods=["POST"]),
+        Route("/squads/stop", answering(stop), methods=["POST"]),
+        Route("/squads/resume", answering(resume), methods=["POST"]),
+    ]
+
+
+def _posts_limit(text: str) -> int:
+    """How many posts a page shows: its count, from 1 to POSTS_MAX; else the default."""
+    try:
+        return min(max(int(text), 1), POSTS_MAX)
+    except ValueError:
+        return POSTS_DEFAULT
+
+
+def _field(body: Body, key: str) -> str | None:
+    """A string field of a JSON body; None when absent, so the field stays as it is."""
+    value = body.get(key)
+    return None if value is None else str(value)
+
+
+def _task(task: SquadTask, by_number: Mapping[int, SquadTask]) -> dict[str, Any]:
+    return {
+        "number": task.number,
+        "name": task.name,
+        "description": task.description,
+        "status": task.status,
+        "result": task.result,
+        "assignees": [short_name(key) for key in task.assignees],
+        "depends_on": list(task.depends_on),
+        "waits_on": unfinished(by_number, task.depends_on) if task.open else [],
+    }
+
+
+def _post(row: SquadPostRow) -> dict[str, Any]:
+    return {
+        "id": row.key,
+        "author": short_name(row.author) if row.author else "the owner",
+        "at": row.created_at,
+        "text": body_of(row.text, untrusted=row.label == SYSTEM),
+    }

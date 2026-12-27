@@ -129,12 +129,23 @@ def answering(
     A :class:`SquadError` from the action is a 409 with its text.
     """
 
+    async def reply(request: Request) -> Response:
+        said = await action(await request.json())
+        return PlainTextResponse(said or "", status_code=200)
+
+    return refusing(reply)
+
+
+def refusing(
+    handle: Callable[[Request], Awaitable[Response]],
+) -> Callable[[Request], Awaitable[Response]]:
+    """Answer a route's :class:`SquadError` as a 409 with its text."""
+
     async def route(request: Request) -> Response:
         try:
-            said = await action(await request.json())
+            return await handle(request)
         except SquadError as error:
             return PlainTextResponse(str(error), status_code=409)
-        return PlainTextResponse(said or "", status_code=200)
 
     return route
 

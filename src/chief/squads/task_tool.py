@@ -1,5 +1,7 @@
 """The ``squad_task`` native tool: a session's squad task board, read and changed."""
 
+from typing import TypeGuard
+
 from chief.provider.base import ToolSpec
 from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
@@ -76,8 +78,7 @@ def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
         if context is None:
             return "error: squad_task needs a session context"
         try:
-            if number is not None and not _is_number(number):
-                raise SquadError("number must be a task number, such as 3")
+            number = task_number(number)
             if action == "list":
                 return await tasks.listing(context.thread_key, number)
             change = TaskChange(
@@ -85,8 +86,8 @@ def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
                 description=description,
                 status=status,
                 result=result,
-                depends_on=_numbers(depends_on),
-                assignees=_names(assignees),
+                depends_on=numbers(depends_on),
+                assignees=names(assignees),
             )
             if action == "create":
                 return await tasks.create(context.thread_key, change)
@@ -101,11 +102,24 @@ def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
     registry.register(Tool(_SPEC, squad_task, wants_context=True))
 
 
-def _is_number(value: object) -> bool:
+def _is_number(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _numbers(values: list[int] | None) -> tuple[int, ...] | None:
+def task_number(value: object) -> int | None:
+    """A task number from a caller's value; None means no number was given.
+
+    Raises:
+        SquadError: If the value is given but is not a number.
+    """
+    if value is None:
+        return None
+    if not _is_number(value):
+        raise SquadError("number must be a task number, such as 3")
+    return value
+
+
+def numbers(values: list[int] | None) -> tuple[int, ...] | None:
     """Task numbers from the tool's list; None leaves the field unchanged."""
     if values is None:
         return None
@@ -114,7 +128,7 @@ def _numbers(values: list[int] | None) -> tuple[int, ...] | None:
     return tuple(values)
 
 
-def _names(values: list[str] | None) -> tuple[str, ...] | None:
+def names(values: list[str] | None) -> tuple[str, ...] | None:
     """Session names from the tool's list; None leaves the field unchanged."""
     if values is None:
         return None

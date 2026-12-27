@@ -43,6 +43,7 @@ from chief.squads.tools import register_squad_tool
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
 from chief.tools.shell.service import ShellService
+from chief.web.squad_page_routes import build_squad_page_routes
 from chief.web.squad_routes import build_squad_routes
 
 logger = logging.getLogger(__name__)
@@ -230,9 +231,12 @@ def build_squads(
     core.manager.set_on_activity(
         lambda key: seen(key, {"type": "activity", "thread": key})
     )
-    routes = build_squad_routes(service, model_aliases, approvals)
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
+    routes = [
+        *build_squad_routes(service, model_aliases, approvals),
+        *build_squad_page_routes(service, board, tasks, stops, core.manager, approvals),
+    ]
 
     async def tidy(thread_key: str) -> None:
         pool.cancel_children(thread_key)

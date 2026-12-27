@@ -26,9 +26,8 @@ async def member_report(
         The report, one line per session.
     """
     rows = {row["thread"]: row for row in await manager.list_sessions()}
-    roles = [(squad.leader, "leader"), *((key, "member") for key in squad.members)]
     lines = []
-    for thread, role in roles:
+    for thread, role in roles(squad):
         row = rows.get(thread, {})
         model = row.get("model") or manager.default_model
         last = row.get("last") or "never"
@@ -38,6 +37,11 @@ async def member_report(
             f"last active {last}{_open_tasks(thread, tasks)}"
         )
     return "\n".join(lines)
+
+
+def roles(squad: Squad) -> list[tuple[str, str]]:
+    """Each session of a squad with its role, the leader first."""
+    return [(squad.leader, "leader"), *((key, "member") for key in squad.members)]
 
 
 def deletion_report(squad: Squad, deletion: Deletion) -> str:

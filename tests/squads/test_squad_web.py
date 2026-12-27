@@ -28,6 +28,12 @@ SQUAD_ROUTES = (
     "/squads/remove",
     "/squads/leader",
     "/squads/delete",
+    "/squads/post",
+    "/squads/tasks",
+    "/squads/repo",
+    "/squads/limit",
+    "/squads/stop",
+    "/squads/resume",
 )
 
 
@@ -154,6 +160,7 @@ async def test_every_squad_route_answers_401_without_the_owner_login(
         for route in SQUAD_ROUTES[1:]:
             resp = await anonymous.post(route, json={"leader": "lead", "member": "a"})
             assert resp.status_code == 401
+        assert (await anonymous.get("/squads/page?squad=site")).status_code == 401
         assert (await anonymous.get("/proxy?thread=web:a")).status_code == 401
         assert (await anonymous.post("/proxy", json={})).status_code == 401
         await anonymous.aclose()
