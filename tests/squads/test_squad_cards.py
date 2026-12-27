@@ -46,7 +46,7 @@ def carding() -> FakeProvider:
         [
             tool_turn("schedule", DAILY_CHECKIN),
             text_turn("asked"),
-            text_turn("member read it"),
+            *[text_turn("member read it") for _ in range(3)],
         ],
     )
     return provider
@@ -239,9 +239,9 @@ async def test_only_the_owner_answers_never_a_message_between_sessions(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = carding()
-    provider.route("from session", [text_turn("read"), text_turn("read")])
+    provider.route("from session", [text_turn("read") for _ in range(3)])
     # The leader's turn on the stop notice the member's parked card sends it.
-    provider.route("from chief]", [text_turn("noted")])
+    provider.route("from chief]", [text_turn("noted") for _ in range(3)])
     for thread, to in (("LEAD", "web:a"), ("OTHER", "web:lead")):
         provider.route(
             f"{thread}-GO",

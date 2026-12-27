@@ -102,6 +102,8 @@ async def test_the_judge_still_reads_it_after_the_member_compacts(
         text_turn("done"),
     ]
     async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        # The leader's turn on the member's stop notice.
+        box.provider.route("from chief]", [text_turn("noted")])
         await box.lead_says()
         await box.wake()  # so there is something older to fold away
         assert "compacted" in await on_web(box.app, "/compact", MEMBER)

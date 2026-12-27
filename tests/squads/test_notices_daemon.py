@@ -109,7 +109,9 @@ async def test_a_turn_started_by_another_member_or_a_wake_gets_no_notice(
 ) -> None:
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")])
-    provider.route("B-GO", [tool_turn("send_msg", {"to": MEMBER, "text": "hi"})])
+    provider.route(
+        "B-GO", [tool_turn("send_msg", {"to": MEMBER, "text": "hi"}), text_turn("sent")]
+    )
     provider.route(
         "from session web:lead]",
         [text_turn("first"), text_turn("from b"), text_turn("from wake")],
@@ -343,3 +345,70 @@ async def test_a_notice_saved_before_a_death_is_read_once_after_it(
         assert len(read) == 1
         assert len(await notices(app)) == 1
         assert await app.store.unread_mail(LEAD) == []
+
+
+async def test_a_leaders_post_that_woke_the_member_owes_it_a_notice(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("from chief]", [text_turn("ok")])
+    provider.route("from session web:lead on the squad board]", [text_turn("done")])
+    provider.route(
+        GO, [tool_turn("squad_post", {"text": "@a task"}), text_turn("posted")]
+    )
+    async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
+        app,
+        _client,
+    ):
+        ticks = Ticks(app)
+        await app.dispatcher.handle(lead_says(GO))
+        await ticks.wait(MEMBER)
+
+        [notice] = await notices(app)
+        assert "Member web:a stopped: finished." in notice
+
+
+async def test_a_member_post_counts_as_the_leader_hearing_from_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("from chief]", [text_turn("ok")])
+    provider.route(
+        "from session web:a on the squad board]", [text_turn("seen"), text_turn("seen")]
+    )
+    provider.route(
+        "from session web:lead]",
+        [tool_turn("squad_post", {"text": "done"}), text_turn("posted")],
+    )
+    provider.route(GO, leader_task())
+    async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
+        app,
+        _client,
+    ):
+        ticks = Ticks(app)
+        await app.dispatcher.handle(lead_says(GO))
+        await ticks.wait(MEMBER)
+        await ticks.wait(LEAD, 2)  # the leader's turn on GO, then on the post
+
+        assert await notices(app) == []
+
+
+async def test_a_leaders_post_that_did_not_wake_the_member_owes_it_nothing(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("from chief]", [text_turn("ok")])
+    provider.route("MEMBER-GO", [text_turn("read")])
+    provider.route(GO, [tool_turn("squad_post", {"text": "fyi"}), text_turn("posted")])
+    async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
+        app,
+        _client,
+    ):
+        ticks = Ticks(app)
+        await app.dispatcher.handle(lead_says(GO))
+        await ticks.wait(LEAD)
+        await wake(app)
+        await ticks.wait(MEMBER)
+
+        assert "fyi" in (await mail_in(app, MEMBER))[0]["content"]
+        assert await notices(app) == []

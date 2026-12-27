@@ -122,6 +122,8 @@ class SquadWakeRow(Base):
     post_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     thread_key: Mapped[str] = mapped_column(String, primary_key=True, index=True)
     label: Mapped[str] = mapped_column(String)
+    # When the thread read the post; None until then.
+    read_at: Mapped[float | None] = mapped_column(Float, default=None)
 
 
 class SquadReaderRow(Base):

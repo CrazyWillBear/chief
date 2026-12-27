@@ -695,11 +695,13 @@ with no card, so an action that needs the owner must raise its own. See "Held ca
 **A leader hears when a member stops.** After each turn the dispatcher calls
 `StopNotices` (`notices.py`, attached by `set_on_stop`), which sends the leader one
 message from `chief`, saved as peer mail with the member's final text (cut at 2,000
-characters). It is owed only when the member has read the leader's mail since the
-leader last heard from it, and it is not sent while an outcome is queued or the member
-has unread mail. A stop with work still open (a card unanswered, a subagent running or
-its result not saved yet) says what it waits on; it is not the final report, which is
-`finished` or `error` and comes when that work clears.
+characters). It is owed only when the member has read something from the leader since
+the leader last heard from it: mail, or a board post of the leader's that woke the
+member. The leader hears from the member by a message, a notice, or any post of the
+member's. It is not sent while an outcome is queued or the member has unread mail.
+A stop with work still open (a card unanswered, a subagent running or its result not
+saved yet) says what it waits on; it is not the final report, which is `finished` or
+`error` and comes when that work clears.
 
 **Members are view-only, and a squad's edge is closed.** `SquadView` (`view.py`)
 answers both questions from the stored rows, and everything outside `squads/` asks it
@@ -764,9 +766,10 @@ Each squad has one message board, which every one of its sessions reads.
   `before=<post id>` the 10 before that one.
 
 A post is stored once, in `squad_posts` (`persistence/board.py`). `squad_wakes` holds
-whom it wakes and the label they read it under; `squad_readers` holds how far each
-session has read. `MessageStore.append` moves that position in the commit that stores
-the post in the transcript, so a crash neither loses nor repeats one. At boot
+whom it wakes, the label they read it under, and when they read it (`read_at`, which the
+stop notice reads); `squad_readers` holds how far each session has read.
+`MessageStore.append` moves that position in the commit that stores the post in the
+transcript, so a crash neither loses nor repeats one. At boot
 `wake_unread` wakes only sessions with an unread post that was to wake them. A session
 that joins starts `RECENT_POSTS` (10) back and is not woken for them. `clear` keeps the
 board and what is unread; deleting the squad deletes the board.
