@@ -8,6 +8,10 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Protocol
 
+STOPPED_TEXT = (
+    "held: this session's squad is stopped; it carries on after /squad resume"
+)
+
 
 class DeleteRefusedError(Exception):
     """A session can't be deleted yet; the message says what to do first."""
@@ -31,6 +35,10 @@ class SquadLink(Protocol):
         """List every thread that leads or belongs to a squad."""
         ...
 
+    async def stopped(self, thread_key: str) -> bool:
+        """Whether a thread is a member of a stopped squad (its leader is not)."""
+        ...
+
 
 class NoSquads:
     """The link before a squad service is attached: no thread is in a squad."""
@@ -47,3 +55,7 @@ class NoSquads:
     async def grouped(self) -> set[str]:
         """Return no threads."""
         return set()
+
+    async def stopped(self, thread_key: str) -> bool:
+        """Return that nothing is stopped."""
+        return False

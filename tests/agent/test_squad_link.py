@@ -28,6 +28,9 @@ class Link:
     async def grouped(self) -> set[str]:
         return {"web:lead"}
 
+    async def stopped(self, thread_key: str) -> bool:
+        return False
+
 
 def make_manager(store: MessageStore, provider: FakeProvider) -> SessionManager:
     return SessionManager(

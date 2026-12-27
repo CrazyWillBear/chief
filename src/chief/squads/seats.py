@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_seeded
 from chief.agent.silent_tool import IMESSAGE_CHANNEL
+from chief.agent.squad_link import DeleteRefusedError
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError
 from chief.squads.text import WEB_PREFIX, SquadError, clean_name, short_name
@@ -47,7 +48,7 @@ class Deletion:
 
 
 class Seats:
-    """Resolves the sessions squad changes name; holds no state of its own."""
+    """Resolves and deletes the sessions squad changes name; holds no state."""
 
     def __init__(
         self,
@@ -127,6 +128,29 @@ class Seats:
             raise SquadError(str(error)) from error
         if seat.created and not created:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
+
+    async def delete(self, thread_key: str) -> bool:
+        """Delete a session a squad made, unless it has become a leader.
+
+        Args:
+            thread_key: The session.
+
+        Returns:
+            Whether it was deleted.
+        """
+        try:
+            return await self._manager.delete(thread_key)
+        except DeleteRefusedError:  # it began leading another squad just now
+            return False
+
+    def busy(self, thread_key: str) -> bool:
+        """Whether a session is mid-turn.
+
+        Args:
+            thread_key: The session.
+        """
+        session = self._manager.peek(thread_key)
+        return session is not None and session.busy
 
     def check_leader(self, seat: Seat) -> None:
         """Refuse a session that can't lead a squad.

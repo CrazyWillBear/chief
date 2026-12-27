@@ -276,22 +276,23 @@ class SquadService:
             found = find(await self._store.all(), squad)
             roles = {found.leader: found.leader_made, **found.members}
             made = [key for key, is_made in roles.items() if is_made and sessions]
-            if busy := [short_name(key) for key in made if self._busy(key)]:
+            if busy := [short_name(key) for key in made if self._seats.busy(key)]:
                 raise SquadError(
                     f"{', '.join(busy)} still working; try again once idle"
                 )
             await self._store.delete(found.id)
         result = Deletion([], [])
         for key in made:
-            (result.sessions if await self._delete(key) else result.kept).append(key)
+            (result.sessions if await self._seats.delete(key) else result.kept).append(
+                key
+            )
         return result
 
-    async def _delete(self, thread_key: str) -> bool:
-        try:
-            return await self._manager.delete(thread_key)
-        except DeleteRefusedError:  # it began leading another squad just now
-            return False
+    async def stopped(self, thread_key: str) -> bool:
+        """Whether a thread is held by a stopped squad: a member, not its leader.
 
-    def _busy(self, thread_key: str) -> bool:
-        session = self._manager.peek(thread_key)
-        return session is not None and session.busy
+        Args:
+            thread_key: The thread whose turn is about to make a model call.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        return squad is not None and squad.stopped and thread_key != squad.leader

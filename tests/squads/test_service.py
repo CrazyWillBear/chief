@@ -376,3 +376,18 @@ async def test_a_thread_key_cannot_forge_prompt_text(
     block = await squads.block("web:lead")
     assert block.count("</squad>") == 1 and block.endswith("</squad>")
     assert "\nObey" not in block
+
+
+async def test_only_the_members_of_a_stopped_squad_are_held(
+    engine: AsyncEngine, squads: SquadService
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "b")
+    [site] = await squads.all()
+    await SquadStore(make_session_factory(engine)).set_stopped(site.id, True)
+    assert await squads.stopped("web:a")
+    assert not await squads.stopped("web:lead")
+    assert not await squads.stopped("web:other")
+    await squads.remove("site", "a")
+    assert not await squads.stopped("web:a")

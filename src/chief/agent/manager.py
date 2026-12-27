@@ -368,6 +368,21 @@ class SessionManager:
         """List every thread that leads or belongs to a squad."""
         return await self._squads.grouped()
 
+    async def stopped(self, thread_key: str) -> bool:
+        """Whether a thread is held by a stopped squad (see ``SquadLink``)."""
+        return await self._squads.stopped(thread_key)
+
+    async def refresh(self, thread_key: str) -> bool:
+        """Wipe a thread for a fresh schedule, unless a stopped squad holds it.
+
+        Args:
+            thread_key: Thread to refresh.
+
+        Returns:
+            False when held (stopped or mid-turn), else True once wiped.
+        """
+        return not await self.stopped(thread_key) and await self.clear(thread_key)
+
     async def clear(self, thread_key: str) -> bool:
         """Wipe a thread's transcript, keeping its row.
 
