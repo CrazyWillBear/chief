@@ -4,9 +4,10 @@ A post is stored once. Its readers get it through their mail
 (``chief.persistence.mail``), which reads and marks it with the helpers here.
 """
 
+import time
 from collections.abc import Mapping, Sequence
 
-from sqlalchemy import Select, delete, func, select, update
+from sqlalchemy import ScalarSelect, Select, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.db import SessionFactory
@@ -147,10 +148,21 @@ def woken() -> Select[tuple[str]]:
     )
 
 
+def _position(thread_key: str) -> ScalarSelect[int]:
+    """Select how far a thread has read the board: the last post id it read."""
+    return (
+        select(SquadReaderRow.read)
+        .where(SquadReaderRow.thread_key == thread_key)
+        .scalar_subquery()
+    )
+
+
 async def mark_posts_read(
     db: AsyncSession, thread_key: str, keys: Sequence[str]
 ) -> None:
     """Move a thread's read position past some posts; the caller commits.
+
+    The wakes it passes get the time it read them, which a stop notice reads.
 
     Args:
         db: The open database session.
@@ -171,6 +183,16 @@ async def mark_posts_read(
         .values(read=last)
         .execution_options(synchronize_session=False)
     )
+    await db.execute(
+        update(SquadWakeRow)
+        .where(
+            SquadWakeRow.thread_key == thread_key,
+            SquadWakeRow.post_id <= _position(thread_key),
+            SquadWakeRow.read_at.is_(None),
+        )
+        .values(read_at=time.time())
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def forget_read_wakes(db: AsyncSession, thread_key: str) -> None:
@@ -180,14 +202,12 @@ async def forget_read_wakes(db: AsyncSession, thread_key: str) -> None:
         db: The open database session.
         thread_key: The thread whose transcript is wiped.
     """
-    position = (
-        select(SquadReaderRow.read)
-        .where(SquadReaderRow.thread_key == thread_key)
-        .scalar_subquery()
-    )
     await db.execute(
         delete(SquadWakeRow)
-        .where(SquadWakeRow.thread_key == thread_key, SquadWakeRow.post_id <= position)
+        .where(
+            SquadWakeRow.thread_key == thread_key,
+            SquadWakeRow.post_id <= _position(thread_key),
+        )
         .execution_options(synchronize_session=False)
     )
 

@@ -538,7 +538,9 @@ has, a turn ending means idle — it waits for a message, then continues; it end
 on `finish(result)` or `subagents.idle_timeout_s` (kill notice with task and
 last progress). Every ending reaches the parent through
 `SubagentPool._result` → the router's inject-or-wake, as a message headed
-`[message m-… from subagent <id> (<name>)]`. A turn holds one of
+`[message m-… from subagent <id> (<name>)]`. While that message is being saved
+the run can no longer be messaged, listed or cancelled, but a restart or a wiped
+parent still covers it (`SubagentRun.ending`). A turn holds one of
 `subagents.max_concurrent` slots only while it runs, never while idle.
 
 Orphans: `SessionManager.set_on_wipe` → `pool.cancel_children`, so any clear or
@@ -693,6 +695,20 @@ ask the owner with the `squad` tool (`action=escalate`, in `tool.py`). Core allo
 with no card, so an action that needs the owner must raise its own. See "Held calls" in
 [SECURITY.md](./SECURITY.md#approvals--approvalspy).
 
+
+**A leader hears when a member stops.** After each turn the dispatcher calls
+`StopNotices` (`notices.py`, attached by `set_on_stop`), which sends the leader one
+message from `chief`, saved as peer mail with the member's final text (cut at 2,000
+characters). It is owed only when the member has read something from the leader since
+the leader last heard from it: mail, or a board post of the leader's that woke the
+member. The leader hears from the member by a message or any post of the member's, or
+by a notice for the same open work. It is not sent while an outcome is queued or the
+member has unread mail, or while its squad is stopped.
+A stop with work still open says what it waits on: `held call #N` for a call the
+check held (no card yet), `waiting for approval #N` for a card the owner has not
+answered, `subagents still running`. It is not the final report, which is `finished` or
+`error` and comes when that work clears.
+
 **Members are view-only, and a squad's edge is closed.** `SquadView` (`view.py`)
 answers both questions from the stored rows, and everything outside `squads/` asks it
 through `SessionManager.squads` (read it per call: the service is attached after the
@@ -784,9 +800,10 @@ Each squad has one message board, which every one of its sessions reads.
   `before=<post id>` the 10 before that one.
 
 A post is stored once, in `squad_posts` (`persistence/board.py`). `squad_wakes` holds
-whom it wakes and the label they read it under; `squad_readers` holds how far each
-session has read. `MessageStore.append` moves that position in the commit that stores
-the post in the transcript, so a crash neither loses nor repeats one. At boot
+whom it wakes, the label they read it under, and when they read it (`read_at`, which the
+stop notice reads); `squad_readers` holds how far each session has read.
+`MessageStore.append` moves that position in the commit that stores the post in the
+transcript, so a crash neither loses nor repeats one. At boot
 `wake_unread` wakes only sessions with an unread post that was to wake them. A session
 that joins starts `RECENT_POSTS` (10) back and is not woken for them. `clear` keeps the
 board and what is unread; deleting the squad deletes the board.

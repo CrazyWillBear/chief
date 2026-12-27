@@ -5,6 +5,7 @@ from functools import partial
 
 from starlette.routing import Route
 
+from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker
 from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
@@ -17,14 +18,17 @@ from chief.peers.router import PeerRouter
 from chief.persistence.board import BoardStore
 from chief.persistence.db import SessionFactory
 from chief.persistence.squads import SquadStore
+from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.squads.board import Board
 from chief.squads.board_tool import register_squad_post_tool
 from chief.squads.command import SquadCommand
+from chief.squads.notices import StopNotices
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
 from chief.squads.text import short_name
 from chief.squads.tools import register_squad_tool
+from chief.subagents.pool import SubagentPool
 from chief.web.squad_routes import build_squad_routes
 
 logger = logging.getLogger(__name__)
@@ -36,7 +40,10 @@ def build_squads(
     core: Core,
     config: Config,
     factory: SessionFactory,
+    store: MessageStore,
     router: PeerRouter,
+    pool: SubagentPool,
+    outcomes: CardOutcomes,
     primary: str,
     model_aliases: frozenset[str],
     approvals: ApprovalBroker,
@@ -44,15 +51,19 @@ def build_squads(
     """Build the squad service, attach it to the manager, and give agents the tools.
 
     A member's approval cards show in its leader's thread from here on, and its
-    leader is told of its held calls. The cards of a session with a proxy, and of
-    the members it leads, show in the proxy's thread.
+    leader is told of its held calls and hears when it stops. The cards of a session
+    with a proxy, and of the members it leads, show in the proxy's thread.
 
     Args:
-        core: The core services; its manager and cards follow the squads, and
-            its registry gets the ``squad`` and ``squad_post`` tools.
+        core: The core services; its manager, cards and dispatcher follow the
+            squads, and its registry gets the ``squad`` and ``squad_post`` tools.
         config: Supplies the owner's handles and the member limit.
         factory: Opens the database the squads live in.
-        router: Delivers chief's own messages to leaders and wakes a post's readers.
+        store: The message store, which keeps the mail stop notices are sent as.
+        router: Delivers chief's own messages to leaders, wakes a post's readers
+            and sends the stop notices.
+        pool: Lists each member's live subagents.
+        outcomes: Lists each member's parked approval cards.
         primary: The owner's primary thread.
         model_aliases: Model aliases a created session may use.
         approvals: The open approval cards, which the tool's cards join.
@@ -77,7 +88,7 @@ def build_squads(
     # Every open page reloads its squads on this: a write, or a session deleted
     # under one, changes what the sidebar shows.
     changed = partial(core.hub.broadcast, {"type": "squads"})
-    store = SquadStore(factory, changed)
+    squads = SquadStore(factory, changed)
 
     def wake(channel: str, thread_key: str) -> None:
         router.wake_later(channel, thread_key, core.dispatcher.wake_owed)
@@ -102,7 +113,7 @@ def build_squads(
         return Elsewhere(*leader, name, leader) if leader else None
 
     service = SquadService(
-        store,
+        squads,
         core.manager,
         owner_only,
         primary,
@@ -112,6 +123,8 @@ def build_squads(
         core.cards.refresh,
         wake,
     )
+    notices = StopNotices(squads, store, core.manager, router, pool, outcomes)
+    core.dispatcher.set_on_stop(notices.stopped)
     core.manager.set_squads(service)
     core.cards.set_placer(place, tell)
     register_squad_tool(
@@ -133,6 +146,6 @@ def build_squads(
 
     core.manager.set_on_wipe(lambda _: changed())
     routes = build_squad_routes(service, model_aliases)
-    stops = SquadStops(store, core.manager, tell, wake)
+    stops = SquadStops(squads, core.manager, tell, wake)
     command = SquadCommand(service, carded_less, board, stops)
     return service, command, routes

@@ -92,7 +92,7 @@ async def test_a_mention_wakes_and_everyone_else_reads_it_once_on_their_next_tur
 ) -> None:
     provider = provider_for(
         {
-            LEAD: [post("@a start"), text_turn("ok")],
+            LEAD: [post("@a start"), text_turn("ok"), text_turn("noted")],
             A: [text_turn("starting")],
             B: [text_turn("one"), text_turn("two")],
         }
@@ -105,7 +105,9 @@ async def test_a_mention_wakes_and_everyone_else_reads_it_once_on_their_next_tur
         assert await bodies(app, B) == [("peer", "@a start")]
         await turn(app, B, "second")
         assert len(await bodies(app, B)) == 1
-        assert await bodies(app, LEAD) == []
+        # A read the leader's mention and stopped, so the leader hears it once.
+        [(sender, notice)] = await bodies(app, LEAD)
+        assert sender == "peer" and notice.startswith("Member web:a stopped: finished.")
 
 
 async def test_posts_are_read_once_across_a_restart_and_only_mentions_wake(
@@ -119,12 +121,15 @@ async def test_posts_are_read_once_across_a_restart_and_only_mentions_wake(
         assert app.peers is not None
         await app.peers.router.aclose()  # the held wake dies with the daemon
 
-    second = provider_for({A: [text_turn("starting")], B: [text_turn("read")]})
+    second = provider_for(
+        {A: [text_turn("starting")], B: [text_turn("read")], LEAD: [text_turn("ok")]}
+    )
     async with rebooted(left, sock_path, second) as app:
         assert await bodies(app, A) == [("lead", "@a start")]
         assert await app.store.load(B) == []
         await turn(app, B)
         assert await bodies(app, B) == [("peer", "@a start")]
+        await settled(app)  # A's stop notice wakes the leader
 
     third = provider_for({A: [text_turn("x")], B: [text_turn("y")]})
     async with rebooted(left, sock_path, third) as app:
@@ -236,7 +241,9 @@ async def test_the_judge_reads_a_leaders_post_as_the_task_even_after_a_compactio
         text_turn("done"),
     ]
     async with squad(tmp_path, sock_path, monkeypatch, script) as box:
-        box.provider.route(IS[LEAD], [post("@a write the notes"), text_turn("ok")])
+        box.provider.route(
+            IS[LEAD], [post("@a write the notes"), text_turn("ok"), text_turn("noted")]
+        )
         await turn(box.app, LEAD)
         await box.wake()  # so there is something older to fold away
         assert "compacted" in await on_web(box.app, "/compact", A)

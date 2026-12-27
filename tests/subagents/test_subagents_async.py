@@ -20,6 +20,7 @@ import pytest
 from chief.boot.app import App, build_app
 from chief.config import ToolProfile
 from chief.entrypoint import deliver_subagent_notices
+from chief.peers.envelope import PeerMessage
 from chief.restart.controller import RestartController
 from chief.subagents.notices import take_notices, write_notices
 from chief.subagents.pool import SubagentPool
@@ -31,7 +32,7 @@ from tests.fakes import (
     text_turn,
     tool_turn,
 )
-from tests.peers.test_peers import Ticks, owner, running, user_texts
+from tests.peers.test_peers import Ticks, mail_in, owner, running, user_texts
 
 SUB = "sub:cli:a:abc123"
 SUB_PROMPT = "You are a focused researcher."
@@ -642,3 +643,86 @@ def test_stale_or_corrupt_notices_are_dropped(
     assert not (tmp_path / "subagent_notices.json").exists()
     write_notices(tmp_path, [])  # nothing live: no file at all
     assert not (tmp_path / "subagent_notices.json").exists()
+
+
+@asynccontextmanager
+async def saving_a_result(
+    tmp_path: Path, sock_path: Path, provider: FakeProvider
+) -> AsyncIterator[tuple[App, CapturingAdapter, Ticks, asyncio.Event]]:
+    """A daemon whose subagent finished, its result held just before the save."""
+    provider.route(SUB_PROMPT, [text_turn("findings: 42")])
+    provider.route("from subagent", [text_turn("the answer is 42")])
+    provider.route("SPAWN-IT", [spawn(), text_turn("spawned it")])
+    async with daemon(tmp_path, sock_path, provider, **SPAWN_PASSES) as (
+        app,
+        cli,
+        ticks,
+    ):
+        real_deliver = pool(app)._deliver
+        saving, release = asyncio.Event(), asyncio.Event()
+
+        async def held(message: PeerMessage, channel: str, rendered: str) -> None:
+            saving.set()
+            await release.wait()
+            await real_deliver(message, channel, rendered)
+
+        pool(app)._deliver = held
+        await app.dispatcher.handle(owner("cli", "cli:a", "SPAWN-IT"))
+        await asyncio.wait_for(saving.wait(), timeout=5)
+        yield app, cli, ticks, release
+
+
+async def test_a_result_being_saved_can_be_neither_cancelled_nor_messaged(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with saving_a_result(tmp_path, sock_path, FakeProvider([])) as (
+        app,
+        cli,
+        ticks,
+        release,
+    ):
+        assert app.peers is not None
+        sent = await app.peers.router.send("cli:a", SUB, "more")
+        assert sent == f"error: no live subagent of yours named '{SUB}'"
+        await app.dispatcher.handle(owner("cli", "cli:z", "/tasks"))
+        assert cli.sent[-1] == ("cli:z", "no subagents running")
+        await app.dispatcher.handle(owner("cli", "cli:z", f"/cancel {SUB}"))
+        assert cli.sent[-1] == ("cli:z", f"no running subagent {SUB}")
+        release.set()
+        await ticks.wait("cli:a", 2)
+        [result] = await mail_in(app, "cli:a")
+        assert "findings: 42" in result["content"]
+
+
+async def test_clearing_the_parent_while_a_result_is_saved_drops_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with saving_a_result(tmp_path, sock_path, FakeProvider([])) as (
+        app,
+        _cli,
+        _ticks,
+        release,
+    ):
+        await app.dispatcher.handle(owner("cli", "cli:a", "/clear"))
+        await until(lambda: pool(app).live(ending=True) == [])
+        release.set()
+        assert await app.store.unread_mail("cli:a") == []
+        assert await user_texts(app, "cli:a") == []
+
+
+async def test_a_run_being_reported_is_not_live_but_kept_for_a_restart(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with saving_a_result(tmp_path, sock_path, FakeProvider([])) as (
+        app,
+        _cli,
+        _ticks,
+        release,
+    ):
+        subagents = pool(app)
+        assert subagents.live("cli:a") == [] and subagents.get(SUB) is None
+        assert [run.id for run in subagents.live("cli:a", ending=True)] == [SUB]
+        [notice] = subagents.snapshot_for_restart()
+        assert notice["parent_key"] == "cli:a"
+        assert "killed by restart" in notice["text"]
+        release.set()

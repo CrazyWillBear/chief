@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from chief.agent.model_call import assistant_message
 from chief.agent.timestamps import tool_message
-from chief.approvals import ApprovalBroker
+from chief.approvals import ApprovalBroker, Card
 from chief.gate_held import held_still_pending
 from chief.gate_outcomes import Outcome, card_still_pending
 from chief.provider.base import Completion, ToolCall, ToolSpec
@@ -62,13 +62,45 @@ _RESULT_SPEC = ToolSpec(
 
 
 class CardOutcomes:
-    """What each closed card came to, by thread."""
+    """What each closed card came to, by thread, and which parked cards are open."""
 
     def __init__(self) -> None:
-        """Start with no outcomes."""
+        """Start with no outcomes and no open cards."""
         # ponytail: unbounded per process; cap or evict if cards ever run to
         # the thousands between restarts.
         self._texts: dict[int, tuple[str, str]] = {}
+        # Parked cards with no outcome yet, by card number.
+        self._open: dict[int, Card] = {}
+
+    def parked(self, card: Card) -> None:
+        """Note that a thread's turn is waiting on a card.
+
+        Args:
+            card: The parked card, held or not.
+        """
+        self._open[card.id] = card
+
+    def settled(self, card_id: int) -> None:
+        """Note that a card has no outcome to wait for any more.
+
+        Args:
+            card_id: The card's number; an unknown one is ignored.
+        """
+        self._open.pop(card_id, None)
+
+    def waiting(self, thread_key: str) -> list[Card]:
+        """List the parked cards of a thread that have no outcome yet.
+
+        Args:
+            thread_key: The thread asking.
+
+        Returns:
+            The cards, oldest first.
+        """
+        return sorted(
+            (card for card in self._open.values() if card.thread_key == thread_key),
+            key=lambda card: card.id,
+        )
 
     def record(self, thread_key: str, card_id: int, text: str) -> None:
         """Remember how a card closed.
@@ -79,6 +111,7 @@ class CardOutcomes:
             text: What the model is told about it.
         """
         self._texts[card_id] = (thread_key, text)
+        self.settled(card_id)
 
     def get(self, thread_key: str, card_id: int) -> str | None:
         """Look up a card's outcome.

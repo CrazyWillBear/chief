@@ -6,10 +6,11 @@ squad (``chief.persistence.board``). A reader sees both as mail.
 
 import time
 from collections.abc import Sequence
+from datetime import UTC
 from heapq import merge
 from operator import attrgetter
 
-from sqlalchemy import ColumnElement, delete, literal_column, or_, select, update
+from sqlalchemy import ColumnElement, delete, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.board import (
@@ -19,7 +20,14 @@ from chief.persistence.board import (
     unread_posts,
     woken,
 )
-from chief.persistence.models import PeerMessageRow, SessionRow, SquadReaderRow
+from chief.persistence.models import (
+    PeerMessageRow,
+    SessionRow,
+    SquadMemberRow,
+    SquadPostRow,
+    SquadReaderRow,
+    SquadWakeRow,
+)
 from chief.persistence.settings import SessionSettings
 
 _ARRIVAL = attrgetter("created_at")
@@ -112,6 +120,61 @@ class MailStore(SessionSettings):
                 return True
             mine = woken().where(SquadReaderRow.thread_key == thread_key)
             return await db.scalar(mine.limit(1)) is not None
+
+    async def owes_report(self, member: str, leader: str, report_as: str) -> bool:
+        """Report whether a squad member owes its leader a stop notice.
+
+        It does when the member has read something from the leader since the
+        leader last heard from it, and since it joined the squad. Mail from the
+        leader counts once read, and so does a board post of the leader's that
+        woke the member. The leader hears from the member by a message, a notice
+        under ``report_as``, or a board post, which every post of the member's is.
+
+        Args:
+            member: The member's thread key.
+            leader: The squad leader's thread key.
+            report_as: The sender a notice for this stop would carry.
+
+        Returns:
+            True when a notice is owed.
+        """
+        async with self._factory() as db:
+            mail = await db.scalar(
+                select(func.max(PeerMessageRow.delivered_at)).where(
+                    PeerMessageRow.sender == leader,
+                    PeerMessageRow.recipient == member,
+                )
+            )
+            woke = await db.scalar(
+                select(func.max(SquadWakeRow.read_at))
+                .join(SquadPostRow, SquadPostRow.id == SquadWakeRow.post_id)
+                .where(
+                    SquadWakeRow.thread_key == member,
+                    SquadPostRow.author == leader,
+                )
+            )
+            heard = await db.scalar(
+                select(func.max(PeerMessageRow.created_at)).where(
+                    PeerMessageRow.recipient == leader,
+                    PeerMessageRow.sender.in_((member, report_as)),
+                )
+            )
+            posted = await db.scalar(
+                select(func.max(SquadPostRow.created_at)).where(
+                    SquadPostRow.author == member
+                )
+            )
+            joined = await db.scalar(
+                select(SquadMemberRow.created_at).where(
+                    SquadMemberRow.thread_key == member
+                )
+            )
+        if joined is None:
+            return False
+        # SQLite drops the zone; the column holds UTC.
+        joined_at = joined.replace(tzinfo=UTC).timestamp()
+        read = max(mail or 0.0, woke or 0.0)
+        return read > max(heard or 0.0, posted or 0.0, joined_at)
 
     async def read_mail(
         self, thread_key: str, label: str, limit: int

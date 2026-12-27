@@ -139,6 +139,8 @@ async def test_a_leader_recruits_two_members_and_each_runs_its_first_message(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([])
+    # Each recruit's stop notice wakes the leader.
+    provider.route("from chief]", [text_turn("noted"), text_turn("noted")])
     provider.route(
         "LEAD-GO",
         [

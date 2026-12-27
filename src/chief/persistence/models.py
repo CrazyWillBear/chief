@@ -60,6 +60,8 @@ class PeerMessageRow(Base):
     __tablename__ = "peer_messages"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
+    # A session's thread key or a subagent's run id. A stop notice from a squad
+    # member carries the member's key, plus " (<reason>)" while work is open.
     sender: Mapped[str] = mapped_column(String)
     recipient: Mapped[str] = mapped_column(String, index=True)
     # Rendered with its header, exactly as the recipient reads it.
@@ -125,6 +127,8 @@ class SquadWakeRow(Base):
     post_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     thread_key: Mapped[str] = mapped_column(String, primary_key=True, index=True)
     label: Mapped[str] = mapped_column(String)
+    # When the thread read the post; None until then.
+    read_at: Mapped[float | None] = mapped_column(Float, default=None)
 
 
 class SquadReaderRow(Base):
