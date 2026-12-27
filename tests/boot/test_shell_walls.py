@@ -1,15 +1,77 @@
-"""Which paths boot hands the shell sandbox as read-only."""
+"""Which paths boot hands the shell sandbox as read-only, and the socket wall."""
 
 import logging
+import shlex
+import sys
 from pathlib import Path
 
 import pytest
 
+from chief.adapters.base import Message
+from chief.adapters.socket import SocketAdapter
+from chief.boot.tools import build_shell
 from chief.boot.walls import core_rules, prepare_read_only
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.home import code_dir
 from chief.persistence.session_files import SESSIONS_DIR
+from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
+from chief.tools.shell.sandbox import build_sandbox
+from tests.boot.test_app import boot, make_config, shutdown
+from tests.fakes import FakeProvider
+from tests.tools.test_shell_sandbox import require_sandbox
+
+
+def _connect_command(workspace: Path, sock: Path) -> str:
+    """A command that sends one owner frame to ``sock``, if it can connect."""
+    (workspace / "connect.py").write_text(
+        "import socket\n"
+        "s = socket.socket(socket.AF_UNIX)\n"
+        f"s.connect({str(sock)!r})\n"
+        's.sendall(b\'{"thread": "probe", "text": "hi"}\\n\')\n'
+    )
+    return f"{shlex.quote(sys.executable)} connect.py"
+
+
+async def test_the_shell_cannot_reach_a_socket_bound_after_the_sandbox_is_built(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # Boot builds the sandbox while the owner socket does not exist yet.
+    _, sandbox, service = await build_shell(
+        make_config(tmp_path, sock_path), tmp_path, ()
+    )
+    require_sandbox(sandbox)
+    handled: list[Message] = []
+
+    async def handle(message: Message) -> None:
+        handled.append(message)
+
+    adapter = SocketAdapter(sock_path, handle)
+    await adapter.start()
+    try:
+        command = _connect_command(tmp_path, sock_path)
+        result = await service.run("t", command, timeout=10)
+    finally:
+        await service.aclose()
+        await adapter.stop()
+    assert result["exit_code"] not in (0, TIMEOUT_EXIT_CODE), result["stderr"]
+    assert handled == []
+
+
+async def test_a_booted_daemon_walls_its_socket_from_the_shell(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    require_sandbox(
+        build_sandbox(resolve_shell(), tmp_path / "secrets", (), enabled=True)
+    )
+    app, streams = await boot(make_config(tmp_path, sock_path), FakeProvider([]))
+    try:
+        command = _connect_command(tmp_path, sock_path)
+        result = await app.shell_service.run("t", command, timeout=10)
+    finally:
+        await shutdown(app, streams)
+    assert result["exit_code"] not in (0, TIMEOUT_EXIT_CODE), result["stderr"]
 
 
 def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

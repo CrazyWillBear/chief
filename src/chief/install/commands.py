@@ -16,8 +16,9 @@ from pathlib import Path
 from chief.config import load_config
 from chief.home import chief_home, code_dir, enter_home
 from chief.install.account_steps import record_path
-from chief.install.cli import build_parser
+from chief.install.cli import FORWARDED, parse_args
 from chief.install.dedicated import setup_account
+from chief.install.launcher import refresh_launcher
 from chief.install.lifecycle import (
     uninstall,
     wait_for_health,
@@ -29,7 +30,7 @@ from chief.install.service import ServiceManager
 from chief.install.update import update
 from chief.install.updatecheck import STATUS_PATH, refresh
 from chief.install.wizard import WizardIO, run_wizard
-from chief.socket_client import send_once
+from chief.socket_client import command_line, refused, send_once
 
 DEFAULT_CONFIG = Path("config.yaml")
 DEFAULT_CONFIG_TEMPLATE = code_dir() / "config.default.yaml"
@@ -69,6 +70,35 @@ def _update(repo_dir: Path) -> int:
             "if it fails to boot."
         )
     return code
+
+
+def _ask_daemon(command: str, words: Sequence[str]) -> int:
+    """Run an owner command in the running daemon and print its reply.
+
+    The words travel as JSON, so a name or message arrives exactly as typed. A
+    refusal goes to stderr with a non-zero exit, as does an unreachable daemon.
+
+    Args:
+        command: The command's name, such as ``squad``.
+        words: Its words, exactly as given.
+
+    Returns:
+        The process exit code.
+    """
+    socket_path = str(load_config().socket_path)
+    job_thread = f"command-job-{os.getpid()}"  # one per process: see compact
+    try:
+        reply = asyncio.run(
+            send_once(socket_path, job_thread, command_line(command, words))
+        )
+    except ConnectionError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if refused(reply):
+        print(reply, file=sys.stderr)
+        return 1
+    print(reply)
+    return 0
 
 
 def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
@@ -191,6 +221,8 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         opened = webbrowser.open(url)
         print(url if opened else f"open {url} yourself (no browser found)")
         return 0
+    if command in FORWARDED:
+        return _ask_daemon(command, args.words)
     if command == "compact":
         # A one-shot socket client: the compaction runs in the live daemon so
         # the cached in-memory session is folded too (a bare DB rewrite would be
@@ -220,9 +252,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         The process exit code.
     """
-    args = build_parser().parse_args(argv)
+    args = parse_args(argv)
     try:
         enter_home()
+        refresh_launcher()
         return _dispatch(args)
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)

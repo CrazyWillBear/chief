@@ -34,11 +34,12 @@ from chief.install import (
     wizard_steps,
 )
 from chief.install.account import Step, account_plan, default_home, grant_steps
-from chief.install.cli import build_parser
+from chief.install.cli import build_parser, parse_args
 from chief.install.commands import ensure_config, main
 from chief.install.dedicated import existing_home, setup_account, tree_belongs_to
 from chief.install.dedicated_ask import ask
 from chief.install.grant_check import grant_reason
+from chief.install.launcher import BODY_SOURCE
 from chief.install.lifecycle import uninstall
 from chief.install.posture import ON, UNKNOWN, Posture, chief_account, read_posture
 from chief.install.service import ServiceManager
@@ -126,6 +127,78 @@ def test_compact_subcommand_sends_the_thread_and_focus_to_the_daemon(
         "/compact thread=+15551234567 the tax work",
     ]
     assert "compacted 40 messages" in capsys.readouterr().out
+
+
+def _sent_words(sent: list[str]) -> list[list[str]]:
+    """The words each forwarded command carried, read back from the wire text."""
+    return [json.loads(text.split(" ", 1)[1]) for text in sent]
+
+
+def test_owner_commands_send_their_words_as_given(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent: list[str] = []
+
+    async def fake_send(socket_path: str, thread: str, text: str) -> str:
+        sent.append(text)
+        return "squad site created"
+
+    monkeypatch.setattr("chief.install.commands.send_once", fake_send)
+    assert main(["squad", "new", "site", "--members", "a,b"]) == 0
+    assert main(["session", "list", "--json"]) == 0
+    assert sent == [
+        '/squad ["new", "site", "--members", "a,b"]',
+        '/session ["list", "--json"]',
+    ]
+    assert "squad site created" in capsys.readouterr().out
+
+
+def test_names_and_messages_with_quotes_dashes_and_newlines_arrive_intact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[str] = []
+
+    async def fake_send(socket_path: str, thread: str, text: str) -> str:
+        sent.append(text)
+        return "session bob created"
+
+    monkeypatch.setattr("chief.install.commands.send_once", fake_send)
+    long_message = "x" * 80_000 + "\n--end “quoted” — dash"
+    argvs = [
+        ["new", "bob's site", "--message", 'say "hi"\n--now —please'],
+        ["new", "bob", "--message", long_message],
+        ["new", "--leading-dash"],
+    ]
+    for argv in argvs:
+        assert main(["session", *argv]) == 0
+    assert _sent_words(sent) == argvs
+
+
+def test_a_refused_owner_command_exits_non_zero_with_the_reason_on_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def fake_send(socket_path: str, thread: str, text: str) -> str:
+        return "error: only the owner can change squads"
+
+    monkeypatch.setattr("chief.install.commands.send_once", fake_send)
+    assert main(["squad", "delete", "site"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "only the owner can change squads" in captured.err
+
+
+def test_an_owner_command_with_no_daemon_says_it_cant_reach_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["session", "list"]) == 1
+    assert "can't reach daemon" in capsys.readouterr().err
+
+
+def test_parse_args_keeps_forwarded_words_and_tolerates_no_arguments() -> None:
+    args = parse_args(["session", "new", "bob", "--model", "-h"])
+    assert (args.command, args.words) == ("session", ["new", "bob", "--model", "-h"])
+    with pytest.raises(SystemExit):
+        parse_args([])
 
 
 def test_ensure_config_keeps_existing_config(tmp_path: Path) -> None:
@@ -2287,9 +2360,15 @@ def test_update_step_edits_only_the_update_blocks_schedule(tmp_path: Path) -> No
 
 def test_the_launcher_never_rewrites_the_lockfile() -> None:
     """A rewritten uv.lock dirties the tree and blocks `chief update` (#157)."""
-    launcher = (Path(__file__).parents[2] / "install.sh").read_text()
-    runs = re.findall(r'"\\\$UV_BIN" run( --frozen)?', launcher)
+    runs = re.findall(r'"\$UV_BIN" run( --frozen)?', BODY_SOURCE.read_text())
     assert runs and all(runs), "every launcher `uv run` must pass --frozen"
+
+
+def _copy_checkout(checkout: Path) -> None:
+    """Copy install.sh and the launcher body it appends, as a clone has them."""
+    (checkout / "src/chief/install").mkdir(parents=True)
+    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    shutil.copy(BODY_SOURCE, checkout / "src/chief/install/launcher.sh")
 
 
 def test_install_sh_scaffolds_the_instance_outside_the_checkout(
@@ -2303,7 +2382,7 @@ def test_install_sh_scaffolds_the_instance_outside_the_checkout(
     )
     for made in (checkout, user_home, bin_dir):
         made.mkdir()
-    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    _copy_checkout(checkout)
     uv = bin_dir / "uv"
     uv.write_text("#!/bin/sh\nexit 0\n")
     uv.chmod(0o755)
@@ -2318,9 +2397,11 @@ def test_install_sh_scaffolds_the_instance_outside_the_checkout(
     instance = user_home / ".chief"
     assert (instance / "data").is_dir() and (instance / "secrets").is_dir()
     assert instance.stat().st_mode & 0o777 == 0o700
-    assert [p.name for p in checkout.iterdir()] == ["install.sh"]
+    copied = {checkout / "install.sh", checkout / "src/chief/install/launcher.sh"}
+    assert {p for p in checkout.rglob("*") if p.is_file()} == copied
     launcher = (user_home / ".local/bin/chief").read_text()
     assert f'export CHIEF_HOME="${{CHIEF_HOME:-{instance}}}"' in launcher
+    assert launcher.endswith(BODY_SOURCE.read_text())
 
 
 @pytest.mark.skipif(not hasattr(os, "openpty"), reason="needs a terminal")
@@ -2335,7 +2416,7 @@ def test_a_dedicated_install_points_launcher_and_service_at_chiefs_instance(
     )
     for made in (checkout, user_home, bin_dir):
         made.mkdir()
-    shutil.copy(Path(__file__).parents[2] / "install.sh", checkout)
+    _copy_checkout(checkout)
     calls = tmp_path / "sudo-calls"
     stubs = {
         "sudo": f'#!/bin/sh\necho "$@" >> {calls}\n',

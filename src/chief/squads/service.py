@@ -14,7 +14,7 @@ from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
 from chief.squads.roster import check_free, find, free_name, key_in, made_by
-from chief.squads.seats import Deletion, LeaderChange, Seat, Seats
+from chief.squads.seats import WEB_CHANNEL, Deletion, LeaderChange, Seat, Seats
 from chief.squads.shared import shared_dir
 from chief.squads.text import (
     SquadError,
@@ -49,7 +49,7 @@ class SquadService(SquadView):
             audience: Tells whether a thread's surface reaches only the owner.
             primary: The owner's primary thread, which may lead but not join.
             model_aliases: Model aliases a created session may use.
-            tell: Delivers a new leader's first message.
+            tell: Delivers chief's own mail: a new session's first message.
             on_change: Called after each change is stored, with the lock free.
         """
         # Held across every check and its write. Never call ``manager.delete``
@@ -278,6 +278,10 @@ class SquadService(SquadView):
                 key
             )
         return result
+
+    async def brief(self, thread_key: str, text: str) -> None:
+        """Start a new member on ``text``, sent as chief's mail: it takes no typing."""
+        await self._tell(WEB_CHANNEL, thread_key, text)
 
     def check_leader(self, thread_key: str, channel: str) -> None:
         """Refuse a thread that can't lead a squad.

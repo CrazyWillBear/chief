@@ -1057,14 +1057,18 @@ What the boundary buys:
 
 **It is accident-scoped, not adversary-proof.** The tree is chief-owned and
 group-writable, so chief can rewrite every file in it — including
-`src/chief/install/*.py`, `.git/hooks/*` and `.git/config`. The `chief` launcher
-and any `git` command the owner types inside that tree run **as the owner**, so
-chief-authored code executes with the owner's uid and the owner's cached sudo
-timestamp. `chief update` is the documented deploy path and it goes through
-exactly that. "Its mistakes stop at its own account" is true; "an injected chief
-cannot reach the owner" is not, and this document does not claim it. Closing
-that would mean re-execing the launcher under `sudo -u chief`, which is not what
-ships today.
+`src/chief/install/*.py`, `src/chief/install/launcher.sh`, `.git/hooks/*` and
+`.git/config`. The `chief` launcher and any `git` command the owner types inside
+that tree run **as the owner**, so chief-authored code executes with the owner's
+uid and the owner's cached sudo timestamp. `launcher.sh` is also copied into the
+installed launcher (`install/launcher.py`): the daemon does it on each accepted
+boot, as the uid it runs under, and each `chief` command does it as whoever typed
+it. Either rewrites only a launcher whose header names this same checkout, and
+only where that uid can write the file. `chief update` is the documented deploy
+path and it goes through exactly that. "Its mistakes stop at its own account" is
+true; "an injected chief cannot reach the owner" is not, and this document does
+not claim it. Closing that would mean re-execing the launcher under
+`sudo -u chief`, which is not what ships today.
 
 The corollary: **treat the tree as chief's code, not yours.** Read any local
 diff before running anything in that directory, the same way you would a pull

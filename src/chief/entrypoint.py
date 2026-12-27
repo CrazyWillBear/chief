@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.home import code_dir, enter_home, seed_instance
+from chief.install.launcher import refresh_launcher
 from chief.install.update import sync_deps
 from chief.install.update_guard import (
     check_pending,
@@ -162,6 +163,7 @@ def accept_boot(app: "App", instance_dir: Path) -> "asyncio.Task[None]":
         The task packing the instance history.
     """
     mark_healthy(instance_dir, code_dir())
+    refresh_launcher()
     return asyncio.create_task(_pack_history(app))
 
 

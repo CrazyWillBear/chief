@@ -732,6 +732,18 @@ the owner's turns never wait on it. `squads.max_subagents` caps member subagent 
 running at once across all members, and one member holds at most `MEMBER_SUBAGENTS`
 (3) of them. No subagent is offered `squad` or `squad_post`.
 
+From a shell, `chief squad <words>` and `chief session <words>` send the same words
+as `/squad` and `/session` to the running daemon over its socket, and print the
+reply. The words travel as JSON, so a name or message arrives as typed. `/session`
+(`session_command.py`) lists, makes and deletes web sessions: `list [--json]`,
+`new <name> [--squad] [--model] [--effort] [--message]` (`--squad` joins it to that
+squad; a `--message` is recorded and its first turn starts in the background, so
+the command replies at once; a turn still running at shutdown is cancelled and
+runs again at the next boot. A member takes no owner text, so with `--squad` the
+message goes as chief's own saved mail instead) and `delete <name>`. It refuses the owner's
+`web:main` and a leader with members, through the same rules as the web route.
+Both commands parse their words with the shared `verbs.py`.
+
 ### The squad board
 
 Each squad has one message board, which every one of its sessions reads.

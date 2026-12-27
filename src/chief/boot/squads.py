@@ -38,7 +38,7 @@ def build_squads(
     primary: str,
     model_aliases: frozenset[str],
     approvals: ApprovalBroker,
-) -> tuple[SquadCommand, list[Route]]:
+) -> tuple[SquadService, SquadCommand, list[Route]]:
     """Build the squad service, attach it to the manager, and give agents the tools.
 
     A member's approval cards show in its leader's thread from here on, and its
@@ -55,7 +55,8 @@ def build_squads(
         approvals: The open approval cards, which the tool's cards join.
 
     Returns:
-        The ``/squad`` command over the service, and the web sidebar's routes.
+        The squad service, the ``/squad`` command over it, and the web sidebar's
+        routes.
 
     Raises:
         ValueError: If the core has no approval-card path; the tool's risky
@@ -114,4 +115,4 @@ def build_squads(
 
     core.manager.set_on_wipe(lambda _: changed())
     routes = build_squad_routes(service, model_aliases)
-    return SquadCommand(service, carded_less, board), routes
+    return service, SquadCommand(service, carded_less, board), routes

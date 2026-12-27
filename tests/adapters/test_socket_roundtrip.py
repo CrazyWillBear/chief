@@ -162,7 +162,9 @@ async def test_send_once_read_timeout_raises_connection_error(
         await asyncio.sleep(5)
 
     async with unix_server(silent, sock_path):
-        with pytest.raises(ConnectionError, match="silent"):
+        with pytest.raises(
+            ConnectionError, match="stopped waiting; the turn may still be running"
+        ):
             await send_once(str(sock_path), "t", "hi", read_timeout=0.05)
 
 
@@ -236,3 +238,33 @@ async def test_send_once_compacts_a_named_thread(
     assert reply.startswith("compacted")
     persisted = await store.load("+15551234567")
     assert persisted[0]["content"].startswith(NOTE_PREFIX + "nightly note")
+
+
+async def test_a_frame_over_64_kib_round_trips_both_ways(
+    store: MessageStore, sock_path: Path
+) -> None:
+    """A long ``chief squad``/``chief session`` message and its reply both fit."""
+    from chief.socket_client import send_once
+
+    big = "x" * (100 * 1024)
+    adapter = await start_daemon(FakeProvider([text_turn(big)]), store, sock_path)
+    try:
+        reply = await send_once(str(sock_path), "big", big)
+    finally:
+        await adapter.stop()
+    assert reply == big
+    assert (await store.load("cli:big"))[0]["content"] == big
+
+
+async def test_an_os_error_on_connect_is_a_connection_error(
+    sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from chief.socket_client import send_once
+
+    async def denied(*args: Any, **kwargs: Any) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(asyncio, "open_unix_connection", denied)
+    with pytest.raises(ConnectionError, match="is chief running") as caught:
+        await send_once(str(sock_path), "t", "hi")
+    assert "Permission denied" in str(caught.value)

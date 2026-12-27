@@ -1,5 +1,7 @@
 """``/squad``: words and flags in, a plain reply out, over the real service."""
 
+import json
+
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -54,7 +56,7 @@ async def test_the_whole_family(command: SquadCommand, squads: SquadService) -> 
         == "api joined squad site (new session)"
     )
     assert disk_settings("web:api") == {"model": "opus", "effort": "high"}
-    assert await run(command, "list") == "site: led by lead; members: a, api"
+    assert await run(command, "list") == "squad site: led by lead; members: a, api"
     assert await run(command, "rename site shop") == "squad site is now called shop"
     assert (
         await run(command, "leader shop a")
@@ -88,6 +90,40 @@ async def test_new_from_a_chat_with_no_row_yet(
 ) -> None:
     assert "led by fresh" in await run(command, "new site", thread="web:fresh")
     assert await manager.channel("web:fresh") == "web"
+
+
+async def test_new_can_add_members_in_one_go(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    reply = await run(command, 'new site --members "a, api ,"')
+    assert reply == ("squad site created, led by lead; members: a, api (new session)")
+    assert await state(squads) == {"site": ("web:lead", ["web:a", "web:api"])}
+
+
+@pytest.mark.parametrize("members", ["fresh,lead", "lead,fresh"])
+async def test_a_bad_member_leaves_no_squad_and_no_session(
+    command: SquadCommand,
+    squads: SquadService,
+    manager: SessionManager,
+    members: str,
+) -> None:
+    before = await manager.list_sessions()
+    reply = await run(command, f"new site --members {members}")
+    assert reply.startswith("error: ")
+    assert await state(squads) == {}
+    assert await manager.list_sessions() == before
+
+
+async def test_list_json_is_the_squads_as_data(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    assert await run(command, "list --json") == "[]"
+    await run(command, "new site --members a")
+    assert json.loads(await run(command, "list --json")) == [
+        {"name": "site", "leader": "web:lead", "members": ["web:a"]}
+    ]
+    peer = json.loads(await run(command, "list --json", sender="peer"))
+    assert [squad["name"] for squad in peer] == ["site"]
 
 
 async def test_delete_keeps_sessions_unless_told_otherwise(
@@ -137,6 +173,9 @@ async def test_flag_spellings_a_phone_produces(
         ("add site a b", "usage: /squad add"),
         ("add nope a", "no squad called 'nope'"),
         ("dance", "/squad new"),
+        ("new x --members ,", "--members needs a value"),
+        ("list --json=yes", "--json takes no value"),
+        ("list --sessions", "the valid ones are --json"),
         ("", "/squad new"),
     ],
 )

@@ -20,6 +20,7 @@ from chief.monitors.service import MonitorService
 from chief.peers.router import PeerRouter
 from chief.persistence.store import MessageStore
 from chief.restart.inflight import InflightLog
+from chief.session_command import SessionCommand
 from chief.skills import SkillsPoller
 from chief.subagents.pool import SubagentPool
 from chief.tools.shell.service import ShellService
@@ -68,6 +69,7 @@ class App:
     mcp_configs: tuple[ServerConfig, ...]
     imessage_adapter: IMessageAdapter | None
     shell_service: ShellService
+    sessions: SessionCommand
     peers: Peers | None = None
     history: InstanceHistory | None = None
     inflight: InflightLog | None = None
@@ -101,6 +103,9 @@ class App:
 
     async def stop(self) -> None:
         """Stop every service and adapter, then dispose the database engine."""
+        # First: a /session --message turn still needs the MCP servers, the
+        # adapters and the store, so it is cancelled before any of them close.
+        await self.sessions.aclose()
         await self.mcp_manager.stop()
         # End every web UI /events stream BEFORE stopping the web server: its
         # graceful shutdown waits for open connections, and those streams only

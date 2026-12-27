@@ -32,6 +32,15 @@ dispatches: `run` execs the entrypoint directly, everything else execs
 `python -m chief.install <cmd>`. Both then move into the instance dir, so the
 relative paths below are under it ([CONFIG.md](./CONFIG.md#on-disk-layout)).
 
+The dispatch part of the launcher (everything from `cd "$REPO_DIR"` down) is not
+baked in: it is `src/chief/install/launcher.sh` in the checkout. Each `chief`
+command, and each daemon boot that accepts its release, rewrites the installed
+body to match and keeps the header, so a new command such as `squad` reaches a
+box after `chief update` and a restart, with no `install.sh` rerun. The daemon
+refreshes the launcher of the account it runs as; for a dedicated install that is
+not yours, so your own `chief` commands do the refresh. A launcher that predates a
+command says `unknown command: <name>`: run `chief status` once to refresh it.
+
 ### The wizard
 
 Three idempotent steps, each reporting `set` / `kept` / `skipped`:
@@ -129,8 +138,16 @@ chief start      # / stop
 chief run        # foreground, instead of the service
 chief wizard     # re-run the first-run wizard
 chief account    # give chief its own system user (interactive only)
+chief squad ...  # squads, as /squad in chat (list [--json], new, add, remove, delete)
+chief session ...  # web sessions, as /session in chat (list [--json], new, delete)
 chief uninstall  # remove service + launcher; --purge-data removes data too
 ```
+
+`squad` and `session` need the daemon running: they send their words to it over
+its socket and print its reply. The words arrive exactly as typed, so spaces,
+quotes, leading dashes and long messages are safe. A refusal or an unknown verb
+prints its reason to stderr and exits 1; `list --json` prints only JSON; a daemon
+that is down says `can't reach daemon` and exits 1.
 
 `status` prints the service state, probes the web URL with a 2s health wait, then
 the boot check: encryption, automatic login, session presence, and a one-line

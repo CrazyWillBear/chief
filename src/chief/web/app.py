@@ -20,6 +20,7 @@ from chief.approvals import ApprovalBroker
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
+from chief.persistence.session_files import deletable
 from chief.persistence.store import MessageStore
 from chief.policy import StreamPolicy, guard_audience
 from chief.web.adapter import WebAdapter
@@ -146,7 +147,7 @@ def build_web_app(
     async def delete(request: Request) -> Response:
         thread = str((await request.json()).get("thread", ""))
         # Only disposable web scratch buffers; never the primary or a real channel.
-        if not thread.startswith("web:") or thread == "web:main":
+        if not deletable(thread):
             return PlainTextResponse("this chat can't be deleted", status_code=400)
         try:
             deleted = await manager.delete(thread)

@@ -1,108 +1,28 @@
 """``/squad``: the owner's commands over the squad service, on every channel."""
 
-import re
-import shlex
-from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+import json
+from collections.abc import Awaitable, Callable
 
-from chief.adapters.base import OWNER, Message
+from chief.adapters.base import Message
 from chief.squads.board import Board
 from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
 from chief.squads.text import CARD_WARNING, SquadError, short_name
-
-# What a phone's keyboard makes of a typed ``"`` and ``--``.
-_CURLY_QUOTES = str.maketrans("“”„", '"""')
-_LONG_DASHES = ("—", "–")
-_NAME_THEN_TEXT = re.compile(r'\s*(?:["“”„]([^"“”„]+)["“”„]|(\S+))\s+(\S.*)', re.DOTALL)
+from chief.verbs import Parsed, Verb, run_verb
 
 _SEED = {"model": True, "effort": True}
 
 
-@dataclass(frozen=True)
-class Parsed:
-    """A command's words, and its flags with their values."""
-
-    words: list[str]
-    values: dict[str, str] = field(default_factory=dict)
-    switches: set[str] = field(default_factory=set)
-
-
-@dataclass(frozen=True)
-class _Verb:
-    run: Callable[[Parsed, Message], Awaitable[str]]
-    usage: str
-    least: int  # how few words it takes
-    most: int  # and how many
-    flags: Mapping[str, bool] = field(default_factory=dict)
-    prose: bool = False  # a squad's name, then text kept as typed
-
-
-def _split(text: str) -> list[str]:
-    """Split on spaces, honouring double quotes only: names hold apostrophes."""
-    lexer = shlex.shlex(text.translate(_CURLY_QUOTES), posix=True)
-    lexer.whitespace_split = True
-    lexer.quotes = '"'
-    lexer.escape = ""
-    lexer.commenters = ""
-    try:
-        return list(lexer)
-    except ValueError:
-        raise SquadError("a quote is missing its other half") from None
-
-
-def _parse_prose(text: str) -> Parsed:
-    """Read a squad's name, quoted if it has spaces, then the rest as typed."""
-    match = _NAME_THEN_TEXT.match(text)
-    if match is None:
-        return Parsed([])
-    quoted, bare, prose = match.groups()
-    return Parsed([quoted or bare, prose])
-
-
-def parse(text: str, flags: Mapping[str, bool]) -> Parsed:
-    """Read a command's words and flags.
-
-    Args:
-        text: What follows the verb.
-        flags: The valid flags, without dashes; True for one that takes a value.
-
-    Returns:
-        The words and flags.
-
-    Raises:
-        SquadError: On an unknown flag, a missing value or an open quote.
-    """
-    parsed = Parsed([])
-    words = [
-        "--" + word[1:] if word.startswith(_LONG_DASHES) else word
-        for word in _split(text)
-    ]
-    while words:
-        word = words.pop(0)
-        if not word.startswith("--"):
-            parsed.words.append(word)
-            continue
-        name, equals, value = word[2:].partition("=")
-        if name not in flags:
-            valid = ", ".join(f"--{flag}" for flag in flags)
-            known = f"the valid ones are {valid}" if valid else "it takes no flags"
-            raise SquadError(f"unknown flag --{name}: {known}")
-        if not flags[name]:
-            if equals:
-                raise SquadError(f"--{name} takes no value")
-            parsed.switches.add(name)
-            continue
-        if not equals and words and not words[0].startswith("--"):
-            value = words.pop(0)
-        if not value:
-            raise SquadError(f"--{name} needs a value")
-        parsed.values[name] = value
-    return parsed
-
-
 def _created(created: bool) -> str:
     return " (new session)" if created else ""
+
+
+def _members(text: str) -> list[str]:
+    """Split ``--members`` on commas, dropping blanks."""
+    members = [who.strip() for who in text.split(",") if who.strip()]
+    if not members:
+        raise SquadError("--members needs a value")
+    return members
 
 
 class SquadCommand:
@@ -126,32 +46,33 @@ class SquadCommand:
         self._board = board
         self._covered = covered
         self._verbs = {
-            "list": _Verb(self._list, "list", 0, 0),
-            "new": _Verb(
+            "list": Verb(self._list, "list [--json]", 0, 0, {"json": False}),
+            "new": Verb(
                 self._new,
-                "new [name] [--leader <session>] [--model <m>] [--effort <e>]",
+                "new [name] [--leader <session>] [--model <m>] [--effort <e>] "
+                "[--members <a,b>]",
                 0,
                 1,
-                {"leader": True, **_SEED},
+                {"leader": True, **_SEED, "members": True},
             ),
-            "add": _Verb(
+            "add": Verb(
                 self._add,
                 "add <squad> <session> [--model <m>] [--effort <e>]",
                 2,
                 2,
                 _SEED,
             ),
-            "remove": _Verb(self._remove, "remove <squad> <session>", 2, 2),
-            "rename": _Verb(self._rename, "rename <squad> <new name>", 2, 2),
-            "leader": _Verb(
+            "remove": Verb(self._remove, "remove <squad> <session>", 2, 2),
+            "rename": Verb(self._rename, "rename <squad> <new name>", 2, 2),
+            "leader": Verb(
                 self._leader,
                 "leader <squad> <session> [--model <m>] [--effort <e>]",
                 2,
                 2,
                 _SEED,
             ),
-            "post": _Verb(self._post, "post <squad> <text>", 2, 2, prose=True),
-            "delete": _Verb(
+            "post": Verb(self._post, "post <squad> <text>", 2, 2, prose=True),
+            "delete": Verb(
                 self._delete,
                 "delete <squad> [--sessions]",
                 1,
@@ -170,35 +91,36 @@ class SquadCommand:
         Returns:
             The reply for the owner.
         """
-        name, _, rest = args.partition(" ")
-        verb = self._verbs.get(name)
-        if verb is None:
-            lines = [f"/squad {known.usage}" for known in self._verbs.values()]
-            return "\n".join(
-                [*lines, "a session that doesn't exist is created; quote spaced names"]
-            )
-        # A schedule's or another session's text can arrive as a command too.
-        if message.sender != OWNER and name != "list":
-            return "error: only the owner can change squads"
-        try:
-            parsed = _parse_prose(rest) if verb.prose else parse(rest, verb.flags)
-            if not verb.least <= len(parsed.words) <= verb.most:
-                return f'usage: /squad {verb.usage} (put a name with spaces in "")'
-            return await verb.run(parsed, message)
-        except SquadError as error:
-            return f"error: {error}"
+        return await run_verb(
+            "squad",
+            self._verbs,
+            args,
+            message,
+            change="change squads",
+            note="a session that doesn't exist is created; quote spaced names",
+            refusals=(SquadError,),
+        )
 
     async def _list(self, parsed: Parsed, message: Message) -> str:
+        squads = await self._squads.all()
+        if "json" in parsed.switches:
+            return json.dumps(
+                [
+                    {"name": s.name, "leader": s.leader, "members": list(s.members)}
+                    for s in squads
+                ]
+            )
         lines = []
-        for squad in await self._squads.all():
+        for squad in squads:
             members = ", ".join(map(short_name, squad.members)) or "none yet"
             leader = short_name(squad.leader)
-            lines.append(f"{squad.name}: led by {leader}; members: {members}")
+            lines.append(f"squad {squad.name}: led by {leader}; members: {members}")
         return "\n".join(lines) or "no squads"
 
     async def _new(self, parsed: Parsed, message: Message) -> str:
         name = parsed.words[0] if parsed.words else None
         model, effort = parsed.values.get("model"), parsed.values.get("effort")
+        members = _members(text) if (text := parsed.values.get("members")) else []
         channel = None
         if (leader := parsed.values.get("leader")) is None:
             if message.channel not in LEADER_CHANNELS:
@@ -209,10 +131,22 @@ class SquadCommand:
         squad = await self._squads.create(
             name, leader, channel=channel, model=model, effort=effort
         )
+        seats = []
+        try:
+            for who in members:
+                seats.append(await self._squads.add(squad.name, who))
+        except SquadError:  # a bad member: undo the squad and the sessions it made
+            await self._squads.delete(squad.name, sessions=True)
+            raise
         reply = (
             f"squad {squad.name} created, led by {short_name(squad.leader)}"
             f"{_created(squad.leader_made)}"
         )
+        if seats:
+            joined = ", ".join(
+                short_name(seat.thread_key) + _created(seat.created) for seat in seats
+            )
+            reply += f"; members: {joined}"
         if not await self._covered(squad.leader):
             reply += f"\n{CARD_WARNING}"
         return reply

@@ -78,6 +78,7 @@ from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
+from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
 from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
@@ -341,7 +342,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
-    squads, squad_routes = build_squads(
+    squads, squad_command, squad_routes = build_squads(
         core,
         config,
         factory,
@@ -350,7 +351,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         model_aliases,
         gate.approvals,
     )
-    commands.register("squad", squads.handle)
+    commands.register("squad", squad_command.handle)
+    sessions = SessionCommand(core.manager, squads, core.dispatcher, model_aliases)
+    commands.register("session", sessions.handle)
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)
@@ -379,6 +382,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         engine=engine,
         store=store,
         dispatcher=core.dispatcher,
+        sessions=sessions,
         socket_adapter=adapters.socket,
         monitor_service=core.monitors,
         cron_service=core.cron,
