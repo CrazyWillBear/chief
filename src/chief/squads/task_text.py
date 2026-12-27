@@ -4,7 +4,7 @@ Every reply says what happened and what comes next, in plain words. Go mail
 never carries a result: results travel in their own ``peer`` mail.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
@@ -102,6 +102,21 @@ def open_section(squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]) 
     if not lines:
         return ""
     return "Open tasks on this squad's board:\n" + "\n".join(lines)
+
+
+def stall_text(open_tasks: Sequence[SquadTask], tasks: Mapping[int, SquadTask]) -> str:
+    """Remind a leader that its squad has open tasks and nothing running on them.
+
+    Args:
+        open_tasks: The open tasks, in order.
+        tasks: The board, by number.
+    """
+    lines = [
+        "Nothing in the squad is running, but these tasks are still open:",
+        *(task_line(task, tasks) for task in open_tasks),
+        "Say what happens next: finish them, reassign them, or cancel them.",
+    ]
+    return "\n".join(lines)
 
 
 def outcome(

@@ -179,9 +179,9 @@ class TaskBoard:
         wakes: list[PeerMessageRow] = []
         for task, key in _woken(before, after):
             if results := results_text(task, after):
-                stored.append(_row(CHIEF, key, results, PEER))
+                stored.append(board_row(CHIEF, key, results, PEER))
             label = await self._messenger.label(squad.leader, key)
-            go = _row(squad.leader, key, go_text(task), label)
+            go = board_row(squad.leader, key, go_text(task), label)
             stored.append(go)
             wakes.append(go)
         if note := await self._note(squad, actor, before, after, target, change):
@@ -208,12 +208,12 @@ class TaskBoard:
             ]
             if change.result:
                 lines.append(f"Result: {change.result}")
-            return _row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
+            return board_row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
         if after[target].status != "done":
             return None
         label = await self._messenger.label(actor, squad.leader)
         text = "\n".join([outcome(before, after, target), f"Result: {change.result}"])
-        return _row(actor, squad.leader, text, label)
+        return board_row(actor, squad.leader, text, label)
 
     async def _any_gone(self) -> bool:
         """Whether any open task is assigned to someone no longer in its squad."""
@@ -249,7 +249,7 @@ class TaskBoard:
             f"{listed(numbers)}."
             for key, numbers in left.items()
         ]
-        notice = _row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
+        notice = board_row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
         await self._store.save(squad.id, dropped, [notice])
         return notice
 
@@ -278,7 +278,7 @@ def _gone(squad: Squad, task: SquadTask) -> list[str]:
     return [key for key in task.assignees if key not in squad.members]
 
 
-def _row(sender: str, to: str, text: str, label: str) -> PeerMessageRow:
+def board_row(sender: str, to: str, text: str, label: str) -> PeerMessageRow:
     """Build a stored message from a task change, as its receiver will read it."""
     message = PeerMessage(new_id(), sender, to, text)
     source = sender if sender == CHIEF else session_label(sender)
