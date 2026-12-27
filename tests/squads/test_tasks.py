@@ -1,5 +1,7 @@
 """The task board's writes: what a change does, the mail it sends, what is refused."""
 
+import asyncio
+
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -287,3 +289,13 @@ async def test_a_failing_sweep_is_logged_and_not_raised(
     monkeypatch.setattr(task_store, "save", fail)
     await tasks.sweep()
     assert "could not unassign" in caplog.text
+
+
+async def test_overlapping_sweeps_tell_the_leader_once(
+    site: None, tasks: TaskBoard, squads: SquadService, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await squads.remove("site", "a")
+    await asyncio.gather(tasks.sweep(), tasks.sweep())
+    [note] = await store.unread_mail(LEAD)
+    assert "unassigned from #1" in note.text
