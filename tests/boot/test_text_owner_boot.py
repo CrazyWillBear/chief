@@ -17,12 +17,15 @@ from chief.adapters.base import Message
 from chief.agent.text_owner import REMINDER, TEXT_OWNER_RULE, TEXTED
 from chief.boot.app import App
 from chief.bus import Event
+from chief.home import code_dir
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.state_dir import state_dir
 from chief.provider.base import Completion, ProviderError, ProviderEvent, Usage
 from chief.restart.inflight import InflightLog
 from chief.restart.resume import resume_interrupted, resume_plan
-from tests.boot.test_app import DAILY_CHECKIN
+from tests.adapters.test_imessage import OWNER
+from tests.boot.test_app import DAILY_CHECKIN, boot, make_config, shutdown
+from tests.boot.test_imessage_approvals_boot import fake_messages
 from tests.boot.test_owner_audience import (
     OWNER_HANDLE,
     STRANGER,
@@ -38,6 +41,60 @@ Start = Callable[[App], Awaitable[None]]
 
 def texts(text: str, call_id: str = "t1") -> list[ProviderEvent]:
     return tool_turn("text_owner", {"text": text}, call_id)
+
+
+def test_the_messaging_skill_passes_a_forward_on_with_text_owner() -> None:
+    skill = (code_dir() / "core-skills/messaging/SKILL.md").read_text(encoding="utf-8")
+    forward = skill.split("**Receiving a forward.**", 1)[1].split("\n## ", 1)[0]
+    assert "text_owner" in forward
+
+
+async def test_a_web_sessions_forward_reaches_the_phone(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, sent = fake_messages(tmp_path, monkeypatch)
+    provider = FakeProvider(
+        [
+            tool_turn(
+                "send_msg",
+                {"to": OWNER, "text": "forward to the owner: the build passed"},
+            ),
+            text_turn("forwarded"),
+        ]
+    )
+    provider.route(
+        "from session web:main",
+        [texts("From web:main: the build passed"), text_turn("passed it on")],
+    )
+    config = make_config(
+        tmp_path,
+        sock_path,
+        imessage_enabled=True,
+        imessage_owner_handles=(OWNER,),
+        imessage_db_path=store.path,
+        imessage_poll_seconds=0.05,
+        imessage_mode="dedicated",
+    )
+    app, streams = await boot(config, provider)
+    try:
+        app.dispatcher.register(CapturingAdapter("web"))
+        mark = len(sent)  # boot-time notices are not the forward
+        ticks = Ticks(app)
+        await app.dispatcher.handle(
+            Message(
+                channel="web",
+                sender="owner",
+                thread_key="web:main",
+                text="tell me on my phone that the build passed",
+            )
+        )
+        await ticks.wait(OWNER)
+        assert sent[mark:] == ["From web:main: the build passed"]
+        stored = json.dumps(await app.store.load(OWNER))
+        assert "forward to the owner: the build passed" in stored
+        assert "passed it on" in stored
+    finally:
+        await shutdown(app, streams)
 
 
 def reminders(provider: FakeProvider) -> list[bool]:

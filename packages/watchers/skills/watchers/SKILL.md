@@ -44,8 +44,9 @@ Create one `schedule` per watcher. The prompt must carry the whole contract:
 
 > Run `uv run --project "$CHIEF_CODE" python skills/watchers/scripts/watch_rss.py --name hn --url
 > https://news.ycombinator.com/rss --max 5` with the shell tool. If it prints
-> items, summarize them for the owner. If stdout is empty, do nothing and
-> send no message.
+> items, send the owner a short summary (`text_owner` in their iMessage thread;
+> from another thread see the messaging skill, "Reaching the owner"). If stdout
+> is empty, do nothing and send no message.
 
 Pick the interval honestly (blogs: 30–60 min; GitHub releases: hourly;
 never faster than every 5 min). For GitHub, an anonymous poll gets 60
