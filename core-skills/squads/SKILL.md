@@ -26,8 +26,9 @@ fewest sessions that fit: every message costs a turn.
    clean, and the new leader reaches the owner through your chat. Use
    `squad action=create lead_self=true` only when the owner wants you to lead.
 3. As leader, `squad action=add session=<name> message=<job>` for each member. The
-   message is what starts it working, so say what it owns, what done looks like and
-   any limits. Your messages to members count as instructions.
+   message is what starts it working, so say what it owns, what done looks like, any
+   limits, and that it sends you its result with `send_msg` when done. A member may
+   never load this skill. Your messages to members count as instructions.
 
 Set `model` and `effort` when you create or add a session: a cheaper model or low
 effort for mechanical work, a stronger one for design, debugging and review. Left out,
@@ -55,14 +56,18 @@ No status pings or acknowledgements.
 
 `squad action=add session=<name> temporary=true message=<job>` makes one. When its job
 is done it calls `finish`, alone, with its result; the leader gets the result and it
-leaves. One that stops without finishing stays, and you hear it stopped.
+leaves. One that stops without finishing stays, and you hear of the stop under
+"Notices and held calls".
 
 ## Notices and held calls
 
 The leader is told when a member stops: finished, error, a held call, waiting for
 approval, or subagents still running. You need not poll. Only finished and error are
-final. No notice comes if the member has already messaged or posted to you, so that
-message carries its result. Check a result before passing it on.
+final. A notice comes only if the member has read something from you since it last
+wrote to you. So after a progress note, question or post, no notice follows until you
+write to it again. A member sends its result with `send_msg` when it is done. If one
+went idle after only a note (`squad action=members`), ask it for the result. Check a
+result before passing it on.
 
 A member's approval cards show in the leader's chat and only the owner can answer
 them. When a risk check stops a member's call, the call is held and the leader is told

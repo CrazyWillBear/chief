@@ -186,3 +186,10 @@ def test_the_skill_teaches_when_each_helper_fits() -> None:
     body = _skill_body()
     for word in ("Subagent", "Temporary session", "Member"):
         assert word in body
+
+
+def test_a_progress_note_does_not_stand_in_for_the_result() -> None:
+    body = " ".join(_skill_body().split())
+    assert "carries its result" not in body
+    assert "progress note" in body
+    assert "sends its result with `send_msg`" in body

@@ -890,7 +890,8 @@ new session, and it counts toward `squads.max_members` until it finishes.
   waited on them. So a death leaves either a member still at work, which boot resumes, or
   a finished session whose unread result boot delivers; the job never runs twice.
 - **One message.** The leader gets the result as that mail and no stop notice for it. One
-  that stops without finishing is still a member, and its leader hears of the stop.
+  that stops without finishing is still a member, and its leader hears of the stop unless
+  it has messaged or posted to the leader since the leader last wrote to it.
 - **After it.** The leader is woken, its subagents are cancelled and the schedules and
   monitors that would wake it deleted, all before the worktree sync, since git can be
   slow. Its worktree follows the usual rule: removed when clean and merged, else
