@@ -288,7 +288,6 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         assert len(calls_with(first, B_MARK)) == 1
         assert len(calls_with(first, IS_LEAD)) == 5
         assert len(first.calls) == 10  # every call is one of the sessions above
-        left = killed(instance, "dead")
         await app.peers.router.aclose()
 
     second = FakeProvider([])
@@ -325,7 +324,7 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         ],
     )
     async with rebooted(
-        left, sock_path, second, agents_dir=left / "agents", **settings
+        instance, sock_path, second, agents_dir=instance / "agents", **settings
     ) as app:
         store = SquadStore(app.store._factory)
         [squad] = await store.all()
