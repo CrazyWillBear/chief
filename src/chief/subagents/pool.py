@@ -266,10 +266,9 @@ class SubagentPool:
 
     async def _result(self, run: SubagentRun, text: str) -> None:
         """A run's ending (result, kill, timeout, failure) to its parent."""
-        # Off the live list before the parent hears of it: a parent whose turn
-        # stops on this report must not see the run as still running. The task
-        # stays in ``_tasks`` so ``aclose`` still waits for the report.
-        self._runs.pop(run.id, None)
+        # Stays in ``_runs`` until ``_forget``, so a restart mid-save still tells
+        # the parent. Marked ``ending``, so a stop notice does not count it running.
+        run.ending = True
         if self._interrupt(run, text):
             return
         message = PeerMessage(new_id(), run.id, run.parent_key, text)

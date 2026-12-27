@@ -51,6 +51,9 @@ class SubagentRun:
     # Set while a ``spawn_agent(wait=true)`` caller is blocked on this run.
     waiter: "asyncio.Future[str] | None" = None
     cancelled_by: str | None = None  # None on a silent cancel (orphan cleanup)
+    # Set once its ending is being reported: it stays in the pool until the
+    # report is saved, so a restart still tells the parent.
+    ending: bool = False
 
     def pending(self) -> bool:
         """Report whether a message is waiting (the loop's ``Injections``)."""

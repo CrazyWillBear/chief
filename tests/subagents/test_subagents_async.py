@@ -648,14 +648,20 @@ def test_stale_or_corrupt_notices_are_dropped(
     assert not (tmp_path / "subagent_notices.json").exists()
 
 
-async def test_a_run_is_off_the_live_list_by_the_time_its_parent_hears_it_end(
+async def test_a_run_being_reported_is_marked_ending_and_kept_for_a_restart(
     tmp_path: Path,
 ) -> None:
-    # A parent whose turn stops on the report must not still count the run running.
-    lives: list[list[str]] = []
+    # A restart can land while the result is being saved: the run must still be
+    # in the restart snapshot then, and marked so a stop notice skips it.
+    seen: list[tuple[list[dict[str, Any]], list[bool]]] = []
 
     async def deliver(message: PeerMessage, channel: str, rendered: str) -> None:
-        lives.append([run.id for run in subagents.live("cli:a")])
+        seen.append(
+            (
+                subagents.snapshot_for_restart(),
+                [run.ending for run in subagents.live("cli:a")],
+            )
+        )
 
     subagents = SubagentPool(
         RunDeps(FakeProvider([text_turn("done")]), lambda: "m", asyncio.Semaphore(1)),
@@ -670,7 +676,11 @@ async def test_a_run_is_off_the_live_list_by_the_time_its_parent_hears_it_end(
     )
     try:
         await subagents.spawn("cli:a", "cli", researcher, "dig in")
-        await until(lambda: lives != [])
+        await until(lambda: seen != [])
     finally:
         await subagents.aclose()
-    assert lives == [[]]
+    [(snapshot, ending)] = seen
+    [notice] = snapshot
+    assert notice["parent_key"] == "cli:a"
+    assert "killed by restart" in notice["text"]
+    assert ending == [True]
