@@ -102,8 +102,10 @@ function syncSquadForm(){
   showField("sq-how", mode === "leader");
   showField("sq-new", mode === "new" || (mode === "leader" && how === "create"));
   showField("sq-chats", mode === "delete" || (mode === "leader" && how === "delete"));
+  showField("sq-job", mode === "new");
+  el("sq-message").required = sqForm.elements.temporary.checked;
   const name = el("sq-name");
-  name.setCustomValidity(sessionOf("web:" + name.value.trim())
+  name.setCustomValidity(threadTaken("web:" + name.value.trim())
     ? "A chat has that name already" : "");
 }
 sqForm.oninput = sqForm.onchange = syncSquadForm;
@@ -129,14 +131,16 @@ function squadAnswers(){
   const f = new FormData(sqForm);
   return {how: f.get("how"), member: f.get("member") || "",
     name: (f.get("name") || "").trim(), model: f.get("model") || "",
-    effort: f.get("effort") || "", chats: f.get("chats") === "on"};
+    effort: f.get("effort") || "", chats: f.get("chats") === "on",
+    temporary: f.get("temporary") === "on", message: f.get("message") || ""};
 }
 
 /* a new session in a squad, named, with its model and effort */
 async function newInSquad(name){
   const a = await askSquad(`New session in ${name}`, "The new chat joins the squad.", "new");
   if (a) await sendSquad("/squads/add",
-    {squad: name, session: a.name, model: a.model, effort: a.effort});
+    {squad: name, session: a.name, model: a.model, effort: a.effort,
+      temporary: a.temporary, message: a.message});
 }
 
 /* the squad goes; its chats stay unless the owner ticks the box for the made ones */

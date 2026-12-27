@@ -25,6 +25,8 @@ Body = dict[str, Any]
 def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Route]:
     """Build the routes that show and change squads and proxies.
 
+    ``/squads`` also lists the finished sessions, which are in no squad.
+
     Args:
         squads: Holds every squad and its rules.
         models: The model names a new session may be given.
@@ -35,7 +37,13 @@ def build_squad_routes(squads: SquadService, models: frozenset[str]) -> list[Rou
 
     async def listing(request: Request) -> Response:
         views = [_view(squad) for squad in await squads.all()]
-        return JSONResponse({"models": sorted(models), "squads": views})
+        finished = [
+            {"thread": done.thread_key, "squad": done.squad, "at": done.at}
+            for done in await squads.finished_sessions()
+        ]
+        return JSONResponse(
+            {"models": sorted(models), "squads": views, "finished": finished}
+        )
 
     async def shown_proxy(request: Request) -> Response:
         thread = request.query_params.get("thread", "")

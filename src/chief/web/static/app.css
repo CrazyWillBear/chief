@@ -85,7 +85,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #buflist{list-style:none; flex:1; overflow-y:auto; scrollbar-width:none;
   margin:-4px; padding:4px;}
 #buflist li{position:relative; margin-bottom:.15rem;}
-#buflist .open::after{border-color:transparent;}
+#buffers li .open::after{border-color:transparent;}
 .open{display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:.5rem;
   align-items:baseline; width:100%; text-align:left; padding:.55rem .9rem; line-height:1.4;}
 .name,.snippet{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
@@ -126,11 +126,15 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #buflist .add svg{width:1rem; height:1rem; stroke-width:2.4;}
 /* a drag's drop target: the row, header or take-out zone it is over */
 .over{outline:2px dashed var(--link); outline-offset:-2px;}
+#finished{margin-top:.5rem; font-size:.82rem; color:var(--muted);}
+#finished summary{padding:.2rem .3rem;}
+#finished ul{list-style:none; max-height:12rem; overflow-y:auto; padding:4px;}
+#finished .open{color:var(--ink); font-size:1rem;}
 #dragout{margin:.5rem .2rem; padding:.6rem .8rem; border:2px dashed var(--line);
   border-radius:12px; font-size:.8rem; color:var(--muted); text-align:center;}
 #dragout.over{color:var(--ink);}
 #status{padding:.8rem .2rem 0; font-size:.82rem; color:var(--muted);}
-#status summary{cursor:pointer;}
+:is(#status,#finished) summary{cursor:pointer;}
 #monitors ul{padding:.25rem 0 .25rem 1.1rem; max-height:9rem; overflow-y:auto;}
 #posture{color:var(--bad); margin-bottom:.4rem; overflow-wrap:anywhere;}
 .dot{display:inline-block; width:8px; height:8px; border-radius:50%;
@@ -180,7 +184,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 /* something to send: the circle stays filled, and still leans */
 #f:has(#input:not(:placeholder-shown)) #sendbtn::before{
   transform:translate(var(--x,0px),var(--y,0px)) scale(1);}
-#readonly,#viewonly,#toast{padding:.55rem 1rem; margin-bottom:.5rem; border-radius:12px;
+#readonly,#finishedonly,#viewonly,#toast{padding:.55rem 1rem; margin-bottom:.5rem; border-radius:12px;
   border:2px solid var(--line); background:var(--page);}
 #toast.bad{color:var(--bad); border-color:currentColor;}
 #jump{position:absolute; left:50%; bottom:calc(100% + .5rem); transform:translateX(-50%);
@@ -198,7 +202,7 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
 #squad-ask fieldset{border:0; margin:.6rem 0 0; padding:0;}
 #squad-ask label{display:flex; align-items:center; justify-content:space-between;
   gap:.75rem; padding:.3rem 0; line-height:1.4;}
-#squad-ask :is(input:not([type=radio],[type=checkbox]),select){width:11rem; min-width:0;
+#squad-ask :is(input:not([type=radio],[type=checkbox]),select,textarea){width:11rem; min-width:0;
   font:inherit; background:var(--page); border:2px solid var(--line); border-radius:8px;
   padding:.3rem .4rem;}
 #rowmenu{margin:0; padding:.35rem; width:max-content; max-width:calc(100vw - 2rem);

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT, DeleteRefusedError
 from chief.hooks.context import SquadSeat
+from chief.persistence.finished import Finished
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.tasks import SquadTask
 from chief.squads.proxy_text import proxy_section
@@ -110,7 +111,11 @@ class SquadView:
 
     async def finished(self) -> set[str]:
         """List the temporary sessions that have finished, squad gone or not."""
-        return {done.thread_key for done in await self._store.finished.all()}
+        return {done.thread_key for done in await self.finished_sessions()}
+
+    async def finished_sessions(self) -> list[Finished]:
+        """List the finished sessions with their squad and time, newest first."""
+        return await self._store.finished.all()
 
     def temporary(self, thread_key: str) -> bool:
         """Tell whether a thread was a temporary member when squads were last read.

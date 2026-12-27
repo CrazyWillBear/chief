@@ -11,6 +11,7 @@
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
       New chat</button>
     <ul id="buflist"></ul>
+    <details id="finished" hidden><summary></summary><ul></ul></details>
     <div id="dragout" hidden>Drop here to take it out of the squad</div>
     <footer id="status">
       <p id="posture" hidden></p>
@@ -68,6 +69,8 @@
       <div id="toast" role="status" aria-live="polite" hidden></div>
       <div id="readonly" hidden>You can read this group chat here, but not reply.
         Ask chief to message it for you.</div>
+      <div id="finishedonly" hidden>This session finished its job. You can read it here
+        until it is deleted, a week after it finished.</div>
       <div id="viewonly" hidden>This chat is in a squad and takes messages only from
         it. Write to its leader instead:
         <button id="to-leader" class="link" type="button"></button></div>
@@ -99,6 +102,11 @@
     <label>Name <input name="name" id="sq-name" required autocomplete="off"></label>
     <label>Model <input name="model" list="sq-models" autocomplete="off"></label>
     <label>Effort <input name="effort" list="sq-efforts" autocomplete="off"></label>
+  </fieldset>
+  <fieldset id="sq-job">
+    <label>Temporary: does one job, then finishes
+      <input type="checkbox" class="switch" name="temporary"></label>
+    <label>First message <textarea name="message" id="sq-message" rows="3"></textarea></label>
   </fieldset>
   <fieldset id="sq-chats">
     <label>Delete the chats made for this squad
