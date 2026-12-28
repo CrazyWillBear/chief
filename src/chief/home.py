@@ -30,7 +30,8 @@ _SEEDS = (
     ("core-agents", "agents"),
 )
 
-#: Core files no longer shipped: (source dir, instance dir, path under both).
+#: Core files no longer shipped, to remove from the instance when unedited:
+#: (source dir, instance dir, path under both).
 _RETIRED = (
     # Replaced by the ``squads`` skill.
     ("core-skills", "skills", "swarm/SKILL.md"),
@@ -84,8 +85,8 @@ def seed_instance(
 
     An existing file may be chief's own edit, so it is overwritten only when it
     is byte for byte an older version core shipped: nobody edited that, and it
-    goes on describing what core no longer does. A core file core no longer
-    ships is removed the same way.
+    goes on describing what core no longer does. A core file listed in
+    ``_RETIRED`` is removed the same way; any other one core drops stays.
 
     Args:
         code: The checkout holding the source copies.

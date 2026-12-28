@@ -152,8 +152,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
   seeded on boot when missing or an unedited older version) and
-  `packages/*/skills/`. A core skill no longer shipped is removed if unedited, else
-  kept and reported to the owner once.
+  `packages/*/skills/`. A core skill listed in `_RETIRED` (`src/chief/home.py`) is
+  removed if unedited, else kept and reported to the owner once; any other core
+  skill no longer shipped stays installed.
 - **Native tools** — registry and dispatch in `src/chief/tools/registry.py`
   (re-exported from `src/chief/tools/`). The default set is assembled by
   `register_native_tools` in `src/chief/boot/tools.py` and wired at boot in
