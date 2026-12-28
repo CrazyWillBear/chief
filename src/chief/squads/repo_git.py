@@ -120,12 +120,14 @@ class RepoGit:
 
         Raises:
             GitTimeoutError: If git takes too long.
-            SquadError: If git refuses. A branch that was there still is.
+            SquadError: If git refuses, or only git's record of the lost folder
+                still names some commits. A branch that was there still is.
         """
         repo, folder = Path(worktree.repo), Path(worktree.path)
         # The caller looked minutes ago, maybe, and a session can restore its own.
         if os.path.lexists(folder):
             return
+        self._check_detached(repo, folder)
         try:
             # Git keeps a record of the lost folder, which holds the path and branch.
             self._out(repo, "worktree", "remove", str(folder))
@@ -191,6 +193,19 @@ class RepoGit:
         self._out(repo, "worktree", "remove", worktree.path)
         self._drop_branch(repo, worktree.branch)
 
+    def _check_detached(self, repo: Path, folder: Path) -> None:
+        """Refuse to go on if only a lost worktree's detached HEAD holds commits."""
+        for record in self._out(repo, "worktree", "list", "--porcelain").split("\n\n"):
+            where, *about = record.splitlines()
+            if where != f"worktree {folder}" or "detached" not in about:
+                continue
+            tip = about[0].removeprefix("HEAD ")
+            if not self._elsewhere(repo, tip):
+                raise SquadError(
+                    f"{folder} had commits on no branch, up to {tip}; "
+                    "put a branch on that commit first"
+                )
+
     def _drop_partial(self, repo: Path, folder: Path) -> None:
         """Remove what a killed checkout left; git refuses a folder not its own."""
         if not folder.exists():
@@ -211,7 +226,7 @@ class RepoGit:
             # Checked out somewhere else, say. A branch left over loses nothing.
             logger.warning("could not delete %s", branch, exc_info=True)
 
-    def _elsewhere(self, folder: Path, tip: str, own: str) -> bool:
+    def _elsewhere(self, folder: Path, tip: str, own: str = "") -> bool:
         """Whether a branch other than ``own``, local or remote, holds a commit."""
         found = self._out(
             folder,

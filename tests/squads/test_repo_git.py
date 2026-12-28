@@ -245,6 +245,42 @@ def test_a_remake_leaves_a_folder_that_came_back(
     assert (git(repo, "worktree", "list"), git(repo, "rev-parse", BRANCH)) == before
 
 
+def test_a_remake_keeps_detached_commits_that_are_on_no_branch(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    git(folder, "checkout", "-q", "--detach")
+    commit(folder)
+    tip = git(folder, "rev-parse", "HEAD")
+    shutil.rmtree(folder)
+    before = git(repo, "worktree", "list")
+    with pytest.raises(SquadError) as refused:
+        boxed.remake(tree)
+    assert str(refused.value) == (
+        f"{folder} had commits on no branch, up to {tip}; "
+        "put a branch on that commit first"
+    )
+    assert git(repo, "worktree", "list") == before and tip[:7] in before
+    assert not folder.exists() and boxed.has_branch(repo, BRANCH)
+    git(repo, "branch", "saved", tip)  # what the error asks for
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+
+
+@pytest.mark.parametrize("on_its_branch", [False, True])
+def test_a_remake_goes_on_when_a_detached_head_holds_nothing_new(
+    repo: Path, boxed: RepoGit, tree: Worktree, on_its_branch: bool
+) -> None:
+    folder = Path(tree.path)
+    if on_its_branch:  # and on no other
+        commit(folder)
+    git(folder, "checkout", "-q", "--detach")
+    shutil.rmtree(folder)
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+    assert (folder / "new.txt").exists() == on_its_branch
+
+
 def test_a_remake_that_hangs_leaves_only_the_branch(
     repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
