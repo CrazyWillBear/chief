@@ -13,6 +13,7 @@ from starlette.applications import Starlette
 from chief.adapters.base import SYSTEM, Message
 from chief.approvals import ApprovalBroker
 from chief.hooks.context import SquadSeat
+from chief.persistence.squads import SquadStore
 from chief.squads.outcomes import Deletion
 from chief.squads.service import SquadService
 from chief.squads.view import SquadView
@@ -62,8 +63,10 @@ async def test_the_list_gives_each_squads_leader_members_and_made_sessions(
         await on_web(app, "/squad add squad-1 b")
         body = (await client.get("/squads")).json()
         assert body["models"] == sorted(body["models"])
+        [crew] = await SquadStore(app.store._factory).all()
         assert body["squads"] == [
             {
+                "key": crew.key,
                 "name": "squad-1",
                 "leader": "web:lead",
                 "members": ["web:a", "web:b"],

@@ -182,10 +182,12 @@ async function fetchSessions(){
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;
-    /* a squad deleted under the open page: its page goes, and the chat shows */
-    if (state.page && !state.squads.some((g) => g.name === state.page)){
-      notice(`${state.page} was deleted.`); closePage();
+    const open = state.page && state.squads.find((g) => g.key === state.pageKey);
+    if (open && open.name !== state.page){  /* renamed: follow it */
+      state.page = open.name; refreshPage();
     }
+    /* a squad deleted under the open page: its page goes, and the chat shows */
+    if (state.page && !open){ notice(`${state.page} was deleted.`); closePage(); }
   }
   const rows = fetched || [...state.sessions];
   if (!rows.some((s) => s.thread === "web:main"))

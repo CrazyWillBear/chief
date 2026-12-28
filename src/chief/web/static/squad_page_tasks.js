@@ -8,7 +8,7 @@ const STATUS_LABEL = Object.fromEntries(COLUMNS);
 const taskDialog = el("task-dialog"), taskForm = el("task-form");
 let taskNumber = null;   /* the task on the dialog; null for a new one */
 let taskSnap = null;     /* the task as its form opened: a save sends only what changed */
-let taskOpen = 0;        /* counts the dialog's opens: a late save closes only its own */
+let taskOpen = 0;  /* counts the dialog's opens: a late save closes only its own */
 
 /* the four columns once a task exists; none for an empty board */
 function paintTasks(tasks){

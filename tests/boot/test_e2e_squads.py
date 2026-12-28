@@ -1243,3 +1243,26 @@ async def test_a_post_saved_late_leaves_the_draft_typed_since_alone(
     # A round trip of the page's own, so what the late save started has ended.
     await page.evaluate("() => loadSessions()")
     await expect(draft).to_have_value("Draft")
+
+
+async def test_a_squad_renamed_while_its_page_is_open_keeps_the_page(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#sp-members")).to_contain_text("alpha")
+
+    reply = await page.request.post(
+        f"{base_url}/send", data={"thread": "web:main", "text": "/squad rename crew hq"}
+    )
+    assert reply.ok
+    await expect(page.locator("#title")).to_have_text("Squad hq")
+    await expect(page.locator("#squadpage")).to_be_visible()
+    await expect(page.locator("#toast")).to_be_hidden()
+    await expect(page.locator("#sp-stop")).to_have_attribute("aria-label", "Stop hq")
+    await page.locator("#sp-limit").fill("5")
+    await page.locator("#sp-limit-form button").click()
+    await expect(page.locator("#sp-spend")).to_contain_text("$5.00 limit")

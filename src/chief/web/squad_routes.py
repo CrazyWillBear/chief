@@ -183,6 +183,7 @@ def _view(squad: Squad, cards: list[Card]) -> dict[str, Any]:
     inside = {squad.leader, *squad.members}
     waiting = sum(1 for card in cards if not card.held and card.thread_key in inside)
     return {
+        "key": squad.key,  # outlives a rename, so an open page can follow one
         "name": squad.name,
         "leader": squad.leader,
         "members": list(squad.members),

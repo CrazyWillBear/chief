@@ -18,7 +18,8 @@ let pageFlight = false, pageDirty = false;  /* one read at a time; a change mid-
 function openPage(name){
   if (state.page === name) return;
   closeDrawer();
-  state.page = name; pageOpens++; pageView = null; pageSig = {}; pagePosts = POST_STEP;
+  state.page = name; state.pageKey = state.squads.find((g) => g.name === name)?.key;
+  pageOpens++; pageView = null; pageSig = {}; pagePosts = POST_STEP;
   clearPage(); taskDialog.close();
   el("pane").classList.add("on-page"); el("squadpage").hidden = false;
   el("squadpage").scrollTop = 0;
@@ -96,7 +97,8 @@ function sectionChanged(section, data){
 function paintPage(view){
   pageView = view;
   const numbers = view.tasks.map((t) => t.number);
-  if (sectionChanged("head", [view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
+  if (sectionChanged("head",
+    [view.name, view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
   if (sectionChanged("members", view.members))
     setItems(el("sp-members"), view.members.map(memberRow));
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
@@ -146,7 +148,7 @@ function paintFinished(threads){
 }
 
 /* a page form's save: the reply's text is shown. A refusal keeps what was typed; a save
-   empties the form and reads the squad again. True when it saved and the page has stayed
+   empties the form and reads the squad again. True when it saved and the page stayed
    open */
 async function savePage(form, path, body){
   const open = pageOpens;

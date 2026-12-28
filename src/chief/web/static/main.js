@@ -2,7 +2,8 @@ const el = (id) => document.getElementById(id);
 const log = el("log"), scroller = el("scroll"), input = el("input"),
   pop = el("complete");
 const state = {current: null, sessions: [], squads: [], models: [], finished: [],
-  commands: [], page: null,  /* the squad whose page is open in place of the chat */
+  commands: [],
+  page: null, pageKey: null,  /* the squad whose page is open in place of the chat */
   matches: [], sel: -1};
 const unread = new Set();
 const snippets = {};  /* thread -> last reply preview, shown in the sidebar */
