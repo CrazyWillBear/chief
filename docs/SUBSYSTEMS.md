@@ -115,7 +115,9 @@ reaches a non-owner asks first (`send_guard`).
 Deletion is guarded twice: the route rejects anything not prefixed `web:` and
 rejects `web:main` outright (400), then `manager.delete()` returns `False` if the
 thread is mid-turn, surfacing as **409**. `_wipe` holds the session lock across
-the store write to close a delete/clear TOCTOU, and is the single guard shared by
+the store write to close a delete/clear TOCTOU, creates no session meanwhile, and
+empties the live one in place, so a message that lands mid-wipe starts on an empty
+history. It is the single guard shared by
 the `session` tool, `/prune`, and the web console. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
 

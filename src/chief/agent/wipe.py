@@ -13,11 +13,11 @@ async def wipe_thread(
     """Run a store wipe under the session lock, refusing mid-turn.
 
     The single guard for every caller (``session`` tool, ``/clear``, ``/prune``,
-    web cockpit). The cached session is dropped on success.
+    web cockpit). A cached session starts over with an empty history. The caller
+    keeps new sessions from being created until this returns.
 
     Args:
-        sessions: Cached live sessions, keyed by thread; the wiped one is
-            removed.
+        sessions: Cached live sessions, keyed by thread.
         thread_key: Thread to wipe.
         op: The store operation that does the wipe.
 
@@ -27,8 +27,8 @@ async def wipe_thread(
     """
     # Refuse mid-turn: the in-flight tail would commit orphan rows over the wipe.
     # Holding the lock across the wipe shuts the delete/clear TOCTOU a plain
-    # ``is_busy`` pre-check leaves open. The session is dropped because a DB wipe
-    # alone is cosmetic while a loaded ``Session`` still holds the old history.
+    # ``is_busy`` pre-check leaves open. The session is emptied in place because a
+    # message may already hold it, waiting for this lock.
     session = sessions.get(thread_key)
     if session is None:
         await op(thread_key)
@@ -37,5 +37,5 @@ async def wipe_thread(
         return False
     async with session.lock:
         await op(thread_key)
-    sessions.pop(thread_key, None)
+        session.restart([])
     return True

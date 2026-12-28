@@ -317,8 +317,9 @@ async def test_clear_wipes_transcript_and_resets_live_session(
     assert isinstance(reply, str) and "clear" in reply.lower()
     assert await store.load("cli:t") == []  # transcript gone, row kept
     assert await store.list_sessions()  # session row survives
-    # the live session is dropped so the next turn reloads empty history
-    assert await manager.get_or_create("cli:t", "cli") is not session
+    # the live session is emptied too, so the next turn starts on no history
+    assert await manager.get_or_create("cli:t", "cli") is session
+    assert session._messages == []
 
 
 async def test_prune_deletes_web_scratch_buffers_only(

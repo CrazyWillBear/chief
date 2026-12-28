@@ -19,6 +19,7 @@ from chief.agent.text_owner import TEXT_OWNER_RULE
 from chief.agent.turn_budget import BUDGET_STOP_TEXT
 from chief.budget import Budget
 from chief.home import code_dir
+from chief.hooks import HookRegistry, TurnContext
 from chief.hooks.pretool import CURRENT_TURN
 from chief.hooks.runner import (
     INSTRUCTIONS_INTRO,
@@ -31,6 +32,7 @@ from chief.persistence.models import PeerMessageRow
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     SESSION_INSTRUCTIONS_MAX_CHARS,
+    SETTINGS_FILE,
     session_dir,
 )
 from chief.persistence.store import MessageStore
@@ -115,6 +117,7 @@ def make_manager(
     budget: Budget | None = None,
     squads: SquadLink | None = None,
     audience: Audience | None = None,
+    hooks: HookRegistry | None = None,
 ) -> SessionManager:
     manager = SessionManager(
         provider=provider,
@@ -132,6 +135,7 @@ def make_manager(
         compactor=compactor,
         budget=budget,
         audience=audience,
+        hooks=hooks,
     )
     if squads is not None:
         manager.set_squads(squads)
@@ -776,6 +780,73 @@ async def test_delete_and_clear_wipe_an_idle_thread(store: MessageStore) -> None
     assert await store.channel("cli:b") == "cli"
 
 
+@pytest.mark.parametrize("live", [True, False])
+@pytest.mark.parametrize("wipe", ["clear", "delete"])
+async def test_a_message_landing_mid_wipe_never_sees_the_wiped_history(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch, wipe: str, live: bool
+) -> None:
+    provider = FakeProvider([text_turn("two")])
+    manager = make_manager(provider, store)
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", [{"role": "user", "content": "my secret"}])
+    if live:
+        await manager.get_or_create("cli:t", "cli")
+    op = "clear" if wipe == "clear" else "delete_session"
+    real, entered, go = getattr(store, op), asyncio.Event(), asyncio.Event()
+
+    async def slow(thread_key: str) -> None:
+        entered.set()
+        await go.wait()
+        await real(thread_key)
+
+    async def land() -> None:
+        session = await manager.get_or_create("cli:t", "cli")
+        await session.run_turn("hello again", noop_delta, sender="owner")
+
+    monkeypatch.setattr(store, op, slow)
+    wiping = asyncio.create_task(getattr(manager, wipe)("cli:t"))
+    await entered.wait()
+    landing = asyncio.create_task(land())
+    # Time for a turn that does not wait for the wipe to run whole.
+    await asyncio.wait({landing}, timeout=0.2)
+    go.set()
+    assert await wiping
+    await landing
+    assert "my secret" not in str(provider.calls)
+
+
+async def test_a_session_fetched_before_a_clear_carries_on_as_a_new_one(
+    store: MessageStore,
+) -> None:
+    hooks = HookRegistry()
+
+    async def welcome(_turn: TurnContext) -> str:
+        return "WELCOME"
+
+    hooks.register_session_start("pkg", welcome)
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    manager = make_manager(provider, store, hooks=hooks)
+    session = await manager.get_or_create("cli:t", "cli")
+    await session.run_turn("my secret", noop_delta, sender="owner")
+    assert await manager.clear("cli:t")
+    await session.run_turn("hello again", noop_delta, sender="owner")
+    assert "my secret" not in str(provider.calls[-1])
+    assert "WELCOME" in str(provider.calls[-1])
+    # One session per thread: a second would load this one's turn half-written.
+    assert await manager.get_or_create("cli:t", "cli") is session
+
+
+async def test_a_clear_applies_a_hand_edited_model_and_effort(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    await manager.set_model("cli:t", "cli", "opus")
+    (session_dir("cli:t") / SETTINGS_FILE).write_text("model: haiku\neffort: low\n")
+    assert await manager.clear("cli:t")
+    session = await manager.get_or_create("cli:t", "cli")
+    assert (session.model, session.effort) == ("haiku", "low")
+
+
 async def test_inject_refuses_a_lock_held_by_compact_or_wipe(
     store: MessageStore,
 ) -> None:
@@ -989,7 +1060,7 @@ async def test_deleting_a_session_removes_its_settings_directory(
 async def test_clear_keeps_the_session_directory_and_its_files(
     store: MessageStore,
 ) -> None:
-    from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+    from chief.persistence.session_files import SessionFiles
 
     manager = make_manager(FakeProvider([]), store)
     await manager.set_model("cli:t", "cli", "opus")

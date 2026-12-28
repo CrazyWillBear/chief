@@ -51,8 +51,8 @@ and remember **there are no migrations**; the schema is created at boot.
 
 If the op deletes or clears session state, route it through `SessionManager._wipe`
 rather than writing to the store directly. `_wipe` holds the session lock across
-the store write to close a TOCTOU, and drops the in-memory cache — a DB wipe alone
-is cosmetic while a loaded `Session` still holds the old history.
+the store write to close a TOCTOU, and empties the loaded `Session` too — a DB wipe
+alone is cosmetic while it still holds the old history.
 
 ## Add an MCP server
 

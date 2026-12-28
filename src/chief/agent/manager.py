@@ -465,7 +465,13 @@ class SessionManager:
             False when refused mid-turn (see
             :func:`chief.agent.wipe.wipe_thread`), else True.
         """
-        return await self._wipe(thread_key, self._store.clear)
+        cleared = await self._wipe(thread_key, self._store.clear)
+        if cleared and (session := self._sessions.get(thread_key)):
+            # A hand edit to the settings file applies from a clear on.
+            session.model_override = self._files.model(thread_key)
+            session.effort = self._files.effort(thread_key)
+            self.mcp.load(thread_key)
+        return cleared
 
     async def delete(self, thread_key: str) -> bool:
         """Delete a thread entirely.
@@ -482,6 +488,7 @@ class SessionManager:
         async with self._squads.deleting(thread_key):
             deleted = await self._wipe(thread_key, self._store.delete_session)
             if deleted:
+                self._sessions.pop(thread_key, None)
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
             return deleted
@@ -494,7 +501,9 @@ class SessionManager:
             await callback(thread_key)
 
     async def _wipe(self, thread_key: str, op: StoreWipe) -> bool:
-        wiped = await wipe_thread(self._sessions, thread_key, op)
+        # A session created mid-wipe would load the rows being wiped.
+        async with self._create_lock:
+            wiped = await wipe_thread(self._sessions, thread_key, op)
         if wiped:
             for callback in self._on_wipe:
                 callback(thread_key)

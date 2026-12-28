@@ -198,7 +198,6 @@ class Session:
         self._tools = tools
         self._store = store
         self._system_prompt = system_prompt
-        self._messages = history
         self._lock = asyncio.Lock()
         self._semaphore = turn_semaphore
         self._member_slot = member_slot
@@ -220,22 +219,33 @@ class Session:
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
         self._on_activity = on_activity or (lambda: None)
+        # Set while a forced compaction holds the lock, so a message that queues
+        # behind it can be told why it waits.
+        self._compacting = False
+        self._inbox = Inbox(partial(store.unread_mail, thread_key))
+        # Closed approval cards' messages, appended when the lock next frees.
+        self._outcomes: list[dict[str, Any]] = []
+        self.restart(history)
+
+    def restart(self, history: list[dict[str, Any]]) -> None:
+        """Start the conversation over, forgetting what its turns so far taught.
+
+        The caller holds ``lock``, unless the session is new.
+
+        Args:
+            history: The transcript to go on from; extended in place.
+        """
+        self._messages = history
         self._session_started = False
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
         self._last_system: str | None = None
-        # Set while a forced compaction holds the lock, so a message that queues
-        # behind it can be told why it waits.
-        self._compacting = False
         # Threshold compactions to skip after one failed (see _maybe_compact).
         self._compact_backoff = 0
         # Tokens sent besides the transcript (system prompt, tool specs, hook
         # context). Seeded from static text, then calibrated after each turn
         # against the provider's exact reported prompt size.
         self._overhead = self._static_overhead()
-        self._inbox = Inbox(partial(store.unread_mail, thread_key))
-        # Closed approval cards' messages, appended when the lock next frees.
-        self._outcomes: list[dict[str, Any]] = []
 
     @property
     def model(self) -> str:
