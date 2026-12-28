@@ -1,12 +1,16 @@
 """``/squad new``: a squad, its leader and its first members in one go."""
 
-from collections.abc import Awaitable, Callable
+import logging
+from collections.abc import Awaitable, Callable, Mapping
 
 from chief.adapters.base import Message
-from chief.squads.seats import LEADER_CHANNELS
+from chief.squads.proxy_text import direct_note
+from chief.squads.seats import LEADER_CHANNELS, Seat
 from chief.squads.service import SquadService
 from chief.squads.text import CARD_WARNING, SquadError, short_name
 from chief.verbs import Parsed
+
+logger = logging.getLogger(__name__)
 
 
 def created_note(created: bool) -> str:
@@ -24,6 +28,20 @@ def _members(text: str) -> list[str]:
     if not members:
         raise SquadError("--members needs a value")
     return members
+
+
+async def _undo(
+    squads: SquadService, squad: str, seats: list[Seat], proxies: Mapping[str, str]
+) -> None:
+    """Delete a squad and the sessions it made; give its members' proxies back."""
+    await squads.delete(squad, sessions=True)
+    for seat in seats:
+        if (proxy := proxies.get(seat.thread_key)) is None:
+            continue
+        try:
+            await squads.set_proxy(seat.thread_key, proxy)
+        except SquadError:
+            logger.exception("could not give %s its proxy back", seat.thread_key)
 
 
 async def new_command(
@@ -57,27 +75,28 @@ async def new_command(
                 "this chat can't lead a squad; name a leader with --leader"
             )
         leader, channel = message.thread_key, message.channel
+    before = await squads.proxies()
     squad = await squads.create(
         name, leader, channel=channel, model=model, effort=effort
     )
     # Settles its auto mode now, as create_led does: adding members takes time.
     is_covered = await covered(squad.leader)
-    seats = []
+    seats: list[Seat] = []
     try:
         for who in members:
             seats.append(await squads.add(squad.name, who))
-    except SquadError:  # a bad member: undo the squad and the sessions it made
-        await squads.delete(squad.name, sessions=True)
+    except SquadError:
+        await _undo(squads, squad.name, seats, before)
         raise
     reply = (
         f"squad {squad.name} created, led by {short_name(squad.leader)}"
         f"{created_note(squad.leader_made)}"
     )
     if seats:
-        joined = ", ".join(
+        names = ", ".join(
             short_name(seat.thread_key) + created_note(seat.created) for seat in seats
         )
-        reply += f"; members: {joined}"
+        reply += f"; members: {names}{direct_note(before, await squads.proxies())}"
     if not is_covered:
         reply += f"\n{CARD_WARNING}"
     return reply

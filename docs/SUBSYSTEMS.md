@@ -959,8 +959,10 @@ of `SquadService`, holds the rules:
 - Only a web chat that is no squad's member can have one. A proxy is an owner-only `web`
   or `imessage` thread, no member, and has no proxy itself, so there is one hop at most.
 - A session that joins a squad as a member loses its proxy in the same commit
-  (`join` in `persistence/membership.py`), and the reply says so. One that others use as
-  their proxy can't become a member; a replaced leader that is one leaves instead.
+  (`join` in `persistence/membership.py`), and the reply says so. When `/squad new` is
+  undone over a refused member, those that had joined get their proxies back. One that
+  others use as their proxy can't become a member; a replaced leader that is one leaves
+  instead.
 - Deleting the proxy clears the setting in the same commit, and `deleting` then tells the
   owner which sessions are direct again.
 
