@@ -37,7 +37,11 @@ _SETTINGS = (
 )
 
 
-class GitTimeoutError(SquadError):
+class _GitKilledError(SquadError):
+    """Git was killed before it was done, so it did not clean up after itself."""
+
+
+class GitTimeoutError(_GitKilledError):
     """Git ran out of time, as it would again on the same repo."""
 
 
@@ -104,9 +108,8 @@ class RepoGit:
         # Two steps, so a failed checkout deletes only a branch made here.
         self._out(repo, "branch", "--no-track", branch, "HEAD")
         try:
-            self._out(repo, "worktree", "add", str(folder), branch)
+            self._check_out(repo, folder, branch)
         except SquadError:
-            self._drop_partial(repo, folder)
             self._drop_branch(repo, branch)
             raise
 
@@ -120,7 +123,8 @@ class RepoGit:
             worktree: The worktree.
 
         Raises:
-            GitClosedError: If this is closed; no half-made folder is left.
+            GitClosedError: If this is closed. A half-made folder is removed, but
+                may stay if this is closed while git is removing it.
             GitTimeoutError: If git takes too long.
             SquadError: If git refuses, or only git's record of the lost folder
                 still names some commits. A branch that was there still is.
@@ -139,20 +143,10 @@ class RepoGit:
                 raise
             except SquadError:  # nothing to do, say; if it matters, the add fails too
                 logger.info("git did not %s %s", step, folder, exc_info=True)
-        has_branch = self.has_branch(repo, worktree.branch)
-        try:
-            if has_branch:
-                self._out(repo, "worktree", "add", str(folder), worktree.branch)
-            else:
-                self.add(repo, folder, worktree.branch)
-        except GitClosedError:
-            # No git runs any more to undo it. The folder was not there above, so
-            # it is this add's and holds nobody's work.
-            shutil.rmtree(folder, ignore_errors=True)
-            raise
-        except SquadError:
-            self._drop_partial(repo, folder)
-            raise
+        if self.has_branch(repo, worktree.branch):
+            self._check_out(repo, folder, worktree.branch)
+        else:
+            self.add(repo, folder, worktree.branch)
 
     def has_branch(self, repo: Path, branch: str) -> bool:
         """Tell whether a branch exists.
@@ -202,6 +196,21 @@ class RepoGit:
         repo = Path(worktree.repo)
         self._out(repo, "worktree", "remove", worktree.path)
         self._drop_branch(repo, worktree.branch)
+
+    def _check_out(self, repo: Path, folder: Path, branch: str) -> None:
+        """Make a worktree on a branch, removing what a killed git leaves of it."""
+        # Looked at last thing, as a kill below deletes whatever is there.
+        if os.path.lexists(folder):
+            raise SquadError(f"{folder} already exists")
+        # A git that ends by itself has cleaned up; a folder still there is not its.
+        try:
+            self._out(repo, "worktree", "add", str(folder), branch)
+        except GitClosedError:
+            shutil.rmtree(folder, ignore_errors=True)  # no git runs any more to do it
+            raise
+        except _GitKilledError:
+            self._drop_partial(repo, folder)
+            raise
 
     def _check_detached(self, repo: Path, folder: Path) -> None:
         """Refuse to go on if only a lost worktree's detached HEAD holds commits."""
@@ -273,7 +282,7 @@ class RepoGit:
             ) from error
         except GitOutputError as error:
             logger.warning("git %s printed too much in %s", args, folder)
-            raise SquadError(
+            raise _GitKilledError(
                 f"git in {folder} was stopped: it, or a program the repo makes it "
                 f"run, printed over {_OUTPUT_BYTES >> 20} MB"
             ) from error

@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -80,6 +81,24 @@ def commit(folder: Path, name: str = "new.txt") -> None:
     (folder / name).write_text("x\n")
     git(folder, "add", ".")
     git(folder, "commit", "-qm", name)
+
+
+def act_before(
+    boxed: RepoGit,
+    monkeypatch: pytest.MonkeyPatch,
+    acts: dict[str, Callable[[], object]],
+) -> list[str]:
+    """Do something just before git runs a command, once; list what git runs."""
+    run, ran = boxed._out, []
+
+    def out(folder: Path, *args: str) -> str:
+        ran.append(" ".join(args))
+        if act := acts.pop(" ".join(args[:2]), None):
+            act()
+        return run(folder, *args)
+
+    monkeypatch.setattr(boxed, "_out", out)
+    return ran
 
 
 def test_a_repo_cannot_reach_past_the_walls(tmp_path: Path, repo: Path) -> None:
@@ -204,6 +223,7 @@ def test_a_failed_checkout_leaves_nothing_behind(
         boxed.add(repo, tmp_path / "w" / "a", BRANCH)
     assert not (tmp_path / "w" / "a").exists()
     assert not boxed.has_branch(repo, BRANCH)
+    assert git(repo, "worktree", "list").count("\n") == 0
 
 
 def test_a_checkout_that_hangs_leaves_nothing_behind(
@@ -246,6 +266,52 @@ def test_a_remake_leaves_a_folder_that_came_back(
     boxed.remake(tree)
     assert (folder / "draft.txt").read_text() == "mine\n"
     assert (git(repo, "worktree", "list"), git(repo, "rev-parse", BRANCH)) == before
+
+
+@pytest.mark.parametrize("branch", ["there", "gone", "back"])
+def test_a_remake_never_deletes_a_folder_restored_meanwhile(
+    repo: Path,
+    boxed: RepoGit,
+    tree: Worktree,
+    monkeypatch: pytest.MonkeyPatch,
+    branch: str,
+) -> None:
+    folder = Path(tree.path)
+    (folder / "draft.txt").write_text("mine\n")
+    away = folder.rename(folder.with_name("a.bak"))
+    acts: dict[str, Callable[[], object]] = {
+        "worktree remove": lambda: away.rename(folder)
+    }
+    if branch != "there":
+        git(repo, "update-ref", "-d", f"refs/heads/{BRANCH}")
+    if branch == "back":
+        acts["branch --no-track"] = lambda: git(repo, "branch", BRANCH)
+    ran = act_before(boxed, monkeypatch, acts)
+    with pytest.raises(SquadError):
+        boxed.remake(tree)
+    assert acts == {}
+    assert (folder / "draft.txt").exists(), "the restored folder was deleted"
+    assert not [args for args in ran if "--force" in args]
+
+
+def test_closing_git_never_deletes_a_folder_restored_meanwhile(
+    repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(tree.path)
+    (folder / "draft.txt").write_text("mine\n")
+    away = folder.rename(folder.with_name("a.bak"))
+    git(repo, "update-ref", "-d", f"refs/heads/{BRANCH}")
+    act_before(
+        boxed,
+        monkeypatch,
+        {
+            "worktree remove": lambda: away.rename(folder),
+            "branch --no-track": boxed.close,
+        },
+    )
+    with pytest.raises(GitClosedError):
+        boxed.remake(tree)
+    assert (folder / "draft.txt").exists(), "the restored folder was deleted"
 
 
 def test_a_remake_keeps_detached_commits_that_are_on_no_branch(
@@ -365,3 +431,18 @@ def test_a_failed_add_leaves_a_folder_it_did_not_make(
         boxed.add(repo, taken, BRANCH)
     assert (taken / "f.txt").exists()
     assert not boxed.has_branch(repo, BRANCH)
+
+
+def test_an_add_that_git_refuses_deletes_no_worktree_there(
+    repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(tree.path)
+    (folder / "draft.txt").write_text("mine\n")
+    away = folder.rename(folder.with_name("a.bak"))
+    # As late as it can come back: only git itself still looks.
+    ran = act_before(boxed, monkeypatch, {"worktree add": lambda: away.rename(folder)})
+    with pytest.raises(SquadError, match="already exists"):
+        boxed.add(repo, folder, "squad/site/b")
+    assert (folder / "draft.txt").exists(), "the restored folder was deleted"
+    assert not [args for args in ran if "--force" in args]
+    assert not boxed.has_branch(repo, "squad/site/b")
