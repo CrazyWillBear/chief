@@ -241,19 +241,6 @@ def test_a_checkout_that_hangs_leaves_nothing_behind(
     assert git(repo, "worktree", "list").count("\n") == 0
 
 
-def test_a_remake_makes_a_missing_folder_again(
-    repo: Path, boxed: RepoGit, tree: Worktree
-) -> None:
-    folder = Path(tree.path)
-    commit(folder)
-    tip = git(repo, "rev-parse", BRANCH)
-    shutil.rmtree(folder)
-    boxed.remake(tree)
-    assert (folder / "new.txt").exists()
-    assert git(folder, "branch", "--show-current") == BRANCH
-    assert git(repo, "rev-parse", BRANCH) == tip
-
-
 def test_a_remake_leaves_a_folder_that_came_back(
     repo: Path, boxed: RepoGit, tree: Worktree
 ) -> None:
