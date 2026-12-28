@@ -97,7 +97,8 @@ checking them, so the server can still refuse one (Main as a member, say) and th
 notice says why. Dragging a leader out, or deleting its chat, opens a dialog:
 promote a member (only when one is left), create a new leader, or delete the squad.
 Every squad change broadcasts a `squads` frame, and the page reloads the list on it
-and on reconnect; an open [squad page](#squad-page) re-reads on it too.
+and whenever its stream opens, as a frame sent before that reached no one; an open
+[squad page](#squad-page) re-reads on both too, and follows a rename.
 
 A squad's `+` dialog can make the new session temporary, which needs a first message.
 Finished sessions leave the list for a folded "Finished" one under it, newest first,

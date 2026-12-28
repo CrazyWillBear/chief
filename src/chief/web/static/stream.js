@@ -66,6 +66,7 @@ function keepUnstored(tk, rows){
 }
 
 function bumpThread(thread, preview){
+  rowChanges++;
   if (preview != null) snippets[thread] = preview;
   const i = state.sessions.findIndex((s) => s.thread === thread);
   if (i < 0){ loadSessions(); return; }            /* unknown thread: refetch */

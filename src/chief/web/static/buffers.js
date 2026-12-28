@@ -144,6 +144,7 @@ async function togglePin(tk){
 }
 /* from this page's click, or the "pin" frame every open page gets */
 function showPin(tk, pinned){
+  rowChanges++;
   const s = sessionOf(tk);
   if (!s){ loadSessions(); return; }
   s.pinned = pinned; renderBuffers();
@@ -174,11 +175,14 @@ function forgetChat(tk){
 
 /* one refresh at a time, so an older answer can't land after a newer one */
 let sessionsLoad = Promise.resolve();
+let rowChanges = 0;  /* pins and replies shown as they came, which a read may predate */
 const loadSessions = () => sessionsLoad = sessionsLoad.then(fetchSessions, fetchSessions);
 
 /* the chats and the squads; a failed fetch keeps what the sidebar showed */
 async function fetchSessions(){
+  const before = rowChanges;
   const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
+  if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;

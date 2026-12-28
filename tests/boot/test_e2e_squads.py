@@ -1304,3 +1304,30 @@ async def test_a_reply_in_the_chat_hidden_by_a_squad_page_is_marked_unread(
     assert reply.ok
     await expect(page.locator("#title")).to_have_text("delta")
     await expect(delta).not_to_have_class(unread)
+
+
+async def test_a_pin_made_while_the_sidebar_reloads_is_kept(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    """The reload's answer was made before the pin, so it must not undo it."""
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    read, release = asyncio.Event(), asyncio.Event()
+
+    async def answer_late(route: Route) -> None:
+        response = await route.fetch()
+        read.set()
+        await release.wait()
+        await route.fulfill(response=response)
+
+    await page.route(lambda url: url.endswith("/sessions"), answer_late)
+    await page.evaluate("() => { window.reloaded = loadSessions(); }")
+    await asyncio.wait_for(read.wait(), 5)
+    await page.get_by_role("button", name="Pin alpha", exact=True).click()
+    unpin = page.get_by_role("button", name="Unpin alpha", exact=True)
+    await expect(unpin).to_have_count(1)
+    release.set()
+    await page.evaluate("() => window.reloaded")
+    await expect(unpin).to_have_count(1)
