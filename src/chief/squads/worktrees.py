@@ -25,7 +25,7 @@ from chief.tools.nofollow import real_path
 logger = logging.getLogger(__name__)
 
 #: Under the instance, and never in its history (``instance_repo.IGNORED``).
-WORKTREES_DIR = "worktrees"
+_WORKTREES_DIR = "worktrees"
 _NOTE_CHARS = 500
 #: Room for a ``-2`` and git's ``.lock`` in a 255-byte file name.
 _SLUG_CHARS = 60
@@ -87,7 +87,7 @@ class Worktrees:
         self._squads = squads
         self._store = store
         self._git = git
-        self._folder = real_path(root) / WORKTREES_DIR
+        self._folder = real_path(root) / _WORKTREES_DIR
         self._forbidden = tuple(forbidden)
         self._tell = tell
         #: By ``Squad.key``: git may take minutes, and holds up only its own squad.
