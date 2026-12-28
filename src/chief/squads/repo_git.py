@@ -35,6 +35,8 @@ _SETTINGS = (
     # A repo that hides new files must not make a worktree holding one look clean.
     "status.showUntrackedFiles=all",
 )
+#: Twice, as git keeps a worktree locked until it is complete.
+_FORCE = ("--force", "--force")
 
 
 class _GitKilledError(SquadError):
@@ -93,13 +95,16 @@ class RepoGit:
         flags = ("--untracked-files=all", "--ignore-submodules=none")
         return bool(self._out(folder, *status, *flags))
 
-    def add(self, repo: Path, folder: Path, branch: str) -> None:
+    def add(
+        self, repo: Path, folder: Path, branch: str, *, force: bool = False
+    ) -> None:
         """Make a worktree on a new branch from the repo's last commit.
 
         Args:
             repo: The repository's top folder.
             folder: Where the worktree goes; it must not exist.
             branch: The new branch.
+            force: Replace git's record of a missing folder there, even a locked one.
 
         Raises:
             GitTimeoutError: If the checkout takes too long.
@@ -108,7 +113,7 @@ class RepoGit:
         # Two steps, so a failed checkout deletes only a branch made here.
         self._out(repo, "branch", "--no-track", branch, "HEAD")
         try:
-            self._check_out(repo, folder, branch)
+            self._check_out(repo, folder, branch, force=force)
         except SquadError:
             self._drop_branch(repo, branch)
             raise
@@ -126,27 +131,18 @@ class RepoGit:
             GitClosedError: If this is closed. A half-made folder is removed, but
                 may stay if this is closed while git is removing it.
             GitTimeoutError: If git takes too long.
-            SquadError: If git refuses, or only git's record of the lost folder
-                still names some commits. A branch that was there still is.
+            SquadError: If git refuses, the branch is checked out somewhere else,
+                or only git's record of the lost folder still names some commits.
+                A branch that was there still is.
         """
         repo, folder = Path(worktree.repo), Path(worktree.path)
         # The caller looked minutes ago, maybe, and a session can restore its own.
         if os.path.lexists(folder):
             return
-        self._check_detached(repo, folder)
-        # Git keeps a record of the lost folder, which holds the path and branch. An
-        # add killed midway leaves it locked.
-        for step in ("unlock", "remove"):
-            try:
-                self._out(repo, "worktree", step, str(folder))
-            except GitTimeoutError:
-                raise
-            except SquadError:  # nothing to do, say; if it matters, the add fails too
-                logger.info("git did not %s %s", step, folder, exc_info=True)
-        if self.has_branch(repo, worktree.branch):
-            self._check_out(repo, folder, worktree.branch)
-        else:
-            self.add(repo, folder, worktree.branch)
+        self._check_records(repo, folder, worktree.branch)
+        # Git's record of the lost folder still holds the path and branch.
+        make = self._check_out if self.has_branch(repo, worktree.branch) else self.add
+        make(repo, folder, worktree.branch, force=True)
 
     def has_branch(self, repo: Path, branch: str) -> bool:
         """Tell whether a branch exists.
@@ -197,14 +193,15 @@ class RepoGit:
         self._out(repo, "worktree", "remove", worktree.path)
         self._drop_branch(repo, worktree.branch)
 
-    def _check_out(self, repo: Path, folder: Path, branch: str) -> None:
+    def _check_out(self, repo: Path, folder: Path, branch: str, *, force: bool) -> None:
         """Make a worktree on a branch, removing what a killed git leaves of it."""
         # Looked at last thing, as a kill below deletes whatever is there.
         if os.path.lexists(folder):
             raise SquadError(f"{folder} already exists")
         # A git that ends by itself has cleaned up; a folder still there is not its.
         try:
-            self._out(repo, "worktree", "add", str(folder), branch)
+            flags = _FORCE if force else ()
+            self._out(repo, "worktree", "add", *flags, str(folder), branch)
         except GitClosedError:
             shutil.rmtree(folder, ignore_errors=True)  # no git runs any more to do it
             raise
@@ -212,11 +209,18 @@ class RepoGit:
             self._drop_partial(repo, folder)
             raise
 
-    def _check_detached(self, repo: Path, folder: Path) -> None:
-        """Refuse to go on if only a lost worktree's detached HEAD holds commits."""
+    def _check_records(self, repo: Path, folder: Path, branch: str) -> None:
+        """Refuse a branch in use elsewhere, or commits only a lost HEAD holds."""
         for record in self._out(repo, "worktree", "list", "--porcelain").split("\n\n"):
             where, *about = record.splitlines()
-            if where != f"worktree {folder}" or "detached" not in about:
+            lost = where == f"worktree {folder}"
+            if not lost and f"branch refs/heads/{branch}" in about:
+                # A forced add would check it out a second time.
+                raise SquadError(
+                    f"{branch} is checked out in {where.removeprefix('worktree ')}; "
+                    "switch to another branch there first"
+                )
+            if not lost or "detached" not in about:
                 continue
             tip = about[0].removeprefix("HEAD ")
             # All zeros: git was killed before it wrote the new worktree's HEAD.
@@ -231,9 +235,7 @@ class RepoGit:
         if not folder.exists():
             return
         try:
-            # Forced twice: git keeps a worktree locked until it is complete.
-            force = ("--force", "--force")
-            self._out(repo, "worktree", "remove", *force, str(folder))
+            self._out(repo, "worktree", "remove", *_FORCE, str(folder))
         except SquadError:
             logger.warning("could not remove %s", folder, exc_info=True)
 

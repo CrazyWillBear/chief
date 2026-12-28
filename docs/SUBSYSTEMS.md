@@ -797,7 +797,7 @@ git timeout (300 s) the squad's other sessions are not tried either. Setting the
 again also remakes a worktree whose folder was deleted, at the same path and on the same
 branch (a new one if that is gone too); no other change does. One whose detached
 HEAD had commits on no branch is refused, and the leader is told to put a branch on them
-first. Each
+first; one whose branch is checked out somewhere else is refused too, naming where. Each
 squad has its own lock: a change waits for git in its own squad's repo, never for
 another's (`ChangeLock` hands on the keys of the squads changed). Boot starts one sync
 per squad in the background for what the last process left undone. Shutdown kills any

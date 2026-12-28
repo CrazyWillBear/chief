@@ -267,7 +267,7 @@ def test_a_remake_never_deletes_a_folder_restored_meanwhile(
     (folder / "draft.txt").write_text("mine\n")
     away = folder.rename(folder.with_name("a.bak"))
     acts: dict[str, Callable[[], object]] = {
-        "worktree remove": lambda: away.rename(folder)
+        "worktree list": lambda: away.rename(folder)
     }
     if branch != "there":
         git(repo, "update-ref", "-d", f"refs/heads/{BRANCH}")
@@ -281,6 +281,62 @@ def test_a_remake_never_deletes_a_folder_restored_meanwhile(
     assert not [args for args in ran if "--force" in args]
 
 
+def test_a_remake_replaces_a_locked_record_without_removing_anything(
+    repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(tree.path)
+    commit(folder)
+    tip = git(folder, "rev-parse", "HEAD")
+    git(repo, "worktree", "lock", str(folder))
+    shutil.rmtree(folder)
+    ran = act_before(boxed, monkeypatch, {})
+    boxed.remake(tree)
+    assert git(folder, "rev-parse", "HEAD") == git(repo, "rev-parse", BRANCH) == tip
+    assert git(folder, "branch", "--show-current") == BRANCH
+    assert not [args for args in ran if args.startswith("worktree remove")]
+
+
+@pytest.mark.parametrize("moment", ["worktree list", "worktree add"])
+def test_a_remake_leaves_a_clean_folder_restored_meanwhile(
+    repo: Path,
+    boxed: RepoGit,
+    tree: Worktree,
+    monkeypatch: pytest.MonkeyPatch,
+    moment: str,
+) -> None:
+    folder = Path(tree.path)
+    (folder / ".gitignore").write_text(".env\n")
+    commit(folder)
+    (folder / ".env").write_text("mine\n")
+    assert git(folder, "status", "--short") == ""  # git would remove it unforced
+    before = git(repo, "worktree", "list")
+    away = folder.rename(folder.with_name("a.bak"))
+    acts: dict[str, Callable[[], object]] = {moment: lambda: away.rename(folder)}
+    act_before(boxed, monkeypatch, acts)
+    with pytest.raises(SquadError, match="already exists"):
+        boxed.remake(tree)
+    assert acts == {}
+    assert (folder / ".env").read_text() == "mine\n"
+    assert git(repo, "worktree", "list") == before
+
+
+def test_a_remake_refuses_a_branch_checked_out_elsewhere(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    git(folder, "checkout", "-q", "--detach")
+    shutil.rmtree(folder)
+    git(repo, "checkout", "-q", BRANCH)
+    before = git(repo, "worktree", "list")
+    with pytest.raises(SquadError) as refused:
+        boxed.remake(tree)
+    assert git(repo, "worktree", "list") == before
+    assert str(refused.value) == (
+        f"{BRANCH} is checked out in {repo}; switch to another branch there first"
+    )
+    assert not folder.exists()
+
+
 def test_closing_git_never_deletes_a_folder_restored_meanwhile(
     repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -292,7 +348,7 @@ def test_closing_git_never_deletes_a_folder_restored_meanwhile(
         boxed,
         monkeypatch,
         {
-            "worktree remove": lambda: away.rename(folder),
+            "worktree list": lambda: away.rename(folder),
             "branch --no-track": boxed.close,
         },
     )
