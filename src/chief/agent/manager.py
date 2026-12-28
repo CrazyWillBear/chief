@@ -501,8 +501,16 @@ class SessionManager:
             await callback(thread_key)
 
     async def _wipe(self, thread_key: str, op: StoreWipe) -> bool:
-        # A session created mid-wipe would load the rows being wiped.
-        async with self._create_lock:
+        # A session created mid-wipe would load the rows being wiped, so an unloaded
+        # thread is wiped under _create_lock. A cached session is waited on outside
+        # it: a queued turn may hold that lock while it needs _create_lock.
+        wiped = False
+        if thread_key not in self._sessions:
+            async with self._create_lock:
+                if thread_key not in self._sessions:
+                    await op(thread_key)
+                    wiped = True
+        if not wiped:
             wiped = await wipe_thread(self._sessions, thread_key, op)
         if wiped:
             for callback in self._on_wipe:

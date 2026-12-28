@@ -33,7 +33,7 @@ async def wipe_thread(
     if session is None:
         await op(thread_key)
         return True
-    if session.busy:  # sync check; the lock grab below runs before any await
+    if session.busy:  # sync check; a turn already queued still runs before the wipe
         return False
     async with session.lock:
         await op(thread_key)

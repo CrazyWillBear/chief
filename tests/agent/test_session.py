@@ -836,6 +836,36 @@ async def test_a_session_fetched_before_a_clear_carries_on_as_a_new_one(
     assert await manager.get_or_create("cli:t", "cli") is session
 
 
+async def test_a_clear_queued_behind_a_turn_never_blocks_loading_another_thread(
+    store: MessageStore,
+) -> None:
+    # The queued turn needs _create_lock to load another thread; a clear waiting
+    # on this session's lock must not hold that lock while it waits.
+    manager = make_manager(FakeProvider([]), store)
+    session = await manager.get_or_create("cli:a", "cli")
+    held, queued_now, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def turn() -> None:
+        async with session.lock:
+            held.set()
+            await finish.wait()
+
+    async def queued_turn() -> None:
+        queued_now.set()
+        async with session.lock:
+            await manager.get_or_create("cli:b", "cli")
+
+    holding = asyncio.create_task(turn())
+    await held.wait()
+    waiting = asyncio.create_task(queued_turn())
+    await queued_now.wait()
+    finish.set()
+    clearing = asyncio.create_task(manager.clear("cli:a"))
+    async with asyncio.timeout(5):
+        assert await clearing
+    await asyncio.gather(holding, waiting)
+
+
 async def test_a_clear_applies_hand_edited_model_effort_and_mcp_globs(
     store: MessageStore,
 ) -> None:
