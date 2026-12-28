@@ -117,7 +117,7 @@ def build_squad_page_routes(
         squad = await squads.set_repo(
             text_of(body, "squad"),
             text_of(body, "path") or None,
-            text_of(body, "landing") or None,
+            _field(body, "landing"),  # an empty note clears the one it has
         )
         return repo_text(squad)
 

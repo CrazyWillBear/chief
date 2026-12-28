@@ -49,7 +49,7 @@ under the file-length cap):
 | `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it |
 | `POST /squads/post` | `{squad, text}`: the owner's post to the board; it wakes the leader and the members it names |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
-| `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note |
+| `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
 | `POST /squads/stop`, `POST /squads/resume` | `{squad}`: stop the squad's turns, or resume them |
 | `GET /proxy` | `?thread=`: `{proxy, choices}`, who speaks to the owner for a chat and who may; no choices when it can't have a proxy |

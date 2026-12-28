@@ -196,6 +196,25 @@ async def test_the_owner_sets_the_repo_and_refuses_one_without_a_path(
         assert (page["repo"], page["landing"]) == (str(repo), "merge into dev")
 
 
+async def test_an_emptied_landing_note_is_cleared_and_an_absent_one_kept(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        repo = str(make_repo(tmp_path / "repo"))
+        given = {"squad": "squad-1", "path": repo, "landing": "merge into dev"}
+        assert (await client.post("/squads/repo", json=given)).status_code == 200
+
+        kept = await client.post("/squads/repo", json={"squad": "squad-1"})
+        assert kept.status_code == 200
+        assert (await page_of(client))["landing"] == "merge into dev"
+
+        emptied = {"squad": "squad-1", "path": repo, "landing": ""}
+        assert (await client.post("/squads/repo", json=emptied)).status_code == 200
+        page = await page_of(client)
+        assert (page["repo"], page["landing"]) == (repo, None)
+
+
 async def test_the_owner_sets_and_clears_a_spend_limit(
     tmp_path: Path, sock_path: Path
 ) -> None:
