@@ -148,14 +148,18 @@ function paintFinished(threads){
 }
 
 /* a page form's save: the reply's text is shown. A refusal keeps what was typed; a save
-   empties the form and reads the squad again. True when it saved and the page stayed
-   open */
+   resets the fields that still hold what was sent and reads the squad again. True when
+   it saved and the page stayed open */
 async function savePage(form, path, body){
-  const open = pageOpens;
+  const open = pageOpens, sent = [...form.elements].map((f) => [f, f.value]);
   const reason = await postJSON(path, body, notice);
   if (reason){ notice(reason, "bad"); return false; }
   if (open !== pageOpens) return false;
-  form.reset(); refreshPage();
+  const typed = sent.filter(([f, value]) => f.value !== value).map(([f]) => f);
+  typed.forEach((f) => f.setAttribute("form", ""));  /* in no form, so the reset skips it */
+  form.reset();
+  typed.forEach((f) => f.removeAttribute("form"));
+  refreshPage();
   return true;
 }
 

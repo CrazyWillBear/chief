@@ -1245,6 +1245,31 @@ async def test_a_post_saved_late_leaves_the_draft_typed_since_alone(
     await expect(draft).to_have_value("Draft")
 
 
+async def test_a_post_saved_late_on_the_same_open_page_keeps_the_next_draft(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A save empties only the fields that still hold what it sent."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = await _hold_posts(page, "/squads/post")
+    draft = page.locator("#sp-post")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await draft.fill("first")
+    await page.locator("#sp-post-form button").click()
+    await asyncio.wait_for(saving.wait(), 5)
+
+    await draft.fill("second")
+    save.set()
+    await expect(page.locator("#toast")).to_contain_text("posted p-")
+    await expect(page.locator("#sp-posts")).to_contain_text("first")
+    await expect(draft).to_have_value("second")
+    await page.locator("#sp-post-form button").click()
+    await expect(draft).to_have_value("")
+
+
 async def test_a_squad_renamed_while_its_page_is_open_keeps_the_page(
     live: tuple[App, str], browser: Browser
 ) -> None:
