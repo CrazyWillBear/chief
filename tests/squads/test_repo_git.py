@@ -5,10 +5,13 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
+from chief.gitrun import GitClosedError
 from chief.persistence.worktrees import Worktree
 from chief.squads import repo_git
 from chief.squads.repo_git import GitTimeoutError, RepoGit
@@ -279,6 +282,48 @@ def test_a_remake_goes_on_when_a_detached_head_holds_nothing_new(
     boxed.remake(tree)
     assert git(folder, "branch", "--show-current") == BRANCH
     assert (folder / "new.txt").exists() == on_its_branch
+
+
+@pytest.mark.parametrize("head_written", [True, False])
+def test_a_remake_gets_past_the_record_a_killed_one_left(
+    repo: Path, boxed: RepoGit, tree: Worktree, head_written: bool
+) -> None:
+    folder = Path(tree.path)
+    commit(folder)
+    record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
+    shutil.rmtree(folder)
+    (record / "locked").write_text("initializing")
+    (record / "index.lock").touch()
+    if not head_written:  # git fills in zeros until it knows the branch
+        (record / "HEAD").write_text("0" * 40 + "\n")
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+    assert (folder / "new.txt").exists() and git(folder, "status", "--short") == ""
+
+
+@pytest.mark.parametrize("branch_gone", [False, True])
+def test_closing_git_during_a_remake_leaves_no_folder(
+    tmp_path: Path, repo: Path, boxed: RepoGit, tree: Worktree, branch_gone: bool
+) -> None:
+    folder, began = Path(tree.path), tmp_path / "began"
+    shutil.rmtree(folder)
+    if branch_gone:
+        git(repo, "update-ref", "-d", f"refs/heads/{BRANCH}")
+    (repo / ".git" / "info" / "attributes").write_text("*.txt filter=slow\n")
+    git(repo, "config", "filter.slow.smudge", f"touch {began}; sleep 1000")
+    with ThreadPoolExecutor() as pool:
+        remaking = pool.submit(boxed.remake, tree)
+        deadline = time.monotonic() + 20
+        while not began.exists():
+            assert time.monotonic() < deadline and not remaking.done()
+            time.sleep(0.02)
+        assert folder.exists()
+        boxed.close()
+        assert isinstance(remaking.exception(timeout=10), GitClosedError)
+    assert not folder.exists()
+    git(repo, "config", "--unset", "filter.slow.smudge")
+    sandboxed_git(tmp_path).remake(tree)  # as the next start of chief would
+    assert git(folder, "branch", "--show-current") == BRANCH
 
 
 def test_a_remake_that_hangs_leaves_only_the_branch(

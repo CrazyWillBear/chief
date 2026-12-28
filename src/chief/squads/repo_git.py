@@ -6,10 +6,11 @@ them, so no command here ever runs bare in the daemon.
 
 import logging
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
-from chief.gitrun import GitOutputError, GitRuns, run_git
+from chief.gitrun import GitClosedError, GitOutputError, GitRuns, run_git
 from chief.persistence.worktrees import Worktree
 from chief.policy import frame_untrusted
 from chief.squads.text import SquadError
@@ -119,6 +120,7 @@ class RepoGit:
             worktree: The worktree.
 
         Raises:
+            GitClosedError: If this is closed; no half-made folder is left.
             GitTimeoutError: If git takes too long.
             SquadError: If git refuses, or only git's record of the lost folder
                 still names some commits. A branch that was there still is.
@@ -128,18 +130,26 @@ class RepoGit:
         if os.path.lexists(folder):
             return
         self._check_detached(repo, folder)
+        # Git keeps a record of the lost folder, which holds the path and branch. An
+        # add killed midway leaves it locked.
+        for step in ("unlock", "remove"):
+            try:
+                self._out(repo, "worktree", step, str(folder))
+            except GitTimeoutError:
+                raise
+            except SquadError:  # nothing to do, say; if it matters, the add fails too
+                logger.info("git did not %s %s", step, folder, exc_info=True)
+        has_branch = self.has_branch(repo, worktree.branch)
         try:
-            # Git keeps a record of the lost folder, which holds the path and branch.
-            self._out(repo, "worktree", "remove", str(folder))
-        except GitTimeoutError:
+            if has_branch:
+                self._out(repo, "worktree", "add", str(folder), worktree.branch)
+            else:
+                self.add(repo, folder, worktree.branch)
+        except GitClosedError:
+            # No git runs any more to undo it. The folder was not there above, so
+            # it is this add's and holds nobody's work.
+            shutil.rmtree(folder, ignore_errors=True)
             raise
-        except SquadError:  # no such record, say; if it matters, the add fails too
-            logger.info("git had no record to drop of %s", folder, exc_info=True)
-        if not self.has_branch(repo, worktree.branch):
-            self.add(repo, folder, worktree.branch)
-            return
-        try:
-            self._out(repo, "worktree", "add", str(folder), worktree.branch)
         except SquadError:
             self._drop_partial(repo, folder)
             raise
@@ -200,7 +210,8 @@ class RepoGit:
             if where != f"worktree {folder}" or "detached" not in about:
                 continue
             tip = about[0].removeprefix("HEAD ")
-            if not self._elsewhere(repo, tip):
+            # All zeros: git was killed before it wrote the new worktree's HEAD.
+            if tip.strip("0") and not self._elsewhere(repo, tip):
                 raise SquadError(
                     f"{folder} had commits on no branch, up to {tip}; "
                     "put a branch on that commit first"
