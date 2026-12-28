@@ -792,7 +792,9 @@ for a squad after every change to it, before the change returns, and compares it
 squad need no code of their own. It tells the leader about uncommitted changes in the
 repo, a worktree it could not make, and one it kept. A failure is told once and tried
 again only when the repo is set again, the session rejoins or chief restarts; after a
-git timeout (300 s) the squad's other sessions are not tried either. Each
+git timeout (300 s) the squad's other sessions are not tried either. Setting the repo
+again also remakes a worktree whose folder was deleted, at the same path and on the same
+branch (a new one if that is gone too); no other change does. Each
 squad has its own lock: a change waits for git in its own squad's repo, never for
 another's (`ChangeLock` hands on the keys of the squads changed). Boot starts one sync
 per squad in the background for what the last process left undone. Shutdown kills any

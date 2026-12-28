@@ -186,6 +186,61 @@ async def test_the_prompt_says_a_deleted_worktree_is_gone(site: Box) -> None:
     assert "start there" in await site.squads.block("web:b")
 
 
+@pytest.mark.parametrize("by_git", [False, True])
+async def test_setting_the_repo_again_remakes_a_deleted_worktree(
+    site: Box, by_git: bool
+) -> None:
+    folder, other = await site.folder("web:a"), await site.folder("web:b")
+    commit(folder)
+    (other / "draft.txt").write_text("x")
+    if by_git:
+        git(site.repo, "worktree", "remove", str(folder))
+    else:
+        shutil.rmtree(folder)
+    await site.squads.rename("site", "shop")  # an ordinary change leaves it gone
+    assert not folder.exists()
+    assert "is gone from disk" in await site.squads.block("web:a")
+    await site.squads.set_repo("shop", str(site.repo), None)
+    assert await site.folder("web:a") == folder
+    assert git(folder, "branch", "--show-current") == "squad/site/a"
+    assert (folder / "new.txt").exists()
+    assert await site.squads.worktree("web:a") == folder
+    assert "start there" in await site.squads.block("web:a")
+    assert (other / "draft.txt").exists() and site.news == []
+    assert await site.branches() == ["squad/site/a", "squad/site/b", "squad/site/lead"]
+
+
+async def test_a_deleted_worktree_whose_branch_is_gone_gets_a_new_one(
+    site: Box,
+) -> None:
+    folder = await site.folder("web:a")
+    shutil.rmtree(folder)
+    git(site.repo, "update-ref", "-d", "refs/heads/squad/site/a")
+    commit(site.repo)
+    await site.squads.set_repo("site", str(site.repo), None)
+    assert await site.folder("web:a") == folder and (folder / "new.txt").exists()
+    assert git(folder, "branch", "--show-current") == "squad/site/a"
+    assert site.news == []
+
+
+async def test_a_deleted_worktree_that_cannot_be_remade_keeps_its_branch(
+    site: Box,
+) -> None:
+    folder = await site.folder("web:a")
+    commit(folder)
+    git(site.repo, "worktree", "remove", str(folder))
+    git(site.repo, "checkout", "-q", "squad/site/a")  # git checks it out only once
+    await site.squads.set_repo("site", str(site.repo), None)
+    [(leader, text)] = site.news
+    assert leader == "web:lead" and "no worktree for a:" in text and "again" in text
+    assert not folder.exists() and "squad/site/a" in await site.branches()
+    git(site.repo, "checkout", "-q", "main")
+    await site.squads.rename("site", "shop")
+    assert not folder.exists()
+    await site.squads.set_repo("shop", str(site.repo), None)
+    assert (folder / "new.txt").exists() and len(site.news) == 1
+
+
 async def test_uncommitted_changes_are_reported_to_the_leader(site: Box) -> None:
     (site.repo / "draft.txt").write_text("x")
     await site.squads.add("site", "other")

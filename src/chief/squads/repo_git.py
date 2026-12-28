@@ -108,6 +108,35 @@ class RepoGit:
             self._drop_branch(repo, branch)
             raise
 
+    def remake(self, worktree: Worktree) -> None:
+        """Make a worktree whose folder is gone again, at its path and on its branch.
+
+        A branch that is gone too is made new from the repo's last commit.
+
+        Args:
+            worktree: The worktree.
+
+        Raises:
+            GitTimeoutError: If git takes too long.
+            SquadError: If git refuses. A branch that was there still is.
+        """
+        repo, folder = Path(worktree.repo), Path(worktree.path)
+        try:
+            # Git keeps a record of the lost folder, which holds the path and branch.
+            self._out(repo, "worktree", "remove", str(folder))
+        except GitTimeoutError:
+            raise
+        except SquadError:  # no such record, say; if it matters, the add fails too
+            logger.info("git had no record to drop of %s", folder, exc_info=True)
+        if not self.has_branch(repo, worktree.branch):
+            self.add(repo, folder, worktree.branch)
+            return
+        try:
+            self._out(repo, "worktree", "add", str(folder), worktree.branch)
+        except SquadError:
+            self._drop_partial(repo, folder)
+            raise
+
     def has_branch(self, repo: Path, branch: str) -> bool:
         """Tell whether a branch exists.
 

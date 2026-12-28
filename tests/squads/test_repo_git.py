@@ -1,6 +1,7 @@
 """Squad git on a real repo, through the real sandbox."""
 
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -215,6 +216,21 @@ def test_a_checkout_that_hangs_leaves_nothing_behind(
     assert not (tmp_path / "w" / "a").exists()
     assert not boxed.has_branch(repo, BRANCH)
     assert git(repo, "worktree", "list").count("\n") == 0
+
+
+def test_a_remake_that_hangs_leaves_only_the_branch(
+    repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(tree.path)
+    commit(folder)
+    shutil.rmtree(folder)
+    monkeypatch.setattr(repo_git, "_TIMEOUT_SECONDS", 3.0)
+    (repo / ".git" / "info" / "attributes").write_text("*.txt filter=slow\n")
+    git(repo, "config", "filter.slow.smudge", "sleep 1000")
+    with pytest.raises(GitTimeoutError):
+        boxed.remake(tree)
+    assert not folder.exists()
+    assert "new.txt" in git(repo, "ls-tree", "--name-only", BRANCH)
 
 
 def test_a_filter_that_floods_is_cut_off(
