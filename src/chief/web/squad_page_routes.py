@@ -82,7 +82,8 @@ def build_squad_page_routes(
             ],
             "tasks": [_task(task, by_number) for task in found],
             "posts": [_post(row) for row in rows],
-            "older": older,
+            # At the cap the page can ask for no more, whatever is left.
+            "older": older and limit < POSTS_MAX,
             "finished": [
                 done.thread_key
                 for done in await squads.finished_sessions()

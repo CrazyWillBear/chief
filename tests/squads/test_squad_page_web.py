@@ -7,6 +7,7 @@ import httpx
 
 from chief.budget import Budget
 from chief.persistence.db import make_session_factory
+from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import SquadStore
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn
@@ -71,6 +72,30 @@ async def test_the_page_reads_the_newest_posts_and_clamps_how_many(
         assert page["older"] is True
         assert len((await page_of(client, posts="oops"))["posts"]) == 3
         assert len((await page_of(client, posts="0"))["posts"]) == 1
+
+
+async def test_the_page_offers_no_older_posts_once_it_shows_the_most_it_can(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        factory = make_session_factory(app.engine)
+        [squad] = await SquadStore(factory).all()
+        async with factory() as db, db.begin():
+            db.add_all(
+                SquadPostRow(
+                    key=f"p-{n}",
+                    squad_id=squad.id,
+                    label="a",
+                    text="[a]\nx\n[end]",
+                    created_at=n,
+                )
+                for n in range(1001)
+            )
+        page = await page_of(client, posts="999")
+        assert (len(page["posts"]), page["older"]) == (999, True)
+        page = await page_of(client, posts="1000")
+        assert (len(page["posts"]), page["older"]) == (1000, False)
 
 
 async def test_the_page_refuses_a_squad_that_is_not_there(
