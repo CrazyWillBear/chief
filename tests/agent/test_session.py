@@ -836,15 +836,18 @@ async def test_a_session_fetched_before_a_clear_carries_on_as_a_new_one(
     assert await manager.get_or_create("cli:t", "cli") is session
 
 
-async def test_a_clear_applies_a_hand_edited_model_and_effort(
+async def test_a_clear_applies_hand_edited_model_effort_and_mcp_globs(
     store: MessageStore,
 ) -> None:
     manager = make_manager(FakeProvider([]), store)
     await manager.set_model("cli:t", "cli", "opus")
-    (session_dir("cli:t") / SETTINGS_FILE).write_text("model: haiku\neffort: low\n")
+    (session_dir("cli:t") / SETTINGS_FILE).write_text(
+        "model: haiku\neffort: low\nmcp: {shown: [x]}\n"
+    )
     assert await manager.clear("cli:t")
     session = await manager.get_or_create("cli:t", "cli")
     assert (session.model, session.effort) == ("haiku", "low")
+    assert manager.mcp.shown("cli:t") == ("x",)
 
 
 async def test_inject_refuses_a_lock_held_by_compact_or_wipe(
