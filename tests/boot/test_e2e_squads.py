@@ -1154,3 +1154,22 @@ async def test_a_new_chat_named_by_its_first_message_shows_the_reply(
     await page.press("#input", "Enter")
     await expect(page.locator("#title")).to_have_text("hello there")
     await expect(page.locator("#log .msg.chief")).to_have_text("Chief: hi yourself")
+
+
+async def test_a_squad_change_made_while_a_chats_stream_opens_still_shows(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    """No client is listening then, so the change's one frame reaches no one."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    release = await _hold_streams(page)
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#viewonly")).to_be_visible()
+
+    [crew] = await _squads(app).all()
+    await app.cleanup._finished.finish(crew, "web:alpha", time.time(), [], [])
+    release.set()
+    await expect(page.locator("#finishedonly")).to_be_visible()

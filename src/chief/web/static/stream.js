@@ -124,8 +124,8 @@ function connect(tk){
     "/events" + (draft ? "" : "?thread=" + encodeURIComponent(tk)));
   src.onopen = () => {
     if (src !== es) return;
-    /* a reconnect may have missed squad and chat changes: refetch the sidebar */
-    if (el("conn").className === "down"){ loadSessions(); refreshPage(); }
+    /* squad and chat changes made before this went to no one: refetch them */
+    loadSessions(); refreshPage();
     setConn("live", "Connected"); lastFrame = Date.now();
     if (draft) return;
     /* the server replays every open card, so one answered meanwhile goes */
