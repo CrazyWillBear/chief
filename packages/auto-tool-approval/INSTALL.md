@@ -36,7 +36,8 @@ judge reads the owner's last 20 messages, and what the owner asked for is no ris
 A squad member's judge also reads the last 5 messages from its leader, and a session
 with a proxy (`/proxy`) the last 5 from that proxy, even after a compaction. What they
 ask for is no risk either. When a check trips on a member's call, its
-leader hears first and decides whether to ask the owner. It does not see a request that compaction has since folded into its note.
+leader hears first and decides whether to ask the owner. The judge does not see a
+request that compaction has since folded into the session's note.
 
 **Too strict or too loose?** Each check in `classifiers/tool-approval.md` has its
 own `threshold` (0 to 1). Raise it to be asked less about that
