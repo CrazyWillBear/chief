@@ -144,12 +144,12 @@ function paintFinished(threads){
   }));
 }
 
-/* a page form's save: a refusal's text is shown and what was typed is kept; a save
+/* a page form's save: the reply's text is shown. A refusal keeps what was typed; a save
    empties the form and reads the squad again. True when it saved and that squad's page
    is still open */
 async function savePage(form, path, body){
   const name = state.page;
-  const reason = await postJSON(path, body);
+  const reason = await postJSON(path, body, notice);
   if (reason){ notice(reason, "bad"); return false; }
   if (state.page !== name) return false;
   form.reset(); refreshPage();

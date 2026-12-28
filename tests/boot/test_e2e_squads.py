@@ -1193,3 +1193,27 @@ async def test_the_page_loading_leaves_a_drawer_the_owner_opened(
     loading.set()
     await expect(page.locator("#conn-label")).to_have_text("Connected")
     await expect(page.locator("body")).to_have_class("drawer")
+
+
+async def test_a_save_on_the_squad_page_shows_the_reply(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    repo = make_repo(tmp_path / "repo")
+    page = await signed_in(browser, base_url)
+    toast = page.locator("#toast")
+    await _squad(page, "crew").locator(".squad-name").click()
+
+    await page.locator("#sp-post").fill("Go")
+    await page.locator("#sp-post-form button").click()
+    await expect(toast).to_contain_text("posted p-")
+    await expect(toast).not_to_have_class("bad")
+    await page.locator("#sp-limit").fill("5")
+    await page.locator("#sp-limit-form button").click()
+    await expect(toast).to_have_text("squad crew limit set to $5.00")
+    await page.locator("#sp-repo").fill(str(repo))
+    await page.locator("#sp-repo-form button").click()
+    await expect(toast).to_contain_text(f"squad crew works on {repo}")
