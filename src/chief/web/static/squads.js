@@ -5,14 +5,21 @@ const navEl = el("buffers"), dragout = el("dragout");
 const sqDialog = el("squad-ask"), sqForm = el("sq-form");
 let dragged = null;  /* the thread being dragged: dataTransfer can't be read in dragover */
 
-/* a squad request: a refusal's text is shown, as is what a success has to say, and the chats the server may have
-   deleted (`gone`) leave the page. The sidebar then reloads, so it shows what stayed.
-   True when it went through */
+/* a squad request: a refusal's text is shown, as is what a success has to say, and the
+   chats the server deleted, of those it may have (`gone`), leave the page: a delete that
+   kept a busy one is refused, yet the rest went. The sidebar then reloads, so it shows
+   what stayed. True when it went through */
 async function sendSquad(path, body, gone = []){
   const reason = await postJSON(path, body, notice);
-  if (reason) notice(reason, "bad");
-  else gone.forEach((tk) => forgetChat(tk));
+  if (reason){ notice(reason, "bad"); gone = await unlisted(gone); }
+  gone.forEach((tk) => forgetChat(tk));
   await loadSessions(); return !reason;
+}
+
+/* those of the threads the server no longer lists; none when it can't be asked */
+async function unlisted(threads){
+  const listed = threads.length ? await getJSON("/sessions") : null;
+  return listed ? threads.filter((tk) => !listed.some((s) => s.thread === tk)) : [];
 }
 
 /* the move a drag or a menu item asks for; a leader leaving asks first */

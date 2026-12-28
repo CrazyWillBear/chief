@@ -1077,3 +1077,30 @@ async def test_a_task_saved_late_leaves_the_dialog_opened_since_alone(
     await expect(name).to_have_value("Draft")
     [crew, _] = await _squads(app).all()
     assert [task.name for task in await _squads(app).tasks.all(crew.id)] == ["Slow"]
+
+
+async def test_a_squad_delete_that_keeps_a_busy_chat_drops_the_deleted_ones(
+    live: tuple[App, str], browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, made=True, member=("web:alpha", True))
+    manager = app.cleanup._manager
+    delete = manager.delete
+
+    async def beta_just_got_busy(thread_key: str) -> bool:
+        return thread_key != "web:beta" and await delete(thread_key)
+
+    monkeypatch.setattr(manager, "delete", beta_just_got_busy)
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await _squad(page, "crew").locator(".kill").click()
+    dialog = page.locator("#squad-ask")
+    await dialog.get_by_label("Delete the chats made for this squad").check()
+    await dialog.locator("#sq-ok").click()
+
+    await expect(page.locator("#toast")).to_contain_text("still working: beta")
+    await expect(_row(page, "alpha")).to_have_count(0)
+    await expect(page.locator("#title")).to_have_text("Main")
+    await expect(_row(page, "beta")).to_be_visible()
