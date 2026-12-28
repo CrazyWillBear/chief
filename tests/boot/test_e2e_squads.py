@@ -1217,3 +1217,29 @@ async def test_a_save_on_the_squad_page_shows_the_reply(
     await page.locator("#sp-repo").fill(str(repo))
     await page.locator("#sp-repo-form button").click()
     await expect(toast).to_contain_text(f"squad crew works on {repo}")
+
+
+async def test_a_post_saved_late_leaves_the_draft_typed_since_alone(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A save empties its form only on the page it was made on, not one opened again."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = await _hold_posts(page, "/squads/post")
+    draft = page.locator("#sp-post")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await draft.fill("Go")
+    await page.locator("#sp-post-form button").click()
+    await asyncio.wait_for(saving.wait(), 5)
+
+    await _row(page, "alpha").locator(".open").click()
+    await _squad(page, "crew").locator(".squad-name").click()
+    await draft.fill("Draft")
+    save.set()
+    await expect(page.locator("#sp-posts")).to_contain_text("Go")
+    # A round trip of the page's own, so what the late save started has ended.
+    await page.evaluate("() => loadSessions()")
+    await expect(draft).to_have_value("Draft")

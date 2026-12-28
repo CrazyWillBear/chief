@@ -11,13 +11,14 @@ const spForm = {post: el("sp-post-form"), repo: el("sp-repo-form"),
 let pageView = null;     /* the open squad as the server last read it */
 let pageSig = {};        /* section -> the JSON it last painted */
 let pagePosts = POST_STEP;
+let pageOpens = 0;       /* opens and closes: a late save leaves a later page alone */
 let pageFlight = false, pageDirty = false;  /* one read at a time; a change mid-read reads again */
 
 /* shows one squad in place of the chat, blank and locked until that squad is read */
 function openPage(name){
   if (state.page === name) return;
   closeDrawer();
-  state.page = name; pageView = null; pageSig = {}; pagePosts = POST_STEP;
+  state.page = name; pageOpens++; pageView = null; pageSig = {}; pagePosts = POST_STEP;
   clearPage(); taskDialog.close();
   el("pane").classList.add("on-page"); el("squadpage").hidden = false;
   el("squadpage").scrollTop = 0;
@@ -51,7 +52,7 @@ function setSettings(repo, landing, limit){
 /* back to the chat in view: the page and its dialog go (switchTo redraws the chrome) */
 function closePage(){
   if (!state.page) return;
-  state.page = null; pageView = null; taskDialog.close();
+  state.page = null; pageOpens++; pageView = null; taskDialog.close();
   el("pane").classList.remove("on-page"); el("squadpage").hidden = true;
 }
 
@@ -145,13 +146,13 @@ function paintFinished(threads){
 }
 
 /* a page form's save: the reply's text is shown. A refusal keeps what was typed; a save
-   empties the form and reads the squad again. True when it saved and that squad's page
-   is still open */
+   empties the form and reads the squad again. True when it saved and the page has stayed
+   open */
 async function savePage(form, path, body){
-  const name = state.page;
+  const open = pageOpens;
   const reason = await postJSON(path, body, notice);
   if (reason){ notice(reason, "bad"); return false; }
-  if (state.page !== name) return false;
+  if (open !== pageOpens) return false;
   form.reset(); refreshPage();
   return true;
 }
@@ -159,8 +160,8 @@ async function savePage(form, path, body){
 /* fills the leader's proxy select. A read that fails is forgotten, so the page's next
    read makes it again; a read overtaken by a newer one (or a closed page) changes nothing */
 async function fillPageProxy(leader){
-  const name = state.page, sig = pageSig.proxy;
-  const wanted = () => state.page === name && pageSig.proxy === sig;
+  const open = pageOpens, sig = pageSig.proxy;
+  const wanted = () => open === pageOpens && pageSig.proxy === sig;
   if (!await fillProxy(leader, el("sp-proxy"), spForm.proxy, wanted) && wanted())
     delete pageSig.proxy;
 }
