@@ -3,7 +3,8 @@
 const DRAG_TYPE = "application/x-chief-thread";
 const navEl = el("buffers"), dragout = el("dragout");
 const sqDialog = el("squad-ask"), sqForm = el("sq-form");
-let dragged = null;  /* the thread being dragged: dataTransfer can't be read in dragover */
+/* the thread being dragged: dataTransfer can't be read in dragover */
+let dragged = null;
 
 /* a squad request: a refusal's text is shown, as is what a success has to say, and the
    chats the server deleted, of those it may have (`gone`), leave the page: a delete
@@ -80,7 +81,8 @@ function openRowMenu(tk, anchor){
     for (const g of state.squads) moves.push([`Add to ${g.name}`, {squad: g.name}]);
     for (const s of state.sessions)
       if (s.thread !== tk && !s.draft && !squadOf(state.squads, s.thread))
-        moves.push([`Join a new squad led by ${threadTitle(s.thread)}`, {thread: s.thread}]);
+        moves.push([`Join a new squad led by ${threadTitle(s.thread)}`,
+          {thread: s.thread}]);
   }
   const items = moves.map(([label, to]) => {
     const b = make("button", "", label); b.type = "button";
@@ -123,7 +125,8 @@ function askSquad(title, body, mode, members = []){
   el("sq-title").textContent = title; el("sq-body").textContent = body;
   el("sq-ok").textContent = SQ_OK[mode];
   sqForm.reset(); sqDialog.dataset.mode = mode;
-  el("sq-member").replaceChildren(...members.map((tk) => new Option(threadTitle(tk), tk)));
+  el("sq-member").replaceChildren(
+    ...members.map((tk) => new Option(threadTitle(tk), tk)));
   el("sq-models").replaceChildren(...state.models.map((m) => new Option(m)));
   /* with no one else in the squad, only a new leader or the delete is left to choose */
   sqForm.querySelector("input[value=promote]").disabled = !members.length;
@@ -131,7 +134,8 @@ function askSquad(title, body, mode, members = []){
   syncSquadForm();
   sqDialog.returnValue = ""; sqDialog.showModal();
   return new Promise((done) => {
-    sqDialog.onclose = () => done(sqDialog.returnValue === "ok" ? squadAnswers() : null);
+    sqDialog.onclose = () =>
+      done(sqDialog.returnValue === "ok" ? squadAnswers() : null);
   });
 }
 function squadAnswers(){
@@ -144,7 +148,8 @@ function squadAnswers(){
 
 /* a new session in a squad, named, with its model and effort */
 async function newInSquad(name){
-  const a = await askSquad(`New session in ${name}`, "The new chat joins the squad.", "new");
+  const a = await askSquad(`New session in ${name}`,
+    "The new chat joins the squad.", "new");
   if (a) await sendSquad("/squads/add",
     {squad: name, session: a.name, model: a.model, effort: a.effort,
       temporary: a.temporary, message: a.message});
@@ -165,11 +170,13 @@ const deleteSquadNow = (squad, chats) => sendSquad("/squads/delete",
 async function leaderOut(squad, erase){
   const who = threadTitle(squad.leader);
   const a = await askSquad(
-    erase ? `Delete \u201c${who}\u201d?` : `Take \u201c${who}\u201d out of ${squad.name}?`,
+    erase ? `Delete \u201c${who}\u201d?`
+      : `Take \u201c${who}\u201d out of ${squad.name}?`,
     `${who} leads ${squad.name}. Choose what happens next.`, "leader", squad.members);
   if (!a) return;
   const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
-      session: a.how === "create" ? a.name : a.member, model: a.model, effort: a.effort});
+      session: a.how === "create" ? a.name : a.member,
+      model: a.model, effort: a.effort});
   if (done && erase) await eraseChat(squad.leader);
 }

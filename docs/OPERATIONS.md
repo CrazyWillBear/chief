@@ -200,8 +200,9 @@ displays it.
 `/approvals` lists every approval card still open, on any thread, oldest first,
 with its age. It only lists: answer a card in its own thread (`yes N` / `no N`,
 or its buttons). The card of a squad member, or of a session with a
-proxy, says `(answer in <thread>)`, its leader's or proxy's: answer it there instead. A member's call still held for its leader is not listed: you are
-asked only if the leader escalates it. Cards live in memory, so a restart drops any still open.
+proxy, says `(answer in <thread>)`, its leader's or proxy's: answer it there instead. A
+member's call still held for its leader is not listed: you are asked only if the leader
+escalates it. Cards live in memory, so a restart drops any still open.
 
 ## One chat for many sessions: `/proxy`
 
@@ -210,19 +211,20 @@ cards reach you there, and you answer there. `/proxy <session>` picks another of
 chats, `/proxy off` goes back to direct, and `/proxy` alone shows the setting.
 `/squad proxy <squad> [on|off|<session>]` does the same for a squad's leader, from
 anywhere, and the web page has it under Chat settings. You can still type in the
-session itself. If you delete the proxy, its sessions go back to direct and you are told.
+session itself. If you delete the proxy, its sessions go back to direct and you are
+told.
 
 ## Instance history and `/rollback`
 
 The instance dir is its own git repo, created at boot. Every turn that changes
 it gets one commit, `<thread>: <first line of the message>`; a boot commits
 anything left outstanding as `boot: instance baseline`. Never tracked (listed in
-its `.git/info/exclude`, which no turn or rollback restores): `secrets/`, databases, sockets, logs, `data/audit.jsonl`,
-the lock, caches, squad worktrees (`worktrees/`) and the iMessage read cursor. Rollback never restores the
-cursor, even from an older commit that tracked it: that would replay messages
-already handled. Nested git repos are skipped too. The code checkout is
-never committed to this way. Only the daemon writes the instance's `.git`: the
-shell can read its history but not commit there.
+its `.git/info/exclude`, which no turn or rollback restores): `secrets/`, databases,
+sockets, logs, `data/audit.jsonl`, the lock, caches, squad worktrees (`worktrees/`) and
+the iMessage read cursor. Rollback never restores the cursor, even from an older commit
+that tracked it: that would replay messages already handled. Nested git repos are
+skipped too. The code checkout is never committed to this way. Only the daemon writes
+the instance's `.git`: the shell can read its history but not commit there.
 
 ```
 /rollback                  # list recent turns and their commits

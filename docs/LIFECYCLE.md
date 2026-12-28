@@ -377,17 +377,18 @@ a bad-arguments string, anything else becomes an error string. Tool handlers
 follow the same rule — return error strings, don't raise.
 
 A gate card on a web or iMessage thread does not block: the call returns the
-pending notice, and once the card is answered, expired (48h) or withdrawn, `gate_surface.approval_parker` settles
-it outside the turn and delivers its outcome through
-`Dispatcher.deliver_outcome` as a tool result, never a user message. A
-squad member's call may first be held for its leader, with no card shown (SECURITY.md, "Held calls"). An
-approved `restart` therefore fires from that delivery, with the outcome already
-stored, and the boot replays the turn it still owes. Every other card (a gate card on cli,
-a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel, or, for a squad
-member, its leader's, or the proxy's of whichever of them speaks to the owner through one (owner threads only — a non-owner thread's card goes to the cockpit plus a pointer on the
-owner's primary surface) and mirrors to any dashboard client tapped into that
-thread, answerable there by number (`POST /approve`; see
-[SECURITY.md](./SECURITY.md#approvals--approvalspy), #267).
+pending notice, and once the card is answered, expired (48h) or withdrawn,
+`gate_surface.approval_parker` settles it outside the turn and delivers its outcome
+through `Dispatcher.deliver_outcome` as a tool result, never a user message. A
+squad member's call may first be held for its leader, with no card shown (SECURITY.md,
+"Held calls"). An approved `restart` therefore fires from that delivery, with the
+outcome already stored, and the boot replays the turn it still owes. Every other card (a
+gate card on cli, a tool's own; `approval_asker`) blocks its turn. Either card rides the
+session's own channel, or, for a squad member, its leader's, or the proxy's of whichever
+of them speaks to the owner through one (owner threads only — a non-owner thread's card
+goes to the cockpit plus a pointer on the owner's primary surface) and mirrors to any
+dashboard client tapped into that thread, answerable there by number (`POST /approve`;
+see [SECURITY.md](./SECURITY.md#approvals--approvalspy), #267).
 
 ## 7. Reply out
 
@@ -422,10 +423,10 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    first holds them: the iMessage FIFO at enqueue (the cursor is already
    saved), `Dispatcher.handle` at entry, `try_inject` from before its squad lookup
    until the running turn it was offered to has stored it (an inbox leftover, or a
-   failed lookup, hands the record to the requeue path). A record is flagged `started` once its user message is stored and
-   ends once the reply is sent, or on failure; a cancel keeps it. The next
-   boot (`restart/resume.py`) holds each affected thread on the dispatcher
-   before any adapter starts (a held thread takes no injections either),
+   failed lookup, hands the record to the requeue path). A record is flagged `started`
+   once its user message is stored and ends once the reply is sent, or on failure; a
+   cancel keeps it. The next boot (`restart/resume.py`) holds each affected thread on
+   the dispatcher before any adapter starts (a held thread takes no injections either),
    replays each never-started message verbatim
    through `Dispatcher.replay` (owner/system only, commands run, no second
    publish), and wakes each cut-off thread once with `RESUME_NOTE`.
