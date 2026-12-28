@@ -269,7 +269,34 @@ async def test_a_new_leader_runs_on_its_model_and_hears_about_the_squad(
         assert "from chief]" in first[0]["content"]
         assert "You now lead squad site" in first[0]["content"]
         assert "web:a, web:lead" in first[0]["content"]
+        assert "tasks" not in first[0]["content"]
         assert await state(app) == {"site": ("web:boss", ["web:a", "web:lead"])}
+
+
+async def test_a_new_leader_is_told_the_squads_open_tasks(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("ok")] * 10)
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        ticks = Ticks(app)
+        busy = ["web:lead", "web:a"]
+        app.dispatcher.hold(busy)  # so their task mail starts no turn yet
+        for command in (
+            'tasks site add "draft" --assign a',
+            'tasks site add "dropped"',
+            'tasks site add "ship"',
+            "tasks site edit 2 --status cancelled",
+            "leader site boss",
+        ):
+            await on_web(app, f"/squad {command}", "web:main")
+        await ticks.wait("web:boss")
+        [first] = await mail_in(app, "web:boss")
+        listed = (
+            "Open tasks on this squad's board:\n#1 [todo] draft (a)\n#3 [todo] ship"
+        )
+        assert listed in first["content"]
+        for thread in busy:
+            app.dispatcher.release(thread)
 
 
 async def assert_owners_mail(app: App, thread: str, text: str) -> None:

@@ -187,19 +187,21 @@ def repo_text(squad: Squad) -> str:
     return "\n".join(lines)
 
 
-def summary(squad: Squad, old_leader: str) -> str:
+def summary(squad: Squad, old_leader: str, open_tasks: str) -> str:
     """Write a new leader's first message.
 
     Args:
         squad: The squad as it is now.
         old_leader: The session it replaces.
+        open_tasks: The section naming the squad's open tasks; empty for none.
     """
     fate = "is now a member" if old_leader in squad.members else "has left the squad"
-    return (
+    text = (
         f"You now lead squad {squad.name}.\n"
         f"Members: {listed(list(squad.members))}\n"
         f"The leader before you, {listed([old_leader])}, {fate}."
     )
+    return f"{text}\n{open_tasks}" if open_tasks else text
 
 
 def kept_notice(kept: list[str]) -> str:

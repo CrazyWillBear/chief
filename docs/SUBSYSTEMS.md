@@ -725,8 +725,9 @@ Every write notifies `SquadStore`'s `changed` hook; `boot/squads.py` turns it in
 a `squads` frame, so every open page refetches `GET /squads`.
 
 A replaced leader stays on as a member if it may be one. The new leader gets a
-code-written summary as its first message, through `PeerRouter.deliver`. Deleting a
-squad keeps its sessions; `--sessions` also deletes those made for it.
+code-written summary as its first message, through `PeerRouter.deliver`: the squad, its
+members, the leader before it and any open tasks. Deleting a squad keeps its sessions;
+`--sessions` also deletes those made for it.
 
 Each squad session's system prompt has a `<squad>` section naming the squad, its
 role, the leader and the members, rebuilt every turn, so nobody is woken for a join

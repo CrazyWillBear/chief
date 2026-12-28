@@ -16,6 +16,7 @@ from chief.squads.creation import SquadCreation
 from chief.squads.outcomes import Deletion, LeaderChange
 from chief.squads.roster import check_free, find, free_name, key_in, made_by
 from chief.squads.seats import Seat, Seats
+from chief.squads.task_text import open_section
 from chief.squads.text import (
     SquadError,
     leader_choices,
@@ -196,7 +197,10 @@ class SquadService(SquadCreation):
             made = found.members.get(key, seat.made)
             await self._store.set_leader(found, key, made, demote=stays)
             changed = find(await self._store.all(), found.name)
-        await self._tell(seat.channel, key, summary(changed, old))
+        # Read after the change, whose sweep unassigns whoever left.
+        board = {task.number: task for task in await self.tasks(changed)}
+        text = summary(changed, old, open_section(changed, key, board))
+        await self._tell(seat.channel, key, text)
         return LeaderChange(seat, old, stays)
 
     async def delete(
