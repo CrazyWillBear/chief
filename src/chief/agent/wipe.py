@@ -1,5 +1,6 @@
 """The one guarded path for wiping a thread (``clear`` / ``delete``)."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
 from chief.agent.session import Session
@@ -10,7 +11,7 @@ StoreWipe = Callable[[str], Awaitable[None]]
 async def wipe_thread(
     sessions: dict[str, Session], thread_key: str, op: StoreWipe
 ) -> bool:
-    """Run a store wipe under the session lock, refusing mid-turn.
+    """Run a store wipe under the session lock, refusing mid-turn or queued turns.
 
     The single guard for every caller (``session`` tool, ``/clear``, ``/prune``,
     web cockpit). A cached session starts over with an empty history. The caller
@@ -22,20 +23,25 @@ async def wipe_thread(
         op: The store operation that does the wipe.
 
     Returns:
-        False, with nothing written, when a cached session is mid-turn; else
-        True.
+        False, with nothing written, when a cached session is mid-turn or has a
+        turn queued for it; else True.
     """
-    # Refuse mid-turn: the in-flight tail would commit orphan rows over the wipe.
-    # Holding the lock across the wipe shuts the delete/clear TOCTOU a plain
-    # ``is_busy`` pre-check leaves open. The session is emptied in place because a
-    # message may already hold it, waiting for this lock.
+    # Never wait for the lock: a queued turn may need a lock the wiper holds (the
+    # create lock, a squad's), so waiting here can deadlock. A zero timeout makes
+    # acquire refuse exactly when it would suspend, i.e. when the lock is held.
+    # The session is emptied in place because a message may already hold it.
     session = sessions.get(thread_key)
     if session is None:
         await op(thread_key)
         return True
-    if session.busy:  # sync check; a turn already queued still runs before the wipe
+    try:
+        async with asyncio.timeout(0):
+            await session.lock.acquire()
+    except TimeoutError:
         return False
-    async with session.lock:
+    try:
         await op(thread_key)
         session.restart([])
+    finally:
+        session.lock.release()
     return True

@@ -2,7 +2,7 @@
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -14,6 +14,7 @@ from chief.agent.compaction import Compactor
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import read_owner_file
+from chief.agent.session import Session
 from chief.agent.squad_link import STOPPED_TEXT, NoSquads, SquadLink
 from chief.agent.text_owner import TEXT_OWNER_RULE
 from chief.agent.turn_budget import BUDGET_STOP_TEXT
@@ -836,34 +837,83 @@ async def test_a_session_fetched_before_a_clear_carries_on_as_a_new_one(
     assert await manager.get_or_create("cli:t", "cli") is session
 
 
-async def test_a_clear_queued_behind_a_turn_never_blocks_loading_another_thread(
-    store: MessageStore,
-) -> None:
-    # The queued turn needs _create_lock to load another thread; a clear waiting
-    # on this session's lock must not hold that lock while it waits.
-    manager = make_manager(FakeProvider([]), store)
-    session = await manager.get_or_create("cli:a", "cli")
+async def queue_a_turn_behind_a_running_one(
+    session: Session, queued_body: Callable[[], Awaitable[None]]
+) -> tuple[asyncio.Event, list[asyncio.Task[None]]]:
+    """Hold a session's lock, then queue a turn behind it running ``queued_body``.
+
+    Returns:
+        The event that ends the running turn, and both turn tasks.
+    """
     held, queued_now, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def turn() -> None:
+    async def running() -> None:
         async with session.lock:
             held.set()
             await finish.wait()
 
-    async def queued_turn() -> None:
+    async def queued() -> None:
         queued_now.set()
         async with session.lock:
-            await manager.get_or_create("cli:b", "cli")
+            await queued_body()
 
-    holding = asyncio.create_task(turn())
+    running_task = asyncio.create_task(running())
     await held.wait()
-    waiting = asyncio.create_task(queued_turn())
+    queued_task = asyncio.create_task(queued())
     await queued_now.wait()
+    return finish, [running_task, queued_task]
+
+
+async def test_a_clear_queued_behind_a_turn_is_refused_and_loads_others(
+    store: MessageStore,
+) -> None:
+    # A wipe that waited would hold _create_lock while the queued turn needs it.
+    manager = make_manager(FakeProvider([]), store)
+    session = await manager.get_or_create("cli:a", "cli")
+
+    async def load_another_thread() -> None:
+        await manager.get_or_create("cli:b", "cli")
+
+    finish, turns = await queue_a_turn_behind_a_running_one(
+        session, load_another_thread
+    )
     finish.set()
     clearing = asyncio.create_task(manager.clear("cli:a"))
     async with asyncio.timeout(5):
-        assert await clearing
-    await asyncio.gather(holding, waiting)
+        assert not await clearing
+    await asyncio.gather(*turns)
+
+
+class SquadLock(NoSquads):
+    """A squad link whose delete holds one lock, as a squad tool's turn would need."""
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+
+    @contextlib.asynccontextmanager
+    async def deleting(self, thread_key: str) -> AsyncIterator[None]:
+        async with self.lock:
+            yield
+
+
+async def test_a_delete_queued_behind_a_squad_turn_is_refused_not_deadlocked(
+    store: MessageStore,
+) -> None:
+    # delete holds the squad lock; a wait for the queued turn would never end.
+    squads = SquadLock()
+    manager = make_manager(FakeProvider([]), store, squads=squads)
+    session = await manager.get_or_create("cli:a", "cli")
+
+    async def squad_tool() -> None:
+        async with squads.lock:
+            pass
+
+    finish, turns = await queue_a_turn_behind_a_running_one(session, squad_tool)
+    finish.set()
+    deleting = asyncio.create_task(manager.delete("cli:a"))
+    async with asyncio.timeout(5):
+        assert not await deleting
+    await asyncio.gather(*turns)
 
 
 async def test_a_clear_applies_hand_edited_model_effort_and_mcp_globs(
