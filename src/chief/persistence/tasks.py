@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import PeerMessageRow, SquadTaskRow
 
-CLOSED = ("done", "cancelled")
+_CLOSED = ("done", "cancelled")
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,7 @@ class SquadTask:
     @property
     def open(self) -> bool:
         """Whether the task is still to be done: not done or cancelled."""
-        return self.status not in CLOSED
+        return self.status not in _CLOSED
 
 
 def _task(row: SquadTaskRow) -> SquadTask:

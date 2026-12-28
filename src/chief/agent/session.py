@@ -55,12 +55,12 @@ logger = logging.getLogger(__name__)
 COMPACT_BACKOFF_TURNS = 5
 
 
-async def never_stopped() -> str | None:
+async def _never_stopped() -> str | None:
     """Give no reason to hold the thread (the default)."""
     return None
 
 
-async def never_charged(woken_by: frozenset[str]) -> str | None:
+async def _never_charged(woken_by: frozenset[str]) -> str | None:
     """Charge the thread's calls to no squad (the default)."""
     return None
 
@@ -191,8 +191,8 @@ class Session:
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
         self._read_squad = squad_reader
-        self._stop_text = stop_text or never_stopped
-        self._charged_to = charged_to or never_charged
+        self._stop_text = stop_text or _never_stopped
+        self._charged_to = charged_to or _never_charged
         self.effort = effort
         self._text_owner = text_owner
         self._provider = provider

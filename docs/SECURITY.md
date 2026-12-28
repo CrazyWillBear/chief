@@ -463,7 +463,7 @@ is not told, and numbering starts over at 1.
 Fail-closed: an unparseable answer denies, a timeout or expiry never runs the
 call, and a card that cannot be sent is dropped and the call fails.
 
-`ALWAYS_ANSWERS` is checked **before** `YES_ANSWERS` so "always" wins rather than
+`_ALWAYS_ANSWERS` is checked **before** `_YES_ANSWERS` so "always" wins rather than
 matching as a plain yes. That ordering is load-bearing.
 
 **Only the owner answers a card.** `Dispatcher.resolve_approval` returns False

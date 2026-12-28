@@ -13,8 +13,8 @@ class Approval(Enum):
 
 
 # "always" must be checked before the plain yes-set so it wins.
-ALWAYS_ANSWERS = frozenset({"always", "always allow", "a", "aa"})
-YES_ANSWERS = frozenset({"yes", "y", "approve", "approved", "ok"})
+_ALWAYS_ANSWERS = frozenset({"always", "always allow", "a", "aa"})
+_YES_ANSWERS = frozenset({"yes", "y", "approve", "approved", "ok"})
 DENY_ANSWERS = frozenset({"no", "n", "deny"})
 
 _NUMBERED = re.compile(r"^\s*([a-z]+)\s+#?(\d+)\s*$", re.IGNORECASE)
@@ -30,9 +30,9 @@ def parse_answer(text: str) -> Approval:
         ``ALWAYS`` or ``ONCE`` for a clear yes, otherwise ``DENY``.
     """
     answer = text.strip().lower()
-    if answer in ALWAYS_ANSWERS:
+    if answer in _ALWAYS_ANSWERS:
         return Approval.ALWAYS
-    if answer in YES_ANSWERS:
+    if answer in _YES_ANSWERS:
         return Approval.ONCE
     return Approval.DENY
 
@@ -50,6 +50,6 @@ def parse_numbered(text: str) -> tuple[Approval, int] | None:
     if match is None:
         return None
     word = match[1].lower()
-    if word not in ALWAYS_ANSWERS | YES_ANSWERS | DENY_ANSWERS:
+    if word not in _ALWAYS_ANSWERS | _YES_ANSWERS | DENY_ANSWERS:
         return None
     return parse_answer(word), int(match[2])

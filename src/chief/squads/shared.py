@@ -10,7 +10,7 @@ from chief.hooks.context import SquadSeat
 from chief.provider.base import ToolCall
 from chief.tools.nofollow import real_path
 
-SHARED_DIR = Path("data/squads")
+_SHARED_DIR = Path("data/squads")
 logger = logging.getLogger(__name__)
 
 
@@ -24,7 +24,7 @@ def shared_dir(squad_key: str) -> Path:
     Args:
         squad_key: The squad's ``Squad.key``.
     """
-    return chief_home() / SHARED_DIR / _folder_name(squad_key)
+    return chief_home() / _SHARED_DIR / _folder_name(squad_key)
 
 
 def make_shared_dir(squad_key: str) -> None:
@@ -53,6 +53,6 @@ def in_shared_folder(seat: SquadSeat | None, call: ToolCall) -> bool:
         return False
     # The folder's own name is never resolved: the shell can swap the folder for
     # a symlink, and following that here would open wherever it points.
-    folder = real_path(chief_home()) / SHARED_DIR / _folder_name(seat.key)
+    folder = real_path(chief_home()) / _SHARED_DIR / _folder_name(seat.key)
     target = Path(path)
     return ".." not in target.parts and target.is_relative_to(folder)

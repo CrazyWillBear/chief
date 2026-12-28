@@ -18,12 +18,12 @@ from chief.persistence.tasks import SquadTask
 from chief.squads.roster import key_in
 from chief.squads.text import POST_CHARS, SquadError, short_name
 
-NAME_CHARS = 200
+_NAME_CHARS = 200
 RESULT_CHARS = 2_000
-SETTABLE = ("todo", "in_progress", "done", "cancelled")
+_SETTABLE = ("todo", "in_progress", "done", "cancelled")
 READY = ("todo", "in_progress")
-MEMBER_STATUSES = ("in_progress", "done")
-LEADER_ONLY = ("name", "description", "depends_on", "assignees")
+_MEMBER_STATUSES = ("in_progress", "done")
+_LEADER_ONLY = ("name", "description", "depends_on", "assignees")
 
 
 @dataclass(frozen=True)
@@ -160,9 +160,9 @@ def _member_may(actor: str | None, task: SquadTask, change: TaskChange) -> None:
     """Refuse a member's change to a task not its own, or a move it may not make."""
     if actor not in task.assignees:
         raise SquadError(f"#{task.number} isn't assigned to you")
-    if any(getattr(change, field) is not None for field in LEADER_ONLY):
+    if any(getattr(change, field) is not None for field in _LEADER_ONLY):
         raise SquadError("members can only change a task's status and result")
-    if change.status is not None and change.status not in MEMBER_STATUSES:
+    if change.status is not None and change.status not in _MEMBER_STATUSES:
         raise SquadError("members can only set a task to in_progress or done")
 
 
@@ -203,8 +203,8 @@ def _name(raw: str) -> str:
     name = " ".join(raw.split())
     if not name:
         raise SquadError("a task needs a name")
-    if len(name) > NAME_CHARS:
-        raise SquadError(f"a task name is over {NAME_CHARS} characters")
+    if len(name) > _NAME_CHARS:
+        raise SquadError(f"a task name is over {_NAME_CHARS} characters")
     return name
 
 
@@ -220,8 +220,8 @@ def _status(status: str) -> str:
         raise SquadError(
             "only code sets waiting; set todo, in_progress, done or cancelled"
         )
-    if status not in SETTABLE:
-        raise SquadError(f"unknown status {status!r}; use {', '.join(SETTABLE)}")
+    if status not in _SETTABLE:
+        raise SquadError(f"unknown status {status!r}; use {', '.join(_SETTABLE)}")
     return status
 
 

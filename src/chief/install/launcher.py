@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 BODY_SOURCE = Path(__file__).with_name("launcher.sh")
 MARKER = 'cd "$REPO_DIR"'  # the body's first line; the header is everything above it
-REPO_LINE = re.compile(r'^REPO_DIR="(.+)"$', re.MULTILINE)
+_REPO_LINE = re.compile(r'^REPO_DIR="(.+)"$', re.MULTILINE)
 
 
 def refresh_launcher(launcher: Path | None = None) -> bool:
@@ -65,7 +65,7 @@ def refresh_launcher(launcher: Path | None = None) -> bool:
 
 def _header_repo(header: str) -> Path | None:
     """The checkout the header's ``REPO_DIR`` names, or ``None`` if it names none."""
-    match = REPO_LINE.search(header)
+    match = _REPO_LINE.search(header)
     return Path(match[1]).resolve() if match else None
 
 

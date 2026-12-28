@@ -25,7 +25,7 @@ from chief.subagents.pool import SubagentPool
 logger = logging.getLogger(__name__)
 
 # Longer final texts are cut here, so one member's essay can't flood the leader.
-NOTICE_TEXT_CHARS = 2_000
+_NOTICE_TEXT_CHARS = 2_000
 
 
 class StopNotices:
@@ -130,7 +130,7 @@ def card_items(cards: Sequence[Card], held_as: str = "held call") -> list[str]:
 
 
 def _body(thread_key: str, reason: str, text: str) -> str:
-    shown = text if len(text) <= NOTICE_TEXT_CHARS else text[:NOTICE_TEXT_CHARS] + "…"
+    shown = text if len(text) <= _NOTICE_TEXT_CHARS else text[:_NOTICE_TEXT_CHARS] + "…"
     return (
         f"Member {thread_key} stopped: {reason}.\n"
         f"Its final text:\n{shown or '(none)'}\n"
