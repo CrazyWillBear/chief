@@ -28,7 +28,8 @@ async def wipe_thread(
     """
     # Never wait for the lock: a queued turn may need a lock the wiper holds (the
     # create lock, a squad's), so waiting here can deadlock. A zero timeout makes
-    # acquire refuse exactly when it would suspend, i.e. when the lock is held.
+    # acquire refuse exactly when it would suspend, i.e. when the lock is held or a
+    # queued turn is next in line for it.
     # The session is emptied in place because a message may already hold it.
     session = sessions.get(thread_key)
     if session is None:
