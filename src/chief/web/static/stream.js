@@ -71,7 +71,7 @@ function bumpThread(thread, preview){
   if (i < 0){ loadSessions(); return; }            /* unknown thread: refetch */
   const [s] = state.sessions.splice(i, 1);
   s.last = new Date().toISOString(); state.sessions.unshift(s);  /* newest first */
-  if (thread !== state.current) unread.add(thread);
+  if (thread !== state.current || state.page) unread.add(thread);  /* out of sight */
   renderBuffers();
 }
 

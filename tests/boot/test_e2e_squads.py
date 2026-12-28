@@ -1266,3 +1266,41 @@ async def test_a_squad_renamed_while_its_page_is_open_keeps_the_page(
     await page.locator("#sp-limit").fill("5")
     await page.locator("#sp-limit-form button").click()
     await expect(page.locator("#sp-spend")).to_contain_text("$5.00 limit")
+
+
+async def test_a_reply_in_the_chat_hidden_by_a_squad_page_is_marked_unread(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma", "web:delta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    unread = re.compile("unread")
+
+    async def reply_behind_the_page(title: str) -> Locator:
+        """Have a chat in view answer once the squad's page hides it; its row."""
+        release = asyncio.Event()
+        provider.route(f"PING-{title}", [text_turn("ok")], hold=release)
+        row = _row(page, title)
+        await row.locator(".open").click()
+        await page.fill("#input", f"PING-{title}")
+        await page.press("#input", "Enter")
+        await expect(page.locator("#working")).to_be_visible()
+        await _squad(page, "crew").locator(".squad-name").click()
+        await expect(row).not_to_have_class(unread)
+        release.set()
+        await expect(row).to_have_class(unread)
+        return row
+
+    gamma = await reply_behind_the_page("gamma")
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await expect(gamma).to_have_class(unread)  # not seen yet
+    await gamma.locator(".open").click()
+    await expect(gamma).not_to_have_class(unread)
+
+    delta = await reply_behind_the_page("delta")
+    reply = await page.request.post(f"{base_url}/squads/delete", data={"squad": "crew"})
+    assert reply.ok
+    await expect(page.locator("#title")).to_have_text("delta")
+    await expect(delta).not_to_have_class(unread)

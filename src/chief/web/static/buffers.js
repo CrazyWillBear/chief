@@ -187,7 +187,9 @@ async function fetchSessions(){
       state.page = open.name; refreshPage();
     }
     /* a squad deleted under the open page: its page goes, and the chat shows */
-    if (state.page && !open){ notice(`${state.page} was deleted.`); closePage(); }
+    if (state.page && !open){
+      notice(`${state.page} was deleted.`); closePage(); unread.delete(state.current);
+    }
   }
   const rows = fetched || [...state.sessions];
   if (!rows.some((s) => s.thread === "web:main"))
