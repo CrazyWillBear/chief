@@ -1,5 +1,6 @@
 """Squad git on a real repo, through the real sandbox."""
 
+import os
 import shlex
 import shutil
 import socket
@@ -377,6 +378,66 @@ def test_a_remake_keeps_detached_commits_that_are_on_no_branch(
     git(repo, "branch", "saved", tip)  # what the error asks for
     boxed.remake(tree)
     assert git(folder, "branch", "--show-current") == BRANCH
+
+
+def stop_a_rebase(repo: Path, folder: Path, backend: str) -> str:
+    """Leave a rebase stopped on a conflict; name the commit with the edits in it."""
+    (folder / "g.txt").write_text("one\n")
+    commit(folder)
+    (repo / "new.txt").write_text("other\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "other")
+    (folder / "g.txt").write_text("mine\n")
+    with pytest.raises(subprocess.CalledProcessError):
+        git(folder, "rebase", backend, "--autostash", "main")
+    assert (folder / "g.txt").read_text() == "one\n"
+    kind = backend.removeprefix("--")
+    record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
+    assert (record / f"rebase-{kind}" / "autostash").exists()
+    return f"worktrees/{record.name}/rebase-{kind}/autostash"
+
+
+@pytest.mark.parametrize("backend", ["--merge", "--apply"])
+@pytest.mark.parametrize("relative", [False, True])
+def test_a_remake_keeps_the_changes_a_stopped_rebase_stashed(
+    repo: Path, boxed: RepoGit, tree: Worktree, backend: str, relative: bool
+) -> None:
+    folder = Path(tree.path)
+    stash = stop_a_rebase(repo, folder, backend)
+    if relative:  # as worktree.useRelativePaths has it
+        record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
+        path = os.path.relpath(folder / ".git", record)
+        (record / "gitdir").write_text(f"{path}\n")
+    shutil.rmtree(folder)
+    before = git(repo, "worktree", "list", "--porcelain")
+    tips = git(repo, "for-each-ref")
+    with pytest.raises(SquadError) as refused:
+        boxed.remake(tree)
+    assert str(refused.value) == (
+        f"{folder} was in the middle of a rebase, with uncommitted changes "
+        f"stashed as {stash}; put a branch on that commit first"
+    )
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    assert git(repo, "for-each-ref") == tips
+    assert not folder.exists()
+    git(repo, "branch", "saved", stash)  # what the error asks for
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+    git(folder, "stash", "apply", "saved")
+    assert (folder / "g.txt").read_text() == "mine\n"
+
+
+def test_a_remake_ignores_a_stopped_rebase_in_another_worktree(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    other = folder.with_name("b")
+    boxed.add(repo, other, "squad/site/b")
+    stash = stop_a_rebase(repo, other, "--merge")
+    shutil.rmtree(folder)
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+    assert git(repo, "rev-parse", "--verify", stash)
 
 
 @pytest.mark.parametrize("on_its_branch", [False, True])

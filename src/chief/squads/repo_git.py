@@ -66,9 +66,6 @@ class RepoGit:
     def inspect(self, path: Path) -> tuple[Path, Path]:
         """Find the repository a folder is in.
 
-        Args:
-            path: The folder.
-
         Returns:
             Its top folder, and the git dir its worktrees share.
 
@@ -83,9 +80,6 @@ class RepoGit:
 
     def dirty(self, folder: Path) -> bool:
         """Tell whether a checkout has uncommitted changes or new files.
-
-        Args:
-            folder: The checkout.
 
         Raises:
             SquadError: If git can't say.
@@ -124,9 +118,6 @@ class RepoGit:
         A branch that is gone too is made new from the repo's last commit. A folder
         that is there is left as it is.
 
-        Args:
-            worktree: The worktree.
-
         Raises:
             GitClosedError: If this is closed. A half-made folder is removed, but
                 may stay if this is closed while git is removing it.
@@ -140,6 +131,7 @@ class RepoGit:
         if os.path.lexists(folder):
             return
         self._check_records(repo, folder, worktree.branch)
+        self._check_autostash(repo, folder)
         make = self._check_out if self.has_branch(repo, worktree.branch) else self.add
         make(repo, folder, worktree.branch, force=True)
 
@@ -158,9 +150,6 @@ class RepoGit:
 
     def keep_reason(self, worktree: Worktree) -> str | None:
         """Say why a worktree can't be removed without losing work.
-
-        Args:
-            worktree: The worktree.
 
         Returns:
             The reason, or None when it is clean and another branch has all
@@ -181,9 +170,6 @@ class RepoGit:
 
     def remove(self, worktree: Worktree) -> None:
         """Remove a worktree and its branch, once :meth:`keep_reason` has none.
-
-        Args:
-            worktree: The worktree.
 
         Raises:
             SquadError: If git refuses, as it does for one that is not clean.
@@ -229,6 +215,24 @@ class RepoGit:
                         "put a branch on that commit first"
                     )
 
+    def _check_autostash(self, repo: Path, folder: Path) -> None:
+        """Refuse when a rebase in a lost folder still holds uncommitted changes."""
+        where = ("--path-format=absolute", "--git-path", "worktrees")
+        records = Path(self._out(repo, "rev-parse", *where))
+        for gitdir in records.glob("*/gitdir"):
+            # Its path may be relative to the record.
+            made_for = gitdir.parent / os.fsdecode(gitdir.read_bytes().strip())
+            if os.path.normpath(made_for) != f"{folder}/.git":
+                continue
+            for stash in gitdir.parent.glob("rebase-*/autostash"):
+                # Left to the walled-off git to read: it may link to a secret.
+                name = stash.relative_to(records.parent)
+                if not self._elsewhere(repo, str(name)):
+                    raise SquadError(
+                        f"{folder} was in the middle of a rebase, with uncommitted "
+                        f"changes stashed as {name}; put a branch on that commit first"
+                    )
+
     def _drop_partial(self, repo: Path, folder: Path) -> None:
         """Remove what a killed checkout left; git refuses a folder not its own."""
         if not folder.exists():
@@ -249,14 +253,8 @@ class RepoGit:
 
     def _elsewhere(self, folder: Path, tip: str, own: str = "") -> bool:
         """Whether a branch other than ``own``, local or remote, holds a commit."""
-        found = self._out(
-            folder,
-            "for-each-ref",
-            f"--contains={tip}",
-            "--format=%(refname)",
-            "refs/heads",
-            "refs/remotes",
-        )
+        holding = ("for-each-ref", f"--contains={tip}", "--format=%(refname)")
+        found = self._out(folder, *holding, "refs/heads", "refs/remotes")
         return any(ref != f"refs/heads/{own}" for ref in found.splitlines())
 
     def _out(self, folder: Path, *args: str) -> str:
