@@ -397,7 +397,7 @@ class Dispatcher:
 
         It keeps its place in the queue until the turn takes it, so if the turn
         ends first the message still runs as a turn of its own, or is refused if
-        its thread is a squad member's by then.
+        its thread was a squad member's when the message arrived.
 
         Args:
             thread_key: The thread the message waits on.
