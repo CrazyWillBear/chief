@@ -199,6 +199,20 @@ async def test_the_page_reads_and_changes_a_chats_proxy(
         assert (await client.get(read)).json()["proxy"] is None
 
 
+async def test_the_page_can_choose_a_primary_that_has_no_session_yet(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await app.store.ensure_session("web:lead", "web")
+        await app.store.delete_session("web:main")
+        [primary, *_] = (await client.get("/proxy?thread=web:lead")).json()["choices"]
+        chosen = {"thread": "web:lead", "proxy": primary}
+        resp = await client.post("/proxy", json=chosen)
+        assert (resp.status_code, resp.text) == (200, "")
+        shown = (await client.get("/proxy?thread=web:lead")).json()
+        assert shown["proxy"] == "web:main"
+
+
 async def test_joining_a_squad_from_the_page_says_that_the_proxy_went(
     tmp_path: Path, sock_path: Path
 ) -> None:
