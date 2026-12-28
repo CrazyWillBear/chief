@@ -28,6 +28,7 @@ async def list_command(squads: list[Squad], stops: SquadStops, as_json: bool) ->
                     "name": s.name,
                     "leader": s.leader,
                     "members": list(s.members),
+                    "stopped": s.stopped,
                     "spent": spend.spent,
                     "limit": s.limit_usd,
                     "uncosted": spend.uncosted,

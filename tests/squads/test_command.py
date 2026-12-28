@@ -147,11 +147,15 @@ async def test_list_json_is_the_squads_as_data(
             "name": "site",
             "leader": "web:lead",
             "members": ["web:a"],
+            "stopped": False,
             "spent": 0.0,
             "limit": None,
             "uncosted": False,
         }
     ]
+    await run(command, "stop site")
+    [row] = json.loads(await run(command, "list --json"))
+    assert row["stopped"] is True
     peer = json.loads(await run(command, "list --json", sender="peer"))
     assert [squad["name"] for squad in peer] == ["site"]
 
