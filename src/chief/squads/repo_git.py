@@ -140,7 +140,6 @@ class RepoGit:
         if os.path.lexists(folder):
             return
         self._check_records(repo, folder, worktree.branch)
-        # Git's record of the lost folder still holds the path and branch.
         make = self._check_out if self.has_branch(repo, worktree.branch) else self.add
         make(repo, folder, worktree.branch, force=True)
 
@@ -200,7 +199,8 @@ class RepoGit:
             raise SquadError(f"{folder} already exists")
         # A git that ends by itself has cleaned up; a folder still there is not its.
         try:
-            flags = _FORCE if force else ()
+            # Quiet, as the last commit's subject may not be UTF-8.
+            flags = ("--quiet", *(_FORCE if force else ()))
             self._out(repo, "worktree", "add", *flags, str(folder), branch)
         except GitClosedError:
             shutil.rmtree(folder, ignore_errors=True)  # no git runs any more to do it

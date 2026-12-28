@@ -476,6 +476,19 @@ def test_a_git_killed_from_outside_counts_as_killed(
     assert failed.type is repo_git._GitKilledError
 
 
+def test_a_worktree_is_made_whatever_bytes_the_last_subject_holds(
+    tmp_path: Path, repo: Path, boxed: RepoGit
+) -> None:
+    # By hand, as "git commit" turns what is not UTF-8 into it.
+    raw = tmp_path / "commit"
+    old = git(repo, "cat-file", "commit", "HEAD").encode()
+    raw.write_bytes(old.replace(b"\n\none", b"\n\ncaf\xe9\n"))
+    tip = git(repo, "hash-object", "-t", "commit", "-w", str(raw))
+    git(repo, "update-ref", "HEAD", tip)
+    boxed.add(repo, tmp_path / "w" / "a", BRANCH)
+    assert git(tmp_path / "w" / "a", "branch", "--show-current") == BRANCH
+
+
 def test_a_failed_add_leaves_a_folder_it_did_not_make(
     tmp_path: Path, repo: Path, boxed: RepoGit
 ) -> None:
