@@ -39,8 +39,8 @@ starts (`chief/home.py`), so instance paths stay relative and code-owned files
 are anchored with `code_dir()`. Boot seeds the instance from `core-skills/`,
 `core-classifiers/`, `core-agents/` and installed bundled packages' `classifiers/`,
 and replaces a copy only while it is still an unedited older version, so a change
-there reaches existing boxes. A core file no longer shipped is removed when unedited,
-else kept and the owner told once. Attach the
+there reaches existing boxes. A core file listed in `_RETIRED` (`chief/home.py`) is
+removed when unedited; any other core file no longer shipped stays. Attach the
 plain-REPL socket client with `uv run chief-cli`
 (`--socket` overrides `socket_path`); it is only a client, so quitting it leaves
 the daemon running. The web UI serves in-process at `http://127.0.0.1:8130`
