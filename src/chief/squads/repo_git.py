@@ -5,6 +5,7 @@ them, so no command here ever runs bare in the daemon.
 """
 
 import logging
+import os
 import subprocess
 from pathlib import Path
 
@@ -111,7 +112,8 @@ class RepoGit:
     def remake(self, worktree: Worktree) -> None:
         """Make a worktree whose folder is gone again, at its path and on its branch.
 
-        A branch that is gone too is made new from the repo's last commit.
+        A branch that is gone too is made new from the repo's last commit. A folder
+        that is there is left as it is.
 
         Args:
             worktree: The worktree.
@@ -121,6 +123,9 @@ class RepoGit:
             SquadError: If git refuses. A branch that was there still is.
         """
         repo, folder = Path(worktree.repo), Path(worktree.path)
+        # The caller looked minutes ago, maybe, and a session can restore its own.
+        if os.path.lexists(folder):
+            return
         try:
             # Git keeps a record of the lost folder, which holds the path and branch.
             self._out(repo, "worktree", "remove", str(folder))

@@ -218,6 +218,33 @@ def test_a_checkout_that_hangs_leaves_nothing_behind(
     assert git(repo, "worktree", "list").count("\n") == 0
 
 
+def test_a_remake_makes_a_missing_folder_again(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    commit(folder)
+    tip = git(repo, "rev-parse", BRANCH)
+    shutil.rmtree(folder)
+    boxed.remake(tree)
+    assert (folder / "new.txt").exists()
+    assert git(folder, "branch", "--show-current") == BRANCH
+    assert git(repo, "rev-parse", BRANCH) == tip
+
+
+def test_a_remake_leaves_a_folder_that_came_back(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    commit(folder)
+    shutil.rmtree(folder)
+    git(repo, "worktree", "add", "-qf", str(folder), BRANCH)  # its session was faster
+    (folder / "draft.txt").write_text("mine\n")
+    before = git(repo, "worktree", "list"), git(repo, "rev-parse", BRANCH)
+    boxed.remake(tree)
+    assert (folder / "draft.txt").read_text() == "mine\n"
+    assert (git(repo, "worktree", "list"), git(repo, "rev-parse", BRANCH)) == before
+
+
 def test_a_remake_that_hangs_leaves_only_the_branch(
     repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
