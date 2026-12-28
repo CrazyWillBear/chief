@@ -124,7 +124,8 @@ def test_results_text_names_the_branch_recorded_once_its_assignee_has_left() -> 
     )
 
     assert results_text(tasks[12], tasks) == (
-        "Results of what #12 waited on:\n#9 schema (branch squad/site/a): tables made"
+        "Results of what #12 waited on:\n#9 schema (branch squad/site/a; if it no "
+        "longer exists, it was already merged or had no commits): tables made"
     )
 
 
@@ -143,7 +144,8 @@ def test_results_text_joins_the_branches_of_two_assignees() -> None:
 
     assert results_text(tasks[12], tasks) == (
         "Results of what #12 waited on:\n"
-        "#9 schema (branch squad/site/a, squad/site/b): made"
+        "#9 schema (branches squad/site/a, squad/site/b; if one no longer exists, it "
+        "was already merged or had no commits): made"
     )
 
 

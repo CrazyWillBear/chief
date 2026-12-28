@@ -95,7 +95,14 @@ def results_text(task: SquadTask, tasks: Mapping[int, SquadTask]) -> str:
 
 
 def _branch_note(dep: SquadTask) -> str:
-    return f" (branch {', '.join(dep.branches)})" if dep.branches else ""
+    if not dep.branches:
+        return ""
+    many = len(dep.branches) > 1
+    return (
+        f" ({'branches' if many else 'branch'} {', '.join(dep.branches)}; "
+        f"if {'one' if many else 'it'} no longer exists, it was already merged or had "
+        "no commits)"
+    )
 
 
 def open_section(squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]) -> str:
