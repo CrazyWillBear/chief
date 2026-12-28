@@ -79,9 +79,12 @@ function renderHeader(){
 el("to-leader").onclick = () => switchTo(sessionOf(state.current).leader);
 
 function switchTo(tk){
+  const open = tk === state.current;
   closePage();
   state.current = tk; unread.delete(tk);
-  renderHeader(); renderBuffers(); closeDrawer(); openThread(tk);
+  renderHeader(); renderBuffers(); closeDrawer();
+  /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
+  if (open) toBottom(); else openThread(tk);
   if (!sessionOf(tk)?.draft) loadPolicy(tk);
   if (!input.disabled) input.focus();
 }

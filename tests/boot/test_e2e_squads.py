@@ -23,7 +23,7 @@ from playwright.async_api import (
 from chief.boot.app import App, build_app
 from chief.config import Config
 from chief.persistence.squads import SquadStore
-from tests.boot.browser import PASSWORD, free_port, login, wait_served
+from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
 
@@ -1104,3 +1104,53 @@ async def test_a_squad_delete_that_keeps_a_busy_chat_drops_the_deleted_ones(
     await expect(_row(page, "alpha")).to_have_count(0)
     await expect(page.locator("#title")).to_have_text("Main")
     await expect(_row(page, "beta")).to_be_visible()
+
+
+async def _hold_streams(page: Page) -> asyncio.Event:
+    """Hold every stream the page opens from now on, until the event is set."""
+    release = asyncio.Event()
+
+    async def hold(route: Route) -> None:
+        await release.wait()
+        await route.continue_()
+
+    await page.route(lambda url: "/events" in url, hold)
+    return release
+
+
+async def test_clicking_the_open_chat_keeps_its_stream_and_closes_a_squad_page(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    """A stream opened again would miss a slash command's reply sent meanwhile."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await wait_for(lambda: app.hub.is_watched("web:alpha"))
+    release = await _hold_streams(page)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#squadpage")).to_be_visible()
+
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#squadpage")).to_be_hidden()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await page.fill("#input", "/squad list")
+    await page.press("#input", "Enter")
+    await expect(page.locator("#log .msg.chief")).to_contain_text("crew")
+    release.set()
+
+
+async def test_a_new_chat_named_by_its_first_message_shows_the_reply(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    _, base_url = live
+    provider.route("hello there", [text_turn("hi yourself")])
+    page = await signed_in(browser, base_url)
+    await page.locator("#newbuf").click()
+    await _row(page, "New chat").locator(".open").click()
+    await page.fill("#input", "hello there")
+    await page.press("#input", "Enter")
+    await expect(page.locator("#title")).to_have_text("hello there")
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: hi yourself")
