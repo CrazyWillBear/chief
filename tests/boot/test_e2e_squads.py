@@ -994,6 +994,21 @@ async def test_a_squads_page_stays_blank_and_locked_when_its_read_fails(
     await expect(page.locator("#sp-limit")).to_have_value("7")
 
 
+async def _hold_posts(page: Page, path: str) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold the page's posts to ``path``. The first event is set once one is held,
+    and setting the second lets them go."""
+    held, release = asyncio.Event(), asyncio.Event()
+
+    async def hold(route: Route) -> None:
+        if route.request.method == "POST" and not release.is_set():
+            held.set()
+            await release.wait()
+        await route.continue_()
+
+    await page.route(lambda url: url.endswith(path), hold)
+    return held, release
+
+
 async def test_a_proxy_saved_late_leaves_the_next_squads_page_alone(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
@@ -1004,15 +1019,7 @@ async def test_a_proxy_saved_late_leaves_the_next_squads_page_alone(
     await _squads(app).insert("docs", "web:gamma", made=False)
     provider.route("Your role: leader", [text_turn("noted")] * 3)
     page = await signed_in(browser, base_url)
-    saving, save = asyncio.Event(), asyncio.Event()
-
-    async def hold_save(route: Route) -> None:
-        if route.request.method == "POST" and not save.is_set():
-            saving.set()
-            await save.wait()
-        await route.continue_()
-
-    await page.route(lambda url: url.endswith("/proxy"), hold_save)
+    saving, save = await _hold_posts(page, "/proxy")
     proxy, submit = page.locator("#sp-proxy"), page.locator("#sp-proxy-form button")
     await _squad(page, "crew").locator(".squad-name").click()
     await proxy.select_option("web:main")
@@ -1034,3 +1041,39 @@ async def test_a_proxy_saved_late_leaves_the_next_squads_page_alone(
         await submit.click()
     assert await _squads(app).proxies() == {"web:beta": "web:main"}
     await expect(proxy).to_have_value("")
+
+
+@pytest.mark.parametrize("reopened", ["crew", "docs"])
+async def test_a_task_saved_late_leaves_the_dialog_opened_since_alone(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, reopened: str
+) -> None:
+    """A save that ends once a page was opened again never closes that page's form."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    await _squads(app).insert("docs", "web:gamma", made=False)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = await _hold_posts(page, "/squads/tasks")
+    dialog = page.locator("#task-dialog")
+    name = dialog.get_by_label("Name")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await page.locator("#sp-newtask").click()
+    await name.fill("Slow")
+    await dialog.get_by_role("button", name="Save").click()
+    await asyncio.wait_for(saving.wait(), 5)
+    await page.keyboard.press("Escape")
+
+    await _row(page, "alpha").locator(".open").click()
+    await _squad(page, reopened).locator(".squad-name").click()
+    await page.locator("#sp-newtask").click()
+    await name.fill("Draft")
+    async with page.expect_response(lambda r: r.url.endswith("/squads/tasks")):
+        save.set()
+    # A round trip of the page's own, so what the late save started has ended.
+    await page.evaluate("() => loadSessions()")
+
+    await expect(dialog).to_be_visible()
+    await expect(name).to_have_value("Draft")
+    [crew, _] = await _squads(app).all()
+    assert [task.name for task in await _squads(app).tasks.all(crew.id)] == ["Slow"]

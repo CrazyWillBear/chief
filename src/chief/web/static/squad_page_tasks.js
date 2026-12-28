@@ -8,6 +8,7 @@ const STATUS_LABEL = Object.fromEntries(COLUMNS);
 const taskDialog = el("task-dialog"), taskForm = el("task-form");
 let taskNumber = null;   /* the task on the dialog; null for a new one */
 let taskSnap = null;     /* the task as its form opened: a save sends only what changed */
+let taskOpen = 0;        /* counts the dialog's opens: a late save closes only its own */
 
 /* the four columns once a task exists; none for an empty board */
 function paintTasks(tasks){
@@ -44,7 +45,7 @@ const taskNamed = (number) => pageView?.tasks.find((t) => t.number === number);
 /* the task on the dialog, read: its text, who has it, what it waits on, its result */
 function openTaskRead(number){
   const t = taskNamed(number); if (!t) return;
-  taskNumber = number; taskSnap = null;
+  taskOpen++; taskNumber = number; taskSnap = null;
   el("task-title").textContent = `#${t.number} ${t.name}`;
   setMarkdown(el("task-desc"), t.description); linkTasks(el("task-desc"), numbersOf());
   el("task-status").textContent = STATUS_LABEL[t.status] || t.status;
@@ -64,7 +65,7 @@ function openTaskForm(number){
     ? {name: "", description: "", status: "todo", result: "", assignees: [], depends_on: []}
     : taskNamed(number);
   if (!t) return;
-  taskNumber = number;
+  taskOpen++; taskNumber = number;
   taskSnap = number == null ? null : {name: t.name, description: t.description,
     status: t.status, result: t.result, depends_on: t.depends_on, assignees: t.assignees};
   taskField("name").value = t.name; taskField("description").value = t.description;
@@ -98,7 +99,7 @@ function checks(box, name, options, on){
 /* saves the task form: only the fields that changed go, and a refusal keeps the form */
 async function saveTask(e){
   e.preventDefault();
-  const name = state.page, number = taskNumber;
+  const name = state.page, number = taskNumber, open = taskOpen;
   const form = {name: taskField("name").value.trim(), description: taskField("description").value,
     status: taskField("status").value, result: taskField("result").value,
     depends_on: checkedValues("dep").map(Number), assignees: checkedValues("assignee")};
@@ -111,7 +112,8 @@ async function saveTask(e){
   if (number != null) body.number = number;
   const reason = await postJSON("/squads/tasks", body);
   if (reason){ notice(reason, "bad"); return; }
-  taskDialog.close(); refreshPage();
+  if (open === taskOpen) taskDialog.close();
+  refreshPage();
 }
 
 el("sp-newtask").onclick = () => openTaskForm(null);
