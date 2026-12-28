@@ -16,6 +16,7 @@ from chief.hooks.context import SquadSeat
 from chief.persistence.squads import SquadStore
 from chief.squads.outcomes import Deletion
 from chief.squads.service import SquadService
+from chief.squads.text import CARD_WARNING
 from chief.squads.view import SquadView
 from chief.web.squad_routes import build_squad_routes
 from tests.boot.test_app import web_cockpit
@@ -226,6 +227,7 @@ async def test_joining_a_squad_from_the_page_says_that_the_proxy_went(
         joined = {"leader": "lead", "member": "a"}
         resp = await client.post("/squads/create", json=joined)
         assert resp.text.startswith("a no longer has a proxy")
+        assert resp.text.endswith(f"; {CARD_WARNING}")  # the package is missing
         added = {"squad": "squad-1", "session": "b"}
         resp = await client.post("/squads/add", json=added)
         assert resp.text.startswith("b no longer has a proxy")
@@ -290,6 +292,22 @@ async def test_a_squad_made_on_the_page_keeps_its_setting_through_a_leader_chang
         assert box.target.exists() is (pin == "on")
         assert len(box.asked) == (pin == "on")
         assert len(cards(box.app)) == (pin == "off")
+
+
+@pytest.mark.parametrize("pin", ["on", "off"])
+async def test_a_squad_made_on_the_page_warns_when_auto_mode_is_off(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pin: str,
+) -> None:
+    async with cockpit(tmp_path, sock_path, monkeypatch, []) as box:
+        await box.app.store.ensure_session("web:boss", "web")
+        await on_web(box.app, f"/auto-mode-this-session {pin}", "web:boss")
+        made = {"leader": "boss", "member": "next"}
+        reply = await box.client.post("/squads/create", json=made)
+        warning = CARD_WARNING if pin == "off" else ""
+        assert (reply.status_code, reply.text) == (200, warning)
 
 
 @pytest.mark.parametrize("on_page", [True, False])

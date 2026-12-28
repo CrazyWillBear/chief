@@ -26,6 +26,7 @@ from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, mail_in, owner
 from tests.squads.test_squad_cards import cards
 from tests.squads.test_squad_daemon import on_web, squad_of_two
+from tests.squads.test_squad_tool import results
 
 LEADER, MEMBER = "web:lead", "web:a"
 ASK = "write the release notes"
@@ -175,6 +176,28 @@ async def test_a_new_squad_warns_only_when_auto_mode_does_not_cover_it(
         await box.app.store.ensure_session("web:pinned", "web")
         await on_web(box.app, "/auto-mode-this-session off", "web:pinned")
         assert CARD_WARNING in await on_web(box.app, f"{new} pinned")
+
+
+@pytest.mark.parametrize("made_with", [{"lead_self": True}, {"message": "SHOP-GO"}])
+@pytest.mark.parametrize("pin", ["on", "off"])
+async def test_an_agent_is_told_to_warn_the_owner_when_auto_mode_is_off(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    made_with: dict[str, Any],
+    pin: str,
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        create = {"action": "create", "name": "shop", **made_with}
+        box.provider.route("BOSS-GO", [tool_turn("squad", create), text_turn("made")])
+        box.provider.route("SHOP-GO", [text_turn("leading")])
+        await box.app.store.ensure_session("web:boss", "web")
+        await on_web(box.app, f"/auto-mode-this-session {pin}", "web:boss")
+        await box.app.dispatcher.handle(owner("web", "web:boss", "BOSS-GO"))
+        [made] = await results(box.app, "web:boss")
+        assert made.startswith("created squad shop")
+        warned = made.endswith(f"\nTell the owner: {CARD_WARNING}")
+        assert warned is (pin == "off")
 
 
 async def test_a_squad_an_agent_creates_starts_on_its_chats_setting(

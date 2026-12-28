@@ -411,7 +411,7 @@ def session_command(
         modes.save()
     if seat is not None:
         chosen = modes.squads.get(seat.key) is not None
-        source = "set in its leader's chat" if chosen else "squad default"
+        source = "the squad's own setting" if chosen else "squad default"
         label = _label(modes.on(thread_key, seat))
         return f"auto mode is {label} for squad {seat.name} ({source})"
     pinned = thread_key in modes.sessions

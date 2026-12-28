@@ -283,8 +283,9 @@ chat or leader whose pin counts. The setting is copied to the squad once, as it 
 so a later change of leader or of that chat's pin never changes it. If that copy fails,
 or chief stops between saving the squad and making it, the squad starts off, whoever
 made it. So does a squad made before the package was installed.
-`/squad new` warns when it is off or the package is missing. `/auto-mode off` leaves squads alone
-and says so; `/auto-mode off override` turns them off too.
+When a new squad's setting is off or the package is missing, `/squad new` and the page
+warn the owner, and `squad create` tells the agent to. `/auto-mode off` leaves squads
+alone and says so; `/auto-mode off override` turns them off too.
 
 A member follows the squad's setting, not its own. So when an agent adds an existing chat
 that the owner pinned off (`/auto-mode-this-session off`), the owner gets a card first,

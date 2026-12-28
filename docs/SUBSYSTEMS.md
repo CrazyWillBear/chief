@@ -43,7 +43,7 @@ file-length cap):
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, repo, landing, limit, `spent`, proxy, members, tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000 |
-| `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it |
+| `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
@@ -697,8 +697,9 @@ other than the owner's primary one; a leader is an owner-only `web` or `imessage
 thread (`seats.py`). A name that matches no session creates one, with an optional
 model and effort. Only an owner's message may change a squad through `/squad`: a
 schedule's or a peer's text can reach a command too, and gets `list` alone. Agents
-change squads through the `squad` tool, described below. `/squad new` ends with a
-warning to expect more cards when no package's `covers` hook answers for the leader.
+change squads through the `squad` tool, described below. When no package's `covers` hook
+answers for a new squad's leader, `/squad new` and `POST /squads/create` reply with a
+warning to expect more cards, and `squad action=create` tells the agent to pass it on.
 
 The `squads` skill (`core-skills/squads/SKILL.md`) is guidance: when to use a squad and
 how to run one. The rules above are enforced in code, not by that skill, and

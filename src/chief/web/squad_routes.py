@@ -2,7 +2,8 @@
 
 The routes hold no rules: each calls one service method. A refusal is the
 service's own text, shown to the owner as a 409. Success is a 200, empty unless a
-session lost its proxy by joining a squad: then its text says so.
+session lost its proxy by joining a squad or auto mode does not cover a new squad:
+then its text says so.
 """
 
 from collections.abc import Awaitable, Callable
@@ -19,7 +20,7 @@ from chief.squads.proxy_text import direct_note
 from chief.squads.roster import find
 from chief.squads.service import SquadService
 from chief.squads.temporary import add_for_owner
-from chief.squads.text import SquadError, kept_notice
+from chief.squads.text import CARD_WARNING, SquadError, kept_notice
 
 Body = dict[str, Any]
 
@@ -75,14 +76,19 @@ def build_squad_routes(
         return _sentence(direct_note(before, await squads.proxies()))
 
     async def create(body: Body) -> str:
+        warning = ""
+
         async def settled() -> None:
+            nonlocal warning
             made = await squads.create(
                 None, text_of(body, "leader"), member=text_of(body, "member")
             )
             # Settles its auto mode now, as create_led does: its leader may change.
-            await covered(made.leader)
+            if not await covered(made.leader):
+                warning = CARD_WARNING
 
-        return await joining(settled())
+        note = await joining(settled())
+        return "; ".join(filter(None, (note, warning)))
 
     async def add(body: Body) -> str:
         model, effort = _seat(body)

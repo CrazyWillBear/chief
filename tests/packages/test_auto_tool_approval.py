@@ -429,7 +429,7 @@ async def test_one_setting_from_the_leaders_chat_covers_the_whole_squad(
     registry, provider = wire(tmp_path, [], squads=site.facts)
     await command(registry, "auto-mode-this-session", "off", "web:other")
     reply = await command(registry, "auto-mode-this-session", "off", "web:lead")
-    assert reply == "auto mode is manual for squad site (set in its leader's chat)"
+    assert reply == "auto mode is manual for squad site (the squad's own setting)"
     ((_, judge),) = registry.pre_tool()
     for thread, subagent in (("web:lead", None), ("web:a", None), ("web:a", "sub:1")):
         context = ToolContext(thread, "web", subagent)
@@ -535,6 +535,8 @@ async def test_a_chats_squad_whose_setting_was_not_read_when_made_starts_off(
     assert await decide(registry, "web:lead", []) is None
     assert await decide(registry, "web:a", []) is None
     assert provider.calls == []
+    reply = await command(registry, "auto-mode-this-session", "", "web:lead")
+    assert reply == "auto mode is manual for squad site (the squad's own setting)"
 
 
 async def test_a_squad_made_from_a_chat_with_no_pin_follows_the_squad_default(

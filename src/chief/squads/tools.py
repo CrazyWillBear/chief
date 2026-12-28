@@ -23,6 +23,7 @@ from chief.squads.service import SquadService
 from chief.squads.text import SquadError, short_name
 from chief.squads.tool import (
     Send,
+    card_note,
     create_led,
     escalate,
     removal_question,
@@ -153,8 +154,8 @@ class SquadTool:
                 origin=context.thread_key,
             )
             # Settles its auto mode now, as create_led does: its leader may change.
-            await self._covered(made.leader)
-            return f"created squad {made.name}; you lead it"
+            warning = card_note(await self._covered(made.leader))
+            return f"created squad {made.name}; you lead it{warning}"
         if not message:
             raise SquadError("create needs a message for the new leader")
         return await create_led(

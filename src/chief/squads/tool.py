@@ -18,7 +18,7 @@ from chief.squads.proxy_text import proxy_state
 from chief.squads.roster import find, squad_of
 from chief.squads.seats import Seat
 from chief.squads.service import SquadService
-from chief.squads.text import SquadError, repo_text, short_name
+from chief.squads.text import CARD_WARNING, SquadError, repo_text, short_name
 from chief.squads.view import SquadView
 from chief.tools import ToolContext
 
@@ -50,7 +50,8 @@ async def create_led(
             approval cards.
 
     Returns:
-        What was created, how it reaches the owner, and how the brief went.
+        What was created, how it reaches the owner, how the brief went, and a
+        warning for the owner if auto mode is off.
 
     Raises:
         SquadError: If the squad can't be created.
@@ -66,13 +67,23 @@ async def create_led(
     )
     # A package starts a squad on its chat's setting when first asked about it:
     # ask now, before the owner can change that chat's.
-    await covered(made.leader)
+    warning = card_note(await covered(made.leader))
     speaks = proxy_state(made.leader, await squads.proxy_of(made.leader))
     reply = await send(context.thread_key, made.leader, message)
     return (
         f"created squad {made.name}, led by {short_name(made.leader)}; "
-        f"{speaks}; {reply}"
+        f"{speaks}; {reply}{warning}"
     )
+
+
+def card_note(is_covered: bool) -> str:
+    """End a created squad's result with the warning the caller owes the owner.
+
+    Args:
+        is_covered: Whether a package decides the squad's calls in place of
+            approval cards; then there is nothing to say.
+    """
+    return "" if is_covered else f"\nTell the owner: {CARD_WARNING}"
 
 
 async def introduce(
