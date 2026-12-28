@@ -184,6 +184,8 @@ class RepoGit:
         if os.path.lexists(folder):
             raise SquadError(f"{folder} already exists")
         # A git that ends by itself has cleaned up; a folder still there is not its.
+        # Accepted: if a remake is killed, what a session writes there just then is lost
+        # (a new one isn't stored until done). Renaming it would leave partial copies.
         try:
             # Quiet, as the last commit's subject may not be UTF-8.
             flags = ("--quiet", *(_FORCE if force else ()))
