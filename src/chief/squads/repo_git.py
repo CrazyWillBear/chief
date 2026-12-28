@@ -220,15 +220,14 @@ class RepoGit:
                     f"{branch} is checked out in {where.removeprefix('worktree ')}; "
                     "switch to another branch there first"
                 )
-            if not lost or "detached" not in about:
-                continue
-            tip = about[0].removeprefix("HEAD ")
-            # All zeros: git was killed before it wrote the new worktree's HEAD.
-            if tip.strip("0") and not self._elsewhere(repo, tip):
-                raise SquadError(
-                    f"{folder} had commits on no branch, up to {tip}; "
-                    "put a branch on that commit first"
-                )
+            if lost and "detached" in about:
+                tip = about[0].removeprefix("HEAD ")
+                # All zeros: git was killed before it wrote the new worktree's HEAD.
+                if tip.strip("0") and not self._elsewhere(repo, tip):
+                    raise SquadError(
+                        f"{folder} had commits on no branch, up to {tip}; "
+                        "put a branch on that commit first"
+                    )
 
     def _drop_partial(self, repo: Path, folder: Path) -> None:
         """Remove what a killed checkout left; git refuses a folder not its own."""
@@ -295,5 +294,7 @@ class RepoGit:
             failed = f"git in {folder} failed with exit code {done.returncode}"
             if said := done.stderr.strip()[-_SAID_CHARS:]:
                 failed += f". It said:\n{frame_untrusted(said, _SAID_OPEN)}"
+            if done.returncode in (-9, 137):  # SIGKILL, bare and through the sandbox
+                raise _GitKilledError(failed)
             raise SquadError(failed)
         return done.stdout.strip()

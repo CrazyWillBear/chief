@@ -465,6 +465,17 @@ def test_a_filter_that_floods_is_cut_off(
     assert not boxed.has_branch(repo, BRANCH)
 
 
+@pytest.mark.parametrize("code", [-9, 137])
+def test_a_git_killed_from_outside_counts_as_killed(
+    repo: Path, boxed: RepoGit, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    done = subprocess.CompletedProcess(["git"], code, "", "")
+    monkeypatch.setattr(repo_git, "run_git", lambda *args, **kwargs: done)
+    with pytest.raises(SquadError, match=f"exit code {code}") as failed:
+        boxed.dirty(repo)
+    assert failed.type is repo_git._GitKilledError
+
+
 def test_a_failed_add_leaves_a_folder_it_did_not_make(
     tmp_path: Path, repo: Path, boxed: RepoGit
 ) -> None:
