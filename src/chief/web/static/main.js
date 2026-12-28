@@ -80,9 +80,11 @@ el("to-leader").onclick = () => switchTo(sessionOf(state.current).leader);
 
 function switchTo(tk){
   const open = tk === state.current;
+  /* not for the page's own first chat: the owner may have the drawer open already */
+  if (state.current) closeDrawer();
   closePage();
   state.current = tk; unread.delete(tk);
-  renderHeader(); renderBuffers(); closeDrawer();
+  renderHeader(); renderBuffers();
   /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
   if (open) toBottom(); else openThread(tk);
   if (!sessionOf(tk)?.draft) loadPolicy(tk);

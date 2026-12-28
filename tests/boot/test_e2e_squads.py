@@ -1173,3 +1173,23 @@ async def test_a_squad_change_made_while_a_chats_stream_opens_still_shows(
     await app.cleanup._finished.finish(crew, "web:alpha", time.time(), [], [])
     release.set()
     await expect(page.locator("#finishedonly")).to_be_visible()
+
+
+async def test_the_page_loading_leaves_a_drawer_the_owner_opened(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    _, base_url = live
+    page = await browser.new_page(viewport={"width": 390, "height": 500})
+    loading = asyncio.Event()
+
+    async def hold(route: Route) -> None:
+        await loading.wait()
+        await route.continue_()
+
+    await page.route(lambda url: url.endswith("/sessions"), hold)
+    await login(page, base_url)
+    await page.locator("#menu").click()
+    await expect(page.locator("#buffers")).to_be_visible()
+    loading.set()
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await expect(page.locator("body")).to_have_class("drawer")
