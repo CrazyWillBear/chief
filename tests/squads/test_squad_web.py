@@ -145,6 +145,15 @@ async def test_each_post_makes_its_move(tmp_path: Path, sock_path: Path) -> None
         assert await state(app) == {}
 
 
+async def test_a_squad_can_be_made_with_no_member(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        resp = await client.post("/squads/create", json={"leader": "lead"})
+        assert (resp.status_code, resp.text) == (200, CARD_WARNING)
+        assert await state(app) == {"squad-1": ("web:lead", [])}
+
+
 async def test_a_refused_move_is_a_409_with_the_reason_and_writes_nothing(
     tmp_path: Path, sock_path: Path
 ) -> None:

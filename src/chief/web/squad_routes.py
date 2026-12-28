@@ -81,7 +81,7 @@ def build_squad_routes(
         async def settled() -> None:
             nonlocal warning
             made = await squads.create(
-                None, text_of(body, "leader"), member=text_of(body, "member")
+                None, text_of(body, "leader"), member=text_of(body, "member") or None
             )
             # Settles its auto mode now, as create_led does: its leader may change.
             if not await covered(made.leader):
