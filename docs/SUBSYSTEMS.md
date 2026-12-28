@@ -795,7 +795,9 @@ again only when the repo is set again, the session rejoins or chief restarts; af
 git timeout (300 s) the squad's other sessions are not tried either. Each
 squad has its own lock: a change waits for git in its own squad's repo, never for
 another's (`ChangeLock` hands on the keys of the squads changed). Boot starts one sync
-per squad in the background for what the last process left undone. A worktree nobody uses any more is
+per squad in the background for what the last process left undone. Shutdown kills any
+squad git still running, so a repo that hangs never holds it up.
+A worktree nobody uses any more is
 removed only when it is clean and another branch, local or remote, holds its commits;
 ignored files go with it. Code never merges or pushes. The git itself is in
 `repo_git.py`: always in the shell's sandbox, so with no working sandbox a repo is

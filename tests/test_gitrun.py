@@ -4,10 +4,12 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
-from chief.gitrun import GitOutputError, run_git
+from chief.gitrun import GitClosedError, GitOutputError, GitRuns, run_git
 
 
 def test_a_wrapped_git_is_cut_off_from_the_daemons_terminal() -> None:
@@ -51,3 +53,38 @@ def test_a_limited_git_still_times_out() -> None:
     probe = "import os, time; os.close(1); os.close(2); time.sleep(1000)"
     with pytest.raises(subprocess.TimeoutExpired):
         run_git(None, timeout=1, wrap=(sys.executable, "-c", probe), limit=1000)
+
+
+def test_closing_kills_a_running_git_with_all_it_started(tmp_path: Path) -> None:
+    began = tmp_path / "began"
+    probe = (
+        "import os, subprocess, sys; child = subprocess.Popen(['sleep', '1000']);"
+        "open(sys.argv[1], 'w').write(f'{os.getpid()} '); child.wait()"
+    )
+    wrap = (sys.executable, "-c", probe, str(began))
+    runs = GitRuns()
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(
+            run_git, None, timeout=60, wrap=wrap, limit=1000, runs=runs
+        )
+        deadline = time.monotonic() + 20
+        while not (began.exists() and began.read_text()):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        runs.close()
+        assert isinstance(running.exception(timeout=10), GitClosedError)
+    group = int(began.read_text())
+    with pytest.raises(ProcessLookupError):
+        while time.monotonic() < deadline:  # init may take a moment to reap the child
+            os.killpg(group, 0)
+            time.sleep(0.02)
+
+
+def test_no_git_starts_once_closed(tmp_path: Path) -> None:
+    runs = GitRuns()
+    runs.close()
+    ran = tmp_path / "ran"
+    wrap = (sys.executable, "-c", f"open({str(ran)!r}, 'w')")
+    with pytest.raises(GitClosedError):
+        run_git(None, timeout=30, wrap=wrap, limit=1000, runs=runs)
+    assert not ran.exists()

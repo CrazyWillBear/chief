@@ -3,16 +3,18 @@
 import asyncio
 import os
 import shutil
+import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
+from chief.gitrun import GitClosedError
 from chief.home import code_dir
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
@@ -417,6 +419,55 @@ async def test_after_a_restart_only_boot_takes_on_what_was_left(
     assert (await again.folder("web:other")).exists()
     assert "squad/shop/other-2" not in git(gate.repo, "branch")
     await again.worktrees.aclose()
+
+
+@pytest.fixture
+def spawned(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The process id of each program started, which leads its own group."""
+    pids: list[int] = []
+
+    class Recorded(subprocess.Popen[bytes]):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            pids.append(self.pid)
+
+    monkeypatch.setattr(subprocess, "Popen", Recorded)
+    return pids
+
+
+@pytest.mark.parametrize("from_boot", [True, False])
+async def test_closing_kills_a_git_that_hangs(
+    box: Box,
+    gate: Gate,
+    spawned: list[int],
+    caplog: pytest.LogCaptureFixture,
+    from_boot: bool,
+) -> None:
+    shop = await box.squads.create("shop", "other")
+    await box.store.set_repo(shop.id, str(gate.repo), None)
+    changing = None
+    if from_boot:
+        await box.worktrees.start()
+    else:
+        changing = asyncio.create_task(box.worktrees.sync(shop.key))
+    await until(gate.began)
+    async with asyncio.timeout(10):
+        await box.worktrees.aclose()
+        if changing:
+            await changing
+        started = len(spawned)
+        await box.worktrees.sync(shop.key)
+        with pytest.raises(GitClosedError):
+            await box.worktrees.check(str(gate.repo))
+        # The daemon's exit waits for the threads git runs in.
+        await asyncio.get_running_loop().shutdown_default_executor()
+    assert len(spawned) == started
+    async with asyncio.timeout(5):  # init may take a moment to reap the last of it
+        with pytest.raises(ProcessLookupError):
+            while True:
+                os.killpg(spawned[-1], 0)
+                await asyncio.sleep(0.02)
+    assert box.news == [] and "failed to update" not in caplog.text
 
 
 async def test_boot_settles_what_a_deleted_squad_left(

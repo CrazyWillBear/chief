@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from chief.gitrun import GitClosedError
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.worktrees import Worktree, WorktreeStore
 from chief.squads.repo_git import GitTimeoutError, RepoGit
@@ -108,9 +109,10 @@ class Worktrees:
         self._leftovers = {asyncio.create_task(self.sync(key)) for key in keys}
 
     async def aclose(self) -> None:
-        """Stop what :meth:`start` began."""
+        """Stop what :meth:`start` began, and any git still running."""
         for task in self._leftovers:
             task.cancel()
+        self._git.close()  # a cancelled task leaves its git running in a thread
         await asyncio.gather(*self._leftovers, return_exceptions=True)
 
     async def check(self, path: str) -> str:
@@ -178,6 +180,8 @@ class Worktrees:
         async with self._locks[squad_key]:
             try:
                 await self._sync(squad_key)
+            except GitClosedError:
+                return  # chief is stopping; the next boot takes it on
             except Exception:
                 logger.exception("failed to update squad %s's worktrees", squad_key)
 

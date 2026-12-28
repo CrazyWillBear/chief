@@ -8,7 +8,7 @@ import logging
 import subprocess
 from pathlib import Path
 
-from chief.gitrun import GitOutputError, run_git
+from chief.gitrun import GitOutputError, GitRuns, run_git
 from chief.persistence.worktrees import Worktree
 from chief.policy import frame_untrusted
 from chief.squads.text import SquadError
@@ -49,6 +49,11 @@ class RepoGit:
             wrap: The sandbox's argv prefix; with ``()`` every command is refused.
         """
         self._wrap = wrap
+        self._runs = GitRuns()
+
+    def close(self) -> None:
+        """Kill any git still running; from now on every call raises GitClosedError."""
+        self._runs.close()
 
     def inspect(self, path: Path) -> tuple[Path, Path]:
         """Find the repository a folder is in.
@@ -199,6 +204,7 @@ class RepoGit:
                 timeout=_TIMEOUT_SECONDS,
                 wrap=self._wrap,
                 limit=_OUTPUT_BYTES,
+                runs=self._runs,
             )
         except subprocess.TimeoutExpired as error:
             logger.warning("git %s timed out in %s", args, folder)
