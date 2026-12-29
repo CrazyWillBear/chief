@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Protocol
 
@@ -43,6 +44,7 @@ class SessionCommand:
         squads: SquadService,
         turns: Turns,
         model_aliases: frozenset[str],
+        resume_pair: Callable[[str, str], Awaitable[str]],
     ) -> None:
         """Bind the command to the sessions.
 
@@ -51,11 +53,13 @@ class SessionCommand:
             squads: Says which sessions belong to a squad.
             turns: Runs a ``--message`` as a turn in its new session.
             model_aliases: Model aliases a new session may use.
+            resume_pair: Lifts the peer pause on two sessions' thread keys.
         """
         self._manager = manager
         self._squads = squads
         self._turns = turns
         self._aliases = model_aliases
+        self._resume_pair = resume_pair
         self._turns_running: set[asyncio.Task[None]] = set()
         self._closed = False
         self._verbs = {
@@ -71,6 +75,7 @@ class SessionCommand:
             "delete": Verb(self._delete, "delete <name>", 1, 1),
             "guard": Verb(partial(self._shield, True), "guard <name>", 1, 1),
             "unguard": Verb(partial(self._shield, False), "unguard <name>", 1, 1),
+            "resume": Verb(self._resume, "resume <a> <b>", 2, 2),
         }
 
     async def handle(self, args: str, message: Message) -> str:
@@ -212,6 +217,10 @@ class SessionCommand:
                 "name the one you mean by its full key"
             )
         return found[0]
+
+    async def _resume(self, parsed: Parsed, message: Message) -> str:
+        a, b = parsed.words
+        return await self._resume_pair(await self._find(a), await self._find(b))
 
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words

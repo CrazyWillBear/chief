@@ -484,3 +484,25 @@ async def test_a_members_turn_and_post_send_the_page_frames_but_others_do_not(
             for f in drained(frames)
             if f["type"] == "activity" and f["thread"] == "web:solo"
         ]
+
+
+async def test_a_paused_pair_of_the_squad_shows_on_its_page_and_resumes(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        assert app.peers is not None
+        pauses = app.peers.router._pauses  # ten idle rounds pause the pair
+        pauses.note("web:lead", "web:a")
+        for _ in range(10):
+            await pauses.record_turn("web:lead", (), owner=False)
+            await pauses.record_turn("web:a", (), owner=False)
+        page = await client.get("/squads/page", params={"squad": "squad-1"})
+        assert page.json()["paused"] == [["web:a", "web:lead"]]
+
+        reply = await client.post(
+            "/squads/resume-pair", json={"a": "web:a", "b": "web:lead"}
+        )
+        assert reply.status_code == 200 and reply.text.startswith("resumed")
+        page = await client.get("/squads/page", params={"squad": "squad-1"})
+        assert page.json()["paused"] == []

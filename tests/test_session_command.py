@@ -78,7 +78,10 @@ def turns() -> Turns:
 def command(
     manager: SessionManager, squads: SquadService, turns: Turns
 ) -> SessionCommand:
-    return SessionCommand(manager, squads, turns, frozenset({"opus"}))
+    async def resume_pair(a: str, b: str) -> str:
+        return f"resumed {a} and {b}"
+
+    return SessionCommand(manager, squads, turns, frozenset({"opus"}), resume_pair)
 
 
 async def run(command: SessionCommand, args: str, sender: str = OWNER) -> str:

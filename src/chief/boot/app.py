@@ -403,7 +403,11 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     commands.register("squad", squads.command.handle)
     commands.register("proxy", squads.command.proxy)
     sessions = SessionCommand(
-        core.manager, squads.service, core.dispatcher, model_aliases
+        core.manager,
+        squads.service,
+        core.dispatcher,
+        model_aliases,
+        peers.router.resume,
     )
     commands.register("session", sessions.handle)
     for package, name, handler in core.hooks.commands():

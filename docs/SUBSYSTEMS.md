@@ -662,10 +662,16 @@ returns an error string.
 `send_msg(to, text, reply_to?)` (`peers/tools.py`) → `PeerRouter`
 (`peers/router.py`). The router checks scope (no self-sends, a known
 `thread_key`, only your own `sub:` runs, a subagent only to its parent), counts
-the pair in `PairCounter` (`peers/loopguard.py`; past
-`peers.loop_warn_count` in `peers.loop_window_s`, both sides get the warning
-text — the sender in its tool result, the receiver under the message), audits
-`peer_message`, and delivers.
+a session's messages to its own subagent are counted in `PairCounter`
+(`peers/loopguard.py`; past `peers.loop_warn_count` in `peers.loop_window_s`,
+both sides get the warning text). Messages between two sessions are not warned:
+instead `Pauses` (`peers/pauses.py`) counts rounds, where a round is one turn of
+each session and is empty when a turn used no tool, or when neither used a tool
+other than `send_msg` to the other. After 10 empty rounds in a row the pair is
+paused: its mail is kept but not woken, and the owner is told once. An owner
+message resets the count. `/session resume a b` or the squad page lifts it. Pauses
+live in memory, so a restart clears them. The router audits `peer_message` and
+delivers.
 
 **Delivery is a saved row.** `deliver` writes the rendered message to the
 `peer_messages` table before it wakes anyone; "delivered" means "this session has

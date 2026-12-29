@@ -32,6 +32,7 @@ from chief.peers.envelope import (
     session_label,
 )
 from chief.peers.loopguard import LOOP_WARNING, PairCounter
+from chief.peers.pauses import Pauses
 from chief.peers.trust import SUBAGENT_PREFIX, label_for
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
@@ -75,6 +76,7 @@ class PeerRouter:
         audit: AuditLog,
         wake: WakeMail,
         counter: PairCounter,
+        pauses: Pauses,
         audience: Audience,
     ) -> None:
         """Wire the router to the services it routes through.
@@ -84,7 +86,9 @@ class PeerRouter:
             store: Resolves a thread's channel and holds the saved messages.
             audit: Records who messaged whom.
             wake: Runs a turn on an idle receiver's unread mail.
-            counter: Counts messages per pair for the loop warning.
+            counter: Counts a session's messages to its own subagents, for the
+                loop warning.
+            pauses: Pauses a pair of sessions that messages each other idly.
             audience: Tells whether a thread's surface reaches only the owner.
         """
         self._audience = audience
@@ -93,6 +97,7 @@ class PeerRouter:
         self._audit = audit
         self._wake = wake
         self._counter = counter
+        self._pauses = pauses
         self._tasks: set[asyncio.Future[None]] = set()
         self._closed = False
         self.pool: Subagents | None = None
@@ -119,8 +124,9 @@ class PeerRouter:
             run = pool.get(to) if pool is not None else None
             if pool is None or run is None or run.parent_key != sender:
                 return f"error: no live subagent of yours named '{to}'"
-            message, warning, rendered = self._envelope(sender, to, text, reply_to)
-            pool.deliver(to, rendered)
+            message = PeerMessage(new_id(), sender, to, text, reply_to)
+            warning = self._note(message)
+            pool.deliver(to, self._envelope(message, warning))
             return self._sent(message, warning)
         channel = await self._store.channel(to)
         if channel is None:
@@ -131,11 +137,18 @@ class PeerRouter:
         if problem := await self._manager.squads.reach_problem(sender, to):
             return f"error: {problem}"
         label = await self.label(sender, to)
-        message, warning, rendered = self._envelope(
-            sender, to, text, reply_to, untrusted=label == SYSTEM
+        message = PeerMessage(new_id(), sender, to, text, reply_to)
+        self._record(message)
+        self._pauses.note(sender, to)
+        rendered = self._envelope(message, untrusted=label == SYSTEM)
+        await self.deliver(
+            message,
+            channel,
+            rendered,
+            label,
+            wake=not self._pauses.paused(sender, to),
         )
-        await self.deliver(message, channel, rendered, label)
-        return self._sent(message, warning)
+        return self._sent(message)
 
     async def label(self, sender: str, to: str) -> str:
         """Say who a session's words to another are stored as coming from.
@@ -151,28 +164,22 @@ class PeerRouter:
             self._store, self._audience, self._manager.squads, sender, to
         )
 
-    async def announce(
-        self, sender: str, post_id: str, to: Sequence[str]
-    ) -> str | None:
+    async def announce(self, sender: str, post_id: str, to: Sequence[str]) -> None:
         """Tell or wake each session a stored post or message is meant to wake.
 
         Args:
-            sender: Who posted, for the audit log and the loop count.
+            sender: Who posted, for the audit log.
             post_id: The post's id.
             to: The sessions' thread keys.
-
-        Returns:
-            The loop warning, if the sender has messaged one of them a lot.
         """
-        warning = None
         for thread_key in to:
-            # No text: a post is stored already, and never audited.
-            message = PeerMessage(post_id, sender, thread_key, "")
-            warning = self._note(message) or warning
+            # No text: a post is stored already.
+            self._record(PeerMessage(post_id, sender, thread_key, ""))
+            if self._pauses.paused(sender, thread_key):
+                continue
             channel = await self._store.channel(thread_key)
             if channel is not None:
                 self._tell(channel, thread_key, post_id)
-        return warning
 
     async def send_from_subagent(
         self, run_id: str, to: str | None, text: str, reply_to: str | None = None
@@ -208,6 +215,8 @@ class PeerRouter:
         channel: str,
         rendered: str,
         sender_label: str = SYSTEM,
+        *,
+        wake: bool = True,
     ) -> None:
         """Save a message to a session, then tell its running turn or wake it.
 
@@ -217,9 +226,34 @@ class PeerRouter:
             rendered: The enveloped text the receiver reads.
             sender_label: Who the receiver's transcript says it is from:
                 from :func:`chief.peers.trust.label_for` for a session.
+            wake: False keeps the message for the receiver's next wake, without
+                telling or waking it now (a paused pair).
         """
         await self._store.save_mail(mail_row(message, rendered, sender_label))
-        self._tell(channel, message.to, message.id)
+        if wake:
+            self._tell(channel, message.to, message.id)
+
+    async def resume(self, a: str, b: str) -> str:
+        """Lift a pause on a pair and wake both sessions for the mail kept meanwhile.
+
+        Args:
+            a: One session's thread key.
+            b: The other session's thread key.
+
+        Returns:
+            The reply for the owner.
+        """
+        if not self._pauses.resume(a, b):
+            return f"error: {a} and {b} are not paused"
+        for thread_key in (a, b):
+            channel = await self._store.channel(thread_key)
+            if channel is not None:
+                self.wake_later(channel, thread_key)
+        return f"resumed {a} and {b}"
+
+    def paused_pairs(self) -> list[tuple[str, str]]:
+        """Every pair paused now, each as its two thread keys in sorted order."""
+        return self._pauses.paused_pairs()
 
     def _tell(self, channel: str, thread_key: str, mail_id: str) -> None:
         """Note a stored message with the receiver's running turn, or wake it."""
@@ -255,21 +289,13 @@ class PeerRouter:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
+    @staticmethod
     def _envelope(
-        self,
-        sender: str,
-        to: str,
-        text: str,
-        reply_to: str | None,
-        untrusted: bool = False,
-    ) -> tuple[PeerMessage, str | None, str]:
-        message = PeerMessage(new_id(), sender, to, text, reply_to)
-        warning = self._note(message)
-        label = session_label(sender)
-        return message, warning, render(message, label, warning, untrusted)
+        message: PeerMessage, warning: str | None = None, untrusted: bool = False
+    ) -> str:
+        return render(message, session_label(message.sender), warning, untrusted)
 
-    def _note(self, message: PeerMessage) -> str | None:
-        warn = self._counter.note(message.sender, message.to)
+    def _record(self, message: PeerMessage) -> None:
         # Who talked to whom, never what: transcripts hold the content.
         self._audit.record(
             "peer_message",
@@ -278,9 +304,14 @@ class PeerRouter:
             to=message.to,
             reply_to=message.reply_to,
         )
+
+    def _note(self, message: PeerMessage) -> str | None:
+        """Count a message between a session and its own subagent: the warning."""
+        warn = self._counter.note(message.sender, message.to)
+        self._record(message)
         return LOOP_WARNING if warn else None
 
     @staticmethod
-    def _sent(message: PeerMessage, warning: str | None) -> str:
+    def _sent(message: PeerMessage, warning: str | None = None) -> str:
         result = f"sent {message.id} to {message.to}"
         return f"{result}\n{warning}" if warning else result
