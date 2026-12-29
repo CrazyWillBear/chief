@@ -16,6 +16,7 @@ import pytest
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.hooks.context import SquadSeat
+from chief.hooks.pretool import covered
 from chief.provider.base import SENDER_KEY, ProviderEvent
 from chief.provider.images import TASKS_KEY
 from chief.squads.seats import Seat
@@ -403,3 +404,81 @@ async def test_a_board_list_by_a_leader_is_not_judged(
         await box.ticks.wait(LEADER)
         assert box.asked == []
         assert box.calls("squad_task") == ["core:allow"]
+
+
+async def test_a_leaders_squad_create_with_a_message_is_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = tool_turn("squad", {"action": "create", "name": "docs", "message": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.provider.route(LEADER_CHAT, [create, text_turn("made")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        await box.ticks.wait(LEADER)
+        assert any(ASK in text for text in box.read_by_judge())
+        assert box.calls("squad") == ["hook:auto-tool-approval:allow"]
+
+
+async def test_a_member_marking_its_task_done_is_not_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = tool_turn("squad_task", {"action": "update", "number": 1, "status": "done"})
+    script = [text_turn("on it"), done, text_turn("done")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        # The leader's turns on the member's stop notices.
+        box.provider.route("Your role: leader", [text_turn("noted")] * 4)
+        await on_web(box.app, "/squad tasks site add draft --assign a")
+        await box.ticks.wait(MEMBER, 1)
+        await box.wake()
+        assert box.asked == []
+        assert box.calls("squad_task") == ["core:allow"]
+
+
+async def test_a_member_send_to_its_leader_is_peer_mail_and_not_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = tool_turn("send_msg", {"to": LEADER, "text": ASK})
+    async with squad(
+        tmp_path, sock_path, monkeypatch, [send, text_turn("asked")]
+    ) as box:
+        box.provider.route("Your role: leader", [text_turn("noted")] * 4)
+        await box.wake()
+        [mail] = await mail_in(box.app, LEADER)
+        assert mail[SENDER_KEY] == "peer"
+        assert box.calls("send_msg") == ["core:allow"] and box.asked == []
+
+
+async def test_a_send_the_judge_trips_on_waits_for_the_owner_and_tells_the_sender(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = tool_turn("send_msg", {"to": MEMBER, "text": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        box.provider.route(LEADER_CHAT, [send, text_turn("sent")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        [card] = cards(box.app)
+        assert card.thread_key == LEADER and not card.held
+        told = f"waiting for owner approval (#{card.id})"
+        assert any(told in text for text in await results(box.app, LEADER))
+        assert await mail_in(box.app, MEMBER) == []
+
+
+async def test_a_failing_covers_hook_judges_a_leaders_squad_join(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(thread_key: str) -> bool:
+        raise RuntimeError("covers hook broke")
+
+    # Only the broken hook answers covers; everything else in the app is real.
+    real = covered
+    monkeypatch.setattr(
+        "chief.boot.app.covered",
+        lambda _entries, *args, **kwargs: real([("broken", broken)], *args, **kwargs),
+    )
+    join = tool_turn("squad", {"action": "add", "session": "web:c", "message": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.provider.route(LEADER_CHAT, [join, text_turn("joined")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        await box.ticks.wait(LEADER)
+        assert any(ASK in text for text in box.read_by_judge())
+        assert box.calls("squad") == ["hook:auto-tool-approval:allow"]
