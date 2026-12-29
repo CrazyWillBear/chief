@@ -32,7 +32,8 @@ function clearPage(){
   for (const id of ["sp-spend", "sp-members", "sp-columns", "sp-posts"])
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
-  for (const box of [el("sp-finished"), el("sp-older"), spForm.proxy]) box.hidden = true;
+  for (const box of [el("sp-finished"), el("sp-paused"), el("sp-older"), spForm.proxy])
+    box.hidden = true;
   setSettings("", "", "");  /* before the reset, which goes back to these */
   Object.values(spForm).forEach((f) => f.reset());
   lockPage(true);
@@ -101,6 +102,7 @@ function paintPage(view){
     [view.name, view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
   if (sectionChanged("members", view.members))
     setItems(el("sp-members"), view.members.map(memberRow));
+  if (sectionChanged("paused", view.paused)) paintPaused(view.paused);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
   if (sectionChanged("posts", [view.posts, numbers, view.older])) paintPosts(view, numbers);
@@ -133,6 +135,18 @@ function memberRow(m){
   li.append(open, span("sp-role", m.role === "leader" ? "Leader" : "Member"),
     span("sp-state", m.state));
   return li;
+}
+
+/* each pair of this squad's sessions that the loop guard paused, with its resume */
+function paintPaused(pairs){
+  el("sp-paused").hidden = !pairs.length;
+  setItems(el("sp-paused"), pairs.map(([a, b]) => {
+    const li = make("li"), go = make("button", "link", "Resume");
+    go.type = "button"; go.dataset.key = `${a}|${b}`;
+    go.onclick = () => sendSquad("/squads/resume-pair", {a, b});
+    li.append(span("sp-state", `${threadTitle(a)} and ${threadTitle(b)} are paused`), go);
+    return li;
+  }));
 }
 
 function paintFinished(threads){

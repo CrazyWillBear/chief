@@ -724,3 +724,62 @@ async def test_an_imessage_leader_woken_by_mail_reaches_the_phone_by_text_owner(
         assert "site is stopped" in said and "unsent" not in said
     reminded = [c for c in provider.calls if c[-1]["content"] == REMINDER["content"]]
     assert reminded
+
+
+def post_to(text: str) -> list[Any]:
+    return tool_turn("squad_post", {"text": text})
+
+
+def pings(to: str, turns: int) -> list[list[Any]]:
+    """Each turn posts one ``@to`` message to the board and then stops."""
+    return [
+        entry
+        for i in range(turns)
+        for entry in (post_to(f"@{to} ping {i}"), text_turn("posted"))
+    ]
+
+
+async def test_a_group_chat_pair_pauses_and_a_post_kept_meanwhile_is_read_on_resume(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # The leader and member post "@" to each other until the pair pauses; the
+    # leader's post during the pause is kept and read once the owner resumes.
+    lead, member = "web:lead", "web:a"
+    provider = FakeProvider([post_to("@a ping 0"), text_turn("posted")])
+    provider.route(
+        "post now",
+        [post_to("@a the fix"), text_turn("posted")] + [text_turn("ok")] * 20,
+    )
+    # A session's messages name the other's posts, so each side routes on those.
+    provider.route("from session web:a on the squad board", pings("a", 15))
+    provider.route("from session web:lead on the squad board", pings("lead", 15))
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        assert app.peers is not None
+        router = app.peers.router
+
+        def loop_calls() -> list[Any]:
+            return [c for c in provider.calls if "ping" in json.dumps(c)]
+
+        await app.dispatcher.handle(owner("web", lead, "go"))
+
+        async def paused() -> None:
+            while len(router.paused_pairs()) != 1:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(paused(), timeout=10)
+        await asyncio.sleep(0.2)  # the last turns settle
+        at_pause = len(loop_calls())
+        await asyncio.sleep(0.2)
+        assert len(loop_calls()) == at_pause
+
+        await app.dispatcher.handle(owner("web", lead, "post now"))
+        results = [m["content"] for m in provider.calls[-1] if m["role"] == "tool"]
+        assert "not woken" in results[-1]
+        assert len(router.paused_pairs()) == 1
+
+        await app.dispatcher.handle(
+            owner("web", lead, f"/session resume {lead} {member}")
+        )
+        assert router.paused_pairs() == []
+        await heard(app, member, "the fix")
+        await wakes_done(app)
