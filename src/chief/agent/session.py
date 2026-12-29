@@ -31,6 +31,7 @@ from chief.agent.turn_budget import (
     refuse_over_budget,
     settle_budget,
 )
+from chief.agent.turn_lock import TurnLock
 from chief.budget import Budget, BudgetState
 from chief.hooks import (
     HookRegistry,
@@ -135,6 +136,7 @@ class Session:
         stop_text: Callable[[], Awaitable[str | None]] | None = None,
         charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
         on_activity: Callable[[], None] | None = None,
+        on_busy: Callable[[], None] | None = None,
         text_owner: bool = False,
     ) -> None:
         """Build a session over an already-loaded history.
@@ -195,6 +197,8 @@ class Session:
                 from then on.
             on_activity: Called whenever the session starts a turn, or starts or
                 ends a tool call, so a page showing it can be refreshed.
+            on_busy: Called whenever the turn lock is taken or let go (turns,
+                compaction, clear), so a status page can show it is working.
             text_owner: Only the ``text_owner`` tool reaches the owner on this
                 thread, so the loop reminds a silent turn.
         """
@@ -213,7 +217,7 @@ class Session:
         self._tools = tools
         self._store = store
         self._system_prompt = system_prompt
-        self._lock = asyncio.Lock()
+        self._lock = TurnLock(on_busy or (lambda: None))
         self._semaphore = turn_semaphore
         self._member_slot = member_slot
         # The tool the running call is in, for the squad view; None between calls.

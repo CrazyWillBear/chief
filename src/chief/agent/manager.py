@@ -126,6 +126,7 @@ class SessionManager:
         self._on_wipe: list[Callable[[str], None]] = []
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
+        self._on_busy: Callable[[str], None] = lambda thread_key: None
         self._on_listing: Callable[[], None] = lambda: None
 
     async def get_or_create(self, thread_key: str, channel: str) -> Session:
@@ -177,6 +178,7 @@ class SessionManager:
                 stop_text=lambda: self._squads.stop_text(thread_key),
                 # Through self: the page's callback is attached after boot.
                 on_activity=lambda: self._on_activity(thread_key),
+                on_busy=lambda: self._on_busy(thread_key),
                 charged_to=partial(self.charged_to, thread_key),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
@@ -431,6 +433,17 @@ class SessionManager:
             callback: Called with the thread key of the session that changed.
         """
         self._on_activity = callback
+
+    def set_on_busy(self, callback: Callable[[str], None]) -> None:
+        """Set the callback run when a session takes or lets go of its turn lock.
+
+        Late-bound like :meth:`set_on_activity`; sessions made before this call
+        read it at each change.
+
+        Args:
+            callback: Called with the thread key of the session whose lock changed.
+        """
+        self._on_busy = callback
 
     def set_on_listing(self, callback: Callable[[], None]) -> None:
         """Set the callback run when the session list changes: a new one, a guard.
