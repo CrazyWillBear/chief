@@ -20,6 +20,7 @@ from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, called, mail_in, owner, user_texts
 from tests.squads.test_squad_daemon import on_web, squad_of_two
+from tests.squads.test_squad_tool import answer, next_card
 from tests.subagents.test_subagents_async import (
     AGENT_MD,
     SPAWN_PASSES,
@@ -49,12 +50,26 @@ async def squad(
         yield app
 
 
+async def wiped(app: App, thread: str) -> None:
+    """Wait until an approved wipe has emptied a thread's transcript."""
+    async with asyncio.timeout(5):
+        while await app.store.load(thread):
+            await asyncio.sleep(0.01)
+
+
 async def use(
     app: App, provider: FakeProvider, thread: str, tool: str, **args: Any
 ) -> str:
-    """Have a thread's turn, started by a wake, call one tool; its result."""
+    """Have a thread's turn, started by a wake, call one tool; its result.
+
+    A parked card records its result and the turn's last reply after the wake
+    returns, so wait for the turn to finish before the next one takes its script.
+    """
     provider._script[:0] = [tool_turn(tool, args), text_turn("ok")]
     await app.dispatcher.handle(Message("web", "system", thread, "go"))
+    async with asyncio.timeout(5):
+        while (await app.store.load(thread))[-1]["content"] != "ok":
+            await asyncio.sleep(0.01)
     results = [m for m in await app.store.load(thread) if m["role"] == "tool"]
     return str(results[-1]["content"])
 
@@ -282,9 +297,12 @@ async def test_only_the_leader_wipes_a_squads_sessions(
         assert await app.store.load("web:b") == said
         assert await app.store.load("web:spare") == said
         assert await app.store.channel(LEADER) == "web"
-        assert "error" not in await wipe(LEADER, "web:b")
-        assert await app.store.load("web:b") == []
-        assert "error" not in await wipe("web:other", "web:spare")
+        # Neither wipe is the leader's own, so the owner approves each on its card.
+        # web:other's stays open: answering a card resumes its thread's turn.
+        assert "waiting for owner approval" in await wipe("web:other", "web:spare")
+        assert "waiting for owner approval" in await wipe(LEADER, "web:b")
+        answer(app, LEADER, f"yes {await next_card(app, LEADER)}")
+        await wiped(app, "web:b")
 
 
 @pytest.mark.parametrize("action", ["delete", "clear"])
@@ -306,8 +324,9 @@ async def test_not_even_the_leader_wipes_a_guarded_member(
         assert await app.store.load("web:b") == said
 
         await on_web(app, "/session unguard b")
-        assert "error" not in await wipe()
-        assert await app.store.load("web:b") == []
+        assert "waiting for owner approval" in await wipe()
+        answer(app, LEADER, f"yes {await next_card(app, LEADER)}")
+        await wiped(app, "web:b")
 
 
 async def test_a_guarded_member_gets_an_unguard_as_mail_not_as_a_command(
