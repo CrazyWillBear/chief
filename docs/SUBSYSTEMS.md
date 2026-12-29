@@ -991,6 +991,10 @@ Each squad has one group chat, which every one of its sessions reads.
   over `POST_CHARS` (8,000) is refused with the reason, and nothing is stored. The reply
   says who will answer in a turn of their own, or, when nobody was woken, that the post
   is the answer and the turn can end.
+- **How many.** One turn makes at most `TURN_POSTS` (3) posts, and never the same text
+  twice; `group_chat` refuses the rest, counted from the turn's own transcript. The
+  refusal does not end the turn: only the model, the budget, a stopped squad or the
+  loop's 100 model calls (`MAX_ITERATIONS`) do.
 - **Everyone else** gets no turn, and reads the post at the start of its next one. A
   session in the middle of a turn reads it after its next tool batch, like mail; only a
   post that names it keeps a turn going that would have ended.

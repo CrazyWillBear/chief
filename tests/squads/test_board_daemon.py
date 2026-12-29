@@ -16,6 +16,7 @@ import pytest
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.peers.envelope import body_of
 from chief.provider.base import SENDER_KEY, ProviderEvent
 from chief.provider.images import GROUP_KEY
 from chief.squads.shared import shared_dir
@@ -150,7 +151,7 @@ async def test_posts_are_read_once_across_a_restart_and_only_mentions_wake(
             assert len(await bodies(app, thread)) == 1
 
 
-async def test_five_posts_while_the_leader_is_busy_are_read_together(
+async def test_three_posts_while_the_leader_is_busy_are_read_together(
     tmp_path: Path, sock_path: Path
 ) -> None:
     hold = asyncio.Event()
@@ -160,7 +161,7 @@ async def test_five_posts_while_the_leader_is_busy_are_read_together(
         [tool_turn("squad", {"action": "members"}), text_turn("read them all")],
         hold=hold,
     )
-    posts = [post(f"@lead news {n}.") for n in range(5)]
+    posts = [post(f"@lead news {n}.") for n in range(3)]
     provider.route(IS[A], [*posts, text_turn("ok")])
     async with squad_of_three(tmp_path, sock_path, provider) as app:
         busy = asyncio.create_task(app.dispatcher.handle(owner("web", LEAD, "work")))
@@ -171,9 +172,9 @@ async def test_five_posts_while_the_leader_is_busy_are_read_together(
         await settled(app)
         first, second = [c for c in provider.calls if IS[LEAD] in json.dumps(c)]
         assert "news" not in json.dumps(first)
-        assert all(f"news {n}." in json.dumps(second) for n in range(5))
+        assert all(f"news {n}." in json.dumps(second) for n in range(3))
         assert [body for _, body in await bodies(app, LEAD)] == [
-            f"@lead news {n}." for n in range(5)
+            f"@lead news {n}." for n in range(3)
         ]
 
 
@@ -187,6 +188,42 @@ async def test_a_refused_mention_says_why_and_stores_nothing(
         assert unknown.startswith("error")
         assert "@lead, @a, @b, @everyone, @owner" in unknown
         assert await app.store.unread_mail(LEAD) == []
+
+
+async def test_a_turn_makes_three_posts_at_most_and_the_next_turn_starts_over(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # A refused post and reading back use up none of the three.
+    tried = [post("@zed 0"), post("1"), tool_turn("group_chat", {}), post("2")]
+    script = [*tried, post("3"), post("4"), text_turn("ok"), post("5"), text_turn("ok")]
+    async with squad_of_three(tmp_path, sock_path, provider_for({A: script})) as app:
+        await turn(app, A)
+        said = await results(app, A)
+        assert [result.startswith("posted p-") for result in said] == [
+            *(False, True, False, True),
+            *(True, False),
+        ]
+        assert said[-1] == (
+            "error: not posted, 3 posts is the most one turn can make. "
+            "End your turn now."
+        )
+        await turn(app, A)
+        assert (await results(app, A))[-1].startswith("posted p-")
+        unread = await app.store.unread_mail(LEAD)
+        assert [body_of(row.text) for row in unread] == ["1", "2", "3", "5"]
+
+
+async def test_a_turn_posts_the_same_text_once(tmp_path: Path, sock_path: Path) -> None:
+    script = [post("hi"), post(" hi\n"), text_turn("ok"), post("hi"), text_turn("ok")]
+    async with squad_of_three(tmp_path, sock_path, provider_for({A: script})) as app:
+        await turn(app, A)
+        [_, again] = await results(app, A)
+        assert again == (
+            "error: not posted, you already posted that text in this turn. "
+            "End your turn now."
+        )
+        await turn(app, A)
+        assert len(await app.store.unread_mail(LEAD)) == 2
 
 
 async def test_only_the_owners_own_post_is_stored_as_the_owners(

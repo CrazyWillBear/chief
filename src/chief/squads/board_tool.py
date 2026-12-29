@@ -1,10 +1,15 @@
 """The ``group_chat`` native tool: a session's posts to its squad's group chat."""
 
-from chief.agent.reply_reminder import GROUP_CHAT
+import json
+
+from chief.agent.reply_reminder import GROUP_CHAT, POSTED
+from chief.hooks.pretool import CURRENT_TURN
 from chief.provider.base import ToolSpec
 from chief.squads.board import PAGE_POSTS, Board
 from chief.squads.text import POST_CHARS, SquadError
 from chief.tools import Tool, ToolContext, ToolRegistry
+
+TURN_POSTS = 3  # the most one turn can make: a model can post without end
 
 _SPEC = ToolSpec(
     name=GROUP_CHAT,
@@ -51,9 +56,39 @@ def register_group_chat_tool(registry: ToolRegistry, board: Board) -> None:
             return "error: give `text` to post or `before` to read, not both"
         try:
             if text:
+                _check_turn(text)
                 return await board.post(context.thread_key, text)
             return await board.page(context.thread_key, before or None)
         except SquadError as error:
             return f"error: {error}"
 
     registry.register(Tool(_SPEC, group_chat, wants_context=True))
+
+
+def _check_turn(text: str) -> None:
+    """Refuse a post the running turn may not make, before anything is stored."""
+    posted = _posted_this_turn()
+    if len(posted) >= TURN_POSTS:
+        problem = f"{TURN_POSTS} posts is the most one turn can make"
+    elif text.strip() in posted:
+        problem = "you already posted that text in this turn"
+    else:
+        return
+    raise SquadError(f"not posted, {problem}. End your turn now.")
+
+
+def _posted_this_turn() -> list[str]:
+    """Read back the texts the running turn has posted, from its transcript."""
+    turn = CURRENT_TURN.get()
+    posted = []
+    calls = {}
+    for message in turn.messages[turn.start :] if turn else []:
+        calls.update({c["id"]: c["function"] for c in message.get("tool_calls", ())})
+        call = calls.get(message.get("tool_call_id"))
+        if (
+            call
+            and call["name"] == GROUP_CHAT
+            and str(message["content"]).startswith(POSTED)
+        ):
+            posted.append(json.loads(call["arguments"])["text"].strip())
+    return posted
