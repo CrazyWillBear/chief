@@ -429,6 +429,25 @@ async def test_the_block_names_the_squad_role_leader_and_members(
     assert await squads.grouped() == {"web:lead", "web:a", "web:b"}
 
 
+async def test_only_a_member_is_told_when_and_how_to_report(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "job", temporary=True)
+    blocks = {name: await squads.block(f"web:{name}") for name in ("lead", "a", "job")}
+    for name, block in blocks.items():
+        member = name != "lead"
+        assert ("only if it would do something different" in block) == member
+        assert ("Progress goes in a note on your task" in block) == member
+        assert ("Report each result once" in block) == member
+    assert "its completion note is the report" in blocks["a"]
+    assert "one send_msg" in blocks["a"] and "finish" not in blocks["a"]
+    # A temporary one that also sent its result would wake the leader twice.
+    assert "your finish is the report" in blocks["job"]
+    assert "one send_msg" not in blocks["job"]
+
+
 async def test_is_member_is_true_for_a_member_only(squads: SquadService) -> None:
     await squads.create("site", "lead")
     await squads.add("site", "a")
