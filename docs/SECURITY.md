@@ -10,8 +10,8 @@ Trust is **identity-derived, and identity is decided by the adapter, not by a
 central authority**. `sender == "owner"` is the only authorization decision in the
 system. Three places mint it:
 
-- `adapters/imessage.py` — owner when the row is in the owner's self-chat or the
-  sender matches a configured owner handle.
+- `adapters/imessage.py` — owner when the sender of a 1:1 message matches a
+  configured owner handle.
 - `adapters/socket.py` — unconditional. The local Unix socket *is* the trust
   boundary.
 - `web/app.py` — unconditional, gated only by the session cookie check.
@@ -67,7 +67,7 @@ mentions all); the rest read the same post as `peer`.
 Who *triggers* a turn and who *hears* it are separate questions. A thread's
 audience is the owner only when `owner_audience(channel, thread, owner_handles)`
 says so: `web`/`cli` always, an iMessage (or any) thread only when its key is an
-owner handle (the owner's 1:1 / self-chat). Everything else — a stranger's 1:1, a
+owner handle (the owner's 1:1). Everything else — a stranger's 1:1, a
 group, an unknown package channel — is a non-owner audience, and **nothing is
 auto-sent there, whoever triggered the turn**: a peer message, a monitor or cron
 wake, or the owner typing into that thread from the web cockpit. The dispatcher
@@ -86,7 +86,7 @@ such a thread, now to say the reply stays in the cockpit.
 **Cards in a non-owner thread** (`card_surface`) render only in the
 cockpit (the hub tap, replayed by `/events` to a late watcher), and a one-line
 pointer — "approval pending in thread X — answer in the web cockpit" — goes to the
-owner's primary surface (`owner.primary_target`: the iMessage self-chat,
+owner's primary surface (`owner.primary_target`: their iMessage thread,
 else `web:main`). The pointer is best effort; a send failure is logged.
 
 **Every direct `adapter.send` outside the dispatcher checks the audience too.**
@@ -518,7 +518,7 @@ never map to `owner`.
 **Only the owner's photos reach a model.** The injection screen reads text, so a
 picture could carry instructions it never sees. `adapters/imessage_attachments`
 stashes (converts with `sips` into `data/attachments/imessage/`) only photos
-whose sender is an owner handle — in a 1:1, the self-chat, or a group — and a
+whose sender is an owner handle — in a 1:1 or a group — and a
 monitor wake attaches only those. Anyone else's photo is never read from disk:
 it shows as `[photo, not shown]`. The transcript stores photo *paths*
 (`provider.images.IMAGES_KEY`); only the real model call loads them.
@@ -1076,10 +1076,10 @@ skipped per schedule, so it cannot starve the schedules after it.
 **A command schedule has no network** and is never rerun with it: it calls the
 shell service directly, past the gate.
 
-**Both shell paths carry the same guards.** `shell_guards` (today: the iMessage
-`owner_send_guard` echo-loop guard) are wired into the `shell` tool *and*, via
-`guarded_runner`, into the unattended runner cron fires. A refused command never
-reaches the shell; it returns exit code 126 and is logged. Reaching
+**Both shell paths carry the same guards.** `shell_guards` (none ship today) are
+wired into the `shell` tool *and*, via `guarded_runner`, into the unattended
+runner cron fires. A refused command never reaches the shell; the runner returns
+exit code 126 and logs it. Reaching
 `ShellService.run` directly bypasses the guards — always wrap it.
 
 ## The account boundary — chief as its own system user (#286)
@@ -1174,10 +1174,9 @@ request from a stranger.
   boundary does not cover.
 
 The account never changes who is `owner`. Trust is still identity-derived from
-the adapter (§1): under `imessage.mode: dedicated` the owner is an ordinary
-correspondent whose handle is in `owner_handles`, and chief's own handles in
-`self_handles` are dropped from the owner's store so chief cannot mistake its
-own reply for input.
+the adapter (§1): the owner is an ordinary correspondent whose handle is in
+`owner_handles`, and chief's own handles in `self_handles` are dropped from the
+owner's store so chief cannot mistake its own reply for input.
 
 ## The invariant list
 

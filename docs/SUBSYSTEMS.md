@@ -403,7 +403,7 @@ people: Will (owner) = +1555…; Henry = +1555…
   (first wake, or its wake session was cleared/deleted — `forget_wake`, via the
   manager's wipe callbacks) also gets 10 earlier lines.
 - **Who said what is set by chief.** `you` is chief's own send (`is_from_me` in
-  a dedicated store); names are the roster's first name (full name on a clash);
+  chief's store); names are the roster's first name (full name on a clash);
   `(owner)` comes from the handle, never the roster file; an unknown handle is
   shown stripped to handle characters. Text is a JSON string, so a newline in a
   message can never start a forged speaker line.
