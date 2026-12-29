@@ -246,6 +246,7 @@ async def _build_agent_core(
         parse_quiet_hours(config.quiet_hours),
         run_command=guarded_runner(shell_service, shell_guards),
         clear_session=manager.refresh,
+        notify=notify_owner,
     )
     idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
     skills_poller = SkillsPoller(skills)

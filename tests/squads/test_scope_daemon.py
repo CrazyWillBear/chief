@@ -287,6 +287,47 @@ async def test_only_the_leader_wipes_a_squads_sessions(
         assert "error" not in await wipe("web:other", "web:spare")
 
 
+@pytest.mark.parametrize("action", ["delete", "clear"])
+async def test_not_even_the_leader_wipes_a_guarded_member(
+    tmp_path: Path, sock_path: Path, action: str
+) -> None:
+    provider = FakeProvider([])
+    async with squad(tmp_path, sock_path, provider) as app:
+
+        async def wipe() -> str:
+            args = {"action": action, "thread_key": "web:b"}
+            return await use(app, provider, LEADER, "session", **args)
+
+        said = [{"role": "user", "content": "keep me"}]
+        await app.store.append("web:b", said)
+        assert await on_web(app, "/session guard b") == "session b is guarded"
+        refused = "error: web:b is guarded; only the owner can remove it."
+        assert await wipe() == refused
+        assert await app.store.load("web:b") == said
+
+        await on_web(app, "/session unguard b")
+        assert "error" not in await wipe()
+        assert await app.store.load("web:b") == []
+
+
+async def test_a_guarded_member_gets_an_unguard_as_mail_not_as_a_command(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(f"from session {LEADER}", [text_turn("read")])
+    provider.route("from chief]", [text_turn("noted")])  # the member's stop
+    async with squad(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/session guard b")
+        ticks = Ticks(app)
+        text = "/session unguard b"
+        sent = await use(app, provider, LEADER, "send_msg", to="web:b", text=text)
+        assert "error" not in sent
+        await ticks.wait("web:b")
+        [mail] = await mail_in(app, "web:b")
+        assert text in str(mail["content"])
+        assert await app.store.shielded("web:b")
+
+
 async def test_a_members_subagent_still_reaches_its_parent(
     tmp_path: Path, sock_path: Path
 ) -> None:

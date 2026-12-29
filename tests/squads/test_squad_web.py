@@ -367,6 +367,23 @@ async def test_a_squad_the_owner_makes_whose_setting_could_not_be_read_is_off(
         assert setting.startswith("auto mode is manual for squad squad-1")
 
 
+async def test_a_delete_says_which_guarded_chats_it_skipped(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+        await on_web(app, "/session guard a", "web:main")
+        reply = await client.post(
+            "/squads/delete", json={"squad": "squad-1", "sessions": True}
+        )
+        assert (reply.status_code, reply.text) == (
+            200,
+            "Deleted the squad; skipped 1 guarded: a",
+        )
+        left = {row["thread"] for row in (await client.get("/sessions")).json()}
+        assert "web:a" in left and "web:lead" not in left
+
+
 class _KeepsBusyChat:
     """Stands in for the service: the squad goes, but a busy made chat stayed."""
 

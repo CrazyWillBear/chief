@@ -20,7 +20,7 @@ async def prune(manager: SessionManager) -> str:
         if row["channel"] == "web" and row["thread"] != "web:main"
     }
     targets = scratch - await manager.grouped()
-    pruned = skipped = guarded = 0
+    pruned = skipped = shielded = 0
     kept = len(scratch) - len(targets)
     for thread in targets:
         try:
@@ -29,7 +29,7 @@ async def prune(manager: SessionManager) -> str:
             kept += 1
             continue
         except ShieldedError:  # a sweep spares what the owner may delete by hand
-            guarded += 1
+            shielded += 1
             continue
         pruned += deleted
         skipped += not deleted
@@ -38,6 +38,6 @@ async def prune(manager: SessionManager) -> str:
         reply += f", skipped {skipped} mid-turn"
     if kept:
         reply += f", kept {kept} in squads"
-    if guarded:
-        reply += f", kept {guarded} guarded"
+    if shielded:
+        reply += f", kept {shielded} guarded"
     return reply

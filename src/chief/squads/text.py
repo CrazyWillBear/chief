@@ -239,6 +239,14 @@ def summary(squad: Squad, old_leader: str, open_tasks: str) -> str:
     return f"{text}\n{open_tasks}" if open_tasks else text
 
 
+def skipped_note(shielded: list[str]) -> str:
+    """End a reply with the guarded chats a squad's delete skipped, if any."""
+    if not shielded:
+        return ""
+    names = ", ".join(map(short_name, shielded))
+    return f"; skipped {len(shielded)} guarded: {names}"
+
+
 def kept_notice(kept: list[str]) -> str:
     """Tell the owner which chats a squad's delete kept, as they were busy."""
     names = ", ".join(short_name(key) for key in kept)

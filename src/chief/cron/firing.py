@@ -4,9 +4,11 @@ import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Any
 
 from chief.adapters.base import SYSTEM, HandleMessage, Message
+from chief.agent.wipe import ShieldedError
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import ScheduleRow
 
@@ -16,8 +18,15 @@ logger = logging.getLogger(__name__)
 #: (``ShellService.run``). A command schedule cannot fire without one.
 RunCommand = Callable[[str, str], Awaitable[dict[str, Any]]]
 
-#: Wipes a thread's transcript (``SessionManager.clear``); False if mid-turn.
+#: Wipes a thread's transcript (``SessionManager.refresh``); False if mid-turn.
 ClearSession = Callable[[str], Awaitable[bool]]
+
+#: Sends the owner one notice on their primary thread.
+NotifyOwner = Callable[[str], Awaitable[None]]
+
+
+def _told_key(schedule: ScheduleRow) -> tuple[int, datetime, str]:
+    return schedule.id, schedule.created_at, schedule.wake_thread
 
 
 class Firing:
@@ -29,6 +38,7 @@ class Firing:
         wake: HandleMessage,
         run_command: RunCommand | None,
         clear_session: ClearSession | None,
+        notify: NotifyOwner | None,
     ) -> None:
         """Set up what a fired schedule acts through.
 
@@ -37,11 +47,17 @@ class Firing:
             wake: Runs the woken session's turn.
             run_command: Runs a command schedule; without it none can fire.
             clear_session: Wipes a fresh schedule's target transcript.
+            notify: Tells the owner of a wipe that a guard prevented.
         """
         self._factory = factory
         self._wake = wake
         self._run_command = run_command
         self._clear_session = clear_session
+        self._notify = notify
+        # The (schedule, thread) pairs the owner has been told are guarded, so a
+        # frequent schedule does not say so at every fire. A schedule is known by
+        # its creation time too, as sqlite hands a deleted one's id out again.
+        self._told: set[tuple[int, datetime, str]] = set()
         # Schedules that wake the same thread fire one at a time: a fresh one's
         # wipe is refused while another's turn is running there.
         self._threads: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -112,6 +128,9 @@ class Firing:
             return
         try:
             cleared = await self._clear_session(schedule.wake_thread)
+        except ShieldedError:
+            await self._tell_shielded(schedule)
+            return
         except Exception:
             logger.exception(
                 "schedule %s: clearing %s failed, firing without a refresh",
@@ -119,12 +138,28 @@ class Firing:
                 schedule.wake_thread,
             )
             return
+        self._told.discard(_told_key(schedule))
         if not cleared:
             logger.warning(
                 "schedule %s: %s is busy or stopped, firing without a refresh",
                 schedule.id,
                 schedule.wake_thread,
             )
+
+    async def _tell_shielded(self, schedule: ScheduleRow) -> None:
+        """Tell the owner, once, that a guard kept a schedule from its wipe."""
+        text = (
+            f"schedule #{schedule.id} ran without clearing {schedule.wake_thread}: "
+            "it is guarded."
+        )
+        logger.warning(text)
+        if self._notify is None or _told_key(schedule) in self._told:
+            return
+        self._told.add(_told_key(schedule))
+        try:
+            await self._notify(text)
+        except Exception:
+            logger.exception("schedule %s: could not tell the owner", schedule.id)
 
     async def _run_scheduled_command(self, schedule_id: int, command: str) -> None:
         """Run a command row on its own shell thread, ``cron:<id>``."""

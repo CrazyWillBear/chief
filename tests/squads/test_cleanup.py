@@ -77,3 +77,19 @@ async def test_one_failure_does_not_hold_back_the_others(
     service, _ = cleanup(finished, fails="web:later")
     await service.tick(DONE_AT + 2 * KEEP_SECONDS)
     assert await left(finished) == {"web:later"}
+
+
+async def test_a_guarded_session_is_kept_and_stays_listed_as_guarded(
+    finished: SquadService, caplog: pytest.LogCaptureFixture
+) -> None:
+    service, _ = cleanup(finished)
+    await finished._manager.set_shielded("web:job", True)
+    await service.tick(DONE_AT + 2 * KEEP_SECONDS)
+    assert await left(finished) == {"web:job"}
+    assert await finished.finished() == {"web:job"}
+    assert await finished.shielded("web:job")
+    assert "failed" not in caplog.text  # it is no error, at any pass
+
+    await finished._manager.set_shielded("web:job", False)
+    await service.tick(DONE_AT + 2 * KEEP_SECONDS)
+    assert await left(finished) == set()

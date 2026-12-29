@@ -195,14 +195,20 @@ class SquadTool:
         if not await self._approved(context, partial(cards.delete_question, squad)):
             return f"not deleted: squad {squad.name} is unchanged"
         made = [key for key in made_by(squad) if key != context.thread_key]
+        shielded = [key for key in made if await self._manager.shielded(key)]
+        made = [key for key in made if key not in shielded]
         sessions = False
         if made:
             question = partial(cards.sessions_question, squad, made)
             sessions = await self._approved(context, question)
+        # The card names no guarded session, so one unguarded since stays too.
         deletion = await self._squads.delete(
-            squad.name, sessions=sessions, keep=context.thread_key, approved=squad
+            squad.name,
+            sessions=sessions,
+            keep=(context.thread_key, *shielded),
+            approved=squad,
         )
-        return deletion_report(squad, deletion)
+        return deletion_report(squad, deletion, shielded)
 
     async def _own(self, context: ToolContext, name: str) -> Squad:
         """The caller's squad, in any role; ``name``, if given, must be it."""

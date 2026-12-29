@@ -1,6 +1,6 @@
 """What came of a squad change, for whoever reports it."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # seats.py returns a Deletion
@@ -18,7 +18,8 @@ class LeaderChange:
 
 @dataclass(frozen=True)
 class Deletion:
-    """The sessions deleted with a squad, and any that could not be."""
+    """The sessions deleted with a squad, those too busy to be, and the guarded."""
 
     sessions: list[str]
     kept: list[str]
+    shielded: list[str] = field(default_factory=list)

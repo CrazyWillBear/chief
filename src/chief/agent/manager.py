@@ -311,6 +311,10 @@ class SessionManager:
         self._files.set(thread_key, "pinned", pinned or None)
         return True
 
+    async def shielded(self, thread_key: str) -> bool:
+        """Tell whether a thread is guarded: only the owner may delete or clear it."""
+        return await self._store.shielded(thread_key)
+
     async def set_shielded(self, thread_key: str, shielded: bool) -> bool:
         """Guard or unguard a thread; for the owner's own surfaces only.
 

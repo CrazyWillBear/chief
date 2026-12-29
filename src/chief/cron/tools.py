@@ -19,6 +19,7 @@ from chief.wake_target import (
     Squads,
     delete_reply,
     retarget_reply,
+    shielded_error,
     unknown_session,
 )
 
@@ -39,7 +40,7 @@ _SPEC = ToolSpec(
         "schedule's wake to `target_session` (default this thread). "
         "A `prompt` schedule may set `fresh`=true to wipe its target session's "
         "transcript before every fire (a clean slate each run); fresh needs an "
-        "explicit `target_session` other than this thread."
+        "explicit `target_session` other than this thread, and not a guarded one."
     ),
     parameters={
         "type": "object",
@@ -165,6 +166,8 @@ async def _create(
         context.thread_key, wake_thread, wipes=fresh
     ):
         return f"error: {problem}"
+    if fresh and await service.store.shielded(wake_thread):
+        return shielded_error(wake_thread)
     schedule_id = await service.create(
         description=description,
         spec=spec,

@@ -6,7 +6,7 @@ from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.squads.notices import card_items
 from chief.squads.outcomes import Deletion
-from chief.squads.text import short_name, short_names
+from chief.squads.text import short_name, short_names, skipped_note
 
 
 async def member_report(
@@ -45,12 +45,13 @@ def roles(squad: Squad) -> list[tuple[str, str]]:
     return [(squad.leader, "leader"), *((key, "member") for key in squad.members)]
 
 
-def deletion_report(squad: Squad, deletion: Deletion) -> str:
+def deletion_report(squad: Squad, deletion: Deletion, shielded: list[str]) -> str:
     """Say which of a deleted squad's sessions went with it and which stay.
 
     Args:
         squad: The squad as it was.
         deletion: What was deleted with it.
+        shielded: The guarded sessions the owner was not asked about.
     """
     kept = [
         key for key in (squad.leader, *squad.members) if key not in deletion.sessions
@@ -58,7 +59,8 @@ def deletion_report(squad: Squad, deletion: Deletion) -> str:
     text = f"deleted squad {squad.name}"
     if deletion.sessions:
         text += f" and sessions {short_names(deletion.sessions)}"
-    return f"{text}; kept {short_names(kept)}"
+    note = skipped_note([*shielded, *deletion.shielded])
+    return f"{text}; kept {short_names(kept)}{note}"
 
 
 def _open_tasks(thread: str, tasks: list[SquadTask]) -> str:

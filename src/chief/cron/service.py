@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 
 from chief.adapters.base import HandleMessage
-from chief.cron.firing import ClearSession, Firing, RunCommand
+from chief.cron.firing import ClearSession, Firing, NotifyOwner, RunCommand
 from chief.cron.timing import QuietHours, next_fire, utcnow, validate_spec
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import ScheduleRow
@@ -42,6 +42,7 @@ class CronService:
         poll_seconds: float = DEFAULT_POLL_SECONDS,
         run_command: RunCommand | None = None,
         clear_session: ClearSession | None = None,
+        notify: NotifyOwner | None = None,
     ) -> None:
         """Set up the service; nothing runs until :meth:`start`.
 
@@ -52,10 +53,11 @@ class CronService:
             poll_seconds: Longest the loop sleeps before re-reading schedules.
             run_command: Runs a command schedule; without it none can fire.
             clear_session: Wipes a fresh schedule's target transcript.
+            notify: Tells the owner of a wipe that a guard prevented.
         """
         self._factory = factory
         self.store = MessageStore(factory)  # the tool resolves wake targets here
-        self._firing = Firing(factory, wake, run_command, clear_session)
+        self._firing = Firing(factory, wake, run_command, clear_session, notify)
         self._quiet = quiet
         self._poll = poll_seconds
         self._task: asyncio.Task[None] | None = None
@@ -155,6 +157,8 @@ class CronService:
                 )
                 if resolved is not None and resolved[1] == default_thread:
                     return "fresh-self", ""
+                if resolved is not None and await self.store.shielded(resolved[1]):
+                    return "shielded", ""
             return await repoint(
                 db, self.store, row, target, default_channel, default_thread
             )

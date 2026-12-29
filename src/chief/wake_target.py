@@ -13,8 +13,11 @@ from chief.persistence.store import MessageStore
 from chief.tools import ToolContext
 
 #: How a retarget went; ``"command"`` is a schedule that wakes no session,
-#: ``"fresh-self"`` a fresh schedule aimed at the calling thread.
-RetargetStatus = Literal["ok", "missing", "command", "unknown-target", "fresh-self"]
+#: ``"fresh-self"`` a fresh schedule aimed at the calling thread, ``"shielded"`` one
+#: aimed at a guarded session.
+RetargetStatus = Literal[
+    "ok", "missing", "command", "unknown-target", "fresh-self", "shielded"
+]
 
 #: Re-points row ``id`` to ``target`` (or the default channel and thread),
 #: returning the status and the new wake thread (empty unless ``"ok"``).
@@ -29,6 +32,20 @@ COMMAND_TARGET_ERROR = (
 FRESH_SELF_ERROR = (
     "error: fresh needs an explicit target_session other than this thread"
 )
+
+
+def shielded_error(thread_key: str | None) -> str:
+    """Refuse a fresh schedule that would wipe a guarded session at every fire.
+
+    Args:
+        thread_key: The guarded session.
+    """
+    return (
+        f"error: {thread_key} is guarded, so a fresh schedule can't clear it; aim it "
+        f"at another session, or ask the owner to unguard {thread_key} with "
+        "/session unguard"
+    )
+
 
 #: The squad rules, read per call: the service is attached after the tools exist.
 Squads = Callable[[], SquadLink]
@@ -164,6 +181,8 @@ async def retarget_reply(
         return COMMAND_TARGET_ERROR
     if status == "fresh-self":
         return FRESH_SELF_ERROR
+    if status == "shielded":
+        return shielded_error(target)
     if status == "unknown-target":
         return unknown_session(target)
     return f"{noun} #{row_id} now wakes {wake_thread}"

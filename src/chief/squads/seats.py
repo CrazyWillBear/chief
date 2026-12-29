@@ -7,6 +7,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_seeded
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
+from chief.agent.wipe import ShieldedError
 from chief.persistence.session_files import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
@@ -174,13 +175,13 @@ class Seats:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
 
     async def delete(self, threads: Iterable[str]) -> Deletion:
-        """Delete sessions a squad made, except any that has become a leader.
+        """Delete sessions a squad made, except a guarded one or a new leader.
 
         Args:
             threads: The sessions' thread keys.
 
         Returns:
-            Which sessions went, and which could not be deleted.
+            Which sessions went, which could not be deleted, and which are guarded.
         """
         result = Deletion([], [])
         for thread_key in threads:
@@ -188,6 +189,9 @@ class Seats:
                 gone = await self._manager.delete(thread_key)
             except DeleteRefusedError:  # it began leading another squad just now
                 gone = False
+            except ShieldedError:  # even for the owner, who deletes one by hand
+                result.shielded.append(thread_key)
+                continue
             (result.sessions if gone else result.kept).append(thread_key)
         return result
 

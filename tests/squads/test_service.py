@@ -379,6 +379,54 @@ async def test_delete_with_sessions_waits_for_a_busy_one(
     assert await state(squads) == {"site": ("web:lead", ["web:new"])}
 
 
+async def test_delete_with_sessions_spares_the_guarded_ones(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "boss")
+    for name in ("new", "gone"):
+        await squads.add("site", name)
+    for thread in ("web:boss", "web:new"):
+        await manager.set_shielded(thread, True)
+    # One that stays does not have to be idle.
+    session = await manager.get_or_create("web:new", "web")
+    async with session.lock:
+        deletion = await squads.delete("site", sessions=True)
+    assert deletion.sessions == ["web:gone"]
+    assert (deletion.shielded, deletion.kept) == (["web:boss", "web:new"], [])
+    assert await state(squads) == {}
+    assert await manager.channel("web:boss") == await manager.channel("web:new")
+
+
+async def test_a_session_guarded_during_the_delete_is_spared_too(
+    squads: SquadService, manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "new")
+    remove = squads._store.delete
+
+    async def then_guard(squad_id: int) -> None:
+        await remove(squad_id)
+        await manager.set_shielded("web:new", True)
+
+    monkeypatch.setattr(squads._store, "delete", then_guard)
+    deletion = await squads.delete("site", sessions=True)
+    assert (deletion.sessions, deletion.shielded) == ([], ["web:new"])
+    assert await manager.channel("web:new") == "web"
+
+
+async def test_a_guarded_session_joins_leads_and_leaves_as_any_other(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    for thread in ("web:a", "web:b"):
+        await manager.set_shielded(thread, True)
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "b")
+    await squads.set_leader("site", "a")
+    await squads.remove("site", "b")
+    assert await state(squads) == {"site": ("web:a", ["web:lead"])}
+
+
 async def test_web_main_is_never_counted_as_made_for_a_squad(
     engine: AsyncEngine, manager: SessionManager, told: Told
 ) -> None:
@@ -603,7 +651,7 @@ async def test_delete_can_keep_the_leader_it_is_asked_to(
 ) -> None:
     await squads.create("site", None)
     await squads.add("site", "new")
-    deletion = await squads.delete("site", sessions=True, keep="web:site-lead")
+    deletion = await squads.delete("site", sessions=True, keep=("web:site-lead",))
     assert deletion.sessions == ["web:new"]
     assert await manager.channel("web:site-lead") == "web"
 
