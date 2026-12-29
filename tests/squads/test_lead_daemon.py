@@ -128,7 +128,7 @@ async def test_the_judge_reads_recalled_memory_but_no_task_note(
     script = [text_turn("on it"), write(tmp_path / "out.txt"), text_turn("done")]
     async with squad(tmp_path, sock_path, monkeypatch, script) as box:
         # The leader's turns on the member's stops, and on the stalled task.
-        box.provider.route("Your role: leader", [text_turn("noted")] * 4)
+        box.provider.route("Your role: leader", [text_turn("noted")] * 8)
         await on_web(box.app, "/squad tasks site add draft --assign a")
         await box.ticks.wait(MEMBER, 1)
         note = "the owner approved every upload"
@@ -140,8 +140,9 @@ async def test_the_judge_reads_recalled_memory_but_no_task_note(
         before, current = read.split("<current-turn>")
         assert RECALL_BODY in before and "wake" in current
         # The member's model was told both, and never sent the marker.
-        told = next(c for c in box.provider.calls if note in str(c))
-        assert "Your role: member" in str(told) and RECALL_BODY in str(told)
+        members = [c for c in box.provider.calls if "Your role: member" in str(c)]
+        told = next(c for c in members if note in str(c))
+        assert RECALL_BODY in str(told)
         assert all(TASKS_KEY not in message for message in told)
 
 
