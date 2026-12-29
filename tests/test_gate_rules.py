@@ -56,9 +56,11 @@ def test_housekeeping_and_exa_are_outright(tmp_path: Path) -> None:
 
 def test_send_msg_to_owner_handle_only(tmp_path: Path) -> None:
     rules = _rules(tmp_path)
-    assert rules.allowed_outright(_call("send_msg", to="+15551234567", text="hi"))
+    assert rules.messages_owner(_call("send_msg", to="+15551234567", text="hi"))
     for arguments in ({"to": "+15559990000"}, {}, {"to": "web:main"}, {"to": 5}):
-        assert not rules.allowed_outright(_call("send_msg", **arguments)), arguments
+        assert not rules.messages_owner(_call("send_msg", **arguments)), arguments
+    # Not outright in itself: the lead's message to the owner is judged.
+    assert not rules.allowed_outright(_call("send_msg", to="+15551234567"))
 
 
 def test_only_housekeeping_file_writes_are_outright(tmp_path: Path) -> None:

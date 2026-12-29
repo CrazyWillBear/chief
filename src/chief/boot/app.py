@@ -166,12 +166,13 @@ async def _build_agent_core(
                 on_failure=True,
             ):
                 return False
-        if call.name in LEAD_CAPABLE_TOOLS:
+        rules = gate.policy.rules
+        if rules.messages_owner(call) or call.name in LEAD_CAPABLE_TOOLS:
             return True
         if await between_owner_threads(store, audience, call, context):
             return True
         folder = await manager.squads.worktree(context.thread_key)
-        return folder is not None and gate.policy.rules.writes_into(call, folder)
+        return folder is not None and rules.writes_into(call, folder)
 
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)

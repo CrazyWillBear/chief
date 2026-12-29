@@ -2,8 +2,8 @@
 
 Two questions, asked before any list, hook or judge: may only the owner approve
 this call (the safety floor and ``gate.always_ask``), and does core allow it
-outright (the offline shell, housekeeping, the MCP server ``exa``, a message
-to the owner). ``gate.py`` enforces the answers, and also lets the owner's sessions
+outright (the offline shell, housekeeping, the MCP server ``exa``). ``gate.py``
+enforces the answers, and also lets the owner's sessions
 message each other (``peers.trust``) and a squad's write in its shared folder
 (``squads.shared``), which take a thread lookup.
 """
@@ -113,8 +113,8 @@ class CoreRules:
             call: The tool call; :meth:`owner_only` must have passed it first.
 
         Returns:
-            True for the offline shell, the housekeeping and exa tools, a
-            message or text to the owner, and a file write in ``housekeeping``.
+            True for the offline shell, the housekeeping and exa tools, text to
+            the owner, and a file write in ``housekeeping``.
         """
         if call.name == "shell":
             return self.shell_offline
@@ -122,15 +122,27 @@ class CoreRules:
             return True
         if self.mcp_servers.get(call.name) == EXA_SERVER:
             return True
-        if call.name == "send_msg":
-            to = call.arguments.get("to")
-            return isinstance(to, str) and normalize_handle(to) in self.owner_handles
         target = self._target(call)
         if target is None:
             return False
         return is_within(target, self.housekeeping) and not is_within(
             target, self.private
         )
+
+    def messages_owner(self, call: ToolCall) -> bool:
+        """Say whether a call messages one of the owner's own handles.
+
+        Args:
+            call: The tool call.
+
+        Returns:
+            True for a ``send_msg`` whose ``to`` is an owner handle. Not outright
+            in itself: a message that speaks as the lead is still judged.
+        """
+        if call.name != "send_msg":
+            return False
+        to = call.arguments.get("to")
+        return isinstance(to, str) and normalize_handle(to) in self.owner_handles
 
     def writes_into(self, call: ToolCall, folder: Path) -> bool:
         """Say whether a call only writes a file its session's shell could write.

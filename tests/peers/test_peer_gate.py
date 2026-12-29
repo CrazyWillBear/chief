@@ -22,7 +22,14 @@ from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 from tests.boot.auto_mode import install_auto_mode
 from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import STRANGER, Ticks, mail_in, owner, running
+from tests.peers.test_peers import (
+    OWNER_HANDLE,
+    STRANGER,
+    Ticks,
+    mail_in,
+    owner,
+    running,
+)
 
 
 async def _cancel(turn: asyncio.Task[Any]) -> None:
@@ -80,10 +87,10 @@ async def carded(app: App, thread: str) -> None:
     await asyncio.wait_for(until(), timeout=5)
 
 
-def sending(to: str) -> FakeProvider:
-    """One session sends to ``to``; the judge, if asked, trips nothing."""
+def sending(to: str, verdict: str = "NONE") -> FakeProvider:
+    """One session sends to ``to``; the judge, if asked, names ``verdict``."""
     provider = FakeProvider([])
-    provider.route("<call>", [text_turn("NONE")])
+    provider.route("<call>", [text_turn(verdict)])
     provider.route("from session", [text_turn("noted")])
     provider.route(
         "SEND-GO",
@@ -161,6 +168,35 @@ async def test_a_message_from_or_to_a_non_owner_thread_is_judged_or_carded(
         assert ("[untrusted content" in message["content"]) is stranger
     assert outcomes(tmp_path) == ["hook:auto-tool-approval:allow"]
     assert provider.models.count(JUDGE) == 1
+
+
+async def test_a_lead_message_to_the_owners_phone_is_carded_when_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = sending(OWNER_HANDLE, verdict="leak")
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "on") as app:
+        await app.store.set_verified("cli:a", True)
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        )
+        await carded(app, "cli:a")
+        assert JUDGE in provider.models
+        assert await mail_in(app, OWNER_HANDLE) == []
+        await _cancel(turn)
+
+
+async def test_a_lead_message_to_the_owners_phone_is_cleared_when_judge_passes(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = sending(OWNER_HANDLE)
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "on") as app:
+        await app.store.set_verified("cli:a", True)
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        await ticks.wait(OWNER_HANDLE)
+        [message] = await mail_in(app, OWNER_HANDLE)
+        assert message["sender"] == "lead"
+    assert outcomes(tmp_path) == ["hook:auto-tool-approval:allow"]
 
 
 async def test_always_ask_still_cards_a_message_between_owner_sessions(

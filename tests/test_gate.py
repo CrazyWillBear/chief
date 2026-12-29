@@ -948,7 +948,7 @@ async def test_offline_shell_runs_without_card_or_hook(tmp_path: Path) -> None:
     assert _outcomes(tmp_path) == ["core:allow"]
 
 
-async def test_owner_send_exa_and_housekeeping_run_without_card(
+async def test_owner_exa_and_housekeeping_run_without_card(
     tmp_path: Path,
 ) -> None:
     seen: list[str] = []
@@ -959,14 +959,29 @@ async def test_owner_send_exa_and_housekeeping_run_without_card(
         pre_tool=fixed_decider(Verdict.DENY, seen),
     )
     for name, arguments in (
-        ("send_msg", {"to": "+15551234567"}),
         ("mcp_exa_search", {}),
         ("write_file", {"path": "notes.md"}),
     ):
         call = ToolCall(id="1", name=name, arguments=arguments)
         assert await gated.dispatch(call) == "ran:"
     assert questions == [] and seen == []
-    assert _outcomes(tmp_path) == ["core:allow"] * 3
+    assert _outcomes(tmp_path) == ["core:allow"] * 2
+
+
+async def test_a_send_to_the_owner_handle_is_not_outright_in_the_gate(
+    tmp_path: Path,
+) -> None:
+    # Whether it runs is for the outright callback, which judges a lead's message.
+    seen: list[str] = []
+    gated, _ = make_gated(
+        tmp_path,
+        Approval.DENY,
+        rules=_box(tmp_path),
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    call = ToolCall(id="1", name="send_msg", arguments={"to": "+15551234567"})
+    assert await gated.dispatch(call) != "ran:"
+    assert seen == ["send_msg"]
 
 
 async def test_an_exa_named_tool_no_server_is_on_record_for_cards(
