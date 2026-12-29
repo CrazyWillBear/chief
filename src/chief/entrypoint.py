@@ -2,7 +2,9 @@
 
 import asyncio
 import logging
+import os
 import signal
+import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,7 +16,6 @@ from typing import TYPE_CHECKING
 from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.home import code_dir, enter_home, seed_instance
-from chief.install.launcher import refresh_launcher
 from chief.install.update import sync_deps
 from chief.install.update_guard import (
     check_pending,
@@ -172,7 +173,6 @@ def accept_boot(app: "App", instance_dir: Path) -> "asyncio.Task[None]":
         The task packing the instance history.
     """
     mark_healthy(instance_dir, code_dir())
-    refresh_launcher()
     return asyncio.create_task(_pack_history(app))
 
 
@@ -192,6 +192,22 @@ def bring_back_records(config: "Config", repo_dir: Path) -> None:
 async def _pack_history(app: "App") -> None:
     if app.history is not None:
         await app.history.pack()
+
+
+def refuse_wrong_account() -> None:
+    """Stop the boot when this isn't chief's own account.
+
+    Raises:
+        SystemExit: Chief must not run as whoever started it.
+    """
+    from chief.install.identity import DEV_ENV, boot_refusal
+
+    refusal = boot_refusal(sys.platform, os.environ)
+    if refusal is not None:
+        logger.error("refusing to start: %s", refusal)
+        raise SystemExit(1)
+    if os.environ.get(DEV_ENV) == "1":
+        logger.warning("%s=1: chief runs as you and can do anything you can", DEV_ENV)
 
 
 async def amain() -> None:
@@ -214,6 +230,8 @@ async def amain() -> None:
         raise SystemExit(1) from None
     # Before the app is imported: a release too broken to import it still counts.
     check_pending(instance_dir, code_dir(), sync=sync_deps, restart=restart_daemon)
+    # After the update check: a release that refuses by mistake is still reverted.
+    refuse_wrong_account()
     try:
         from chief.boot.app import build_app
         from chief.config import load_config

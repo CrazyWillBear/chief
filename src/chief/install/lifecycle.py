@@ -5,7 +5,6 @@ wrapping these lives in :mod:`.commands`.
 """
 
 import os
-import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -13,11 +12,10 @@ from pathlib import Path
 import httpx
 
 from chief.config import load_config
-from chief.home import chief_home
 from chief.install.account import DEFAULT_GROUP, DEFAULT_USER
-from chief.install.account_steps import Step, record_path, remove_steps
-from chief.install.dedicated import StepRunner, _run, default_step_runner
-from chief.install.posture import ACCOUNT_REPORT, UntrustedRecord, chief_account
+from chief.install.account_setup import StepRunner, default_step_runner, run_steps
+from chief.install.account_steps import Step, remove_steps
+from chief.install.identity import UntrustedRecord, chief_account, record_path
 from chief.install.service import ServiceManager
 from chief.install.wizard_io import WizardIO
 
@@ -66,7 +64,6 @@ def uninstall(
     *,
     service: ServiceManager,
     launcher: Path,
-    instance: Path,
     purge_data: bool,
     assume_yes: bool,
     remove_account: bool = False,
@@ -80,60 +77,63 @@ def uninstall(
 
     Only the account named by the root-sealed account record is ever offered
     for removal, and only when no other account could have written or swapped
-    that record; a single-user install has none and is never asked. A name
-    other than the default must be typed back, so ``--yes`` never removes one.
+    that record. A name other than the default must be typed back, so ``--yes``
+    never removes one.
 
     Args:
         service: The autostart service to remove.
         launcher: The launcher script to delete.
-        instance: The instance whose ``data/`` and ``secrets/`` may be purged.
-        purge_data: Also delete ``data/`` and ``secrets/``.
+        purge_data: Also delete the instance's ``data/`` and ``secrets/``.
         assume_yes: Skip confirmation; the account is then kept unless
             ``remove_account`` is set.
-        remove_account: Delete the dedicated account without asking.
-        keep_account: Keep the dedicated account without asking.
+        remove_account: Delete chief's account without asking.
+        keep_account: Keep chief's account without asking.
         group: The shared group's name.
         confirm: Prompts the owner and returns their answer.
         say: Sink for progress lines.
-        execute: Runs each account-removal step.
+        execute: Runs each step that needs another account's rights.
 
     Returns:
         ``0`` on success, ``1`` if the owner declined the data purge, or asked
-        for the account's removal and it was refused or a step failed.
+        for the account's removal and it was refused, or a step failed.
     """
     # The account is removed only on request: its home holds chief's instance
     # and its own message store.
+    data = (str(service.instance / "data"), str(service.instance / "secrets"))
     if purge_data and not assume_yes:
-        answer = confirm(
-            f"Delete {instance / 'data'} and {instance / 'secrets'} too? [y/N] "
-        )
+        answer = confirm(f"Delete {data[0]} and {data[1]} too? [y/N] ")
         if answer.strip().lower() not in ("y", "yes"):
             say("aborted — nothing removed.")
             return 1
-    record = record_path(service.platform)
-    account, refusal = _recorded(record, instance / ACCOUNT_REPORT)
     service.uninstall()
-    launcher.unlink(missing_ok=True)
+    io = WizardIO(say=say)
+    remove = Step("remove the launcher", ("rm", "-f", str(launcher)), run_as="root")
+    # As chief, never root: chief owns the way there, and could have linked it
+    # to somebody else's files.
+    purge = Step("delete data and secrets", ("rm", "-rf", *data), run_as=service.user)
+    try:
+        run_steps((remove, *((purge,) if purge_data else ())), io, execute)
+    except RuntimeError as exc:
+        say(f"stopped: {exc}.")
+        return 1
     say("service + launcher removed.")
-    if purge_data:
-        shutil.rmtree(instance / "data", ignore_errors=True)
-        shutil.rmtree(instance / "secrets", ignore_errors=True)
-        say("data + secrets removed.")
-    else:
+    if not purge_data:
         say("data + secrets kept (pass --purge-data to remove them).")
     # Only the sealed record names the account chief was set up with; a bare
     # `chief` in passwd may be someone else's, and userdel --remove takes the
     # home with it. No record, no question and no steps.
+    record = record_path(service.platform)
+    account, refusal = _recorded(record)
     if refusal is not None:
-        say(f"system account left alone: {refusal}. Remove it by hand if you meant to.")
+        say(f"account left alone: {refusal}. Remove it by hand if you meant to.")
         return 1 if remove_account else 0
     if account is None:
-        say("no dedicated system account is recorded for this install.")
+        say(f"no account is recorded for this install, so {service.user} was kept.")
         return 0
     user = account[0]
     steps = (
         *remove_steps(service.platform, user, group),
-        # Last, once the account it names is gone; _run stops before it if not.
+        # Last, once the account it names is gone; the run stops before it if not.
         Step(
             "forget the sealed account record",
             ("rm", "-f", str(record)),
@@ -141,41 +141,25 @@ def uninstall(
         ),
     )
     if keep_account or not _account_wanted(remove_account, assume_yes, user, confirm):
-        say(f"system account kept (pass --remove-account to delete {user}).")
+        say(f"account kept (pass --remove-account to delete {user}).")
         if remove_account and assume_yes and user != DEFAULT_USER:
             say(f"  {user} is not the default name: run without --yes and type it.")
         return 0
     try:
-        _run(steps, WizardIO(say=say), execute)
+        run_steps(steps, io, execute)
     except RuntimeError as exc:
-        say(f"system account {user} not removed: {exc}.")
+        say(f"account {user} not removed: {exc}.")
         return 1
-    say(f"system account {user} removed.")
-    _drop_dangling_links(instance, say)
+    say(f"account {user} removed.")
     return 0
 
 
-def _drop_dangling_links(instance: Path, say: Callable[[str], None]) -> None:
-    """Delete the links to the instance that left with the account's home."""
-    # The launcher names the moved instance, so the link the move left at the
-    # default path has to be looked for too. A link left there makes the next
-    # install.sh fail on `mkdir -p`.
-    for link in {instance, chief_home({})}:
-        if link.is_symlink() and not link.exists():
-            link.unlink()
-            say(f"removed the dangling link {link}.")
-
-
-def _recorded(record: Path, legacy: Path) -> tuple[tuple[str, int] | None, str | None]:
+def _recorded(record: Path) -> tuple[tuple[str, int] | None, str | None]:
     """Read the sealed record: the account it names, or why it is refused."""
     try:
         account = chief_account(record, sealed=True)
     except UntrustedRecord as exc:
         return None, str(exc)
-    if account is None and legacy.exists():
-        # Installs before the sealed record kept it in the tree chief owns, so
-        # nothing in it can be trusted to pick an account for userdel.
-        return None, f"its only record is {legacy}, which chief could rewrite"
     return account, _refusal(account)
 
 
@@ -198,8 +182,8 @@ def _account_wanted(
         if assume_yes:
             return False
         answer = confirm(
-            f"Type {user} to delete that system account and its home, chief's "
-            "instance and message store included (anything else keeps it): "
+            f"Type {user} to delete that account and its home, chief's instance and "
+            "message store included (anything else keeps it): "
         )
         return answer.strip() == user
     if remove_account:
@@ -207,7 +191,7 @@ def _account_wanted(
     if assume_yes:
         return False
     answer = confirm(
-        f"Delete the {user} system account and its home (instance and message "
-        "store) too? [y/N] "
+        f"Delete the {user} account and its home (instance and message store) too? "
+        "[y/N] "
     )
     return answer.strip().lower() in ("y", "yes")

@@ -1,0 +1,300 @@
+"""Standing chief up as its own system account: ask, show the plan, run it.
+
+``sudo`` prompts on the terminal rather than on this process's stdin, which is
+what lets the whole thing work under ``curl … | bash``. Nothing here is
+optional: chief never runs as its owner, so declining ends the install.
+"""
+
+import grp
+import pwd
+import shlex
+import subprocess
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from chief.install.account import (
+    DEFAULT_GROUP,
+    DEFAULT_TREE,
+    DEFAULT_USER,
+    AccountPlan,
+    Step,
+    account_plan,
+    grant_steps,
+)
+from chief.install.account_ask import (
+    CREATE,
+    EXISTING,
+    Answers,
+    account_exists,
+    ask,
+    ask_password,
+    unusable_reason,
+)
+from chief.install.account_steps import record_steps
+from chief.install.browser import browser_steps
+from chief.install.identity import account_home, chief_account, record_path, tree_owner
+from chief.install.session import Desktop, read_desktop, session_plan
+from chief.install.units import Runner, default_runner
+from chief.install.wizard_io import WizardIO
+
+#: Runs one step for real, letting sudo talk to the terminal.
+StepRunner = Callable[[Step], "subprocess.CompletedProcess[str]"]
+
+__all__ = ["Setup", "StepRunner", "run_steps", "setup_account"]
+
+
+def default_step_runner(step: Step) -> "subprocess.CompletedProcess[str]":
+    """Run one step for real, leaving sudo free to prompt on the terminal.
+
+    Args:
+        step: The step to run.
+
+    Returns:
+        The finished process.
+    """
+    return subprocess.run(
+        list(step.command()), input=step.stdin, text=True, check=False
+    )
+
+
+@dataclass(frozen=True)
+class Setup:
+    """The account chief ended up with, and what is left for the human.
+
+    Attributes:
+        mode: Whether the account was created or existed.
+        user: The account chief runs as.
+        home: Its home directory.
+        desktop: Whether chief needs its desktop open to run.
+        imessage: Whether chief will use iMessage.
+        manual: Notes on what the human must still do or know.
+    """
+
+    mode: str
+    user: str
+    home: Path
+    desktop: bool
+    imessage: bool
+    manual: tuple[str, ...]
+
+    def report(self) -> str:
+        """Render the facts install.sh needs.
+
+        Returns:
+            ``key=value`` lines.
+        """
+        return (
+            f"user={self.user}\ndesktop={'yes' if self.desktop else 'no'}\n"
+            f"imessage={'yes' if self.imessage else 'no'}\n"
+        )
+
+
+def run_steps(steps: tuple[Step, ...], io: WizardIO, execute: StepRunner) -> None:
+    """Run steps in order, stopping at the first that fails with no fallback.
+
+    Args:
+        steps: The steps to run.
+        io: Where progress goes.
+        execute: Runs each step.
+
+    Raises:
+        RuntimeError: A step without a fallback failed.
+    """
+    for step in steps:
+        io.say(f"  {step.description}")
+        result = execute(step)
+        if result.returncode == 0:
+            continue
+        failed = f"{shlex.join(step.command())} failed ({result.returncode})"
+        if step.fallback is None:
+            raise RuntimeError(failed)
+        io.say(f"  {failed}. Instead: {step.fallback}.")
+
+
+def setup_account(
+    *,
+    platform: str,
+    owner: str,
+    home: Path,
+    io: WizardIO,
+    interactive: bool,
+    tree: Path = DEFAULT_TREE,
+    report: Path | None = None,
+    execute: StepRunner = default_step_runner,
+    probe: Runner = default_runner,
+) -> Setup:
+    """Give chief its own account, or carry on with the one it has.
+
+    Args:
+        platform: ``sys.platform`` value.
+        owner: The installing owner's account name.
+        home: The owner's home directory.
+        io: The wizard's terminal surface.
+        interactive: Whether a human is at the terminal. If not, Linux gets the
+            defaults with no questions, and a Mac is refused.
+        tree: The chief checkout the account takes over.
+        report: Where to write the ``key=value`` facts for install.sh, if anywhere.
+        execute: Runs each step; replaceable in tests.
+        probe: Runs the commands that read the Mac's state; replaceable in tests.
+
+    Returns:
+        What the install ended up with.
+
+    Raises:
+        RuntimeError: The owner declined, no account could be used, or a step
+            failed; a half-built account is worse when silent.
+    """
+    # Resolved once: the overlap check and the account plan must name the same
+    # directory, and a symlinked checkout would hide its real ancestors.
+    tree = tree.resolve()
+    known = chief_account(record_path(platform))
+    recorded = known[0] if known else None
+    if recorded is not None and (reason := unusable_reason(recorded, owner)):
+        raise RuntimeError(f"chief can't keep the account it has: {reason}")
+    if interactive:
+        answers = ask(
+            io, platform=platform, owner=owner, home=home, tree=tree, recorded=recorded
+        )
+    else:
+        answers = _scripted_answers(platform, recorded)
+    needs_desktop = platform == "darwin" and (answers.browser or answers.imessage)
+    desktop = read_desktop(answers.user, probe) if needs_desktop else None
+    password = ask_password(io, answers, platform=platform, desktop=desktop)
+    plan = account_plan(
+        platform=platform,
+        owner=owner,
+        create=answers.choice == CREATE,
+        create_group=not _group_exists(DEFAULT_GROUP),
+        password=password,
+        user=answers.user,
+        tree=tree,
+        home=account_home(answers.user) if answers.choice == EXISTING else None,
+        take_tree=tree_owner(tree)[0] != answers.user,
+    )
+    with tempfile.TemporaryDirectory(prefix="chief-account.") as made:
+        scratch = Path(made)
+        # apt reads a package as its own user.
+        scratch.chmod(0o755)
+        return _build(
+            plan,
+            answers,
+            platform=platform,
+            owner=owner,
+            password=password,
+            desktop=desktop,
+            scratch=scratch,
+            io=io,
+            confirm=interactive,
+            report=report,
+            execute=execute,
+        )
+
+
+def _scripted_answers(platform: str, recorded: str | None) -> Answers:
+    if platform == "darwin":
+        raise RuntimeError(
+            "setting chief up on a Mac needs your answers and your password: run "
+            "the installer in a terminal, without --non-interactive"
+        )
+    if recorded is not None:
+        return Answers(EXISTING, user=recorded)
+    if account_exists(DEFAULT_USER):
+        raise RuntimeError(
+            f"this machine already has an account called {DEFAULT_USER}: run the "
+            "installer in a terminal to use it or to pick another name"
+        )
+    return Answers(CREATE)
+
+
+def _build(
+    plan: AccountPlan,
+    answers: Answers,
+    *,
+    platform: str,
+    owner: str,
+    password: str | None,
+    desktop: Desktop | None,
+    scratch: Path,
+    io: WizardIO,
+    confirm: bool,
+    report: Path | None,
+    execute: StepRunner,
+) -> Setup:
+    """Show every step, and on a yes run them and seal the account record."""
+    session = session_plan(
+        desktop=desktop, user=plan.user, owner=owner, password=password
+    )
+    browser, by_hand = (
+        browser_steps(platform, scratch) if answers.browser else ((), None)
+    )
+    record = scratch / "account"
+    seal = record_steps(platform, record)
+    rest = (
+        *plan.rest,
+        *grant_steps(group=plan.group, read=answers.read, write=answers.write),
+        *browser,
+        *session.steps,
+    )
+    _show((*plan.account, *seal, *rest), io)
+    if confirm and io.prompt("  run them? [Y/n]: ").strip().lower() in ("n", "no"):
+        raise RuntimeError(
+            "stopped, and nothing was changed. Chief always runs as its own account, "
+            "so it can't be installed without one"
+        )
+    run_steps(plan.account, io, execute)
+    # Sealed before anything else runs: a failure further on leaves a record that
+    # a second run, or an uninstall, can go by.
+    record.write_text(
+        f"mode={answers.choice}\nuser={plan.user}\nuid={_uid(plan.user)}\n"
+    )
+    run_steps(seal, io, execute)
+    run_steps(rest, io, execute)
+    setup = Setup(
+        mode=answers.choice,
+        user=plan.user,
+        home=plan.home,
+        desktop=desktop is not None,
+        imessage=answers.imessage,
+        manual=(
+            *((by_hand,) if by_hand else ()),
+            *(
+                (
+                    f"you are in the {plan.group} group now, which shells you have "
+                    "open don't know yet: log out and in to edit files chief makes",
+                )
+                if answers.write
+                else ()
+            ),
+            *session.manual,
+        ),
+    )
+    if report is not None:
+        # install.sh reads this rather than parsing stdout, which is busy
+        # carrying the prompts.
+        report.write_text(setup.report())
+    return setup
+
+
+def _show(steps: tuple[Step, ...], io: WizardIO) -> None:
+    io.say(f"About to run {len(steps)} steps, most of them with sudo:")
+    for step in steps:
+        io.say(f"    {shlex.join(step.command())}")
+        if step.stdin:
+            io.say("      (a password is passed on stdin, not shown)")
+
+
+def _uid(user: str) -> int:
+    try:
+        return pwd.getpwnam(user).pw_uid
+    except KeyError:
+        raise RuntimeError(f"the {user} account was not made: no such user") from None
+
+
+def _group_exists(group: str) -> bool:
+    try:
+        grp.getgrnam(group)
+    except KeyError:
+        return False
+    return True

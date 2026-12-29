@@ -1,14 +1,13 @@
-"""Which login-session mechanism this machine can support, and how to get it.
+"""How chief gets the desktop login that iMessage and a visible browser need.
 
-Messages only delivers into a real graphical session, and research settled that
-none can be manufactured headlessly from a root context. So the mechanism
-follows the machine's disk-encryption state: an unencrypted Mac takes the
-platform's supported automatic-login path, an encrypted one keeps a documented
-human step after every reboot, and Linux needs no session at all — lingering
-already covers it.
+Only a Mac needs one, and only when chief uses either. Nothing can open a
+desktop session from a script, so somebody logs in as chief once: at install
+time over Screen Sharing to this same Mac. After a reboot it depends on the
+disk. Not encrypted: macOS logs chief in by itself. Encrypted: whoever unlocks
+the disk picks chief there, which opens chief's desktop with that one password.
 
-Pure like :mod:`.account`: the plan is data, pinned by tests, printed by the
-installer before anything runs.
+Like :mod:`.account`, the plan is data: the installer prints it before
+anything runs.
 """
 
 from dataclasses import dataclass
@@ -17,32 +16,33 @@ from chief.install.account import Step
 from chief.install.units import Runner, default_runner
 
 AUTO_LOGIN = "auto-login"
-SCREEN_SHARING = "screen-sharing"
+DISK_UNLOCK = "disk-unlock"
 NO_SESSION = "none"
 
-_RECONNECT = (
-    "after every reboot: unlock the disk at the console as yourself, then",
-    "connect Screen Sharing to vnc://127.0.0.1 and log in as {user} — that",
-    "login is what creates the graphical session Messages delivers into",
-)
+LOGIN_WINDOW = "/Library/Preferences/com.apple.loginwindow"
+#: Exists when only some accounts may use Screen Sharing: its members.
+_SHARING_GROUP = "com.apple.access_screensharing"
 
 __all__ = [
     "AUTO_LOGIN",
+    "DISK_UNLOCK",
+    "LOGIN_WINDOW",
     "NO_SESSION",
-    "SCREEN_SHARING",
+    "Desktop",
     "SessionPlan",
     "disk_encrypted",
     "password_conflict",
+    "read_desktop",
     "session_plan",
 ]
 
 
 @dataclass(frozen=True)
 class SessionPlan:
-    """How chief gets a graphical session, and what stays on the human.
+    """How chief gets a desktop session, and what stays on the human.
 
     Attributes:
-        mechanism: ``auto-login``, ``screen-sharing`` or ``none``.
+        mechanism: ``auto-login``, ``disk-unlock`` or ``none``.
         steps: Commands the installer runs.
         manual: Notes on what the human must still do.
     """
@@ -50,6 +50,24 @@ class SessionPlan:
     mechanism: str
     steps: tuple[Step, ...]
     manual: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Desktop:
+    """What this Mac already has of what chief's desktop login needs.
+
+    Attributes:
+        encrypted: Whether the disk is; ``None`` when unknown.
+        sharing: Whether Screen Sharing is running.
+        sharing_restricted: Whether only listed accounts may use it.
+        logs_in_alone: Whether macOS already logs chief in, or already lets it
+            unlock the disk, whichever this disk calls for.
+    """
+
+    encrypted: bool | None
+    sharing: bool = False
+    sharing_restricted: bool = False
+    logs_in_alone: bool = False
 
 
 def disk_encrypted(platform: str, runner: Runner = default_runner) -> bool | None:
@@ -94,64 +112,82 @@ def password_conflict(login_password: str, apple_id_password: str) -> str | None
     return None
 
 
-def session_plan(
-    *,
-    platform: str,
-    encrypted: bool | None,
-    user: str,
-    password: str | None = None,
-) -> SessionPlan:
-    """Choose the session mechanism for this machine.
+def read_desktop(user: str, runner: Runner = default_runner) -> Desktop:
+    """Read what a Mac already has set up for chief's desktop login.
 
     Args:
-        platform: ``sys.platform`` value: ``"darwin"`` or ``"linux"``.
-        encrypted: Disk-encryption state; ``None`` (unknown) counts as encrypted.
         user: Chief's account name.
-        password: Chief's login password; required for automatic login.
+        runner: Runs the probe commands; replaceable in tests.
+
+    Returns:
+        The state as read.
+    """
+    encrypted = disk_encrypted("darwin", runner)
+    if encrypted is False:
+        auto = runner(["defaults", "read", LOGIN_WINDOW, "autoLoginUser"])
+        alone = auto.returncode == 0 and auto.stdout.strip() == user
+    else:
+        token = runner(["sysadminctl", "-secureTokenStatus", user])
+        # It reports on stderr.
+        alone = "ENABLED" in token.stdout + token.stderr
+    sharing = runner(["launchctl", "print", "system/com.apple.screensharing"])
+    group = runner(["dscl", ".", "-read", f"/Groups/{_SHARING_GROUP}"])
+    return Desktop(
+        encrypted=encrypted,
+        sharing=sharing.returncode == 0,
+        sharing_restricted=group.returncode == 0,
+        logs_in_alone=alone,
+    )
+
+
+def session_plan(
+    *, desktop: Desktop | None, user: str, owner: str, password: str | None = None
+) -> SessionPlan:
+    """Choose how chief's desktop comes up on this machine.
+
+    Args:
+        desktop: What the Mac has already; ``None`` when chief needs no desktop.
+        user: Chief's account name.
+        owner: The installing owner, an admin of this Mac.
+        password: Chief's login password; required to set up automatic login.
 
     Returns:
         The mechanism with its steps and human notes.
 
     Raises:
-        ValueError: The platform is unsupported, or automatic login is chosen
-            without a password.
+        ValueError: Automatic login is to be set up without a password.
     """
-    if platform not in ("darwin", "linux"):
-        raise ValueError(f"unsupported platform: {platform!r}")
-    if platform == "linux":
+    if desktop is None:
         return SessionPlan(NO_SESSION, (), ())
-    if encrypted is False:
-        if not password:
-            raise ValueError("automatic login needs chief's login password")
+    sharing = _sharing_steps(desktop, user)
+    if desktop.encrypted is False:
         return SessionPlan(
             AUTO_LOGIN,
+            (*sharing, *_auto_login_steps(desktop, user, password)),
             (
-                Step(
-                    f"log {user} in automatically at boot",
-                    (
-                        "sysadminctl",
-                        "-autologin",
-                        "set",
-                        "-userName",
-                        user,
-                        "-password",
-                        "-",
-                    ),
-                    run_as="root",
-                    stdin=f"{password}\n",
-                ),
-            ),
-            (
-                "automatic login breaks silently after OS updates — the boot",
-                "check reports it, and `chief status` shows the same state",
+                f"after a reboot macOS logs {user} in by itself; switch to your own "
+                "account from there. A macOS update can turn this off: "
+                "`chief status` says so",
             ),
         )
-    unknown = encrypted is None
     return SessionPlan(
-        SCREEN_SHARING,
+        DISK_UNLOCK,
+        (*sharing, *_disk_unlock_steps(desktop, user, owner)),
         (
+            f"after a reboot, pick {user} on the screen that unlocks the disk. Its "
+            "desktop opens and chief starts; then switch to your own account. If "
+            "you unlocked it as yourself, open Screen Sharing to vnc://127.0.0.1 "
+            f"and log in as {user}",
+        ),
+    )
+
+
+def _sharing_steps(desktop: Desktop, user: str) -> tuple[Step, ...]:
+    steps: list[Step] = []
+    if not desktop.sharing:
+        steps += [
             Step(
-                "allow screen sharing so you can open chief's session",
+                "allow screen sharing so you can open chief's desktop",
                 ("launchctl", "enable", "system/com.apple.screensharing"),
                 run_as="root",
             ),
@@ -159,19 +195,80 @@ def session_plan(
                 "start the screen-sharing service",
                 (
                     "launchctl",
-                    "load",
-                    "-w",
+                    "bootstrap",
+                    "system",
                     "/System/Library/LaunchDaemons/com.apple.screensharing.plist",
                 ),
                 run_as="root",
+                fallback="turn on Screen Sharing in System Settings > General > "
+                "Sharing",
             ),
+        ]
+    if desktop.sharing_restricted:
+        steps.append(
+            Step(
+                f"let {user} log in over screen sharing",
+                ("dseditgroup", "-o", "edit", "-a", user, "-t", "user", _SHARING_GROUP),
+                run_as="root",
+            )
+        )
+    return tuple(steps)
+
+
+def _auto_login_steps(
+    desktop: Desktop, user: str, password: str | None
+) -> tuple[Step, ...]:
+    if desktop.logs_in_alone:
+        return ()
+    if not password:
+        raise ValueError("automatic login needs chief's login password")
+    return (
+        Step(
+            f"log {user} in automatically at boot",
+            (
+                "sysadminctl",
+                "-autologin",
+                "set",
+                "-userName",
+                user,
+                "-password",
+                "-",
+            ),
+            run_as="root",
+            stdin=f"{password}\n",
         ),
-        (
-            *(
-                ("could not read the disk-encryption state — assuming encrypted",)
-                if unknown
-                else ()
+    )
+
+
+def _disk_unlock_steps(desktop: Desktop, user: str, owner: str) -> tuple[Step, ...]:
+    if desktop.logs_in_alone:
+        return ()
+    fallback = (
+        "after a reboot, unlock the disk as yourself, then open Screen Sharing to "
+        f"vnc://127.0.0.1 and log in as {user}"
+    )
+    return (
+        Step(
+            # macOS asks for both passwords itself: chief's installer never holds
+            # the owner's.
+            f"let {user} unlock the disk (macOS asks for {user}'s password and yours)",
+            (
+                "sysadminctl",
+                "-secureTokenOn",
+                user,
+                "-password",
+                "-",
+                "-adminUser",
+                owner,
+                "-adminPassword",
+                "-",
             ),
-            *(line.format(user=user) for line in _RECONNECT),
+            fallback=fallback,
+        ),
+        Step(
+            f"show {user} on the screen that unlocks the disk",
+            ("diskutil", "apfs", "updatePreboot", "/"),
+            run_as="root",
+            fallback=fallback,
         ),
     )
