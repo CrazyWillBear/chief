@@ -228,7 +228,7 @@ def build_squads(
 
     def card_changed(key: str) -> None:
         seen(key, {"type": "squads"})
-        statuses.changed(key)
+        statuses.cards_changed()
 
     core.cards.set_placer(place, tell, card_changed)
     stops = SquadStops(squads, core.manager, tell, wake, core.budget, alert)

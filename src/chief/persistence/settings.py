@@ -194,9 +194,7 @@ class SessionSettings:
         Returns:
             The error text, or None for no error or no session row.
         """
-        async with self._factory() as db:
-            row = await db.get(SessionRow, thread_key)
-            return row.error if row else None
+        return await self._row_value(thread_key, SessionRow.error)
 
     async def mark_turn_ended(self, thread_key: str, at: datetime) -> None:
         """Start a thread's idle timer over: a turn just ended.

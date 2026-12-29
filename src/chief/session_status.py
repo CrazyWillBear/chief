@@ -6,6 +6,8 @@ a page never has to guess it.
 """
 
 import asyncio
+import logging
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -26,6 +28,8 @@ IDLE = "idle"
 REASON_MAX = 100
 
 Status = tuple[str, str]
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -109,19 +113,40 @@ class SessionStatuses:
         self._last: dict[str, Status] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._pending: set[asyncio.Task[None]] = set()
+        # Bumped when a chat is forgotten: an update asked for before that is dropped.
+        self._forgets: defaultdict[str, int] = defaultdict(int)
+        self._closed = False
 
     def changed(self, thread: str) -> None:
         """Re-check a chat from a sync callback; the update runs as a task."""
-        self._spawn(self.refresh(thread))
+        self._spawn(self._refresh(thread, self._forgets[thread]))
 
     def squads_changed(self) -> None:
         """Re-check the chats a squad change can move, from a sync callback."""
         self._spawn(self.refresh_squads())
 
+    def cards_changed(self) -> None:
+        """Re-check the chats a card change can move, from a sync callback."""
+        self._spawn(self.refresh_cards())
+
     def _spawn(self, update: Coroutine[Any, Any, None]) -> None:
-        task = asyncio.get_running_loop().create_task(update)
+        if self._closed:
+            update.close()
+            return
+        task = asyncio.get_running_loop().create_task(self._logged(update))
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
+
+    async def _logged(self, update: Coroutine[Any, Any, None]) -> None:
+        try:
+            await update
+        except Exception:
+            logger.exception("failed to update a chat's status")
+
+    async def aclose(self) -> None:
+        """Refuse new updates, and wait for the ones already started."""
+        self._closed = True
+        await asyncio.gather(*self._pending)
 
     async def turn_started(self, thread: str) -> None:
         """A turn is starting: the chat's last error goes, so it shows as working."""
@@ -132,6 +157,17 @@ class SessionStatuses:
         """A turn ended; a failed one keeps its text as the chat's error."""
         if failed:
             await self._set_error(thread, text)
+            await self.refresh(thread)
+
+    async def refresh_cards(self) -> None:
+        """Re-check every chat a card can move.
+
+        The asker, where it shows now, and where it showed before (a chat already
+        pushed, which may have gone clear).
+        """
+        board = await self._read_board()
+        shown = {c.thread_key for c in board.cards} | {c.shown_in for c in board.cards}
+        for thread in {*self._last, *shown}:
             await self.refresh(thread)
 
     async def refresh_squads(self) -> None:
@@ -147,13 +183,18 @@ class SessionStatuses:
 
     async def refresh(self, thread: str) -> None:
         """Compute a chat's status now, and push it if it differs from the last."""
+        await self._refresh(thread, self._forgets[thread])
+
+    async def _refresh(self, thread: str, as_of: int) -> None:
         # Held across the reads, so an update that starts later always reads the
         # newer state and is pushed after this one.
         async with self._locks.setdefault(thread, asyncio.Lock()):
             status = status_of(
                 thread, await self._read_board(), await self._error_of(thread)
             )
-            if status == self._last.get(thread):
+            # Checked after the reads, with no await before the push: a chat deleted
+            # meanwhile is not pushed again.
+            if as_of != self._forgets[thread] or status == self._last.get(thread):
                 return
             self._last[thread] = status
             self._emit(
@@ -178,5 +219,7 @@ class SessionStatuses:
         return {t: status_of(t, board, e) for t, e in errors.items()}
 
     def forget(self, thread: str) -> None:
-        """Drop a deleted chat's last status, so it is pushed again if it returns."""
+        """Drop a deleted chat's status and lock; it is pushed again if it returns."""
+        self._forgets[thread] += 1
         self._last.pop(thread, None)
+        self._locks.pop(thread, None)

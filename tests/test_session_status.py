@@ -3,6 +3,8 @@
 import asyncio
 from typing import Any
 
+import pytest
+
 from chief.approvals import Card
 from chief.persistence.squads import Squad
 from chief.session_status import (
@@ -235,3 +237,78 @@ async def test_a_failed_turn_keeps_its_error_until_the_next_turn_starts() -> Non
         (ERROR, "error: boom"),
         (IDLE, ""),
     ]
+
+
+async def test_a_card_shown_in_another_chat_pushes_that_chat_as_needs_you() -> None:
+    statuses, recorder = _statuses(_board(cards=[_card(MEMBER, shown_in=LEAD)]))
+    await statuses.refresh_cards()
+    assert (LEAD, NEEDS_YOU) in [(f["thread"], f["status"]) for f in recorder.frames]
+
+
+async def test_a_card_that_closes_clears_the_chat_it_was_shown_in() -> None:
+    boards = [_board(cards=[_card(MEMBER, shown_in=LEAD)])]
+
+    async def read() -> Board:
+        return boards[-1]
+
+    async def error_of(_thread: str) -> None:
+        return None
+
+    recorder = _Recorder()
+    statuses = SessionStatuses(read, error_of, _set_error, recorder)
+    await statuses.refresh_cards()
+    boards.append(_board())
+    await statuses.refresh_cards()
+    lead = [f["status"] for f in recorder.frames if f["thread"] == LEAD]
+    assert lead == [NEEDS_YOU, IDLE]
+
+
+async def test_a_status_read_while_its_chat_is_deleted_is_not_pushed() -> None:
+    entered, gate = asyncio.Event(), asyncio.Event()
+
+    async def read() -> Board:
+        entered.set()
+        await gate.wait()
+        return _board(busy=frozenset({"web:a"}))
+
+    async def error_of(_thread: str) -> None:
+        return None
+
+    recorder = _Recorder()
+    statuses = SessionStatuses(read, error_of, _set_error, recorder)
+    update = asyncio.create_task(statuses.refresh("web:a"))
+    await entered.wait()
+    statuses.forget("web:a")
+    gate.set()
+    await update
+    assert recorder.frames == []
+
+
+async def test_aclose_waits_for_the_updates_already_pending() -> None:
+    statuses, recorder = _statuses(_board(busy=frozenset({"web:a"})))
+    statuses.changed("web:a")
+    await statuses.aclose()
+    assert [f["status"] for f in recorder.frames] == [WORKING]
+
+
+async def test_aclose_refuses_updates_started_after_it() -> None:
+    statuses, recorder = _statuses(_board(busy=frozenset({"web:a"})))
+    await statuses.aclose()
+    statuses.changed("web:a")
+    await statuses.aclose()
+    assert recorder.frames == []
+
+
+async def test_a_failed_update_is_logged_and_does_not_stop_the_close(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def read() -> Board:
+        raise RuntimeError("the database is gone")
+
+    async def error_of(_thread: str) -> None:
+        return None
+
+    statuses = SessionStatuses(read, error_of, _set_error, _Recorder())
+    statuses.changed("web:a")
+    await statuses.aclose()
+    assert "the database is gone" in caplog.text

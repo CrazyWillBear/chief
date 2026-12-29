@@ -110,7 +110,8 @@ def build_web_app(
     async def sessions(request: Request) -> Response:
         rows = await manager.list_sessions()
         leaders = await manager.squads.leaders()
-        now = await statuses.listing({str(r["thread"]): r["error"] for r in rows})
+        errors = {str(r["thread"]): r.pop("error") for r in rows}
+        now = await statuses.listing(errors)
         for row in rows:
             row["status"], row["reason"] = now[str(row["thread"])]
             # Set for a squad's member, which the owner can only read.
