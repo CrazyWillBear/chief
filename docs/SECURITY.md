@@ -53,10 +53,11 @@ mentions all); the rest read the same post as `peer`.
   the session as before, and with auto mode off every undecided call still raises a card.
 - **The judge never sees the leader's or proxy's chat**, only what it sent this session:
   one chat may direct many squads, and words meant for one must not pass as approval for another.
-- **Only the owner verifies.** `/session verify` (or the squad menu) makes a session's
+- **Only the owner verifies.** `/session verify` (or the chat's menu) makes a session's
   messages `lead` to every session it writes to. Only a session on the owner's own
   surfaces (`policy.owner_audience`) can be verified, and verifying also guards it: an
-  unguard is refused while it is verified (`agent.manager.set_verified`).
+  unguard is refused while it is verified (`agent.manager.set_verified`). Main and the
+  owner's own iMessage thread start verified (`persistence.settings.start_owner_threads`).
 - **Only the owner makes a proxy.** Agents can change one with the `session` and `squad`
   tools, which core allows outright, so the tools raise the owner's card themselves
   (`SquadProxies.ask_proxy`): no approved list, `"*"` or hook skips it. The one exception
