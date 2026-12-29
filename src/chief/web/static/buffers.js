@@ -219,7 +219,7 @@ const threadTaken = (tk) => takenThreads().includes(tk);
 el("newbuf").onclick = () => {
   if (!sessionOf(DRAFT))
     state.sessions.unshift({thread: DRAFT, channel: "web", model: null, draft: true});
-  switchTo(DRAFT);
+  switchTo(DRAFT); closeDrawer();  /* which a switch leaves open while the page loads */
 };
 
 /* the first message names a new chat; returns the thread it is sent to */

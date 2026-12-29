@@ -570,6 +570,46 @@ async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
     await expect(through).not_to_be_visible()
 
 
+async def test_a_proxy_chosen_while_another_is_saving_is_kept(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    """A chat's settings save each choice at once; an earlier save's end shows nothing
+    of its own, and a refused one goes back to what the server holds."""
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    page = await signed_in(browser, base_url)
+    saves = {to: asyncio.Event() for to in ("web:main", "web:alpha")}
+
+    async def hold(route: Route) -> None:
+        if route.request.method != "POST":
+            return await route.continue_()
+        chosen = json.loads(route.request.post_data or "{}")["proxy"]
+        if (save := saves.get(chosen)) is None:
+            return await route.fulfill(status=409, body="not now")
+        await save.wait()
+        await route.continue_()
+
+    await page.route(lambda url: "/proxy" in url, hold)
+    await _row(page, "beta").locator(".open").click()
+    await page.locator("#policy-btn").click()
+    through = page.locator("#proxy")
+    await through.select_option("web:main")
+    await through.select_option("web:alpha")
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        saves["web:main"].set()
+    # A round trip of the page's own, so what the first save started has ended.
+    await page.evaluate("() => getJSON('/proxy?thread=web:beta')")
+    await expect(through).to_have_value("web:alpha")
+    async with page.expect_response(lambda r: "/proxy?" in r.url):
+        saves["web:alpha"].set()
+    await expect(through).to_have_value("web:alpha")
+    assert await _squads(app).proxies() == {"web:beta": "web:alpha"}
+
+    await through.select_option("")
+    await expect(page.locator("#toast")).to_contain_text("Settings not saved: not now")
+    await expect(through).to_have_value("web:alpha")
+
+
 async def test_a_temporary_session_needs_a_job_and_then_shows_as_finished(
     live: tuple[App, str], browser: Browser
 ) -> None:
@@ -1154,6 +1194,38 @@ async def test_a_proxy_saved_late_leaves_the_next_squads_page_alone(
     await expect(proxy).to_have_value("")
 
 
+async def test_a_proxy_picked_on_the_page_is_kept_until_the_squads_leader_changes(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = await _hold_posts(page, "/proxy")
+    proxy = page.locator("#sp-proxy")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await proxy.select_option("web:main")
+    await page.locator("#sp-proxy-form button").click()
+    await asyncio.wait_for(saving.wait(), 5)
+
+    await proxy.select_option("web:gamma")
+    async with page.expect_response(lambda r: "/proxy?" in r.url):
+        save.set()
+    await page.evaluate("() => getJSON('/proxy?thread=web:beta')")
+    await expect(proxy).to_be_visible()
+    await expect(proxy).to_have_value("web:gamma")
+    assert await _squads(app).proxies() == {"web:beta": "web:main"}
+
+    reply = await page.request.post(
+        f"{base_url}/squads/leader", data={"squad": "crew", "session": "alpha"}
+    )
+    assert reply.ok
+    await expect(page.locator("#model")).to_have_text("Led by alpha")
+    await expect(proxy).to_be_visible()
+    await expect(proxy).to_have_value("")
+
+
 @pytest.mark.parametrize("reopened", ["crew", "docs"])
 async def test_a_task_saved_late_leaves_the_dialog_opened_since_alone(
     live: tuple[App, str], browser: Browser, provider: FakeProvider, reopened: str
@@ -1286,24 +1358,48 @@ async def test_a_squad_change_made_while_a_chats_stream_opens_still_shows(
     await expect(page.locator("#finishedonly")).to_be_visible()
 
 
+async def _hold_sessions(page: Page) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold the answers to the page's reads of its chats. The first event is set once
+    one is made, and setting the second lets them go."""
+    made, release = asyncio.Event(), asyncio.Event()
+
+    async def hold(route: Route) -> None:
+        response = await route.fetch()
+        made.set()
+        await release.wait()
+        await route.fulfill(response=response)
+
+    await page.route(lambda url: url.endswith("/sessions"), hold)
+    return made, release
+
+
 async def test_the_page_loading_leaves_a_drawer_the_owner_opened(
     live: tuple[App, str], browser: Browser
 ) -> None:
     _, base_url = live
     page = await browser.new_page(viewport={"width": 390, "height": 500})
-    loading = asyncio.Event()
-
-    async def hold(route: Route) -> None:
-        await loading.wait()
-        await route.continue_()
-
-    await page.route(lambda url: url.endswith("/sessions"), hold)
+    _, load = await _hold_sessions(page)
     await login(page, base_url)
     await page.locator("#menu").click()
     await expect(page.locator("#buffers")).to_be_visible()
-    loading.set()
+    load.set()
     await expect(page.locator("#conn-label")).to_have_text("Connected")
     await expect(page.locator("body")).to_have_class("drawer")
+
+
+async def test_a_new_chat_begun_while_the_page_loads_closes_the_drawer(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    _, base_url = live
+    page = await browser.new_page(viewport={"width": 390, "height": 500})
+    _, load = await _hold_sessions(page)
+    await login(page, base_url)
+    await page.locator("#menu").click()
+    await page.locator("#newbuf").click()
+    await expect(page.locator("body")).not_to_have_class("drawer")
+    load.set()
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await expect(page.locator("#title")).to_have_text("New chat")
 
 
 async def test_a_save_on_the_squad_page_shows_the_reply(
@@ -1450,20 +1546,38 @@ async def test_a_pin_made_while_the_sidebar_reloads_is_kept(
     await _seed(app, "web:alpha")
     page = await signed_in(browser, base_url)
     await expect(page.locator("#conn-label")).to_have_text("Connected")
-    read, release = asyncio.Event(), asyncio.Event()
-
-    async def answer_late(route: Route) -> None:
-        response = await route.fetch()
-        read.set()
-        await release.wait()
-        await route.fulfill(response=response)
-
-    await page.route(lambda url: url.endswith("/sessions"), answer_late)
+    made, release = await _hold_sessions(page)
     await page.evaluate("() => { window.reloaded = loadSessions(); }")
-    await asyncio.wait_for(read.wait(), 5)
+    await asyncio.wait_for(made.wait(), 5)
     await page.get_by_role("button", name="Pin alpha", exact=True).click()
     unpin = page.get_by_role("button", name="Unpin alpha", exact=True)
     await expect(unpin).to_have_count(1)
     release.set()
     await page.evaluate("() => window.reloaded")
     await expect(unpin).to_have_count(1)
+
+
+async def test_a_reply_that_arrives_while_the_sidebar_reloads_is_kept(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """The reload's answer was made before the reply, so its order is the old one."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    provider.route("PING", [text_turn("the answer")])
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    first = page.locator("#buflist li").first
+    await expect(first).not_to_contain_text("alpha")
+    made, release = await _hold_sessions(page)
+    await page.evaluate("() => { window.reloaded = loadSessions(); }")
+    await asyncio.wait_for(made.wait(), 5)
+    reply = await page.request.post(
+        f"{base_url}/send", data={"thread": "web:alpha", "text": "PING"}
+    )
+    assert reply.ok
+    await expect(first).to_contain_text("the answer")
+    release.set()
+    await page.evaluate("() => window.reloaded")
+    await expect(first).to_contain_text("alpha")
+    await expect(first).to_contain_text("the answer")
+    await expect(first).to_have_class(re.compile("unread"))
