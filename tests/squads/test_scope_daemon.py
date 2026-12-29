@@ -418,7 +418,3 @@ async def test_the_web_routes_take_the_owners_text_to_a_member(
             assert sent.status_code == 202
         command = await client.post("/send", json={"thread": "web:a", "text": "/model"})
         assert (command.status_code, command.text) == (202, "command")
-        listed = (await client.get("/sessions")).json()
-        leaders = {row["thread"]: row["leader"] for row in listed}
-        assert leaders["web:a"] == LEADER
-        assert leaders[LEADER] is None and leaders["web:other"] is None

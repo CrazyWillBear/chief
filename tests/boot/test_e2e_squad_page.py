@@ -247,7 +247,7 @@ async def test_a_second_card_arriving_live_keeps_a_note_being_typed(
     )
     provider.route("Your role:", [text_turn("ok")] * 10)
 
-    # A member's chat takes no typed messages, so its turn is started directly.
+    # A second card needs a second turn; a leader's chat queues it behind the first.
     await app.dispatcher.handle(Message("web", SYSTEM, "web:alpha", "PING-SECOND"))
 
     await expect(page.locator("#sp-cards .approval")).to_have_count(2)
@@ -363,7 +363,7 @@ async def test_each_waiting_card_fills_the_box_with_its_link_below(
     )
     provider.route("Your role:", [text_turn("ok")] * 10)
 
-    # A member's chat takes no typed messages, so its turn is started directly.
+    # A second card needs a second turn; a leader's chat queues it behind the first.
     await app.dispatcher.handle(Message("web", SYSTEM, "web:alpha", "PING-SECOND"))
 
     await expect(page.locator("#sp-cards .approval")).to_have_count(2)
