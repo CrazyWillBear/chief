@@ -1,0 +1,229 @@
+"""The task board's rules: one case per rule, over a plain board and squad."""
+
+from typing import Any
+
+import pytest
+
+from chief.persistence.squads import Squad
+from chief.persistence.tasks import SquadTask
+from chief.squads.task_rules import TaskChange, changed, live, settle
+from chief.squads.text import SquadError
+
+LEAD = "web:lead"
+A = "web:a"
+B = "web:b"
+
+
+@pytest.fixture
+def squad() -> Squad:
+    return Squad(
+        id=1,
+        name="site",
+        leader=LEAD,
+        leader_made=False,
+        key="1@x",
+        members={A: False, B: False},
+    )
+
+
+def board(*tasks: SquadTask) -> dict[int, SquadTask]:
+    return {task.number: task for task in tasks}
+
+
+def task(number: int, **fields: Any) -> SquadTask:
+    return SquadTask(number=number, name=f"t{number}", **fields)
+
+
+def test_the_owner_creates_the_next_number_as_todo(squad: Squad) -> None:
+    after = changed(squad, board(task(1)), None, TaskChange(name="build"), None)
+
+    assert after[2] == SquadTask(number=2, name="build", status="todo")
+
+
+def test_a_new_task_with_an_unfinished_dependency_starts_waiting(squad: Squad) -> None:
+    tasks = board(task(1, status="in_progress"))
+
+    after = changed(squad, tasks, None, TaskChange(name="ship", depends_on=(1,)), None)
+
+    assert (after[2].status, after[2].depends_on) == ("waiting", (1,))
+
+
+def test_finishing_the_last_dependency_makes_a_waiting_task_ready(squad: Squad) -> None:
+    tasks = board(task(1, status="todo"), task(2, status="waiting", depends_on=(1,)))
+
+    after = changed(squad, tasks, 1, TaskChange(status="done", result="ok"), None)
+
+    assert after[2].status == "todo"
+
+
+def test_a_cancelled_dependency_keeps_its_dependents_waiting(squad: Squad) -> None:
+    tasks = board(task(1, status="todo"), task(2, status="todo", depends_on=(1,)))
+
+    after = changed(squad, tasks, 1, TaskChange(status="cancelled"), None)
+
+    assert after[2].status == "waiting"
+
+
+def test_settle_waits_an_in_progress_task_with_new_dependencies() -> None:
+    tasks = board(task(1), task(2, status="in_progress", depends_on=(1,)))
+
+    assert settle(tasks)[2].status == "waiting"
+
+
+def test_nobody_can_set_waiting_by_hand(squad: Squad) -> None:
+    with pytest.raises(SquadError, match="only code sets waiting"):
+        changed(squad, board(task(1)), 1, TaskChange(status="waiting"), None)
+
+
+def test_an_unknown_status_is_refused(squad: Squad) -> None:
+    with pytest.raises(SquadError, match="unknown status"):
+        changed(squad, board(task(1)), 1, TaskChange(status="review"), None)
+
+
+def test_a_waiting_task_cannot_start_and_the_error_names_its_dependencies(
+    squad: Squad,
+) -> None:
+    tasks = board(task(1, status="todo"), task(2, status="waiting", depends_on=(1,)))
+
+    with pytest.raises(SquadError, match="#1"):
+        changed(squad, tasks, 2, TaskChange(status="in_progress"), None)
+
+
+def test_a_dependency_cycle_is_refused(squad: Squad) -> None:
+    tasks = board(task(1, depends_on=(2,)), task(2))
+
+    with pytest.raises(SquadError, match="cycle"):
+        changed(squad, tasks, 2, TaskChange(depends_on=(1,)), None)
+
+
+def test_a_task_that_depends_on_itself_is_refused(squad: Squad) -> None:
+    with pytest.raises(SquadError, match="cycle"):
+        changed(squad, board(task(1)), 1, TaskChange(depends_on=(1,)), None)
+
+
+def test_an_unknown_dependency_is_refused(squad: Squad) -> None:
+    with pytest.raises(SquadError, match="no task #9"):
+        changed(
+            squad, board(task(1)), None, TaskChange(name="x", depends_on=(9,)), None
+        )
+
+
+def test_an_assignee_outside_the_squad_is_refused(squad: Squad) -> None:
+    with pytest.raises(SquadError, match="not in squad site"):
+        changed(squad, board(task(1)), 1, TaskChange(assignees=("zed",)), None)
+
+
+def test_the_leader_cannot_be_assigned(squad: Squad) -> None:
+    with pytest.raises(SquadError, match="leads the squad"):
+        changed(squad, board(task(1)), 1, TaskChange(assignees=("lead",)), None)
+
+
+def test_assignees_resolve_from_short_names(squad: Squad) -> None:
+    after = changed(squad, board(task(1)), 1, TaskChange(assignees=("a",)), None)
+
+    assert after[1].assignees == (A,)
+
+
+def test_a_member_cannot_create(squad: Squad) -> None:
+    with pytest.raises(SquadError, match="can't create|only the leader"):
+        changed(squad, board(task(1)), None, TaskChange(name="x"), A)
+
+
+def test_a_member_cannot_touch_a_task_assigned_to_another(squad: Squad) -> None:
+    tasks = board(task(1, status="todo", assignees=(B,)))
+
+    with pytest.raises(SquadError, match="isn't assigned to you"):
+        changed(squad, tasks, 1, TaskChange(status="in_progress"), A)
+
+
+def test_a_member_changes_only_status_and_result(squad: Squad) -> None:
+    tasks = board(task(1, status="todo", assignees=(A,)))
+
+    with pytest.raises(SquadError, match="only change a task's status and result"):
+        changed(squad, tasks, 1, TaskChange(name="renamed"), A)
+
+
+def test_a_member_sets_only_in_progress_or_done(squad: Squad) -> None:
+    tasks = board(task(1, status="in_progress", assignees=(A,)))
+
+    with pytest.raises(SquadError, match="in_progress or done"):
+        changed(squad, tasks, 1, TaskChange(status="todo"), A)
+
+
+def test_a_member_finishes_its_task_with_a_result(squad: Squad) -> None:
+    tasks = board(task(1, status="in_progress", assignees=(A,)))
+
+    after = changed(squad, tasks, 1, TaskChange(status="done", result="shipped"), A)
+
+    assert (after[1].status, after[1].result) == ("done", "shipped")
+
+
+def test_a_member_cannot_finish_without_a_result(squad: Squad) -> None:
+    tasks = board(task(1, status="in_progress", assignees=(A,)))
+
+    with pytest.raises(SquadError, match="result"):
+        changed(squad, tasks, 1, TaskChange(status="done"), A)
+
+
+def test_a_member_marking_its_done_task_done_changes_nothing(squad: Squad) -> None:
+    tasks = board(task(1, status="done", result="x", assignees=(A,)))
+
+    assert changed(squad, tasks, 1, TaskChange(status="done"), A) == tasks
+
+
+def test_a_member_cannot_reopen_a_closed_task(squad: Squad) -> None:
+    tasks = board(task(1, status="cancelled", assignees=(A,)))
+
+    with pytest.raises(SquadError, match="only the leader can reopen"):
+        changed(squad, tasks, 1, TaskChange(status="in_progress"), A)
+
+
+def test_the_leader_can_mark_a_stopped_members_task_done(squad: Squad) -> None:
+    tasks = board(
+        task(1, status="in_progress", assignees=(A,)),
+        task(2, status="waiting", depends_on=(1,)),
+    )
+
+    after = changed(squad, tasks, 1, TaskChange(status="done", result="by hand"), LEAD)
+
+    assert (after[1].status, after[2].status) == ("done", "todo")
+
+
+def test_the_owner_can_reopen_a_cancelled_task(squad: Squad) -> None:
+    after = changed(
+        squad, board(task(1, status="cancelled")), 1, TaskChange(status="todo"), None
+    )
+
+    assert after[1].status == "todo"
+
+
+def test_an_outsider_cannot_act(squad: Squad) -> None:
+    with pytest.raises(SquadError, match="not in squad site"):
+        changed(squad, board(task(1)), 1, TaskChange(status="done"), "web:zed")
+
+
+def test_a_name_is_collapsed_and_checked(squad: Squad) -> None:
+    after = changed(squad, board(), None, TaskChange(name="  build \n it  "), None)
+
+    assert after[1].name == "build it"
+    with pytest.raises(SquadError, match="needs a name"):
+        changed(squad, board(), None, TaskChange(name="   "), None)
+    with pytest.raises(SquadError, match="200"):
+        changed(squad, board(), None, TaskChange(name="x" * 201), None)
+
+
+def test_a_description_and_a_result_have_length_limits(squad: Squad) -> None:
+    with pytest.raises(SquadError, match="description"):
+        changed(
+            squad, board(), None, TaskChange(name="x", description="d" * 8001), None
+        )
+    tasks = board(task(1, status="in_progress", assignees=(A,)))
+    with pytest.raises(SquadError, match="result"):
+        changed(squad, tasks, 1, TaskChange(status="done", result="r" * 2001), A)
+
+
+def test_live_is_the_assignees_of_a_ready_task_only() -> None:
+    assert live(task(1, status="todo", assignees=(A,))) == {A}
+    assert live(task(1, status="in_progress", assignees=(A,))) == {A}
+    assert live(task(1, status="waiting", assignees=(A,))) == set()
+    assert live(task(1, status="done", assignees=(A,))) == set()

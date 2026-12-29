@@ -131,6 +131,9 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `stream.channel_defaults.<channel>` | `stream_channel_defaults` | `dict[str,StreamPolicy]` | `{imessage,web: rich}` | — |
 | `subagents.max_concurrent` | `subagents_max_concurrent` | positive `int` | `6` | — |
 | `subagents.idle_timeout_s` | `subagents_idle_timeout_s` | positive `int` | `1800` | — |
+| `squads.max_members` | `squads_max_members` | positive `int` | `6` | — |
+| `squads.max_concurrent` | `squads_max_concurrent` | positive `int` | `6` | — |
+| `squads.max_subagents` | `squads_max_subagents` | positive `int` | `6` | — |
 | `tool_profiles.<n>` | `tool_profiles` | `dict[str,ToolProfile]`: `{allow: [glob], deny: [glob]}` | `{}` | — |
 | `peers.loop_warn_count` | `peers_loop_warn_count` | positive `int` | `8` | — |
 | `peers.loop_window_s` | `peers_loop_window_s` | positive `int` | `600` | — |
@@ -314,6 +317,11 @@ Notes on specific keys:
   default (`chief.policy.resolve`). It governs the **live stream only** — a bad
   `results` mode is refused at boot; `/history` always renders the full
   transcript regardless of policy.
+- **`squads.*` caps a squad.** `max_members` is how many members a squad takes
+  before an agent's add raises a card for the owner; the owner's own adds are not
+  capped. `max_concurrent` caps member turns, apart from `max_concurrent_sessions`.
+  `max_subagents` is the members' own pool for subagents, and one member holds at
+  most 3 of it.
 
 ### The owner_handles coercion trap
 
@@ -387,7 +395,8 @@ chief is two directories:
   `config.default.yaml` and these docs.
 - **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
   0700). It holds everything that makes this install itself: `config.yaml`,
-  `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `packages/` (one
+  `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `worktrees/<squad>/<name>`
+  (a squad member's git worktree, kept out of the instance history), `packages/` (one
   Python environment per package that has dependencies).
 
 Every `chief` process moves into the instance dir as it starts
@@ -398,8 +407,11 @@ point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 `skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
 and `core-agents/`, and each installed bundled package's `classifiers/`: where a
-file is missing, or is still an unedited older version of its source's. `core-sessions/` is not boot-seeded: it is read when a new
-iMessage thread is created (see `sessions/<thread>/` under `data/`).
+file is missing, or is still an unedited older version of its source's. A core file
+listed in `_RETIRED` in `home.py` (the `swarm` skill, now `squads`) is removed when it
+is still an unedited copy; an edited one is kept, and the owner is told once. Any other
+core file no longer shipped stays. `core-sessions/` is not boot-seeded: it is read when
+a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 
 ### `data/` — all daemon-written
 
@@ -410,6 +422,7 @@ iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
 | `chief.db`, `inflight_turns.json` | links into `state/`, so a reverted update still finds its data. Chief never reads them; boot moves an older release's real files into `state/` once |
 | `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `model` and `effort` (`/effort`) overrides and its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees), and `pinned: true` keeps the chat at the top of the web sidebar (display only). Hand edits are read on the thread's first use after a restart, since the session reads them when it is created; a bad file, or one over 8000 chars, is ignored and the owner is told once. The daemon rereads the file when its mtime or size changes, so its own writes keep a hand edit rather than revert it. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. The sandboxed shell cannot write either file (`data/sessions/` is read-only to it). An agent file-tool write to either file is on the safety floor: always an owner-only approval card, which no saved rule, auto mode or approval hook can clear. The owner is told once about a bad or oversize file. A new iMessage thread's `Instructions.md` is seeded when its row is created, from `core-sessions/imessage/Instructions.md` (the plain-text style note, which the owner may edit per thread); an existing file is never overwritten, a deleted one is not re-created, and threads that already existed are not seeded. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row. A symlinked thread folder is never followed: its files are ignored (defaults apply, owner told once), and deleting the thread unlinks the link, leaving its target alone |
+| `squads/<squad key>/` | a squad's shared files, kept when the squad is deleted; tracked by the instance history, so `/rollback` covers them |
 | `chief.sock` | unix socket for `chief-cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |

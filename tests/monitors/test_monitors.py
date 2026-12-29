@@ -418,3 +418,11 @@ async def test_a_monitor_can_wake_another_session_on_its_own_channel(
         assert refused == error
         assert await rig.store.channel(target) is None
     assert await rig.hears("urgent") == ["web:errands"]
+
+
+async def test_a_sessions_monitors_are_deleted_with_its_wakes(rig: Rig) -> None:
+    for thread in ("web:job", "web:job", "web:other"):
+        await rig.add(URGENT, thread)
+    await rig.service.delete_waking("web:job")
+    rows = await rig.service.list_monitors()
+    assert [row.wake_thread for row in rows] == ["web:other"]

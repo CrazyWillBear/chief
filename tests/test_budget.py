@@ -4,11 +4,12 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
 from chief.agent.turn_budget import BUDGET_STOP_TEXT
-from chief.budget import Budget, BudgetState, BudgetStatus
+from chief.budget import Budget, BudgetState, BudgetStatus, SquadSpend
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SpendRow
 from chief.persistence.store import MessageStore
@@ -178,3 +179,60 @@ async def test_a_turn_stops_calling_tools_once_it_spends_the_rest(
     assert len(provider.calls) == 2
     assert result.text == BUDGET_STOP_TEXT  # never an empty reply
     assert result.notice is not None and "exhausted" in result.notice
+
+
+async def count_rows(engine: AsyncEngine) -> int:
+    async with make_session_factory(engine)() as db:
+        return await db.scalar(select(func.count()).select_from(SpendRow)) or 0
+
+
+async def test_a_squad_charge_is_tagged_and_summed_over_all_time(
+    engine: AsyncEngine,
+) -> None:
+    budget = make_budget(engine, cap=0.0)
+    await budget.record("web:a", 0.5, "1@x")
+    await budget.record("web:b", 0.25, "1@x")
+    await budget.record("web:c", 9.0, "2@y")
+    assert await budget.squad_spend("1@x") == SquadSpend(0.75, uncosted=False)
+
+
+async def test_a_zero_cost_squad_charge_is_kept_and_marks_uncosted(
+    engine: AsyncEngine,
+) -> None:
+    budget = make_budget(engine, cap=0.0)
+    await budget.record("web:a", 0.5, "1@x")
+    await budget.record("web:a", 0.0, "1@x")
+    assert await budget.squad_spend("1@x") == SquadSpend(0.5, uncosted=True)
+
+
+async def test_a_zero_cost_charge_with_no_squad_is_dropped(
+    engine: AsyncEngine,
+) -> None:
+    budget = make_budget(engine, cap=0.0)
+    await budget.record("web:a", 0.0)
+    assert await count_rows(engine) == 0
+
+
+async def test_the_squad_callback_fires_after_a_costed_squad_charge_commits(
+    engine: AsyncEngine,
+) -> None:
+    budget = make_budget(engine, cap=0.0)
+    seen: list[tuple[str, float]] = []
+
+    async def on_spend(squad: str) -> None:
+        # The row is already committed, so the total includes this charge.
+        seen.append((squad, (await budget.squad_spend(squad)).spent))
+
+    budget.set_on_squad_spend(on_spend)
+    await budget.record("web:a", 0.5, "1@x")
+    await budget.record("web:a", 0.0, "1@x")
+    await budget.record("web:a", 0.5)
+    assert seen == [("1@x", 0.5)]
+
+
+async def test_squad_charges_still_count_toward_the_monthly_status(
+    engine: AsyncEngine,
+) -> None:
+    budget = make_budget(engine, cap=10.0)
+    await budget.record("web:a", 0.5, "1@x")
+    assert (await budget.status()).spent == 0.5

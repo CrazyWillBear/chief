@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import signal
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,6 +11,7 @@ from typing import TYPE_CHECKING
 from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.home import code_dir, enter_home, seed_instance
+from chief.install.launcher import refresh_launcher
 from chief.install.update import sync_deps
 from chief.install.update_guard import (
     check_pending,
@@ -107,10 +109,10 @@ async def resume_messages(
 async def tell_after_resumes(
     app: "App",
     data_dir: Path,
-    kept: list[tuple[str, Path]],
+    kept: Sequence[tuple[str, Path | None]],
     resuming: list[asyncio.Task[None]],
 ) -> None:
-    """Tell the owner about edited classifiers once the resumed turns are done.
+    """Tell the owner about edited copies of shipped files once the resumes are done.
 
     A resumed turn answers an outcome or mail the last process died holding, so
     the notice must not land before it. ``wait`` rather than ``gather``: a
@@ -119,7 +121,9 @@ async def tell_after_resumes(
     Args:
         app: The running daemon.
         data_dir: Directory holding the stale-copy marker.
-        kept: ``(instance-relative path, shipped copy)`` for each edited copy.
+        kept: ``(instance-relative path, shipped copy)`` for each edited copy, and
+            ``(instance-relative path, None)`` for each edited core file no longer
+            shipped.
         resuming: The resume tasks from ``resume_messages``.
     """
     from chief.stale_copies import report_stale_copies
@@ -129,7 +133,7 @@ async def tell_after_resumes(
     try:
         await report_stale_copies(app, data_dir, kept)
     except Exception:
-        logger.exception("could not report the edited classifiers")
+        logger.exception("could not report the edited copies")
 
 
 def record_config(config_path: Path, data_dir: Path) -> None:
@@ -162,6 +166,7 @@ def accept_boot(app: "App", instance_dir: Path) -> "asyncio.Task[None]":
         The task packing the instance history.
     """
     mark_healthy(instance_dir, code_dir())
+    refresh_launcher()
     return asyncio.create_task(_pack_history(app))
 
 
@@ -209,13 +214,14 @@ async def amain() -> None:
         from chief.registry_apply import INSTALLED_REGISTRY, load_installed
 
         # Core's skills and classifiers, and each bundled package's classifiers:
-        # missing ones, and stale unedited ones. ``kept`` lists the edited ones.
+        # missing ones, and stale unedited ones. ``kept`` lists the edited ones,
+        # and the edited core files no longer shipped.
         bundled = tuple(
             name
             for name, entry in load_installed(INSTALLED_REGISTRY).items()
             if isinstance(entry, dict) and entry.get("source") == "bundled"
         )
-        kept: list[tuple[str, Path]] = []
+        kept: list[tuple[str, Path | None]] = []
         for seeded in seed_instance(code_dir(), instance_dir, bundled, kept):
             logger.info("seeded %s", seeded)
         config = load_config()

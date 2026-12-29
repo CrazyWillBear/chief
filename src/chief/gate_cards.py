@@ -8,8 +8,10 @@ rules first, and a hook-scoped call whose value moved carded again instead.
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import NamedTuple
 
 from chief.approvals import Approval, Resolution, Settled
+from chief.gate_held import held_notice, held_text
 from chief.gate_outcomes import (
     Outcome,
     pending_approved,
@@ -33,8 +35,20 @@ from chief.tools import ToolContext
 AskApproval = Callable[[ToolContext, Callable[[int], str]], Awaitable[Approval]]
 # Finishes a parked call once its card closes; what to tell its thread.
 Settle = Callable[[int, Resolution], Awaitable[Outcome]]
-# Parks a card (context, question by card number, settle); returns its number.
-ParkApproval = Callable[[ToolContext, Callable[[int], str], Settle], Awaitable[int]]
+
+
+class Parked(NamedTuple):
+    """A parked card's number, and whether a squad's leader must escalate it first."""
+
+    id: int
+    held: bool
+
+
+# Parks a card (context, question by card number, settle, notice). A notice tells a
+# squad's leader of the call and lets it be held; an empty one asks the owner now.
+ParkApproval = Callable[
+    [ToolContext, Callable[[int], str], Settle, str], Awaitable[Parked]
+]
 AllowAlways = Callable[[str], None]
 
 
@@ -94,11 +108,10 @@ class CardFlow:
             carded: The call and why it is carded.
 
         Returns:
-            The pending notice for a parked card; else the call's outcome.
+            The pending or held notice for a parked card; else the call's outcome.
         """
-        question = self._question(carded)
         if self.park is None:
-            answer = await self.ask(self.context, question)
+            answer = await self.ask(self.context, self._question(carded))
             self._record(carded, answer.value)
             if answer is Approval.DENY:
                 return card_denied(carded.call.name, carded.reason)
@@ -106,9 +119,21 @@ class CardFlow:
                 return await self.raise_card(moved)
             # Unscreened here: the turn loop screens what a call returns.
             return await self._approved(carded, answer)
+        # Only a call a hook stopped: the rest always need the owner.
+        notice = ""
+        if carded.via is not None:
+            notice = held_notice(carded.call, carded.reason, carded.network)
+        return await self._parked(self.park, carded, notice)
+
+    async def _parked(self, park: ParkApproval, carded: Carded, notice: str) -> str:
+        """Park a call's card; what the model is told meanwhile."""
         self._record(carded, "pending")
-        card_id = await self.park(self.context, question, partial(self._settle, carded))
-        return pending_text(card_id, carded.reason)
+        settle = partial(self._settle, park, carded)
+        card = await park(self.context, self._question(carded), settle, notice)
+        if card.held:
+            self._record(carded, "held")
+            return held_text(card.id, carded.reason)
+        return pending_text(card.id, carded.reason)
 
     def _question(self, carded: Carded) -> Callable[..., str]:
         """Build the card's question, taking its number when it has one."""
@@ -145,7 +170,7 @@ class CardFlow:
         return replace(carded, scope=now)
 
     async def _settle(
-        self, carded: Carded, card_id: int, resolution: Resolution
+        self, park: ParkApproval, carded: Carded, card_id: int, resolution: Resolution
     ) -> Outcome:
         """Finish a parked call: what its thread is to be told."""
         call = carded.call
@@ -158,7 +183,8 @@ class CardFlow:
         if resolution.verdict is Approval.DENY:
             return pending_denied(card_id, call, resolution.reason)
         if moved := await self._moved(carded):
-            return scope_changed(card_id, call, await self.raise_card(moved))
+            # The owner approved this call already, so they are asked again directly.
+            return scope_changed(card_id, call, await self._parked(park, moved, ""))
         result = await self._approved(carded, resolution.verdict)
         if self.post_tool is not None:
             result = await self.post_tool(call, result)

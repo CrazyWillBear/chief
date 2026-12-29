@@ -1,0 +1,247 @@
+"""Who may type to, message, wake or wipe a squad's sessions."""
+
+import pytest
+
+from chief.agent.squad_link import FINISHED_TEXT
+from chief.persistence.tasks import SquadTask, TaskStore
+from chief.squads.prompt import prompt_block
+from chief.squads.service import SquadService
+from chief.squads.text import SquadError
+from tests.squads.test_service import manager, remove, squads, told, woken
+from tests.squads.test_tasks import task_store
+
+__all__ = ["manager", "squads", "task_store", "told", "woken"]  # the service fixtures
+
+
+@pytest.fixture
+async def two(squads: SquadService) -> SquadService:
+    """``site``: web:lead over web:a and web:b; ``shop``: web:boss over web:c."""
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "b")
+    await squads.create("shop", "boss")
+    await squads.add("shop", "c")
+    return squads
+
+
+@pytest.mark.parametrize(
+    ("caller", "target", "names"),
+    [
+        ("web:a", "web:a", None),
+        ("web:a", "web:b", None),
+        ("web:a", "web:lead", None),
+        ("web:a", "web:other", "web:lead"),
+        ("web:a", "web:boss", "web:lead"),
+        ("web:a", "web:c", "web:lead"),
+        ("web:other", "web:a", "web:lead"),
+        ("web:other", "web:lead", None),
+        ("web:other", "web:main", None),
+        ("web:lead", "web:a", None),
+        ("web:lead", "web:other", None),
+        ("web:lead", "web:c", None),
+    ],
+)
+async def test_who_may_reach_whom(
+    two: SquadService, caller: str, target: str, names: str | None
+) -> None:
+    problem = await two.reach_problem(caller, target)
+    assert (problem is None) if names is None else (problem and names in problem)
+
+
+@pytest.mark.parametrize(
+    ("caller", "target", "names"),
+    [
+        ("web:lead", "web:a", None),
+        ("web:lead", "web:other", None),
+        ("web:other", "web:main", None),
+        ("web:a", "web:a", None),
+        ("web:a", "web:b", "web:lead"),
+        ("web:a", "web:lead", "web:lead"),
+        ("web:a", "web:other", "web:lead"),
+        ("web:other", "web:a", "web:lead"),
+        ("web:other", "web:lead", "web:lead"),
+        ("web:lead", "web:c", "web:boss"),
+    ],
+)
+async def test_only_a_squads_leader_may_wipe_its_sessions(
+    two: SquadService, caller: str, target: str, names: str | None
+) -> None:
+    problem = await two.reach_problem(caller, target, wipes=True)
+    assert (problem is None) if names is None else (problem and names in problem)
+
+
+@pytest.mark.parametrize(
+    ("caller", "target", "instructs"),
+    [
+        ("web:lead", "web:a", True),
+        ("web:lead", "web:lead", False),
+        ("web:lead", "web:other", False),
+        ("web:lead", "web:c", False),
+        ("web:a", "web:lead", False),
+        ("web:a", "web:b", False),
+        ("web:other", "web:lead", False),
+    ],
+)
+async def test_only_a_leader_instructs_and_only_its_own_members(
+    two: SquadService, caller: str, target: str, instructs: bool
+) -> None:
+    assert await two.instructs(caller, target) is instructs
+
+
+async def test_a_replaced_leader_instructs_no_one(two: SquadService) -> None:
+    await two.set_leader("site", "b")
+    assert not await two.instructs("web:lead", "web:a")
+    assert await two.instructs("web:b", "web:a")
+    assert await two.instructs("web:b", "web:lead")
+
+
+async def test_only_a_member_is_view_only_and_only_while_it_is_one(
+    two: SquadService,
+) -> None:
+    refusal = await two.view_only("web:a")
+    assert refusal is not None and "web:lead" in refusal
+    assert await two.view_only("web:lead") is None
+    assert await two.view_only("web:other") is None
+    assert await two.leaders() == {
+        "web:a": "web:lead",
+        "web:b": "web:lead",
+        "web:c": "web:boss",
+    }
+    await remove(two, "site", "a")
+    assert await two.view_only("web:a") is None
+
+
+async def test_a_seats_key_outlives_a_rename_and_a_new_leader_but_not_the_squad(
+    two: SquadService,
+) -> None:
+    before = await two.seat("web:c")
+    assert before is not None
+    assert (before.name, before.leader) == ("shop", "web:boss")
+    assert await two.seat("web:boss") == before
+    assert await two.seat("web:other") is None
+    await two.rename("shop", "store")
+    await two.set_leader("store", "c")
+    after = await two.seat("web:boss")
+    assert after is not None and after.leader == "web:c" and after.key == before.key
+    # SQLite gives the next squad the deleted one's row id.
+    await two.delete("store")
+    await two.create("next", "boss")
+    fresh = await two.seat("web:boss")
+    assert fresh is not None and fresh.key != before.key
+
+
+async def test_a_block_names_the_open_tasks_each_session_is_to_see(
+    two: SquadService, task_store: TaskStore
+) -> None:
+    [site, _] = await two.all()
+    await task_store.save(
+        site.id,
+        [
+            SquadTask(1, "draft", "a first pass", assignees=("web:a",)),
+            SquadTask(2, "review", assignees=("web:b",)),
+            SquadTask(3, "old", status="done", assignees=("web:a",)),
+        ],
+    )
+    assert [task.name for task in await two.tasks(site)] == ["draft", "review", "old"]
+    leader = await two.block("web:lead")
+    assert "#1 [todo] draft (a)\n#2 [todo] review (b)" in leader
+    member = await two.block("web:a")
+    assert "a first pass" in member and "#2" not in member and "#3" not in member
+    other = await two.block("web:b")
+    assert "#2 [todo] review" in other and "#1" not in other
+
+
+async def test_a_block_without_open_tasks_is_the_same_as_before(
+    two: SquadService, task_store: TaskStore
+) -> None:
+    [site, _] = await two.all()
+    expected = prompt_block(site, "web:a")
+    assert await two.block("web:a") == expected
+    await task_store.save(site.id, [SquadTask(1, "old", status="done")])
+    assert await two.block("web:a") == expected
+
+
+async def test_a_member_is_charged_to_its_squad_whoever_woke_it(
+    two: SquadService,
+) -> None:
+    site = next(s.key for s in await two.all() if s.name == "site")
+    assert await two.charged_to("web:a", frozenset()) == site
+    assert await two.charged_to("web:a", frozenset({"web:lead"})) == site
+
+
+async def test_a_leader_is_charged_only_for_mail_from_its_members_chief_or_the_owner(
+    two: SquadService,
+) -> None:
+    site = next(s.key for s in await two.all() if s.name == "site")
+    for woken_by in ({"web:a"}, {"chief"}, {""}, {"web:b", "sub:1"}):
+        assert await two.charged_to("web:lead", frozenset(woken_by)) == site
+    for woken_by in (set(), {"web:c"}, {"web:other"}, {"sub:1"}):
+        assert await two.charged_to("web:lead", frozenset(woken_by)) is None
+
+
+async def test_a_leader_is_charged_for_mail_that_carries_its_own_squads_key(
+    two: SquadService,
+) -> None:
+    [site, other] = [s.key for s in await two.all()]
+    for sender in ("web:a (held call #1)", "web:job"):
+        assert await two.charged_to("web:lead", frozenset({sender, site})) == site
+        assert await two.charged_to("web:lead", frozenset({sender, other})) is None
+        gone = frozenset({sender, "9@2026-01-01T00:00:00"})
+        assert await two.charged_to("web:lead", gone) is None
+
+
+async def test_outsiders_and_removed_members_are_not_charged(
+    two: SquadService,
+) -> None:
+    assert await two.charged_to("web:other", frozenset({"chief"})) is None
+    await remove(two, "site", "a")
+    assert await two.charged_to("web:a", frozenset()) is None
+
+
+@pytest.fixture
+async def job(two: SquadService) -> SquadService:
+    """``site``'s temporary ``web:job`` has finished."""
+    [site, _] = await two.all()
+    await two._store.add_member(site.id, "web:job", made=True, temporary=True)
+    await two._manager.create("web:job", "web")
+    assert not two.temporary("web:job")  # not yet read
+    [site, _] = await two.all()
+    assert two.temporary("web:job") and not two.temporary("web:a")
+    await two._store.finished.finish(site, "web:job", 1.0, [], [])
+    return two
+
+
+@pytest.mark.parametrize("squad_gone", [False, True])
+async def test_a_finished_session_takes_no_turn_text_or_message(
+    job: SquadService, squad_gone: bool
+) -> None:
+    if squad_gone:
+        await job.delete("site")
+    assert await job.stop_text("web:job") == FINISHED_TEXT
+    assert "finished" in (await job.view_only("web:job") or "")
+    for caller, target in (
+        ("web:lead", "web:job"),
+        ("web:other", "web:job"),
+        ("web:job", "web:job"),
+        ("web:job", "web:lead"),
+    ):
+        problem = await job.reach_problem(caller, target)
+        assert problem is not None and "job has finished" in problem
+    assert await job.stop_text("web:a") is None
+
+
+async def test_a_finished_session_is_listed_nowhere_and_takes_no_role(
+    job: SquadService,
+) -> None:
+    listed = {row["thread"] for row in await job._manager.list_sessions()}
+    assert "web:job" not in listed and "web:a" in listed
+    kept = {row["thread"] for row in await job._manager._store.list_sessions()}
+    assert "web:job" in kept  # boot deletes the files of any session not here
+    for change in (
+        job.add("site", "job"),
+        job.set_leader("site", "job"),
+        job.create("new", "job"),
+        job.set_proxy("web:other", "job"),
+    ):
+        with pytest.raises(SquadError, match="has finished"):
+            await change

@@ -11,6 +11,8 @@
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
       New chat</button>
     <ul id="buflist"></ul>
+    <details id="finished" hidden><summary></summary><ul></ul></details>
+    <div id="dragout" hidden>Drop here to take it out of the squad</div>
     <footer id="status">
       <p id="posture" hidden></p>
       <details id="monitors" hidden><summary></summary><ul></ul></details>
@@ -18,6 +20,7 @@
     </footer>
   </nav>
   <div id="scrim"></div>
+  <div id="rowmenu" popover></div>
   <section id="pane">
     <header id="topbar">
       <button class="magnet" id="menu" type="button" aria-label="Chats">
@@ -50,6 +53,8 @@
         </select></label>
       <label>Ask before messaging in someone else's chat
         <input type="checkbox" class="switch" id="pol-guard"></label>
+      <label id="proxy-row" hidden>Reach me through
+        <select id="proxy"></select></label>
       <p class="pol-foot"><span id="pol-src"></span>
         <button id="pol-reset" class="link" type="button" hidden>Use the defaults</button></p>
     </div>
@@ -59,11 +64,52 @@
         ><span id="working-label"></span></div>
       <div id="queued"></div>
     </div>
+    <section id="squadpage" hidden aria-label="Squad page">
+      <div class="sp-stop"><p id="sp-spend"></p>
+        <button id="sp-stop" class="box" type="button"></button></div>
+      <section class="sp-part"><h3>Members</h3><ul id="sp-members" class="sp-list"></ul>
+        <details id="sp-finished" hidden><summary></summary><ul class="sp-list"></ul></details>
+      </section>
+      <section class="sp-part">
+        <div class="sp-bar"><h3>Tasks</h3>
+          <button id="sp-newtask" class="box" type="button">New task</button></div>
+        <div id="sp-columns"></div>
+      </section>
+      <section class="sp-part"><h3>Board</h3>
+        <ol id="sp-posts" class="sp-list"></ol>
+        <button id="sp-older" class="link" type="button" hidden>Show older posts</button>
+        <form id="sp-post-form" class="sp-form">
+          <label>Post to the squad <textarea id="sp-post" rows="2"></textarea></label>
+          <button class="box on" type="submit">Post</button>
+        </form>
+      </section>
+      <section class="sp-part"><h3>Settings</h3>
+        <form id="sp-repo-form" class="sp-form">
+          <label>Repo folder <input id="sp-repo" autocomplete="off"></label>
+          <label>How work lands <input id="sp-landing" autocomplete="off"></label>
+          <button class="box" type="submit">Save repo</button>
+        </form>
+        <form id="sp-limit-form" class="sp-form">
+          <label>Spending limit in dollars <input id="sp-limit" inputmode="decimal"
+            autocomplete="off"></label>
+          <button class="box" type="submit">Save limit</button>
+        </form>
+        <form id="sp-proxy-form" class="sp-form" hidden>
+          <label>Reach me through <select id="sp-proxy"></select></label>
+          <button class="box" type="submit">Save proxy</button>
+        </form>
+      </section>
+    </section>
     <div id="dock">
       <button id="jump" class="box" type="button" hidden>New messages below</button>
       <div id="toast" role="status" aria-live="polite" hidden></div>
       <div id="readonly" hidden>You can read this group chat here, but not reply.
         Ask chief to message it for you.</div>
+      <div id="finishedonly" hidden>This session finished its job. You can read it here
+        until it is deleted, a week after it finished.</div>
+      <div id="viewonly" hidden>This chat is in a squad and takes messages only from
+        it. Write to its leader instead:
+        <button id="to-leader" class="link" type="button"></button></div>
       <form id="f" autocomplete="off">
         <ul id="complete" hidden></ul>
         <textarea id="input" name="text" rows="1" aria-label="Message"
@@ -80,5 +126,65 @@
   <div class="row"><button class="box" value="">Cancel</button>
     <button value="ok" class="box on" id="ask-ok"></button></div>
 </form></dialog>
+<dialog id="squad-ask"><form method="dialog" id="sq-form">
+  <h2 id="sq-title"></h2><p id="sq-body"></p>
+  <fieldset id="sq-how">
+    <label><input type="radio" name="how" value="promote" checked>
+      Promote a member <select name="member" id="sq-member"></select></label>
+    <label><input type="radio" name="how" value="create">A new session leads it</label>
+    <label><input type="radio" name="how" value="delete">Delete the squad</label>
+  </fieldset>
+  <fieldset id="sq-new">
+    <label>Name <input name="name" id="sq-name" required autocomplete="off"></label>
+    <label>Model <input name="model" list="sq-models" autocomplete="off"></label>
+    <label>Effort <input name="effort" list="sq-efforts" autocomplete="off"></label>
+  </fieldset>
+  <fieldset id="sq-job">
+    <label>Temporary: does one job, then finishes
+      <input type="checkbox" class="switch" name="temporary"></label>
+    <label>First message <textarea name="message" id="sq-message" rows="3"></textarea></label>
+  </fieldset>
+  <fieldset id="sq-chats">
+    <label>Delete the chats made for this squad
+      <input type="checkbox" class="switch" name="chats"></label>
+  </fieldset>
+  <datalist id="sq-models"></datalist>
+  <datalist id="sq-efforts"><option value="low"><option value="medium"><option value="high">
+  </datalist>
+  <div class="row"><button class="box" type="button" id="sq-cancel">Cancel</button>
+    <button class="box on" value="ok" id="sq-ok">OK</button></div>
+</form></dialog>
+<dialog id="task-dialog" aria-labelledby="task-title">
+  <form id="task-form">
+    <h2 id="task-title"></h2>
+    <div id="task-read" hidden>
+      <div id="task-desc" class="md"></div>
+      <dl class="args">
+        <dt>Status</dt><dd id="task-status"></dd>
+        <dt>For</dt><dd id="task-for"></dd>
+        <dt>Waits on</dt><dd id="task-waits"></dd>
+        <dt>Result</dt><dd id="task-result" class="md"></dd>
+      </dl>
+    </div>
+    <div id="task-edit" hidden>
+      <label>Name <input name="name" required autocomplete="off"></label>
+      <label>Description <textarea name="description" rows="3"></textarea></label>
+      <label>Status <select name="status">
+        <option value="todo">To do</option>
+        <option value="in_progress">In progress</option>
+        <option value="done">Done</option>
+        <option value="cancelled">Cancelled</option>
+        <option value="waiting" disabled>Waiting</option></select></label>
+      <fieldset><legend>For</legend><div id="task-assignees" class="checks"></div></fieldset>
+      <fieldset><legend>Waits on</legend><div id="task-deps" class="checks"></div></fieldset>
+      <label>Result <textarea name="result" rows="2"></textarea></label>
+    </div>
+    <div class="row">
+      <button class="box" type="button" id="task-close">Close</button>
+      <button class="box" type="button" id="task-edit-btn">Edit</button>
+      <button class="box on" type="submit" id="task-save">Save</button>
+    </div>
+  </form>
+</dialog>
 <script src="/app.js"></script>
 </body></html>

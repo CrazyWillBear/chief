@@ -163,8 +163,8 @@ DISPLAY_ONLY_KEYS = ("reasoning",)
 STAMP_KEY = "stamp"
 
 # Who a user message came from (``"owner"``, ``"system"`` for a wake, ``"peer"``
-# for another of the owner's sessions, ``"agent"`` for a parent briefing its
-# subagent), set by code at arrival so a reader that
+# for another of the owner's sessions, ``"lead"`` for the leader of its squad,
+# ``"agent"`` for a parent briefing its subagent), set by code so a reader that
 # must trust only the owner (a pre_tool hook) never has to parse text for it.
 # Stored only; a message without one predates the tag and is trusted by no one.
 SENDER_KEY = "sender"
@@ -172,7 +172,15 @@ SENDER_KEY = "sender"
 
 # The system message's section tags and the <hook> block's
 # (``chief.hooks.runner``): trusted structure no untrusted text may forge.
-SECTION_TAGS = ("soul", "instructions", "session_instructions", "skills", "hook")
+SECTION_TAGS = (
+    "soul",
+    "instructions",
+    "session_instructions",
+    "skills",
+    "squad",
+    "proxy",
+    "hook",
+)
 
 
 def neutralize_tags(text: str, tags: Iterable[str]) -> str:

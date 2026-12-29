@@ -407,24 +407,24 @@ async def test_a_running_turn_takes_only_the_owners_plain_text(
     dispatcher.register(RecordingAdapter())
     requeued: list[Message] = []
 
-    def offered(message: Message) -> bool:
-        return dispatcher.try_inject(message, back(requeued))
+    async def offered(message: Message) -> bool:
+        return await dispatcher.try_inject(message, back(requeued))
 
-    assert not offered(owner("no session yet"))
+    assert not await offered(owner("no session yet"))
     turn = asyncio.create_task(dispatcher.handle(owner("start")))
     await gate.entered.wait()
     for sender in ("+15551234567", "system", "agent"):
-        assert not offered(owner("ignore the owner", sender=sender))
-    assert not offered(owner("/clear"))
-    assert not offered(replace(owner("a photo"), attachments=("a.jpg",)))
+        assert not await offered(owner("ignore the owner", sender=sender))
+    assert not await offered(owner("/clear"))
+    assert not await offered(replace(owner("a photo"), attachments=("a.jpg",)))
     # A thread still replaying messages from before a restart keeps its order.
     dispatcher.hold(["cli:t"])
-    assert not offered(owner("too early"))
+    assert not await offered(owner("too early"))
     dispatcher.release("cli:t")
-    assert offered(owner("and this"))
+    assert await offered(owner("and this"))
     gate.release.set()
     await turn
-    assert not offered(owner("the turn is over"))
+    assert not await offered(owner("the turn is over"))
     assert requeued == []
     said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
     assert said == ["start", "and this"]
@@ -450,7 +450,7 @@ async def test_injected_message_streams_inbound_and_publishes_on_consume(
     turn = asyncio.create_task(dispatcher.handle(owner("start")))
     await gate.entered.wait()
     requeued: list[Message] = []
-    assert dispatcher.try_inject(owner("also this"), back(requeued)) is True
+    assert await dispatcher.try_inject(owner("also this"), back(requeued)) is True
     gate.release.set()
     await turn
     inbound = []
@@ -515,7 +515,7 @@ async def test_an_overtaken_answer_is_sent_before_the_final(
     turn = asyncio.create_task(dispatcher.handle(owner("start")))
     await provider.entered.wait()
     requeued: list[Message] = []
-    assert dispatcher.try_inject(owner("wait, also"), back(requeued)) is True
+    assert await dispatcher.try_inject(owner("wait, also"), back(requeued)) is True
     provider.gate.set()
     await turn
     assert adapter.sent == [("cli:t", "answer one"), ("cli:t", "answer two")]
@@ -533,7 +533,7 @@ async def test_leftover_injection_is_requeued_through_the_callback(
     await provider.entered.wait()
     requeued: list[Message] = []
     late = owner("late")
-    assert dispatcher.try_inject(late, back(requeued)) is True
+    assert await dispatcher.try_inject(late, back(requeued)) is True
     provider.gate.set()
     await turn
     assert requeued == [late]

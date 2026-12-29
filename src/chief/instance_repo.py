@@ -36,6 +36,8 @@ IGNORED = (
     "*_cache/",
     "node_modules/",
     "data/playwright/profile/",
+    # Squad worktrees belong to the owner's repos.
+    "/worktrees/",
     *NEVER_RESTORED,
 )
 

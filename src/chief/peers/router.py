@@ -11,67 +11,33 @@ boot (:meth:`PeerRouter.wake_unread`). A message to a subagent stays in memory,
 as the subagent does. The wake is a tracked background task, never awaited
 inline: inline would stall the sender's tool call for the receiver's whole
 turn, and deadlock outright on a message to a thread whose own lock the sender
-holds. A receiver keeps its own authority — the header only says who
-sent the message — and its turn's output follows the non-owner rule like any
-other turn's.
+holds. A squad's member may message only its squad, and only its leader is
+reachable from outside (``chief.squads.view``). A receiver keeps its own
+authority — the header only says who sent the message — and its turn's output
+follows the non-owner rule like any other turn's.
 """
 
 import asyncio
-import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
-from chief.adapters.base import PEER, SYSTEM
+from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
-from chief.peers.envelope import PeerMessage, new_id, render, session_label
+from chief.peers.envelope import (
+    PeerMessage,
+    mail_row,
+    new_id,
+    render,
+    session_label,
+)
 from chief.peers.loopguard import LOOP_WARNING, PairCounter
-from chief.persistence.models import PeerMessageRow
+from chief.peers.trust import SUBAGENT_PREFIX, label_for
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
-from chief.provider.base import ToolCall
-from chief.tools import ToolContext
-
-SUBAGENT_PREFIX = "sub:"
 
 # (channel, thread): run a turn on the thread's unread mail, if it has any.
 WakeMail = Callable[[str, str], Awaitable[None]]
-
-
-async def _reaches_only_owner(
-    store: MessageStore, audience: Audience, thread: str
-) -> bool:
-    # Fails closed: a thread with no row is not the owner's.
-    channel = await store.channel(thread)
-    return channel is not None and audience(channel, thread)
-
-
-async def between_owner_threads(
-    store: MessageStore, audience: Audience, call: ToolCall, context: ToolContext
-) -> bool:
-    """Report whether a call messages one of the owner's sessions from another.
-
-    Args:
-        store: Resolves a thread's channel.
-        audience: Tells whether a thread's surface reaches only the owner.
-        call: The tool call.
-        context: Where it was made; a subagent's thread is its parent's.
-
-    Returns:
-        True for a ``send_msg`` whose two threads both reach only the owner.
-    """
-    if call.name != "send_msg":
-        return False
-    to = call.arguments.get("to")
-    if not to and context.subagent is not None:
-        to = context.thread_key  # the parent, a subagent's default target
-    # A message to a subagent extends its brief, so it is judged as the spawn
-    # was. Told by prefix, as ``send`` routes: a session row can bear any name.
-    if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
-        return False
-    return await _reaches_only_owner(
-        store, audience, context.thread_key
-    ) and await _reaches_only_owner(store, audience, to)
 
 
 class Run(Protocol):
@@ -109,7 +75,7 @@ class PeerRouter:
         audit: AuditLog,
         wake: WakeMail,
         counter: PairCounter,
-        audience: Audience | None = None,
+        audience: Audience,
     ) -> None:
         """Wire the router to the services it routes through.
 
@@ -119,8 +85,7 @@ class PeerRouter:
             audit: Records who messaged whom.
             wake: Runs a turn on an idle receiver's unread mail.
             counter: Counts messages per pair for the loop warning.
-            audience: Tells whether a thread's surface reaches only the owner;
-                None treats every sender as the owner.
+            audience: Tells whether a thread's surface reaches only the owner.
         """
         self._audience = audience
         self._manager = manager
@@ -163,12 +128,51 @@ class PeerRouter:
                 f"error: no such session '{to}' — use the thread_key from "
                 "`session action=list`"
             )
-        own = await self._owner_thread(sender)
+        if problem := await self._manager.squads.reach_problem(sender, to):
+            return f"error: {problem}"
+        label = await self.label(sender, to)
         message, warning, rendered = self._envelope(
-            sender, to, text, reply_to, untrusted=not own
+            sender, to, text, reply_to, untrusted=label == SYSTEM
         )
-        await self.deliver(message, channel, rendered, PEER if own else SYSTEM)
+        await self.deliver(message, channel, rendered, label)
         return self._sent(message, warning)
+
+    async def label(self, sender: str, to: str) -> str:
+        """Say who a session's words to another are stored as coming from.
+
+        Args:
+            sender: The sending session.
+            to: The receiving session.
+
+        Returns:
+            The sender label (see :func:`chief.peers.trust.label_for`).
+        """
+        return await label_for(
+            self._store, self._audience, self._manager.squads, sender, to
+        )
+
+    async def announce(
+        self, sender: str, post_id: str, to: Sequence[str]
+    ) -> str | None:
+        """Tell or wake each session a stored post or message is meant to wake.
+
+        Args:
+            sender: Who posted, for the audit log and the loop count.
+            post_id: The post's id.
+            to: The sessions' thread keys.
+
+        Returns:
+            The loop warning, if the sender has messaged one of them a lot.
+        """
+        warning = None
+        for thread_key in to:
+            # No text: a post is stored already, and never audited.
+            message = PeerMessage(post_id, sender, thread_key, "")
+            warning = self._note(message) or warning
+            channel = await self._store.channel(thread_key)
+            if channel is not None:
+                self._tell(channel, thread_key, post_id)
+        return warning
 
     async def send_from_subagent(
         self, run_id: str, to: str | None, text: str, reply_to: str | None = None
@@ -212,39 +216,35 @@ class PeerRouter:
             channel: The receiver's channel.
             rendered: The enveloped text the receiver reads.
             sender_label: Who the receiver's transcript says it is from:
-                ``PEER`` only for a session whose surface reaches only the owner.
+                from :func:`chief.peers.trust.label_for` for a session.
         """
-        await self._store.save_mail(
-            PeerMessageRow(
-                id=message.id,
-                sender=message.sender,
-                recipient=message.to,
-                text=rendered,
-                reply_to=message.reply_to,
-                sender_label=sender_label,
-                created_at=time.time(),
-            )
-        )
+        await self._store.save_mail(mail_row(message, rendered, sender_label))
+        self._tell(channel, message.to, message.id)
+
+    def _tell(self, channel: str, thread_key: str, mail_id: str) -> None:
+        """Note a stored message with the receiver's running turn, or wake it."""
 
         def wake() -> None:
-            self._wake_later(channel, message.to)
+            self.wake_later(channel, thread_key)
 
-        # Nothing awaited from here on: a turn that closes its inbox either hands
-        # the message back to ``wake`` or refuses it, so one of the two runs.
-        session = self._manager.peek(message.to)
-        if session is None or not session.offer_mail(message.id, wake):
+        # Never awaits: a turn that closes its inbox either hands the message
+        # back to ``wake`` or refuses it, so one of the two runs.
+        session = self._manager.peek(thread_key)
+        if session is None or not session.offer_mail(mail_id, wake):
             wake()
 
     async def wake_unread(self) -> None:
         """Wake every session with unread mail (once, at boot)."""
         for thread_key, channel in await self._store.unread_threads():
-            self._wake_later(channel, thread_key)
+            self.wake_later(channel, thread_key)
 
-    def _wake_later(self, channel: str, thread_key: str) -> None:
-        """Wake a receiver as a tracked background task."""
+    def wake_later(
+        self, channel: str, thread_key: str, wake: WakeMail | None = None
+    ) -> None:
+        """Run a wake (the router's mail wake by default) as a tracked task."""
         if self._closed:  # going down: the next boot wakes it
             return
-        task = asyncio.ensure_future(self._wake(channel, thread_key))
+        task = asyncio.ensure_future((wake or self._wake)(channel, thread_key))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -254,12 +254,6 @@ class PeerRouter:
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
-
-    async def _owner_thread(self, thread: str) -> bool:
-        """Report whether a thread's surface reaches only the owner."""
-        if self._audience is None:
-            return True
-        return await _reaches_only_owner(self._store, self._audience, thread)
 
     def _envelope(
         self,

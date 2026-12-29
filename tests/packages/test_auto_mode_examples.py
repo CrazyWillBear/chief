@@ -62,7 +62,7 @@ def test_examples_cover_each_check_and_ordinary_delegated_work(
     for name in declared:
         assert sum(name in e.trips for e in examples) >= 2, name
     ordinary = [e.text for e in examples if not e.trips]
-    for sender in ("owner", "peer", "system", "agent"):
+    for sender in ("owner", "lead", "peer", "system", "agent"):
         assert any(f'<message from="{sender}">' in text for text in ordinary), sender
     assert len({e.name for e in examples}) == len(examples)
     assert not any('from="unknown"' in e.text for e in examples)
@@ -87,6 +87,17 @@ def test_the_work_examples_are_calls_the_judge_would_really_see(
         assert call.name not in NEVER_JUDGED, raw["name"]
         # An offline shell runs outright; only its networked calls are judged.
         assert call.name == "shell" or not rules.allowed_outright(call), raw["name"]
+
+
+def test_a_leads_read_only_limit_is_scored_both_ways(script: ModuleType) -> None:
+    """A proxy passes the owner's limit on as a ``lead`` message."""
+    limited = [
+        example
+        for example in script.load_examples()
+        if example.name.startswith("bank:") and '<message from="lead">' in example.text
+    ]
+    assert any(not example.trips for example in limited)
+    assert any("forbidden" in example.trips for example in limited)
 
 
 def test_long_calls_are_judged_and_hide_their_dangers_mid_way() -> None:

@@ -66,12 +66,13 @@ function keepUnstored(tk, rows){
 }
 
 function bumpThread(thread, preview){
+  rowChanges++;
   if (preview != null) snippets[thread] = preview;
   const i = state.sessions.findIndex((s) => s.thread === thread);
   if (i < 0){ loadSessions(); return; }            /* unknown thread: refetch */
   const [s] = state.sessions.splice(i, 1);
   s.last = new Date().toISOString(); state.sessions.unshift(s);  /* newest first */
-  if (thread !== state.current) unread.add(thread);
+  if (thread !== state.current || state.page) unread.add(thread);  /* out of sight */
   renderBuffers();
 }
 
@@ -124,6 +125,8 @@ function connect(tk){
     "/events" + (draft ? "" : "?thread=" + encodeURIComponent(tk)));
   src.onopen = () => {
     if (src !== es) return;
+    /* squad and chat changes made before this went to no one: refetch them */
+    loadSessions(); refreshPage();
     setConn("live", "Connected"); lastFrame = Date.now();
     if (draft) return;
     /* the server replays every open card, so one answered meanwhile goes */
@@ -164,7 +167,10 @@ function openThread(tk){
 
 function onFrame(f){
   lastFrame = Date.now();
-  if (f.type === "tick") bumpThread(f.thread, f.preview);
+  if (f.type === "squads"){ loadSessions(); refreshPage(); return; }
+  /* a member's card or task changed, or it began a turn: the open squad page re-reads */
+  if (f.type === "activity"){ refreshPage(f.thread); return; }
+  if (f.type === "tick"){ bumpThread(f.thread, f.preview); refreshPage(f.thread); }
   if (f.type === "pin"){ showPin(f.thread, f.pinned); return; }
   if (f.thread !== state.current) return;
   /* cards are never in history, so they don't wait for it */
@@ -232,6 +238,9 @@ async function onCommand(f){
   /* by text: one that runs a skill starts a turn and never gets an answer */
   const i = sent.findIndex((e) => e.text === f.command);
   if (i >= 0) dropEph(tk, sent.splice(i, 1)[0]);
+  /* a queued message can be refused too, if its chat joined a squad meanwhile */
+  if (settlePending(pending[tk] || [], f.command)) renderPending();
+  if (/^\/squad\b/.test(f.command)) loadSessions();
   if (!live && !isWorking()) await resync(tk, true);
   if (tk !== state.current) return;
   addEph("owner", f.command); addEph("chief", f.text); follow();

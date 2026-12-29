@@ -70,6 +70,10 @@ PreToolHook = Callable[
     [ToolCall, ToolContext, Turn], Awaitable[Verdict | Ruling | None]
 ]
 PreToolEntry = tuple[str, PreToolHook]
+# (thread_key): whether the package decides that thread's undecided calls now.
+CoversHook = Callable[[str], Awaitable[bool]]
+# (thread_key): whether the owner chose, for that very thread, to keep its cards.
+KeepsCardsHook = Callable[[str], Awaitable[bool]]
 # What the gate calls: the deciding ``(package, ruling)``, or None.
 PreTool = Callable[[ToolCall, ToolContext], Awaitable[tuple[str, Ruling] | None]]
 
@@ -127,6 +131,61 @@ async def run_pre_tool(
         if ruling.verdict is Verdict.DENY:
             break  # nothing outranks it
     return strictest
+
+
+async def covered(
+    entries: list[tuple[str, CoversHook]],
+    thread_key: str,
+    timeout: float,
+    logger: logging.Logger,
+) -> bool:
+    """Report whether any package decides a thread's calls in place of cards.
+
+    Args:
+        entries: The ``(package, hook)`` pairs, in registry order.
+        thread_key: The thread.
+        timeout: Seconds each hook may take.
+        logger: Where failed hooks are logged; a failed one covers nothing.
+    """
+    return await _any_true("covers", entries, thread_key, timeout, logger, False)
+
+
+async def keeps_cards(
+    entries: list[tuple[str, KeepsCardsHook]],
+    thread_key: str,
+    timeout: float,
+    logger: logging.Logger,
+) -> bool:
+    """Report whether the owner chose, for one thread, to keep its approval cards.
+
+    Args:
+        entries: The ``(package, hook)`` pairs, in registry order; none means no.
+        thread_key: The thread.
+        timeout: Seconds each hook may take.
+        logger: Where failed hooks are logged; a failed one counts as yes, so the
+            owner is asked.
+    """
+    return await _any_true("keeps_cards", entries, thread_key, timeout, logger, True)
+
+
+async def _any_true(
+    kind: str,
+    entries: list[tuple[str, Callable[[str], Awaitable[bool]]]],
+    thread_key: str,
+    timeout: float,
+    logger: logging.Logger,
+    on_failure: bool,
+) -> bool:
+    """Ask hooks about a thread until one says yes; a failed one says ``on_failure``."""
+    for name, fn in entries:
+        try:
+            answer = await asyncio.wait_for(fn(thread_key), timeout)
+        except Exception:
+            logger.error("%s hook %r failed", kind, name, exc_info=True)
+            answer = on_failure
+        if answer:
+            return True
+    return False
 
 
 def _ruling(answer: object) -> Ruling | None:

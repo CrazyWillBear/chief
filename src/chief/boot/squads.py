@@ -1,0 +1,289 @@
+"""Boot phase for squads: the service, its tool, ``/squad`` and the web routes."""
+
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+from starlette.routing import Route
+
+from chief.adapters.base import OWNER
+from chief.approval_tools import CardOutcomes
+from chief.approvals import ApprovalBroker, Card
+from chief.boot.wiring import Core
+from chief.card_surface import Elsewhere
+from chief.config import Config
+from chief.gate_surface import owner_notifier
+from chief.home import code_dir
+from chief.hooks.pretool import covered, keeps_cards
+from chief.owner import primary_target
+from chief.peers.envelope import PeerMessage, new_id, render
+from chief.peers.router import PeerRouter
+from chief.persistence.board import BoardStore
+from chief.persistence.db import SessionFactory
+from chief.persistence.squads import SquadStore
+from chief.persistence.store import MessageStore
+from chief.persistence.worktrees import WorktreeStore
+from chief.policy import owner_audience
+from chief.squads.board import Board
+from chief.squads.board_tool import register_squad_post_tool
+from chief.squads.cleanup import FinishedCleanup
+from chief.squads.command import SquadCommand
+from chief.squads.finish_tool import register_finish_tool
+from chief.squads.finishing import Finishing
+from chief.squads.notices import StopNotices
+from chief.squads.repo_git import RepoGit
+from chief.squads.seats import WEB_CHANNEL
+from chief.squads.service import SquadService
+from chief.squads.stall import StallReminder
+from chief.squads.stopping import SquadStops
+from chief.squads.task_tool import register_squad_task_tool
+from chief.squads.tasks import TaskBoard
+from chief.squads.text import CHIEF, short_name
+from chief.squads.tools import register_squad_tool
+from chief.squads.worktrees import Worktrees
+from chief.subagents.pool import SubagentPool
+from chief.tools.shell.service import ShellService
+from chief.web.squad_page_routes import build_squad_page_routes
+from chief.web.squad_routes import build_squad_routes
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Squads:
+    """What the rest of the boot needs of the squads.
+
+    Attributes:
+        service: The squad service.
+        command: The ``/squad`` and ``/proxy`` commands over it.
+        routes: The web sidebar's routes.
+        worktrees: The squads' worktrees, to start and close with the daemon.
+        cleanup: Deletes finished sessions; to start and stop with the daemon.
+        sweep: Drops departed assignees, for the boot checks.
+    """
+
+    service: SquadService
+    command: SquadCommand
+    routes: list[Route]
+    worktrees: Worktrees
+    cleanup: FinishedCleanup
+    sweep: Callable[[], Awaitable[None]]
+
+
+def build_squads(
+    core: Core,
+    config: Config,
+    factory: SessionFactory,
+    store: MessageStore,
+    router: PeerRouter,
+    pool: SubagentPool,
+    outcomes: CardOutcomes,
+    primary: str,
+    model_aliases: frozenset[str],
+    approvals: ApprovalBroker,
+    root: Path,
+    blocked: Sequence[Path],
+    git: RepoGit,
+    shells: ShellService,
+) -> Squads:
+    """Build the squad service, attach it to the manager, and give agents the tools.
+
+    A member's approval cards show in its leader's thread from here on, and its
+    leader is told of its held calls and hears when it stops. The cards of a session
+    with a proxy, and of the members it leads, show in the proxy's thread. A member
+    with a worktree has its shell start there.
+
+    Args:
+        core: The core services; its manager, cards and dispatcher follow the
+            squads, and its registry gets the ``squad``, ``squad_post``,
+            ``squad_task`` and ``finish`` tools.
+        config: Supplies the owner's handles and the member limit.
+        factory: Opens the database the squads live in.
+        store: The message store, which keeps the mail stop notices are sent as.
+        router: Delivers chief's own messages to leaders, wakes a post's readers
+            and sends the stop notices.
+        pool: Lists each member's live subagents.
+        outcomes: Lists each member's parked approval cards.
+        primary: The owner's primary thread.
+        model_aliases: Model aliases a created session may use.
+        approvals: The open approval cards, which the tool's cards join.
+        root: The instance dir, which holds the worktrees.
+        blocked: ``shell.blocked_paths`` dirs, where no squad's repo may be.
+        git: Runs the squads' git in the shell's sandbox.
+        shells: The agents' shells.
+
+    Returns:
+        What the daemon runs and the rest of the boot uses.
+
+    Raises:
+        ValueError: If the core has no approval-card path; the tool's risky
+            steps cannot be asked without it.
+    """
+
+    async def tell(channel: str, thread_key: str, text: str) -> None:
+        message = PeerMessage(new_id(), CHIEF, thread_key, text)
+        await router.deliver(message, channel, render(message, CHIEF))
+
+    async def tell_as_owner(thread_key: str, text: str) -> None:
+        message = PeerMessage(new_id(), OWNER, thread_key, text)
+        rendered = render(message, "the owner")
+        await router.deliver(message, WEB_CHANNEL, rendered, OWNER)
+
+    async def announce(channel: str, thread_key: str, text: str) -> None:
+        # A refused record still reaches the owner live; the notice is not kept.
+        if not await core.dispatcher.post_notice(channel, thread_key, text):
+            await core.dispatcher.send_notice(channel, thread_key, text)
+
+    def alert(text: str) -> None:
+        channel, thread = primary_target(config)
+        router.wake_later(channel, thread, partial(announce, text=text))
+
+    if core.ask is None:
+        raise ValueError(
+            "the squad tool needs the approval-card path, which is not wired"
+        )
+    # Every open page reloads its squads on this: a write, or a session deleted
+    # under one, changes what the sidebar shows.
+    changed = partial(core.hub.broadcast, {"type": "squads"})
+    squads = SquadStore(factory, changed)
+
+    def seen(thread_key: str, frame: dict[str, str]) -> None:
+        # Only a squad's own sessions move its page; any other would flood every client.
+        if thread_key in squads.inside:
+            core.hub.broadcast(frame)
+
+    def wake(channel: str, thread_key: str) -> None:
+        router.wake_later(channel, thread_key, core.dispatcher.wake_owed)
+
+    owner_only = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+
+    async def place(thread_key: str) -> Elsewhere | None:
+        channel_of = core.manager.channel
+        # A member reaches the owner through its leader, anyone else by itself.
+        speaker, name, leader = thread_key, f"session {short_name(thread_key)}", None
+        if leading := (await service.leaders()).get(thread_key):
+            channel = await channel_of(leading)
+            if channel is None:  # no session to show it in: keep it answerable
+                return None
+            speaker, name = leading, f"member {short_name(thread_key)}"
+            leader = (channel, leading)
+        if proxy := await service.proxy_of(speaker):
+            channel = await channel_of(proxy)
+            # The owner's handles may have changed since the proxy was chosen.
+            if channel is not None and owner_only(channel, proxy):
+                return Elsewhere(channel, proxy, name, leader)
+        return Elsewhere(*leader, name, leader) if leader else None
+
+    async def tell_leader(leader: str, text: str) -> None:
+        # A leader deleted along with its squad leaves the owner's chat to tell.
+        thread = leader if await core.manager.channel(leader) else primary
+        await tell(await core.manager.channel(thread) or "", thread, text)
+
+    worktrees = Worktrees(
+        squads,
+        WorktreeStore(factory),
+        git,
+        root,
+        (code_dir(), root, *blocked),
+        tell_leader,
+    )
+
+    async def resync(squad_keys: set[str]) -> None:
+        await core.cards.refresh()
+        # Before the worktrees: git can be slow, and the leader's notice need not wait.
+        await tasks.sweep()
+        for key in squad_keys:
+            await worktrees.sync(key)
+
+    service = SquadService(
+        squads,
+        core.manager,
+        owner_only,
+        primary,
+        model_aliases,
+        tell,
+        tell_as_owner,
+        owner_notifier(core.dispatcher, primary_target(config)),
+        resync,
+        wake,
+        worktrees,
+    )
+    notices = StopNotices(squads, store, core.manager, router, pool, outcomes)
+    core.manager.set_squads(service)
+    shells.start_dir = service.worktree
+    core.cards.set_placer(place, tell, lambda key: seen(key, {"type": "squads"}))
+    stops = SquadStops(squads, core.manager, tell, wake, core.budget, alert)
+    core.budget.set_on_squad_spend(stops.charged)
+    timeout = config.hooks_timeout_seconds
+
+    async def carded_less(thread_key: str) -> bool:
+        return await covered(core.hooks.covers(), thread_key, timeout, logger)
+
+    async def carded_by_choice(thread_key: str) -> bool:
+        return await keeps_cards(core.hooks.keeps_cards(), thread_key, timeout, logger)
+
+    register_squad_tool(
+        core.registry,
+        service,
+        core.manager,
+        send=router.send,
+        ask=core.ask,
+        cards=core.cards,
+        max_members=config.squads_max_members,
+        at_limit=stops.at_limit,
+        keeps_cards=carded_by_choice,
+        covered=carded_less,
+    )
+
+    board = Board(BoardStore(factory, changed), service, router)
+    register_squad_post_tool(core.registry, board)
+
+    core.manager.set_on_wipe(lambda _: changed())
+    core.manager.set_on_activity(
+        lambda key: seen(key, {"type": "activity", "thread": key})
+    )
+    tasks = TaskBoard(service, squads.tasks, router)
+    register_squad_task_tool(core.registry, tasks)
+    routes = [
+        *build_squad_routes(service, model_aliases, approvals, carded_less),
+        *build_squad_page_routes(service, board, tasks, stops, core.manager, approvals),
+    ]
+
+    async def tidy(thread_key: str) -> None:
+        pool.cancel_children(thread_key)
+        await core.cron.delete_waking(thread_key)
+        await core.monitors.delete_waking(thread_key)
+
+    def open_cards(thread_key: str) -> list[Card]:
+        # Parked cards wait for an outcome after they close; asked ones only while open.
+        asked = [c for c in approvals.open_cards() if c.thread_key == thread_key]
+        cards = {card.id: card for card in (*outcomes.waiting(thread_key), *asked)}
+        return [cards[number] for number in sorted(cards)]
+
+    unread = core.manager.has_unread_mail
+    finishing = Finishing(service, squads, router, open_cards, unread, tidy)
+    register_finish_tool(core.registry, finishing)
+    stall = StallReminder(
+        service,
+        squads.tasks,
+        router,
+        core.manager,
+        open_cards,
+        lambda key: bool(pool.live(key, ending=True)),
+    )
+
+    async def on_stop(thread_key: str, text: str, failed: bool) -> None:
+        with stall.stopping(thread_key):
+            try:
+                await notices.stopped(thread_key, text, failed)
+            except Exception:
+                logger.exception("could not send the stop notice of %s", thread_key)
+        # After the notice, whose turn may leave nothing to remind the leader of.
+        await stall.turn_ended(thread_key)
+
+    core.dispatcher.set_on_stop(on_stop)
+    command = SquadCommand(service, carded_less, board, stops, tasks)
+    cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
+    return Squads(service, command, routes, worktrees, cleanup, tasks.sweep)

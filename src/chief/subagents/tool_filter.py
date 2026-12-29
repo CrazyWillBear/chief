@@ -25,7 +25,9 @@ class ToolFilterError(ValueError):
     """An allow/deny conflict, an unknown profile, or a denied ``send_msg``."""
 
 
-SUBAGENT_NEVER = frozenset({"spawn_agent", "restart", "update"})
+SUBAGENT_NEVER = frozenset(
+    {"spawn_agent", "restart", "update", "squad", "squad_post", "squad_task", "finish"}
+)
 
 
 class FilteredTools(FilteredDispatcher):
@@ -34,7 +36,8 @@ class FilteredTools(FilteredDispatcher):
     A tool must pass every layer — an agent file's filter, then a spawn's — so
     a later layer can only narrow. For a detached subagent, ``send_msg`` is
     always allowed (else a filtered agent could never reach its parent) and
-    ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec.
+    ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec,
+    and a squad belongs to its sessions.
     """
 
     refusal = "error: tool '{name}' not allowed for this agent"
@@ -51,7 +54,7 @@ class FilteredTools(FilteredDispatcher):
             inner: The dispatcher being filtered.
             admits: The filter layers; none admits every tool.
             subagent: True for a detached subagent, which always gets
-                ``send_msg`` and never ``restart`` or ``update``.
+                ``send_msg`` and never a tool in ``SUBAGENT_NEVER``.
         """
         super().__init__(inner)
         self._admits = tuple(admits)
@@ -120,14 +123,19 @@ def resolve_tool_filter(
     return admits
 
 
+#: Native tools that know a subagent's call from its parent's.
+_WANT_RUN = frozenset({"send_msg", "shell"})
+
+
 class SubagentScope:
     """The registry under a subagent's gate.
 
     The gate uses the run's context (parent + run id) for cards and audit; only
-    ``send_msg`` and MCP tools (an opted-in server must see the parent's
-    session) receive it. Native tools run context-free: a subagent must not
-    move its parent's shell cwd, switch its model, or schedule as it. Only a
-    network grant crosses to them, as the directory alone.
+    ``send_msg``, ``shell`` (which gives subagents a shell apart from their
+    parent's, in the parent's worktree) and MCP tools (an opted-in server must see
+    the parent's session) receive it. Other native tools run context-free: a
+    subagent must not switch its parent's model, or schedule as it. Only a network
+    grant crosses to them, as the directory alone.
     """
 
     def __init__(self, inner: ToolDispatcher) -> None:
@@ -147,7 +155,7 @@ class SubagentScope:
         return self._inner.specs()
 
     async def dispatch(self, call: ToolCall, context: ToolContext | None = None) -> str:
-        """Run a tool call, passing the context only to ``send_msg`` and MCP tools.
+        """Run a tool call, passing the whole context only to the tools that need it.
 
         Args:
             call: The tool call the model made.
@@ -157,7 +165,7 @@ class SubagentScope:
         Returns:
             The tool's result.
         """
-        if call.name != "send_msg" and not call.name.startswith("mcp_"):
+        if call.name not in _WANT_RUN and not call.name.startswith("mcp_"):
             cwd = None if context is None else context.network_cwd
             context = None if cwd is None else ToolContext("", "", network_cwd=cwd)
         return await self._inner.dispatch(call, context)

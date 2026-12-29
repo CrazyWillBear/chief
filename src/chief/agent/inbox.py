@@ -45,6 +45,20 @@ async def _no_mail() -> list[PeerMessageRow]:
     return []
 
 
+def mail_message(row: PeerMessageRow) -> dict[str, Any]:
+    """Build the user message a transcript holds for a saved message.
+
+    Args:
+        row: The saved message.
+    """
+    return {
+        **user_message(
+            row.text, row.created_at, sender=row.sender_label, injected=True
+        ),
+        MAIL_ID_KEY: row.id,
+    }
+
+
 class Injections(Protocol):
     """What the tool loop needs of an inbox (:class:`Inbox` satisfies it)."""
 
@@ -95,9 +109,9 @@ class Inbox:
         """
         self._load_mail = load_mail
         # Mail waiting for the running turn, with its hook for a turn that ends
-        # first; and the mail this turn already read.
+        # first; and the mail this turn already read, by id.
         self._mail: dict[str, Callable[[], None]] = {}
-        self._mail_read: set[str] = set()
+        self._mail_read: dict[str, PeerMessageRow] = {}
         self._open = False
         self._items: list[Injected] = []
         self._taken: list[Injected] = []  # by the loop, not yet stored
@@ -141,6 +155,12 @@ class Inbox:
         """Report whether any message is waiting."""
         return bool(self._items or self._mail)
 
+    def mail_from(self) -> frozenset[str]:
+        """The senders of the mail this turn has read so far, and its squads' keys."""
+        read = self._mail_read.values()
+        squads = {row.squad_key for row in read if row.squad_key is not None}
+        return frozenset({row.sender for row in read} | squads)
+
     async def take(self) -> list[dict[str, Any]]:
         """Drain every queued message as an arrival-stamped user message.
 
@@ -171,19 +191,10 @@ class Inbox:
         """
         noted = list(self._mail)
         rows = await self._load_mail()
-        read = [row.id for row in rows]
-        self._mail_read.update(read)
-        for mail_id in (*noted, *read):
+        self._mail_read.update({row.id: row for row in rows})
+        for mail_id in (*noted, *(row.id for row in rows)):
             self._mail.pop(mail_id, None)
-        return [
-            {
-                **user_message(
-                    row.text, row.created_at, sender=row.sender_label, injected=True
-                ),
-                MAIL_ID_KEY: row.id,
-            }
-            for row in rows
-        ]
+        return [mail_message(row) for row in rows]
 
     def committed(self) -> None:
         """Fire the stored hook of every message taken so far."""

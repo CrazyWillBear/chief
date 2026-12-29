@@ -477,3 +477,15 @@ def test_update_wakes_the_owners_primary_channel() -> None:
     assert primary_target(
         _update_config(imessage_enabled=True, imessage_owner_handles=("+1555",))
     ) == ("imessage", "+1555")
+
+
+async def test_only_the_prompt_schedules_of_a_session_are_deleted_with_its_wakes(
+    rig: Rig,
+) -> None:
+    await rig.add("web:job")
+    await rig.add("web:job")
+    await rig.add("web:job", command="backup")
+    await rig.add("web:other")
+    await rig.service.delete_waking("web:job")
+    left = [(r.wake_thread, r.command) for r in await rig.service.list_enabled()]
+    assert left == [("web:job", "backup"), ("web:other", None)]

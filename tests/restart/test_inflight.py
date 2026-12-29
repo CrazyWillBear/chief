@@ -311,7 +311,7 @@ async def test_a_message_injected_into_a_cut_off_turn_is_recorded(
     turn = asyncio.create_task(dispatcher.handle(msg("long job")))
     await provider.entered.wait()
     handed_back: list[Message] = []
-    assert dispatcher.try_inject(
+    assert await dispatcher.try_inject(
         msg("also this"), lambda message, ticket: handed_back.append(message)
     )
     turn.cancel()
@@ -468,9 +468,9 @@ async def test_a_resumed_thread_takes_no_injections(
     dispatcher.hold(["cli:t"])
     wake = asyncio.create_task(dispatcher.replay(msg("x", "system"), NullTicket()))
     await provider.entered.wait()
-    assert not dispatcher.try_inject(msg("never mind"), lambda m, t: None)
+    assert not await dispatcher.try_inject(msg("never mind"), lambda m, t: None)
     dispatcher.release("cli:t")
-    assert dispatcher.try_inject(msg("never mind"), lambda m, t: None)
+    assert await dispatcher.try_inject(msg("never mind"), lambda m, t: None)
     provider.gate.set()
     await wake
 
@@ -502,8 +502,17 @@ async def test_a_web_message_the_failed_turn_hands_back_is_answered_once(
     provider = FakeProvider([ProviderError("backend down"), text_turn("late reply")])
     provider.gate = asyncio.Event()
     dispatcher, adapter = make_dispatcher(provider, store, InflightLog(tmp_path))
+
+    async def takes_messages(thread: str) -> str | None:
+        return None
+
     routes = build_send_routes(
-        store, "cli", dispatcher.handle, dispatcher.try_inject, dispatcher.send_now
+        store,
+        "cli",
+        dispatcher.handle,
+        dispatcher.try_inject,
+        dispatcher.send_now,
+        takes_messages,
     )
     transport = httpx.ASGITransport(Starlette(routes=routes))
     turn = asyncio.create_task(dispatcher.handle(msg("start")))

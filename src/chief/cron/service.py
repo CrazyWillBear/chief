@@ -13,7 +13,7 @@ from chief.cron.timing import QuietHours, next_fire, utcnow, validate_spec
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import ScheduleRow
 from chief.persistence.store import MessageStore
-from chief.wake_target import RetargetStatus, delete_row, repoint
+from chief.wake_target import RetargetStatus, delete_row, repoint, waking
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +175,15 @@ class CronService:
         """
         return await delete_row(self._factory, ScheduleRow, schedule_id)
 
+    async def delete_waking(self, thread_key: str) -> None:
+        """Delete every schedule that wakes a session.
+
+        Args:
+            thread_key: The session, which is to be woken no more.
+        """
+        for row_id in await waking(self._factory, ScheduleRow, thread_key):
+            await self.delete(row_id)
+
     async def _loop(self) -> None:
         while True:
             try:
@@ -248,7 +257,7 @@ class CronService:
             return
         if not await self._clear_session(schedule.wake_thread):
             logger.warning(
-                "schedule %s: %s is mid-turn, firing without a refresh",
+                "schedule %s: %s is busy or stopped, firing without a refresh",
                 schedule.id,
                 schedule.wake_thread,
             )

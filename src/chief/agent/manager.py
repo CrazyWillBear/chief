@@ -15,6 +15,7 @@ from chief.agent.compaction import Compactor, CompactResult
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import Session, unanswered_calls
+from chief.agent.squad_link import NoSquads, SquadLink
 from chief.agent.text_owner import IMESSAGE_CHANNEL, only_text_owner
 from chief.agent.timestamps import tool_message
 from chief.agent.wipe import StoreWipe, wipe_thread
@@ -47,6 +48,7 @@ class SessionManager:
         default_model: str,
         system_prompt: str,
         max_concurrent: int,
+        max_concurrent_members: int | None = None,
         budget: Budget | None = None,
         downgrade_model: str | None = None,
         compactor: Compactor | None = None,
@@ -70,6 +72,8 @@ class SessionManager:
             default_model: Model for threads with no override.
             system_prompt: System prompt for every session.
             max_concurrent: Cap on turns running at once across threads.
+            max_concurrent_members: Cap on squad members' turns running at once,
+                apart from ``max_concurrent``; None leaves members under it.
             budget: Spend budget, if any.
             downgrade_model: Cheaper model used when the budget runs low.
             compactor: Compacts long transcripts, if any.
@@ -93,6 +97,11 @@ class SessionManager:
         self._default_model = default_model
         self._system_prompt = system_prompt
         self._semaphore = asyncio.Semaphore(max_concurrent)
+        self._member_semaphore = (
+            None
+            if max_concurrent_members is None
+            else asyncio.Semaphore(max_concurrent_members)
+        )
         self._budget = budget
         self._downgrade_model = downgrade_model
         self._compactor = compactor
@@ -110,6 +119,8 @@ class SessionManager:
         self.mcp = McpGlobs(self._files)
         self._create_lock = asyncio.Lock()
         self._on_wipe: list[Callable[[str], None]] = []
+        self._squads: SquadLink = NoSquads()
+        self._on_activity: Callable[[str], None] = lambda thread_key: None
 
     async def get_or_create(self, thread_key: str, channel: str) -> Session:
         """Return the live session for a thread, resuming history from disk."""
@@ -139,6 +150,7 @@ class SessionManager:
                 system_prompt=self._system_prompt,
                 history=history,
                 turn_semaphore=self._semaphore,
+                member_slot=partial(self._member_slot, thread_key),
                 budget=self._budget,
                 downgrade_model=self._downgrade_model,
                 compactor=self._compactor,
@@ -153,6 +165,12 @@ class SessionManager:
                 session_instructions_path=str(
                     self._files.instructions_path(thread_key)
                 ),
+                # Through self: the squad service is attached later.
+                squad_reader=lambda: self._squads.block(thread_key),
+                stop_text=lambda: self._squads.stop_text(thread_key),
+                # Through self: the page's callback is attached after boot.
+                on_activity=lambda: self._on_activity(thread_key),
+                charged_to=partial(self.charged_to, thread_key),
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),
@@ -177,12 +195,12 @@ class SessionManager:
         return self._sessions.get(thread_key)
 
     async def has_unread_mail(self, thread_key: str) -> bool:
-        """Report whether a thread has mail it has not read.
+        """Report whether a thread has unread mail, or a post that is to wake it.
 
         Args:
             thread_key: Thread to look up.
         """
-        return bool(await self._store.unread_mail(thread_key))
+        return await self._store.owes_wake(thread_key)
 
     async def _repair_interrupted(
         self, thread_key: str, history: list[dict[str, Any]]
@@ -256,8 +274,16 @@ class SessionManager:
         return await self._store.channel(thread_key)
 
     async def list_sessions(self) -> list[dict[str, Any]]:
-        """List every known thread with its model override and sidebar pin."""
-        rows = await self._store.list_sessions()
+        """List every thread still in use, with its model override and sidebar pin.
+
+        Finished temporary sessions are left out; ``store.list_sessions`` has them.
+        """
+        finished = await self._squads.finished()
+        rows = [
+            row
+            for row in await self._store.list_sessions()
+            if row["thread"] not in finished
+        ]
         for row in rows:
             row["model"] = self._files.model(row["thread"])
             row["pinned"] = self._files.pinned(row["thread"])
@@ -358,6 +384,65 @@ class SessionManager:
         """
         self._on_wipe.append(callback)
 
+    def set_on_activity(self, callback: Callable[[str], None]) -> None:
+        """Set the callback run when a session starts a turn or a tool call.
+
+        Late-bound like :meth:`set_on_wipe`: the squad page is built after the
+        manager, and sessions made before this call read it at each event.
+
+        Args:
+            callback: Called with the thread key of the session that changed.
+        """
+        self._on_activity = callback
+
+    def set_squads(self, squads: SquadLink) -> None:
+        """Attach the squad service, which is built after the manager.
+
+        Args:
+            squads: Guards deletes and writes each squad session's prompt block.
+        """
+        self._squads = squads
+
+    @property
+    def squads(self) -> SquadLink:
+        """The squad rules; read per use, as the service is attached late."""
+        return self._squads
+
+    async def grouped(self) -> set[str]:
+        """List every thread that leads or belongs to a squad."""
+        return await self._squads.grouped()
+
+    async def is_member(self, thread_key: str) -> bool:
+        """Tell whether a thread is a squad's member; its leader is not."""
+        return await self._squads.is_member(thread_key)
+
+    async def _member_slot(self, thread_key: str) -> asyncio.Semaphore | None:
+        """The cap a member's turns run under; None for any other thread."""
+        if self._member_semaphore is None or not await self.is_member(thread_key):
+            return None
+        return self._member_semaphore
+
+    async def stopped(self, thread_key: str) -> bool:
+        """Whether a thread takes no model call (see ``SquadLink.stop_text``)."""
+        return await self._squads.stop_text(thread_key) is not None
+
+    async def charged_to(
+        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+    ) -> str | None:
+        """The squad a model call by a thread is charged to (see ``SquadLink``)."""
+        return await self._squads.charged_to(thread_key, woken_by)
+
+    async def refresh(self, thread_key: str) -> bool:
+        """Wipe a thread for a fresh schedule, unless a stopped squad holds it.
+
+        Args:
+            thread_key: Thread to refresh.
+
+        Returns:
+            False when held (stopped or mid-turn), else True once wiped.
+        """
+        return not await self.stopped(thread_key) and await self.clear(thread_key)
+
     async def clear(self, thread_key: str) -> bool:
         """Wipe a thread's transcript, keeping its row.
 
@@ -378,12 +463,16 @@ class SessionManager:
 
         Returns:
             False when refused mid-turn (see ``wipe_thread``), else True.
+
+        Raises:
+            DeleteRefusedError: If it leads a squad that still has members.
         """
-        deleted = await self._wipe(thread_key, self._store.delete_session)
-        if deleted:
-            # A recreated thread must not inherit the old override.
-            self._files.remove(thread_key)
-        return deleted
+        async with self._squads.deleting(thread_key):
+            deleted = await self._wipe(thread_key, self._store.delete_session)
+            if deleted:
+                # A recreated thread must not inherit the old override.
+                self._files.remove(thread_key)
+            return deleted
 
     async def _wipe(self, thread_key: str, op: StoreWipe) -> bool:
         wiped = await wipe_thread(self._sessions, thread_key, op)

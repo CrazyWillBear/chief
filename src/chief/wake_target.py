@@ -3,8 +3,10 @@
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from chief.agent.squad_link import NoSquads, SquadLink
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import MonitorRow, ScheduleRow
 from chief.persistence.store import MessageStore
@@ -27,6 +29,9 @@ COMMAND_TARGET_ERROR = (
 FRESH_SELF_ERROR = (
     "error: fresh needs an explicit target_session other than this thread"
 )
+
+#: The squad rules, read per call: the service is attached after the tools exist.
+Squads = Callable[[], SquadLink]
 
 WakeRow = MonitorRow | ScheduleRow
 
@@ -99,12 +104,34 @@ async def delete_row(
         return True
 
 
+async def waking(
+    factory: SessionFactory, model: type[WakeRow], thread_key: str
+) -> list[int]:
+    """List the rows that wake a session.
+
+    Args:
+        factory: Database session factory.
+        model: The rows' table.
+        thread_key: The session.
+
+    Returns:
+        Their ids. A command schedule is left out: it wakes no session.
+    """
+    query = select(model.id).where(model.wake_thread == thread_key)
+    if model is ScheduleRow:
+        query = query.where(ScheduleRow.command.is_(None))
+    async with factory() as db:
+        return list(await db.scalars(query))
+
+
 async def retarget_reply(
     noun: str,
     context: ToolContext | None,
     row_id: Any,
     target: str | None,
     retarget: Retarget,
+    squads: Squads = NoSquads,
+    wipes: bool = False,
 ) -> str:
     """Run a tool's retarget action and phrase the result.
 
@@ -114,6 +141,8 @@ async def retarget_reply(
         row_id: The id the model passed, unchecked.
         target: Thread key of the session to wake; None for the caller's.
         retarget: The service's retarget.
+        squads: The squad rules on who may wake whom.
+        wipes: Whether the row erases its target's transcript when it fires.
 
     Returns:
         The tool's reply.
@@ -122,6 +151,10 @@ async def retarget_reply(
         return "error: retarget needs a session context"
     if not isinstance(row_id, int):
         return f"error: retarget needs {noun}_id"
+    if target and (
+        problem := await squads().reach_problem(context.thread_key, target, wipes=wipes)
+    ):
+        return f"error: {problem}"
     status, wake_thread = await retarget(
         row_id, target, context.channel, context.thread_key
     )

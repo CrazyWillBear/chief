@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+from chief.agent.squad_link import NoSquads
 from chief.approvals import Approval
 from chief.card_frame import CallQuestion
 from chief.cron.service import CronService
@@ -15,6 +16,7 @@ from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.wake_target import (
     COMMAND_TARGET_ERROR,
     FRESH_SELF_ERROR,
+    Squads,
     delete_reply,
     retarget_reply,
     unknown_session,
@@ -119,6 +121,7 @@ async def _approve_command(
 
 async def _create(
     service: CronService,
+    squads: Squads,
     ask: AskApproval | None,
     context: ToolContext | None,
     description: str | None,
@@ -158,6 +161,10 @@ async def _create(
     wake_channel, wake_thread = resolved
     if fresh and wake_thread == context.thread_key:
         return FRESH_SELF_ERROR
+    if problem := await squads().reach_problem(
+        context.thread_key, wake_thread, wipes=fresh
+    ):
+        return f"error: {problem}"
     schedule_id = await service.create(
         description=description,
         spec=spec,
@@ -171,7 +178,10 @@ async def _create(
 
 
 def register_cron_tools(
-    registry: ToolRegistry, service: CronService, ask: AskApproval | None = None
+    registry: ToolRegistry,
+    service: CronService,
+    ask: AskApproval | None = None,
+    squads: Squads = NoSquads,
 ) -> None:
     """Register the schedule tool (create/list/delete/retarget).
 
@@ -180,7 +190,12 @@ def register_cron_tools(
         service: The cron service the tool acts through.
         ask: The approval-card path; without it, command schedules cannot be
             created at all.
+        squads: The squad rules on who may wake whom.
     """
+
+    async def _is_fresh(schedule_id: Any) -> bool:
+        rows = await service.list_enabled()
+        return any(row.id == schedule_id and row.fresh for row in rows)
 
     async def schedule(
         action: str,
@@ -195,10 +210,18 @@ def register_cron_tools(
     ) -> str:
         if action == "create":
             create_args = (description, spec, prompt, command, target_session)
-            return await _create(service, ask, context, *create_args, fresh is True)
+            return await _create(
+                service, squads, ask, context, *create_args, fresh is True
+            )
         if action == "retarget":
             return await retarget_reply(
-                "schedule", context, schedule_id, target_session, service.retarget
+                "schedule",
+                context,
+                schedule_id,
+                target_session,
+                service.retarget,
+                squads,
+                wipes=await _is_fresh(schedule_id),
             )
         if action == "list":
             rows = await service.list_enabled()

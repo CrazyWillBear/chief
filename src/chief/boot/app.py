@@ -14,17 +14,21 @@ deterministic fake (the one scripted fake CI allows, PRD #183).
 import logging
 from functools import partial
 from pathlib import Path
+from typing import Any
 
+from chief.adapters.base import LEAD
 from chief.adapters.imessage_send import owner_send_guard
 from chief.agent.idle_compact import IdleCompactService
+from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
 from chief.agent.text_owner import IMESSAGE_CHANNEL, register_text_owner_tool
-from chief.approvals import PENDING_NOTE
+from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
+from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
 from chief.boot.wiring import (
@@ -38,6 +42,7 @@ from chief.boot.wiring import (
 )
 from chief.budget import Budget
 from chief.bus import EventBus
+from chief.card_surface import CardSurface, card_pointer
 from chief.commands import CommandSet
 from chief.config import Config
 from chief.cron.service import CronService
@@ -50,11 +55,11 @@ from chief.gate import GatedTools
 from chief.gate_surface import (
     approval_asker,
     approval_parker,
-    card_pointer,
     channel_announcer,
     owner_notifier,
 )
 from chief.home import chief_home
+from chief.hooks.context import SquadFacts, SquadSeat
 from chief.hooks.posttool import tool_screener
 from chief.hooks.pretool import tool_decider
 from chief.hooks.scope import scope_reader
@@ -65,16 +70,20 @@ from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
-from chief.peers.router import between_owner_threads
+from chief.peers.trust import between_owner_threads
 from chief.persistence.db import SessionFactory
 from chief.persistence.session_files import sweep_orphans
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
-from chief.provider.base import Provider
+from chief.provider.base import Provider, ToolCall
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
+from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
+from chief.squads.finish_tool import FinishScope
+from chief.squads.repo_git import RepoGit
+from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
@@ -106,17 +115,34 @@ async def _build_agent_core(
     bus = EventBus()
     hub = ObserverHub()
     registry = ToolRegistry()
-    # ``manager`` is assigned below in this scope; the lambda reads it per call.
+
+    # ``manager`` is assigned below in this scope; these read it per call.
+    async def seat(thread_key: str) -> SquadSeat | None:
+        return await manager.squads.seat(thread_key)
+
+    async def instructions(thread_key: str, limit: int) -> list[dict[str, Any]]:
+        rows = await store.read_mail(thread_key, LEAD, limit)
+        return [mail_message(row) for row in rows]
+
     hooks, classifier, screen = build_hooks(
         config,
         provider,
         budget,
         gate.audit,
         default_model=lambda: manager.default_model,
+        squads=SquadFacts(seat, instructions),
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
-    outright = partial(between_owner_threads, store, audience)
+
+    async def outright(call: ToolCall, context: ToolContext) -> bool:
+        if in_shared_folder(await seat(context.thread_key), call):
+            return True
+        if await between_owner_threads(store, audience, call, context):
+            return True
+        folder = await manager.squads.worktree(context.thread_key)
+        return folder is not None and gate.policy.rules.writes_into(call, folder)
+
     pre_tool = tool_decider(hooks, config.hooks_timeout_seconds, logger)
     scope = scope_reader(hooks, config.hooks_timeout_seconds, logger)
     post_tool = tool_screener(hooks, config.hooks_timeout_seconds, logger)
@@ -128,7 +154,11 @@ async def _build_agent_core(
         context = ToolContext(thread_key, channel, subagent)
         announce = channel_announcer(dispatcher, audience)
         gated = GatedTools(
-            registry=SubagentScope(registry) if subagent else registry,
+            registry=(
+                SubagentScope(registry)
+                if subagent
+                else FinishScope(registry, lambda: manager.squads.temporary(thread_key))
+            ),
             policy=gate.policy,
             audit=gate.audit,
             context=context,
@@ -162,6 +192,7 @@ async def _build_agent_core(
         system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
         skills_reader=skills.prompt_lines,
         max_concurrent=config.max_concurrent_sessions,
+        max_concurrent_members=config.squads_max_concurrent,
         budget=budget,
         downgrade_model=config.models.get("downgrade"),
         compactor=build_compactor(config, provider),
@@ -191,15 +222,9 @@ async def _build_agent_core(
     notify_owner = owner_notifier(dispatcher, primary_target(config))
     screen.outage.attach(notify_owner)
     dispatcher.set_owner_notice(notify_owner)
-    ask = approval_asker(dispatcher, gate.approvals, audience, pointer)
-    park = approval_parker(
-        dispatcher,
-        gate.approvals,
-        gate.outcomes,
-        dispatcher.deliver_outcome,
-        audience,
-        pointer,
-    )
+    cards = CardSurface(dispatcher, gate.approvals, audience, pointer)
+    ask = approval_asker(cards)
+    park = approval_parker(cards, gate.outcomes, dispatcher.deliver_outcome)
     monitors = build_monitors(
         config, factory, bus, dispatcher.handle, classifier, screen
     )
@@ -209,7 +234,7 @@ async def _build_agent_core(
         dispatcher.handle,
         parse_quiet_hours(config.quiet_hours),
         run_command=guarded_runner(shell_service, shell_guards),
-        clear_session=manager.clear,
+        clear_session=manager.refresh,
     )
     idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
     skills_poller = SkillsPoller(skills)
@@ -226,6 +251,7 @@ async def _build_agent_core(
         idle,
         skills_poller,
         hooks,
+        cards,
         post_tool,
         ask,
         tools_factory,
@@ -334,6 +360,28 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     )
     commands.register("rollback", rollback_command(history))
     commands.register("approvals", approvals_command(gate.approvals))
+    squads = build_squads(
+        core,
+        config,
+        factory,
+        store,
+        peers.router,
+        peers.pool,
+        gate.outcomes,
+        primary[1],
+        model_aliases,
+        gate.approvals,
+        root,
+        blocked,
+        RepoGit(sandbox.wrapper),
+        shell_service,
+    )
+    commands.register("squad", squads.command.handle)
+    commands.register("proxy", squads.command.proxy)
+    sessions = SessionCommand(
+        core.manager, squads.service, core.dispatcher, model_aliases
+    )
+    commands.register("session", sessions.handle)
     for package, name, handler in core.hooks.commands():
         commands.register_package(package, name, handler)
     core.dispatcher.set_commands(commands)
@@ -341,7 +389,14 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         config, core, commands, gate.audit, mcp_servers
     )
     adapters = build_adapters(
-        config, core, store, commands, gate.approvals, broker, sandbox.problem
+        config,
+        core,
+        store,
+        commands,
+        gate.approvals,
+        broker,
+        squads.routes,
+        sandbox.problem,
     )
 
     async def tell_owner(text: str) -> None:
@@ -355,6 +410,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         engine=engine,
         store=store,
         dispatcher=core.dispatcher,
+        sessions=sessions,
         socket_adapter=adapters.socket,
         monitor_service=core.monitors,
         cron_service=core.cron,
@@ -369,11 +425,14 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         mcp_configs=mcp_configs,
         imessage_adapter=adapters.imessage,
         shell_service=shell_service,
+        worktrees=squads.worktrees,
+        cleanup=squads.cleanup,
         peers=peers,
         history=history,
         inflight=core.inflight,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),
+            squads.sweep,
         ),
     )

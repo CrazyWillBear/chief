@@ -14,7 +14,7 @@ from chief.subagents import AgentDef
 from chief.subagents.drive import Report, RunDeps, drive
 from chief.subagents.run import RunTools, SubagentRun
 from chief.tools import Tool, ToolRegistry
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, tool_turn
 
 AGENT = AgentDef(
     name="researcher", description=".", system_prompt="Go.", tools=(), model=None
@@ -88,6 +88,36 @@ async def test_a_cancelled_turn_still_records_its_spend_and_progress(
     [notice] = reports
     assert notice.startswith("cancelled by owner")
     assert "last progress: looked at 3 of 5 files" in notice
+
+
+async def test_a_runs_spend_is_charged_to_the_squad_its_parent_is_in(
+    engine: AsyncEngine,
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=0)
+    asked: list[str] = []
+
+    async def charged_to(parent: str) -> str | None:
+        asked.append(parent)
+        return "1@site"
+
+    release = asyncio.Event()
+    release.set()
+    reports: list[str] = []
+    run = make_run()
+    provider = FakeProvider([costed_call(0.5), text_turn("done")])
+    deps = RunDeps(
+        provider,
+        lambda: "m",
+        asyncio.Semaphore(1),
+        budget=budget,
+        charged_to=charged_to,
+    )
+    await drive(
+        run, RunTools(blocking_tools(release), run), deps, into(reports), lambda: 60
+    )
+    assert reports == ["done"]
+    assert asked == ["cli:a", "cli:a"]  # asked at each of the two calls
+    assert (await budget.squad_spend("1@site")).spent == 0.5
 
 
 async def test_an_exhausted_budget_stops_a_run_or_downgrades_it(
@@ -199,3 +229,47 @@ async def test_a_run_sends_its_agent_effort_on_every_call() -> None:
     deps = RunDeps(provider, lambda: "n", asyncio.Semaphore(1))
     await drive(run, RunTools(ToolRegistry(), run), deps, into([]), lambda: 60)
     assert [s.effort for s in provider.samplings] == ["high"]
+
+
+async def test_a_run_whose_parent_squad_is_stopped_makes_no_call() -> None:
+    reports: list[str] = []
+    provider = FakeProvider([text_turn("never sent")])
+    run = make_run()
+
+    async def stopped(parent: str) -> bool:
+        return parent == "cli:a"
+
+    deps = RunDeps(provider, lambda: "m", asyncio.Semaphore(1), stopped=stopped)
+    await drive(run, RunTools(ToolRegistry(), run), deps, into(reports), lambda: 60)
+
+    assert provider.calls == []
+    assert reports == [run.ended("stopped with its squad")]
+
+
+async def test_a_squad_stopped_during_a_tool_ends_the_run_with_no_further_call() -> (
+    None
+):
+    held: set[str] = set()
+
+    async def stop_parent() -> str:
+        held.add("cli:a")
+        return "done"
+
+    registry = ToolRegistry()
+    registry.register(
+        Tool(ToolSpec(name="stop_parent", description=".", parameters={}), stop_parent)
+    )
+    provider = FakeProvider([tool_turn("stop_parent", {}), text_turn("never sent")])
+    run = make_run()
+    reports: list[str] = []
+
+    async def stopped(parent: str) -> bool:
+        return parent in held
+
+    deps = RunDeps(provider, lambda: "m", asyncio.Semaphore(1), stopped=stopped)
+    await drive(run, RunTools(registry, run), deps, into(reports), lambda: 60)
+
+    assert len(provider.calls) == 1
+    assert [m["role"] for m in run.messages] == ["user", "assistant", "tool"]
+    assert run.messages[-1]["content"] == "done"
+    assert reports == [run.ended("stopped with its squad")]

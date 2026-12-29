@@ -17,6 +17,7 @@ from chief.monitors.service import MonitorService
 from chief.persistence.store import MessageStore
 from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.provider.sampling import DEFAULT, MEDIUM
+from chief.prune_command import prune
 from chief.skills import SkillLibrary
 from chief.subagents.pool import SubagentPool
 
@@ -184,17 +185,7 @@ class CommandSet:
         return "cleared this thread's history"
 
     async def _prune(self, args: str, message: Message) -> str:
-        """Delete the disposable web scratch buffers, keeping real channels."""
-        targets = [
-            row["thread"]
-            for row in await self._store.list_sessions()
-            if row["channel"] == "web" and row["thread"] != "web:main"
-        ]
-        pruned = sum([await self._manager.delete(t) for t in targets])
-        skipped = len(targets) - pruned
-        if skipped:
-            return f"pruned {pruned} web buffer(s), skipped {skipped} mid-turn"
-        return f"pruned {pruned} web buffer(s)"
+        return await prune(self._manager)
 
     async def _compact(self, args: str, message: Message) -> str:
         """Force-compact a thread now, bypassing the size threshold.

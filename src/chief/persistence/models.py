@@ -39,6 +39,9 @@ class SessionRow(_Stamped, Base):
         DateTime(timezone=True), default=None
     )
     idle_compacted: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # The thread that speaks to the owner for this one; None = it does so itself.
+    # Nullable for the same reason.
+    proxy: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class MessageRow(_Stamped, Base):
@@ -57,6 +60,8 @@ class PeerMessageRow(Base):
     __tablename__ = "peer_messages"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
+    # A session's thread key or a subagent's run id. A stop notice from a squad
+    # member carries the member's key, plus " (<reason>)" while work is open.
     sender: Mapped[str] = mapped_column(String)
     recipient: Mapped[str] = mapped_column(String, index=True)
     # Rendered with its header, exactly as the recipient reads it.
@@ -68,6 +73,139 @@ class PeerMessageRow(Base):
     created_at: Mapped[float] = mapped_column(Float)
     # None until the message is in the recipient's transcript.
     delivered_at: Mapped[float | None] = mapped_column(Float, default=None)
+    # The key of the squad whose member's stop or finish this tells of, else None.
+    # Nullable so _reconcile_columns adds it.
+    squad_key: Mapped[str | None] = mapped_column(String, default=None)
+
+
+class SquadRow(_Stamped, Base):
+    """A team of sessions led by one session, which is not one of its members."""
+
+    __tablename__ = "squads"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String, unique=True)
+    leader: Mapped[str] = mapped_column(String, unique=True)
+    # Whether the leader's session was created for this squad.
+    leader_made: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Nullable so an older database gets the column from _reconcile_columns.
+    stopped: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    # Nullable so _reconcile_columns adds them: the git repo the squad works on,
+    # and the owner's note on how its work lands.
+    repo: Mapped[str | None] = mapped_column(String, default=None)
+    landing: Mapped[str | None] = mapped_column(String, default=None)
+    # Dollars the squad's members may spend before it stops; None is no limit.
+    limit_usd: Mapped[float | None] = mapped_column(Float, default=None)
+    # The chat or leader whose auto-mode setting the squad was made with.
+    # Kept because the squad's auto mode is settled only after this row is saved. If
+    # chief stops in between, or that read fails, this is all that tells the package
+    # on a later read to start the squad off, not on the default or a changed pin.
+    origin: Mapped[str | None] = mapped_column(String, default=None)
+
+
+class SquadMemberRow(_Stamped, Base):
+    """A session's place in a squad; the primary key allows it only one."""
+
+    __tablename__ = "squad_members"
+
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True)
+    squad_id: Mapped[int] = mapped_column(Integer, index=True)
+    # Whether the session was created for this squad.
+    made: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Whether it does one job, then finishes. Nullable so _reconcile_columns adds it.
+    temporary: Mapped[bool | None] = mapped_column(Boolean, default=False)
+
+
+class FinishedSessionRow(Base):
+    """A temporary session that has finished: read only, until it is deleted."""
+
+    __tablename__ = "finished_sessions"
+
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True)
+    # Copied from its squad, which may be deleted before the session is.
+    squad_key: Mapped[str] = mapped_column(String)
+    squad_name: Mapped[str] = mapped_column(String)
+    leader: Mapped[str] = mapped_column(String)
+    # Epoch seconds: SQLite drops a datetime's zone.
+    finished_at: Mapped[float] = mapped_column(Float)
+
+
+class SquadPostRow(Base):
+    """One post on a squad's message board."""
+
+    __tablename__ = "squad_posts"
+
+    # Counts up, so it orders the board and marks how far each reader got.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # The id sessions see; it shares ``PeerMessageRow.id``'s place in transcripts.
+    key: Mapped[str] = mapped_column(String, unique=True)
+    squad_id: Mapped[int] = mapped_column(Integer, index=True)
+    # The posting thread; None for the owner, whom no thread key may spell.
+    author: Mapped[str | None] = mapped_column(String, default=None)
+    # Who a reader's transcript says it is from, unless a wake says otherwise.
+    label: Mapped[str] = mapped_column(String)
+    # Rendered with its header, exactly as every reader reads it.
+    text: Mapped[str] = mapped_column(String)
+    created_at: Mapped[float] = mapped_column(Float)
+
+
+class SquadTaskRow(Base):
+    """One task on a squad's task board, numbered within its squad."""
+
+    __tablename__ = "squad_tasks"
+
+    squad_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    description: Mapped[str] = mapped_column(String, default="")
+    status: Mapped[str] = mapped_column(String)
+    result: Mapped[str] = mapped_column(String, default="")
+    depends_on: Mapped[list[int]] = mapped_column(JSON, default=list)
+    assignees: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Whether the owner or leader was already reminded that nothing is moving.
+    reminded: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The branches its assignees worked on, kept once it is done. Nullable so an
+    # older database gains the column in place (db._reconcile_columns).
+    branches: Mapped[list[str] | None] = mapped_column(JSON, default=None)
+
+
+class SquadWakeRow(Base):
+    """A thread a post wakes, and who the post is from to that thread."""
+
+    __tablename__ = "squad_wakes"
+
+    post_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True, index=True)
+    label: Mapped[str] = mapped_column(String)
+    # When the thread read the post; None until then.
+    read_at: Mapped[float | None] = mapped_column(Float, default=None)
+
+
+class SquadReaderRow(Base):
+    """How far a leader or member has read its squad's board."""
+
+    __tablename__ = "squad_readers"
+
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True)
+    squad_id: Mapped[int] = mapped_column(Integer, index=True)
+    # The last post read; 0 when there is none.
+    read: Mapped[int] = mapped_column(Integer)
+
+
+class SquadWorktreeRow(_Stamped, Base):
+    """A git worktree made for a squad's session, until it is settled."""
+
+    __tablename__ = "squad_worktrees"
+
+    # ``Squad.key``, never the row id, which SQLite may give to a later squad. In
+    # the key, as a session may join a squad before its last one is done with it.
+    squad_key: Mapped[str] = mapped_column(String, primary_key=True)
+    thread_key: Mapped[str] = mapped_column(String, primary_key=True)
+    # Who hears what became of it; the squad may be gone by then.
+    leader: Mapped[str] = mapped_column(String)
+    repo: Mapped[str] = mapped_column(String)
+    path: Mapped[str] = mapped_column(String)
+    branch: Mapped[str] = mapped_column(String)
 
 
 class MonitorRow(_Stamped, Base):
@@ -106,13 +244,16 @@ class ScheduleRow(_Stamped, Base):
 
 
 class SpendRow(_Stamped, Base):
-    """One turn's dollar cost, for the per-cycle budget."""
+    """One model call's dollar cost, for the per-cycle budget."""
 
     __tablename__ = "spend"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     thread_key: Mapped[str] = mapped_column(String)
     cost: Mapped[float] = mapped_column(Float)
+    # The squad's key the cost is charged to, if any. Nullable so the column
+    # reconcile adds it to an existing database.
+    squad: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class StrangerRow(_Stamped, Base):

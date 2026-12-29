@@ -5,7 +5,7 @@ compaction, prompt assembly); splitting it would scatter one lifecycle.
 
 The system prompt is injected at call time rather than stored, so prompt
 edits apply to existing threads on the next turn. The budget is checked
-before each turn and recorded after.
+before each turn; each model call's cost is recorded as it lands.
 """
 
 import asyncio
@@ -20,7 +20,7 @@ from typing import Any
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import Inbox, Injected, OnInterim
-from chief.agent.loop import OnTool, OnToolResult, run_turn
+from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
@@ -43,13 +43,8 @@ from chief.hooks import (
 )
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
-from chief.provider.base import Provider, for_model
-from chief.provider.images import (
-    HOOK_KEY,
-    INJECTED_KEY,
-    MAIL_ID_KEY,
-    SYNTHETIC_KEY,
-)
+from chief.provider.base import Provider, ToolCall, Usage, for_model
+from chief.provider.images import HOOK_KEY, INJECTED_KEY
 from chief.provider.markers import unstreamed
 from chief.tools import ToolDispatcher
 
@@ -58,6 +53,16 @@ logger = logging.getLogger(__name__)
 # Turns that run uncompacted after a threshold compaction fails, before the
 # next try; the history is whole meanwhile, and 0.4 of the window leaves room.
 COMPACT_BACKOFF_TURNS = 5
+
+
+async def _never_stopped() -> str | None:
+    """Give no reason to hold the thread (the default)."""
+    return None
+
+
+async def _never_charged(woken_by: frozenset[str]) -> str | None:
+    """Charge the thread's calls to no squad (the default)."""
+    return None
 
 
 def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
@@ -114,6 +119,11 @@ class Session:
         default_model: Callable[[], str] | None = None,
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
+        squad_reader: Callable[[], Awaitable[str]] | None = None,
+        member_slot: Callable[[], Awaitable[asyncio.Semaphore | None]] | None = None,
+        stop_text: Callable[[], Awaitable[str | None]] | None = None,
+        charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
+        on_activity: Callable[[], None] | None = None,
         text_owner: bool = False,
     ) -> None:
         """Build a session over an already-loaded history.
@@ -130,7 +140,8 @@ class Session:
             system_prompt: Base system prompt, injected at call time.
             history: Loaded transcript; extended in place.
             turn_semaphore: Shared cap on turns running at once.
-            budget: Spend budget, checked before each turn and recorded after.
+            budget: Spend budget, checked before each turn; each model call's
+                cost is recorded as it lands.
             downgrade_model: Model used once the budget is exhausted; without
                 it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
@@ -157,6 +168,20 @@ class Session:
             settings_problem: Returns a pending settings-file problem to tell
                 the owner about (once), or None.
             clear_effort: Removes the thread's stored effort (a refused level).
+            squad_reader: Returns the text on the thread's squad for the prompt,
+                read fresh each turn; empty when it is in none.
+            member_slot: Returns the cap a squad member's turns run under, in
+                place of ``turn_semaphore``; None for every other thread.
+            stop_text: Returns why the thread takes no model call, or None when
+                it may (``SquadLink.stop_text``). Checked before each turn and
+                before each model call.
+            charged_to: Returns the squad a model call is charged to, given the
+                senders of the mail that opened the turn and the squad keys it
+                carries; None charges none.
+                Asked at each call, so a session that joins or leaves is charged
+                from then on.
+            on_activity: Called whenever the session starts a turn, or starts or
+                ends a tool call, so a page showing it can be refreshed.
             text_owner: Only the ``text_owner`` tool reaches the owner on this
                 thread; the prompt says so and the loop reminds a silent turn.
         """
@@ -165,6 +190,9 @@ class Session:
         self._default_model = default_model
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
+        self._read_squad = squad_reader
+        self._stop_text = stop_text or _never_stopped
+        self._charged_to = charged_to or _never_charged
         self.effort = effort
         self._text_owner = text_owner
         self._provider = provider
@@ -174,6 +202,9 @@ class Session:
         self._messages = history
         self._lock = asyncio.Lock()
         self._semaphore = turn_semaphore
+        self._member_slot = member_slot
+        # The tool the running call is in, for the squad view; None between calls.
+        self.current_tool: str | None = None
         self._budget = budget
         self._downgrade_model = downgrade_model
         self._compactor = compactor
@@ -189,6 +220,7 @@ class Session:
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
+        self._on_activity = on_activity or (lambda: None)
         self._session_started = False
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
@@ -339,6 +371,11 @@ class Session:
         """
         self._outcomes.extend(messages)
 
+    @property
+    def outcome_queued(self) -> bool:
+        """Whether a closed card's outcome is waiting for the next outcome turn."""
+        return bool(self._outcomes)
+
     async def run_outcome_turn(
         self,
         on_delta: OnDelta,
@@ -371,13 +408,14 @@ class Session:
             on_reasoning: Streams the model's thinking, display only.
             is_group: Whether the channel knows this is a group chat.
             ticket: The turn's in-flight record, marked started with the turn.
-            resume: A boot's replay: with nothing queued, run the turn an
-                outcome or mail stored before the restart still owes.
+            resume: A boot's replay or a squad's resume: with nothing queued,
+                run the turn a transcript still owes because its last message
+                was never answered.
             on_mail: Given the text of each message of mail the turn starts with.
 
         Returns:
             The turn's result, or None when an earlier turn already took the
-            queued outcomes and the mail (and, on resume, neither is waiting
+            queued outcomes and the mail (and, on resume, nothing is left
             unanswered).
         """
         async with self._lock:
@@ -387,7 +425,7 @@ class Session:
                 await self._store.append(self.thread_key, opening)
                 self._messages.extend(opening)
             elif not (resume and self._owes_reply()):
-                if not await self._store.unread_mail(self.thread_key):
+                if not await self._store.owes_wake(self.thread_key):
                     return None
                 mail_opens = True
             # Mail stays unread until the turn is admitted, so a pending restart
@@ -413,16 +451,10 @@ class Session:
             )
 
     def _owes_reply(self) -> bool:
-        """Whether the transcript ends on an outcome or mail no turn answered."""
+        """Whether the transcript ends on a message no turn has answered."""
         # A preserved hook block is saved after the pair, before the reply.
         messages = [m for m in self._messages if not m.get(HOOK_KEY)]
-        if messages and MAIL_ID_KEY in messages[-1]:
-            return True
-        return (
-            len(messages) >= 2
-            and messages[-1]["role"] == "tool"
-            and bool(messages[-2].get(SYNTHETIC_KEY))
-        )
+        return bool(messages) and messages[-1]["role"] != "assistant"
 
     async def _admitted(
         self,
@@ -444,7 +476,10 @@ class Session:
         """Run one turn that holds the thread's lock, once the cap admits it."""
         # The per-thread lock is taken before the global semaphore so queued
         # turns on one busy thread can't starve every concurrency slot.
-        async with self._semaphore:
+        slot = (await self._member_slot() if self._member_slot else None) or (
+            self._semaphore
+        )
+        async with slot:
             # Held new turns wait here while a restart drains; active ones
             # are tracked so the restart waits for this turn to commit. The
             # restart itself fires at the outermost boundary (dispatcher /
@@ -453,10 +488,14 @@ class Session:
             await self._gate.enter_turn()
             self._inbox.open()
             try:
+                self._on_activity()
                 if on_begin is not None:
                     await on_begin()
                 messages = opening()
                 mail = await self._inbox.take_mail()
+                woken_by = (
+                    self._inbox.mail_from() if mail and mail_opens else frozenset()
+                )
                 if on_mail is not None:
                     for message in mail:
                         on_mail(message["content"])
@@ -475,8 +514,10 @@ class Session:
                     on_reasoning,
                     ticket,
                     is_group,
+                    woken_by,
                 )
             finally:
+                self.current_tool = None
                 try:
                     self._inbox.close()
                 finally:
@@ -514,7 +555,16 @@ class Session:
         on_reasoning: OnDelta | None,
         ticket: TurnTicket | None,
         is_group: bool | None,
+        woken_by: frozenset[str],
     ) -> TurnResult:
+        # A stopped squad's member keeps its message for after /squad resume:
+        # stored and marked read, no model call, no hooks or compaction.
+        if held := await self._stop_text():
+            if opening:
+                await self._commit(opening)
+            if ticket is not None:
+                ticket.started()
+            return TurnResult(text=held, from_host=True)
         model = self.model
         status = await self._budget.status() if self._budget else None
         if status is not None and status.state is BudgetState.EXHAUSTED:
@@ -566,6 +616,10 @@ class Session:
         if not opening or opening[0].get(INJECTED_KEY):
             start -= 1
         spend = SpendStop(status)
+
+        async def stop() -> bool:
+            return spend.stop() or await self._stop_text() is not None
+
         try:
             result = await run_turn(
                 provider=self._provider,
@@ -578,13 +632,13 @@ class Session:
                     self._hooks, self._hooks_timeout_seconds, logger
                 ),
                 on_commit=self._live_append,
-                on_tool=on_tool,
-                on_tool_result=on_tool_result,
+                on_tool=self._tool_started(on_tool),
+                on_tool_result=self._tool_ended(on_tool_result),
                 injections=self._inbox,
                 on_interim=on_interim,
                 on_reasoning=on_reasoning,
-                stop=spend.stop,
-                on_usage=spend.on_usage,
+                stop=stop,
+                on_usage=self._on_usage(spend, woken_by),
                 effort=self.effort,
                 undelivered=unstreamed(self._origin_channel),
                 text_owner=self._text_owner,
@@ -600,6 +654,8 @@ class Session:
             raise
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT, from_host=True)
+        elif not result.text and (held := await self._stop_text()):
+            result = replace(result, text=held, from_host=True)
         new_messages = [*persisted, *transcript[baseline:]]
         self._messages.extend(new_messages)
         if result.last_prompt_tokens:
@@ -614,8 +670,41 @@ class Session:
                 self._hooks_timeout_seconds,
                 logger,
             )
-        result = await settle_budget(self._budget, self.thread_key, result, status)
+        result = await settle_budget(self._budget, result, status)
         return await self._settle_sampling(result)
+
+    def _on_usage(self, spend: SpendStop, woken_by: frozenset[str]) -> OnUsage:
+        """Count each model call as it lands: to the turn's stop, and the budget."""
+
+        async def on_usage(usage: Usage) -> None:
+            await spend.on_usage(usage)
+            if self._budget is not None:
+                charged = await self._charged_to(woken_by)
+                await self._budget.record(self.thread_key, usage.cost, charged)
+
+        return on_usage
+
+    def _tool_started(self, inner: OnTool | None) -> OnTool:
+        """Record the tool a call runs, then pass the call on."""
+
+        async def started(call: ToolCall) -> None:
+            self.current_tool = call.name
+            self._on_activity()
+            if inner is not None:
+                await inner(call)
+
+        return started
+
+    def _tool_ended(self, inner: OnToolResult | None) -> OnToolResult:
+        """Clear the running tool once its result lands, then pass it on."""
+
+        async def ended(call: ToolCall, result: str) -> None:
+            self.current_tool = None
+            self._on_activity()
+            if inner is not None:
+                await inner(call, result)
+
+        return ended
 
     async def _settle_sampling(self, result: TurnResult) -> TurnResult:
         """Drop a thread level the provider refused; tell the owner what changed."""
@@ -651,8 +740,11 @@ class Session:
 
     async def _assemble_system(self, turn: TurnContext) -> str:
         """Compose the system prompt fresh each turn, never persisting it."""
+        base = self._base_system()
+        if self._read_squad is not None and (squad := await self._read_squad()):
+            base = f"{base}\n\n{squad}"
         return await assemble_system(
-            base=self._base_system(),
+            base=base,
             soul_reader=self._read_soul,
             instructions_reader=self._read_instructions,
             session_instructions_reader=self._read_session_instructions,
@@ -750,7 +842,8 @@ class Session:
         """Force a compaction now, bypassing the threshold.
 
         Serves ``/compact`` and idle compaction. Refuses mid-turn rather than
-        block on the turn lock, so a caller never hangs behind a long reply.
+        block on the turn lock, so a caller never hangs behind a long reply, and
+        refuses on a stopped squad's member, whose transcript waits for resume.
 
         Args:
             focus: What the note should concentrate on, if the caller said.
@@ -760,6 +853,8 @@ class Session:
         """
         if self._compactor is None:
             return CompactResult("failed", "compaction is not configured")
+        if held := await self._stop_text():
+            return CompactResult("busy", held)
         if self._lock.locked():
             return CompactResult("busy", "thread is mid-turn — try again in a moment")
         async with self._lock:

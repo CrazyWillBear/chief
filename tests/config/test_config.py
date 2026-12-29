@@ -89,6 +89,7 @@ compaction:
   message_budget: 11
 stream: {channel_defaults: {cli: {deltas: true}}}
 subagents: {max_concurrent: 3, idle_timeout_s: 60}
+squads: {max_members: 2, max_concurrent: 3, max_subagents: 4}
 peers: {loop_warn_count: 5, loop_window_s: 30}
 update: {autonomy: full, schedule: 0 9 * * *, source: /srv/chief}
 typesafe:
@@ -161,6 +162,9 @@ EVERY_FIELD = {
     "stream_channel_defaults": {"cli": StreamPolicy(deltas=True)},
     "subagents_max_concurrent": 3,
     "subagents_idle_timeout_s": 60,
+    "squads_max_members": 2,
+    "squads_max_concurrent": 3,
+    "squads_max_subagents": 4,
     "peers_loop_warn_count": 5,
     "peers_loop_window_s": 30,
     "update_autonomy": "full",
@@ -681,6 +685,15 @@ def test_mode_flip_stays_inside_the_imessage_block(tmp_path: Path) -> None:
     assert config.read_text() == text
 
 
+def test_squad_limits_default_to_six(tmp_path: Path) -> None:
+    config = load_config(tmp_path / "missing.yaml")
+    assert (
+        config.squads_max_members,
+        config.squads_max_concurrent,
+        config.squads_max_subagents,
+    ) == (6, 6, 6)
+
+
 def test_every_default_is_written_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -737,6 +750,9 @@ def test_every_default_is_written_once(
         ("compaction.note_max_tokens", "0"),
         ("compaction.idle_global_s", "-1"),
         ("compaction.idle_default_s", "-1"),
+        ("squads.max_members", "0"),
+        ("squads.max_concurrent", "0"),
+        ("squads.max_subagents", "0"),
         ("subagents.max_concurrent", "0"),
         ("subagents.idle_timeout_s", "-5"),
         ("peers.loop_warn_count", "lots"),

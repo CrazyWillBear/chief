@@ -12,15 +12,21 @@ SCRIPT_PARTS = (
     "buffers_pure.js",
     "main.js",  # core helpers, header, slash-command completion, boot
     "buffers.js",  # the chat sidebar: list, delete, new chat, drawer
+    "squads.js",  # the sidebar's squad moves: drag and drop, row menu, dialogs
     "send_pending.js",
     "send_keys.js",
     "send.js",  # sending: the queued/interrupt pending list and keybinds
     "policy.js",  # the open chat's stream-policy panel
+    "proxy.js",  # that panel's choice of who speaks to the owner for the chat
     "stream_pure.js",
     "stream.js",  # the SSE stream client, kept in step with history
     "pointer.js",  # the ripple and magnet hover effects
     "tools_pure.js",
     "tools.js",  # expandable steps and approval cards
+    "squad_page_pure.js",  # the squad page's task references and task edits
+    "squad_page.js",  # the squad page: one squad's members, settings and refreshes
+    "squad_page_tasks.js",  # its task columns and task dialog
+    "squad_page_board.js",  # its posts, and the "#N" links to tasks
     "markdown.js",  # the markdown renderer
 )
 

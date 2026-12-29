@@ -258,7 +258,7 @@ class IMessageAdapter(Adapter):
                 if (
                     not photo
                     and self._inject is not None
-                    and self._inject(message, self._fifo.put)
+                    and await self._inject(message, self._fifo.put)
                 ):
                     continue  # taken by the thread's running turn
                 self._fifo.put(message)

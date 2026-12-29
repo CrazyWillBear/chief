@@ -113,7 +113,8 @@ daemon running.
 ### Web — `WebAdapter` (`web/adapter.py`) + `build_web_app` (`web/app.py`)
 
 `POST /send` authenticates, builds a `Message(channel="web", sender="owner")`,
-fires a task, returns 202 immediately. A web-origin turn's outbound is
+fires a task, returns 202 immediately (409 for text to a squad's member, which the
+dispatcher refuses on every channel). A web-origin turn's outbound is
 **broadcast to every open SSE client** through the `ObserverHub` (`hub.py`), not
 addressed per-connection — every browser sees every frame and filters
 client-side on the `thread` field. A completed turn on **any other** channel
@@ -166,8 +167,9 @@ requested a restart, and the next turn's admission would otherwise block on it
 forever. A death after the pair is stored but before the turn runs leaves the
 record behind: the next boot's `replay` sees a system message with no text and
 runs the owed turn (`Session.run_outcome_turn(resume=True)`, which does nothing
-unless the transcript still ends on a synthetic pair). A death before the pair
-was stored loses the outcome (the queue is in memory); the record is dropped.
+unless the transcript still ends on a message no turn has answered). A death
+before the pair was stored loses the outcome (the queue is in memory); the record
+is dropped.
 
 `_run_turn` resolves the adapter from `message.channel`, gets or creates the
 session, wires `on_delta` → `adapter.send_delta`, and runs the turn. Error
@@ -180,7 +182,10 @@ places — iMessage's per-thread FIFO worker, `Session._lock` per thread, and
 `SessionManager._semaphore` globally (`max_concurrent_sessions`). Subagent
 turns take a separate semaphore (`subagents.max_concurrent`, held only while a
 subagent turn runs) and never call `enter_turn`, so a restart never waits on
-them.
+them. A squad member's turns take `squads.max_concurrent` (the member semaphore) in
+place of `SessionManager._semaphore`, so they never hold a global slot. A member's
+subagent turns take `squads.max_subagents` slots, at most 3 per member (`MemberSlots`),
+in place of `subagents.max_concurrent`.
 
 **Quiet turns:** in a thread `owner_audience` rejects, `_run_turn` sends nothing
 to the adapter — no deltas, final, notice, error — whoever triggered it (see
@@ -372,16 +377,18 @@ a bad-arguments string, anything else becomes an error string. Tool handlers
 follow the same rule — return error strings, don't raise.
 
 A gate card on a web or iMessage thread does not block: the call returns the
-pending notice, and once the card is answered, expired (48h) or withdrawn, `gate_surface.approval_parker` settles
-it outside the turn and delivers its outcome through
-`Dispatcher.deliver_outcome` as a tool result, never a user message. An
-approved `restart` therefore fires from that delivery, with the outcome already
-stored, and the boot replays the turn it still owes. Every other card (a gate card on cli,
-a tool's own; `approval_asker`) blocks its turn. Either card rides the session's own channel (owner threads
-only — a non-owner thread's card goes to the cockpit plus a pointer on the
-owner's primary surface) and mirrors to any dashboard client tapped into that
-thread, answerable there by number (`POST /approve`; see
-[SECURITY.md](./SECURITY.md#approvals--approvalspy), #267).
+pending notice, and once the card is answered, expired (48h) or withdrawn,
+`gate_surface.approval_parker` settles it outside the turn and delivers its outcome
+through `Dispatcher.deliver_outcome` as a tool result, never a user message. A
+squad member's call may first be held for its leader, with no card shown (SECURITY.md,
+"Held calls"). An approved `restart` therefore fires from that delivery, with the
+outcome already stored, and the boot replays the turn it still owes. Every other card (a
+gate card on cli, a tool's own; `approval_asker`) blocks its turn. Either card rides the
+session's own channel, or, for a squad member, its leader's, or the proxy's of whichever
+of them speaks to the owner through one (owner threads only — a non-owner thread's card
+goes to the cockpit plus a pointer on the owner's primary surface) and mirrors to any
+dashboard client tapped into that thread, answerable there by number (`POST /approve`;
+see [SECURITY.md](./SECURITY.md#approvals--approvalspy), #267).
 
 ## 7. Reply out
 
@@ -414,12 +421,12 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
    recorded in `data/state/inflight_turns.json` (`restart/inflight.py`) by whoever
    first holds them: the iMessage FIFO at enqueue (the cursor is already
-   saved), `Dispatcher.handle` at entry, `try_inject` until the running turn it was
-   offered to has stored it (an inbox leftover hands its record to the requeue
-   path). A record is flagged `started` once its user message is stored and
-   ends once the reply is sent, or on failure; a cancel keeps it. The next
-   boot (`restart/resume.py`) holds each affected thread on the dispatcher
-   before any adapter starts (a held thread takes no injections either),
+   saved), `Dispatcher.handle` at entry, `try_inject` from before its squad lookup
+   until the running turn it was offered to has stored it (an inbox leftover, or a
+   failed lookup, hands the record to the requeue path). A record is flagged `started`
+   once its user message is stored and ends once the reply is sent, or on failure; a
+   cancel keeps it. The next boot (`restart/resume.py`) holds each affected thread on
+   the dispatcher before any adapter starts (a held thread takes no injections either),
    replays each never-started message verbatim
    through `Dispatcher.replay` (owner/system only, commands run, no second
    publish), and wakes each cut-off thread once with `RESUME_NOTE`.
@@ -432,7 +439,8 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    that age counts from, so a restart right after such a backlog still replays
    it). Not covered: a message lost before chief records it (an iMessage row between
    cursor save and enqueue, a web request before `handle` runs), peer
-   messages (`PeerRouter.deliver` injections and wakes), and a
+   messages and squad board posts (their own saved rows cover them: boot wakes every
+   session with unread mail or an unread post that was to wake it), and a
    reply whose send the exec cuts short (the thread is woken instead).
 3. **Approval answers must be consumed before enqueue** on any channel with a
    serialized per-thread worker — otherwise the answer queues behind the very

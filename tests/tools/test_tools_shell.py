@@ -19,16 +19,13 @@ from chief.tools.shell.frame import (
     SHELL_DIED_EXIT_CODE,
     SYNTAX_ERROR_EXIT_CODE,
     TIMEOUT_EXIT_CODE,
+    format_shell_result,
     resolve_shell,
 )
 from chief.tools.shell.host import ShellHost
 from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.prompt import host_label, shell_prompt_line
-from chief.tools.shell.service import (
-    ShellService,
-    format_shell_result,
-    register_shell_tool,
-)
+from chief.tools.shell.service import ShellService, register_shell_tool
 
 
 @pytest.fixture
@@ -441,3 +438,72 @@ async def test_without_network_rules_nothing_is_held(
     assert not isinstance(result, NeedsNetwork)
     assert (tmp_path / "ws" / "ran").exists()
     await shell.aclose()
+
+
+async def test_a_shell_starts_in_its_threads_own_folder(tmp_path: Path) -> None:
+    folders: dict[str, Path] = {}
+
+    async def start_dir(thread_key: str) -> Path | None:
+        return folders.get(thread_key)
+
+    service = ShellService(str(tmp_path), 5.0, 10_000, start_dir=start_dir)
+
+    async def pwd(thread_key: str) -> str:
+        ran = (await service.run(thread_key, "pwd -P"))["stdout"]
+        assert ran == await service.cwd(thread_key)
+        return str(ran)
+
+    home, own = str(tmp_path.resolve()), tmp_path.resolve() / "own"
+    own.mkdir()
+    try:
+        assert await pwd("a") == home
+        folders["a"] = own
+        assert await pwd("a") == str(own)
+        assert await pwd("b") == home
+        await service.run("a", "mkdir sub && cd sub")
+        assert await pwd("a") == str(own / "sub")  # not moved back every call
+        del folders["a"]
+        assert await pwd("a") == home
+    finally:
+        await service.aclose()
+
+
+@pytest.mark.parametrize("asks_first", [False, True])
+async def test_a_folder_remade_at_the_same_path_gets_a_new_shell(
+    tmp_path: Path, asks_first: bool
+) -> None:
+    own = tmp_path.resolve() / "own"
+
+    async def start_dir(thread_key: str) -> Path | None:
+        return own
+
+    service = ShellService(str(tmp_path), 5.0, 10_000, start_dir=start_dir)
+    own.mkdir()
+    try:
+        await service.run("a", "KEPT=yes")
+        assert (await service.run("a", "echo $KEPT"))["stdout"] == "yes"
+        own.rmdir()
+        own.mkdir()
+        (own / "new.txt").touch()
+        if asks_first:
+            assert await service.cwd("a") == str(own)
+        assert (await service.run("a", "ls"))["stdout"] == "new.txt"
+    finally:
+        await service.aclose()
+
+
+async def test_subagents_get_a_shell_per_parent_with_a_folder(tmp_path: Path) -> None:
+    async def start_dir(thread_key: str) -> Path | None:
+        return tmp_path if thread_key == "a" else None
+
+    service = ShellService(str(tmp_path), 5.0, 10_000, start_dir=start_dir)
+    keys = [
+        await service.key_for(context)
+        for context in (
+            None,
+            ToolContext("a", "web"),
+            ToolContext("a", "web", subagent="sub:a:1"),
+            ToolContext("b", "web", subagent="sub:b:1"),
+        )
+    ]
+    assert keys == ["default", "a", "subagents of a", "default"]

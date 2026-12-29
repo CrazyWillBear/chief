@@ -175,3 +175,15 @@ def test_chiefs_own_shell_is_told_it_cannot_see_them(
     monkeypatch.setenv("CHIEF_SANDBOXED", "1")
     assert script.main([]) == 1
     assert "your own terminal" in capsys.readouterr().out
+
+
+def test_a_held_call_takes_the_answer_given_after_it_was_escalated(
+    script: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held = judged("/a", 0.9)
+    for state in ("pending", "held", "once"):
+        answered("/a", ASK + state)
+
+    script.main([])
+
+    assert held in section(capsys.readouterr().out, "approved (likely needless)")

@@ -4,6 +4,7 @@ Exhaustion downgrades the model when a ``downgrade`` role is configured,
 otherwise turns are refused until the next cycle.
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
@@ -31,6 +32,23 @@ class BudgetStatus:
     cap: float
 
 
+@dataclass(frozen=True)
+class SquadSpend:
+    """What a squad's calls have cost, over all time.
+
+    Attributes:
+        spent: Dollars its calls reported.
+        uncosted: Whether some of its calls reported no cost, so are not counted.
+    """
+
+    spent: float
+    uncosted: bool
+
+
+async def _nothing(squad: str) -> None:
+    """Do nothing with a squad's new spend (the default)."""
+
+
 def _cycle_start() -> datetime:
     now = datetime.now(UTC)
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -52,6 +70,15 @@ class Budget:
         self._factory = factory
         self._cap = cap_usd
         self._warn_ratio = warn_ratio
+        self._on_squad_spend: Callable[[str], Awaitable[None]] = _nothing
+
+    def set_on_squad_spend(self, callback: Callable[[str], Awaitable[None]]) -> None:
+        """Run ``callback`` after each costed charge to a squad is committed.
+
+        Args:
+            callback: Given the squad's key.
+        """
+        self._on_squad_spend = callback
 
     async def status(self) -> BudgetStatus:
         """Report where this cycle's spend stands against the cap.
@@ -68,18 +95,45 @@ class Budget:
             return BudgetStatus(BudgetState.WARN, spent, self._cap)
         return BudgetStatus(BudgetState.OK, spent, self._cap)
 
-    async def record(self, thread_key: str, cost: float) -> None:
-        """Persist one turn's dollar cost; a non-positive cost is ignored.
+    async def record(
+        self, thread_key: str, cost: float, squad: str | None = None
+    ) -> None:
+        """Persist one model call's dollar cost.
+
+        A non-positive cost is dropped, unless a squad is charged: its zero row
+        marks the squad's spend as uncosted.
 
         Args:
-            thread_key: Thread the turn ran on.
-            cost: Dollars the turn cost.
+            thread_key: Thread the call ran on.
+            cost: Dollars the call cost.
+            squad: The squad's key the cost is charged to, if any.
         """
-        if cost <= 0:
+        if cost <= 0 and squad is None:
             return
         async with self._factory() as db:
-            db.add(SpendRow(thread_key=thread_key, cost=cost))
+            db.add(SpendRow(thread_key=thread_key, cost=max(cost, 0.0), squad=squad))
             await db.commit()
+        if squad is not None and cost > 0:
+            await self._on_squad_spend(squad)
+
+    async def squad_spend(self, squad: str) -> SquadSpend:
+        """Total what a squad's calls have cost, over all time.
+
+        Args:
+            squad: The squad's key.
+
+        Returns:
+            The dollars spent, and whether some call reported no cost.
+        """
+        async with self._factory() as db:
+            total, least = (
+                await db.execute(
+                    select(func.sum(SpendRow.cost), func.min(SpendRow.cost)).where(
+                        SpendRow.squad == squad
+                    )
+                )
+            ).one()
+        return SquadSpend(float(total or 0.0), uncosted=least == 0)
 
     async def _spent_since(self, start: datetime) -> float:
         async with self._factory() as db:

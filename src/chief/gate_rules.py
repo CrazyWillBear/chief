@@ -4,7 +4,8 @@ Two questions, asked before any list, hook or judge: may only the owner approve
 this call (the safety floor and ``gate.always_ask``), and does core allow it
 outright (the offline shell, housekeeping, the MCP server ``exa``, a message
 to the owner). ``gate.py`` enforces the answers, and also lets the owner's sessions
-message each other, which takes a thread lookup (``peers.router``).
+message each other (``peers.trust``) and a squad's write in its shared folder
+(``squads.shared``), which take a thread lookup.
 """
 
 from collections.abc import Mapping
@@ -17,9 +18,20 @@ from chief.provider.base import ToolCall
 from chief.tools.files import is_within
 from chief.tools.nofollow import real_path
 
-_FILE_TOOLS = frozenset({"write_file", "edit_file"})
+FILE_TOOLS = frozenset({"write_file", "edit_file"})
 # ``text_owner`` refuses every thread but the owner's, so it reaches no one else.
-_OUTRIGHT_TOOLS = frozenset({"schedule", "session", "monitor", "text_owner"})
+_OUTRIGHT_TOOLS = frozenset(
+    {
+        "schedule",
+        "session",
+        "monitor",
+        "text_owner",
+        "squad",
+        "squad_post",
+        "squad_task",
+        "finish",
+    }
+)
 # Folded, as a case-insensitive disk (macOS) opens any spelling of them.
 _SESSION_FLOOR_NAMES = frozenset(
     name.casefold() for name in (SETTINGS_FILE, INSTRUCTIONS_FILE)
@@ -123,6 +135,24 @@ class CoreRules:
             target, self.private
         )
 
+    def writes_into(self, call: ToolCall, folder: Path) -> bool:
+        """Say whether a call only writes a file its session's shell could write.
+
+        Args:
+            call: The tool call; :meth:`owner_only` must have passed it first.
+            folder: The session's own worktree, already resolved.
+
+        Returns:
+            True for a file write in ``folder``, outside ``private``, while the
+            shell is sandboxed.
+        """
+        target = self._target(call)
+        if target is None or not self.shell_offline:
+            return False
+        # By path alone: ``is_within`` would follow a link swapped in for folder.
+        inside = real_path(target).is_relative_to(folder)
+        return inside and not is_within(target, self.private)
+
     def _is_session_file(self, target: Path) -> bool:
         """Whether a write lands on a session's settings or instructions."""
         return (
@@ -134,7 +164,7 @@ class CoreRules:
     def _target(self, call: ToolCall) -> Path | None:
         """Resolve a file tool's path the way ``register_file_tools`` does."""
         path = call.arguments.get("path")
-        if self.instance is None or call.name not in _FILE_TOOLS:
+        if self.instance is None or call.name not in FILE_TOOLS:
             return None
         # No file has a NUL in its name, and resolving one raises.
         if not isinstance(path, str) or not path or "\0" in path:

@@ -73,7 +73,7 @@ async def run_turn(
     injections: Injections | None = None,
     on_interim: OnInterim | None = None,
     on_reasoning: OnDelta | None = None,
-    stop: Callable[[], bool] | None = None,
+    stop: Callable[[], Awaitable[bool]] | None = None,
     on_usage: OnUsage | None = None,
     max_iterations: int = MAX_ITERATIONS,
     effort: str | None = None,
@@ -104,9 +104,9 @@ async def run_turn(
         injections: Inbox of owner messages offered mid-turn.
         on_interim: Receives an answer superseded by a waiting injection.
         on_reasoning: Receives streamed reasoning text.
-        stop: Returning True after a tool batch ends the turn there with the
-            last assistant text (a subagent that called ``finish`` costs no
-            further model call).
+        stop: Checked before every model call; True ends the turn there with
+            the last assistant text, so a stop already set costs no call (a
+            subagent that called ``finish`` costs no further model call).
         on_usage: Sees each model call's usage as it lands.
         max_iterations: Cap on model calls in the turn.
         effort: Reasoning effort each call asks for; None leaves it to the
@@ -155,6 +155,8 @@ async def run_turn(
         )
 
     for iteration in range(max_iterations):
+        if stop is not None and await stop():
+            return finish(last_text)
         completion = await stream_once(
             provider,
             model,
@@ -179,7 +181,7 @@ async def run_turn(
             text_owner
             and not (texted or reminded)
             and iteration < max_iterations - 1
-            and not (stop is not None and stop())
+            and not (stop is not None and await stop())
         )
         nothing = not answered and is_empty(completion)
         if nothing and not can_remind:
@@ -228,8 +230,6 @@ async def run_turn(
                 if on_commit is not None:
                     await on_commit(user_message)
             inbox.committed()
-        if stop is not None and stop():
-            return finish(last_text)
     return finish("error: turn exceeded the tool-call iteration limit", from_host=True)
 
 

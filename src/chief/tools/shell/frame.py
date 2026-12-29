@@ -152,3 +152,30 @@ async def _shell_syntax_error(argv: tuple[str, ...], command: str) -> str | None
     if (len(command) - len(command.rstrip("\\"))) % 2 == 1:
         return "syntax error: command ends in a dangling line continuation (\\)"
     return None
+
+
+def format_shell_result(result: dict[str, Any]) -> str:
+    """Render a shell result dict as the model-visible string the tool returns.
+
+    Args:
+        result: A shell result dict (``stdout``, ``stderr``, ``exit_code``,
+            ``truncated``).
+
+    Returns:
+        stdout first, then ``[stderr]`` / ``[exit code N]`` / ``[output
+        truncated]`` sections only when they carry signal.
+    """
+    stdout = str(result.get("stdout", ""))
+    stderr = str(result.get("stderr", ""))
+    exit_code = int(result.get("exit_code", 0))
+    truncated = bool(result.get("truncated", False))
+    segments: list[str] = []
+    if stdout:
+        segments.append(stdout)
+    if stderr:
+        segments.append(f"[stderr]\n{stderr}")
+    if exit_code != 0:
+        segments.append(f"[exit code {exit_code}]")
+    if truncated:
+        segments.append("[output truncated]")
+    return "\n".join(segments) if segments else "(no output)"

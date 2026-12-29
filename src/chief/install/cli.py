@@ -5,10 +5,19 @@ chief and its owner can run, and that file reads as what each one does.
 """
 
 import argparse
+import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 from chief.home import code_dir
 from chief.install.lifecycle import DEFAULT_LAUNCHER
+
+# Owner commands the running daemon answers. Their words are forwarded exactly
+# as typed, so argparse never reads a dash in a name or message as its own flag.
+FORWARDED = {
+    "squad": "a /squad command, run by the daemon",
+    "session": "a /session command, run by the daemon",
+}
 
 
 def _path(typed: str) -> Path:
@@ -27,6 +36,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="chief install + lifecycle commands",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    for name, text in FORWARDED.items():  # parse_args reads these words itself
+        sub.add_parser(name, help=text)
     wizard = sub.add_parser("wizard", help="run the first-run wizard")
     wizard.add_argument("--non-interactive", action="store_true")
     account = sub.add_parser(
@@ -94,3 +105,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--socket", default=None, help="daemon socket path (default: from config)"
     )
     return parser
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse the command line; a forwarded command keeps its words exactly.
+
+    Args:
+        argv: The arguments after the program name; None reads ``sys.argv``.
+
+    Returns:
+        The parsed arguments; a forwarded command has ``words`` instead of its
+        own options.
+    """
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in FORWARDED:
+        return argparse.Namespace(command=argv[0], words=argv[1:])
+    return build_parser().parse_args(argv)

@@ -2,53 +2,138 @@
 const CHANNEL_NAMES = {imessage: "iMessage", cli: "Terminal"};
 const PIN_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
   'd="M7 3h6l-.5 5 2.5 3v1.5H5V11l2.5-3zM10 12.5V18"/></svg>';
+const MORE_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" ' +
+  'r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>';
+const PLUS_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
+  'd="M10 4v12M4 10h12"/></svg>';
 
 /* rows are kept and updated in place: a replaced or moved one would lose its
    focus and cut its ripple off */
-const rowOf = {};  /* thread -> its <li> */
+const rowOf = {};   /* thread -> its <li> */
+const headOf = {};  /* squad name -> its header <li> */
+const doneOf = {};  /* finished thread -> its <li> */
 
 function chatRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
   open.append(span("name"), span("when"), span("snippet"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
-  const pin = make("button", "pin"); pin.type = "button";
-  pin.innerHTML = PIN_ICON;
-  pin.onclick = () => togglePin(li.dataset.thread);
   const x = make("button", "kill", "\u00d7"); x.type = "button";
   x.onclick = () => delBuf(li.dataset.thread);
-  li.dataset.thread = thread; li.append(open, x, pin); return li;
+  const pin = make("button", "pin"); pin.type = "button"; pin.innerHTML = PIN_ICON;
+  pin.onclick = () => togglePin(li.dataset.thread);
+  const more = make("button", "more"); more.type = "button"; more.innerHTML = MORE_ICON;
+  more.onclick = () => openRowMenu(li.dataset.thread, more);
+  const acts = make("div", "acts"); acts.append(x, pin, more);
+  li.dataset.thread = thread; li.append(open, acts); return li;
+}
+
+/* a squad's header: its name opens the squad's page, a badge counts the cards waiting on
+   the owner, then its new-session and delete-squad controls */
+function squadRow(name){
+  const li = make("li", "squad"), acts = make("div", "acts");
+  const open = make("button", "squad-name", name); open.type = "button";
+  open.onclick = () => openPage(li.dataset.squad);
+  const add = make("button", "add"); add.type = "button"; add.innerHTML = PLUS_ICON;
+  const del = make("button", "kill", "\u00d7"); del.type = "button";
+  add.title = "New session in " + name; del.title = "Delete squad " + name;
+  add.setAttribute("aria-label", add.title); del.setAttribute("aria-label", del.title);
+  add.onclick = () => newInSquad(li.dataset.squad);
+  del.onclick = () => deleteSquad(li.dataset.squad);
+  acts.append(add, del);
+  li.dataset.squad = name;
+  li.append(open, span("squad-badge"), span("squad-stopped", "Stopped"), acts);
+  return li;
+}
+
+/* the header's badge and stopped mark, as the squad's latest state says */
+function squadHead(li, squad){
+  const [, badge, stopped] = li.children;
+  badge.hidden = !squad.waiting;
+  badge.textContent = `${squad.waiting} waiting on you`;
+  stopped.hidden = !squad.stopped;
+}
+
+function renderRow(s, squad){
+  const li = rowOf[s.thread] ||= chatRow(s.thread), [open, acts] = li.children;
+  const [x, pin, more] = acts.children;
+  const title = threadTitle(s.thread), here = s.thread === state.current && !state.page;
+  const snip = snippets[s.thread], isNew = unread.has(s.thread);
+  const member = !!squad && squad.leader !== s.thread;
+  const role = squad ? (member ? "Squad member" : "Squad leader") : "";
+  const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
+  const sub = [channel, snip && plainSnippet(snip)].filter(Boolean).join(": ");
+  li.classList.toggle("unread", isNew); markOpen(open, here);
+  li.classList.toggle("member", member); li.draggable = !s.draft;
+  open.title = s.channel === "web" ? title : s.thread;
+  [title, s.draft ? "" : ago(s.last, Date.now()), sub,
+    [isNew ? "New messages" : "", role].filter(Boolean).join(". ")]
+    .forEach((text, i) => { open.children[i].textContent = text; });
+  x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
+  x.setAttribute("aria-label", x.title);
+  /* a squad's members are not pinned on their own: their own pin waits for them */
+  li.classList.toggle("pinned", !!s.pinned && !member);
+  pin.hidden = !s.last || member;  /* no time yet: nothing stored for the server */
+  pin.title = (s.pinned ? "Unpin " : "Pin ") + title;
+  pin.setAttribute("aria-label", pin.title);
+  more.hidden = !!s.draft; more.title = "Move " + title;
+  more.setAttribute("aria-label", more.title);
+  return li;
 }
 
 function renderBuffers(){
-  const rows = sidebarOrder(state.sessions).map((s) => {
-    const li = rowOf[s.thread] ||= chatRow(s.thread), [open, x, pin] = li.children;
-    const title = threadTitle(s.thread), here = s.thread === state.current;
-    const snip = snippets[s.thread], isNew = unread.has(s.thread);
-    const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
-    const sub = [channel, snip && plainSnippet(snip)].filter(Boolean).join(": ");
-    li.classList.toggle("unread", isNew); open.classList.toggle("on", here);
-    if (here) open.setAttribute("aria-current", "true");
-    else open.removeAttribute("aria-current");
-    open.title = s.channel === "web" ? title : s.thread;
-    [title, s.draft ? "" : ago(s.last, Date.now()), sub, isNew ? "New messages" : ""]
-      .forEach((text, i) => { open.children[i].textContent = text; });
-    x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
-    x.setAttribute("aria-label", x.title);
-    li.classList.toggle("pinned", !!s.pinned);
-    pin.hidden = !s.last;  /* no time yet: nothing stored for the server to pin */
-    pin.title = (s.pinned ? "Unpin " : "Pin ") + title;
-    pin.setAttribute("aria-label", pin.title);
-    return li;
-  });
+  const rows = [];
+  let home;  /* the squad the row before was in */
+  for (const s of sidebarOrder(state.sessions, state.squads)){
+    const squad = squadOf(state.squads, s.thread);
+    if (squad && squad !== home){
+      const head = headOf[squad.name] ||= squadRow(squad.name);
+      squadHead(head, squad); rows.push(head);
+    }
+    home = squad; rows.push(renderRow(s, squad));
+  }
   const list = el("buflist");
   [...list.children].filter((li) => !rows.includes(li)).forEach((li) => {
-    li.remove(); delete rowOf[li.dataset.thread];
+    li.remove();
+    if (li.classList.contains("squad")) delete headOf[li.dataset.squad];
+    else delete rowOf[li.dataset.thread];
   });
-  if (rows.some((li, i) => list.children[i] !== li)){
-    const focused = document.activeElement;  /* moving its row would drop focus */
-    list.replaceChildren(...rows);
-    if (list.contains(focused)) focused.focus({preventScroll: true});
-  }
+  placeRows(list, rows); renderFinished();
+}
+
+/* puts the rows in a list, touching it only when they changed */
+function placeRows(list, rows){
+  if (list.children.length === rows.length
+    && rows.every((li, i) => list.children[i] === li)) return;
+  const focused = document.activeElement;  /* moving its row would drop focus */
+  list.replaceChildren(...rows);
+  if (list.contains(focused)) focused.focus({preventScroll: true});
+}
+
+/* the finished sessions, folded away under the chats: each opens to be read */
+function renderFinished(){
+  const box = el("finished"), [summary, list] = box.children;
+  box.hidden = !state.finished.length;
+  summary.textContent = `Finished (${state.finished.length})`;
+  placeRows(list, state.finished.map((f) => {
+    const li = doneOf[f.thread] ||= finishedRow(f.thread), [open] = li.children;
+    const here = f.thread === state.current && !state.page;
+    [threadTitle(f.thread), agoAt(f.at, Date.now()), f.squad]
+      .forEach((text, i) => { open.children[i].textContent = text; });
+    markOpen(open, here); return li;
+  }));
+}
+function finishedRow(thread){
+  const li = make("li"), open = make("button", "box open"); open.type = "button";
+  open.append(span("name"), span("when"), span("snippet"));
+  open.onclick = () => switchTo(thread);
+  li.append(open); return li;
+}
+
+/* marks the row of the chat on screen */
+function markOpen(open, here){
+  open.classList.toggle("on", here);
+  if (here) open.setAttribute("aria-current", "true");
+  else open.removeAttribute("aria-current");
 }
 
 async function togglePin(tk){
@@ -59,34 +144,73 @@ async function togglePin(tk){
 }
 /* from this page's click, or the "pin" frame every open page gets */
 function showPin(tk, pinned){
+  rowChanges++;
   const s = sessionOf(tk);
   if (!s){ loadSessions(); return; }
   s.pinned = pinned; renderBuffers();
 }
 
 async function delBuf(tk){
+  const home = squadOf(state.squads, tk);
+  if (home?.leader === tk && home.members.length) return leaderOut(home, true);
   if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`,
     "Everything said in this chat is erased. This can't be undone.", "Delete")) return;
+  await eraseChat(tk);
+}
+
+/* the server deletes the chat, then the page drops it; false when refused */
+async function eraseChat(tk){
   const reason = await postJSON("/delete", {thread: tk});
-  if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return; }
+  if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return false; }
+  forgetChat(tk); await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
+  return true;
+}
+
+/* the page's copy of a chat the server has deleted: its state and its row */
+function forgetChat(tk){
   unread.delete(tk); delete ephemeral[tk]; delete pending[tk];
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
   if (state.current === tk) switchTo("web:main");
-  await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
 }
 
-async function loadSessions(){
-  const rows = await getJSON("/sessions") || [...state.sessions];
+/* one refresh at a time, so an older answer can't land after a newer one */
+let sessionsLoad = Promise.resolve();
+let rowChanges = 0;  /* pins and replies shown as they came, which a read may predate */
+const loadSessions = () => sessionsLoad = sessionsLoad.then(fetchSessions, fetchSessions);
+
+/* the chats and the squads; a failed fetch keeps what the sidebar showed */
+async function fetchSessions(){
+  const before = rowChanges;
+  const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
+  if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
+  if (squads){
+    state.squads = squads.squads; state.models = squads.models;
+    state.finished = squads.finished;
+    const open = state.page && state.squads.find((g) => g.key === state.pageKey);
+    if (open && open.name !== state.page){  /* renamed: follow it */
+      state.page = open.name; refreshPage();
+    }
+    /* a squad deleted under the open page: its page goes, and the chat shows */
+    if (state.page && !open){
+      notice(`${state.page} was deleted.`); closePage(); unread.delete(state.current);
+    }
+  }
+  const rows = fetched || [...state.sessions];
   if (!rows.some((s) => s.thread === "web:main"))
     rows.push({thread: "web:main", channel: "web", model: null, count: 0});
   /* a new chat lives client-side until its first turn stores it */
   const here = sessionOf(state.current);
-  if (here && deletable(here) && !rows.some((x) => x.thread === here.thread))
+  if (here && deletable(here) && !finishedOf(here.thread)
+    && !rows.some((x) => x.thread === here.thread))
     rows.unshift(here);
   state.sessions = rows;
-  if (state.current && sessionOf(state.current)){ renderHeader(); renderBuffers(); }
+  if (sessionOf(state.current) || finishedOf(state.current)){ renderHeader(); renderBuffers(); }
   else switchTo((rows.find((s) => s.channel === "web") || rows[0]).thread);
 }
+
+/* the keys no new chat may have; a finished one's stays taken until it is deleted */
+const takenThreads = () => [...state.sessions, ...state.finished].map((x) => x.thread);
+const threadTaken = (tk) => takenThreads().includes(tk);
 
 el("newbuf").onclick = () => {
   if (!sessionOf(DRAFT))
@@ -97,7 +221,7 @@ el("newbuf").onclick = () => {
 /* the first message names a new chat; returns the thread it is sent to */
 function nameDraft(text){
   const s = sessionOf(state.current); if (!s?.draft) return state.current;
-  s.thread = chatKey(text, state.sessions.map((x) => x.thread));
+  s.thread = chatKey(text, takenThreads());
   const li = rowOf[DRAFT]; delete rowOf[DRAFT];
   if (li){ li.dataset.thread = s.thread; rowOf[s.thread] = li; }
   s.draft = false; s.last = new Date().toISOString();
@@ -108,4 +232,8 @@ function nameDraft(text){
 const closeDrawer = () => document.body.classList.remove("drawer");
 el("menu").onclick = () => document.body.classList.add("drawer");
 el("scrim").onclick = closeDrawer;
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+/* a dialog or menu open over the drawer takes its own Escape */
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !document.querySelector("dialog[open], :popover-open"))
+    closeDrawer();
+});

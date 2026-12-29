@@ -616,3 +616,11 @@ async def test_mcp_hide_unchanged_list_raises_no_card(
     await registry.dispatch(call("mcp_hide", mcp=[" mcp_exa_* "]), context=CTX)
     assert len(card.questions) == 1
     assert manager.mcp.hidden("cli:self") == ("mcp_exa_*",)
+
+
+async def test_proxy_without_squads_attached_is_an_error(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, _ = make_registry(store)
+    result = await registry.dispatch(call("proxy", proxy="on"), context=CTX)
+    assert result.startswith("error:")

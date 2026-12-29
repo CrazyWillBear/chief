@@ -3,8 +3,12 @@
 import pytest
 
 from chief.config import ToolProfile
-from chief.provider.base import ToolSpec
-from chief.subagents.tool_filter import ToolFilterError, resolve_tool_filter
+from chief.provider.base import ToolCall, ToolSpec
+from chief.subagents.tool_filter import (
+    FilteredTools,
+    ToolFilterError,
+    resolve_tool_filter,
+)
 
 
 def spec(name: str, read_only: bool = False) -> ToolSpec:
@@ -72,3 +76,33 @@ def test_conflicts_unknown_profiles_and_a_send_msg_deny_raise(
 ) -> None:
     with pytest.raises(ToolFilterError, match=match):
         resolve_tool_filter(profile, allow, deny, PROFILES)
+
+
+class Inner:
+    """A dispatcher that offers the squad tools and records what runs."""
+
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+
+    def specs(self) -> list[ToolSpec]:
+        return [
+            spec("squad"),
+            spec("squad_post"),
+            spec("squad_task"),
+            spec("read_file", read_only=True),
+        ]
+
+    async def dispatch(self, call: ToolCall, context: object = None) -> str:
+        self.ran.append(call.name)
+        return "ran"
+
+
+@pytest.mark.parametrize("name", ["squad", "squad_post", "squad_task"])
+async def test_a_subagent_is_never_offered_or_allowed_a_squad_tool(name: str) -> None:
+    inner = Inner()
+    assert name in [s.name for s in FilteredTools(inner).specs()]
+    subagent = FilteredTools(inner, subagent=True)
+    assert [s.name for s in subagent.specs()] == ["read_file"]
+    refused = await subagent.dispatch(ToolCall(id="1", name=name, arguments={}))
+    assert "not allowed" in refused
+    assert inner.ran == []

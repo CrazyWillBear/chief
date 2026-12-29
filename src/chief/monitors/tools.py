@@ -2,12 +2,13 @@
 
 from typing import Any
 
+from chief.agent.squad_link import NoSquads
 from chief.monitors.predicate import MATCHABLE_FIELDS, build_predicate, scope_values
 from chief.monitors.service import MonitorService
 from chief.persistence.models import MonitorRow
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
-from chief.wake_target import delete_reply, retarget_reply, unknown_session
+from chief.wake_target import Squads, delete_reply, retarget_reply, unknown_session
 
 _SPEC = ToolSpec(
     name="monitor",
@@ -86,12 +87,15 @@ _SPEC = ToolSpec(
 )
 
 
-def register_monitor_tools(registry: ToolRegistry, service: MonitorService) -> None:
+def register_monitor_tools(
+    registry: ToolRegistry, service: MonitorService, squads: Squads = NoSquads
+) -> None:
     """Register the monitor tool (create/list/delete/retarget).
 
     Args:
         registry: The tool registry to add it to.
         service: The monitor service the tool acts through.
+        squads: The squad rules on who may wake whom.
     """
 
     async def _create(
@@ -129,6 +133,8 @@ def register_monitor_tools(registry: ToolRegistry, service: MonitorService) -> N
         if resolved is None:
             return unknown_session(target_session)
         wake_channel, wake_thread = resolved
+        if problem := await squads().reach_problem(context.thread_key, wake_thread):
+            return f"error: {problem}"
         monitor_id = await service.create(
             description=description,
             watch_channel=watch_channel or context.channel,
@@ -185,7 +191,7 @@ def register_monitor_tools(registry: ToolRegistry, service: MonitorService) -> N
             )
         if action == "retarget":
             return await retarget_reply(
-                "monitor", context, monitor_id, target_session, service.retarget
+                "monitor", context, monitor_id, target_session, service.retarget, squads
             )
         if action == "list":
             return await _list()

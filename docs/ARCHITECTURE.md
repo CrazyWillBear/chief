@@ -17,7 +17,7 @@ rot as lines move; grep the symbol.
 |---|---|
 | [LIFECYCLE.md](./LIFECYCLE.md) | inbound message → bus → dispatch → session → turn → tool loop → reply |
 | [SECURITY.md](./SECURITY.md) | trust model, the gate, approvals, strangers, audit, budget, locks |
-| [SUBSYSTEMS.md](./SUBSYSTEMS.md) | web UI, monitors, classifiers, subagents, peer messaging |
+| [SUBSYSTEMS.md](./SUBSYSTEMS.md) | web UI, monitors, classifiers, subagents, peer messaging, squads |
 | [CONFIG.md](./CONFIG.md) | every config key, on-disk layout, the package registry |
 | [EXTENDING.md](./EXTENDING.md) | recipes: tools, commands, packages, skills, hooks, MCP |
 | [OPERATIONS.md](./OPERATIONS.md) | install, the service, releases + `chief update`, `chief-pkg` |
@@ -54,8 +54,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   it. Layout: [CONFIG.md](./CONFIG.md#on-disk-layout).
 - **Sessions / transcripts** — sqlite at `data/state/chief.db`. Schema (`SessionRow`,
   `MessageRow`) in `src/chief/persistence/models.py`; every read/write op is a
-  method on `MessageStore` in `src/chief/persistence/store.py` (the per-thread
-  settings columns, its base class, in `persistence/settings.py`). `SessionManager`
+  method on `MessageStore` in `src/chief/persistence/store.py` (its base
+  classes: unread mail in `persistence/mail.py`, the per-thread settings columns in
+  `persistence/settings.py`). `SessionManager`
   (`src/chief/agent/manager.py`) wraps the store with a live-session cache.
   Per-thread files live in `data/sessions/<percent-encoded thread>/` (capitals escaped too, so case-only differences stay distinct on macOS; a symlinked folder is never followed, and removal unlinks the link): `Settings.yaml` holds the thread's settings, and `Instructions.md` holds the session's own instructions (see the per-turn message below); a new iMessage thread's file is seeded at creation from the template in `core-sessions/imessage/` (only new threads are seeded)
   (`src/chief/persistence/session_files.py`); threads with no override follow the
@@ -101,7 +102,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   the global `<instructions>` section, then its definition prompt, and never Soul or session instructions
   (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
   `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
-  base plus origin note, then `<soul>` (`data/memory/Soul.md`), `<instructions>`
+  base plus origin note (and, for a session in a squad, its `<squad>` section, and for
+  one with or acting as a proxy, its `<proxy>` section),
+  then `<soul>` (`data/memory/Soul.md`), `<instructions>`
   (`data/memory/Instructions.md`), `<session_instructions>` (the thread's own
   `data/sessions/<thread>/Instructions.md`) and `<skills>` (the skills index, read
   from the shared `SkillLibrary` cache), in that order, so a session's text wins a
@@ -149,7 +152,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `skills/` is **instance data** —
   chief edits its own copies. Tracked sources are `core-skills/` (core's own,
   seeded on boot when missing or an unedited older version) and
-  `packages/*/skills/`.
+  `packages/*/skills/`. A core skill listed in `_RETIRED` (`src/chief/home.py`) is
+  removed if unedited, else kept and reported to the owner once; any other core
+  skill no longer shipped stays installed.
 - **Native tools** — registry and dispatch in `src/chief/tools/registry.py`
   (re-exported from `src/chief/tools/`). The default set is assembled by
   `register_native_tools` in `src/chief/boot/tools.py` and wired at boot in
@@ -163,8 +168,31 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `src/chief/tools/shell/frame.py`; which calls need network is
   `src/chief/tools/shell/network.py`.
 - **Owner slash commands** — `CommandSet` in `src/chief/commands.py` (`/help`,
-  `/clear`, `/prune`, `/model` (`/model default` clears the override), `/model-global <model>` (the default for every thread), `/effort`, `/compact`, `/idle-compact`,
-  `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`, …). These run *before* a turn.
+  `/clear`, `/prune`, `/model` (`/model default` clears the override),
+  `/model-global <model>` (the default for every thread), `/effort`, `/compact`,
+  `/idle-compact`, `/context`, `/tasks`, `/cancel <id>`, `/rollback`, `/approvals`,
+  `/squad`, `/proxy`, `/session`, …). These run *before* a turn. Commands that take
+  words (`/squad`, `/proxy`, `/session`) parse them with `src/chief/verbs.py`.
+- **Squads** — teams of sessions led by one: `src/chief/squads/` (`service.py` holds
+  every membership rule with `creation.py`, `proxies.py` who speaks to the owner for
+  whom, `view.py` who may type to, message or wipe a member, `command.py` is `/squad`
+  and `/proxy`, `session_command.py` is `/session`, `tools.py` is the `squad` agent
+  tool, schema in `tool_spec.py`, cards in `cards.py`, `report.py` for `members`,
+  `worktrees.py` and `repo_git.py` for each session's git worktree; `board.py` is the
+  message board, `board_tool.py` its `squad_post` tool, `shared.py` the shared folder),
+  rows in `src/chief/persistence/squads.py`, `board.py`, `worktrees.py` and `tasks.py`.
+  The task board is `tasks.py` (`TaskBoard`), `task_rules.py`, `task_text.py`,
+  `task_tool.py` (the `squad_task` tool), `task_command.py` (`/squad tasks`) and
+  `stall.py` (the leader's reminder). Temporary sessions: `temporary.py` adds one,
+  `finishing.py` and `finish_tool.py` end it, `cleanup.py` deletes its chat a week
+  later; rows in `persistence/finished.py`. Wired by `src/chief/boot/squads.py`; sidebar
+  routes in `src/chief/web/squad_routes.py`, the squad page's read and writes in
+  `src/chief/web/squad_page_routes.py`, its UI in
+  `src/chief/web/static/squad_page.js`, `squad_page_tasks.js` and `squad_page_board.js`
+  (pure helpers in `squad_page_pure.js`). See
+  [SUBSYSTEMS.md](./SUBSYSTEMS.md#squads--srcchiefsquads). The `squads` skill
+  (`core-skills/squads/SKILL.md`) teaches agents to use it; `tests/squads/test_skill.py`
+  checks the names it uses against the live specs.
 - **Instance history** — `src/chief/instance_git.py` commits the instance per
   turn (`Session`'s `on_turn_end`); `src/chief/instance_tools.py` is `/rollback`
   and the `rollback` tool; `src/chief/instance_repo.py` lists what history never

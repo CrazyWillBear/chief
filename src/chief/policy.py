@@ -175,6 +175,11 @@ def frame_untrusted(body: str, opener: str = UNTRUSTED_OPEN) -> str:
     return f"{opener.format(n=nonce)}\n{body}\n{UNTRUSTED_CLOSE.format(n=nonce)}"
 
 
+def unframe_untrusted(framed: str) -> str:
+    """Return the body :func:`frame_untrusted` wrapped, without its marker lines."""
+    return framed.split("\n", 1)[1].rsplit("\n", 1)[0]
+
+
 def guard_audience(
     channel: str,
     thread: str,

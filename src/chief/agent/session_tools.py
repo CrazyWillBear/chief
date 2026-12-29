@@ -1,12 +1,15 @@
 """Native tool for the agent to manage its own sessions (threads)."""
 
+from typing import Any
+
 from chief.agent.manager import SessionManager
 from chief.agent.mcp_hide import approve_hide, parse_globs, unmatched_note
+from chief.agent.seeding import create_seeded
+from chief.agent.squad_link import DeleteRefusedError
 from chief.gate import AskApproval
 from chief.policy import RESULT_MODES, StreamPolicy, owner_audience
 from chief.provider.base import ToolSpec
-from chief.provider.model_names import UnknownModelError, validate_model_name
-from chief.provider.sampling import DEFAULT
+from chief.provider.model_names import UnknownModelError
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 _SPEC = ToolSpec(
@@ -28,7 +31,9 @@ _SPEC = ToolSpec(
         "just reports the thread already exists). "
         "action=delete needs `thread_key` and removes the thread entirely. "
         "action=clear needs `thread_key` and wipes its transcript, keeping the "
-        "row. delete/clear refuse your own thread and any thread mid-turn. "
+        "row. delete/clear refuse your own thread and any thread mid-turn; "
+        "delete refuses a squad's leader while the squad has members, and only "
+        "a squad's leader may delete or clear its sessions. "
         "action=mcp sets which tools of `opt_in` MCP servers (hidden from "
         "every thread by default) a thread sees: `mcp` is a list of globs over "
         "full tool names (e.g. mcp_big_*), [] hides them again, omitted reports "
@@ -37,14 +42,26 @@ _SPEC = ToolSpec(
         "action=mcp_hide is its opt-out mirror: `mcp` globs over full MCP tool "
         "names (any server) that thread never sees, winning over action=mcp; "
         "same [] / omitted / `thread_key` rules. Changing the list asks the "
-        "owner on an approval card first; reporting it does not."
+        "owner on an approval card first; reporting it does not. "
+        "action=proxy sets which session speaks to the owner for a web chat: "
+        "`proxy` is on (the owner's primary thread), off (the chat itself) or a "
+        "thread_key; omitted reports it; `thread_key` defaults to this thread. "
+        "A change asks the owner on an approval card first."
     ),
     parameters={
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["list", "create", "delete", "clear", "mcp", "mcp_hide"],
+                "enum": [
+                    "list",
+                    "create",
+                    "delete",
+                    "clear",
+                    "mcp",
+                    "mcp_hide",
+                    "proxy",
+                ],
             },
             "thread_key": {"type": "string"},
             "channel": {
@@ -77,15 +94,32 @@ _SPEC = ToolSpec(
                     "mcp_hide: globs of MCP tools to hide"
                 ),
             },
+            "proxy": {
+                "type": "string",
+                "description": "proxy-only: on, off or a session's thread_key",
+            },
         },
         "required": ["action"],
     },
 )
 
 
-def _busy_error(thread_key: str) -> str:
+def busy_error(thread_key: str) -> str:
     """Refusal string when a delete/clear targets a thread mid-turn."""
     return f"error: session '{thread_key}' is mid-turn; try again once idle"
+
+
+def session_line(row: dict[str, Any], tag: str = "") -> str:
+    """One session as ``[channel] thread{tag} — N msgs, last …``.
+
+    Args:
+        row: A row from :meth:`SessionManager.list_sessions`.
+        tag: A note after the thread, such as who it belongs to.
+    """
+    return (
+        f"[{row['channel']}] {row['thread']}{tag}"
+        f" — {row['count']} msgs, last {row['last']}"
+    )
 
 
 def register_session_tools(
@@ -97,7 +131,7 @@ def register_session_tools(
     model_aliases: frozenset[str] = frozenset(),
     ask: AskApproval | None = None,
 ) -> None:
-    """Register the session tool (list/create/delete/clear/mcp/mcp_hide).
+    """Register the session tool (list/create/delete/clear/mcp/mcp_hide/proxy).
 
     Args:
         registry: Registry to add the tool to.
@@ -106,8 +140,8 @@ def register_session_tools(
         primary: The ``(channel, thread)`` from ``owner.primary_target``, tagged
             ``(owner, primary)``: the one thread a forward to the owner goes to.
         model_aliases: Configured model aliases ``create``'s ``model`` accepts.
-        ask: Approval-card path a hide-list change raises; without it,
-            ``mcp_hide`` can only report.
+        ask: Approval-card path a hide-list or proxy change raises; without it,
+            ``mcp_hide`` and ``proxy`` can only report.
     """
 
     def _tag(channel: str, thread: str) -> str:
@@ -119,11 +153,7 @@ def register_session_tools(
         rows = await manager.list_sessions()
         if not rows:
             return "no sessions"
-        return "\n".join(
-            f"[{r['channel']}] {r['thread']}{_tag(r['channel'], r['thread'])}"
-            f" — {r['count']} msgs, last {r['last']}"
-            for r in rows
-        )
+        return "\n".join(session_line(r, _tag(r["channel"], r["thread"])) for r in rows)
 
     async def _create(
         context: ToolContext,
@@ -148,29 +178,31 @@ def register_session_tools(
                 stream_policy = StreamPolicy.from_dict(policy).to_dict()
             except ValueError as exc:
                 return f"error: invalid stream policy: {exc}"
-        name = None
-        if model:
-            try:
-                name = validate_model_name(
-                    model, aliases=model_aliases, default_model=manager.default_model
-                )
-            except UnknownModelError as exc:
-                return f"error: {exc}"
-        requested = channel or context.channel
-        created = await manager.create(
-            thread_key, requested, stream_policy=stream_policy
-        )
+        try:
+            created = await create_seeded(
+                manager,
+                model_aliases,
+                thread_key,
+                channel or context.channel,
+                model=model or None,
+                effort=effort,
+                stream_policy=stream_policy,
+            )
+        except UnknownModelError as exc:
+            return f"error: {exc}"
         if seeding and not created:  # the row appeared after the check
             return exists_error
-        if name:
-            await manager.set_model(thread_key, requested, name)
-        if effort and effort != DEFAULT:
-            await manager.set_effort(thread_key, requested, effort)
         if created:
             return f"session '{thread_key}' registered"
         if stream_policy:
             return f"session '{thread_key}' already exists — stream policy updated"
         return f"session '{thread_key}' already exists"
+
+    async def _wipe_problem(context: ToolContext, thread_key: str) -> str | None:
+        problem = await manager.squads.reach_problem(
+            context.thread_key, thread_key, wipes=True
+        )
+        return f"error: {problem}" if problem else None
 
     async def _delete(context: ToolContext, thread_key: str) -> str:
         if thread_key == context.thread_key:
@@ -179,8 +211,14 @@ def register_session_tools(
                 "races the in-flight transcript commit; the owner must remove "
                 "it (or clear it with the /clear command)."
             )
-        if not await manager.delete(thread_key):
-            return _busy_error(thread_key)
+        if problem := await _wipe_problem(context, thread_key):
+            return problem
+        try:
+            deleted = await manager.delete(thread_key)
+        except DeleteRefusedError as refusal:
+            return f"error: '{thread_key}' can't be deleted: {refusal}"
+        if not deleted:
+            return busy_error(thread_key)
         return f"session '{thread_key}' deleted"
 
     async def _clear(context: ToolContext, thread_key: str) -> str:
@@ -190,8 +228,10 @@ def register_session_tools(
                 "races the in-flight transcript commit. Use the /clear owner "
                 "command, which runs before the turn."
             )
+        if problem := await _wipe_problem(context, thread_key):
+            return problem
         if not await manager.clear(thread_key):
-            return _busy_error(thread_key)
+            return busy_error(thread_key)
         return f"session '{thread_key}' cleared"
 
     async def _mcp(
@@ -232,6 +272,7 @@ def register_session_tools(
         model: str | None = None,
         effort: str | None = None,
         mcp: list[object] | None = None,
+        proxy: str = "",
     ) -> str:
         if context is None:
             return "error: session needs a session context"
@@ -239,6 +280,12 @@ def register_session_tools(
             return await _list()
         if action in ("mcp", "mcp_hide"):
             return await _mcp(context, thread_key, mcp, hide=action == "mcp_hide")
+        if action == "proxy":
+            target = thread_key or context.thread_key
+            try:
+                return await manager.squads.ask_proxy(ask, context, target, proxy)
+            except ValueError as error:
+                return f"error: {error}"
         if action not in ("create", "delete", "clear"):
             return f"error: unknown action '{action}'"
         if not thread_key:

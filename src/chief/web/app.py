@@ -1,6 +1,6 @@
 """The web UI's ASGI app: login, chat, sessions, SSE stream, monitor list."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -15,10 +15,12 @@ from starlette.routing import Route
 
 from chief.adapters.base import HandleMessage, Inject, SendNow
 from chief.agent.manager import SessionManager
+from chief.agent.squad_link import DeleteRefusedError
 from chief.approvals import ApprovalBroker
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
+from chief.persistence.session_files import deletable
 from chief.persistence.store import MessageStore
 from chief.policy import StreamPolicy, guard_audience
 from chief.web.adapter import WebAdapter
@@ -50,6 +52,7 @@ def build_web_app(
     owner_handles: tuple[str, ...],
     oauth: OAuthBroker | None = None,
     shell_problem: str | None = None,
+    squad_routes: Sequence[Route] = (),
 ) -> Starlette:
     """Assemble the routes around the shared core services.
 
@@ -76,6 +79,7 @@ def build_web_app(
             on; omitted when there is no broker.
         shell_problem: Why the shell is unsandboxed (None = sandboxed); shown
             in the sidebar's boot check.
+        squad_routes: The sidebar's squad routes, behind the owner login.
 
     Returns:
         The ASGI app.
@@ -101,7 +105,10 @@ def build_web_app(
 
     async def sessions(request: Request) -> Response:
         rows = await manager.list_sessions()
+        leaders = await manager.squads.leaders()
         for row in rows:
+            # Set for a squad's member, which the owner can only read.
+            row["leader"] = leaders.get(str(row["thread"]))
             # ponytail: one stream_policy query per row; fine at LAN single-owner
             # scale (a handful of threads). Fold into list_sessions if it grows.
             override = await manager.stream_policy(str(row["thread"]))
@@ -120,6 +127,9 @@ def build_web_app(
             return JSONResponse([])
         return JSONResponse(render_transcript(await store.load(thread)))
 
+    async def view_only(thread: str) -> str | None:
+        return await manager.squads.view_only(thread)
+
     def busy(thread: str) -> bool:
         session = manager.peek(thread)
         return session is not None and session.busy
@@ -137,9 +147,13 @@ def build_web_app(
     async def delete(request: Request) -> Response:
         thread = str((await request.json()).get("thread", ""))
         # Only disposable web scratch buffers; never the primary or a real channel.
-        if not thread.startswith("web:") or thread == "web:main":
+        if not deletable(thread):
             return PlainTextResponse("this chat can't be deleted", status_code=400)
-        if not await manager.delete(thread):
+        try:
+            deleted = await manager.delete(thread)
+        except DeleteRefusedError as refusal:
+            return PlainTextResponse(str(refusal), status_code=409)
+        if not deleted:
             return PlainTextResponse("chief is still working in it", status_code=409)
         return PlainTextResponse("", status_code=200)
 
@@ -179,7 +193,9 @@ def build_web_app(
             Route("/login", login, methods=["POST"]),
             *auth.guard(
                 [
-                    *build_send_routes(store, adapter.name, handle, inject, send_now),
+                    *build_send_routes(
+                        store, adapter.name, handle, inject, send_now, view_only
+                    ),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),
                     Route("/pin", pin, methods=["POST"]),
@@ -189,6 +205,7 @@ def build_web_app(
                     *build_live_routes(hub, approvals, busy),
                     *build_policy_routes(store, channel_defaults, adapter.name),
                     *build_status_routes(monitors, shell_problem),
+                    *squad_routes,
                 ]
             ),
             *(build_oauth_routes(oauth) if oauth is not None else []),

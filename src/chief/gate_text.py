@@ -72,18 +72,19 @@ def announce_text(
     return f"⚙ {call_text(call)}{suffix}"
 
 
-def call_text(call: ToolCall) -> str:
+def call_text(call: ToolCall, limit: int = ANNOUNCE_ARG_LIMIT) -> str:
     """Name a call and its arguments on one line.
 
     Args:
         call: The tool call.
+        limit: How many characters of arguments to show.
 
     Returns:
-        ``name {args}``, the JSON arguments cut at ``ANNOUNCE_ARG_LIMIT``.
+        ``name {args}``, the JSON arguments cut at ``limit``.
     """
     arguments = json.dumps(call.arguments, default=str)
-    if len(arguments) > ANNOUNCE_ARG_LIMIT:
-        arguments = arguments[:ANNOUNCE_ARG_LIMIT] + "…"
+    if len(arguments) > limit:
+        arguments = arguments[:limit] + "…"
     return f"{call.name} {arguments}"
 
 

@@ -21,7 +21,10 @@ from chief.monitors.service import MonitorService
 from chief.peers.router import PeerRouter
 from chief.persistence.store import MessageStore
 from chief.restart.inflight import InflightLog
+from chief.session_command import SessionCommand
 from chief.skills import SkillsPoller
+from chief.squads.cleanup import FinishedCleanup
+from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
 from chief.tools.shell.service import ShellService
 from chief.web.adapter import WebAdapter
@@ -71,6 +74,9 @@ class App:
     mcp_configs: tuple[ServerConfig, ...]
     imessage_adapter: IMessageAdapter | None
     shell_service: ShellService
+    sessions: SessionCommand
+    worktrees: Worktrees
+    cleanup: FinishedCleanup
     peers: Peers | None = None
     history: InstanceHistory | None = None
     inflight: InflightLog | None = None
@@ -90,10 +96,12 @@ class App:
             await self.imessage_adapter.start()
         self.cron_service.start()
         self.idle_service.start()
+        self.cleanup.start()
         self.skills_poller.start()
         self.decisions.start()
         if self.web_server is not None:
             await self.web_server.start()
+        await self.worktrees.start()
         for check in self.boot_checks:
             await check()
         for server in self.mcp_configs:
@@ -105,6 +113,10 @@ class App:
 
     async def stop(self) -> None:
         """Stop every service and adapter, then dispose the database engine."""
+        # First: a /session --message turn still needs the MCP servers, the
+        # adapters and the store, so it is cancelled before any of them close.
+        await self.sessions.aclose()
+        await self.worktrees.aclose()  # it writes to leaders through the peers
         await self.mcp_manager.stop()
         # End every web UI /events stream BEFORE stopping the web server: its
         # graceful shutdown waits for open connections, and those streams only
@@ -115,6 +127,7 @@ class App:
             await self.web_server.stop()
         await self.cron_service.stop()
         await self.idle_service.stop()
+        await self.cleanup.stop()
         await self.skills_poller.stop()
         await self.decisions.stop()
         if self.peers is not None:

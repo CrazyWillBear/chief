@@ -10,6 +10,7 @@ spent budget downgrades the run's model or stops it.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 
 from chief.agent.loop import run_turn
@@ -19,9 +20,20 @@ from chief.hooks.posttool import PostTool
 from chief.provider.base import Provider, Usage
 from chief.provider.markers import strip_tags
 from chief.subagents.run import SubagentRun
+from chief.subagents.slots import MemberSlots
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
+
+
+async def _never_stopped(parent: str) -> bool:
+    """No squad is stopped (the default)."""
+    return False
+
+
+async def _never_charged(parent: str) -> str | None:
+    """Charge a run's calls to no squad (the default)."""
+    return None
 
 
 @dataclass
@@ -37,6 +49,12 @@ class RunDeps:
         post_tool: Tool-result screen (the core injection screen runs inside
             the subagent).
         downgrade_model: Model to fall back to once the budget is spent.
+        member_slots: Holds the turns of runs a squad member spawned, apart
+            from ``slots``; None sends every run through ``slots``.
+        stopped: Returns whether a parent thread's squad is stopped; a run
+            whose parent is stopped makes no further call and ends.
+        charged_to: Returns the squad a run's calls are charged to, given its
+            parent thread; None charges none.
     """
 
     provider: Provider
@@ -45,6 +63,9 @@ class RunDeps:
     budget: Budget | None = None
     post_tool: PostTool | None = None
     downgrade_model: str | None = None
+    member_slots: MemberSlots | None = None
+    stopped: Callable[[str], Awaitable[bool]] = _never_stopped
+    charged_to: Callable[[str], Awaitable[str | None]] = _never_charged
 
 
 # Hands a run's ending (result or kill notice) to the pool, for its parent.
@@ -76,6 +97,8 @@ async def drive(
     """
     try:
         while True:
+            if await deps.stopped(run.parent_key):
+                return await report(run, run.ended("stopped with its squad"))
             status = await deps.budget.status() if deps.budget is not None else None
             model = _model(run, deps, status)
             spend = SpendStop(status)
@@ -83,15 +106,21 @@ async def drive(
             async def spent(usage: Usage, spend: SpendStop = spend) -> None:
                 # Recorded per call, so a cancel loses nothing.
                 if deps.budget is not None:
-                    await deps.budget.record(f"subagent:{run.agent.name}", usage.cost)
+                    charged = await deps.charged_to(run.parent_key)
+                    key = f"subagent:{run.agent.name}"
+                    await deps.budget.record(key, usage.cost, charged)
                 await spend.on_usage(usage)
 
-            def stop(spend: SpendStop = spend) -> bool:
-                return run.finished_result is not None or spend.stop()
+            async def stop(spend: SpendStop = spend) -> bool:
+                return (
+                    run.finished_result is not None
+                    or spend.stop()
+                    or await deps.stopped(run.parent_key)
+                )
 
             if model is None:
                 return await report(run, run.ended("stopped: budget exhausted"))
-            async with deps.slots:  # held only while a turn runs, never idle
+            async with _slot(run, deps):  # held only while a turn runs, never idle
                 run.running = True
                 try:
                     result = await run_turn(
@@ -111,9 +140,10 @@ async def drive(
                     run.running = False
             if run.finished_result is not None:
                 return await report(run, strip_tags(run.finished_result))
-            if spend.stop() and run.messages[-1].get("role") != "assistant":
-                # The stop cut the turn off after a tool batch (a final answer
-                # that spent the rest is still delivered): downgrade or stop.
+            cut = run.messages[-1].get("role") != "assistant"
+            if cut and (spend.stop() or await deps.stopped(run.parent_key)):
+                # A stop cut the turn off after a tool batch (a final answer that
+                # spent the rest is still delivered): downgrade, or end as stopped.
                 continue
             if not run.inbox and not run.messaged_parent:
                 return await report(run, result.text)
@@ -128,6 +158,13 @@ async def drive(
     except Exception as exc:  # a dead provider must still reach the parent
         logger.exception("subagent %s failed", run.id)
         await report(run, run.ended(f"failed: {exc}"))
+
+
+def _slot(run: SubagentRun, deps: RunDeps) -> AbstractAsyncContextManager[object]:
+    """The slot a run's next turn takes: its member pool, else the shared cap."""
+    if deps.member_slots is None:
+        return deps.slots
+    return deps.member_slots.hold(run.parent_key, deps.slots)
 
 
 def _model(run: SubagentRun, deps: RunDeps, status: BudgetStatus | None) -> str | None:

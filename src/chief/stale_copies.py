@@ -1,13 +1,14 @@
-"""Telling the owner an edited package classifier is out of date.
+"""Telling the owner an edited copy of a shipped file is out of date.
 
-Boot keeps an edited copy and says so once per shipped version: the notice goes
-into the primary thread's history, which outlives a closed browser, and is sent
-live best effort.
+Boot keeps an edited copy and says so once per shipped version (once, for a core
+file no longer shipped): the notice goes into the primary thread's history, which
+outlives a closed browser, and is sent live best effort.
 """
 
 import hashlib
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,21 +22,24 @@ MARKER_FILE = "stale-copies.json"
 
 
 async def report_stale_copies(
-    app: "App", data_dir: Path, kept: list[tuple[str, Path]]
+    app: "App", data_dir: Path, kept: Sequence[tuple[str, Path | None]]
 ) -> None:
-    """Tell the owner each edited classifier that this release did not update.
+    """Tell the owner each edited copy this release did not update.
 
     Called once the boot's resumed turns have finished, so a resumed reply never
     follows the notice. A copy is reported once per shipped version: the marker
-    records the hash of the shipped file each was last reported at. A copy is
-    marked only once its notice is in the primary thread's history. A failure
-    there is logged, and a thread the session refuses (a tool call still
-    unanswered) gets the notice on a later boot. Either way it is retried then.
+    records the hash of the shipped file each was last reported at. A core file
+    no longer shipped is reported once. A copy is marked only once its notice is
+    in the primary thread's history. A failure there is logged, and a thread the
+    session refuses (a tool call still unanswered) gets the notice on a later
+    boot. Either way it is retried then.
 
     Args:
         app: The running daemon, whose store and adapters carry the notice.
         data_dir: Directory holding the marker.
-        kept: ``(instance-relative path, shipped copy)`` for each edited copy.
+        kept: ``(instance-relative path, shipped copy)`` for each edited copy, or
+            ``(instance-relative path, None)`` for each edited copy of a core file
+            no longer shipped.
     """
     if not kept:
         return
@@ -43,14 +47,22 @@ async def report_stale_copies(
     told = _read_marker(marker)
     changed = False
     for instance_path, shipped in kept:
-        digest = hashlib.sha256(shipped.read_bytes()).hexdigest()
+        if shipped is None:
+            digest = "removed"
+            text = (
+                f"This release no longer ships `{instance_path}`. Yours had been "
+                "edited, so it was kept. The `squads` skill replaces it; delete "
+                "yours if you no longer want it."
+            )
+        else:
+            digest = hashlib.sha256(shipped.read_bytes()).hexdigest()
+            text = (
+                f"`{instance_path}` differs from the shipped copy, so this release "
+                "did not update it. Compare it with the shipped copy in the package "
+                "and merge by hand."
+            )
         if told.get(instance_path) == digest:
             continue
-        text = (
-            f"`{instance_path}` differs from the shipped copy, so this release did "
-            "not update it. Compare it with the shipped copy in the package and "
-            "merge by hand."
-        )
         if await _tell(app, text):
             told[instance_path] = digest
             changed = True
@@ -59,30 +71,11 @@ async def report_stale_copies(
 
 
 async def _tell(app: "App", text: str) -> bool:
-    """Record the notice in the primary thread, then send it live.
-
-    Returns:
-        True once the notice is recorded; a live send that fails is logged only.
-        False when the thread's session refuses (a tool call is unanswered), or
-        the record fails.
-    """
+    """Post the notice in the primary thread; see ``Dispatcher.post_notice``."""
     from chief.owner import primary_target
 
     channel, thread = primary_target(app.config)
-    try:
-        if not await app.dispatcher.record_notice(channel, thread, text):
-            logger.info(
-                "%s has an unanswered tool call; the stale-copy notice waits", thread
-            )
-            return False
-    except Exception:
-        logger.exception("could not record the stale-copy notice in %s", thread)
-        return False
-    try:
-        await app.dispatcher.adapter(channel).send(thread, text)
-    except Exception:
-        logger.exception("could not send the stale-copy notice on %s", channel)
-    return True
+    return await app.dispatcher.post_notice(channel, thread, text)
 
 
 def _read_marker(path: Path) -> dict[str, str]:

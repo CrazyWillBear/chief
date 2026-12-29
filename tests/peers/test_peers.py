@@ -334,11 +334,11 @@ def killed(tmp_path: Path, name: str) -> Path:
 
 @asynccontextmanager
 async def rebooted(
-    data: Path, sock_path: Path, provider: FakeProvider
+    data: Path, sock_path: Path, provider: FakeProvider, **overrides: Any
 ) -> AsyncIterator[App]:
     """Boot on a dead process's data as ``amain`` does, resumed turns finished."""
     sock = sock_path.with_name("reboot.sock")
-    async with running(data, sock, provider) as (app, _device, _web):
+    async with running(data, sock, provider, **overrides) as (app, _device, _web):
         assert app.inflight is not None and app.peers is not None
         plan = resume_plan(app.inflight.take_interrupted())
         app.dispatcher.hold(list(plan))

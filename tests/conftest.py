@@ -85,6 +85,17 @@ def _isolate_update_marker(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_launcher(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep every test off the operator's real ``~/.local/bin/chief``."""
+    monkeypatch.setattr(
+        "chief.install.launcher.DEFAULT_LAUNCHER",
+        tmp_path_factory.mktemp("bin") / "chief",
+    )
+
+
+@pytest.fixture(autouse=True)
 def _isolate_update_check(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep booted apps off the real update check: no git fetch, no notice.
 

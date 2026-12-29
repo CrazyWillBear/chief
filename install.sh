@@ -139,39 +139,9 @@ export CHIEF_HOME="\${CHIEF_HOME:-$CHIEF_HOME}"
 if [ ! -x "\$UV_BIN" ]; then
   UV_BIN="\$(command -v uv)" || { echo "uv not found" >&2; exit 1; }
 fi
-cd "\$REPO_DIR"
-CMD="\${1:-help}"
-case "\$CMD" in
-  run)
-    exec "\$UV_BIN" run --frozen python -m chief.entrypoint
-    ;;
-  start|stop|status|update|check-updates|release|wizard|uninstall|compact|account)
-    shift
-    exec "\$UV_BIN" run --frozen python -m chief.install "\$CMD" "\$@"
-    ;;
-  help|-h|--help)
-    cat <<'USAGE'
-chief — personal AI agent
-  chief run        run the daemon in the foreground
-  chief start      start the daemon (autostart service)
-  chief stop       stop the daemon
-  chief status     service + web UI state
-  chief update     switch to the newest release (reverts if it fails to boot)
-  chief check-updates  is a newer core release out? (no changes)
-  chief release <major|minor|patch>  cut a release (upstream repo only)
-  chief wizard     re-run the first-run wizard (password / key / budget cap)
-  chief account    give chief its own system user (interactive only)
-  chief compact <thread> [focus]  force-compact a thread's history now (via the
-                          daemon), optionally steering what the note keeps
-  chief uninstall  remove service + launcher (--purge-data removes data too)
-USAGE
-    ;;
-  *)
-    echo "unknown command: \$CMD (try: chief help)" >&2
-    exit 2
-    ;;
-esac
 EOF
+# The body comes from the checkout; `chief update` and the daemon keep it current.
+cat "$REPO_DIR/src/chief/install/launcher.sh" >> "$BIN_DIR/chief"
 chmod +x "$BIN_DIR/chief"
 ok "$BIN_DIR/chief"
 case ":$PATH:" in

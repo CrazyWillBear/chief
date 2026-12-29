@@ -65,6 +65,54 @@ def _dump(value: object) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False, default=str)
 
 
+def tagged(question: str, name: str) -> str:
+    """Name the session a question is from.
+
+    Args:
+        question: The question, with or without web parts.
+        name: What to call the session, such as ``member a``.
+
+    Returns:
+        The question with the name in its text and in its web title.
+    """
+    name = " ".join(name.split())
+    text = f"{name}: {question}"
+    if not isinstance(question, CallQuestion):
+        return text
+    title = f"{name[:1].upper()}{name[1:]}: {question.parts['title']}"
+    return _reworded(question, text, title=title)
+
+
+def noted(question: str, note: str) -> str:
+    """Add what a squad's leader says about a member's call to its question.
+
+    Args:
+        question: The question, with or without web parts.
+        note: The leader's words; blank adds nothing.
+
+    Returns:
+        The question with the note last in its text and in its web note.
+    """
+    note = " ".join(note.split())
+    if not note:
+        return question
+    # Last in the text: /approvals lists a card by its first line, the call.
+    line = f"leader's note: {note}"
+    text = f"{question}\n{line}"
+    if not isinstance(question, CallQuestion):
+        return text
+    earlier = question.parts["note"]
+    return _reworded(question, text, note=f"{earlier}\n{line}" if earlier else line)
+
+
+def _reworded(question: CallQuestion, text: str, **parts: str) -> CallQuestion:
+    """Copy a question with new text and parts; the call's own stay as they are."""
+    # Not through the constructor: the parts already hold the arguments as text.
+    copy = str.__new__(CallQuestion, text)
+    copy.parts = question.parts | parts
+    return copy
+
+
 def card_frame(card: Card) -> dict[str, object]:
     """Build the frame that shows an open card in the web UI.
 
@@ -76,10 +124,10 @@ def card_frame(card: Card) -> dict[str, object]:
     """
     frame: dict[str, object] = {
         "type": "approval",
-        "thread": card.thread_key,
+        "thread": card.shown_in,
         "id": card.id,
-        "question": card.question,
+        "question": card.shown_as,
     }
-    if isinstance(card.question, CallQuestion):
-        frame |= card.question.parts
+    if isinstance(card.shown_as, CallQuestion):
+        frame |= card.shown_as.parts
     return frame

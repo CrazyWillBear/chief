@@ -10,7 +10,7 @@ out). If none reaches its threshold the call runs.
 If one does, the owner gets a card that says which and why; the classifier never
 refuses a call itself. It never sees a call the gate settles itself: `never`, the
 safety floor and `gate.always_ask` (always a card), what core allows outright,
-approved and `read_only` tools. Off by default.
+approved and `read_only` tools. Off by default, except in squads.
 
 1. Run `bash <pkg>/install.sh` with the `shell` tool. It
    copies `classifiers/tool-approval.md` when it is missing and records the
@@ -26,10 +26,18 @@ approved and `read_only` tools. Off by default.
    - `/auto-mode [on|off] [override]` — the global default. `override` also
      clears every per-session setting.
    - `/auto-mode-this-session [on|off|clear]` — this thread only; beats global.
+     In a squad it is one setting for the leader and every member, on by default,
+     and is changed in the leader's chat. A member that leaves returns to its own.
+     An agent that adds a chat you set to `off` to its squad asks you first.
+     Plain `/auto-mode off` leaves squads on; `/auto-mode off override` does not.
 
 The owner answers a card as usual, or says so in chat first ("i approve"): the
 judge reads the owner's last 20 messages, and what the owner asked for is no risk.
-It does not see a request that compaction has since folded into its note.
+A squad member's judge also reads the last 5 messages from its leader, and a session
+with a proxy (`/proxy`) the last 5 from that proxy, even after a compaction. What they
+ask for is no risk either. When a check trips on a member's call, its
+leader hears first and decides whether to ask the owner. The judge does not see a
+request that compaction has since folded into the session's note.
 
 **Too strict or too loose?** Each check in `classifiers/tool-approval.md` has its
 own `threshold` (0 to 1). Raise it to be asked less about that

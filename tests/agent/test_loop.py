@@ -349,17 +349,41 @@ async def test_stop_ends_the_turn_after_the_tool_batch_without_a_model_call() ->
     call = ToolCall(id="c1", name="echo", arguments={"text": "hi"})
     provider = FakeProvider([[Completion(text="wrapping up", tool_calls=(call,))]])
     messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+
+    async def stop() -> bool:
+        return bool(messages[-1]["role"] == "tool")
+
     result = await run_turn(
         provider=provider,
         model="m",
         messages=messages,
         tools=echo_registry(),
         on_delta=DeltaSink(),
-        stop=lambda: True,
+        stop=stop,
     )
     assert result.text == "wrapping up"
     assert len(provider.calls) == 1
     assert messages[-1]["role"] == "tool"
+
+
+async def test_a_stop_already_set_makes_no_model_call() -> None:
+    provider = FakeProvider([text_turn("never sent")])
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+
+    async def stop() -> bool:
+        return True
+
+    result = await run_turn(
+        provider=provider,
+        model="m",
+        messages=messages,
+        tools=echo_registry(),
+        on_delta=DeltaSink(),
+        stop=stop,
+    )
+    assert provider.calls == []
+    assert result.text == ""
+    assert messages == [{"role": "user", "content": "go"}]
 
 
 class _Bound:
@@ -385,6 +409,10 @@ class _Phone:
         self.committed: list[dict[str, Any]] = []
         self.sink = DeltaSink()
         self._error = error
+
+    async def stop_after_a_call(self) -> bool:
+        """A stop that comes on while the turn's first call is running."""
+        return bool(self.provider.calls)
 
     async def run(self, **options: Any) -> TurnResult:
         async def send(thread: str, text: str) -> None:
@@ -535,21 +563,23 @@ async def test_an_empty_first_answer_is_reminded_and_not_stored() -> None:
 
 async def test_a_backend_that_only_ever_answers_empty_is_still_an_error() -> None:
     empty = [Completion(text="")]
-    for script, options in (
-        ([empty, empty], {}),
-        ([empty], {"stop": lambda: True}),  # no reminder to wait for
-        ([empty], {"max_iterations": 1}),
+    for script, stops, options in (
+        ([empty, empty], False, {}),
+        ([empty], True, {}),  # no reminder to wait for
+        ([empty], False, {"max_iterations": 1}),
     ):
         phone = _Phone(script)
+        stop = phone.stop_after_a_call if stops else None
         with pytest.raises(ProviderError, match="empty reply"):
-            await phone.run(**options)
+            await phone.run(stop=stop, **options)
         assert phone.messages == [{"role": "user", "content": "go"}]
 
 
 async def test_no_reminder_once_the_turn_must_stop() -> None:
-    for options in ({"stop": lambda: True}, {"max_iterations": 1}):
+    for stops, options in ((True, {}), (False, {"max_iterations": 1})):
         phone = _Phone([text_turn("bye")])
-        assert (await phone.run(**options)).text == "bye"
+        stop = phone.stop_after_a_call if stops else None
+        assert (await phone.run(stop=stop, **options)).text == "bye"
         assert phone.reminders() == [False]
 
 

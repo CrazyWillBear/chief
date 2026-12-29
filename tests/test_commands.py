@@ -24,6 +24,7 @@ from chief.provider.base import Provider, ProviderError
 from chief.provider.sampling import SamplingPolicy
 from chief.tools import ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
+from tests.agent.test_squad_link import Link
 from tests.fakes import FakeProvider, disk_settings, text_turn
 from tests.test_dispatch import RecordingAdapter
 
@@ -383,6 +384,29 @@ async def test_prune_skips_a_busy_buffer(
     threads = {s["thread"] for s in await store.list_sessions()}
     assert "web:busy" in threads
     assert "web:scratch" not in threads
+
+
+class _JoinedLate(Link):
+    """web:lead began leading a squad after ``/prune`` read who is in one."""
+
+    async def grouped(self) -> set[str]:
+        return {"web:member"}
+
+
+async def test_prune_carries_on_past_a_refused_delete(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    commands, manager, *_ = make_commands(FakeProvider([]), store, factory)
+    manager.set_squads(_JoinedLate())
+    for name in ("one", "two", "three", "lead", "member"):
+        await store.ensure_session(f"web:{name}", "web")
+
+    reply = await commands.run(msg("/prune"))
+
+    assert reply == "pruned 3 web buffer(s), kept 2 in squads"
+    threads = {s["thread"] for s in await store.list_sessions()}
+    assert threads == {"web:lead", "web:member"}
 
 
 async def test_compact_forces_this_thread(

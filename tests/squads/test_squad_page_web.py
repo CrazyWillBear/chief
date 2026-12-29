@@ -1,0 +1,269 @@
+"""The squad page's routes through the real daemon: its read and its changes."""
+
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from chief.budget import Budget
+from chief.persistence.db import make_session_factory
+from chief.persistence.models import SquadPostRow
+from chief.persistence.squads import SquadStore
+from tests.boot.test_app import web_cockpit
+from tests.fakes import FakeProvider, text_turn
+from tests.squads.test_repo_git import make_repo
+from tests.squads.test_squad_daemon import on_web
+
+
+def chatter() -> FakeProvider:
+    """Enough leader and member answers for the notices a change makes."""
+    return FakeProvider([text_turn("ok") for _ in range(10)])
+
+
+async def made_squad(client: httpx.AsyncClient) -> None:
+    """Squad ``squad-1``: web:lead leading web:a."""
+    await client.post("/squads/create", json={"leader": "lead", "member": "a"})
+
+
+async def page_of(
+    client: httpx.AsyncClient, squad: str = "squad-1", posts: str | None = None
+) -> dict[str, Any]:
+    """The squad page's read of one squad, with a count of posts if one is given."""
+    query = {"squad": squad} | ({} if posts is None else {"posts": posts})
+    page: dict[str, Any] = (await client.get("/squads/page", params=query)).json()
+    return page
+
+
+async def test_the_page_gives_one_squad_its_members_and_settings(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        page = await page_of(client)
+        assert {k: page[k] for k in ("name", "leader", "stopped", "repo")} == {
+            "name": "squad-1",
+            "leader": "web:lead",
+            "stopped": False,
+            "repo": None,
+        }
+        assert page["landing"] is None and page["limit"] is None
+        assert (page["spent"], page["uncosted"], page["proxy"]) == (0, False, None)
+        assert page["members"] == [
+            {"thread": "web:lead", "name": "lead", "role": "leader", "state": "idle"},
+            {"thread": "web:a", "name": "a", "role": "member", "state": "idle"},
+        ]
+        assert (page["tasks"], page["posts"], page["older"], page["finished"]) == (
+            [],
+            [],
+            False,
+            [],
+        )
+
+
+async def test_the_page_reads_the_newest_posts_and_clamps_how_many(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        for n in range(3):
+            await on_web(app, f"/squad post squad-1 post{n}")
+        page = await page_of(client, posts="2")
+        assert [post["text"] for post in page["posts"]] == ["post1", "post2"]
+        assert page["older"] is True
+        assert len((await page_of(client, posts="oops"))["posts"]) == 3
+        assert len((await page_of(client, posts="0"))["posts"]) == 1
+
+
+async def test_the_page_offers_no_older_posts_once_it_shows_the_most_it_can(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        factory = make_session_factory(app.engine)
+        [squad] = await SquadStore(factory).all()
+        async with factory() as db, db.begin():
+            db.add_all(
+                SquadPostRow(
+                    key=f"p-{n}",
+                    squad_id=squad.id,
+                    label="a",
+                    text="[a]\nx\n[end]",
+                    created_at=n,
+                )
+                for n in range(1001)
+            )
+        page = await page_of(client, posts="999")
+        assert (len(page["posts"]), page["older"]) == (999, True)
+        page = await page_of(client, posts="1000")
+        assert (len(page["posts"]), page["older"]) == (1000, False)
+
+
+async def test_the_page_refuses_a_squad_that_is_not_there(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        resp = await client.get("/squads/page", params={"squad": "nope"})
+        assert resp.status_code == 409 and "no squad called" in resp.text
+
+
+async def test_the_owner_posts_to_the_board_and_a_blank_post_is_refused(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        posted = await client.post(
+            "/squads/post", json={"squad": "squad-1", "text": "hello team"}
+        )
+        assert posted.status_code == 200 and "posted p-" in posted.text
+        assert [p["text"] for p in (await page_of(client))["posts"]] == ["hello team"]
+
+        blank = await client.post(
+            "/squads/post", json={"squad": "squad-1", "text": " "}
+        )
+        assert blank.status_code == 409 and "a post can't be empty" in blank.text
+        nobody = await client.post("/squads/post", json={"squad": "nope", "text": "hi"})
+        assert nobody.status_code == 409 and "no squad called" in nobody.text
+
+
+async def test_the_owner_creates_and_changes_tasks_from_the_page(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        made = {"squad": "squad-1", "name": "write docs", "description": "the readme"}
+        assert (await client.post("/squads/tasks", json=made)).status_code == 200
+        done = {"squad": "squad-1", "number": 1, "status": "done", "result": "shipped"}
+        assert (await client.post("/squads/tasks", json=done)).status_code == 200
+        assert (await page_of(client))["tasks"] == [
+            {
+                "number": 1,
+                "name": "write docs",
+                "description": "the readme",
+                "status": "done",
+                "result": "shipped",
+                "assignees": [],
+                "depends_on": [],
+                "waits_on": [],
+            }
+        ]
+
+        nameless = await client.post(
+            "/squads/tasks", json={"squad": "squad-1", "name": ""}
+        )
+        assert nameless.status_code == 409 and "a task needs a name" in nameless.text
+        missing = {"squad": "squad-1", "number": 9, "status": "done"}
+        resp = await client.post("/squads/tasks", json=missing)
+        assert resp.status_code == 409 and "there is no task #9" in resp.text
+        typed = {"squad": "squad-1", "number": "one", "status": "done"}
+        resp = await client.post("/squads/tasks", json=typed)
+        assert resp.status_code == 409 and "number must be a task number" in resp.text
+
+
+async def test_a_task_shows_its_assignee_and_what_it_waits_on(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        await client.post("/squads/tasks", json={"squad": "squad-1", "name": "design"})
+        built = {
+            "squad": "squad-1",
+            "name": "build",
+            "depends_on": [1],
+            "assignees": ["a"],
+        }
+        assert (await client.post("/squads/tasks", json=built)).status_code == 200
+        [_, build] = (await page_of(client))["tasks"]
+        assert (build["status"], build["assignees"]) == ("waiting", ["a"])
+        assert (build["depends_on"], build["waits_on"]) == ([1], [1])
+
+
+async def test_the_owner_sets_the_repo_and_refuses_one_without_a_path(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        bare = {"squad": "squad-1", "path": "", "landing": "merge to main"}
+        refused = await client.post("/squads/repo", json=bare)
+        assert (
+            refused.status_code == 409 and "has no repo; give its path" in refused.text
+        )
+
+        repo = make_repo(tmp_path / "repo")
+        given = {"squad": "squad-1", "path": str(repo), "landing": "merge into dev"}
+        resp = await client.post("/squads/repo", json=given)
+        assert resp.status_code == 200 and str(repo) in resp.text
+        page = await page_of(client)
+        assert (page["repo"], page["landing"]) == (str(repo), "merge into dev")
+
+
+async def test_an_emptied_landing_note_is_cleared_and_an_absent_one_kept(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        repo = str(make_repo(tmp_path / "repo"))
+        given = {"squad": "squad-1", "path": repo, "landing": "merge into dev"}
+        assert (await client.post("/squads/repo", json=given)).status_code == 200
+
+        kept = await client.post("/squads/repo", json={"squad": "squad-1"})
+        assert kept.status_code == 200
+        assert (await page_of(client))["landing"] == "merge into dev"
+
+        emptied = {"squad": "squad-1", "path": repo, "landing": ""}
+        assert (await client.post("/squads/repo", json=emptied)).status_code == 200
+        page = await page_of(client)
+        assert (page["repo"], page["landing"]) == (repo, None)
+
+
+async def test_the_owner_sets_and_clears_a_spend_limit(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        set_it = {"squad": "squad-1", "limit": "5"}
+        resp = await client.post("/squads/limit", json=set_it)
+        assert resp.status_code == 200 and "limit set to $5.00" in resp.text
+        assert (await page_of(client))["limit"] == 5.0
+
+        bad = {"squad": "squad-1", "limit": "-1"}
+        resp = await client.post("/squads/limit", json=bad)
+        assert resp.status_code == 409 and "dollars above zero" in resp.text
+
+        resp = await client.post(
+            "/squads/limit", json={"squad": "squad-1", "limit": "off"}
+        )
+        assert resp.status_code == 200 and "has no spend limit" in resp.text
+        assert (await page_of(client))["limit"] is None
+
+
+async def test_the_owner_stops_and_resumes_a_squad_from_the_page(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        stopped = await client.post("/squads/stop", json={"squad": "squad-1"})
+        assert stopped.status_code == 200
+        assert (await page_of(client))["stopped"] is True
+
+        resumed = await client.post("/squads/resume", json={"squad": "squad-1"})
+        assert resumed.status_code == 200
+        assert (await page_of(client))["stopped"] is False
+
+        nobody = await client.post("/squads/stop", json={"squad": "nope"})
+        assert nobody.status_code == 409 and "no squad called" in nobody.text
+
+
+async def test_a_squad_at_its_limit_cannot_be_resumed_from_the_page(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        await client.post("/squads/limit", json={"squad": "squad-1", "limit": "2"})
+        await client.post("/squads/stop", json={"squad": "squad-1"})
+        factory = make_session_factory(app.engine)
+        [squad] = await SquadStore(factory).all()
+        await Budget(factory, cap_usd=0).record("web:a", 3.0, squad.key)
+
+        refused = await client.post("/squads/resume", json={"squad": "squad-1"})
+        assert refused.status_code == 409 and "is at its $2.00 limit" in refused.text
+        assert (await page_of(client))["stopped"] is True

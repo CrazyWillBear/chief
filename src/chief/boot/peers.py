@@ -21,6 +21,7 @@ from chief.provider.base import Provider
 from chief.subagents.drive import RunDeps
 from chief.subagents.notices import write_notices
 from chief.subagents.pool import SubagentPool
+from chief.subagents.slots import MEMBER_SUBAGENTS, MemberSlots
 
 
 def build_peers(
@@ -62,6 +63,11 @@ def build_peers(
         budget=core.budget,
         post_tool=core.post_tool,
         downgrade_model=config.models.get("downgrade"),
+        member_slots=MemberSlots(
+            config.squads_max_subagents, MEMBER_SUBAGENTS, core.manager.is_member
+        ),
+        stopped=core.manager.stopped,
+        charged_to=core.manager.charged_to,
     )
     pool = SubagentPool(
         deps,

@@ -6,7 +6,7 @@ channel-specific lives outside the adapter itself.
 
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -53,6 +53,10 @@ OWNER = "owner"
 SYSTEM = "system"
 PEER = "peer"
 TURN_SENDERS = (OWNER, SYSTEM, PEER)
+# The label of saved mail from whoever directs the receiving session (its squad's
+# leader, or its proxy). It runs no turn itself: the wake that reads the mail is
+# ``system``.
+LEAD = "lead"
 
 # Hands one message to chief to run: the dispatcher's ``handle``, or a wake.
 HandleMessage = Callable[[Message], Coroutine[Any, Any, None]]
@@ -62,7 +66,7 @@ HandleMessage = Callable[[Message], Coroutine[Any, Any, None]]
 # the caller's own queue path to hand it back through if the turn ends first —
 # along with its in-flight record, which the queue path must keep alive.
 Requeue = Callable[[Message, TurnTicket], None]
-Inject = Callable[[Message, Requeue], bool]
+Inject = Callable[[Message, Requeue], Awaitable[bool]]
 
 # ``Dispatcher.send_now``: move a queued message, named by its thread and text,
 # into the turn it is waiting behind.

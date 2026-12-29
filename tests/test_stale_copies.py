@@ -22,6 +22,11 @@ NOTICE = (
     "did not update it. Compare it with the shipped copy in the package and merge "
     "by hand."
 )
+RETIRED = (
+    "This release no longer ships `skills/swarm/SKILL.md`. Yours had been edited, "
+    "so it was kept. The `squads` skill replaces it; delete yours if you no longer "
+    "want it."
+)
 
 
 def _app(
@@ -205,6 +210,21 @@ async def test_a_notice_still_waiting_at_shutdown_is_never_written(
 
     assert web.sent == []
     assert await store.load("web:main") == []
+
+
+async def test_a_retired_copy_is_reported_once_as_no_longer_shipped(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    app = _app(store, web)
+    kept: list[tuple[str, Path | None]] = [("skills/swarm/SKILL.md", None)]
+
+    await report_stale_copies(app, tmp_path, kept)
+    await report_stale_copies(app, tmp_path, kept)
+
+    assert web.sent == [("web:main", RETIRED)]
+    history = await store.load("web:main")
+    assert [(m["role"], m["content"]) for m in history] == [("assistant", RETIRED)]
 
 
 async def test_nothing_kept_touches_nothing(

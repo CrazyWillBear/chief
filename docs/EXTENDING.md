@@ -248,7 +248,7 @@ have not touched is replaced when core ships a newer one. Delete it to get
 core's back on the next boot (until then a no-name spawn fails with the
 known-agents error).
 
-No profile and no lists grants every tool **minus `spawn_agent`, `restart` and
+No profile and no lists grants every tool **minus `spawn_agent`, `squad`, `restart` and
 `update`** — hardcoded ahead of the filters, so a subagent can never spawn another one, and
 never restart the daemon (a detached run has no turn boundary for the restart to
 fire at).
@@ -359,7 +359,12 @@ owner — strangers never get past the dispatcher.
 
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
-`budget`, and `classifier`. Deliberately **no** sessions, gate, or restart.
+`budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.
+`squads` holds two reads: `await squads.seat(thread_key)` gives the thread's
+`SquadSeat` (`key`, stable for the squad's life; `name`; `leader`; `origin`, the
+chat or leader whose auto-mode setting the squad was made with) or None, and
+`await squads.instructions(thread_key, limit)` the last `lead` messages the thread
+has read, oldest first, from the saved messages, so a compaction loses none.
 
 Reach for `classifier` before `provider` for any categorical judgement: it is
 the same primitive monitors use, so you get label validation and retries, and —
@@ -423,7 +428,8 @@ Rules that matter:
 - A `pre_tool` hook decides a call the gate would otherwise card — never one on
   `never`, the safety floor or `gate.always_ask`, one core allows outright, an
   approved one ("always" / `"*"`) or a `read_only` one. Return `Verdict.ALLOW`
-  (run, no card), `DENY` (refuse, no card), `ASK` (card), or None (no opinion:
+  (run, no card), `DENY` (refuse, no card), `ASK` (card; for a squad member, its
+  leader is told first and decides whether to ask the owner), or None (no opinion:
   the call is carded). To say why, return `Ruling(verdict, "reason")`: the
   owner sees the reason on the card (`why: …`) and the agent in its result, so
   write fixed text, never text from the call. The strictest verdict across
@@ -431,9 +437,20 @@ Rules that matter:
   timeout, or any other return counts as `ASK`. `turn.messages` is the live transcript
   and `turn.start` the index of the message that began the turn (messages
   injected mid-turn come after it); a user message's
-  `sender` key (`owner`, `system`, `peer`, `agent`; absent on old rows) is set by code
+  `sender` key (`owner`, `system`, `peer`, `lead`, `agent`; absent on old rows) is set by code
   and is the only trustworthy authorship signal. `auto-tool-approval` is the
   worked example.
+- A `covers` hook, `(thread_key) -> bool`, says whether your `pre_tool` hook
+  decides that thread's calls right now. Core asks it of a new squad's leader: to warn
+  the owner that the squad will raise more cards, and as soon as the squad is made,
+  so a setting taken from its `origin` is the one of that moment. A raise or
+  timeout counts as False.
+- A `keeps_cards` hook, `(thread_key) -> bool`, says whether the owner turned your
+  `pre_tool` hook off for that very thread, not by a default. Core then asks the
+  owner before an agent adds that chat to its squad, whose setting would replace
+  the chat's own. It is asked while squad changes wait, so keep it a cheap read. A
+  raise or timeout counts as True, so the owner is asked; with no such hook
+  installed nobody is.
 - A `scope` hook, `(call, context) -> str | None`, says what "always" covers for
   a tool that `gate.always_scope` maps to `{hook: <your package>}`: a browser
   package answers `site=<host>` for its click tool. One per package. A raise,

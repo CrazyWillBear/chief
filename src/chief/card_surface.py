@@ -1,0 +1,280 @@
+"""Where an approval card shows, and moving it while it is open.
+
+An owner thread gets its card on its own surface. A thread whose surface reaches
+a non-owner (a stranger's 1:1, a group) does not: its card renders only in the
+web cockpit (the hub tap, replayed to a late watcher by ``/events``), and a
+one-line pointer on the owner's primary surface makes sure the owner notices it.
+
+A placer may name another thread for a thread's cards: a squad member's show in
+its leader's, and a session's with a proxy in the proxy's. The call stays its own
+thread's, and so does the outcome.
+
+A squad member's call given a notice is held instead: its leader is told, and the
+owner sees a card only once it escalates the call, or when nobody is left to.
+"""
+
+import logging
+from collections.abc import Awaitable, Callable
+from typing import NamedTuple
+
+from chief.approvals import ApprovalBroker, Card, SendCard
+from chief.card_frame import card_frame, noted, tagged
+from chief.dispatch import WEB_CHANNEL, Dispatcher
+from chief.gate_held import leader_expired, leader_notice
+from chief.policy import Audience
+from chief.tools import ToolContext
+
+logger = logging.getLogger(__name__)
+
+# Tells the owner a card is waiting in a thread they can't answer on.
+Pointer = Callable[[str], Awaitable[None]]
+
+
+class Elsewhere(NamedTuple):
+    """The thread another thread's cards show in, and whose name they carry.
+
+    Attributes:
+        channel: That thread's channel.
+        thread_key: That thread.
+        name: What its cards call the thread they are from, such as ``member a``.
+        leader: The (channel, thread) of the squad leader that hears of its held
+            calls first; None when nobody leads it, so none is held.
+    """
+
+    channel: str
+    thread_key: str
+    name: str
+    leader: tuple[str, str] | None = None
+
+
+# Says where a thread's cards show; None is in the thread itself.
+Placer = Callable[[str], Awaitable[Elsewhere | None]]
+# (channel, thread, text): deliver a message from chief to a session.
+Tell = Callable[[str, str, str], Awaitable[None]]
+# Says a card of this thread changed where it shows or whether it is open.
+Changed = Callable[[str], None]
+
+
+async def _own_thread(thread_key: str) -> Elsewhere | None:
+    return None
+
+
+async def _tell_nobody(channel: str, thread_key: str, text: str) -> None:
+    return None
+
+
+def _no_change(thread_key: str) -> None:
+    return None
+
+
+def _pointer_text(thread_key: str) -> str:
+    """Build the one-line pointer for a card shown in a non-owner thread."""
+    return f"approval pending in thread {thread_key} — answer in the web cockpit"
+
+
+def card_pointer(dispatcher: Dispatcher, target: tuple[str, str]) -> Pointer:
+    """Build a sender of a one-line card pointer to the owner's primary surface.
+
+    Best effort: a send failure is logged, not raised.
+
+    Args:
+        dispatcher: Resolves the target channel's adapter.
+        target: The ``(channel, thread)`` of the owner's primary surface.
+
+    Returns:
+        An async callable taking the non-owner thread key.
+    """
+    channel, thread = target
+
+    async def point(thread_key: str) -> None:
+        # A dead primary channel must not turn the card into a failed tool call;
+        # the card still waits in the cockpit.
+        try:
+            await dispatcher.adapter(channel).send(thread, _pointer_text(thread_key))
+        except Exception:
+            logger.exception("failed to send the card pointer for %s", thread_key)
+
+    return point
+
+
+class CardSurface:
+    """Shows open cards to the owner and keeps them where they belong."""
+
+    def __init__(
+        self,
+        dispatcher: Dispatcher,
+        approvals: ApprovalBroker,
+        audience: Audience | None = None,
+        pointer: Pointer | None = None,
+    ) -> None:
+        """Show every card in its own thread until a placer is set.
+
+        Args:
+            dispatcher: Taps web clients and resolves channel adapters.
+            approvals: Broker holding the open cards.
+            audience: Tells whether a thread's surface is the owner's; None treats
+                every thread as the owner's (unit-test wiring).
+            pointer: Notifies the owner of a card shown in a non-owner thread.
+        """
+        self.approvals = approvals
+        self._dispatcher = dispatcher
+        self._audience = audience
+        self._pointer = pointer
+        self._placer: Placer = _own_thread
+        self._tell: Tell = _tell_nobody
+        self._changed: Changed = _no_change
+
+    def set_placer(self, placer: Placer, tell: Tell, changed: Changed) -> None:
+        """Attach what decides where cards show, which is built later.
+
+        Args:
+            placer: Says where a thread's cards show.
+            tell: Reaches a leader about a held call.
+            changed: Told the thread of a card whenever its card shows, moves,
+                is held or closes, so a page can show the card's state.
+        """
+        self._placer = placer
+        self._tell = tell
+        self._changed = changed
+
+    def sender(self, ctx: ToolContext, notice: str = "") -> SendCard:
+        """Build the delivery of one call's card.
+
+        Args:
+            ctx: Where the call was made.
+            notice: The call and why it was stopped. With one, a squad member's
+                call is held for its leader.
+
+        Returns:
+            What the broker calls with the opened card.
+        """
+
+        async def send(card: Card) -> None:
+            card.channel, card.notice = ctx.channel, notice
+            await self._show(card, first=True)
+
+        return send
+
+    def closed(self, card: Card, verdict: str) -> None:
+        """Take a card off the web page it shows on.
+
+        Args:
+            card: The card.
+            verdict: How it closed.
+        """
+        self._dispatcher.tapped(
+            card.shown_in,
+            {
+                "type": "approval_resolved",
+                "thread": card.shown_in,
+                "id": card.id,
+                "verdict": verdict,
+            },
+        )
+        self._changed(card.thread_key)
+
+    async def escalate(self, card: Card, note: str) -> bool:
+        """Ask the owner about a held call.
+
+        Args:
+            card: The held call's card.
+            note: What the leader tells the owner about it; may be empty.
+
+        Returns:
+            False when the call is no longer held, so nothing was asked.
+
+        Raises:
+            Exception: Whatever sending the card raised; the call stays held, so
+                the leader can escalate it again.
+        """
+        async with card.placing:
+            if card.future.done() or not card.held:
+                return False
+            held = card.notice, card.question, card.shown_in
+            card.question = noted(card.question, note)
+            self.approvals.release(card)
+            try:
+                await self._place(card, first=True)
+            except BaseException:
+                # The web page may have shown it already, and been answered there.
+                if not card.future.done():
+                    self.closed(card, "moved")
+                    card.notice, card.question, card.shown_in = held
+                raise
+            return True
+
+    async def lapsed(self, card: Card) -> None:
+        """Tell the leader that a held call expired (best effort).
+
+        Args:
+            card: The expired card.
+        """
+        try:
+            place = await self._placer(card.thread_key)
+            if place is not None and place.leader is not None:
+                text = leader_expired(card.thread_key, card.id)
+                await self._tell(*place.leader, text)
+        except Exception:
+            logger.exception("failed to report the expired held call #%d", card.id)
+
+    async def refresh(self) -> None:
+        """Move every open card whose place changed.
+
+        A held call's new leader is told of it; with none left, the owner is asked.
+
+        Best effort: a card that can't be sent is logged, and is still answerable
+        in its new place by its number.
+        """
+        for card in self.approvals.open_cards():
+            try:
+                await self._show(card, first=False)
+            except Exception:
+                logger.exception("failed to move card #%d", card.id)
+
+    async def _show(self, card: Card, *, first: bool) -> None:
+        """Show a card where it belongs now, unless it is there already."""
+        async with card.placing:
+            await self._place(card, first=first)
+
+    async def _place(self, card: Card, *, first: bool) -> None:
+        """Do what :meth:`_show` does, with ``card.placing`` held."""
+        place = await self._placer(card.thread_key)
+        thread = place.thread_key if place else card.thread_key
+        if card.future.done():
+            return
+        if card.held:
+            if place is not None and place.leader is not None:
+                await self._hold(card, *place.leader)
+                return
+            self.approvals.release(card)
+            first = True
+        if thread == card.shown_in and not first:
+            return
+        # Nothing awaited until the new frame is out: an answer in between
+        # would close the card on one page and leave it on the other.
+        if not first:
+            self.closed(card, "moved")
+        card.shown_in = thread
+        card.shown_as = tagged(card.question, place.name) if place else card.question
+        self._dispatcher.tapped(thread, card_frame(card))
+        self._changed(card.thread_key)
+        await self._send(card, place.channel if place else card.channel)
+
+    async def _hold(self, card: Card, channel: str, leader: str) -> None:
+        """Tell the leader of a held call, unless it was told already."""
+        if card.shown_in == leader:
+            return
+        text = leader_notice(card.thread_key, card.id, card.notice)
+        await self._tell(channel, leader, text)
+        # Only now: a leader that could not be told is tried again on a refresh.
+        card.shown_in = leader
+        self._changed(card.thread_key)
+
+    async def _send(self, card: Card, channel: str) -> None:
+        """Send a card on its thread's channel, or point the owner to it."""
+        thread = card.shown_in
+        if self._audience is not None and not self._audience(channel, thread):
+            if self._pointer is not None:
+                await self._pointer(thread)
+        elif channel != WEB_CHANNEL:  # web's card frame is enough (#267)
+            await self._dispatcher.adapter(channel).send(thread, card.shown_as)

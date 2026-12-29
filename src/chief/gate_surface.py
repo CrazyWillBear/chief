@@ -1,12 +1,9 @@
 """Where the gate's output lands: approval cards and the announce line.
 
-An owner thread gets its card and announcements on its own surface, as ever.
-A thread whose surface reaches a non-owner (a stranger's 1:1, a group) gets
-neither there — nothing is auto-sent to a non-owner (PRD #308). Its card
-renders only in the web cockpit (the hub tap, replayed to a late watcher by
-``/events``), and a one-line pointer on the owner's primary surface makes sure
-the owner notices it. Only an owner answer resolves a card (the dispatcher's
-``resolve_approval`` checks the sender), so the stranger can't approve either.
+``card_surface`` decides where a card shows. Announcements go to the calling
+thread's own surface, and never to a non-owner: nothing is auto-sent to one (PRD
+#308). Only an owner answer resolves a card (the dispatcher's
+``resolve_approval`` checks the sender), so a stranger can't approve either.
 """
 
 import asyncio
@@ -16,17 +13,11 @@ from typing import Any
 
 from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.approval_tools import CardOutcomes, outcome_pair
-from chief.approvals import (
-    Answer,
-    Approval,
-    ApprovalBroker,
-    Card,
-    SendCard,
-    Settled,
-)
-from chief.card_frame import card_frame
+from chief.approvals import Answer, Approval, Card, Settled
+from chief.card_surface import CardSurface
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate import Announce, AskApproval, ParkApproval, Settle
+from chief.gate_cards import Parked
 from chief.policy import Audience
 from chief.tools import ToolContext
 
@@ -34,45 +25,6 @@ logger = logging.getLogger(__name__)
 
 # Stores a closed card's outcome pair in (channel, thread) and runs its turn.
 DeliverOutcome = Callable[[str, str, list[dict[str, Any]]], Awaitable[None]]
-# Tells the owner a card is waiting in a thread they can't answer on.
-Pointer = Callable[[str], Awaitable[None]]
-
-
-def _pointer_text(thread_key: str) -> str:
-    """Build the one-line pointer for a card raised in a non-owner thread.
-
-    Args:
-        thread_key: Thread the card is waiting in.
-
-    Returns:
-        The pointer text.
-    """
-    return f"approval pending in thread {thread_key} — answer in the web cockpit"
-
-
-def card_pointer(dispatcher: Dispatcher, target: tuple[str, str]) -> Pointer:
-    """Build a sender of :func:`_pointer_text` to the owner's primary surface.
-
-    Best effort: a send failure is logged, not raised.
-
-    Args:
-        dispatcher: Resolves the target channel's adapter.
-        target: The ``(channel, thread)`` of the owner's primary surface.
-
-    Returns:
-        An async callable taking the non-owner thread key.
-    """
-    channel, thread = target
-
-    async def point(thread_key: str) -> None:
-        # A dead primary channel must not turn the card into a failed tool call;
-        # the card still waits in the cockpit.
-        try:
-            await dispatcher.adapter(channel).send(thread, _pointer_text(thread_key))
-        except Exception:
-            logger.exception("failed to send the card pointer for %s", thread_key)
-
-    return point
 
 
 def owner_notifier(
@@ -104,61 +56,14 @@ def owner_notifier(
     return notify
 
 
-def _card_sender(
-    dispatcher: Dispatcher,
-    ctx: ToolContext,
-    audience: Audience | None,
-    pointer: Pointer | None,
-) -> SendCard:
-    """Build the delivery of one context's card to the owner's surfaces."""
-    tk = ctx.thread_key
-    owner_surface = audience is None or audience(ctx.channel, tk)
-
-    async def send_and_card(card: Card) -> None:
-        dispatcher.tapped(tk, card_frame(card))
-        if not owner_surface:
-            if pointer is not None:
-                await pointer(tk)
-        elif ctx.channel != WEB_CHANNEL:  # web's card above is enough (#267)
-            await dispatcher.adapter(ctx.channel).send(tk, card.question)
-
-    return send_and_card
-
-
-def _tap_resolved(
-    dispatcher: Dispatcher, thread_key: str, card_id: int, verdict: str
-) -> None:
-    """Tell a tapped client the card is closed."""
-    dispatcher.tapped(
-        thread_key,
-        {
-            "type": "approval_resolved",
-            "thread": thread_key,
-            "id": card_id,
-            "verdict": verdict,
-        },
-    )
-
-
-def approval_asker(
-    dispatcher: Dispatcher,
-    approvals: ApprovalBroker,
-    audience: Audience | None = None,
-    pointer: Pointer | None = None,
-) -> AskApproval:
+def approval_asker(cards: CardSurface) -> AskApproval:
     """Build the blocking card path.
 
-    The card is mirrored to any dashboard client tapped into the calling thread
-    (#267), and sent on the thread's own surface only when that surface is the
-    owner's; a non-owner thread gets ``pointer`` instead. Used by the gate on cli
-    threads, and by ``schedule``'s command creation and ``session``'s hide list.
+    Used by the gate on cli threads, and by ``schedule``'s command creation and
+    ``session``'s hide list.
 
     Args:
-        dispatcher: Taps web clients and resolves channel adapters.
-        approvals: Broker that waits for the owner's answer.
-        audience: Tells whether a thread's surface is the owner's; None treats
-            every thread as the owner's (unit-test wiring).
-        pointer: Notifies the owner of a card raised in a non-owner thread.
+        cards: Shows the card to the owner.
 
     Returns:
         An async callable taking the tool context and the question by card
@@ -166,47 +71,38 @@ def approval_asker(
     """
 
     async def ask(ctx: ToolContext, question: Callable[[int], str]) -> Approval:
-        send = _card_sender(dispatcher, ctx, audience, pointer)
-        card_id = 0
+        send = cards.sender(ctx)
+        opened: list[Card] = []
 
         async def send_and_note(card: Card) -> None:
-            nonlocal card_id
-            card_id = card.id
+            opened.append(card)
             await send(card)
 
-        answer = await approvals.ask(ctx.thread_key, question, send_and_note)
-        _tap_resolved(dispatcher, ctx.thread_key, card_id, answer.value)
+        answer = await cards.approvals.ask(ctx.thread_key, question, send_and_note)
+        cards.closed(opened[0], answer.value)
         return answer
 
     return ask
 
 
 def approval_parker(
-    dispatcher: Dispatcher,
-    approvals: ApprovalBroker,
-    outcomes: CardOutcomes,
-    deliver: DeliverOutcome,
-    audience: Audience | None = None,
-    pointer: Pointer | None = None,
+    cards: CardSurface, outcomes: CardOutcomes, deliver: DeliverOutcome
 ) -> ParkApproval:
     """Build the non-blocking card path the gate takes on web and iMessage threads.
 
     The card reaches the owner as :func:`approval_asker`'s does. When it closes,
     the call is settled, its outcome recorded for ``approval_result`` and
-    delivered into the card's thread (a subagent's card: its parent's) as a
-    synthetic tool result, never as a message the owner could have typed.
+    delivered into the calling thread (a subagent's card: its parent's) as a
+    synthetic tool result, never as a message the owner could have typed. A held
+    card that closes was never on a page, and its leader is told if it expired.
 
     Args:
-        dispatcher: Taps web clients and resolves channel adapters.
-        approvals: Broker holding the open cards.
+        cards: Shows the card to the owner.
         outcomes: Where each closed card's outcome is kept for ``approval_result``.
         deliver: Stores the outcome pair in the thread and runs the turn it owes.
-        audience: Tells whether a thread's surface is the owner's; None treats
-            every thread as the owner's (unit-test wiring).
-        pointer: Notifies the owner of a card raised in a non-owner thread.
 
     Returns:
-        An async callable that parks a card and returns its number.
+        An async callable that parks a card; see ``gate_cards.ParkApproval``.
     """
     # Referenced here so a follow-up isn't collected while its card is open.
     follow_ups: set[asyncio.Task[None]] = set()
@@ -217,7 +113,10 @@ def approval_parker(
             closed = (
                 resolution.verdict if isinstance(resolution, Answer) else resolution
             )
-            _tap_resolved(dispatcher, ctx.thread_key, card.id, closed.value)
+            if not card.held:
+                cards.closed(card, closed.value)
+            elif resolution is Settled.EXPIRED:
+                await cards.lapsed(card)
             outcome = await settle(card.id, resolution)
             outcomes.record(ctx.thread_key, card.id, outcome.text)
             # A withdrawn card is chief's own doing: nothing to tell its thread.
@@ -229,16 +128,20 @@ def approval_parker(
             logger.exception(
                 "parked approval #%d on %s failed", card.id, ctx.thread_key
             )
+        finally:
+            # A failed settle must not leave the card "waiting" for good.
+            outcomes.settled(card.id)
 
     async def park(
-        ctx: ToolContext, question: Callable[[int], str], settle: Settle
-    ) -> int:
-        send = _card_sender(dispatcher, ctx, audience, pointer)
-        card = await approvals.park(ctx.thread_key, question, send)
+        ctx: ToolContext, question: Callable[[int], str], settle: Settle, notice: str
+    ) -> Parked:
+        send = cards.sender(ctx, notice)
+        card = await cards.approvals.park(ctx.thread_key, question, send)
+        outcomes.parked(card)
         task = asyncio.create_task(follow_up(ctx, card, settle))
         follow_ups.add(task)
         task.add_done_callback(follow_ups.discard)
-        return card.id
+        return Parked(card.id, card.held)
 
     return park
 

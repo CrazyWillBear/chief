@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import Adapter, Message
 from chief.agent.compaction import Compactor
 from chief.agent.manager import SessionManager
+from chief.agent.squad_link import NoSquads
 from chief.approval_tools import outcome_pair
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import Event, EventBus
@@ -33,7 +34,7 @@ from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.restart.test_inflight import boot
 
 
@@ -662,10 +663,321 @@ async def test_a_peer_message_runs_a_turn_but_is_never_published_nor_an_answer(
     card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
     peer = owner_message("yes 1", sender="peer")
 
-    assert dispatcher.try_inject(peer, lambda _m, _t: None) is False
+    assert await dispatcher.try_inject(peer, lambda _m, _t: None) is False
     await dispatcher.handle(peer)
 
     assert adapter.sent == [("cli:t", "noted")]
     assert published == []
     assert approvals.pending("cli:t") == [card]
     assert (await store.load("cli:t"))[0]["sender"] == "peer"
+
+
+async def test_wake_owed_runs_one_turn_on_a_tool_result_tail(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("cli:t", "cli")
+    await store.append(
+        "cli:t",
+        [
+            {"role": "user", "content": "go"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "look", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "c1", "content": "ok"},
+        ],
+    )
+    adapter = RecordingAdapter()
+    provider = FakeProvider([text_turn("noted")])
+    dispatcher = Dispatcher(make_manager(provider, store))
+    dispatcher.register(adapter)
+
+    await dispatcher.wake_owed("cli", "cli:t")
+
+    assert len(provider.calls) == 1
+    assert adapter.sent == [("cli:t", "noted")]
+    assert (await store.load("cli:t"))[-1] == {"role": "assistant", "content": "noted"}
+
+
+async def test_wake_owed_does_nothing_on_an_answered_thread(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("cli:t", "cli")
+    await store.append(
+        "cli:t",
+        [{"role": "user", "content": "go"}, {"role": "assistant", "content": "done"}],
+    )
+    provider = FakeProvider([text_turn("never")])
+    dispatcher = Dispatcher(make_manager(provider, store))
+    dispatcher.register(RecordingAdapter())
+
+    await dispatcher.wake_owed("cli", "cli:t")
+
+    assert provider.calls == []
+
+
+async def test_wake_owed_does_not_recreate_a_deleted_thread(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("never")])
+    dispatcher = Dispatcher(make_manager(provider, store))
+
+    await dispatcher.wake_owed("cli", "cli:gone")
+
+    assert provider.calls == []
+    assert await store.channel("cli:gone") is None
+
+
+async def test_a_posted_notice_is_recorded_and_sent(store: MessageStore) -> None:
+    web = CapturingAdapter("web")
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store))
+    dispatcher.register(web)
+
+    assert await dispatcher.post_notice("web", "web:main", "hello") is True
+
+    assert web.sent == [("web:main", "hello")]
+    assert [m["content"] for m in await store.load("web:main")] == ["hello"]
+
+
+async def test_a_posted_notice_waits_while_a_tool_call_is_unanswered(
+    store: MessageStore,
+) -> None:
+    call = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "x", "arguments": "{}"},
+    }
+    manager = make_manager(FakeProvider([]), store)
+    await manager.get_or_create("web:main", "web")
+    await store.append(
+        "web:main", [{"role": "assistant", "content": "", "tool_calls": [call]}]
+    )
+    web = CapturingAdapter("web")
+    dispatcher = Dispatcher(manager)
+    dispatcher.register(web)
+
+    assert await dispatcher.post_notice("web", "web:main", "hello") is False
+    assert web.sent == []
+
+
+async def test_a_posted_notice_whose_live_send_fails_is_still_recorded(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = CapturingAdapter("web")
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store))
+    dispatcher.register(web)
+
+    async def down(thread_key: str, text: str) -> None:
+        raise OSError("adapter down")
+
+    monkeypatch.setattr(web, "send", down)
+
+    assert await dispatcher.post_notice("web", "web:main", "hello") is True
+    assert [m["content"] for m in await store.load("web:main")] == ["hello"]
+
+
+class _SlowLookup(NoSquads):
+    """A squad lookup that waits, then refuses, fails or lets the text through."""
+
+    def __init__(self, answer: str | Exception | None = None) -> None:
+        self.looking = asyncio.Event()
+        self.release = asyncio.Event()
+        self._answer = answer
+
+    async def view_only(self, thread_key: str) -> str | None:
+        self.looking.set()
+        await self.release.wait()
+        if isinstance(self._answer, Exception):
+            raise self._answer
+        return self._answer
+
+
+async def _behind_a_running_turn(
+    provider: FakeProvider,
+    store: MessageStore,
+    squads: _SlowLookup,
+    bus: EventBus,
+    inflight: InflightLog | None = None,
+) -> tuple[Dispatcher, RecordingAdapter, asyncio.Task[None], asyncio.Task[None]]:
+    """Send "urgent" behind a turn held at the model, up to its squad lookup."""
+    provider.gate = asyncio.Event()
+    manager = make_manager(provider, store)
+    dispatcher = Dispatcher(manager, bus=bus, inflight=inflight)
+    adapter = RecordingAdapter()
+    dispatcher.register(adapter)
+    running = asyncio.create_task(dispatcher.handle(owner_message("start")))
+    await provider.entered.wait()
+    manager.set_squads(squads)
+    urgent = asyncio.create_task(dispatcher.handle(owner_message("urgent")))
+    await squads.looking.wait()
+    return dispatcher, adapter, running, urgent
+
+
+# Refused too late, the message stays with the turn that already has it.
+@pytest.mark.parametrize("refusal", [None, "write to its leader"])
+async def test_a_message_can_be_sent_now_while_its_squad_lookup_runs(
+    store: MessageStore, refusal: str | None
+) -> None:
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    squads, bus = _SlowLookup(refusal), EventBus()
+    published: list[str] = []
+
+    async def record(event: Event) -> None:
+        published.append(event.payload["text"])
+
+    bus.subscribe(record)
+    dispatcher, adapter, *turns = await _behind_a_running_turn(
+        provider, store, squads, bus
+    )
+
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    squads.release.set()
+    assert provider.gate is not None
+    provider.gate.set()
+    await asyncio.gather(*turns)
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "urgent"]
+    assert published == ["start", "urgent"]
+    assert adapter.sent == [("cli:t", "one"), ("cli:t", "two")]
+
+
+async def test_a_refused_message_leaves_the_queue(store: MessageStore) -> None:
+    provider = FakeProvider([text_turn("one")])
+    squads = _SlowLookup("write to its leader")
+    dispatcher, adapter, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+
+    squads.release.set()
+    await urgent
+
+    assert dispatcher.send_now("cli:t", "urgent") is False
+    assert adapter.sent == [("cli:t", "not sent: write to its leader")]
+    assert provider.gate is not None
+    provider.gate.set()
+    await running
+    assert len(provider.calls) == 1
+
+
+async def test_a_failed_squad_lookup_leaves_nothing_queued(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("one")])
+    squads = _SlowLookup(OSError("disk I/O error"))
+    dispatcher, _, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+
+    squads.release.set()
+    with pytest.raises(OSError, match="disk I/O error"):
+        await urgent
+
+    assert dispatcher.send_now("cli:t", "urgent") is False
+    assert provider.gate is not None
+    provider.gate.set()
+    await running
+    assert len(provider.calls) == 1
+
+
+async def test_a_message_refused_after_it_was_sent_now_never_runs_if_untaken(
+    store: MessageStore,
+) -> None:
+    """The turn that had it dies, so it comes back to a chat now in a squad."""
+    provider = FakeProvider([ProviderError("down"), text_turn("ran")])
+    waking = asyncio.Event()
+    provider.route("WAKE", [text_turn("woken"), text_turn("ran")], hold=waking)
+    squads = _SlowLookup("write to its leader")
+    dispatcher, adapter, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+    wake = asyncio.create_task(dispatcher.handle(owner_message("WAKE", "system")))
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    squads.release.set()
+    assert provider.gate is not None
+    provider.gate.set()
+    await running
+    async with asyncio.timeout(2):
+        while len(provider.calls) < 2:  # the wake's turn holds the thread
+            await asyncio.sleep(0)
+    assert dispatcher.send_now("cli:t", "urgent") is False
+    waking.set()
+    await asyncio.gather(wake, urgent)
+
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "WAKE"]
+    assert len(provider.calls) == 2
+    # Either may reach the thread first.
+    assert sorted(text for _, text in adapter.sent[1:]) == [
+        "not sent: write to its leader",
+        "woken",
+    ]
+
+
+async def test_a_lookup_that_fails_after_send_now_does_not_lose_the_message(
+    store: MessageStore,
+) -> None:
+    """The turn that had it dies, so its own turn is the only one left to run it."""
+    provider = FakeProvider([ProviderError("down"), text_turn("ran")])
+    squads = _SlowLookup(OSError("disk I/O error"))
+    dispatcher, adapter, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    squads.release.set()  # the lookup fails while the running turn has the message
+    assert provider.gate is not None
+    provider.gate.set()
+    await asyncio.gather(running, urgent)
+
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "urgent"]
+    assert adapter.sent[-1] == ("cli:t", "ran")
+
+
+async def test_a_message_handed_back_before_its_lookup_fails_is_not_lost(
+    store: MessageStore,
+) -> None:
+    """The turn that had it dies first, and only then does the lookup fail."""
+    provider = FakeProvider([ProviderError("down"), text_turn("ran")])
+    squads = _SlowLookup(OSError("disk I/O error"))
+    dispatcher, adapter, running, urgent = await _behind_a_running_turn(
+        provider, store, squads, EventBus()
+    )
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    assert provider.gate is not None
+    provider.gate.set()
+    await running  # it has handed the message back
+    squads.release.set()
+    await urgent
+
+    said = [m["content"] for m in await store.load("cli:t") if m["role"] == "user"]
+    assert said == ["start", "urgent"]
+    assert adapter.sent[-1] == ("cli:t", "ran")
+
+
+async def test_a_message_sent_now_is_replayed_if_chief_stops_during_its_lookup(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("never")])
+    dispatcher, _, running, urgent = await _behind_a_running_turn(
+        provider, store, _SlowLookup(), EventBus(), InflightLog(tmp_path)
+    )
+    assert dispatcher.send_now("cli:t", "urgent") is True
+
+    urgent.cancel()
+    running.cancel()
+    await asyncio.gather(running, urgent, return_exceptions=True)
+
+    assert urgent.cancelled()
+    held = InflightLog(tmp_path).take_interrupted()
+    assert [turn.text for turn in held] == ["start", "urgent"]

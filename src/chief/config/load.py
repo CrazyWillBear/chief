@@ -81,6 +81,7 @@ _SECTIONS = (
     "typesafe",
     "subagents",
     "peers",
+    "squads",
 )
 # Top-level keys a ``CHIEF_<KEY>`` env var overrides.
 _ENV_KEYS = (

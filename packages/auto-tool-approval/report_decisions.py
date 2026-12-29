@@ -70,7 +70,7 @@ def card_answers(records: Records, audit: Path) -> dict[str, str]:
             except ValueError:
                 continue  # a line cut short by a full disk
             state = str(entry.get("outcome")).rpartition(CARD)[2]
-            if state == "pending":
+            if state in ("pending", "held"):
                 continue
             open_cards = waiting.get(_same_call(entry), [])
             for index in reversed(range(len(open_cards))):

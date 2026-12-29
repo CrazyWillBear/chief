@@ -10,6 +10,7 @@ from chief.approval_tools import (
     register_withdraw_tool,
 )
 from chief.approvals import ApprovalBroker, Card, Settled
+from chief.gate_held import held_still_pending
 from chief.gate_outcomes import Outcome, card_still_pending
 from chief.provider.base import ToolCall
 from chief.provider.images import SYNTHETIC_KEY
@@ -88,6 +89,24 @@ async def test_approval_result_needs_a_thread() -> None:
     )
 
 
+async def test_a_parked_card_waits_in_its_own_thread_until_it_settles() -> None:
+    approvals, outcomes = ApprovalBroker(), CardOutcomes()
+    first = await approvals.park("web:a", lambda n: "ok?", send)
+    second = await approvals.park("web:b", lambda n: "ok?", send)
+    third = await approvals.park("web:a", lambda n: "ok?", send)
+    for card in (third, first, second):
+        outcomes.parked(card)
+    assert [c.id for c in outcomes.waiting("web:a")] == [1, 3]
+    assert [c.id for c in outcomes.waiting("web:b")] == [2]
+    assert outcomes.waiting("web:c") == []
+
+    outcomes.record("web:a", 1, "approved #1: ok")
+    outcomes.settled(3)
+    outcomes.settled(3)  # settling twice is harmless
+    assert outcomes.waiting("web:a") == []
+    assert [c.id for c in outcomes.waiting("web:b")] == [2]
+
+
 def test_outcome_pair_is_a_synthetic_call_and_its_result() -> None:
     asked, answer = outcome_pair(3, Outcome("approved", "approved #3: gray {}"))
 
@@ -103,3 +122,19 @@ def test_outcome_pair_is_a_synthetic_call_and_its_result() -> None:
         outcome_pair(3, Outcome("approved", "x"))[0]["tool_calls"][0]["id"]
         != (call["id"])
     )
+
+
+async def test_a_card_shown_elsewhere_still_belongs_to_its_own_thread() -> None:
+    registry, approvals, _ = _result_registry()
+    card = await approvals.park("web:a", lambda n: "ok?", send)
+    card.shown_in = "web:lead"
+
+    assert await ask(registry, 1, "web:a") == card_still_pending(1)
+    assert "no approval #1" in await ask(registry, 1, "web:lead")
+
+
+async def test_a_held_call_reads_as_waiting_on_the_leader() -> None:
+    registry, approvals, _ = _result_registry()
+    card = await approvals.park("web:a", lambda n: "ok?", send)
+    card.notice = "call: gray"
+    assert await ask(registry, 1, "web:a") == held_still_pending(1)

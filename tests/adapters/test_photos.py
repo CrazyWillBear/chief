@@ -340,7 +340,7 @@ def test_a_replay_keeps_its_photos(tmp_path: Path) -> None:
 
 
 def test_a_handle_spelled_like_a_role_is_never_that_role() -> None:
-    for sender in ("owner", "system", "peer"):
+    for sender in ("owner", "system", "peer", "lead"):
         one = map_row("imessage", sender, "hi", 0, None, 0, 0, frozenset(), True)
         group = map_row("imessage", sender, "hi", 0, "chat1", 0, 0, frozenset(), True)
         assert one is not None and one.sender == f"handle:{sender}"
@@ -421,7 +421,7 @@ async def test_a_photo_turn_is_never_injected_and_keeps_its_photo(
     async def run_jxa(script: str, argv: tuple[str, ...]) -> str:
         return "sent"
 
-    def inject(message: Message, requeue: object) -> bool:
+    async def inject(message: Message, requeue: object) -> bool:
         injected.append(message)
         return True
 

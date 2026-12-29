@@ -9,9 +9,11 @@ approval card would deadlock behind the session lock otherwise); an owner
 message sent as an interrupt is offered to the thread's running turn
 (``try_inject``) instead of queuing behind it; strangers
 are logged and published to the bus but never run a turn, owner messages go on
-the event bus and run a turn. ``system`` senders (monitor/cron wakes) and
-``peer`` ones (the owner's other sessions) run a turn but are never published —
-that would let monitors trigger themselves.
+the event bus and run a turn, except in a squad member's thread, where only a
+slash command works and anything else is answered with a pointer to its leader.
+``system`` senders (monitor/cron wakes) and ``peer`` ones (the owner's other
+sessions) run a turn but are never published — that would let monitors trigger
+themselves.
 
 Every completed turn emits one coarse ``tick`` to the observer hub so the
 cockpit can watch a thread it isn't tapped into (other tabs' unread/reorder/
@@ -128,6 +130,8 @@ logger = logging.getLogger(__name__)
 WEB_CHANNEL = "web"
 PREVIEW_CHARS = 120
 COMPACT_NOTICE = "Compacting before getting back to you\u2026"
+# Told when a turn stops: its thread, the text it ended with, and whether it failed.
+TurnStopped = Callable[[str, str, bool], Awaitable[None]]
 
 
 @dataclass(eq=False)
@@ -137,16 +141,24 @@ class _Queued:
     message: Message
     ticket: TurnTicket
     waiting: bool = True  # False once a turn has it: its own, or a running one
+    accepted: bool = False  # True once ``send_now`` succeeded, even if handed back
+    refusal: str | None = None  # why its thread no longer takes the owner's text
 
     def begin(self) -> None:
         """Claim the message for its own turn, unless a running turn took it."""
         if not self.waiting:
             raise _TakenError
+        if self.refusal:
+            raise _RefusedError
         self.waiting = False
 
 
 class _TakenError(Exception):
     """A queued message already joined the turn it was waiting behind."""
+
+
+class _RefusedError(Exception):
+    """A message refused while a running turn had it came back untaken."""
 
 
 class Dispatcher:
@@ -190,6 +202,7 @@ class Dispatcher:
         self._adapters: dict[str, Adapter] = {}
         self._commands: CommandRunner | None = None
         self._owner_notice: Callable[[str], Awaitable[None]] | None = None
+        self._on_stop: TurnStopped | None = None
         self._inflight = inflight
         self._queued: list[_Queued] = []
         # Threads the boot is resuming: new messages wait behind the replay.
@@ -210,6 +223,14 @@ class Dispatcher:
             notify: Sends one notice to the owner's surfaces.
         """
         self._owner_notice = notify
+
+    def set_on_stop(self, notify: TurnStopped) -> None:
+        """Attach the hook told when a turn ends, to tell a squad's leader.
+
+        Args:
+            notify: Called with the thread, its final text and whether it failed.
+        """
+        self._on_stop = notify
 
     def register(self, adapter: Adapter) -> None:
         """Make an adapter reachable for outbound sends on its channel.
@@ -307,7 +328,7 @@ class Dispatcher:
             message.thread_key, message.replying_to, message.text
         )
 
-    def try_inject(self, message: Message, requeue: Requeue) -> bool:
+    async def try_inject(self, message: Message, requeue: Requeue) -> bool:
         """Offer an owner message to its thread's in-flight turn.
 
         The agent sees it at the turn's next tool boundary, where it streams as
@@ -316,13 +337,14 @@ class Dispatcher:
         Args:
             message: The inbound message.
             requeue: Called with the message and its ticket if the turn finishes
-                before taking it; the caller's normal queue path (e.g. the
-                iMessage FIFO) then owns it.
+                before taking it, or the squad lookup fails; the caller's normal
+                queue path (e.g. the iMessage FIFO) then owns it.
 
         Returns:
             True if the turn took it (or will hand it back through ``requeue``).
-            False if no turn is running, the sender is a stranger, or it is a
-            slash command (those always route through :meth:`handle`).
+            False if no turn is running, the sender is a stranger, the thread
+            is a squad member's, or it is a slash command (those always route
+            through :meth:`handle`).
         """
         if message.sender != OWNER or message.text.startswith("/"):
             return False
@@ -331,12 +353,23 @@ class Dispatcher:
         if message.thread_key in self._held:
             return False  # queue behind the boot's replays, never overtake them
         session = self._manager.peek(message.thread_key)
-        if session is None:
+        if session is None or not session.busy:
             return False
         # Waiting in the inbox it is in no transcript yet: recorded until the
         # loop has stored it, or handed back with the message to the caller's queue
         # (a cancelled turn hands it back too, so the record must go along).
+        # Before the lookup: the caller may hold the only copy (iMessage's cursor
+        # is already past it), so a shutdown during it must not lose the message.
         ticket = self.track(message)
+        try:
+            refusal = await self._manager.squads.view_only(message.thread_key)
+        except Exception:
+            logger.exception("squad lookup failed for %s", message.thread_key)
+            requeue(message, ticket)
+            return True
+        if refusal:
+            ticket.done()
+            return False  # ``handle`` answers with the refusal
 
         async def consumed() -> None:
             self._inbound(message)
@@ -363,7 +396,8 @@ class Dispatcher:
         """Move a queued owner message into the turn it is waiting behind.
 
         It keeps its place in the queue until the turn takes it, so if the turn
-        ends first the message still runs as a turn of its own.
+        ends first the message still runs as a turn of its own, or is refused if
+        its thread was a squad member's when the message arrived.
 
         Args:
             thread_key: The thread the message waits on.
@@ -378,6 +412,7 @@ class Dispatcher:
                 q
                 for q in self._queued
                 if q.waiting
+                and not q.refusal
                 and q.message.thread_key == thread_key
                 and q.message.text == text
             ),
@@ -388,12 +423,12 @@ class Dispatcher:
         message = queued.message
 
         async def consumed() -> None:
-            self._inbound(message)  # published already, when it was queued
+            self._inbound(message)  # its own ``handle`` publishes it
 
         def leftover() -> None:
             queued.waiting = True
 
-        queued.waiting = not session.inject(
+        if not session.inject(
             Injected(
                 message.text,
                 consumed,
@@ -402,8 +437,10 @@ class Dispatcher:
                 on_committed=queued.ticket.done,
                 sender=message.sender,
             )
-        )
-        return not queued.waiting
+        ):
+            return False
+        queued.waiting, queued.accepted = False, True
+        return True
 
     async def handle(
         self,
@@ -481,6 +518,44 @@ class Dispatcher:
         session = await self._manager.get_or_create(thread_key, channel)
         return await session.record_notice(text)
 
+    async def post_notice(self, channel: str, thread_key: str, text: str) -> bool:
+        """Record a notice from chief in a thread, then send it live, best effort.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to post the notice in.
+            text: The notice's text.
+
+        Returns:
+            True once recorded; a live send that fails is logged only. False when
+            the thread's session refuses (a tool call is unanswered) or the record
+            fails.
+        """
+        try:
+            if not await self.record_notice(channel, thread_key, text):
+                logger.info(
+                    "%s has an unanswered tool call; the notice waits", thread_key
+                )
+                return False
+        except Exception:
+            logger.exception("could not record a notice in %s", thread_key)
+            return False
+        await self.send_notice(channel, thread_key, text)
+        return True
+
+    async def send_notice(self, channel: str, thread_key: str, text: str) -> None:
+        """Send a notice live on its channel; a failed send is logged only.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to send the notice to.
+            text: The notice's text.
+        """
+        try:
+            await self.adapter(channel).send(thread_key, text)
+        except Exception:
+            logger.exception("could not send a notice on %s", channel)
+
     async def wake_mail(self, channel: str, thread_key: str) -> None:
         """Run a turn on a thread's unread mail; do nothing if it has none.
 
@@ -500,11 +575,33 @@ class Dispatcher:
         message = Message(channel, SYSTEM, thread_key, "")
         await self._run_owed(message, self.track(message))
 
+    async def wake_owed(self, channel: str, thread_key: str) -> None:
+        """Run the turn a thread's transcript still owes, once its squad resumes.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to wake.
+        """
+        if (resuming := self._held.get(thread_key)) is not None:
+            await resuming.wait()
+        # Checked before anything touches the thread: a deleted one must not come
+        # back, and a session created for it would recreate it.
+        if await self._manager.channel(thread_key) is None:
+            return
+        message = Message(channel, SYSTEM, thread_key, "")
+        await self._run_owed(message, self.track(message), resume=True)
+
     async def _run_owed(
-        self, message: Message, ticket: TurnTicket, session: Session | None = None
+        self,
+        message: Message,
+        ticket: TurnTicket,
+        session: Session | None = None,
+        resume: bool = False,
     ) -> None:
         """Run the turn an outcome or mail is owed, then any restart it left due."""
-        ran = await self._ended(message, ticket, outcome=True, session=session)
+        ran = await self._ended(
+            _Queued(message, ticket), outcome=True, resume=resume, session=session
+        )
         # With nothing left to run, another turn took it and may still be sending
         # its reply; that turn fires the restart once the reply is out.
         if ran and self._restart is not None:
@@ -532,9 +629,9 @@ class Dispatcher:
             # A recorded outcome or mail wake: what it is about is stored (or
             # never was) and the turn it owes never ran; nothing else is ever
             # recorded with no text.
-            await self._ended(message, ticket, outcome=True, resume=True)
-        elif (routed := await self._command(message, ticket)) is not None:
-            await self._ended(*routed)
+            await self._ended(_Queued(message, ticket), outcome=True, resume=True)
+        elif (queued := await self._command(message, ticket)) is not None:
+            await self._ended(queued)
         if self._restart is not None:
             await self._restart.fire_if_requested()
 
@@ -552,45 +649,84 @@ class Dispatcher:
             return
         if (resuming := self._held.get(message.thread_key)) is not None:
             await resuming.wait()
-        if (routed := await self._command(message, ticket)) is None:
-            return
-        message, ticket = routed
-        if message.sender == OWNER:
-            await self._publish(message)
-        await self._ended(message, ticket)
+        if (queued := await self._command(message, ticket)) is not None:
+            await self._ended(queued, publish=message.sender == OWNER)
 
-    async def _command(
-        self, message: Message, ticket: TurnTicket
-    ) -> tuple[Message, TurnTicket] | None:
-        """Run the slash-command stage; None when a command answered."""
-        # A skill rewrite swaps in a fresh record, so a replay runs the rewritten
-        # turn, not the command again.
-        if self._commands is None:
-            return message, ticket
-        outcome = await self._commands.run(message)
+    async def _command(self, message: Message, ticket: TurnTicket) -> _Queued | None:
+        """Run the slash-command stage; None when it answered or refused."""
+        outcome = await self._commands.run(message) if self._commands else None
         if isinstance(outcome, str):
             await self._answer_command(message, outcome)
             ticket.done()
             return None
+        queued = _Queued(message, ticket)
+        if outcome is None:
+            # Before the lookup's await: ``send_now`` can follow at once.
+            self._join(queued)
+        # After the commands, which still work in a squad member's thread; a
+        # skill is a turn, so it is refused with the rest of the owner's text.
+        if message.sender == OWNER:
+            try:
+                queued.refusal = await self._manager.squads.view_only(
+                    message.thread_key
+                )
+            except BaseException as exc:
+                if not queued.accepted or not isinstance(exc, Exception):
+                    self._leave(queued)
+                    raise
+                # The owner was told it was sent, and the running turn that took it
+                # may hand it back, or already has: only its own turn is left then.
+                logger.exception("squad lookup failed for %s", message.thread_key)
+            # One that a running turn already has is refused only if it comes back.
+            if queued.refusal and queued.waiting:
+                self._leave(queued)
+                await self._refuse(queued)
+                ticket.done()
+                return None
+        # A skill rewrite swaps in a fresh record, so a replay runs the rewritten
+        # turn, not the command again.
         if isinstance(outcome, Message):
-            rewritten = self.track(outcome)
+            queued = _Queued(outcome, self.track(outcome))
             ticket.done()
-            return outcome, rewritten
-        return message, ticket
+        return queued
 
-    async def _ended(self, message: Message, ticket: TurnTicket, **turn: Any) -> bool:
+    def _join(self, queued: _Queued) -> None:
+        """List an owner's message for ``send_now``, once."""
+        # An injected turn carries text only, so a photo keeps its place.
+        if (
+            queued.message.sender == OWNER
+            and not queued.message.attachments
+            and queued not in self._queued
+        ):
+            self._queued.append(queued)
+
+    def _leave(self, queued: _Queued) -> None:
+        if queued in self._queued:
+            self._queued.remove(queued)
+
+    async def _ended(
+        self, queued: _Queued, *, publish: bool = False, **turn: Any
+    ) -> bool:
         """Run the turn, then end its record; False when there was none to run."""
+        self._join(queued)
         # Ended after the reply is sent, so a death mid-send still wakes the thread.
         try:
-            ran = await self._run_turn(message, ticket, **turn)
+            if publish:
+                await self._publish(queued.message)
+            ran = await self._run_turn(queued, **turn)
         except Exception:
-            ticket.done()
+            queued.ticket.done()
             raise
-        ticket.done()
+        finally:
+            self._leave(queued)
+        queued.ticket.done()
         return ran
 
+    async def _refuse(self, queued: _Queued) -> None:
+        await self._answer_command(queued.message, f"not sent: {queued.refusal}")
+
     async def _answer_command(self, message: Message, answer: str) -> None:
-        """Deliver a slash command's answer; it is never stored and not a turn."""
+        """Deliver a command's answer or a refusal; never stored, and not a turn."""
         # The origin channel replies, except web (its client gets only a
         # ``command`` frame, so it is never mistaken for a streaming reply) and a
         # quiet non-owner thread (cockpit only). Tapped clients get the frame.
@@ -630,14 +766,14 @@ class Dispatcher:
 
     async def _run_turn(
         self,
-        message: Message,
-        ticket: TurnTicket,
+        queued: _Queued,
         *,
         outcome: bool = False,
         resume: bool = False,
         session: Session | None = None,
     ) -> bool:
         """Run one turn and send its reply; False when nothing was left to run."""
+        message, ticket = queued.message, queued.ticket
         adapter = self.adapter(message.channel)
         session = session or await self._manager.get_or_create(
             message.thread_key, message.channel
@@ -693,10 +829,6 @@ class Dispatcher:
             if frame := thinking_frame(policy, tk, text):
                 self.tapped(tk, frame)
 
-        queued = _Queued(message, ticket)
-        # An injected turn carries text only, so a photo keeps its place.
-        if message.sender == OWNER and not message.attachments:
-            self._queued.append(queued)
         try:
             if outcome:
                 result = await session.run_outcome_turn(
@@ -733,27 +865,26 @@ class Dispatcher:
                 )
         except _TakenError:
             return False
+        except _RefusedError:
+            await self._refuse(queued)
+            return False
         except ProviderError as exc:
             # A backend failure is the owner's to see (e.g. proxy down, bad
             # key): surface its message so it's actionable, not a dead end.
             logger.exception("turn failed for thread %s", tk)
+            await self._stopped(tk, f"error: {exc}", True)
             await self._reply(adapter, message, f"error: {exc}", quiet)
             return True
         except Exception:
             # Any other failure may carry internals — keep the generic text.
             logger.exception("turn failed for thread %s", tk)
-            await self._reply(
-                adapter,
-                message,
-                "error: something went wrong running that turn",
-                quiet,
-            )
+            generic = "error: something went wrong running that turn"
+            await self._stopped(tk, generic, True)
+            await self._reply(adapter, message, generic, quiet)
             return True
-        finally:
-            if queued in self._queued:
-                self._queued.remove(queued)
         if result is None:  # an earlier turn already took the outcomes or mail
             return False
+        await self._stopped(tk, result.text, False)
         if not quiet:
             if speaks or result.from_host:
                 await adapter.send(tk, result.text)
@@ -764,6 +895,15 @@ class Dispatcher:
             await self._owner_notice(f"thread {tk}: {result.notice}")
         self._turn_end(message, result.text, unsent and not result.from_host)
         return True
+
+    async def _stopped(self, thread_key: str, text: str, failed: bool) -> None:
+        if self._on_stop is None:
+            return
+        try:
+            await self._on_stop(thread_key, text, failed)
+        except Exception:
+            # The turn's own reply still goes out; only what its leader hears is lost.
+            logger.exception("could not report that %s stopped", thread_key)
 
     async def _reply(
         self, adapter: Adapter, message: Message, text: str, quiet: bool

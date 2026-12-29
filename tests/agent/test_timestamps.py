@@ -598,7 +598,7 @@ async def test_try_inject_carries_the_messages_arrival_into_the_inbox(
     await gate.entered.wait()
 
     sent = Message("cli", "owner", "cli:t", "also this", at=ARRIVED)
-    assert dispatcher.try_inject(sent, lambda _message, _ticket: None) is True
+    assert await dispatcher.try_inject(sent, lambda _message, _ticket: None) is True
     gate.release.set()
     await turn
 

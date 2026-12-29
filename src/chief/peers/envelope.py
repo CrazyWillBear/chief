@@ -8,25 +8,55 @@ which id to answer with ``reply_to``. Keep the header shape stable: core skills
 """
 
 import secrets
+import time
 from dataclasses import dataclass
 
-from chief.policy import frame_untrusted
+from chief.persistence.models import PeerMessageRow
+from chief.policy import frame_untrusted, unframe_untrusted
 
 
 @dataclass(frozen=True)
 class PeerMessage:
-    """One message between two sessions (or a subagent and its parent)."""
+    """One message between two sessions (or a subagent and its parent).
+
+    ``squad_key`` names the squad a member's stop or finish is news of; it is
+    stored but never rendered.
+    """
 
     id: str
     sender: str
     to: str
     text: str
     reply_to: str | None = None
+    squad_key: str | None = None
 
 
 def new_id() -> str:
     """Mint a fresh message id of the form ``m-<8 hex>``."""
     return f"m-{secrets.token_hex(4)}"
+
+
+def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
+    """Build the stored row for a message, unread until its receiver reads it.
+
+    Args:
+        message: The message; its ``to`` is the receiving thread.
+        rendered: The enveloped text the receiver reads.
+        label: Who the receiver's transcript says it is from.
+
+    Returns:
+        A new, unsaved ``peer_messages`` row.
+    """
+    return PeerMessageRow(
+        id=message.id,
+        sender=message.sender,
+        recipient=message.to,
+        text=rendered,
+        reply_to=message.reply_to,
+        sender_label=label,
+        created_at=time.time(),
+        squad_key=message.squad_key,
+    )
 
 
 def session_label(thread_key: str) -> str:
@@ -52,6 +82,20 @@ def subagent_label(run_id: str, agent_name: str) -> str:
         The header label.
     """
     return f"subagent {run_id} ({agent_name})"
+
+
+def body_of(rendered: str, untrusted: bool = False) -> str:
+    """Read a rendered message's body back, without its header and end lines.
+
+    Args:
+        rendered: What :func:`render` returned, with no warning appended.
+        untrusted: Whether it was rendered ``untrusted``, so its frame comes off too.
+
+    Returns:
+        The body the sender wrote.
+    """
+    body = rendered.split("\n", 1)[1].rsplit("\n", 1)[0]
+    return unframe_untrusted(body) if untrusted else body
 
 
 def render(

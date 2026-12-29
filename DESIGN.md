@@ -18,7 +18,7 @@ comes as packages. Linux gets the same core, just without the macOS defaults.
 ## Principles
 
 1. **Minimal core.** The core owns: the agent loop, sessions, the event bus,
-   monitors/cron, the gate, budget, audit, persistence, and a small adapter
+   monitors/cron, squads, the gate, budget, audit, persistence, and a small adapter
    interface. Everything else — including memory — is a package.
 2. **Channels are dumb pipes.** An adapter delivers inbound `Message`s and exposes
    `send`. No per-channel features in core — no watches, no admission state machines,
@@ -122,6 +122,14 @@ its first call.
   connects it on the next boot, with the same gate and audit trail as any config edit.
   A url server may carry static headers (secrets by `${secret:}` reference only) or sit
   behind OAuth: it parks until the owner logs in from chat, never blocking boot.
+
+### Squads
+
+A squad is a team of sessions with exactly one leader. The owner sees a member's chat
+but cannot write to it; a member reaches only its own squad, and the leader's
+messages to it count as instructions. Only the owner approves: a leader can escalate
+a held call but never approve one. The squad lives in core because it sits in the
+dispatcher and the gate. The `squads` skill teaches the agent to use it.
 
 ### Events + monitors + cron
 

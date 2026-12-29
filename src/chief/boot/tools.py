@@ -16,6 +16,7 @@ from pathlib import Path
 from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
 from chief.agent.session_tools import register_session_tools
+from chief.agent.squad_link import SquadLink
 from chief.approval_tools import (
     CardOutcomes,
     register_approval_result_tool,
@@ -66,10 +67,16 @@ async def build_shell(
         the shell service spawning its argv.
     """
     blocked = blocked_dirs(config.shell_blocked_paths)
+    # bwrap masks only a socket that exists when the argv is built, and the
+    # adapter binds it later (App.start), so leave a placeholder to mask now.
+    # Absolute, because bwrap reads a relative destination from /.
+    socket = root / config.socket_path
+    socket.parent.mkdir(parents=True, exist_ok=True)
+    socket.touch()
     sandbox = await probe_sandbox(
         root / "secrets",
         (*blocked, *sealed),
-        sockets=(config.socket_path,),
+        sockets=(socket,),
         strip_env=SECRET_ENV_NAMES,
         enabled=config.shell_sandbox,
         read_only=read_only,
@@ -170,8 +177,12 @@ def register_native_tools(
         ask=ask,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
-    register_monitor_tools(registry, monitor_service)
-    register_cron_tools(registry, cron_service, ask=ask)
+
+    def squads() -> SquadLink:
+        return manager.squads  # attached after the tools are registered
+
+    register_monitor_tools(registry, monitor_service, squads)
+    register_cron_tools(registry, cron_service, ask=ask, squads=squads)
     register_file_tools(registry, root, blocked, sealed)
     register_shell_tool(registry, shell_service, guards=shell_guards, network=network)
     register_restart_tool(registry, restart_request, audit)

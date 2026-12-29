@@ -1,0 +1,210 @@
+"""What squads are called and what sessions are told about theirs."""
+
+from collections.abc import Iterable
+
+from chief.budget import SquadSpend
+from chief.persistence.session_files import nameable
+from chief.persistence.squads import Squad
+
+WEB_PREFIX = "web:"
+CHIEF = "chief"  # the sender of chief's own mail
+POST_CHARS = 8_000  # the longest post, and task description
+CARD_WARNING = (
+    "auto mode does not cover this squad, so expect more approval cards: install "
+    "the auto-tool-approval package, or send /auto-mode-this-session on in its "
+    "leader's chat"
+)
+
+
+class SquadError(ValueError):
+    """A squad change was refused; the message is for whoever asked."""
+
+
+class SquadFullError(SquadError):
+    """A squad is at its member limit, so a new member was refused."""
+
+
+class KeepsCardsError(SquadError):
+    """A session needs the owner's approval to join: they took it out of auto mode."""
+
+    def __init__(self, thread_key: str) -> None:
+        """Name the session.
+
+        Args:
+            thread_key: Its thread key.
+        """
+        super().__init__(f"{short_name(thread_key)} joins only if the owner approves")
+        self.thread_key = thread_key
+
+
+def clean_name(name: str) -> str:
+    """Check a new squad's or session's name.
+
+    Args:
+        name: The name as asked for.
+
+    Returns:
+        It with runs of whitespace collapsed.
+
+    Raises:
+        SquadError: If a command could not name it later.
+    """
+    name = " ".join(name.split())
+    if not name:
+        raise SquadError("a name can't be empty")
+    if name.startswith("-") or ":" in name or '"' in name or not name.isprintable():
+        raise SquadError(
+            f"{name!r} can't be a new name: it may not start with '-' or contain "
+            "':' or '\"'"
+        )
+    if not nameable(WEB_PREFIX + name):
+        raise SquadError("that name is too long")
+    return name
+
+
+def short_name(thread_key: str) -> str:
+    """Name a session the way commands take it: its key without ``web:``.
+
+    Args:
+        thread_key: The session's thread key.
+    """
+    return thread_key.removeprefix(WEB_PREFIX)
+
+
+def spend_text(spend: SquadSpend, limit: float | None) -> str:
+    """Say what a squad has spent, against its limit, for ``/squad list``."""
+    cap = "no limit" if limit is None else f"limit ${limit:.2f}"
+    note = "; some calls report no cost" if spend.uncosted else ""
+    return f"spent ${spend.spent:.2f}, {cap}{note}"
+
+
+def short_names(thread_keys: Iterable[str]) -> str:
+    """Name sessions for a reply or a card: their keys without ``web:``, comma-joined.
+
+    Args:
+        thread_keys: The sessions' thread keys.
+    """
+    return ", ".join(short_name(key) for key in thread_keys) or "none"
+
+
+def as_argument(name: str) -> str:
+    """Quote a name for use in a ``/squad`` command, if it needs it.
+
+    Args:
+        name: A squad's or session's name.
+    """
+    return f'"{name}"' if " " in name else name
+
+
+def leader_choices(squad: Squad) -> str:
+    """Say why a leader can't go yet, and the three ways to settle it.
+
+    Args:
+        squad: A squad that still has members.
+    """
+    name = as_argument(squad.name)
+    member = as_argument(short_name(next(iter(squad.members))))
+    return (
+        f"it leads squad {squad.name}, which still has members. Choose one first: "
+        f"promote a member (/squad leader {name} {member}), "
+        f"create a new leader session (/squad leader {name} <new name>), "
+        f"or delete the squad (/squad delete {name})"
+    )
+
+
+def listed(threads: list[str]) -> str:
+    """List thread keys for a session to read, each on one line, comma-joined.
+
+    Args:
+        threads: The thread keys.
+    """
+    return ", ".join(" ".join(thread.split()) for thread in threads) or "none yet"
+
+
+def leader_only(squad: Squad, member: str) -> str:
+    """Send someone who tried to write to a member to its leader instead.
+
+    Args:
+        squad: The member's squad.
+        member: The member.
+    """
+    return (
+        f"{listed([member])} is a member of squad {squad.name} and takes messages "
+        f"only from its squad; write to its leader, {listed([squad.leader])}"
+    )
+
+
+def finished_only(thread_key: str) -> str:
+    """Refuse to reach a session that has finished its one job.
+
+    Args:
+        thread_key: The finished session.
+    """
+    return f"{listed([thread_key])} has finished its job and can only be read"
+
+
+def inside_only(squad: Squad) -> str:
+    """Refuse a member that aims outside its squad.
+
+    Args:
+        squad: The member's squad.
+    """
+    return (
+        f"a member of squad {squad.name} can reach only sessions in the squad; "
+        f"ask its leader, {listed([squad.leader])}"
+    )
+
+
+def wipe_refusal(squad: Squad, target: str) -> str:
+    """Refuse to erase a squad's session for anyone but its leader.
+
+    Args:
+        squad: The squad.
+        target: The session in it.
+    """
+    return (
+        f"{listed([target])} is in squad {squad.name}; only the owner or the "
+        f"squad's leader, {listed([squad.leader])}, may delete or clear it"
+    )
+
+
+def repo_text(squad: Squad) -> str:
+    """Describe a squad's repo and worktrees, for a reply.
+
+    Args:
+        squad: The squad as it is now.
+    """
+    if squad.repo is None:
+        return f"squad {squad.name} has no repo"
+    lines = [
+        f"squad {squad.name} works on {squad.repo}",
+        f"how work lands: {squad.landing or 'not decided'}",
+    ]
+    for key in (squad.leader, *squad.members):
+        made = squad.worktrees.get(key)
+        where = f"{made.path} (branch {made.branch})" if made else "no worktree"
+        lines.append(f"{short_name(key)}: {where}")
+    return "\n".join(lines)
+
+
+def summary(squad: Squad, old_leader: str, open_tasks: str) -> str:
+    """Write a new leader's first message.
+
+    Args:
+        squad: The squad as it is now.
+        old_leader: The session it replaces.
+        open_tasks: The section naming the squad's open tasks; empty for none.
+    """
+    fate = "is now a member" if old_leader in squad.members else "has left the squad"
+    text = (
+        f"You now lead squad {squad.name}.\n"
+        f"Members: {listed(list(squad.members))}\n"
+        f"The leader before you, {listed([old_leader])}, {fate}."
+    )
+    return f"{text}\n{open_tasks}" if open_tasks else text
+
+
+def kept_notice(kept: list[str]) -> str:
+    """Tell the owner which chats a squad's delete kept, as they were busy."""
+    names = ", ".join(short_name(key) for key in kept)
+    return f"Deleted the squad, but kept these, still working: {names}"
