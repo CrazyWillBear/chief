@@ -1,5 +1,6 @@
 """The board's own rules: who a post wakes, as whom, and what is refused."""
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -77,6 +78,7 @@ class FakeRouter:
 
     squads: SquadService
     woken: list[tuple[str, list[str]]] = field(default_factory=list)
+    paused: set[str] = field(default_factory=set)
 
     async def label(self, sender: str, to: str) -> str:
         return "lead" if await self.squads.instructs(sender, to) else "peer"
@@ -87,9 +89,9 @@ class FakeRouter:
         post_id: str,
         to: Sequence[str],
         readers: Sequence[str] = (),
-    ) -> str | None:
+    ) -> list[str]:
         self.woken.append((sender, list(to)))
-        return None
+        return [key for key in to if key in self.paused]
 
 
 @pytest.fixture
@@ -136,12 +138,50 @@ async def labels(store: MessageStore) -> dict[str, list[str]]:
 async def test_who_a_post_wakes(
     board: Board, router: FakeRouter, author: str | None, text: str, woken: list[str]
 ) -> None:
-    posted = await (
-        board.post(author, text) if author else board.post_as_owner("site", text)
-    )
+    await (board.post(author, text) if author else board.post_as_owner("site", text))
     assert router.woken == [(author or "owner", woken)]
-    names = ", ".join(key.removeprefix("web:") for key in woken)
-    assert posted.endswith(f"woke {names or 'no one'}")
+
+
+READ = (
+    "; the owner and everyone in the squad can read it. You have answered: end your "
+    "turn unless you have other work."
+)
+KEPT_B = (
+    "\nkept for b, not woken: paused with you until the owner resumes them, so don't "
+    "wait for an answer"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "paused", "said"),
+    [
+        ("done", [], READ),
+        ("@owner done", [], READ),
+        ("@lead done", [], "; lead was woken and will answer in its own turn."),
+        (
+            "@lead and @b",
+            [],
+            "; lead, b were woken and will each answer in their own turn.",
+        ),
+        ("@b hi", [B], READ + KEPT_B),
+        (
+            "@lead and @b",
+            [B],
+            "; lead was woken and will answer in its own turn." + KEPT_B,
+        ),
+    ],
+)
+async def test_a_posts_result_says_what_happens_next(
+    board: Board, router: FakeRouter, text: str, paused: list[str], said: str
+) -> None:
+    router.paused.update(paused)
+    posted = await board.post(A, text)
+    assert re.sub("^posted p-[0-9a-f]{8}", "", posted) == said
+
+
+async def test_the_owners_post_says_who_answers(board: Board) -> None:
+    posted = await board.post_as_owner("site", "anyone there?")
+    assert posted.endswith("; lead was woken and will answer in its own turn.")
 
 
 async def test_a_members_post_is_always_a_peers(

@@ -95,7 +95,7 @@ async def test_a_members_post_wakes_only_whom_it_names(
         assert await bodies(app, LEAD) == [("peer", "@lead a is done")]
         assert await app.store.load(B) == []
         [result] = await results(app, A)
-        assert result.startswith("posted p-") and result.endswith("woke lead")
+        assert result.startswith("posted p-") and "; lead was woken" in result
 
 
 async def test_a_mention_wakes_and_everyone_else_reads_it_once_on_their_next_turn(
@@ -208,7 +208,7 @@ async def test_only_the_owners_own_post_is_stored_as_the_owners(
     )
     async with squad_of_three(tmp_path, sock_path, provider) as app:
         woke = await on_web(app, "/squad post site @a hello", B)
-        assert woke.endswith("woke a")
+        assert "; a was woken" in woke
         await settled(app)
         assert await bodies(app, A) == [("owner", "@a hello")]
         assert await app.store.load(LEAD) == []

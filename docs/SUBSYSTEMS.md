@@ -989,7 +989,8 @@ Each squad has one group chat, which every one of its sessions reads.
   win over a session called that. A post of the owner's that names no session wakes the
   leader, so someone always answers; a session's wakes nobody. An unknown name or a post
   over `POST_CHARS` (8,000) is refused with the reason, and nothing is stored. The reply
-  names who was woken.
+  says who will answer in a turn of their own, or, when nobody was woken, that the post
+  is the answer and the turn can end.
 - **Everyone else** gets no turn, and reads the post at the start of its next one. A
   session in the middle of a turn reads it after its next tool batch, like mail; only a
   post that names it keeps a turn going that would have ended.

@@ -9,7 +9,7 @@ from chief.agent.text_owner import TEXT_OWNER, TEXT_REPLY, TEXTED
 from chief.provider.base import SENDER_KEY
 from chief.provider.images import GROUP_EARLIER, GROUP_KEY, GROUP_NEW, HOOK_KEY
 
-POSTED = "posted p-1 in squad site's group chat; woke no one"
+POSTED = "posted p-1; the owner and everyone in the squad can read it."
 
 
 def said(sender: str = "owner", group: str | None = None) -> dict[str, Any]:

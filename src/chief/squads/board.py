@@ -14,10 +14,14 @@ from chief.persistence.models import SquadPostRow
 from chief.squads.mentions import mentioned
 from chief.squads.roster import find, squad_for
 from chief.squads.shared import shared_dir
-from chief.squads.text import POST_CHARS, SquadError, short_names
+from chief.squads.text import POST_CHARS, SquadError, short_name, short_names
 from chief.squads.view import SquadView
 
 PAGE_POSTS = 10
+_READ = (
+    "the owner and everyone in the squad can read it. You have answered: end your "
+    "turn unless you have other work."
+)
 
 
 class Messenger(Protocol):
@@ -33,8 +37,8 @@ class Messenger(Protocol):
         post_id: str,
         to: Sequence[str],
         readers: Sequence[str] = (),
-    ) -> str | None:
-        """Wake sessions for a stored post; return a note on any it kept back.
+    ) -> list[str]:
+        """Wake sessions for a stored post; return those it kept from waking.
 
         ``readers`` are not woken, and read it at their next step if working.
         """
@@ -66,7 +70,7 @@ class Board:
             text: The post.
 
         Returns:
-            What was posted and whom it woke, with any note on whom it kept back.
+            What was posted, whom it woke or kept from waking, and what comes next.
 
         Raises:
             SquadError: If the session is in no squad or the post is refused.
@@ -81,7 +85,7 @@ class Board:
             text: The post.
 
         Returns:
-            What was posted and whom it woke.
+            What was posted and who will answer.
 
         Raises:
             SquadError: If there is no such squad or the post is refused.
@@ -175,11 +179,27 @@ class Board:
         kept = await self._messenger.announce(
             author or OWNER, post_id, wakes, sorted(others)
         )
-        woke = short_names(wakes) if wakes else "no one"
-        done = f"{POSTED}{post_id} in squad {squad.name}'s group chat; woke {woke}"
-        return f"{done}\n{kept}" if kept else done
+        result = f"{POSTED}{post_id}; {_next([k for k in wakes if k not in kept])}"
+        if kept:
+            result += (
+                f"\nkept for {short_names(kept)}, not woken: paused with you until the "
+                "owner resumes them, so don't wait for an answer"
+            )
+        return result
 
     async def _label(self, author: str | None, reader: str) -> str:
         if author is None:
             return OWNER
         return await self._messenger.label(author, reader)
+
+
+def _next(woken: list[str]) -> str:
+    """Say what follows a post, so its author does not post again to make sure."""
+    match woken:
+        case []:
+            return _READ
+        case [one]:
+            return f"{short_name(one)} was woken and will answer in its own turn."
+        case _:
+            names = short_names(woken)
+            return f"{names} were woken and will each answer in their own turn."
