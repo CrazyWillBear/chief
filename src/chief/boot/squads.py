@@ -11,6 +11,7 @@ from starlette.routing import Route
 from chief.adapters.base import OWNER
 from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker, Card
+from chief.boot.session_status import build_statuses
 from chief.boot.wiring import Core
 from chief.card_surface import Elsewhere
 from chief.config import Config
@@ -147,7 +148,15 @@ def build_squads(
     # Every open page reloads its squads and chats on this: a write, or a session
     # made or deleted, changes what the sidebar shows.
     changed = partial(core.hub.broadcast, {"type": "squads"})
-    squads = SquadStore(factory, changed)
+
+    def squads_moved() -> None:
+        changed()
+        statuses.squads_changed()
+
+    squads = SquadStore(factory, squads_moved)
+    statuses = build_statuses(
+        core.manager, pool, approvals, squads, store, core.hub.broadcast
+    )
 
     def seen(thread_key: str, frame: dict[str, str]) -> None:
         # Only a squad's own sessions move its page; any other would flood every client.
@@ -213,7 +222,12 @@ def build_squads(
     notices = StopNotices(squads, store, core.manager, router, pool, outcomes)
     core.manager.set_squads(service)
     shells.start_dir = service.worktree
-    core.cards.set_placer(place, tell, lambda key: seen(key, {"type": "squads"}))
+
+    def card_changed(key: str) -> None:
+        seen(key, {"type": "squads"})
+        statuses.changed(key)
+
+    core.cards.set_placer(place, tell, card_changed)
     stops = SquadStops(squads, core.manager, tell, wake, core.budget, alert)
     core.budget.set_on_squad_spend(stops.charged)
     timeout = config.hooks_timeout_seconds
