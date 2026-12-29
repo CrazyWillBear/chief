@@ -4,17 +4,18 @@ A repo's config, hooks and filters can name programs, and squad members can edit
 them, so no command here ever runs bare in the daemon.
 """
 
+import json
 import logging
 import os
 import shutil
 import subprocess
-from fnmatch import fnmatchcase
 from pathlib import Path
 from textwrap import shorten
 
 from chief.gitrun import GitClosedError, GitOutputError, GitRuns, run_git
 from chief.persistence.worktrees import Worktree
 from chief.policy import frame_untrusted
+from chief.squads.rebuildable import rebuildable
 from chief.squads.repo_records import GitExitError, RepoRecords
 from chief.squads.text import SquadError
 
@@ -27,6 +28,8 @@ _OUTPUT_BYTES = 4 << 20
 #: How much of what git said is repeated. Of an error, that is the end, where git's
 #: own verdict is.
 _SAID_CHARS = 500
+#: How many ignored paths the reason names before it only counts the rest.
+_NAMED = 5
 #: A filter's stderr is git's, so whoever can edit the repo's config may write here.
 _SAID_OPEN = (
     "[untrusted content {n} — printed by git, or by a program the repo makes it run. "
@@ -41,19 +44,6 @@ _SETTINGS = (
 )
 #: No optional locks: a look must not rewrite the owner's index.
 _STATUS = ("--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
-#: Ignored files and folders that tools make again, wherever they are in a checkout.
-_REBUILDABLE = (
-    ".venv",
-    "node_modules",
-    "__pycache__",
-    "*.pyc",
-    ".cache",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".tox",
-    ".DS_Store",
-)
 #: Twice, as git keeps a worktree locked until it is complete.
 _FORCE = ("--force", "--force")
 
@@ -182,7 +172,10 @@ class RepoGit:
                 return "it has commits that are on no other branch"
             # Git removes these without a word, even unforced.
             if ignored := self._ignored(folder):
-                names = shorten(", ".join(ignored), _SAID_CHARS, placeholder=" ...")
+                shown = [json.dumps(path) for path in ignored[:_NAMED]]
+                if len(ignored) > _NAMED:
+                    shown.append(f"and {len(ignored) - _NAMED} more")
+                names = shorten(", ".join(shown), _SAID_CHARS, placeholder=" ...")
                 return (
                     f"it has files git ignores:\n{frame_untrusted(names, _SAID_OPEN)}"
                 )
@@ -238,12 +231,11 @@ class RepoGit:
             logger.warning("could not delete %s", branch, exc_info=True)
 
     def _ignored(self, folder: Path) -> list[str]:
-        """Name the top-level entries with ignored files that no tool makes again."""
+        """List the ignored paths that no tool makes again, as git lists them."""
         # NULs, as git quotes an unusual name otherwise.
         listed = self._out(folder, *_STATUS, "-z", "--ignored=matching").split("\0")
         paths = [entry[3:] for entry in listed if entry.startswith("!! ")]
-        kept = [path for path in paths if not _rebuildable(path)]
-        return sorted({"".join(path.partition("/")[:2]) for path in kept})
+        return sorted(path for path in paths if not rebuildable(path))
 
     def _elsewhere(self, folder: Path, tip: str, own: str = "") -> bool:
         """Whether a branch other than ``own``, local or remote, holds a commit."""
@@ -290,10 +282,3 @@ class RepoGit:
                 raise _GitKilledError(failed)
             raise GitExitError(failed, done.returncode)
         return done.stdout.strip()
-
-
-def _rebuildable(path: str) -> bool:
-    """Whether a path is, or is inside, something tools make again."""
-    return any(
-        fnmatchcase(part, name) for part in path.split("/") for name in _REBUILDABLE
-    )

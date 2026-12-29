@@ -1,5 +1,6 @@
 """Squad git on a real repo, through the real sandbox."""
 
+import json
 import os
 import shlex
 import shutil
@@ -215,21 +216,33 @@ def write(folder: Path, *names: str) -> None:
         (folder / name).write_text("x\n")
 
 
-def test_ignored_files_are_kept_and_named_by_top_level_entry(
+def test_ignored_files_are_kept_and_named_quoted(
     boxed: RepoGit, tree: Worktree
 ) -> None:
     folder = ignore(tree, "build/", ".env", "*.log", ".venv/")
     write(folder, "build/deep/out.bin", ".env", "a b/é.log", "a b/2.log", ".venv/x")
     reason = boxed.keep_reason(tree) or ""
     assert "git ignores" in reason
-    assert "\n.env, a b/, build/\n" in reason  # each once, and no .venv/
+    names = [".env", "a b/2.log", "a b/é.log", "build/"]  # no .venv/
+    assert "\n" + ", ".join(json.dumps(name) for name in names) + "\n" in reason
 
 
 def test_many_ignored_files_are_not_all_named(boxed: RepoGit, tree: Worktree) -> None:
     write(ignore(tree, "*.log"), *(f"{number:03}.log" for number in range(300)))
     reason = boxed.keep_reason(tree) or ""
-    assert "000.log" in reason
-    assert "299.log" not in reason
+    assert "004.log" in reason
+    assert "005.log" not in reason
+    assert "and 295 more" in reason
+
+
+def test_a_name_that_only_partly_matches_the_rebuildable_list_counts(
+    boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = ignore(tree, "my.venv-notes/", "node_modules_old/", "x.pyc.bak")
+    write(folder, "my.venv-notes/a", "node_modules_old/b", "x.pyc.bak")
+    reason = boxed.keep_reason(tree) or ""
+    for path in ("my.venv-notes/", "node_modules_old/", "x.pyc.bak"):
+        assert json.dumps(path) in reason
 
 
 @pytest.mark.parametrize(
