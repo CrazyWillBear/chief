@@ -86,7 +86,7 @@ class SessionSettings:
         await self._set_row_value(thread_key, SessionRow.stream_policy, policy)
 
     async def shielded(self, thread_key: str) -> bool:
-        """Tell whether a thread is guarded: only the owner may delete or clear it.
+        """Tell whether a thread is guarded: not deleted, and cleared only by the owner.
 
         Args:
             thread_key: The thread's key.

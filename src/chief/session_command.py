@@ -12,6 +12,7 @@ from chief.agent.restart_gate import TurnTicket
 from chief.agent.seeding import create_seeded
 from chief.agent.session_tools import busy_error, session_line
 from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
 from chief.persistence.session_files import deletable
 from chief.provider.model_names import UnknownModelError
 from chief.squads.seats import WEB_CHANNEL
@@ -218,7 +219,11 @@ class SessionCommand:
         thread = await self._find(name)
         if not deletable(thread):
             return "error: this chat can't be deleted"
-        if not await self._manager.delete(thread, actor="owner"):
+        try:
+            deleted = await self._manager.delete(thread)
+        except ShieldedError:
+            return f"error: {UNGUARD_FIRST}"
+        if not deleted:
             return busy_error(thread)
         return f"session {short_name(thread)} deleted"
 

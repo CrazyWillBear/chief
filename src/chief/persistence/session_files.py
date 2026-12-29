@@ -97,14 +97,14 @@ def session_dir(thread_key: str, root: Path | None = None) -> Path:
 
 
 def deletable(thread_key: str) -> bool:
-    """Tell whether a thread is a disposable web scratch buffer.
+    """Tell whether a thread may ever be deleted: every chat but Main.
 
-    The owner's primary chat and every real channel's thread are never deleted.
+    A guard is not looked at here; ``SessionManager.delete`` refuses a guarded one.
 
     Args:
         thread_key: The thread's key.
     """
-    return thread_key.startswith("web:") and thread_key != "web:main"
+    return thread_key not in ("", "web:main")
 
 
 def tidy_key(thread_key: str) -> str:

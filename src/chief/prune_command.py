@@ -28,7 +28,7 @@ async def prune(manager: SessionManager) -> str:
         except DeleteRefusedError:  # it began leading a squad just now
             kept += 1
             continue
-        except ShieldedError:  # a sweep spares what the owner may delete by hand
+        except ShieldedError:
             shielded += 1
             continue
         pruned += deleted

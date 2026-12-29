@@ -18,6 +18,7 @@ from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
 from chief.persistence.db import make_session_factory
+from chief.persistence.session_files import session_dir
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH
 from chief.tools import ToolRegistry
@@ -951,20 +952,42 @@ async def test_delete_refuses_a_busy_buffer_with_409(web: WebParts) -> None:
     assert "web:scratch" in threads
 
 
-async def test_delete_refuses_primary_and_non_web_threads(web: WebParts) -> None:
+async def test_delete_refuses_main_and_an_empty_key(web: WebParts) -> None:
     client, _, _, store, _, _, _ = web
     await login(client)
     await store.ensure_session("web:main", "web")
-    await store.ensure_session("imessage:+1", "imessage")
 
-    primary = await client.post("/delete", json={"thread": "web:main"})
-    assert primary.status_code == 400
-    assert (
-        await client.post("/delete", json={"thread": "imessage:+1"})
-    ).status_code == 400
+    for thread in ("web:main", ""):
+        response = await client.post("/delete", json={"thread": thread})
+        assert response.status_code == 400
+    assert await store.channel("web:main") == "web"
 
-    threads = {s["thread"] for s in await store.list_sessions()}
-    assert {"web:main", "imessage:+1"} <= threads
+
+@pytest.mark.parametrize(
+    ("thread", "channel"), [("+15551234567", "imessage"), ("cli:home", "cli")]
+)
+async def test_delete_takes_an_imessage_or_terminal_chat_and_its_folder(
+    web: WebParts, thread: str, channel: str
+) -> None:
+    client, _, monitors, store, manager, _, _ = web
+    await login(client)
+    await manager.create(thread, channel)
+    await manager.set_model(thread, channel, "m")
+    assert session_dir(thread).exists()
+    await monitors.create(
+        description="replies",
+        watch_channel=channel,
+        wake_channel=channel,
+        wake_thread=thread,
+        predicate={},
+    )
+
+    response = await client.post("/delete", json={"thread": thread})
+    assert response.status_code == 200
+    assert await store.channel(thread) is None
+    assert not session_dir(thread).exists()
+    [monitor] = await monitors.list_monitors()  # its next match makes the chat anew
+    assert monitor.wake_thread == thread
 
 
 async def test_policy_requires_auth(web: WebParts) -> None:

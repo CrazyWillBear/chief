@@ -16,6 +16,7 @@ from starlette.routing import Route
 from chief.adapters.base import HandleMessage, Inject, SendNow
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.wipe import UNGUARD_FIRST, ShieldedError
 from chief.approvals import ApprovalBroker
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
@@ -143,13 +144,14 @@ def build_web_app(
 
     async def delete(request: Request) -> Response:
         thread = str((await request.json()).get("thread", ""))
-        # Only disposable web scratch buffers; never the primary or a real channel.
         if not deletable(thread):
             return PlainTextResponse("this chat can't be deleted", status_code=400)
         try:
-            deleted = await manager.delete(thread, actor="owner")
+            deleted = await manager.delete(thread)
         except DeleteRefusedError as refusal:
             return PlainTextResponse(str(refusal), status_code=409)
+        except ShieldedError:
+            return PlainTextResponse(UNGUARD_FIRST, status_code=409)
         if not deleted:
             return PlainTextResponse("chief is still working in it", status_code=409)
         return PlainTextResponse("", status_code=200)

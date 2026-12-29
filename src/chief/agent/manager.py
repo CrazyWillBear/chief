@@ -312,7 +312,7 @@ class SessionManager:
         return True
 
     async def shielded(self, thread_key: str) -> bool:
-        """Tell whether a thread is guarded: only the owner may delete or clear it."""
+        """Tell whether a thread is guarded: not deleted, cleared only by the owner."""
         return await self._store.shielded(thread_key)
 
     async def set_made_by(self, thread_key: str, creator: str) -> None:
@@ -328,7 +328,7 @@ class SessionManager:
 
         Args:
             thread_key: Thread to guard or unguard.
-            shielded: Whether only the owner may delete or clear it from now on.
+            shielded: Whether it is guarded from now on.
 
         Returns:
             False for an unknown thread, which is left alone.
@@ -532,7 +532,9 @@ class SessionManager:
         Raises:
             ShieldedError: If it is guarded and ``actor`` is not the owner.
         """
-        cleared = await self._wipe(thread_key, self._store.clear, actor)
+        cleared = await self._wipe(
+            thread_key, self._store.clear, despite_guard=actor == "owner"
+        )
         if cleared and (session := self._sessions.get(thread_key)):
             # A hand edit to the settings file applies from a clear on.
             session.model_override = self._files.model(thread_key)
@@ -540,32 +542,33 @@ class SessionManager:
             self.mcp.load(thread_key)
         return cleared
 
-    async def delete(self, thread_key: str, *, actor: Actor = "agent") -> bool:
+    async def delete(self, thread_key: str) -> bool:
         """Delete a thread entirely.
 
         Args:
             thread_key: Thread to delete.
-            actor: Who asks for it.
 
         Returns:
             False when refused mid-turn (see ``wipe_thread``), else True.
 
         Raises:
             DeleteRefusedError: If it leads a squad that still has members.
-            ShieldedError: If it is guarded and ``actor`` is not the owner.
+            ShieldedError: If it is guarded, whoever asks.
         """
         async with self._squads.deleting(thread_key):
-            deleted = await self._wipe(thread_key, self._store.delete_session, actor)
+            deleted = await self._wipe(thread_key, self._store.delete_session)
             if deleted:
                 self._sessions.pop(thread_key, None)
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
             return deleted
 
-    async def _wipe(self, thread_key: str, op: StoreWipe, actor: Actor) -> bool:
+    async def _wipe(
+        self, thread_key: str, op: StoreWipe, *, despite_guard: bool = False
+    ) -> bool:
         # A session created mid-wipe would load the rows being wiped.
         async with self._create_lock:
-            if actor != "owner" and await self._store.shielded(thread_key):
+            if not despite_guard and await self._store.shielded(thread_key):
                 raise ShieldedError(thread_key)
             wiped = await wipe_thread(self._sessions, thread_key, op)
         if wiped:

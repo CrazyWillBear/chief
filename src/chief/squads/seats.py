@@ -199,7 +199,7 @@ class Seats:
                 gone = await self._manager.delete(thread_key)
             except DeleteRefusedError:  # it began leading another squad just now
                 gone = False
-            except ShieldedError:  # even for the owner, who deletes one by hand
+            except ShieldedError:
                 result.shielded.append(thread_key)
                 continue
             (result.sessions if gone else result.kept).append(thread_key)

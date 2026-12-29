@@ -128,7 +128,7 @@ def register_session_tools(
         if problem := await _wipe_problem(context, thread_key):
             return problem
         try:
-            deleted = await manager.delete(thread_key, actor="agent")
+            deleted = await manager.delete(thread_key)
         except DeleteRefusedError as refusal:
             return f"error: '{thread_key}' can't be deleted: {refusal}"
         except ShieldedError as refusal:

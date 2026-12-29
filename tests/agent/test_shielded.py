@@ -1,4 +1,4 @@
-"""Guarded sessions: only the owner may delete or clear one, or switch it."""
+"""Guarded sessions: no one deletes one, and only the owner clears or unguards it."""
 
 import asyncio
 from functools import partial
@@ -46,7 +46,9 @@ async def test_an_agent_cannot_wipe_a_guarded_session(
     assert await said.load("web:a") == []
 
 
-async def test_only_the_owner_may_wipe_a_guarded_session(said: MessageStore) -> None:
+async def test_only_the_owner_may_clear_a_guarded_session_and_no_one_delete_it(
+    said: MessageStore,
+) -> None:
     _, manager = make_registry(said)
     await manager.set_shielded("web:a", True)
 
@@ -58,7 +60,10 @@ async def test_only_the_owner_may_wipe_a_guarded_session(said: MessageStore) -> 
 
     assert await manager.clear("web:a", actor="owner")
     assert await said.shielded("web:a")  # a clear keeps the guard
-    assert await manager.delete("web:a", actor="owner")
+    with pytest.raises(ShieldedError):  # a delete spares it, whoever asks
+        await manager.delete("web:a")
+    await manager.set_shielded("web:a", False)
+    assert await manager.delete("web:a")
     await said.ensure_session("web:a", "web")
     assert not await said.shielded("web:a")  # its name does not
 

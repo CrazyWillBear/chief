@@ -317,9 +317,25 @@ async def test_a_name_that_could_mean_two_sessions_is_refused_by_every_verb(
     assert not await manager._store.shielded("dup")
 
 
-async def test_the_owner_deletes_a_guarded_session_by_hand(
+async def test_a_guarded_session_is_deleted_only_once_unguarded(
     command: SessionCommand, manager: SessionManager
 ) -> None:
     await run(command, "guard a")
+    refused = "error: it is guarded; unguard it first"
+    assert await run(command, "delete a") == refused
+    assert await manager.channel("web:a") == "web"
+
+    await run(command, "unguard a")
     assert await run(command, "delete a") == "session a deleted"
     assert await manager.channel("web:a") is None
+
+
+@pytest.mark.parametrize(
+    ("thread", "channel"), [(HANDLE, "imessage"), ("cli:t", "cli")]
+)
+async def test_delete_takes_an_imessage_and_a_terminal_session(
+    command: SessionCommand, manager: SessionManager, thread: str, channel: str
+) -> None:
+    await manager._store.ensure_session(thread, channel)
+    assert await run(command, f"delete {thread}") == f"session {thread} deleted"
+    assert await manager.channel(thread) is None
