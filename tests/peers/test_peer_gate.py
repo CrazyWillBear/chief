@@ -17,6 +17,7 @@ import pytest
 from chief.boot.app import App
 from chief.home import chief_home
 from chief.peers.trust import between_owner_threads
+from chief.persistence.models import PeerMessageRow
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
@@ -178,6 +179,52 @@ async def test_a_message_from_or_to_a_non_owner_thread_is_judged_or_carded(
         assert ("[untrusted content" in message["content"]) is stranger
     assert outcomes(tmp_path) == ["hook:auto-tool-approval:allow"]
     assert provider.models.count(JUDGE) == 1
+
+
+async def test_a_member_answer_to_an_outside_chat_still_cards_with_auto_mode_off(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([])
+    provider.route("<call>", [text_turn("NONE")] * 3)
+    provider.route(
+        "SEND-LEAD",
+        [tool_turn("send_msg", {"to": "web:a", "text": "SEND-GO"}), text_turn("ok")],
+    )
+    provider.route(
+        "SEND-GO",
+        [tool_turn("send_msg", {"to": STRANGER, "text": "answer"}), text_turn("ok")],
+    )
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "off") as app:
+        for thread in ("web:lead", "web:a"):
+            await app.store.ensure_session(thread, "web")
+        await app.dispatcher.handle(owner("web", "web:lead", "/squad new site"))
+        await app.dispatcher.handle(owner("web", "web:lead", "/squad add site a"))
+        await app.dispatcher.handle(
+            owner("web", "web:lead", "/auto-mode-this-session off")
+        )
+        await app.store.save_mail(
+            PeerMessageRow(
+                id="m-1",
+                sender=STRANGER,
+                recipient="web:a",
+                text="question",
+                sender_label="peer",
+                created_at=1.0,
+            )
+        )
+        await app.store.set_verified("web:a", True)
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("web", "web:lead", "SEND-LEAD"))
+        )
+
+        async def until() -> None:
+            while "card:pending" not in outcomes(tmp_path):
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(until(), timeout=5)
+        assert outcomes(tmp_path) == ["core:allow", "card:pending"]
+        assert await mail_in(app, STRANGER) == []
+        await _cancel(turn)
 
 
 async def test_a_verified_chats_message_to_a_non_owner_thread_cards_with_auto_mode_off(

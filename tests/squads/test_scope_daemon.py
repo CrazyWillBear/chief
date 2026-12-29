@@ -1,4 +1,4 @@
-"""Squad scope through the real daemon: view-only members and who reaches whom.
+"""Squad scope through the real daemon: the owner's text and who reaches whom.
 
 A real dispatcher, router, gate, tools and database; only the model and the
 device transports are faked.
@@ -14,10 +14,11 @@ import pytest
 
 from chief.adapters.base import Message
 from chief.agent.restart_gate import NullTicket
+from chief.agent.squad_link import STOPPED_TEXT
 from chief.boot.app import App
-from chief.bus import Event
+from chief.provider.base import SENDER_KEY
 from tests.boot.test_app import web_cockpit
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, called, mail_in, owner, user_texts
 from tests.squads.test_squad_daemon import on_web, settled, squad_of_two
 from tests.squads.test_squad_tool import answer, next_card
@@ -75,27 +76,18 @@ async def use(
 
 
 @pytest.mark.parametrize("channel", ["web", "cli", "imessage"])
-async def test_owner_text_to_a_member_is_refused_on_every_channel(
+async def test_owner_text_to_a_member_reaches_it_on_every_channel(
     tmp_path: Path, sock_path: Path, channel: str
 ) -> None:
-    provider = FakeProvider([])
+    provider = FakeProvider([text_turn("ok")])
     async with squad(tmp_path, sock_path, provider) as app:
-        published: list[Event] = []
-
-        async def record(event: Event) -> None:
-            published.append(event)
-
-        app.bus.subscribe(record)
-        frames = app.hub.listen("web:a")
         await app.dispatcher.handle(owner(channel, "web:a", "do this instead"))
-        frame = frames.get_nowait()
-        assert frame["type"] == "command" and LEADER in str(frame["text"])
-        assert frame["command"] == "do this instead"
-        assert await app.store.load("web:a") == []
-        assert provider.calls == [] and published == []
+        [said] = await user_texts(app, "web:a")
+        assert said.endswith("do this instead")
+        assert len(provider.calls) == 1
 
 
-async def test_a_running_member_takes_no_interrupt(
+async def test_a_running_member_takes_an_owner_interrupt(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([])
@@ -113,12 +105,10 @@ async def test_a_running_member_takes_no_interrupt(
         )
         hold.set()
         await turn
-        assert not taken and handed_back == []
-        [only] = await user_texts(app, "web:a")
-        assert "MEMBER-WORK" in only
+        assert taken and handed_back == []
 
 
-async def test_a_members_commands_work_but_a_skill_is_refused(
+async def test_a_members_commands_and_skills_run_for_the_owner(
     tmp_path: Path, sock_path: Path
 ) -> None:
     skill = tmp_path / "sk" / "brief" / "SKILL.md"
@@ -127,10 +117,47 @@ async def test_a_members_commands_work_but_a_skill_is_refused(
     provider = FakeProvider([text_turn("briefed")])
     async with squad(tmp_path, sock_path, provider) as app:
         assert "model set to v/x" in await on_web(app, "/model v/x", "web:a")
-        assert LEADER in await on_web(app, "/brief now", "web:a")
-        assert await app.store.load("web:a") == [] and provider.calls == []
-        await on_web(app, "/brief now", LEADER)  # it is a real skill
+        await on_web(app, "/brief now", "web:a")
         assert len(provider.calls) == 1
+
+
+async def test_owner_text_to_a_stopped_member_waits_for_the_resume(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("leader saw the stop")])
+    provider.route("HOLD-ME", [text_turn("answered")])
+    async with squad(tmp_path, sock_path, provider) as app:
+        web = app.dispatcher.adapter("web")
+        assert isinstance(web, CapturingAdapter)
+        await on_web(app, "/squad stop site")
+        sent = len(web.sent)
+        await app.dispatcher.handle(owner("web", "web:a", "HOLD-ME"))
+        assert [text for _, text in web.sent[sent:]] == [STOPPED_TEXT]
+        assert not [call for call in provider.calls if "HOLD-ME" in str(call)]
+
+        await on_web(app, "/squad resume site")
+        await settled(app, "web:a", "answered")
+        held = [call for call in provider.calls if "HOLD-ME" in str(call)]
+        assert len(held) == 1
+
+
+async def test_the_owners_text_to_a_member_stays_the_owners_after_a_leaders(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("ok"), text_turn("ok")])
+    async with squad(tmp_path, sock_path, provider) as app:
+        assert app.peers is not None
+        await app.peers.router.send(LEADER, "web:a", "LEADER-SAYS-NO")
+        await settled(app, "web:a", "ok")
+        await app.dispatcher.handle(owner("web", "web:a", "OWNER-SAYS-YES"))
+        await settled(app, "web:a", "ok")
+        [instruction, said] = [
+            m for m in await app.store.load("web:a") if m["role"] == "user"
+        ][-2:]
+        assert "LEADER-SAYS-NO" in str(instruction["content"])
+        assert instruction[SENDER_KEY] == "lead"
+        assert said["content"].endswith("OWNER-SAYS-YES")
+        assert said[SENDER_KEY] == "owner"
 
 
 async def test_a_session_that_left_takes_owner_text_again(
@@ -144,13 +171,14 @@ async def test_a_session_that_left_takes_owner_text_again(
         assert said.endswith("hi")
 
 
-async def test_owner_text_replayed_into_a_member_is_refused(
+async def test_owner_text_replayed_into_a_member_reaches_it(
     tmp_path: Path, sock_path: Path
 ) -> None:
-    provider = FakeProvider([])
+    provider = FakeProvider([text_turn("ok")])
     async with squad(tmp_path, sock_path, provider) as app:
         await app.dispatcher.replay(owner("web", "web:a", "queued"), NullTicket())
-        assert await app.store.load("web:a") == [] and provider.calls == []
+        [said] = await user_texts(app, "web:a")
+        assert said.endswith("queued")
 
 
 async def test_messages_stay_inside_the_squad(tmp_path: Path, sock_path: Path) -> None:
@@ -161,10 +189,9 @@ async def test_messages_stay_inside_the_squad(tmp_path: Path, sock_path: Path) -
         async def send(sender: str, to: str) -> str:
             return await use(app, provider, sender, "send_msg", to=to, text="hi")
 
-        for sender, to in (("web:a", "web:other"), ("web:other", "web:a")):
-            refused = await send(sender, to)
-            assert "error" in refused and LEADER in refused
-            assert await mail_in(app, to) == []
+        refused = await send("web:a", "web:other")
+        assert "error" in refused and LEADER in refused
+        assert await mail_in(app, "web:other") == []
         assert await app.store.unread_threads() == []
 
         ticks = Ticks(app)
@@ -375,22 +402,22 @@ async def test_a_members_subagent_still_reaches_its_parent(
         assert "halfway" in mail[0]["content"]
 
 
-async def test_the_web_routes_refuse_a_member_and_name_its_leader(
+async def test_the_web_routes_take_the_owners_text_to_a_member(
     tmp_path: Path, sock_path: Path
 ) -> None:
-    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+    provider = FakeProvider([text_turn("ok"), text_turn("ok")])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
         for thread in (LEADER, "web:a", "web:other"):
             await app.store.ensure_session(thread, "web")
         await on_web(app, "/squad new site")
         await on_web(app, "/squad add site a")
         for interrupt in (False, True):
-            refused = await client.post(
+            sent = await client.post(
                 "/send", json={"thread": "web:a", "text": "hi", "interrupt": interrupt}
             )
-            assert refused.status_code == 409 and LEADER in refused.text
+            assert sent.status_code == 202
         command = await client.post("/send", json={"thread": "web:a", "text": "/model"})
         assert (command.status_code, command.text) == (202, "command")
-        assert await app.store.load("web:a") == []
         listed = (await client.get("/sessions")).json()
         leaders = {row["thread"]: row["leader"] for row in listed}
         assert leaders["web:a"] == LEADER

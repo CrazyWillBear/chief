@@ -131,8 +131,8 @@ def build_web_app(
             return JSONResponse([])
         return JSONResponse(render_transcript(await store.load(thread)))
 
-    async def view_only(thread: str) -> str | None:
-        return await manager.squads.view_only(thread)
+    async def typing_refusal(thread: str) -> str | None:
+        return await manager.squads.typing_refusal(thread)
 
     def busy(thread: str) -> bool:
         session = manager.peek(thread)
@@ -218,7 +218,7 @@ def build_web_app(
             *auth.guard(
                 [
                     *build_send_routes(
-                        store, adapter.name, handle, inject, send_now, view_only
+                        store, adapter.name, handle, inject, send_now, typing_refusal
                     ),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),

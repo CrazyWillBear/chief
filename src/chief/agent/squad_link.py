@@ -69,7 +69,7 @@ class SquadLink(Protocol):
         """Find the git worktree a squad's member works in, if it has one."""
         ...
 
-    async def view_only(self, thread_key: str) -> str | None:
+    async def typing_refusal(self, thread_key: str) -> str | None:
         """Say why the owner can't type to a thread; None when they can."""
         ...
 
@@ -89,7 +89,13 @@ class SquadLink(Protocol):
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False
     ) -> str | None:
-        """Say why one session may not message, wake or wipe another."""
+        """Say why one session may not wake, wipe or change another."""
+        ...
+
+    async def message_problem(
+        self, caller: str, target: str, *, answering: bool = False
+    ) -> str | None:
+        """Say why one session may not message another."""
         ...
 
     def new_key_problem(self, thread_key: str, channel: str) -> str | None:
@@ -175,7 +181,7 @@ class NoSquads:
         """Return no worktree."""
         return None
 
-    async def view_only(self, thread_key: str) -> str | None:
+    async def typing_refusal(self, thread_key: str) -> str | None:
         """Refuse nothing."""
         return None
 
@@ -191,6 +197,12 @@ class NoSquads:
 
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False
+    ) -> str | None:
+        """Refuse nothing."""
+        return None
+
+    async def message_problem(
+        self, caller: str, target: str, *, answering: bool = False
     ) -> str | None:
         """Refuse nothing."""
         return None

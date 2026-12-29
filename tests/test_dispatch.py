@@ -1005,7 +1005,7 @@ class _SlowLookup(NoSquads):
         self.release = asyncio.Event()
         self._answer = answer
 
-    async def view_only(self, thread_key: str) -> str | None:
+    async def typing_refusal(self, thread_key: str) -> str | None:
         self.looking.set()
         await self.release.wait()
         if isinstance(self._answer, Exception):
@@ -1035,7 +1035,7 @@ async def _behind_a_running_turn(
 
 
 # Refused too late, the message stays with the turn that already has it.
-@pytest.mark.parametrize("refusal", [None, "write to its leader"])
+@pytest.mark.parametrize("refusal", [None, "has finished its job"])
 async def test_a_message_can_be_sent_now_while_its_squad_lookup_runs(
     store: MessageStore, refusal: str | None
 ) -> None:
@@ -1065,7 +1065,7 @@ async def test_a_message_can_be_sent_now_while_its_squad_lookup_runs(
 
 async def test_a_refused_message_leaves_the_queue(store: MessageStore) -> None:
     provider = FakeProvider([text_turn("one")])
-    squads = _SlowLookup("write to its leader")
+    squads = _SlowLookup("has finished its job")
     dispatcher, adapter, running, urgent = await _behind_a_running_turn(
         provider, store, squads, EventBus()
     )
@@ -1074,7 +1074,7 @@ async def test_a_refused_message_leaves_the_queue(store: MessageStore) -> None:
     await urgent
 
     assert dispatcher.send_now("cli:t", "urgent") is False
-    assert adapter.sent == [("cli:t", "not sent: write to its leader")]
+    assert adapter.sent == [("cli:t", "not sent: has finished its job")]
     assert provider.gate is not None
     provider.gate.set()
     await running
@@ -1108,7 +1108,7 @@ async def test_a_message_refused_after_it_was_sent_now_never_runs_if_untaken(
     provider = FakeProvider([ProviderError("down"), text_turn("ran")])
     waking = asyncio.Event()
     provider.route("WAKE", [text_turn("woken"), text_turn("ran")], hold=waking)
-    squads = _SlowLookup("write to its leader")
+    squads = _SlowLookup("has finished its job")
     dispatcher, adapter, running, urgent = await _behind_a_running_turn(
         provider, store, squads, EventBus()
     )
@@ -1131,7 +1131,7 @@ async def test_a_message_refused_after_it_was_sent_now_never_runs_if_untaken(
     assert len(provider.calls) == 2
     # Either may reach the thread first.
     assert sorted(text for _, text in adapter.sent[1:]) == [
-        "not sent: write to its leader",
+        "not sent: has finished its job",
         "woken",
     ]
 

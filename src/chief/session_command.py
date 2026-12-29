@@ -147,7 +147,7 @@ class SessionCommand:
         if squad := parsed.values.get("squad"):
             reply += f" in squad {squad}"
         if text := parsed.values.get("message"):
-            if squad:  # a member takes no typing, so it goes as the owner's mail
+            if squad:  # a squad's first message goes in as the owner's mail
                 await self._squads.brief(thread, text)
                 started = True
             else:

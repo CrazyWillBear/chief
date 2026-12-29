@@ -35,7 +35,7 @@ def build_send_routes(
     handle: HandleMessage,
     inject: Inject,
     send_now: SendNow,
-    view_only: Callable[[str], Awaitable[str | None]],
+    typing_refusal: Callable[[str], Awaitable[str | None]],
 ) -> list[Route]:
     """Build the ``POST /send`` and ``POST /send/now`` routes.
 
@@ -49,8 +49,8 @@ def build_send_routes(
         handle: Runs a queued message as a turn.
         inject: Offers text to a thread's running turn.
         send_now: Moves a queued message into its thread's running turn.
-        view_only: Says why the owner can't type to a thread (a squad's member);
-            None when they can.
+        typing_refusal: Says why the owner can't type to a thread (a finished
+            session); None when they can.
 
     Returns:
         The two routes.
@@ -101,7 +101,7 @@ def build_send_routes(
         if text.startswith("/"):
             queue(message)
             return PlainTextResponse("command", status_code=202)
-        if refusal := await view_only(thread_key):
+        if refusal := await typing_refusal(thread_key):
             return PlainTextResponse(refusal, status_code=409)
         if body.get("interrupt") is True and await inject(message, queue):
             return PlainTextResponse("injected", status_code=202)

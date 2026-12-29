@@ -367,13 +367,13 @@ async def test_joining_and_leaving_a_squad_changes_the_next_prompt(
     prompt = partial(next_prompt, provider)
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         member = await prompt(app, "web:a")
-        assert "your leader does" in member and TALKING not in member
+        assert "The owner may write to you" in member and TALKING not in member
         leader = await prompt(app, "web:lead")
         assert TALKING in leader and "speak to the owner for the squad" in leader
         await on_web(app, "/squad add site b")  # so the squad outlives web:a's leave
         await on_web(app, "/squad remove site a")
         left = await prompt(app, "web:a")
-        assert TALKING in left and "your leader does" not in left
+        assert TALKING in left and "The owner may write to you" not in left
         await on_web(app, "/squad add site a")
         assert TALKING not in await prompt(app, "web:a")
 

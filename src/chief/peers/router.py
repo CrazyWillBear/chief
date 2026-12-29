@@ -11,10 +11,10 @@ boot (:meth:`PeerRouter.wake_unread`). A message to a subagent stays in memory,
 as the subagent does. The wake is a tracked background task, never awaited
 inline: inline would stall the sender's tool call for the receiver's whole
 turn, and deadlock outright on a message to a thread whose own lock the sender
-holds. A squad's member may message only its squad, and only its leader is
-reachable from outside (``chief.squads.view``). A receiver keeps its own
-authority — the header only says who sent the message — and its turn's output
-follows the non-owner rule like any other turn's.
+holds. Any session may reach a squad's member; the member may reach outside its
+squad only to answer a session that messaged it (``chief.squads.view``). A
+receiver keeps its own authority — the header only says who sent the message —
+and its turn's output follows the non-owner rule like any other turn's.
 """
 
 import asyncio
@@ -126,7 +126,8 @@ class PeerRouter:
                 return f"error: no live subagent of yours named '{to}'"
             message = PeerMessage(new_id(), sender, to, text, reply_to)
             warning = self._note(message)
-            pool.deliver(to, self._envelope(message, False, warning))
+            rendered = self._envelope(message, False, warning, subagent=True)
+            pool.deliver(to, rendered)
             return self._sent(message, warning)
         channel = await self._store.channel(to)
         if channel is None:
@@ -134,7 +135,11 @@ class PeerRouter:
                 f"error: no such session '{to}' — use the thread_key from "
                 "`session action=list`"
             )
-        if problem := await self._manager.squads.reach_problem(sender, to):
+        answering = await self._store.messaged(to, sender)
+        problem = await self._manager.squads.message_problem(
+            sender, to, answering=answering
+        )
+        if problem:
             return f"error: {problem}"
         label = await self.label(sender, to)
         message = PeerMessage(new_id(), sender, to, text, reply_to)
@@ -315,9 +320,21 @@ class PeerRouter:
         lead: bool,
         warning: str | None = None,
         untrusted: bool = False,
+        subagent: bool = False,
     ) -> str:
         label = session_label(message.sender, lead)
-        return render(message, label, warning, untrusted)
+        if subagent:
+            answer = (
+                "If it needs an answer before you finish, use send_msg to "
+                f"{message.sender} with reply_to {message.id}; your final text "
+                "reaches it anyway."
+            )
+        else:
+            answer = (
+                f"If it needs an answer, use send_msg to {message.sender} with "
+                f"reply_to {message.id}; it can't see a normal reply."
+            )
+        return render(message, label, warning, untrusted, answer)
 
     def _record(self, message: PeerMessage) -> None:
         # Who talked to whom, never what: transcripts hold the content.

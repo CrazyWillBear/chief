@@ -223,6 +223,55 @@ async def test_send_scope_errors(tmp_path: Path, sock_path: Path) -> None:
         assert results[2].startswith("error: no live subagent of yours")
 
 
+async def test_a_member_answers_a_session_that_messaged_it_and_nothing_else(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "ask-member",
+        [tool_turn("send_msg", {"to": "web:a", "text": "hi"}), text_turn("asked")],
+    )
+    provider.route(
+        "from session cli:b",
+        [
+            [
+                Completion(
+                    text="",
+                    tool_calls=(
+                        ToolCall(
+                            id="r1",
+                            name="send_msg",
+                            arguments={"to": "cli:b", "text": "answer"},
+                        ),
+                        ToolCall(
+                            id="r2",
+                            name="send_msg",
+                            arguments={"to": "cli:a", "text": "unasked"},
+                        ),
+                    ),
+                )
+            ],
+            text_turn("answered"),
+        ],
+    )
+    provider.route("from session web:a", [text_turn("heard")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        for thread in ("web:lead", "web:a"):
+            await app.store.ensure_session(thread, "web")
+        await app.dispatcher.handle(owner("web", "web:lead", "/squad new site"))
+        await app.dispatcher.handle(owner("web", "web:lead", "/squad add site a"))
+        await app.dispatcher.handle(owner("cli", "cli:b", "ask-member"))
+        await called(provider, "can reach only")
+        results = {
+            m["content"] for call in provider.calls for m in call if m["role"] == "tool"
+        }
+        refusals = {r for r in results if r.startswith("error:")}
+        assert len(refusals) == 1
+        [refusal] = refusals
+        assert refusal.startswith("error: a member of squad site can reach only")
+        assert any(r.startswith("sent ") for r in results)
+
+
 async def test_session_messages_are_never_loop_warned_and_all_arrive(
     tmp_path: Path, sock_path: Path
 ) -> None:
@@ -295,6 +344,23 @@ async def test_a_session_and_its_own_subagent_get_the_loop_warning(
         assert LOOP_WARNING not in results[0]
         assert results[1].startswith("sent m-") and LOOP_WARNING in results[1]
         assert len(pool.delivered) == 2 and LOOP_WARNING in pool.delivered[1]
+
+
+async def test_a_subagent_is_told_its_final_text_already_reaches_the_parent(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    sub = "sub:cli:a:abc123"
+    provider = FakeProvider(
+        [tool_turn("send_msg", {"to": sub, "text": "a number?"}), text_turn("ok")]
+    )
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        assert app.peers is not None
+        pool = _Pool()
+        app.peers.router.pool = pool
+        await app.dispatcher.handle(owner("cli", "cli:a", "ask my subagent"))
+        (text,) = pool.delivered
+        assert "your final text reaches it anyway" in text
+        assert "with reply_to m-" in text
 
 
 def ping_pong(to: str, turns: int) -> list[list[Any]]:
@@ -472,11 +538,18 @@ async def test_a_message_is_closed_by_its_own_id_and_a_non_owner_body_is_untrust
         framed, plain = await user_texts(app, "cli:b")
         msg_id = framed.split(" ", 2)[1]
         assert framed.startswith(f"[message {msg_id} from session {STRANGER}]\n")
-        assert framed.endswith(f"\n[end message {msg_id}]")
+        answer = (
+            f"If it needs an answer, use send_msg to {STRANGER} with reply_to "
+            f"{msg_id}; it can't see a normal reply."
+        )
+        assert framed.endswith(f"\n[end message {msg_id}]\n{answer}")
         assert "[untrusted content " in framed and forged in framed
         plain_id = plain.split(" ", 2)[1]
         assert plain == (
-            f"[message {plain_id} from session cli:a]\nplain\n[end message {plain_id}]"
+            f"[message {plain_id} from session cli:a]\nplain\n"
+            f"[end message {plain_id}]\n"
+            "If it needs an answer, use send_msg to cli:a with reply_to "
+            f"{plain_id}; it can't see a normal reply."
         )
         labels = [m["sender"] for m in await mail_in(app, "cli:b")]
         assert labels == ["system", "peer"]
