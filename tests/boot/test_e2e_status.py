@@ -54,24 +54,27 @@ async def test_a_stale_list_does_not_overwrite_a_newer_status(
     fetched, release = asyncio.Event(), asyncio.Event()
     held: list[APIResponse] = []
 
-    async def hold_the_first_list(route: Route) -> None:
-        # The first answer is what the server said before the turn began, held back
-        # until the page has been told the turn is working.
+    async def stale_then_newer(route: Route) -> None:
+        # The first answer predates the status pushed below; the next one, asked
+        # for because the page noticed, says what the server now knows.
         if held:
-            await route.continue_()
+            answer = await route.fetch()
+            rows = await answer.json()
+            for row in rows:
+                if row["thread"] == "web:alpha":
+                    row["status"], row["reason"] = "needs_you", ""
+            await route.fulfill(response=answer, json=rows)
             return
         held.append(await route.fetch())
         fetched.set()
         await release.wait()
         await route.fulfill(response=held[0])
 
-    await page.route("**/sessions", hold_the_first_list)
+    await page.route("**/sessions", stale_then_newer)
     await page.evaluate("void loadSessions()")  # the promise waits on the held answer
     await fetched.wait()
-    session = await app.cleanup._manager.get_or_create("web:alpha", "web")
-    await session.lock.acquire()
+    await page.evaluate("setStatus('web:alpha', {status: 'working', reason: ''})")
     await expect(alpha.locator(".status")).to_have_text("Working")
     release.set()
     await page.evaluate("sessionsLoad")  # the stale answer applies, or is refetched
-    await expect(alpha.locator(".status")).to_have_text("Working")
-    session.lock.release()
+    await expect(alpha.locator(".status")).to_have_text("Needs you")
