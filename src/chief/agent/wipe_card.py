@@ -43,16 +43,13 @@ async def _schedule_card(
 ) -> WipeCard | None:
     """The card a ``schedule`` call that clears its target needs, if any."""
     target = call.arguments.get("target_session") or caller
-    if not isinstance(target, str):
+    if not isinstance(target, str) or target == caller:
+        # The tool refuses a fresh schedule aimed at its own chat: no clear.
         return None
     action = call.arguments.get("action")
     if action == "create":
-        # The tool refuses a fresh schedule that aims at its own chat, or has a command.
-        clears = (
-            call.arguments.get("fresh") is True
-            and not call.arguments.get("command")
-            and target != caller
-        )
+        command = call.arguments.get("command")
+        clears = call.arguments.get("fresh") is True and not command
     elif action == "retarget":
         clears = await is_fresh(call.arguments.get("schedule_id"))
     else:

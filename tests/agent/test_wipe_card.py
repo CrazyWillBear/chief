@@ -205,6 +205,18 @@ async def test_retargeting_a_fresh_schedule_to_an_owner_chat_needs_the_card(
     assert await rule(plain, AGENT) is None
 
 
+async def test_retargeting_a_fresh_schedule_to_the_callers_own_chat_needs_no_card(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await store.ensure_session("web:agent", "web")
+    rule = session_wipe_rule(manager, schedule_one_is_fresh)
+    to_default = schedule_call("retarget", schedule_id=1)
+    assert await rule(to_default, AGENT) is None
+    to_own = schedule_call("retarget", schedule_id=1, target_session="web:agent")
+    assert await rule(to_own, AGENT) is None
+
+
 async def test_the_gate_holds_a_fresh_schedule_until_the_owner_says_yes(
     store: MessageStore, engine: AsyncEngine, tmp_path: Path
 ) -> None:
