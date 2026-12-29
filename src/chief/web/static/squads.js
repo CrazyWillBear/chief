@@ -77,6 +77,7 @@ navEl.addEventListener("dragend", () => {
 function openRowMenu(tk, anchor){
   const home = squadOf(state.squads, tk), moves = [];
   const done = finishedOf(tk), s = sessionOf(tk) || done;
+  const member = !!home && home.leader !== tk;
   /* a finished chat is only read: it moves nowhere */
   if (!done) {
     if (home) moves.push([`Take out of ${home.name}`, {out: true}]);
@@ -88,10 +89,15 @@ function openRowMenu(tk, anchor){
             {thread: x.thread}]);
     }
   }
-  const items = moves.map(([label, to]) => [label, () => doMove(tk, to)]);
+  const items = [];
+  /* a member's pin waits for its squad's leader; no time yet, nothing to pin */
+  if (!done && s.last && !member)
+    items.push([s.pinned ? "Unpin" : "Pin", () => togglePin(tk)]);
+  items.push(...moves.map(([label, to]) => [label, () => doMove(tk, to)]));
   if (s?.last || done)  /* else nothing is stored for the server to guard */
     items.push([s.shielded ? "Unguard: you and agents can delete or clear it again"
       : "Guard: it can't be deleted, and only you can clear it", () => toggleShield(tk, s.shielded)]);
+  if (!done && deletable(s) && !s.draft) items.push(["Delete chat", () => delBuf(tk)]);
   showMenu(anchor, items);
 }
 

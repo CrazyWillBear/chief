@@ -31,6 +31,7 @@ PEER = "+15551234567"
 CREW = {"squad": "crew"}
 SHIELDED = re.compile(r"\bshielded\b")
 UNREAD = re.compile(r"\bunread\b")
+PINNED = re.compile(r"\bpinned\b")
 
 
 async def _settled(page: Page) -> None:
@@ -324,3 +325,96 @@ async def test_on_a_touch_screen_a_squads_buttons_are_in_its_menu(
         await expect(dialog.locator("#sq-title")).to_have_text(title)
         await dialog.locator("#sq-cancel").tap()
         await expect(dialog).to_be_hidden()
+
+
+async def _phone(browser: Browser, base_url: str) -> Page:
+    """A touch phone with its sidebar open."""
+    page = await browser.new_page(
+        viewport={"width": 390, "height": 700}, has_touch=True, is_mobile=True
+    )
+    await login(page, base_url)
+    assert await page.evaluate("matchMedia('(hover: none)').matches")
+    await page.locator("#menu").tap()
+    return page
+
+
+async def _clipped(label: Locator) -> bool:
+    """Whether a label is only there for a reader: its box is a pixel or less wide."""
+    box = await label.bounding_box()
+    return box is not None and box["width"] <= 1
+
+
+async def test_on_a_touch_screen_a_chat_has_only_its_menu_and_keeps_its_name(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:Lisbon trip")
+    page = await _phone(browser, base_url)
+    row = _row(page, "Lisbon trip")
+    await expect(row.locator(".more")).to_be_visible()
+    await expect(row.locator(".kill")).to_be_hidden()
+    await expect(row.locator(".pin")).to_be_hidden()
+    assert await row.locator(".name").evaluate(
+        "(n) => n.scrollWidth <= n.clientWidth + 1"
+    )  # the whole name fits
+
+    menu = await _open_menu(page, "Lisbon trip")
+    await menu.get_by_role("button", name="Delete chat", exact=True).click()
+    await page.locator("#ask").get_by_role("button", name="Delete").click()
+    await expect(row).to_have_count(0)
+    assert await app.store.channel("web:Lisbon trip") is None
+
+
+async def test_on_a_touch_screen_a_pinned_chat_shows_a_pin_mark(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await _phone(browser, base_url)
+    row = _row(page, "alpha")
+    menu = await _open_menu(page, "alpha")
+    await menu.get_by_role("button", name="Pin", exact=True).click()
+    await expect(row).to_have_class(PINNED)
+    await expect(row.locator(".pinmark")).to_be_visible()
+    await expect(row.locator(".pin")).to_be_hidden()
+
+    menu = await _open_menu(page, "alpha")
+    await expect(menu.get_by_role("button", name="Unpin", exact=True)).to_be_visible()
+
+
+async def test_on_a_touch_screen_a_folded_header_keeps_its_name_and_lines_up_its_dot(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    await _crew(app)
+    write = tool_turn("write_file", {"path": "probe.txt", "content": "hi"})
+    provider.route("LEAD-WRITE", [write, text_turn("wrote")])
+    page = await _phone(browser, base_url)
+    header = await _fold(page)
+    await page.locator("#buflist li[data-thread] .open").click()  # Main on screen
+    await _reply_in(page, base_url, "web:beta", "LEAD-WRITE")
+    await page.locator("#menu").tap()  # opening a chat closed the sidebar
+    await expect(page.locator("#buffers")).to_be_visible()
+    badge = header.locator(".squad-badge")
+    await expect(badge).to_have_text("1 waiting on you")
+    label = await badge.locator(".label").bounding_box()
+    assert label and label["width"] <= 1, label  # the number alone shows
+
+    assert (await page.request.post(f"{base_url}/squads/stop", data=CREW)).ok
+    stopped = header.locator(".squad-stopped")
+    await expect(stopped.locator("svg")).to_be_visible()
+    assert await _clipped(stopped.locator(".label"))  # the pause mark alone shows
+    assert await header.locator(".squad-name").evaluate(
+        "(n) => n.scrollWidth <= n.clientWidth + 1"
+    )  # the name keeps its room
+
+    # the drawer slides in: measure once its animation has finished
+    await page.wait_for_function("() => document.getAnimations().length === 0")
+    dot = header.locator(".dot")
+    await expect(dot).to_be_visible()
+    dot_right = await dot.evaluate("(d) => d.getBoundingClientRect().right")
+    when_right = await page.locator("#buflist li[data-thread] .when").first.evaluate(
+        "(w) => w.getBoundingClientRect().right"
+    )
+    assert abs(dot_right - when_right) <= 1  # the rows' dots line up with it

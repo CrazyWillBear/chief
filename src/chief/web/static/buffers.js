@@ -8,6 +8,7 @@ const MORE_ICON = svgIcon('<circle cx="4" cy="10" r="1.6"/>' +
   '<circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/>');
 const PLUS_ICON = svgIcon('<path d="M10 4v12M4 10h12"/>');
 const CROSS_ICON = svgIcon('<path d="M5 5l10 10M15 5L5 15"/>');
+const PAUSE_ICON = svgIcon('<path d="M7 5v10M13 5v10"/>');
 const FOLD_ICON = svgIcon('<path d="M5 7.5l5 5 5-5"/>');
 const BUBBLE_ICON = svgIcon('<path d="M4 4h12v9H9l-4 3.5V13H4z"/>');
 const TERMINAL_ICON = svgIcon('<path d="M4 6l4 4-4 4M10 14h6"/>');
@@ -30,7 +31,9 @@ function chatRow({thread, channel}){
   const chan = span("chan");  /* .sr says it in words */
   if (channel !== "web")
     chan.innerHTML = channel === "cli" ? TERMINAL_ICON : BUBBLE_ICON;
-  open.append(chan, span("name"), span("when"), span("sr"));
+  /* a pinned chat's mark, which a touch screen shows in place of the pin button */
+  const pinmark = span("pinmark"); pinmark.innerHTML = PIN_ICON;
+  open.append(chan, span("name"), pinmark, span("when"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
   const acts = make("div", "acts");
   acts.append(rowButton("kill", CROSS_ICON, () => delBuf(li.dataset.thread)),
@@ -71,8 +74,10 @@ function squadRow(name){
   const fold = rowButton("fold", FOLD_ICON, () => toggleFold(li.dataset.squad));
   nameButton(fold, "Chats in " + name);
   acts.append(add, del, more);
+  const stopped = span("squad-stopped"); stopped.innerHTML = PAUSE_ICON;
+  stopped.append(span("label", "Stopped"));
   li.dataset.squad = name;
-  li.append(fold, open, span("squad-badge"), span("squad-stopped", "Stopped"),
+  li.append(fold, open, span("squad-badge"), stopped,
     span("dot"), span("sr"), acts);
   return li;
 }
@@ -89,12 +94,13 @@ function squadHead(li, squad){
   sr.textContent = [news ? "New messages" : "", here ? "Has the open chat" : ""]
     .filter(Boolean).join(". ");
   badge.hidden = !squad.waiting;
-  badge.textContent = `${squad.waiting} waiting on you`;
+  badge.replaceChildren(String(squad.waiting), span("label", " waiting on you"));
   stopped.hidden = !squad.stopped;
 }
 
 function renderRow(s, squad){
   const li = rowOf[s.thread] ||= chatRow(s), [open, acts] = li.children;
+  const [, name, , when, sr] = open.children;
   const [x, pin, more] = acts.children;
   const title = threadTitle(s.thread), here = s.thread === state.current && !state.page;
   const isNew = unread.has(s.thread);
@@ -105,10 +111,10 @@ function renderRow(s, squad){
   li.classList.toggle("shielded", !!s.shielded);
   li.classList.toggle("member", member); li.draggable = !s.draft;
   open.title = s.channel === "web" ? title : s.thread;
-  [title, s.draft ? "" : ago(s.last, Date.now()),
-    [channel, isNew ? "New messages" : "", role, s.shielded ? "Guarded" : ""]
-      .filter(Boolean).join(". ")]
-    .forEach((text, i) => { open.children[i + 1].textContent = text; });
+  name.textContent = title;
+  when.textContent = s.draft ? "" : ago(s.last, Date.now());
+  sr.textContent = [channel, isNew ? "New messages" : "", role,
+    s.shielded ? "Guarded" : ""].filter(Boolean).join(". ");
   x.hidden = !deletable(s) || !!s.draft; nameButton(x, "Delete " + title);
   /* a squad's members are not pinned on their own: their own pin waits for them */
   li.classList.toggle("pinned", !!s.pinned && !member);

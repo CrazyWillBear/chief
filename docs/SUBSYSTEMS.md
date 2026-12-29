@@ -79,7 +79,8 @@ empty threads. `model` is the thread's override, null on the default.
 
 Each chat is one line: an icon for a channel other than web (named for screen
 readers), its name, its time and a dot when it has something unread. No reply preview.
-Its buttons (`×`, pin, `⋯`) show on hover or keyboard focus, and always on touch.
+Its buttons (`×`, pin, `⋯`) show on hover or keyboard focus. On touch only `⋯` shows:
+its menu holds pin, the moves, the guard and delete, and a pinned chat shows a pin mark.
 
 Each stored chat's row has a pin control. Pinned chats lead the list, and pinned
 and unpinned each stay newest first; `sidebarOrder()` (`buffers_pure.js`) is the
@@ -93,14 +94,17 @@ A guarded chat (`shielded`) shows a shield by its name, and its row's `⋯` menu
 or unguards it. See [Guarded sessions](#guarded-sessions).
 
 A squad is one unit in that list: a header (a fold button, its name, `+` for a new
-session, `×` to delete; on touch those last two are in a `⋯` menu) over its leader, then its members, marked "Squad leader" or "Squad
-member" for screen readers. A pinned leader lifts the whole group. A member's own
-pin is kept but idle while it is grouped, and applies again once it leaves.
+session, `×` to delete; on touch those last two are in a `⋯` menu) over its leader,
+then its members, marked "Squad leader" or "Squad member" for screen readers. A
+pinned leader lifts the whole group. A member's own pin is kept but idle while it is
+grouped, and applies again once it leaves.
 
 A squad folds to its header, and stays folded in that browser (`folded` in
 `localStorage`, by squad key). The folded header keeps the "waiting on you" badge and the
 stopped mark, shows a dot when a chat in it has something unread, and is filled like
-the open chat's row while that chat is one of its own.
+the open chat's row while that chat is one of its own. On a narrow screen the badge
+shows only its number and Stopped only its pause mark; both keep their words for
+screen readers.
 
 Moves are drags, or the row's `⋯` menu, which is the only route on touch. Drop a
 chat on another to make a squad led by the one dropped on; drop a chat on a header
@@ -120,9 +124,10 @@ Finished sessions leave the list for a folded "Finished" one under it, newest fi
 each labelled with its squad. One opens read-only: its input is hidden and a note says
 when it goes. A finished chat's name stays taken until it is deleted.
 
-Client side: every chat but `web:main` has a `×` delete control, on any channel, unless
-it is guarded. Deleting an iMessage chat warns that one still being watched comes back
-empty, as monitors and schedules aimed at a deleted chat are kept. `Alt+1..9` opens the
+Client side: every chat but `web:main` has a delete (`×` on hover, and in the `⋯` menu
+on touch), on any channel, unless it is guarded. Deleting an iMessage chat warns
+that one still being watched comes back empty, as monitors and schedules aimed at a
+deleted chat are kept. `Alt+1..9` opens the
 Nth chat shown, from the top. A new chat is named by its first message and exists
 only in the page until then. An iMessage group is **read-only** (input hidden,
 banner shown), having no core send path. A squad member's chat shows a note that
