@@ -97,8 +97,10 @@ class RepoRecords:
             for stash in record.glob("rebase-*/autostash")
         ]
         merge = f"worktrees/{record.name}/MERGE_AUTOSTASH"
-        # A reftable repo has it in no file.
-        if os.path.lexists(common / merge) or self._has_ref(repo, merge):
+        # A reftable repo has it in no file, so only git can say; git before 2.43
+        # has no show-ref --exists, and a files repo never needs to ask it.
+        in_tables = (common / "reftable").is_dir() and self._has_ref(repo, merge)
+        if os.path.lexists(common / merge) or in_tables:
             stashes.append(("merge", merge))
         for doing, name in stashes:
             # Left to the walled-off git to read: it may link to a secret.

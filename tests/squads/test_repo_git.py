@@ -17,6 +17,7 @@ from chief.gitrun import GitClosedError
 from chief.persistence.worktrees import Worktree
 from chief.squads import repo_git
 from chief.squads.repo_git import GitTimeoutError, RepoGit
+from chief.squads.repo_records import GitExitError
 from chief.squads.text import SquadError
 from chief.tools.shell.sandbox import build_sandbox, sandbox_prefix
 from tests.tools.test_shell_sandbox import PROBE, require_sandbox
@@ -461,6 +462,24 @@ def test_a_remake_refuses_a_ref_table_that_git_cannot_read(
         boxed.remake(reftable_tree)
     assert all(table.exists() for table in tables), "the record was deleted"
     assert not folder.exists()
+
+
+def test_a_remake_in_a_files_repo_needs_no_show_ref(
+    repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git older than 2.43 has no ``show-ref --exists``; files repos don't need it."""
+    folder = Path(tree.path)
+    shutil.rmtree(folder)
+    run = boxed._out
+
+    def out(where: Path, *args: str) -> str:
+        if args[:1] == ("show-ref",):
+            raise GitExitError("unknown option", 129)
+        return run(where, *args)
+
+    monkeypatch.setattr(boxed, "_out", out)
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
 
 
 def test_a_remake_goes_on_when_the_ref_tables_hold_no_stash(
