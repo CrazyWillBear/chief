@@ -55,6 +55,9 @@ class SessionRow(_Stamped, Base):
     made_by: Mapped[str | None] = mapped_column(String, default=None)
     # Set once the owner has typed into this thread. None = not yet. Nullable likewise.
     owner_typed: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # The owner-visible text of the error that ended the last turn; None = none.
+    # Kept until the next turn or a clear, so a restart still shows it.
+    error: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class MessageRow(_Stamped, Base):
