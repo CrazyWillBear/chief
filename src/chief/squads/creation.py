@@ -62,9 +62,9 @@ class SquadCreation(SquadProxies):
                 if member is None
                 else await self._seats.joining(squads, member, leader=seat.thread_key)
             )
-            await self._seats.fill(seat, model, effort)
+            await self._seats.fill(seat, model, effort, origin)
             if joining is not None:
-                await self._seats.fill(joining, None, None)
+                await self._seats.fill(joining, None, None, origin)
             if proxy is not None:
                 through = Seat(*proxy, created=False)
                 proxies = await self._store.proxies()

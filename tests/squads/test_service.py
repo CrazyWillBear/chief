@@ -215,6 +215,22 @@ async def test_the_primary_thread_leads_but_never_joins(squads: SquadService) ->
     assert (await state(squads))["shop"] == ("web:main", [])
 
 
+async def test_a_squad_an_agent_creates_records_that_agent_as_the_maker(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "newlead", member="newa", origin="web:chat")
+    assert await manager.made_unasked("web:newlead", "web:chat")
+    assert await manager.made_unasked("web:newa", "web:chat")
+
+
+async def test_a_squad_the_owner_creates_records_no_maker(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "ownlead", member="owna")
+    assert not await manager.made_unasked("web:ownlead", "web:chat")
+    assert not await manager.made_unasked("web:owna", "web:chat")
+
+
 async def test_add_creates_a_session_with_its_model_and_effort(
     squads: SquadService, manager: SessionManager
 ) -> None:

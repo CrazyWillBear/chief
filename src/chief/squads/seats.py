@@ -151,13 +151,21 @@ class Seats:
                 return True
         return False
 
-    async def fill(self, seat: Seat, model: str | None, effort: str | None) -> None:
+    async def fill(
+        self,
+        seat: Seat,
+        model: str | None,
+        effort: str | None,
+        creator: str | None = None,
+    ) -> None:
         """Make sure a seat's session exists, once every check has passed.
 
         Args:
             seat: The seat from :meth:`find`.
             model: A new session's model.
             effort: A new session's reasoning effort.
+            creator: The agent thread creating the squad, if an agent is; a new
+                session records it as its maker.
 
         Raises:
             SquadError: If the model is unknown or the name was just taken.
@@ -173,6 +181,8 @@ class Seats:
         )
         if seat.created and not created:
             raise SquadError(f"{short_name(seat.thread_key)} just appeared; try again")
+        if created and creator is not None:
+            await self._manager.set_made_by(seat.thread_key, creator)
 
     async def delete(self, threads: Iterable[str]) -> Deletion:
         """Delete sessions a squad made, except a guarded one or a new leader.
