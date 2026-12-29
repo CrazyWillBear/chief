@@ -154,12 +154,48 @@ async def test_a_temporary_members_finish_is_the_only_wake_for_its_task(
         app.dispatcher.release(job)
         await settled(app)
         [go] = [body for _, body in await bodies(app, job) if "Task #1" in body]
-        assert "call finish with the result" in go and "status=done" not in go
+        assert "call finish with the result" in go
+        assert "If you have other open tasks" in go
         assert "call finish with the result" in (await results(app, job))[0]
         [(sender, report)] = await bodies(app, LEAD)
         assert sender == "peer"
         assert "#1 is now done." in report and "42 files" in report
         assert runs(provider, LEAD) == 4  # its own turn's three calls, then the report
+
+
+async def test_a_temporary_member_closes_one_of_its_tasks_and_finishes_the_last(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    job = "web:job"
+    provider = FakeProvider([])
+    provider.route(
+        "You are temporary",
+        [
+            tool("update", number=1, status="done", note="42 files"),
+            tool_turn("finish", {"result": "all named well"}),
+        ],
+    )
+    add = {"action": "add", "session": "job", "message": "count", "temporary": True}
+    provider.route(
+        IS[LEAD],
+        [
+            tool_turn("squad", add),
+            tool("create", name="count", assignees=["job"]),
+            tool("create", name="check", assignees=["job"], depends_on=[1]),
+            *[text_turn("ok") for _ in range(4)],
+        ],
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        app.dispatcher.hold([job])  # until the leader has made both tasks
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, "go"))
+        app.dispatcher.release(job)
+        await settled(app)
+        [first, second] = [b for _, b in await bodies(app, job) if "is ready for" in b]
+        assert "Task #1" in first and "number=1, status=done" in first
+        assert "Task #2" in second  # still open, as the first was not closed by finish
+        done = [body for _, body in await bodies(app, LEAD) if "is now done." in body]
+        assert ["#1 is now done." in body for body in done] == [True, False]
+        assert "42 files" in done[0] and "all named well" in done[1]
 
 
 async def test_a_task_saved_before_a_crash_is_read_once_after_it(

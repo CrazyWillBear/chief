@@ -46,7 +46,8 @@ def go_text(task: SquadTask, *, temporary: bool) -> str:
 
     Args:
         task: The task that is ready to start.
-        temporary: Whether the reader is a temporary member, which reports by finishing.
+        temporary: Whether the reader is a temporary member, which reports its last
+            open task by finishing.
     """
     lines = [f"Task #{task.number} is ready for you: {task.name}."]
     if task.description:
@@ -55,12 +56,17 @@ def go_text(task: SquadTask, *, temporary: bool) -> str:
         lines.append(
             f"Assigned to {short_names(task.assignees)}; any one of you can finish it."
         )
+    mark_done = (
+        f"squad_task: action=update, number={task.number}, status=done, and a note "
+        "saying what it ended with"
+    )
+    # Both ways, not the one that fits now: it may be given more tasks after this.
     lines.append(
         "Once all your work is finished, call finish with the result: it marks this "
-        "task done and reports it."
+        "task done and reports it. If you have other open tasks, mark only this one "
+        f"done instead, with {mark_done}; finish closes all your open tasks."
         if temporary
-        else "When it's finished, report it with squad_task: action=update, "
-        f"number={task.number}, status=done, and a note saying what it ended with."
+        else f"When it's finished, report it with {mark_done}."
     )
     return "\n".join(lines)
 

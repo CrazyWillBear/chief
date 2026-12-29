@@ -97,11 +97,13 @@ def test_go_text_carries_the_task_and_no_results() -> None:
     assert "SECRET" not in text
 
 
-def test_go_text_tells_a_temporary_member_to_finish_not_to_set_done() -> None:
-    text = go_text(task(1, status="todo", assignees=(A,)), temporary=True)
+def test_go_text_tells_a_temporary_member_when_to_finish_and_when_to_set_done() -> None:
+    text = go_text(task(7, status="todo", assignees=(A,)), temporary=True)
 
-    assert "call finish with the result" in text
-    assert "status=done" not in text and "squad_task" not in text
+    finish, others = text.split("If you have other open tasks, ")
+    assert "call finish with the result" in finish and "status=done" not in finish
+    assert "squad_task: action=update, number=7, status=done, and a note" in others
+    assert "finish closes all your open tasks" in others
 
 
 def test_results_text_lists_each_dependency_with_its_result() -> None:
