@@ -111,11 +111,13 @@ class PeerRouter:
         text: str,
         reply_to: str | None = None,
         cc: Sequence[str] = (),
+        bcc: Sequence[str] = (),
     ) -> str:
         """Handle a session's ``send_msg`` call.
 
         Each session it goes to gets its own copy, named in the header with the
-        others it went to.
+        ``to`` and ``cc`` it went to. A ``bcc`` copy says it was blind, and no
+        other copy names it.
 
         Args:
             sender: The calling session's thread_key.
@@ -123,12 +125,13 @@ class PeerRouter:
             text: The message body.
             reply_to: Id of the message this answers, if any.
             cc: More thread_keys to send the same message to.
+            bcc: Thread_keys to send it to without the others learning of them.
 
         Returns:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
             refusal. Nothing is sent unless every session can be reached.
         """
-        targets = copies_of(to, cc)
+        targets = copies_of(to, cc, bcc)
         if sender in targets:
             return "error: you can't send a message to yourself"
         if to.startswith(SUBAGENT_PREFIX):
@@ -160,7 +163,7 @@ class PeerRouter:
                 return f"error: {named}{problem}"
             channels.append(channel)
         shared = new_id()
-        addressing = addressing_of(targets)
+        visible = copies_of(to, cc)
         sent: list[str] = []
         kept: list[str] = []
         for index, (thread, channel) in enumerate(zip(targets, channels, strict=True)):
@@ -174,7 +177,7 @@ class PeerRouter:
                 message,
                 label == LEAD,
                 untrusted=label == SYSTEM,
-                addressing=addressing,
+                addressing=addressing_of(to, cc, blind=thread not in visible),
             )
             await self.deliver(message, channel, rendered, label, wake=not paused)
             if paused:

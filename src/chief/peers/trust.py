@@ -47,7 +47,7 @@ async def between_owner_threads(
     # was. Told by prefix, as ``send`` routes: a session row can bear any name.
     if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
         return False
-    threads = copies_of(to, call.arguments.get("cc"))
+    threads = copies_of(to, call.arguments.get("cc"), call.arguments.get("bcc"))
     if any(t.startswith(SUBAGENT_PREFIX) for t in threads):
         return False
     if not await _reaches_only_owner(store, audience, context.thread_key):
@@ -137,7 +137,7 @@ async def stores_as_lead(
         to = args.get("to")
         if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
             return False
-        for thread in copies_of(to, args.get("cc")):
+        for thread in copies_of(to, args.get("cc"), args.get("bcc")):
             if await label_for(store, audience, squads, sender, thread) == LEAD:
                 return True
         return False

@@ -830,3 +830,34 @@ async def test_a_send_to_several_sends_nothing_if_one_is_out_of_reach(
         results = [m["content"] for m in provider.calls[1] if m["role"] == "tool"]
         assert results[0].startswith("error: no such session 'cli:nowhere'")
         assert await mail_in(app, "cli:b") == []
+
+
+async def test_a_bcc_copy_says_so_and_no_other_copy_names_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn(
+                "send_msg",
+                {"to": "cli:b", "cc": ["cli:c"], "bcc": ["cli:d"], "text": "quietly"},
+            ),
+            text_turn("sent"),
+        ]
+    )
+    provider.route(
+        "from session cli:a",
+        [text_turn("b heard"), text_turn("c heard"), text_turn("d heard")],
+    )
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        await app.store.ensure_session("cli:d", "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "tell b, c and d"))
+        for thread in ("cli:b", "cli:c", "cli:d"):
+            await ticks.wait(thread)
+        for thread in ("cli:b", "cli:c"):
+            received = "\n".join(await user_texts(app, thread))
+            assert "from session cli:a, to cli:b, cc cli:c]" in received
+            assert "cli:d" not in received
+        blind = "\n".join(await user_texts(app, "cli:d"))
+        assert "from session cli:a, to cli:b, cc cli:c, you were bcc'd]" in blind

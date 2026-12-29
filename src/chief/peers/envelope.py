@@ -37,34 +37,46 @@ def new_id() -> str:
     return f"m-{secrets.token_hex(4)}"
 
 
-def copies_of(to: object, cc: object = ()) -> list[str]:
-    """Name the distinct sessions a send copies to: ``to`` first, then each ``cc``.
+def copies_of(to: object, cc: object = (), bcc: object = ()) -> list[str]:
+    """Name the distinct sessions a send copies to: ``to``, then ``cc``, then ``bcc``.
 
-    Anything that is not a thread key is dropped, so a malformed call names none.
+    A session named twice, or on both ``to`` and ``bcc``, is named once, under the
+    first list it appears in. Anything that is not a thread key is dropped, so a
+    malformed call names none.
 
     Args:
         to: The ``to`` argument.
         cc: The ``cc`` argument; ignored unless it is a list.
+        bcc: The ``bcc`` argument; ignored unless it is a list.
 
     Returns:
         Each thread key once, in order.
     """
-    extra = cc if isinstance(cc, list) else []
+    extra = [t for lst in (cc, bcc) if isinstance(lst, list) for t in lst]
     return list(dict.fromkeys(t for t in [to, *extra] if isinstance(t, str)))
 
 
-def addressing_of(targets: Sequence[str]) -> str:
+def addressing_of(to: str, cc: Sequence[str] = (), blind: bool = False) -> str:
     """Say who a copy went to, for its header; nothing for a lone recipient.
 
     Args:
-        targets: What :func:`copies_of` named: the ``to`` first, then the ``cc``.
+        to: The message's ``to``.
+        cc: The message's ``cc`` threads, as sent.
+        blind: Whether this copy went by ``bcc``; its header then says so, and
+            names only ``to`` and ``cc``, never the other blind copies.
 
     Returns:
-        ``, to <to>, cc <a>, <b>`` or the empty string.
+        ``, to <to>, cc <a>, <b>`` (and ``, you were bcc'd``) or the empty string.
     """
-    if len(targets) < 2:
+    names = copies_of(to, cc)
+    if len(names) < 2 and not blind:
         return ""
-    return f", to {targets[0]}, cc {', '.join(targets[1:])}"
+    parts = [f"to {names[0]}"]
+    if names[1:]:
+        parts.append(f"cc {', '.join(names[1:])}")
+    if blind:
+        parts.append("you were bcc'd")
+    return ", " + ", ".join(parts)
 
 
 def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:

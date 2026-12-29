@@ -49,8 +49,9 @@ A leader's post in the group chat is `lead` only for the members it mentions
   that the session has read as it reads a subagent's brief: they stand in for the owner's
   request, for that task only. Sending one raises no card. With auto mode on for its
   thread, a call that stores a `lead` message is judged first (`peers.trust.stores_as_lead`).
-  Exactly these calls are judged: a `send_msg` its sender labels `lead` (a verified session,
-  a leader to its member, or a proxy to a session it speaks for); `squad` `create` or `add`
+  Exactly these calls are judged: a `send_msg` any of whose recipients (`to`, `cc`, `bcc`)
+  its sender labels `lead` (a verified session, a leader to its member, or a proxy to a
+  session it speaks for); `squad` `create` or `add`
   with a `message`; `squad_task` `create` or `update` that sets a `name` or `description`,
   which is the text of its leader-labelled go mail; and `group_chat` with `text` from a
   verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
@@ -170,7 +171,7 @@ path the shell can write and then opens it must do the same, resolving with
    the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
-   threads that both reach only the owner (`peers.trust.between_owner_threads`;
+   threads that all reach only the owner, `bcc` included (`peers.trust.between_owner_threads`;
    never to a `sub:` target, whose messages extend a judged brief, nor a `lead` message
    while auto mode is on for the sender), `text_owner`
    (it reaches only the owner, and refuses a non-owner thread or a subagent), and

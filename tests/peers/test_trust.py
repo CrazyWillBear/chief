@@ -123,8 +123,14 @@ async def test_a_send_is_owner_only_only_if_every_copy_is(
         name="send_msg",
         arguments={"to": "web:b", "cc": ["cli:c"], "text": "hi"},
     )
+    blind = ToolCall(
+        id="3",
+        name="send_msg",
+        arguments={"to": "web:b", "bcc": ["cli:c"], "text": "hi"},
+    )
     assert await between_owner_threads(store, on_web, alone, context)
     assert not await between_owner_threads(store, on_web, copied, context)
+    assert not await between_owner_threads(store, on_web, blind, context)
 
 
 class _LeadsWebC(NoSquads):
@@ -134,7 +140,9 @@ class _LeadsWebC(NoSquads):
         return target == "web:c"
 
 
-async def test_a_send_with_a_cc_is_lead_when_any_copy_is(store: MessageStore) -> None:
+async def test_a_send_with_a_cc_or_bcc_is_lead_when_any_copy_is(
+    store: MessageStore,
+) -> None:
     for thread in ("web:a", "web:b", "web:c"):
         await store.ensure_session(thread, "web")
     context = ToolContext("web:a", "web")
@@ -145,3 +153,9 @@ async def test_a_send_with_a_cc_is_lead_when_any_copy_is(store: MessageStore) ->
     )
     assert not await stores_as_lead(store, on_web, NoSquads(), call, context)
     assert await stores_as_lead(store, on_web, _LeadsWebC(), call, context)
+    blind = ToolCall(
+        id="2",
+        name="send_msg",
+        arguments={"to": "web:b", "bcc": ["web:c"], "text": "hi"},
+    )
+    assert await stores_as_lead(store, on_web, _LeadsWebC(), blind, context)
