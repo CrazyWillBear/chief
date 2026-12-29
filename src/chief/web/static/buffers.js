@@ -33,7 +33,7 @@ function chatRow({thread, channel}){
     chan.innerHTML = channel === "cli" ? TERMINAL_ICON : BUBBLE_ICON;
   /* a pinned chat's mark, which a touch screen shows in place of the pin button */
   const pinmark = span("pinmark"); pinmark.innerHTML = PIN_ICON;
-  open.append(chan, span("name"), pinmark, span("when"), span("sr"));
+  open.append(chan, span("name"), pinmark, span("status"), span("when"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
   const acts = make("div", "acts");
   acts.append(rowButton("kill", CROSS_ICON, () => delBuf(li.dataset.thread)),
@@ -100,7 +100,7 @@ function squadHead(li, squad){
 
 function renderRow(s, squad){
   const li = rowOf[s.thread] ||= chatRow(s), [open, acts] = li.children;
-  const [, name, , when, sr] = open.children;
+  const [, name, , mark, when, sr] = open.children;
   const [x, pin, more] = acts.children;
   const title = threadTitle(s.thread), here = s.thread === state.current && !state.page;
   const isNew = unread.has(s.thread);
@@ -113,6 +113,7 @@ function renderRow(s, squad){
   open.title = s.channel === "web" ? title : s.thread;
   name.textContent = title;
   when.textContent = s.draft ? "" : ago(s.last, Date.now());
+  paintStatus(mark, statusOf[s.thread]);
   sr.textContent = [channel, isNew ? "New messages" : "", role,
     s.shielded ? "Guarded" : ""].filter(Boolean).join(". ");
   x.hidden = !deletable(s) || !!s.draft; nameButton(x, "Delete " + title);
@@ -122,6 +123,24 @@ function renderRow(s, squad){
   nameButton(pin, (s.pinned ? "Unpin " : "Pin ") + title);
   more.hidden = !!s.draft; nameButton(more, "Move or guard " + title);
   return li;
+}
+
+/* each chat's status and reason: the server's for every row, then each frame's. A
+   working chat is shown a second after its frame, so a short turn never flashes it */
+const statusOf = {}, workingTimers = {};
+const STATUS_LABELS = {needs_you: "Needs you", error: "Error", working: "Working",
+  stopped: "Stopped", waiting: "Waiting"};
+function paintStatus(mark, st){
+  const shown = st && st.status !== "idle" ? st : null;
+  mark.hidden = !shown; mark.dataset.status = shown ? shown.status : "";
+  mark.textContent = shown ? STATUS_LABELS[shown.status] : "";
+  mark.title = shown ? shown.reason : "";
+}
+function setStatus(thread, st){
+  clearTimeout(workingTimers[thread]); delete workingTimers[thread];
+  const show = () => { statusOf[thread] = st; renderBuffers(); };
+  if (st.status === "working") workingTimers[thread] = setTimeout(show, 1000);
+  else show();
 }
 
 function renderBuffers(){
@@ -234,7 +253,7 @@ async function eraseChat(tk){
 
 /* the page's copy of a chat the server has deleted: its state and its row */
 function forgetChat(tk){
-  unread.delete(tk); delete ephemeral[tk]; delete pending[tk];
+  unread.delete(tk); delete ephemeral[tk]; delete pending[tk]; delete statusOf[tk];
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
   if (state.current === tk) switchTo("web:main");
 }
@@ -249,6 +268,7 @@ async function fetchSessions(){
   const before = rowChanges;
   const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
   if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
+  for (const r of fetched) statusOf[r.thread] = {status: r.status, reason: r.reason};
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;

@@ -116,6 +116,10 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 /* a pinned chat's mark on a touch screen, where its pin button is hidden */
 .pinmark{display:none; flex:none;}
 .pinmark svg{width:.9rem; height:.9rem; fill:currentColor;}
+.status{flex:none; font-size:.75rem; padding:0 .35em; border:1px solid currentColor;
+  border-radius:.3em; color:var(--muted); white-space:nowrap;}
+.status[data-status="needs_you"], .status[data-status="error"]{color:var(--bad);}
+.status[data-status="working"]{color:var(--link);}
 :is(#buflist,#finished) li:is(:hover,:has(:focus-visible)) .rowbtn,
 .rowbtn:focus-visible,.pinned .pin,.fold{opacity:.75;}
 :is(#buflist,#finished) li .rowbtn:hover{opacity:1;}
