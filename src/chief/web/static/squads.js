@@ -76,13 +76,17 @@ navEl.addEventListener("dragend", () => {
 /* the row menu: the guard, and every move a drag makes, so a touch screen can too */
 function openRowMenu(tk, anchor){
   const menu = el("rowmenu"), home = squadOf(state.squads, tk), moves = [];
-  if (home) moves.push([`Take out of ${home.name}`, {out: true}]);
-  else {
-    for (const g of state.squads) moves.push([`Add to ${g.name}`, {squad: g.name}]);
-    for (const s of state.sessions)
-      if (s.thread !== tk && !s.draft && !squadOf(state.squads, s.thread))
-        moves.push([`Join a new squad led by ${threadTitle(s.thread)}`,
-          {thread: s.thread}]);
+  const done = finishedOf(tk), s = sessionOf(tk) || done;
+  /* a finished chat is only read: it moves nowhere */
+  if (!done) {
+    if (home) moves.push([`Take out of ${home.name}`, {out: true}]);
+    else {
+      for (const g of state.squads) moves.push([`Add to ${g.name}`, {squad: g.name}]);
+      for (const x of state.sessions)
+        if (x.thread !== tk && !x.draft && !squadOf(state.squads, x.thread))
+          moves.push([`Join a new squad led by ${threadTitle(x.thread)}`,
+            {thread: x.thread}]);
+    }
   }
   const item = (label, act) => {
     const b = make("button", "", label); b.type = "button";
@@ -90,10 +94,9 @@ function openRowMenu(tk, anchor){
     return b;
   };
   const items = moves.map(([label, to]) => item(label, () => doMove(tk, to)));
-  const s = sessionOf(tk);
-  if (s?.last)  /* else nothing is stored for the server to guard */
+  if (s?.last || done)  /* else nothing is stored for the server to guard */
     items.push(item(s.shielded ? "Unguard: agents can delete or clear it again"
-      : "Guard: only you can delete or clear it", () => toggleShield(tk)));
+      : "Guard: only you can delete or clear it", () => toggleShield(tk, s.shielded)));
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
   menu.showPopover();

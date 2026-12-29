@@ -129,7 +129,10 @@ function finishedRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
   open.append(span("name"), span("when"), span("snippet"));
   open.onclick = () => switchTo(thread);
-  li.append(open); return li;
+  const more = make("button", "more"); more.type = "button"; more.innerHTML = MORE_ICON;
+  more.title = "Guard or unguard"; more.setAttribute("aria-label", more.title);
+  more.onclick = () => openRowMenu(thread, more);
+  li.append(open, more); return li;
 }
 
 /* marks the row of the chat on screen */
@@ -154,10 +157,10 @@ function showPin(tk, pinned){
 }
 
 /* a guarded chat is one no agent can delete or clear; only the owner sets it */
-async function toggleShield(tk){
-  const shielded = !sessionOf(tk)?.shielded;
-  const reason = await postJSON("/shield", {thread: tk, shielded});
-  if (reason) notice(`Not ${shielded ? "guarded" : "unguarded"}: ${reason}.`, "bad");
+async function toggleShield(tk, shielded){
+  const next = !shielded;
+  const reason = await postJSON("/shield", {thread: tk, shielded: next});
+  if (reason) notice(`Not ${next ? "guarded" : "unguarded"}: ${reason}.`, "bad");
   await loadSessions();
 }
 

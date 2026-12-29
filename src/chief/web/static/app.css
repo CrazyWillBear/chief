@@ -110,9 +110,9 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .pin svg,.more svg{width:1.05rem; height:1.05rem;}
 .more{order:-1; fill:currentColor;}
 .pinned .pin svg{fill:currentColor;}
-#buflist li:is(:hover,:has(:focus-visible)) :is(.kill,.pin,.more),
+:is(#buflist,#finished) li:is(:hover,:has(:focus-visible)) :is(.kill,.pin,.more),
 :is(.kill,.pin,.more):focus-visible,.pinned .pin{opacity:.75;}
-#buflist :is(.kill,.pin,.more):hover{opacity:1;}
+:is(#buflist,#finished) :is(.kill,.pin,.more):hover{opacity:1;}
 #buflist .kill:hover{font-weight:700;}
 /* room for the corner box: a hovered or pinned row's time sits left of it */
 #buflist li:is(.pinned,:hover,:has(:focus-visible)) .open{padding-right:6rem;}
@@ -139,6 +139,8 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #finished summary{padding:.2rem .3rem;}
 #finished ul{list-style:none; max-height:12rem; overflow-y:auto; padding:4px;}
 #finished .open{color:var(--ink); font-size:1rem;}
+#finished li{position:relative;}
+#finished .more{position:absolute; top:.45rem; right:.45rem;}
 #dragout{margin:.5rem .2rem; padding:.6rem .8rem; border:2px dashed var(--line);
   border-radius:12px; font-size:.8rem; color:var(--muted); text-align:center;}
 #dragout.over{color:var(--ink);}

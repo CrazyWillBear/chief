@@ -1336,6 +1336,47 @@ async def test_the_row_menu_guards_and_unguards_a_chat(
     assert not await app.store.shielded("web:alpha")
 
 
+async def test_a_finished_chat_can_be_guarded_and_unguarded_from_its_menu(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    await app.cleanup._finished.finish(crew, "web:alpha", time.time(), [], [])
+    page = await signed_in(browser, base_url)
+    finished = page.locator("#finished")
+    await finished.locator("summary").click()
+    shielded = re.compile(r"\bshielded\b")
+    done = finished.locator("li", has_text="alpha")
+
+    await done.locator(".more").click()
+    await page.locator("#rowmenu").get_by_role("button", name="Guard").click()
+    await expect(done).to_have_class(shielded)
+    assert await app.store.shielded("web:alpha")
+
+    await done.locator(".more").click()
+    await page.locator("#rowmenu").get_by_role("button", name="Unguard").click()
+    await expect(done).not_to_have_class(shielded)
+    assert not await app.store.shielded("web:alpha")
+
+
+async def test_the_owner_deletes_a_guarded_chat_by_hand(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    await app.store.set_shielded("web:alpha", True)
+    page = await signed_in(browser, base_url)
+    alpha = _row(page, "alpha")
+    await expect(alpha).to_have_class(re.compile(r"\bshielded\b"))
+
+    await alpha.locator(".kill").click()
+    await page.locator("#ask").get_by_role("button", name="Delete").click()
+    await expect(alpha).to_have_count(0)
+    assert await app.store.channel("web:alpha") is None
+
+
 async def test_a_squad_delete_leaves_a_guarded_chat_on_screen(
     live: tuple[App, str], browser: Browser
 ) -> None:
