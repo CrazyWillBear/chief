@@ -81,7 +81,8 @@ Each chat is one line: a round icon, its name, its time and a dot when it has so
 unread. No reply preview. The icon holds the name's first letter, or the channel's mark
 for a chat other than a web one (named for screen readers).
 Its buttons (`×`, pin, `⋯`) show on hover or keyboard focus. On touch only `⋯` shows:
-its menu holds pin, the moves, the guard and delete, and a pinned chat shows a pin mark.
+its menu holds pin, the guard, delete and then the moves, and a pinned chat shows a pin
+mark.
 
 Each stored chat's row has a pin control. Pinned chats lead the list, and pinned
 and unpinned each stay newest first; `sidebarOrder()` (`buffers_pure.js`) is the

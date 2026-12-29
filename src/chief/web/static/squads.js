@@ -73,7 +73,8 @@ navEl.addEventListener("dragend", () => {
   dragged = null; dragout.hidden = true; lightDrop(null);
 });
 
-/* the row menu: the guard, and every move a drag makes, so a touch screen can too */
+/* the row menu: the chat's own actions, then every move a drag makes, so a touch screen
+   can too. The moves are one per chat, so they would push the rest out of sight */
 function openRowMenu(tk, anchor){
   const home = squadOf(state.squads, tk), moves = [];
   const done = finishedOf(tk), s = sessionOf(tk) || done;
@@ -93,11 +94,14 @@ function openRowMenu(tk, anchor){
   /* a member's pin waits for its squad's leader; no time yet, nothing to pin */
   if (!done && s.last && !member)
     items.push([s.pinned ? "Unpin" : "Pin", () => togglePin(tk)]);
-  items.push(...moves.map(([label, to]) => [label, () => doMove(tk, to)]));
   if (s?.last || done)  /* else nothing is stored for the server to guard */
     items.push([s.shielded ? "Unguard: you and agents can delete or clear it again"
       : "Guard: it can't be deleted, and only you can clear it", () => toggleShield(tk, s.shielded)]);
-  if (!done && deletable(s) && !s.draft) items.push(["Delete chat", () => delBuf(tk)]);
+  /* the first item takes the focus, so Delete is never it */
+  const own = items.length;
+  items.push(...moves.map(([label, to]) => [label, () => doMove(tk, to)]));
+  if (!done && deletable(s) && !s.draft)
+    items.splice(own || items.length, 0, ["Delete chat", () => delBuf(tk)]);
   /* a touch screen can't hover the row's icon for its words */
   const touch = matchMedia("(hover: none)").matches;
   showMenu(anchor, items, touch && !done ? statusLine(statusOf[tk]) : "");

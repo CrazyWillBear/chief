@@ -16,6 +16,7 @@ from tests.boot.test_e2e_squads import (
     _row,
     _seed,
     _squad,
+    _squads,
     browser,
     live,
     provider,
@@ -358,6 +359,48 @@ async def test_on_a_touch_screen_a_chat_has_only_its_menu_and_keeps_its_name(
     await page.locator("#ask").get_by_role("button", name="Delete").click()
     await expect(row).to_have_count(0)
     assert await app.store.channel("web:Lisbon trip") is None
+
+
+async def test_a_chats_menu_has_its_own_actions_before_the_squad_moves(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta", "web:gamma")
+    await _squads(app).insert("crew", "web:beta", made=False)
+    page = await signed_in(browser, base_url)
+    await _settled(page)
+    items = (await _open_menu(page, "gamma")).locator("button")
+    guard = "Guard: it can't be deleted, and only you can clear it"
+    moves = [
+        "Add to crew",
+        "Join a new squad led by alpha",
+        "Join a new squad led by Main",
+    ]
+    order = await items.all_text_contents()
+    assert order[:4] == ["Pin", guard, "Delete chat", moves[0]]
+    assert sorted(order[3:]) == sorted(moves)
+    await expect(items.first).to_be_focused()
+
+    # With neither a pin nor a guard to offer, Delete still does not take the focus.
+    await page.keyboard.press("Escape")
+    await page.evaluate("sessionOf('web:gamma').last = null")
+    await _open_menu(page, "gamma")
+    order = await items.all_text_contents()
+    assert (order[0], order[-1]) == (moves[0], "Delete chat")
+    await expect(items.first).to_be_focused()
+
+
+async def test_on_a_phone_guard_and_delete_show_without_scrolling_the_menu(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, *(f"web:chat {n}" for n in range(12)))
+    page = await _phone(browser, base_url)
+    menu = await _open_menu(page, "chat 5")
+    assert await menu.evaluate("(m) => m.scrollHeight > m.clientHeight")
+    for name in ("Guard", "Delete chat"):
+        item = menu.get_by_role("button", name=name)
+        await expect(item).to_be_in_viewport(ratio=1)
 
 
 async def test_on_a_touch_screen_the_open_chat_keeps_its_marks_in_its_row(
