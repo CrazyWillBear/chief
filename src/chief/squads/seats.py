@@ -13,6 +13,7 @@ from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.squads.outcomes import Deletion
 from chief.squads.roster import check_free
 from chief.squads.text import (
+    CHIEF,
     WEB_PREFIX,
     SquadError,
     clean_name,
@@ -93,13 +94,19 @@ class Seats:
             The session's seat, ``created`` when it is yet to be made.
 
         Raises:
-            SquadError: If an existing session is given a model or effort, or
-                a new one can't have that name or model, or it has finished.
+            SquadError: If an existing session is given a model or effort, a new
+                one can't have that name or model, or it has finished or is keyed
+                as chief itself.
         """
         who = " ".join(who.split())  # as clean_name stores a new session's name
         for key in (who, WEB_PREFIX + who):
             if (known := await self._manager.channel(key) or channel) is None:
                 continue
+            if key == CHIEF:
+                # What it wrote on a task would read as chief's once it left.
+                raise SquadError(
+                    f"the session keyed {key!r} can't be used: that name is chief's own"
+                )
             if key in await self._finished():
                 raise SquadError(finished_only(key))
             if model is not None or effort is not None:

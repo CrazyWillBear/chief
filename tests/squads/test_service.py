@@ -19,7 +19,7 @@ from chief.squads.repo_git import RepoGit
 from chief.squads.roster import find
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
-from chief.squads.text import KeepsCardsError, SquadError, SquadFullError
+from chief.squads.text import CHIEF, KeepsCardsError, SquadError, SquadFullError
 from chief.squads.worktrees import Worktrees
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
@@ -630,6 +630,29 @@ async def test_check_leader_allows_the_owners_web_and_imessage_threads(
 ) -> None:
     squads.check_leader("web:lead", "web")
     squads.check_leader(HANDLE, "imessage")
+
+
+async def test_a_session_keyed_as_chief_itself_is_never_seated(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead", member="a")
+    before = await state(squads)
+    # As the calling thread, it may have no session row yet.
+    with pytest.raises(SquadError, match="chief's own"):
+        await squads.create("docs", CHIEF, channel="web")
+    await manager.create(CHIEF, "web")
+    for seating in (
+        squads.create("docs", CHIEF),
+        squads.create("docs", "b", member=CHIEF),
+        squads.add("site", CHIEF),
+        squads.set_leader("site", CHIEF),
+    ):
+        with pytest.raises(SquadError, match="chief's own"):
+            await seating
+    assert await state(squads) == before
+
+    # A web chat someone named chief has its own key, so it can be.
+    await squads.add("site", "web:chief")
 
 
 async def test_a_member_given_at_create_joins_the_new_squad(

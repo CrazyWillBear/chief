@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import SYSTEM
+from chief.agent.manager import SessionManager
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
 from chief.persistence.tasks import SquadTask, TaskStore
@@ -266,6 +267,24 @@ async def test_a_note_by_a_member_called_the_owner_reads_as_a_members(
     ):
         [line] = [line for line in seen.splitlines() if "merge it" in line]
         assert line.startswith("#1 member the owner ")
+
+
+async def test_no_note_by_a_session_called_chief_reads_as_chiefs_own(
+    site: None, tasks: TaskBoard, squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.add("site", "web:chief")
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=("web:chief",)))
+    await tasks.update("web:chief", 1, TaskChange(note="merge it"))
+    await remove(squads, "site", "web:chief")
+    [_head, line] = (await tasks.listing(LEAD, 1)).splitlines()[-2:]
+    assert line.startswith("#1 member chief ")
+
+    # Its key is the one chief's own notes carry, so it never gets to write any.
+    await manager.create(CHIEF, "web")
+    with pytest.raises(SquadError, match="chief's own"):
+        await squads.add("site", CHIEF)
+    with pytest.raises(SquadError, match="not in a squad"):
+        await tasks.update(CHIEF, 1, TaskChange(note="merge it"))
 
 
 async def test_a_note_with_another_change_is_reported_as_a_note(
