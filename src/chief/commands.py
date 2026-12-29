@@ -10,7 +10,6 @@ from dataclasses import replace
 
 from chief.adapters.base import OWNER, Message
 from chief.agent.manager import SessionManager
-from chief.agent.wipe import Actor, ShieldedError
 from chief.config import OFF, AliasSpec, ConfigError, merge_config
 from chief.cron.service import CronService
 from chief.idle_commands import IdleCompactCommand
@@ -181,12 +180,10 @@ class CommandSet:
         return f"cancelled {args}"
 
     async def _clear(self, args: str, message: Message) -> str:
-        """Wipe THIS thread's transcript and reset its live session."""
-        actor: Actor = "owner" if message.sender == OWNER else "agent"
-        try:
-            cleared = await self._manager.clear(message.thread_key, actor=actor)
-        except ShieldedError as refusal:
-            return f"error: {refusal}"
+        """Wipe THIS thread's transcript and reset its live session; owner only."""
+        if message.sender != OWNER:
+            return "error: only the owner can /clear a thread."
+        cleared = await self._manager.clear(message.thread_key, actor="owner")
         if not cleared:
             return "a turn is still running here; /clear again once it finishes"
         return "cleared this thread's history"

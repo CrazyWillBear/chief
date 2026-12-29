@@ -705,15 +705,14 @@ async def test_the_owner_clears_a_guarded_thread(
     assert await store.shielded("cli:t")
 
 
-async def test_only_the_owner_clears_a_guarded_thread(
+async def test_only_the_owner_clears_a_thread(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     factory = make_session_factory(engine)
-    commands, manager, *_ = make_commands(FakeProvider([]), store, factory)
+    commands, *_ = make_commands(FakeProvider([]), store, factory)
     await store.ensure_session("cli:t", "cli")
     await store.append("cli:t", [{"role": "user", "content": "hi"}])
-    await manager.set_shielded("cli:t", True)
-    refused = "error: cli:t is guarded; only the owner can remove it."
+    refused = "error: only the owner can /clear a thread."
     for sender in ("peer", "system"):
         text = Message(channel="cli", sender=sender, thread_key="cli:t", text="/clear")
         assert await commands.run(text) == refused
