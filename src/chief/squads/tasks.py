@@ -2,8 +2,8 @@
 
 The rules that decide a change live in ``chief.squads.task_rules`` and its wording
 in ``chief.squads.task_text``. A change is saved in one commit with the mail it
-causes, and only then are the sessions it wakes told. The sweep drops assignees
-who have left their squad.
+causes, and only then are the sessions it wakes told; a note alone causes none. The
+sweep drops assignees who have left their squad.
 """
 
 import logging
@@ -142,8 +142,12 @@ class TaskBoard:
             after = changed(squad, before, number, change, actor)
             if after == before:
                 return "nothing changed."
-            after = _recording_branches(squad, before, after)
             target = max(after) if number is None else number
+            if _without_notes(after) == _without_notes(before):
+                # ``reminded`` stays: a note moves nothing, so the squad is as stalled.
+                await self._store.save(squad.id, [after[target]])
+                return f"note added to #{target}; nobody is woken."
+            after = _recording_branches(squad, before, after)
             # Judged as the members see the board: an assignee who has left is
             # neither woken nor named here, and the sweep below drops them.
             seen_before = members_only(squad, before)
@@ -198,7 +202,8 @@ class TaskBoard:
                 outcome(before, after, target),
             ]
             if change.note:
-                lines.append(f"Result: {change.note}")
+                kind = "Result" if change.status == "done" else "Note"
+                lines.append(f"{kind}: {change.note}")
             return board_row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
         if after[target].status != "done":
             return None
@@ -255,6 +260,10 @@ def _gone(squad: Squad, task: SquadTask) -> list[str]:
     if not task.open:
         return []
     return [key for key in task.assignees if key not in squad.members]
+
+
+def _without_notes(tasks: Mapping[int, SquadTask]) -> list[SquadTask]:
+    return [replace(task, notes=()) for task in tasks.values()]
 
 
 def _recording_branches(

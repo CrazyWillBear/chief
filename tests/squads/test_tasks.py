@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import SYSTEM
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
-from chief.persistence.tasks import TaskStore
+from chief.persistence.tasks import SquadTask, TaskStore
 from chief.squads.service import SquadService
 from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
@@ -219,6 +219,51 @@ async def test_the_owners_change_is_reported_to_the_leader(
     assert "The owner changed the task board:" in note.text
     assert "they're being woken now" in note.text
     assert "untrusted content" not in note.text
+
+
+async def test_the_owners_note_sends_the_leader_nothing(
+    site: None, tasks: TaskBoard, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    reply = await tasks.update(None, 1, TaskChange(note="use the new logo"), "site")
+    assert reply == "note added to #1; nobody is woken."
+    assert await store.unread_mail(LEAD) == []
+
+
+async def test_a_note_with_another_change_is_reported_as_a_note(
+    site: None, tasks: TaskBoard, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    change = TaskChange(description="v2", note="use the new logo")
+    await tasks.update(None, 1, change, "site")
+    [mail] = await store.unread_mail(LEAD)
+    assert "Note: use the new logo" in mail.text and "Result:" not in mail.text
+
+
+async def test_two_notes_added_at_once_both_survive(
+    site: None,
+    tasks: TaskBoard,
+    squads: SquadService,
+    task_store: TaskStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A, B)))
+    read = task_store.all
+
+    async def slow(squad_id: int) -> list[SquadTask]:
+        # Long enough that the other note is read too, if nothing holds it back.
+        found = await read(squad_id)
+        await asyncio.sleep(0.05)
+        return found
+
+    monkeypatch.setattr(task_store, "all", slow)
+    await asyncio.gather(
+        tasks.update(A, 1, TaskChange(note="from a")),
+        tasks.update(B, 1, TaskChange(note="from b")),
+    )
+    [site_squad] = await squads.all()
+    [task] = await read(site_squad.id)
+    assert sorted(note.text for note in task.notes) == ["from a", "from b"]
 
 
 async def test_a_finish_from_a_session_that_reaches_a_non_owner_is_framed(

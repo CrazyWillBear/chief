@@ -113,6 +113,26 @@ async def test_a_change_to_the_board_allows_one_more_reminder(
     assert len(await store.unread_mail(LEAD)) == 1
 
 
+async def test_a_note_wakes_nobody_and_keeps_the_stall_reminder_quiet(
+    site: None,
+    tasks: TaskBoard,
+    stall: StallReminder,
+    store: MessageStore,
+    engine: AsyncEngine,
+    router: FakeRouter,
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await read_all(engine, store, A)
+    await stall.turn_ended(LEAD)
+    await read_all(engine, store, LEAD)
+    router.woken.clear()
+    reply = await tasks.update(A, 1, TaskChange(note="halfway"))
+    assert reply == "note added to #1; nobody is woken."
+    await stall.turn_ended(LEAD)
+    assert router.woken == []
+    assert await store.unread_mail(LEAD) == await store.unread_mail(A) == []
+
+
 async def test_a_running_member_holds_the_reminder_until_it_stops(
     site: None,
     tasks: TaskBoard,
