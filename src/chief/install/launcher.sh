@@ -22,6 +22,10 @@ case "$CMD" in
   run)
     as_chief chief.entrypoint
     ;;
+  cli)
+    shift
+    as_chief chief.cli "$@"
+    ;;
   start|stop|uninstall)
     # Your own environment for chief's code: chief's is inside its home.
     if [ "$(id -un)" != "$CHIEF_USER" ]; then
@@ -43,6 +47,7 @@ chief — personal AI agent
   chief check-updates  is a newer core release out? (no changes)
   chief release <major|minor|patch>  cut a release (upstream repo only)
   chief wizard     re-run the first-run wizard (password / key / budget cap)
+  chief cli        chat with chief in this terminal
   chief compact <thread> [focus]  force-compact a thread's history now (via the
                           daemon), optionally steering what the note keeps
   chief squad ...  manage squads, as /squad in chat (e.g. squad list --json)

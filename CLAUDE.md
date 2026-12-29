@@ -38,7 +38,7 @@ are anchored with `code_dir()`. Boot seeds the instance from `core-skills/`,
 and replaces a copy only while it is still an unedited older version, so a change
 there reaches existing boxes. A core file listed in `_RETIRED` (`chief/home.py`) is
 removed when unedited; any other core file no longer shipped stays. Attach the
-plain-REPL socket client with `uv run chief-cli`
+plain-REPL socket client with `chief cli`, or `uv run chief-cli` from a clone
 (`--socket` overrides `socket_path`); it is only a client, so quitting it leaves
 the daemon running. The web UI serves in-process at `http://127.0.0.1:8130`
 (`web_*` config keys) — owner-password chat + approvals + monitors, server-

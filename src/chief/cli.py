@@ -62,3 +62,7 @@ async def _print_reply(reader: asyncio.StreamReader) -> None:
             return
     print("\nconnection closed by daemon")
     sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

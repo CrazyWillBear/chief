@@ -94,7 +94,7 @@ out `{type: delta|final, thread, text}`. `thread_key = f"cli:{thread}"` and
 the owner**. The last connection to speak on a thread receives its replies. No
 per-thread serialization at this layer; ordering comes only from `Session._lock`.
 
-Client is `chief-cli` (`cli.py`) — a client only, so quitting it leaves the
+Client is `chief cli` (`cli.py`) — a client only, so quitting it leaves the
 daemon running.
 
 ### Web — `WebAdapter` (`web/adapter.py`) + `build_web_app` (`web/app.py`)

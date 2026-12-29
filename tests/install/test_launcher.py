@@ -60,6 +60,9 @@ def test_from_another_account_they_run_as_the_checkouts_owner(box: Path) -> None
     run = [str(box / "uv"), "run", "--frozen", "python", "-m", "chief.install"]
     assert out == ["env=", "sudo", "-H", "-u", "chiefbot", *run, "status"]
     assert _chief(box, "run", owner="chiefbot")[-1] == "chief.entrypoint"
+    out = _chief(box, "cli", "--thread", "side", owner="chiefbot")
+    assert out[1:4] == ["sudo", "-H", "-u"]
+    assert out[-3:] == ["chief.cli", "--thread", "side"]
 
 
 @pytest.mark.parametrize("command", ["start", "stop", "uninstall"])

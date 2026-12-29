@@ -152,6 +152,7 @@ chief check-updates  # is a newer core release out? (changes nothing)
 chief release <part>  # cut a release — upstream repo only, never a box
 chief start      # / stop
 chief run        # foreground, instead of the service
+chief cli        # chat with chief in the terminal
 chief wizard     # re-run the first-run wizard
 chief squad ...  # squads, as /squad in chat (list [--json], new, add, remove, delete)
 chief session ...  # web sessions, as /session in chat (list [--json], new, delete)
