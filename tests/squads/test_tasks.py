@@ -230,6 +230,28 @@ async def test_the_owners_note_sends_the_leader_nothing(
     assert await store.unread_mail(LEAD) == []
 
 
+async def test_a_progress_note_does_not_stand_in_for_the_result(
+    site: None, tasks: TaskBoard, store: MessageStore
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    await tasks.create(LEAD, TaskChange(name="legal"))
+    review = TaskChange(name="review", assignees=(B,), depends_on=(1, 2))
+    await tasks.create(LEAD, review)
+    await tasks.update(A, 1, TaskChange(note="halfway"))
+    await tasks.update(A, 1, TaskChange(status="done", note="sketch"))
+    for actor in (LEAD, None):
+        note = TaskChange(note="tell sales")
+        reply = await tasks.update(actor, 1, note, "" if actor else "site")
+        assert reply == "note added to #1; nobody is woken."
+    [report] = await store.unread_mail(LEAD)
+    assert "\nResult: sketch\n[end message " in report.text
+
+    await tasks.update(LEAD, 2, TaskChange(status="done", note="approved"))
+    [results, _go] = await store.unread_mail(B)
+    assert "#1 draft: sketch\n#2 legal: approved" in results.text
+    assert "halfway" not in results.text and "tell sales" not in results.text
+
+
 async def test_a_note_by_a_member_called_the_owner_reads_as_a_members(
     site: None, tasks: TaskBoard, squads: SquadService
 ) -> None:
