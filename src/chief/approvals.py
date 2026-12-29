@@ -155,6 +155,15 @@ class ApprovalBroker:
         self._ledger: CardLedger = ledger if ledger is not None else MemoryLedger()
         self._closing: set[asyncio.Task[None]] = set()
         self._cards: dict[int, Card] = {}
+        self._stopping = False
+
+    def begin_stop(self) -> None:
+        """Keep every open card's row from here on: the daemon is shutting down.
+
+        Call it before anything is cancelled. A card that closes after this is
+        left in the ledger, so the next boot tells its session what became of it.
+        """
+        self._stopping = True
 
     async def park(
         self,
@@ -189,8 +198,8 @@ class ApprovalBroker:
             if card.timer is not None:
                 card.timer.cancel()
             self._cards.pop(card_id, None)
-            # Cancelled only by a stop, which must keep the row for the next boot.
-            if future.cancelled():
+            # A stop keeps the row for the next boot.
+            if self._stopping:
                 return
             task = asyncio.create_task(self._ledger.close(card_id))
             self._closing.add(task)
@@ -206,7 +215,7 @@ class ApprovalBroker:
             await self._ledger.close(card_id)
             raise
         except BaseException:
-            # Stopped mid-send: keep the row, so the next boot tells the session.
+            # Cancelled mid-send: the row stays only for a stop (see begin_stop).
             self._cards.pop(card_id, None)
             card.future.cancel()
             raise
@@ -239,12 +248,9 @@ class ApprovalBroker:
                 asyncio.shield(card.future), self._timeout
             )
         except TimeoutError:
-            self._settle(card.id, Settled.EXPIRED)
             return Approval.DENY
-        except asyncio.CancelledError:
-            # A stop: the row stays, so the next boot tells the session.
-            card.future.cancel()
-            raise
+        finally:
+            self._settle(card.id, Settled.EXPIRED)
         return resolution.verdict if isinstance(resolution, Answer) else Approval.DENY
 
     def answer(self, card_id: int, text: str, reason: str = "") -> bool:

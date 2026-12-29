@@ -276,6 +276,8 @@ async def amain() -> None:
         tell_after_resumes(app, config.db_path.parent, kept, resuming)
     )
     await stop.wait()
+    # Before anything is cancelled: a card closed by a cancel must keep its row.
+    app.cards.approvals.begin_stop()
     # The notice goes first: a cancelled resume counts as finished, and the
     # notice must not follow it. A resumed turn still running is cut off like
     # any other; its record survives the cancel, and the next boot gives up on

@@ -333,12 +333,26 @@ async def test_a_card_cancelled_by_a_stop_keeps_its_ledger_row(
     waiting = asyncio.create_task(wait_for_card())
     stopping = asyncio.create_task(stop_slowly())
     await asyncio.sleep(0)
+    broker.begin_stop()
     waiting.cancel()
     stopping.cancel()
     await asyncio.gather(waiting, stopping, return_exceptions=True)
     await asyncio.sleep(0.05)
     assert card.future.cancelled()
     assert [c.id for c in await store.left_open()] == [card.id]
+
+
+async def test_a_blocked_ask_cancelled_with_no_stop_leaves_no_row(
+    engine: AsyncEngine,
+) -> None:
+    store = OpenCardStore(make_session_factory(engine))
+    broker = ApprovalBroker(ledger=store)
+    asking = asyncio.create_task(broker.ask("web:a", "ok?", send, call="shell ls"))
+    await asyncio.sleep(0.05)
+    asking.cancel()
+    await asyncio.gather(asking, return_exceptions=True)
+    await asyncio.sleep(0.05)
+    assert await store.left_open() == []
 
 
 async def test_a_blocked_ask_cancelled_by_a_stop_keeps_its_ledger_row(
@@ -348,6 +362,7 @@ async def test_a_blocked_ask_cancelled_by_a_stop_keeps_its_ledger_row(
     broker = ApprovalBroker(ledger=store)
     asking = asyncio.create_task(broker.ask("web:a", "ok?", send, call="shell ls"))
     await asyncio.sleep(0.05)
+    broker.begin_stop()
     asking.cancel()
     await asyncio.gather(asking, return_exceptions=True)
     await asyncio.sleep(0.05)
