@@ -297,6 +297,26 @@ async def test_guarding_is_for_the_owner_and_a_session_that_exists(
     assert await run(command, "guard nobody") == "error: no session called 'nobody'"
 
 
+async def test_a_name_that_could_mean_two_sessions_is_refused_by_every_verb(
+    command: SessionCommand, manager: SessionManager
+) -> None:
+    await run(command, "new dup")
+    await manager._store.ensure_session("dup", "cli")
+    ambiguous = (
+        "error: 'dup' could mean dup or web:dup; name the one you mean by its full key"
+    )
+    assert await run(command, "guard dup") == ambiguous
+    assert await run(command, "unguard dup") == ambiguous
+    assert await run(command, "delete dup") == ambiguous
+    assert not await manager._store.shielded("web:dup")
+    assert await manager.channel("web:dup") == "web"
+    assert await manager.channel("dup") == "cli"
+
+    assert await run(command, "guard web:dup") == "session dup is guarded"
+    assert await manager._store.shielded("web:dup")
+    assert not await manager._store.shielded("dup")
+
+
 async def test_the_owner_deletes_a_guarded_session_by_hand(
     command: SessionCommand, manager: SessionManager
 ) -> None:

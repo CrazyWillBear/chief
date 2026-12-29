@@ -190,22 +190,42 @@ class SessionCommand:
         await self._squads.add(squad, thread, model=model, effort=effort)
         return True
 
+    async def _find(self, name: str) -> str:
+        """Return the one session ``name`` means: its key, or a web bare name.
+
+        Every verb that acts on a session looks it up here, so guarding and
+        deleting can never reach different sessions.
+
+        Raises:
+            SquadError: No session, or two (``dup`` and ``web:dup``).
+        """
+        found = [
+            thread
+            for thread in (name, WEB_PREFIX + name)
+            if await self._manager.channel(thread) is not None
+        ]
+        if not found:
+            raise SquadError(f"no session called '{short_name(name)}'")
+        if len(found) == 2:
+            raise SquadError(
+                f"'{name}' could mean {found[0]} or {found[1]}; "
+                "name the one you mean by its full key"
+            )
+        return found[0]
+
     async def _delete(self, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words
-        thread = WEB_PREFIX + short_name(name)
+        thread = await self._find(name)
         if not deletable(thread):
             return "error: this chat can't be deleted"
-        if await self._manager.channel(thread) is None:
-            return f"error: no session called '{short_name(thread)}'"
         if not await self._manager.delete(thread, actor="owner"):
             return busy_error(thread)
         return f"session {short_name(thread)} deleted"
 
     async def _shield(self, shielded: bool, parsed: Parsed, message: Message) -> str:
         [name] = parsed.words
-        # By its key first: the owner's iMessage thread is guarded too.
-        for thread in (name, WEB_PREFIX + name):
-            if await self._manager.set_shielded(thread, shielded):
-                state = "guarded" if shielded else "not guarded"
-                return f"session {short_name(thread)} is {state}"
-        return f"error: no session called '{short_name(name)}'"
+        thread = await self._find(name)
+        if not await self._manager.set_shielded(thread, shielded):
+            raise SquadError(f"no session called '{short_name(thread)}'")
+        state = "guarded" if shielded else "not guarded"
+        return f"session {short_name(thread)} is {state}"
