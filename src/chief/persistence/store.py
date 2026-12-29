@@ -12,6 +12,7 @@ from chief.persistence.models import (
     PeerMessageRow,
     SessionRow,
 )
+from chief.provider.base import SENDER_KEY
 from chief.provider.images import MAIL_ID_KEY
 
 
@@ -129,6 +130,12 @@ class MessageStore(MailStore):
         async with self._factory() as db:
             for message in messages:
                 db.add(MessageRow(thread_key=thread_key, message=message))
+            if any(m.get(SENDER_KEY) == "owner" for m in messages):
+                await db.execute(
+                    update(SessionRow)
+                    .where(SessionRow.thread_key == thread_key)
+                    .values(owner_typed=True)
+                )
             if read := [m[MAIL_ID_KEY] for m in messages if MAIL_ID_KEY in m]:
                 await mark_read(db, thread_key, read)
             await db.commit()
@@ -184,6 +191,11 @@ class MessageStore(MailStore):
                 update(SessionRow)
                 .where(SessionRow.proxy == thread_key)
                 .values(proxy=None)
+            )
+            await db.execute(
+                update(SessionRow)
+                .where(SessionRow.made_by == thread_key)
+                .values(made_by=None)
             )
             await leave(db, thread_key)
             await db.execute(

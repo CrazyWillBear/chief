@@ -50,6 +50,11 @@ class SessionRow(_Stamped, Base):
     # Guarded: only the owner may delete or clear it. None = never set, which boot
     # fills in for the owner's own threads. Nullable for the same reason.
     shielded: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # The thread key of the agent that created this session. None = owner-made or
+    # unknown, so its delete or clear always gets the owner's card. Nullable likewise.
+    made_by: Mapped[str | None] = mapped_column(String, default=None)
+    # Set once the owner has typed into this thread. None = not yet. Nullable likewise.
+    owner_typed: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
 
 class MessageRow(_Stamped, Base):

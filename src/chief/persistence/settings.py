@@ -102,6 +102,26 @@ class SessionSettings:
         """
         await self._set_row_value(thread_key, SessionRow.shielded, shielded)
 
+    async def set_made_by(self, thread_key: str, creator: str) -> None:
+        """Record the agent thread that created a session.
+
+        Args:
+            thread_key: The new session's key; a thread with no row is ignored.
+            creator: The creating agent's thread key.
+        """
+        await self._set_row_value(thread_key, SessionRow.made_by, creator)
+
+    async def made_unasked(self, thread_key: str, creator: str) -> bool:
+        """Tell whether this agent made a session and the owner never typed in it.
+
+        Args:
+            thread_key: The session's key.
+            creator: The agent's thread key.
+        """
+        async with self._factory() as db:
+            row = await db.get(SessionRow, thread_key)
+            return row is not None and row.made_by == creator and not row.owner_typed
+
     async def shield_owner_threads(self) -> None:
         """Guard the owner's own threads, except those the owner has unguarded."""
         async with self._factory() as db:

@@ -315,6 +315,14 @@ class SessionManager:
         """Tell whether a thread is guarded: only the owner may delete or clear it."""
         return await self._store.shielded(thread_key)
 
+    async def set_made_by(self, thread_key: str, creator: str) -> None:
+        """Record which agent thread created a session."""
+        await self._store.set_made_by(thread_key, creator)
+
+    async def made_unasked(self, thread_key: str, creator: str) -> bool:
+        """Tell whether this agent made a session and the owner never typed in it."""
+        return await self._store.made_unasked(thread_key, creator)
+
     async def set_shielded(self, thread_key: str, shielded: bool) -> bool:
         """Guard or unguard a thread; for the owner's own surfaces only.
 

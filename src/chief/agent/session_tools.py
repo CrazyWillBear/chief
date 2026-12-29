@@ -106,6 +106,7 @@ def register_session_tools(
         if seeding and not created:  # the row appeared after the check
             return exists_error
         if created:
+            await manager.set_made_by(thread_key, context.thread_key)
             return f"session '{thread_key}' registered"
         if stream_policy:
             return f"session '{thread_key}' already exists — stream policy updated"

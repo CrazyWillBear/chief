@@ -144,6 +144,15 @@ async def test_create_defaults_channel_to_context(
     assert await store.channel("cli:new") == "cli"
 
 
+async def test_create_records_the_agent_that_made_the_session(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    assert await manager.made_unasked("cli:new", CTX.thread_key)
+    assert not await manager.made_unasked("cli:new", "cli:someone-else")
+
+
 async def test_create_with_policy_persists_a_normalized_override(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
