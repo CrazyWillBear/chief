@@ -1,0 +1,191 @@
+"""The one status each chat shows, its reason, and when a change is pushed."""
+
+import asyncio
+from typing import Any
+
+from chief.approvals import Card
+from chief.persistence.squads import Squad
+from chief.session_status import (
+    ERROR,
+    IDLE,
+    NEEDS_YOU,
+    REASON_MAX,
+    STOPPED,
+    WAITING,
+    WORKING,
+    Board,
+    SessionStatuses,
+    status_of,
+)
+
+LEAD, MEMBER = "web:lead", "web:member"
+
+
+def _card(thread: str, *, shown_in: str | None = None, held: bool = False) -> Card:
+    future = asyncio.get_running_loop().create_future()
+    card = Card(7, thread, "Run it?", future, call="shell")
+    if shown_in is not None:
+        card.shown_in = shown_in
+    if held:
+        card.notice = "the leader is told"
+    return card
+
+
+def _squad(*, stopped: bool = False) -> Squad:
+    return Squad(1, "crew", LEAD, False, "k", members={MEMBER: False}, stopped=stopped)
+
+
+def _board(
+    *,
+    squads: list[Squad] | None = None,
+    cards: list[Card] | None = None,
+    busy: frozenset[str] = frozenset(),
+    helpers: frozenset[str] = frozenset(),
+) -> Board:
+    return Board(squads or [], cards or [], busy, helpers)
+
+
+async def test_an_idle_chat_with_nothing_going_on_is_idle() -> None:
+    assert status_of("web:a", _board(), None) == (IDLE, "")
+
+
+async def test_needs_you_beats_error_working_stopped_and_waiting() -> None:
+    board = _board(
+        squads=[_squad(stopped=True)],
+        cards=[_card(MEMBER, shown_in=MEMBER)],
+        busy=frozenset({MEMBER}),
+    )
+    assert status_of(MEMBER, board, "boom")[0] == NEEDS_YOU
+
+
+async def test_error_beats_working_stopped_and_waiting() -> None:
+    board = _board(squads=[_squad(stopped=True)], busy=frozenset({MEMBER}))
+    assert status_of(MEMBER, board, "boom") == (ERROR, "boom")
+
+
+async def test_working_beats_stopped_and_waiting() -> None:
+    board = _board(squads=[_squad(stopped=True)], busy=frozenset({MEMBER}))
+    assert status_of(MEMBER, board, None) == (WORKING, "")
+
+
+async def test_a_stopped_member_beats_waiting() -> None:
+    board = _board(squads=[_squad(stopped=True)], helpers=frozenset({MEMBER}))
+    assert status_of(MEMBER, board, None) == (STOPPED, "")
+
+
+async def test_a_leader_is_never_stopped_by_its_squad() -> None:
+    board = _board(squads=[_squad(stopped=True)])
+    assert status_of(LEAD, board, None) == (IDLE, "")
+
+
+async def test_needs_you_names_what_the_card_wants_to_do() -> None:
+    board = _board(cards=[_card(MEMBER, shown_in=LEAD)])
+    assert status_of(LEAD, board, None) == (NEEDS_YOU, "wants to use shell")
+
+
+async def test_a_member_waits_for_an_answer_shown_in_its_leader() -> None:
+    board = _board(cards=[_card(MEMBER, shown_in=LEAD)])
+    assert status_of(MEMBER, board, None) == (WAITING, "for your answer in lead")
+
+
+async def test_a_held_card_waits_for_the_leader_to_decide() -> None:
+    board = _board(cards=[_card(MEMBER, held=True)])
+    assert status_of(MEMBER, board, None) == (WAITING, "its leader decides")
+
+
+async def test_a_chat_with_helpers_running_waits_for_them() -> None:
+    board = _board(helpers=frozenset({LEAD}))
+    assert status_of(LEAD, board, None) == (WAITING, "its helpers are running")
+
+
+async def test_a_reason_is_one_line_and_cut_to_the_cap() -> None:
+    error = "line one\n" + "x" * (REASON_MAX * 2)
+    _, reason = status_of("web:a", _board(), error)
+    assert "\n" not in reason
+    assert len(reason) == REASON_MAX
+    assert reason.endswith("…")
+
+
+class _Recorder:
+    """Stands in for the hub: keeps every pushed frame."""
+
+    def __init__(self) -> None:
+        self.frames: list[dict[str, Any]] = []
+
+    def __call__(self, frame: dict[str, Any]) -> None:
+        self.frames.append(frame)
+
+
+def _statuses(board: Board) -> tuple[SessionStatuses, _Recorder]:
+    async def read() -> Board:
+        return board
+
+    async def error_of(_thread: str) -> None:
+        return None
+
+    recorder = _Recorder()
+    return SessionStatuses(read, error_of, recorder), recorder
+
+
+async def test_a_change_is_pushed_once_and_a_repeat_is_not() -> None:
+    statuses, recorder = _statuses(_board(busy=frozenset({"web:a"})))
+    await statuses.refresh("web:a")
+    await statuses.refresh("web:a")
+    assert recorder.frames == [
+        {"type": "session_status", "thread": "web:a", "status": WORKING, "reason": ""}
+    ]
+
+
+async def test_two_updates_out_of_order_still_end_with_the_newer_status() -> None:
+    # The first update reads a busy chat and stalls; the chat goes idle before the
+    # second update starts. The second must be sent last, so the page ends idle.
+    busy = _board(busy=frozenset({"web:a"}))
+    states = [busy, _board()]
+    gate = asyncio.Event()
+
+    async def read() -> Board:
+        board = states.pop(0)
+        await gate.wait()
+        return board
+
+    async def error_of(_thread: str) -> None:
+        return None
+
+    recorder = _Recorder()
+    statuses = SessionStatuses(read, error_of, recorder)
+    first = asyncio.create_task(statuses.refresh("web:a"))
+    second = asyncio.create_task(statuses.refresh("web:a"))
+    await asyncio.sleep(0)
+    gate.set()
+    await asyncio.gather(first, second)
+    assert [f["status"] for f in recorder.frames] == [WORKING, IDLE]
+
+
+async def test_a_listing_uses_one_board_and_the_errors_it_is_given() -> None:
+    reads: list[int] = []
+
+    async def read() -> Board:
+        reads.append(1)
+        return _board(busy=frozenset({"web:a"}))
+
+    async def error_of(_thread: str) -> None:
+        raise AssertionError("a listing must not read errors one by one")
+
+    statuses = SessionStatuses(read, error_of, _Recorder())
+    listed = await statuses.listing({"web:a": None, "web:b": "boom"})
+    assert listed == {"web:a": (WORKING, ""), "web:b": (ERROR, "boom")}
+    assert reads == [1]
+
+
+async def test_a_listing_pushes_nothing() -> None:
+    statuses, recorder = _statuses(_board(busy=frozenset({"web:a"})))
+    await statuses.listing({"web:a": None})
+    assert recorder.frames == []
+
+
+async def test_a_forgotten_chat_is_pushed_again_when_it_changes() -> None:
+    statuses, recorder = _statuses(_board(busy=frozenset({"web:a"})))
+    await statuses.refresh("web:a")
+    statuses.forget("web:a")
+    await statuses.refresh("web:a")
+    assert len(recorder.frames) == 2
