@@ -14,6 +14,7 @@
   --link:light-dark(#1f74e0,#d3aa7f);
   --bad:light-dark(#b42318,#ff9d85);
   --ok:light-dark(#2f7d4f,#8fbf8a);
+  --need:light-dark(#a85a00,#ffb84d);
   --sans:Lato,system-ui,sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
   --column:46rem;
@@ -93,9 +94,40 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .when,.snippet{font-size:.8rem; color:var(--muted);}
 .name{flex:1 1 0; min-width:0;}
 .snippet{flex:0 0 100%;}  /* a finished chat's squad, on its own line */
-.chan{align-self:center;}
-.chan:empty{display:none;}
-.chan svg{width:1rem; height:1rem;}
+#buflist .open{align-items:center; padding:.35rem .6rem;}
+/* a chat's round icon (status_icon.js), ringed by what it is doing. It sits above the
+   circle that fills a chosen or hovered row, and takes the other theme's colours there:
+   inverted, its green would turn pink */
+.icon{position:relative; z-index:1; flex:none; align-self:center; display:grid;
+  place-items:center; width:1.8rem; height:1.8rem; color:var(--ink);}
+.box.on .icon{color-scheme:dark;}
+:root[data-theme="dark"] .box.on .icon{color-scheme:light;}
+@media (hover:hover){
+  .box:hover .icon{color-scheme:dark;}
+  :root[data-theme="dark"] .box:hover .icon{color-scheme:light;}
+}
+.face{display:grid; place-items:center; width:1.3rem; height:1.3rem; border-radius:50%;
+  background:var(--soft); font-size:.72rem; font-weight:700; line-height:1;
+  text-transform:uppercase;}
+.face svg{width:.85rem; height:.85rem;}
+.ring{position:absolute; inset:0; width:100%; height:100%; stroke:var(--mark);
+  stroke-width:2.4;}
+.track{display:none; opacity:.28;}
+.badge{position:absolute; right:-.3rem; bottom:-.25rem; border-radius:5px;
+  background:var(--page); color:var(--mark);}
+.badge svg{width:.85rem; height:.85rem; stroke:none; fill:currentColor;}
+.badge .cut{fill:none; stroke:var(--page); stroke-width:1.7;}
+.icon[data-status="idle"] .ring{display:none;}
+.icon[data-status="needs_you"]{--mark:var(--need);}
+.icon[data-status="error"]{--mark:var(--bad);}
+.icon[data-status="working"]{--mark:var(--ok);}
+.icon[data-status="working"] .track{display:inline;}
+.icon[data-status="working"] .arc{stroke-dasharray:26 50; transform-origin:50% 50%;
+  animation:turn 1.8s linear infinite;}
+@keyframes turn{to{transform:rotate(360deg);}}
+.icon:is([data-status="stopped"],[data-status="waiting"]){--mark:var(--muted);}
+.icon[data-status="stopped"] .arc{stroke-dasharray:33.4 4;}
+.icon[data-status="waiting"] .arc{stroke-dasharray:2.5 5;}
 .unread .name{font-weight:700;}
 /* a guarded chat's shield. Its clip paints it over a filled row's circle, which then
    can't invert it, so it inverts what is under it itself */
@@ -116,10 +148,6 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 /* a pinned chat's mark on a touch screen, where its pin button is hidden */
 .pinmark{display:none; flex:none;}
 .pinmark svg{width:.9rem; height:.9rem; fill:currentColor;}
-.status{flex:none; font-size:.75rem; padding:0 .35em; border:1px solid currentColor;
-  border-radius:.3em; color:var(--muted); white-space:nowrap;}
-.status[data-status="needs_you"], .status[data-status="error"]{color:var(--bad);}
-.status[data-status="working"]{color:var(--link);}
 :is(#buflist,#finished) li:is(:hover,:has(:focus-visible)) .rowbtn,
 .rowbtn:focus-visible,.pinned .pin,.fold{opacity:.75;}
 :is(#buflist,#finished) li .rowbtn:hover{opacity:1;}

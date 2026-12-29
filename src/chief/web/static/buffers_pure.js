@@ -45,6 +45,9 @@ const STATUS_LABELS = {needs_you: "Needs you", error: "Error", working: "Working
   stopped: "Stopped", waiting: "Waiting"};
 /* the words a status mark says; "" for idle, which has no mark */
 const statusWords = (st) => st && st.status !== "idle" ? STATUS_LABELS[st.status] : "";
+/* the same with the reason why; an error's own text already starts by saying so */
+const statusLine = (st) => [statusWords(st), st?.reason.replace(/^error: /i, "")]
+  .filter(Boolean).join(": ");
 /* the chats with a status to show: a folded squad counts only these */
 const notIdle = (threads, statuses) => threads.filter((tk) => statusWords(statuses[tk]));
 /* the letter an icon shows: the name's first character, whole even for an emoji */

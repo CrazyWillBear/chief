@@ -181,6 +181,14 @@ def test_a_status_says_its_words_and_idle_says_none() -> None:
     assert call("statusWords(undefined)") == ""
 
 
+def test_a_status_line_gives_the_reason_and_says_error_once() -> None:
+    assert call('statusLine({status: "waiting", reason: "x"})') == "Waiting: x"
+    assert call('statusLine({status: "working", reason: ""})') == "Working"
+    assert call('statusLine({status: "error", reason: "error: down"})') == "Error: down"
+    assert call('statusLine({status: "idle", reason: ""})') == ""
+    assert call("statusLine(undefined)") == ""
+
+
 def test_a_folded_squad_counts_only_the_chats_with_a_status() -> None:
     statuses = '{"web:a": {status: "working"}, "web:b": {status: "idle"}}'
     assert call(f'notIdle(["web:a", "web:b", "web:c"], {statuses})') == ["web:a"]

@@ -39,7 +39,7 @@ file-length cap):
 | `POST /login` | sets cookie, 303 to `/` |
 | `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
-| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status mark (below); finished sessions are left out |
+| `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); finished sessions are left out |
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
@@ -77,9 +77,9 @@ Server side, `manager.list_sessions()` returns `{thread, channel, model, pinned,
 shielded, count, last}` per thread, newest-activity first, falling back to creation time for
 empty threads. `model` is the thread's override, null on the default.
 
-Each chat is one line: an icon for a channel other than web (named for screen
-readers), its name, its status mark, its time and a dot when it has something unread.
-No reply preview.
+Each chat is one line: a round icon, its name, its time and a dot when it has something
+unread. No reply preview. The icon holds the name's first letter, or the channel's mark
+for a chat other than a web one (named for screen readers).
 Its buttons (`×`, pin, `⋯`) show on hover or keyboard focus. On touch only `⋯` shows:
 its menu holds pin, the moves, the guard and delete, and a pinned chat shows a pin mark.
 
@@ -91,14 +91,16 @@ every device, outlives a restart and `/clear`, and goes with a deleted thread. I
 is display only: no turn reads it and the agent has no tool for it. `POST /pin`
 broadcasts a `pin` frame so every open page re-orders at once.
 
-The status mark is the one word a chat shows when it needs attention: Needs you (an
-open card it is showing), Error (its last turn failed; kept until the next turn
-starts), Working (its turn lock is held; shown after a second), Stopped (in a stopped
-squad), Waiting (a held card, a card shown elsewhere, or helpers running) and nothing
-when idle. `src/chief/session_status.py` computes it in that order, with a reason for
-the `title`; `boot/session_status.py` feeds it from the turn lock, helper pool,
-approval cards, squads and the stored error. A `session_status` frame carries each
-change, and `GET /sessions` gives the current value on load.
+A ring around the icon shows what the chat is doing (`static/status_icon.js`): Needs you
+(an open card it is showing; amber with a question badge), Error (its last turn failed,
+kept until the next turn starts; red with a warning badge), Working (its turn lock is
+held; a green arc that turns, still under reduced motion, shown after a second), Stopped
+(in a stopped squad; grey with a pause badge), Waiting (a held card, a card shown
+elsewhere, or helpers running; grey dashes) and no ring when idle.
+`src/chief/session_status.py` computes it in that order, with a reason;
+`boot/session_status.py` feeds it from the turn lock, helper pool, approval cards,
+squads and the stored error. A `session_status` frame carries each change, and `GET /sessions`
+gives the current value on load. Screen readers get the status and reason in words.
 
 A guarded chat (`shielded`) shows a shield by its name, and its row's `⋯` menu guards
 or unguards it. See [Guarded sessions](#guarded-sessions).

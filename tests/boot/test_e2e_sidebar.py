@@ -136,10 +136,10 @@ async def test_a_chat_is_one_line_with_an_icon_for_its_channel(
 
     for title, channel in ((PEER, "iMessage"), ("cli:home", "Terminal")):
         row = _row(page, title)
-        await expect(row.locator(".chan svg")).to_be_visible()
-        await expect(row.locator(".sr")).to_contain_text(channel)
+        await expect(row.locator(".face svg")).to_be_visible()
+        await expect(row.locator(".open > .sr")).to_contain_text(channel)
     alpha = _row(page, "alpha")
-    await expect(alpha.locator(".chan")).to_be_empty()
+    await expect(alpha.locator(".face")).to_have_text("a")
 
     await _reply_in(page, base_url, "web:alpha", "PING")
     await expect(alpha).to_have_class(UNREAD)
@@ -238,7 +238,7 @@ async def test_a_folded_squad_shows_news_and_that_it_is_stopped(
 
     await _reply_in(page, base_url, "web:beta", "PING")
     await expect(dot).to_be_visible()
-    await expect(header.locator(".sr")).to_contain_text("New messages")
+    await expect(header.locator("> .sr")).to_contain_text("New messages")
     assert (await page.request.post(f"{base_url}/squads/stop", data=CREW)).ok
     await expect(stopped).to_be_visible()
 
@@ -291,7 +291,7 @@ async def test_folding_the_open_chat_marks_its_squad(
     await expect(header).not_to_have_class(here)  # its own row is marked
     await _fold(page)
     await expect(header).to_have_class(here)
-    await expect(header.locator(".sr")).to_contain_text("Has the open chat")
+    await expect(header.locator("> .sr")).to_contain_text("Has the open chat")
 
     # Alt+digit counts the rows on screen, so it never opens a hidden one.
     await page.keyboard.press("Alt+1")

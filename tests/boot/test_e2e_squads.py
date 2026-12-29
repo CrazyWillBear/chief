@@ -195,7 +195,9 @@ async def test_dragging_the_leader_out_asks_who_leads_the_rest(
     await dialog.locator("#sq-ok").click()  # the default: promote the first member
 
     await expect(dialog).not_to_be_visible()
-    await expect(_row(page, "alpha").locator(".sr")).to_contain_text("Squad leader")
+    await expect(_row(page, "alpha").locator(".open > .sr")).to_contain_text(
+        "Squad leader"
+    )
     [squad] = await _squads(app).all()
     assert (squad.leader, list(squad.members)) == ("web:alpha", [])
 
@@ -217,7 +219,9 @@ async def test_a_leader_with_no_one_else_is_asked_without_a_promotion(
     await dialog.locator("#sq-ok").click()
 
     await expect(dialog).not_to_be_visible()
-    await expect(_row(page, "lead2").locator(".sr")).to_contain_text("Squad leader")
+    await expect(_row(page, "lead2").locator(".open > .sr")).to_contain_text(
+        "Squad leader"
+    )
     [squad] = await _squads(app).all()
     assert (squad.leader, list(squad.members)) == ("web:lead2", [])
 
@@ -238,7 +242,9 @@ async def test_a_leader_can_be_replaced_by_a_new_session_with_no_model_or_effort
     await dialog.locator("#sq-ok").click()
 
     await expect(dialog).not_to_be_visible()
-    await expect(_row(page, "lead2").locator(".sr")).to_contain_text("Squad leader")
+    await expect(_row(page, "lead2").locator(".open > .sr")).to_contain_text(
+        "Squad leader"
+    )
     [squad] = await _squads(app).all()
     assert (squad.leader, list(squad.members)) == ("web:lead2", ["web:alpha"])
     await expect(_row(page, "beta")).to_be_visible()
@@ -1325,7 +1331,7 @@ async def test_the_row_menu_guards_and_unguards_a_chat(
     menu = await _open_menu(page, "alpha")
     await menu.get_by_role("button", name="Guard").click()
     await expect(alpha).to_have_class(shielded)
-    await expect(alpha.locator(".sr")).to_contain_text("Guarded")
+    await expect(alpha.locator(".open > .sr")).to_contain_text("Guarded")
     assert await app.store.shielded("web:alpha")
     await page.reload()
     await expect(alpha).to_have_class(shielded)

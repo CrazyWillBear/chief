@@ -1,19 +1,200 @@
-"""Browser e2e for the sidebar's status mark (#495): a chat's turn in flight shows as
-Working and clears when it ends, and a failed turn's error survives a reload. Through
-Chromium against a real daemon. Opt-in: marked ``browser`` like the other e2e tests.
+"""Browser e2e for the sidebar's status ring (#495): what each chat's round icon shows,
+and the words that say it. Through Chromium against a real daemon. Opt-in: marked
+``browser`` like the other e2e tests.
 """
 
 import asyncio
 
 import pytest
-from playwright.async_api import APIResponse, Browser, Route, expect
+from playwright.async_api import APIResponse, Browser, Locator, Page, Route, expect
 
 from chief.boot.app import App
+from tests.boot.browser import login
+from tests.boot.test_e2e_sidebar import _settled
 from tests.boot.test_e2e_squads import _row, _seed, browser, live, provider, signed_in
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
 pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+
+STATUSES = {
+    "needs_you": "Needs you",
+    "error": "Error",
+    "working": "Working",
+    "stopped": "Stopped",
+    "waiting": "Waiting",
+    "idle": "",
+}
+
+
+def _icon(page: Page, title: str) -> Locator:
+    return _row(page, title).locator(".icon")
+
+
+async def _scripted(page: Page) -> None:
+    """Leave the page's statuses to ``_say``: no later list says the real ones."""
+    await _settled(page)
+    await page.route("**/sessions", lambda route: route.fulfill(status=500))
+
+
+async def _say(page: Page, thread: str, status: str, reason: str = "") -> None:
+    """Give the page a status as a frame would; Working shows a second later."""
+    await page.evaluate(
+        "([thread, st]) => setStatus(thread, st)",
+        [thread, {"status": status, "reason": reason}],
+    )
+
+
+async def test_each_status_has_its_own_ring_and_words(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, *(f"web:chat {status}" for status in STATUSES))
+    page = await signed_in(browser, base_url)
+    await _scripted(page)
+    drawn = set()
+    for status, words in STATUSES.items():
+        await _say(page, f"web:chat {status}", status, "why" if words else "")
+        icon = _icon(page, f"chat {status}")
+        await expect(icon).to_have_attribute("data-status", status)
+        await expect(icon.locator(".sr")).to_have_text(f"{words}: why" if words else "")
+        await expect(icon.locator(".face")).to_have_text("c")
+        drawn.add(
+            await icon.evaluate(
+                """(icon) => { const style = (cls) =>
+                  getComputedStyle(icon.querySelector(cls));
+                return [style(".ring").display, style(".arc").stroke,
+                  style(".arc").strokeDasharray,
+                  icon.querySelector(".badge").innerHTML].join(); }"""
+            )
+        )
+    assert len(drawn) == len(STATUSES)
+
+
+async def test_an_icon_has_no_title_to_cover_its_words(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    alpha = _row(page, "alpha")
+    await expect(alpha.locator(".name")).to_have_attribute("title", "alpha")
+    # A title on anything around the icon would show over it too.
+    assert await alpha.locator(".icon").evaluate("(i) => !i.closest('[title]')")
+
+
+async def test_clicking_an_icon_opens_its_chat(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    page = await signed_in(browser, base_url)
+    for title in ("alpha", "beta"):
+        await _icon(page, title).click()
+        await expect(page.locator("#title")).to_have_text(title)
+
+
+async def test_a_short_turn_does_not_flash_working(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    await _settled(page)
+    await page.clock.install()
+    icon = _icon(page, "alpha")
+    session = await app.cleanup._manager.get_or_create("web:alpha", "web")
+
+    await session.lock.acquire()
+    await page.wait_for_function("'web:alpha' in workingTimers")
+    await page.evaluate("loadSessions()")  # the list says working, and waits as well
+    await page.clock.run_for(900)
+    await expect(icon).to_have_attribute("data-status", "idle")
+    session.lock.release()
+    await page.wait_for_function("!('web:alpha' in workingTimers)")
+    await page.clock.run_for(5000)
+    await expect(icon).to_have_attribute("data-status", "idle")
+
+    await session.lock.acquire()
+    await page.wait_for_function("'web:alpha' in workingTimers")
+    await page.clock.run_for(1000)
+    await expect(icon).to_have_attribute("data-status", "working")
+    session.lock.release()
+    await expect(icon).to_have_attribute("data-status", "idle")
+
+
+async def test_a_deleted_chat_does_not_start_working_later(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    _, base_url = live
+    page = await signed_in(browser, base_url)
+    await _scripted(page)
+    await page.clock.install()
+    await _say(page, "web:gone", "working")
+    await page.evaluate("forgetChat('web:gone')")
+    await page.clock.run_for(2000)
+    assert await page.evaluate("'web:gone' in statusOf") is False
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+async def test_a_working_ring_turns_unless_motion_is_reduced(
+    live: tuple[App, str], browser: Browser, motion: str
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await browser.new_page()
+    await page.emulate_media(reduced_motion="reduce" if motion == "reduce" else None)
+    await login(page, base_url)
+    await _scripted(page)
+    await _say(page, "web:alpha", "working")
+    icon = _icon(page, "alpha")
+    await expect(icon).to_have_attribute("data-status", "working")
+    turning = await icon.locator(".arc").evaluate("(a) => a.getAnimations().length")
+    assert turning == (0 if motion == "reduce" else 1)
+
+
+# Each colour an icon draws with, and the page or filled row it is drawn on.
+CONTRAST = """(icon) => {
+  const canvas = document.createElement("canvas").getContext("2d");
+  const rgb = (colour) => { canvas.fillStyle = colour; canvas.fillRect(0, 0, 1, 1);
+    return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255;
+      return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+    return .2126 * r + .7152 * g + .0722 * b; };
+  const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m);
+    return (x + .05) / (y + .05); };
+  const style = (cls) => getComputedStyle(icon.querySelector(cls));
+  const page = rgb(getComputedStyle(document.documentElement).backgroundColor);
+  const filled = icon.closest(".box").classList.contains("on");
+  const under = filled ? page.map((v) => 255 - v) : page;
+  return {ring: ratio(rgb(style(".arc").stroke), under),
+    badge: ratio(rgb(style(".badge").color), rgb(style(".badge").backgroundColor)),
+    face: ratio(rgb(style(".face").color), rgb(style(".face").backgroundColor))};
+}"""
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+async def test_an_icon_can_be_made_out_in_both_themes(
+    live: tuple[App, str], browser: Browser, scheme: str
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    page = await signed_in(browser, base_url)
+    await _scripted(page)
+    await page.evaluate("(s) => document.documentElement.dataset.theme = s", scheme)
+    # With no transition the colours are read as they end up, not half way.
+    await page.emulate_media(reduced_motion="reduce")
+    await page.mouse.move(700, 300)
+    await _row(page, "alpha").locator(".open").click()
+    await page.mouse.move(700, 300)
+    for status in (s for s in STATUSES if s != "idle"):
+        for title in ("alpha", "beta"):  # on the open chat's filled row, and off it
+            await _say(page, f"web:{title}", status)
+            icon = _icon(page, title)
+            await expect(icon).to_have_attribute("data-status", status)
+            seen = await icon.evaluate(CONTRAST)
+            assert seen["ring"] >= 3 and seen["badge"] >= 3, (status, title, seen)
+            assert seen["face"] >= 4.5, (status, title, seen)
 
 
 async def test_a_chat_holding_its_turn_shows_working_until_it_ends(
@@ -22,12 +203,12 @@ async def test_a_chat_holding_its_turn_shows_working_until_it_ends(
     app, base_url = live
     await _seed(app, "web:alpha")
     page = await signed_in(browser, base_url)
-    alpha = _row(page, "alpha")
+    icon = _icon(page, "alpha")
     session = await app.cleanup._manager.get_or_create("web:alpha", "web")
     await session.lock.acquire()
-    await expect(alpha.locator(".status")).to_have_text("Working")
+    await expect(icon).to_have_attribute("data-status", "working")
     session.lock.release()
-    await expect(alpha.locator(".status")).to_be_hidden()
+    await expect(icon).to_have_attribute("data-status", "idle")
 
 
 async def test_a_failed_turns_error_is_shown_after_a_reload(
@@ -37,11 +218,9 @@ async def test_a_failed_turns_error_is_shown_after_a_reload(
     await _seed(app, "web:alpha")
     await app.store.set_error("web:alpha", "error: proxy down")
     page = await signed_in(browser, base_url)
-    alpha = _row(page, "alpha")
-    await expect(alpha.locator(".status")).to_have_text("Error")
-    await expect(alpha.locator(".status")).to_have_attribute(
-        "title", "error: proxy down"
-    )
+    icon = _icon(page, "alpha")
+    await expect(icon).to_have_attribute("data-status", "error")
+    await expect(icon).to_have_attribute("data-words", "Error: proxy down")
 
 
 async def test_a_list_held_across_a_status_push_ends_on_the_newest_status(
@@ -50,7 +229,7 @@ async def test_a_list_held_across_a_status_push_ends_on_the_newest_status(
     app, base_url = live
     await _seed(app, "web:alpha")
     page = await signed_in(browser, base_url)
-    alpha = _row(page, "alpha")
+    icon = _icon(page, "alpha")
     # The stream's open refetches the list before it says "Connected"; wait it out.
     await expect(page.locator("#conn-label")).to_have_text("Connected")
     await page.evaluate("sessionsLoad")
@@ -78,11 +257,11 @@ async def test_a_list_held_across_a_status_push_ends_on_the_newest_status(
     await page.evaluate("void loadSessions()")  # the chain waits on the held answer
     await fetched.wait()
     await page.evaluate("setStatus('web:alpha', {status: 'error', reason: 'x'})")
-    await expect(alpha.locator(".status")).to_have_text("Error")
+    await expect(icon).to_have_attribute("data-status", "error")
     release.set()
     await page.evaluate("sessionsLoad")
     assert requests == 2
-    await expect(alpha.locator(".status")).to_have_text("Needs you")
+    await expect(icon).to_have_attribute("data-status", "needs_you")
 
 
 async def test_a_failed_read_keeps_the_sidebar(
@@ -91,11 +270,9 @@ async def test_a_failed_read_keeps_the_sidebar(
     app, base_url = live
     await _seed(app, "web:alpha")
     page = await signed_in(browser, base_url)
-    await expect(page.locator("#conn-label")).to_have_text("Connected")
-    await page.evaluate("sessionsLoad")
-    await page.evaluate("setStatus('web:alpha', {status: 'error', reason: 'x'})")
-    await page.route("**/sessions", lambda route: route.fulfill(status=500))
+    await _scripted(page)
+    await _say(page, "web:alpha", "error")
     await page.evaluate("loadSessions()")  # rejects if the read's null is not handled
-    alpha = _row(page, "alpha")
-    await expect(alpha.locator(".status")).to_have_text("Error")
+    icon = _icon(page, "alpha")
+    await expect(icon).to_have_attribute("data-status", "error")
     await expect(_row(page, "Main")).to_be_visible()

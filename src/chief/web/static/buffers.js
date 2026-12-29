@@ -10,8 +10,6 @@ const PLUS_ICON = svgIcon('<path d="M10 4v12M4 10h12"/>');
 const CROSS_ICON = svgIcon('<path d="M5 5l10 10M15 5L5 15"/>');
 const PAUSE_ICON = svgIcon('<path d="M7 5v10M13 5v10"/>');
 const FOLD_ICON = svgIcon('<path d="M5 7.5l5 5 5-5"/>');
-const BUBBLE_ICON = svgIcon('<path d="M4 4h12v9H9l-4 3.5V13H4z"/>');
-const TERMINAL_ICON = svgIcon('<path d="M4 6l4 4-4 4M10 14h6"/>');
 
 /* a small icon button on a row; the CSS shows it on hover or focus */
 function rowButton(cls, icon, act){
@@ -26,14 +24,11 @@ const rowOf = {};   /* thread -> its <li> */
 const headOf = {};  /* squad name -> its header <li> */
 const doneOf = {};  /* finished thread -> its <li> */
 
-function chatRow({thread, channel}){
+function chatRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
-  const chan = span("chan");  /* .sr says it in words */
-  if (channel !== "web")
-    chan.innerHTML = channel === "cli" ? TERMINAL_ICON : BUBBLE_ICON;
   /* a pinned chat's mark, which a touch screen shows in place of the pin button */
   const pinmark = span("pinmark"); pinmark.innerHTML = PIN_ICON;
-  open.append(chan, span("name"), pinmark, span("status"), span("when"), span("sr"));
+  open.append(makeIcon(), span("name"), pinmark, span("when"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
   const acts = make("div", "acts");
   acts.append(rowButton("kill", CROSS_ICON, () => delBuf(li.dataset.thread)),
@@ -99,8 +94,8 @@ function squadHead(li, squad){
 }
 
 function renderRow(s, squad){
-  const li = rowOf[s.thread] ||= chatRow(s), [open, acts] = li.children;
-  const [, name, , mark, when, sr] = open.children;
+  const li = rowOf[s.thread] ||= chatRow(s.thread), [open, acts] = li.children;
+  const [icon, name, , when, sr] = open.children;
   const [x, pin, more] = acts.children;
   const title = threadTitle(s.thread), here = s.thread === state.current && !state.page;
   const isNew = unread.has(s.thread);
@@ -110,10 +105,9 @@ function renderRow(s, squad){
   li.classList.toggle("unread", isNew); markOpen(open, here);
   li.classList.toggle("shielded", !!s.shielded);
   li.classList.toggle("member", member); li.draggable = !s.draft;
-  open.title = s.channel === "web" ? title : s.thread;
-  name.textContent = title;
+  paintIcon(icon, s);
+  name.textContent = title; name.title = s.channel === "web" ? title : s.thread;
   when.textContent = s.draft ? "" : ago(s.last, Date.now());
-  paintStatus(mark, statusOf[s.thread]);
   sr.textContent = [channel, isNew ? "New messages" : "", role,
     s.shielded ? "Guarded" : ""].filter(Boolean).join(". ");
   x.hidden = !deletable(s) || !!s.draft; nameButton(x, "Delete " + title);
@@ -123,23 +117,6 @@ function renderRow(s, squad){
   nameButton(pin, (s.pinned ? "Unpin " : "Pin ") + title);
   more.hidden = !!s.draft; nameButton(more, "Move or guard " + title);
   return li;
-}
-
-/* each chat's status and reason: the server's for every row, then each frame's. A
-   working chat is shown a second after its frame, so a short turn never flashes it */
-const statusOf = {}, workingTimers = {};
-function paintStatus(mark, st){
-  const shown = st && st.status !== "idle" ? st : null;
-  mark.hidden = !shown; mark.dataset.status = shown ? shown.status : "";
-  mark.textContent = statusWords(shown);
-  mark.title = shown ? shown.reason : "";
-}
-function setStatus(thread, st){
-  rowChanges++;  /* a /sessions answer already in flight may predate this */
-  clearTimeout(workingTimers[thread]); delete workingTimers[thread];
-  const show = () => { statusOf[thread] = st; renderBuffers(); };
-  if (st.status === "working") workingTimers[thread] = setTimeout(show, 1000);
-  else show();
 }
 
 function renderBuffers(){
@@ -252,7 +229,7 @@ async function eraseChat(tk){
 
 /* the page's copy of a chat the server has deleted: its state and its row */
 function forgetChat(tk){
-  unread.delete(tk); delete ephemeral[tk]; delete pending[tk]; delete statusOf[tk];
+  unread.delete(tk); delete ephemeral[tk]; delete pending[tk]; forgetStatus(tk);
   state.sessions = state.sessions.filter((s) => s.thread !== tk);
   if (state.current === tk) switchTo("web:main");
 }
@@ -267,7 +244,7 @@ async function fetchSessions(){
   const before = rowChanges;
   const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
   if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
-  for (const r of fetched || []) statusOf[r.thread] = {status: r.status, reason: r.reason};
+  readStatuses(fetched || []);
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;

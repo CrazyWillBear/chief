@@ -12,6 +12,7 @@ SCRIPT_PARTS = (
     "buffers_pure.js",
     "main.js",  # core helpers, header, slash-command completion, boot
     "buffers.js",  # the chat sidebar: list, delete, new chat, drawer
+    "status_icon.js",  # each chat's round icon and the status ring around it
     "squads.js",  # the sidebar's squad moves: drag and drop, row menu, dialogs
     "send_pending.js",
     "send_keys.js",
