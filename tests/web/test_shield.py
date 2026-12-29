@@ -97,3 +97,13 @@ async def test_a_verified_chat_is_guarded_until_unverified(web: WebParts) -> Non
     assert await _shield(web, "web:a", False) == 409
     assert await _verify(web, "web:a", False) == 200
     assert await _shield(web, "web:a", False) == 200
+
+
+async def test_sessions_says_a_chat_on_the_owners_surface_is_verifiable(
+    web: WebParts,
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await store.ensure_session("web:a", "web")
+    await login(client)
+    rows = (await client.get("/sessions")).json()
+    assert [r["verifiable"] for r in rows if r["thread"] == "web:a"] == [True]

@@ -94,12 +94,20 @@ function openRowMenu(tk, anchor){
     return b;
   };
   const items = moves.map(([label, to]) => item(label, () => doMove(tk, to)));
-  if (s?.last || done)  /* else nothing is stored for the server to guard */
-    items.push(item(s.shielded ? "Unguard: agents can delete or clear it again"
-      : "Guard: only you can delete or clear it", () => toggleShield(tk, s.shielded)));
-  if (s?.last || done)
-    items.push(item(s.verified ? "Unverify: its messages are no longer the lead's"
-      : "Verify: its messages to others count as yours", () => toggleVerify(tk, s.verified)));
+  /* else nothing is stored for the server to guard; a verified chat stays guarded,
+     so only its unverify is offered, and only a chat on the owner's surfaces verifies */
+  if (s?.last || done) {
+    if (s.verified)
+      items.push(item("Unverify: its messages are no longer the lead's",
+        () => toggleVerify(tk, true)));
+    else {
+      items.push(item(s.shielded ? "Unguard: agents can delete or clear it again"
+        : "Guard: only you can delete or clear it", () => toggleShield(tk, s.shielded)));
+      if (s.verifiable)
+        items.push(item("Verify: its messages to others count as yours",
+          () => toggleVerify(tk, false)));
+    }
+  }
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
   menu.showPopover();

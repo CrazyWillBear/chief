@@ -116,6 +116,7 @@ def build_web_app(
             row["send_guard"] = guard_audience(
                 channel, thread, override, channel_defaults, owner_handles
             )
+            row["verifiable"] = manager.verifiable(channel, thread)
         return JSONResponse(rows)
 
     async def history(request: Request) -> Response:
