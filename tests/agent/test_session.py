@@ -154,10 +154,9 @@ async def test_turn_persists_transcript_and_injects_system_prompt(
     assert result.text == "hi there"
     system = provider.calls[0][0]
     assert system["role"] == "system"
-    # The prompt is injected, and names the thread's origin channel so the
-    # agent knows which device it's speaking through.
+    # The prompt is injected, and says how the thread reaches the owner.
     assert system["content"].startswith("test system prompt")
-    assert "over the 'cli' channel" in system["content"]
+    assert "You are talking with the owner" in system["content"]
     saved = await store.load("cli:t")
     assert saved == [
         {"role": "user", "content": "hello", "sender": "owner"},
@@ -208,8 +207,8 @@ async def test_system_sections_in_fixed_order(store: MessageStore) -> None:
     content = provider.calls[0][0]["content"]
     assert content.startswith("test system prompt")
     anchors = [
-        "over the 'cli' channel",
         "This session's instructions file:",
+        "You are talking with the owner",
         SOUL_INTRO,
         "<soul>\nS\n</soul>",
         INSTRUCTIONS_INTRO,
@@ -1272,7 +1271,9 @@ async def test_only_an_owner_imessage_thread_is_told_to_use_text_owner(
         )
         session = await manager.get_or_create(thread, channel)
         await session.run_turn("go", noop_delta, sender="owner")
-        assert (TEXT_OWNER_RULE in provider.calls[0][0]["content"]) is told
+        prompt = provider.calls[0][0]["content"]
+        assert (TEXT_OWNER_RULE in prompt) is told
+        assert ("talking with the owner" in prompt) is (thread != "+1999")
         assert len(provider.calls) == (2 if told else 1)
 
 

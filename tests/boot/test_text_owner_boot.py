@@ -331,6 +331,22 @@ async def test_the_tool_errors_in_every_other_thread(
     assert len(provider.calls) == 2  # and no reminder
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_no_phone_line_without_an_imessage_thread(
+    tmp_path: Path, sock_path: Path, enabled: bool
+) -> None:
+    provider = FakeProvider([text_turn("hi")])
+    async with running(tmp_path, sock_path, provider, imessage_enabled=enabled) as (
+        app,
+        _device,
+        _web,
+    ):
+        await app.dispatcher.handle(Message("web", "owner", "web:main", "go"))
+    prompt = provider.calls[0][0]["content"]
+    assert "You are talking with the owner" in prompt
+    assert (f"send_msg {OWNER_HANDLE}" in prompt) is enabled
+
+
 async def test_what_chief_itself_writes_still_reaches_the_phone(
     tmp_path: Path, sock_path: Path
 ) -> None:

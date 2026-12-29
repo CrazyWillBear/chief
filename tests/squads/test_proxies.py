@@ -200,6 +200,8 @@ async def test_both_sides_of_a_proxy_are_told_what_they_are(
     assert "<squad>" not in proxy
     assert "Sessions: web:b, web:lead" in proxy
     assert "text_owner" in proxy
+    # How to pass news on is said once, beside how the session reaches the owner.
+    assert "own words" not in proxy and "Say which session" not in proxy
     assert "only what the owner said or asked for" in proxy
 
 

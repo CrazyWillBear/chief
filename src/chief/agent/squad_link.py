@@ -45,6 +45,10 @@ class SquadLink(Protocol):
         """Map each member's thread to its leader's."""
         ...
 
+    async def proxies(self) -> dict[str, str]:
+        """Map each session that reaches the owner through a proxy to that proxy."""
+        ...
+
     async def seat(self, thread_key: str) -> SquadSeat | None:
         """Look up the squad a thread leads or belongs to."""
         ...
@@ -127,6 +131,10 @@ class NoSquads:
 
     async def leaders(self) -> dict[str, str]:
         """Return no members."""
+        return {}
+
+    async def proxies(self) -> dict[str, str]:
+        """Return no proxies."""
         return {}
 
     async def seat(self, thread_key: str) -> SquadSeat | None:

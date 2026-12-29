@@ -134,6 +134,7 @@ async def _build_agent_core(
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
+    primary = primary_target(config)
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         if in_shared_folder(await seat(context.thread_key), call):
@@ -201,6 +202,7 @@ async def _build_agent_core(
         hooks_timeout_seconds=config.hooks_timeout_seconds,
         on_turn_end=history.commit_turn,
         audience=audience,
+        phone=primary[1] if primary[0] == IMESSAGE_CHANNEL else None,
     )
     dispatcher = Dispatcher(
         manager,
@@ -218,8 +220,8 @@ async def _build_agent_core(
         await dispatcher.adapter(IMESSAGE_CHANNEL).send(thread, text)
 
     register_text_owner_tool(registry, audience, text_owner)
-    pointer = card_pointer(dispatcher, primary_target(config))
-    notify_owner = owner_notifier(dispatcher, primary_target(config))
+    pointer = card_pointer(dispatcher, primary)
+    notify_owner = owner_notifier(dispatcher, primary)
     screen.outage.attach(notify_owner)
     dispatcher.set_owner_notice(notify_owner)
     cards = CardSurface(dispatcher, gate.approvals, audience, pointer)

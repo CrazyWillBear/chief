@@ -24,7 +24,6 @@ from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
-from chief.agent.text_owner import TEXT_OWNER_RULE
 from chief.agent.timestamps import user_message
 from chief.agent.turn_budget import (
     BUDGET_STOP_TEXT,
@@ -119,7 +118,7 @@ class Session:
         default_model: Callable[[], str] | None = None,
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
-        squad_reader: Callable[[], Awaitable[str]] | None = None,
+        standing_reader: Callable[[], Awaitable[str]] | None = None,
         member_slot: Callable[[], Awaitable[asyncio.Semaphore | None]] | None = None,
         stop_text: Callable[[], Awaitable[str | None]] | None = None,
         charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
@@ -146,7 +145,7 @@ class Session:
                 it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
             restart_gate: Brackets turns for restarts.
-            origin_channel: Channel the thread came from, noted in the prompt.
+            origin_channel: Channel the thread came from.
             soul_reader: Returns the soul text, read fresh each turn. Defaults
                 to ``data/memory/Soul.md``.
             instructions_reader: Returns the instructions text, read fresh each
@@ -168,8 +167,8 @@ class Session:
             settings_problem: Returns a pending settings-file problem to tell
                 the owner about (once), or None.
             clear_effort: Removes the thread's stored effort (a refused level).
-            squad_reader: Returns the text on the thread's squad for the prompt,
-                read fresh each turn; empty when it is in none.
+            standing_reader: Returns what the prompt says of how the thread
+                reaches the owner and of its squad, read once as a turn starts.
             member_slot: Returns the cap a squad member's turns run under, in
                 place of ``turn_semaphore``; None for every other thread.
             stop_text: Returns why the thread takes no model call, or None when
@@ -183,14 +182,14 @@ class Session:
             on_activity: Called whenever the session starts a turn, or starts or
                 ends a tool call, so a page showing it can be refreshed.
             text_owner: Only the ``text_owner`` tool reaches the owner on this
-                thread; the prompt says so and the loop reminds a silent turn.
+                thread, so the loop reminds a silent turn.
         """
         self.thread_key = thread_key
         self.model_override = model
         self._default_model = default_model
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
-        self._read_squad = squad_reader
+        self._read_standing = standing_reader
         self._stop_text = stop_text or _never_stopped
         self._charged_to = charged_to or _never_charged
         self.effort = effort
@@ -752,8 +751,8 @@ class Session:
     async def _assemble_system(self, turn: TurnContext) -> str:
         """Compose the system prompt fresh each turn, never persisting it."""
         base = self._base_system()
-        if self._read_squad is not None and (squad := await self._read_squad()):
-            base = f"{base}\n\n{squad}"
+        if self._read_standing and (standing := await self._read_standing()):
+            base = f"{base}\n\n{standing}"
         return await assemble_system(
             base=base,
             soul_reader=self._read_soul,
@@ -768,13 +767,6 @@ class Session:
     def _base_system(self) -> str:
         """Add what is true of this thread alone to the base prompt."""
         prompt = self._system_prompt
-        if self._origin_channel:
-            prompt = (
-                f"{prompt}\n\nYou are talking with the owner over "
-                f"the '{self._origin_channel}' channel."
-            )
-        if self._text_owner:
-            prompt = f"{prompt} {TEXT_OWNER_RULE}"
         # Named even before the file exists, so the agent knows where to write.
         if self._session_instructions_path:
             prompt = (

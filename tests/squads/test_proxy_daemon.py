@@ -4,12 +4,14 @@ Only the model, TypeSafe's transport and Messages.app are stand-ins. The proxied
 session does the work; the owner speaks only in the proxy's thread.
 """
 
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from chief.adapters.base import SYSTEM, Message
+from chief.agent.reach import PASS_ON
 from chief.boot.app import App
 from chief.persistence.squads import SquadStore
 from chief.provider.base import SENDER_KEY, ProviderEvent
@@ -30,7 +32,13 @@ from tests.peers.test_peers import (
 from tests.squads.test_lead_daemon import AS_LEAD, Squad, squad
 from tests.squads.test_squad_cards import cards, wake
 from tests.squads.test_squad_cards import results as outcomes
-from tests.squads.test_squad_daemon import on_web, squad_of_two, state
+from tests.squads.test_squad_daemon import (
+    TALKING,
+    next_prompt,
+    on_web,
+    squad_of_two,
+    state,
+)
 from tests.squads.test_squad_tool import answer, next_card, results, turn
 
 WORKER, MAIN, OTHER = "web:lead", "web:main", "web:other"
@@ -215,6 +223,24 @@ async def test_a_sessions_news_reaches_the_owner_in_the_proxys_own_words(
         prompts = [str(call[0]["content"]) for call in provider.calls]
         assert "The owner is not reading this chat" in prompts[0]
         assert "This session is a proxy" in prompts[-1]
+
+
+async def test_gaining_and_losing_a_proxy_changes_the_next_prompt(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn(str(n)) for n in range(4)])
+    prompt = partial(next_prompt, provider)
+    async with running(tmp_path, sock_path, provider) as (app, _, _web):
+        await sessions(app, WORKER)
+        await on_web(app, "/proxy on", WORKER)
+        proxied = await prompt(app, WORKER)
+        assert "The owner is not reading this chat" in proxied
+        assert TALKING not in proxied
+        proxy = await prompt(app, MAIN)
+        assert TALKING in proxy and PASS_ON in proxy
+        await on_web(app, "/proxy off", WORKER)
+        assert TALKING in await prompt(app, WORKER)
+        assert PASS_ON not in await prompt(app, MAIN)
 
 
 async def test_a_proxied_sessions_card_is_answered_by_tapback_on_the_proxys_phone(

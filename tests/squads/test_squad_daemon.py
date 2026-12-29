@@ -8,6 +8,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ from tests.subagents.test_subagents_async import (
 CHOICES = ("/squad leader site a", "<new name>", "/squad delete site")
 LEADER = "Your role: leader"
 MEMBER = "Your role: member"
+TALKING = "You are talking with the owner"
 
 
 async def state(app: App) -> dict[str, tuple[str, list[str]]]:
@@ -114,6 +116,12 @@ async def wakes_done(app: App) -> None:
 def from_chief(thread: str, text: str) -> Message:
     """A turn's input to a member, which takes no owner text."""
     return Message("web", SYSTEM, thread, text)
+
+
+async def next_prompt(provider: FakeProvider, app: App, thread: str) -> str:
+    """Run a turn on a web thread; the system prompt it ran under."""
+    await app.dispatcher.handle(from_chief(thread, "hi"))
+    return str(provider.calls[-1][0]["content"])
 
 
 def leader_turns() -> list[list[Any]]:
@@ -333,11 +341,7 @@ async def test_the_prompt_follows_roles_and_members_without_a_wake(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([text_turn(str(n)) for n in range(6)])
-
-    async def prompt(app: App, thread: str) -> str:
-        await app.dispatcher.handle(Message("web", "system", thread, "hi"))
-        return str(provider.calls[-1][0]["content"])
-
+    prompt = partial(next_prompt, provider)
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         leader = await prompt(app, "web:lead")
         assert "Your role: leader" in leader and "Members: web:a\n" in leader
@@ -354,6 +358,24 @@ async def test_the_prompt_follows_roles_and_members_without_a_wake(
         demoted = await prompt(app, "web:lead")
         assert "Your role: member" in demoted and "Leader: web:b\n" in demoted
         assert "Your role: leader" in await prompt(app, "web:b")
+
+
+async def test_joining_and_leaving_a_squad_changes_the_next_prompt(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn(str(n)) for n in range(4)])
+    prompt = partial(next_prompt, provider)
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        member = await prompt(app, "web:a")
+        assert "your leader does" in member and TALKING not in member
+        leader = await prompt(app, "web:lead")
+        assert TALKING in leader and "speak to the owner for the squad" in leader
+        await on_web(app, "/squad add site b")  # so the squad outlives web:a's leave
+        await on_web(app, "/squad remove site a")
+        left = await prompt(app, "web:a")
+        assert TALKING in left and "your leader does" not in left
+        await on_web(app, "/squad add site a")
+        assert TALKING not in await prompt(app, "web:a")
 
 
 async def test_squads_survive_a_restart(tmp_path: Path, sock_path: Path) -> None:
