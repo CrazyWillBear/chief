@@ -29,7 +29,7 @@ CI runs the same four plus `shellcheck` on the installer scripts.
 ## Conventions
 
 - [STYLEGUIDE.md](./STYLEGUIDE.md) is the rulebook — read it first.
-- Production files are capped at 300 lines (CI-enforced); write tests first.
+- Write tests first. One job per file; past 600 lines CI asks for a reason.
 - Packages generally belong in
   [chief-packages](https://github.com/Wilcus-Industries/chief-packages), not
   this repo — see [CLAUDE.md](./CLAUDE.md) for the boundary.

@@ -9,8 +9,8 @@ uv run pytest && uv run ruff format --check . && uv run ruff check . && uv run m
 
 Two repo-wide constraints that shape every recipe:
 
-- **Production files stay at or under 300 lines — CI-enforced** by
-  `tests/test_styleguide.py`. Exceed it only with a
+- **One job per production file, and at most 600 lines — CI-enforced** by
+  `tests/test_styleguide.py`. Don't split for length alone; exceed it with a
   `# styleguide: file-length — <justification>` comment in the first 5 lines.
 - **Tool handlers return error strings; they never raise.**
 
@@ -47,7 +47,8 @@ A handler returning `str` sends deterministically and ends there. Returning a
 Add the method to `MessageStore` (`src/chief/persistence/store.py`), then expose
 it through `SessionManager` (`src/chief/agent/manager.py`) if a tool or command
 needs it. Touch `src/chief/persistence/models.py` only for a schema change —
-and remember **there are no migrations**; the schema is created at boot.
+and remember **there are no migrations**: a column added to a released table must be
+nullable (see [OPERATIONS.md](./OPERATIONS.md)).
 
 If the op deletes or clears session state, route it through `SessionManager._wipe`
 rather than writing to the store directly. `_wipe` holds the session lock across

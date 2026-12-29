@@ -184,6 +184,11 @@ def check_pending(
     _timer.start()
 
 
+def on_trial() -> bool:
+    """Report whether this boot reverts the release it runs if it fails."""
+    return _timer is not None and _timer.is_alive()
+
+
 def mark_healthy(instance_dir: Path, repo_dir: Path) -> None:
     """Accept the running release: stop the clock and drop the marker.
 
