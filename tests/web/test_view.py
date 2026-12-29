@@ -110,5 +110,5 @@ def test_a_saved_direct_message_is_a_quiet_mail_row() -> None:
     ]
 
     assert render_transcript(messages) == [
-        {"role": "owner", "text": "hi", "mail": "Message from alpha"}
+        {"role": "owner", "text": "hi", "mail": "web:alpha"}
     ]

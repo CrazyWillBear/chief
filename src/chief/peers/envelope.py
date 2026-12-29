@@ -7,13 +7,13 @@ which id to answer with ``reply_to``. Keep the header shape stable: core skills
 (e.g. relaying a forwarded note back to its sender) key on it.
 """
 
+import re
 import secrets
 import time
 from dataclasses import dataclass
 
 from chief.persistence.models import PeerMessageRow
 from chief.policy import frame_untrusted, unframe_untrusted
-from chief.squads.text import CHIEF, short_name
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,10 @@ def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
     )
 
 
+# The header says a lead speaks for the owner; the chat line drops it.
+SPEAKS_FOR_OWNER = ", which speaks for the owner"
+
+
 def session_label(thread_key: str, lead: bool = False) -> str:
     """Name a session sender for the message header.
 
@@ -71,7 +75,7 @@ def session_label(thread_key: str, lead: bool = False) -> str:
     Returns:
         The header label.
     """
-    speaks = ", which speaks for the owner" if lead else ""
+    speaks = SPEAKS_FOR_OWNER if lead else ""
     return f"session {thread_key}{speaks}"
 
 
@@ -92,35 +96,6 @@ def subagent_label(run_id: str, agent_name: str) -> str:
 OWNER_LABEL = "the owner"
 
 
-def mail_view(rendered: str) -> tuple[str, str] | None:
-    """Name a direct message for its chat: the quiet line above, and its body.
-
-    Args:
-        rendered: What :func:`render` returned, warning or not; any other text
-            (a group chat block) is not mail.
-
-    Returns:
-        ``(line, body)``, or None when the owner sent it (that stays an owner
-        message) or the text is not a message. The line names the sender as the
-        chat says it: a notice from chief, or a message from a session's short
-        name.
-    """
-    if not rendered.startswith("[message "):
-        return None
-    header = rendered.split("\n", 1)[0].removesuffix("]")
-    label = header.split(" from ", 1)[1].split(" re m-", 1)[0]
-    if label == OWNER_LABEL:
-        return None
-    body = body_of(rendered)
-    if body.startswith("[untrusted content "):
-        body = unframe_untrusted(body)
-    if label == CHIEF:
-        return "Notice from chief", body
-    if label.startswith("session "):
-        label = short_name(label.removeprefix("session ").split(",")[0])
-    return f"Message from {label}", body
-
-
 def body_of(rendered: str, untrusted: bool = False) -> str:
     """Read a rendered message's body back, without its header and end lines.
 
@@ -134,6 +109,34 @@ def body_of(rendered: str, untrusted: bool = False) -> str:
     # The last end line is the message's own: a warning follows it.
     body = rendered.split("\n", 1)[1].rsplit("\n[end message ", 1)[0]
     return unframe_untrusted(body) if untrusted else body
+
+
+# The header :func:`render` writes, its reply id only when it is a real one.
+_HEADER = re.compile(r"\[message \S+ from (?P<label>.*?)(?: re m-[0-9a-f]{8})?\]")
+
+
+def mail_view(rendered: str) -> tuple[str, str] | None:
+    """Read a direct message for its chat: who sent it, and its body.
+
+    Args:
+        rendered: What :func:`render` returned, warning or not; any other text
+            (a group chat block) is not mail.
+
+    Returns:
+        ``(sender, body)``, where sender is the sending thread's key, ``chief``
+        for chief's own notices, or a subagent's label. None for the owner's
+        mail, which stays an owner message, and for text that is not a message.
+    """
+    match = _HEADER.fullmatch(rendered.split("\n", 1)[0])
+    if match is None:
+        return None
+    sender = match["label"]
+    if sender == OWNER_LABEL:
+        return None
+    body = body_of(rendered)
+    if body.startswith("[untrusted content "):
+        body = unframe_untrusted(body)
+    return sender.removeprefix("session ").removesuffix(SPEAKS_FOR_OWNER), body
 
 
 def render(

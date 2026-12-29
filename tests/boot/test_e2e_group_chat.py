@@ -324,6 +324,27 @@ async def _expect_quiet_line(page: Page, line: str, text: str) -> None:
     await expect(page.locator("#log")).not_to_contain_text("You:")
 
 
+async def test_a_quiet_line_names_chief_or_the_whole_session(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """chief's notice reads as a notice; a session keeps its whole name."""
+    app, base_url = live
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await expect(page.locator("#conn")).to_have_class("live")
+
+    await page.evaluate(
+        """() => {
+            addOwner({text: "stopped", mail: "chief"});
+            addOwner({text: "hi", mail: "web:Paris, France"});
+        }"""
+    )
+    await expect(page.locator("#log .msg.group summary")).to_have_text(
+        ["Notice from chief", "Message from Paris, France"]
+    )
+
+
 async def test_a_direct_message_is_a_quiet_line_in_the_receivers_chat(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
