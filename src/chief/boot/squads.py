@@ -144,8 +144,8 @@ def build_squads(
         raise ValueError(
             "the squad tool needs the approval-card path, which is not wired"
         )
-    # Every open page reloads its squads on this: a write, or a session deleted
-    # under one, changes what the sidebar shows.
+    # Every open page reloads its squads and chats on this: a write, or a session
+    # made or deleted, changes what the sidebar shows.
     changed = partial(core.hub.broadcast, {"type": "squads"})
     squads = SquadStore(factory, changed)
 
@@ -241,6 +241,7 @@ def build_squads(
     register_squad_post_tool(core.registry, board)
 
     core.manager.set_on_wipe(lambda _: changed())
+    core.manager.set_on_create(changed)
     core.manager.set_on_activity(
         lambda key: seen(key, {"type": "activity", "thread": key})
     )

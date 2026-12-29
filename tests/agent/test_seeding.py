@@ -46,3 +46,13 @@ async def test_an_existing_session_is_left_alone(manager: SessionManager) -> Non
     await manager.set_model("web:a", "web", "opus")
     assert not await create_seeded(manager, ALIASES, "web:a", "web", model="v/other")
     assert disk_settings("web:a") == {"model": "opus"}
+
+
+async def test_new_tells_open_pages_after_the_model_is_set(
+    manager: SessionManager,
+) -> None:
+    seen: list[dict[str, object]] = []
+    manager.set_on_create(lambda: seen.append(disk_settings("web:a")))
+    await create_seeded(manager, ALIASES, "web:a", "web", model="opus", effort="high")
+    await create_seeded(manager, ALIASES, "web:a", "web")  # not new: tells nobody
+    assert seen == [{"model": "opus", "effort": "high"}]
