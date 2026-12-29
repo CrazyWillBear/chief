@@ -189,3 +189,9 @@ async def test_a_forgotten_chat_is_pushed_again_when_it_changes() -> None:
     statuses.forget("web:a")
     await statuses.refresh("web:a")
     assert len(recorder.frames) == 2
+
+
+async def test_a_squad_change_rechecks_each_member_and_pushes_what_changed() -> None:
+    statuses, recorder = _statuses(_board(squads=[_squad(stopped=True)]))
+    await statuses.refresh_members()
+    assert [(f["thread"], f["status"]) for f in recorder.frames] == [(MEMBER, STOPPED)]

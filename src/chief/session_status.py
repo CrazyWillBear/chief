@@ -6,7 +6,7 @@ a page never has to guess it.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -109,9 +109,22 @@ class SessionStatuses:
 
     def changed(self, thread: str) -> None:
         """Re-check a chat from a sync callback; the update runs as a task."""
-        task = asyncio.get_running_loop().create_task(self.refresh(thread))
+        self._spawn(self.refresh(thread))
+
+    def squads_changed(self) -> None:
+        """Re-check every squad member from a sync callback; runs as a task."""
+        self._spawn(self.refresh_members())
+
+    def _spawn(self, update: Coroutine[Any, Any, None]) -> None:
+        task = asyncio.get_running_loop().create_task(update)
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
+
+    async def refresh_members(self) -> None:
+        """Re-check each squad member, pushing the ones whose status changed."""
+        for squad in (await self._read_board()).squads:
+            for member in squad.members:
+                await self.refresh(member)
 
     async def refresh(self, thread: str) -> None:
         """Compute a chat's status now, and push it if it differs from the last."""
