@@ -11,7 +11,15 @@ from chief.agent.restart_gate import TurnTicket
 from chief.session_command import SessionCommand
 from chief.squads.service import SquadService
 from tests.fakes import disk_settings
-from tests.squads.test_service import Told, manager, squads, state, told, woken
+from tests.squads.test_service import (
+    HANDLE,
+    Told,
+    manager,
+    squads,
+    state,
+    told,
+    woken,
+)
 
 __all__ = ["manager", "squads", "told", "woken"]  # fixtures
 
@@ -259,3 +267,39 @@ async def test_only_the_owner_changes_sessions_and_others_may_list(
     assert reply == "error: only the owner can change sessions"
     assert await manager.channel("web:bob") is None
     assert "[web] web:main" in await run(command, "list", sender="peer")
+
+
+@pytest.mark.parametrize("name", ["web:a", "a", HANDLE])
+async def test_the_owner_guards_and_unguards_a_session(
+    command: SessionCommand, manager: SessionManager, name: str
+) -> None:
+    thread = HANDLE if name == HANDLE else "web:a"
+    short = thread.removeprefix("web:")
+    assert await run(command, f"guard {name}") == f"session {short} is guarded"
+    assert await manager._store.shielded(thread)
+    lines = (await run(command, "list")).splitlines()
+    [line] = [line for line in lines if f"] {thread} " in line]
+    assert "(guarded)" in line
+
+    assert await run(command, f"unguard {name}") == f"session {short} is not guarded"
+    assert not await manager._store.shielded(thread)
+
+
+async def test_guarding_is_for_the_owner_and_a_session_that_exists(
+    command: SessionCommand, manager: SessionManager
+) -> None:
+    await run(command, "guard a")
+    refused = "error: only the owner can change sessions"
+    assert await run(command, "unguard a", sender="peer") == refused
+    assert await run(command, "guard b", sender="system") == refused
+    assert await manager._store.shielded("web:a")
+    assert not await manager._store.shielded("web:b")
+    assert await run(command, "guard nobody") == "error: no session called 'nobody'"
+
+
+async def test_the_owner_deletes_a_guarded_session_by_hand(
+    command: SessionCommand, manager: SessionManager
+) -> None:
+    await run(command, "guard a")
+    assert await run(command, "delete a") == "session a deleted"
+    assert await manager.channel("web:a") is None

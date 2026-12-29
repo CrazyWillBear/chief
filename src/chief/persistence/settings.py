@@ -1,5 +1,6 @@
 """Per-thread settings: the columns of a thread's session row."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -33,13 +34,20 @@ def _idle_state(row: SessionRow) -> IdleState:
 class SessionSettings:
     """Reads and writes one thread's settings, one commit per operation."""
 
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        owner_thread: Callable[[str, str], bool] = lambda channel, thread: False,
+    ) -> None:
         """Bind the store to a session factory.
 
         Args:
             session_factory: Opens one database session per operation.
+            owner_thread: Tells from a channel and thread key whether it is the
+                owner's own thread, which starts out guarded.
         """
         self._factory = session_factory
+        self._owner_thread = owner_thread
 
     async def channel(self, thread_key: str) -> str | None:
         """Look up a thread's origin channel, the first device that spoke on it.
@@ -76,6 +84,34 @@ class SessionSettings:
             policy: The override, or None to clear it.
         """
         await self._set_row_value(thread_key, SessionRow.stream_policy, policy)
+
+    async def shielded(self, thread_key: str) -> bool:
+        """Tell whether a thread is guarded: only the owner may delete or clear it.
+
+        Args:
+            thread_key: The thread's key.
+        """
+        return bool(await self._row_value(thread_key, SessionRow.shielded))
+
+    async def set_shielded(self, thread_key: str, shielded: bool) -> None:
+        """Guard or unguard a thread.
+
+        Args:
+            thread_key: The thread's key; a thread with no row is ignored.
+            shielded: Whether it is guarded from now on.
+        """
+        await self._set_row_value(thread_key, SessionRow.shielded, shielded)
+
+    async def shield_owner_threads(self) -> None:
+        """Guard the owner's own threads, except those the owner has unguarded."""
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(SessionRow).where(SessionRow.shielded.is_(None))
+            )
+            for row in rows:
+                if self._owner_thread(row.channel, row.thread_key):
+                    row.shielded = True
+            await db.commit()
 
     async def _row_value[T](
         self, thread_key: str, column: InstrumentedAttribute[T]

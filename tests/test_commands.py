@@ -676,3 +676,30 @@ async def test_bare_model_global_shows_default(
 ) -> None:
     commands, *_ = make_commands(FakeProvider([]), store, make_session_factory(engine))
     assert await commands.run(msg("/model-global")) == "default model: default-model"
+
+
+async def test_the_owner_clears_a_guarded_thread(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    commands, manager, *_ = make_commands(FakeProvider([]), store, factory)
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", [{"role": "user", "content": "hi"}])
+    await manager.set_shielded("cli:t", True)
+    assert await commands.run(msg("/clear")) == "cleared this thread's history"
+    assert await store.load("cli:t") == []
+    assert await store.shielded("cli:t")
+
+
+async def test_prune_skips_guarded_buffers_and_says_how_many(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    commands, manager, *_ = make_commands(FakeProvider([]), store, factory)
+    for name in ("web:scratch", "web:keep", "web:keep-too"):
+        await store.ensure_session(name, "web")
+    for name in ("web:keep", "web:keep-too"):
+        await manager.set_shielded(name, True)
+    assert await commands.run(msg("/prune")) == "pruned 1 web buffer(s), kept 2 guarded"
+    left = {s["thread"] for s in await store.list_sessions()}
+    assert left == {"web:keep", "web:keep-too"}

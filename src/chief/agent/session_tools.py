@@ -7,6 +7,7 @@ from chief.agent.mcp_hide import approve_hide, parse_globs, unmatched_note
 from chief.agent.seeding import create_seeded
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.wipe import ShieldedError
 from chief.gate import AskApproval
 from chief.persistence.session_files import tidy_key
 from chief.policy import StreamPolicy, owner_audience
@@ -126,9 +127,11 @@ def register_session_tools(
         if problem := await _wipe_problem(context, thread_key):
             return problem
         try:
-            deleted = await manager.delete(thread_key)
+            deleted = await manager.delete(thread_key, actor="agent")
         except DeleteRefusedError as refusal:
             return f"error: '{thread_key}' can't be deleted: {refusal}"
+        except ShieldedError as refusal:
+            return f"error: {refusal}"
         if not deleted:
             return busy_error(thread_key)
         return f"session '{thread_key}' deleted"
@@ -142,7 +145,11 @@ def register_session_tools(
             )
         if problem := await _wipe_problem(context, thread_key):
             return problem
-        if not await manager.clear(thread_key):
+        try:
+            cleared = await manager.clear(thread_key, actor="agent")
+        except ShieldedError as refusal:
+            return f"error: {refusal}"
+        if not cleared:
             return busy_error(thread_key)
         return f"session '{thread_key}' cleared"
 

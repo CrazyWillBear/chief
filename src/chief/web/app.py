@@ -147,7 +147,7 @@ def build_web_app(
         if not deletable(thread):
             return PlainTextResponse("this chat can't be deleted", status_code=400)
         try:
-            deleted = await manager.delete(thread)
+            deleted = await manager.delete(thread, actor="owner")
         except DeleteRefusedError as refusal:
             return PlainTextResponse(str(refusal), status_code=409)
         if not deleted:

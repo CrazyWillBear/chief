@@ -43,6 +43,7 @@ class MessageStore(MailStore):
                         thread_key=thread_key,
                         channel=channel,
                         stream_policy=stream_policy,
+                        shielded=self._owner_thread(channel, thread_key) or None,
                     )
                 )
                 await db.commit()
@@ -68,6 +69,7 @@ class MessageStore(MailStore):
                     SessionRow.thread_key,
                     SessionRow.channel,
                     SessionRow.created_at,
+                    SessionRow.shielded,
                     func.count(MessageRow.id),
                     func.max(MessageRow.created_at),
                 )
@@ -80,8 +82,9 @@ class MessageStore(MailStore):
                     "channel": channel,
                     "count": count,
                     "last": (last or created).isoformat(),
+                    "shielded": bool(shielded),
                 }
-                for thread_key, channel, created, count, last in rows
+                for thread_key, channel, created, shielded, count, last in rows
             ]
         sessions.sort(key=lambda item: item["last"], reverse=True)
         return sessions

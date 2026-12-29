@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from functools import partial
 from typing import Protocol
 
 from chief.adapters.base import OWNER, Message
@@ -68,6 +69,8 @@ class SessionCommand:
                 {"squad": True, "model": True, "effort": True, "message": True},
             ),
             "delete": Verb(self._delete, "delete <name>", 1, 1),
+            "guard": Verb(partial(self._shield, True), "guard <name>", 1, 1),
+            "unguard": Verb(partial(self._shield, False), "unguard <name>", 1, 1),
         }
 
     async def handle(self, args: str, message: Message) -> str:
@@ -112,6 +115,7 @@ class SessionCommand:
                         "messages": r["count"],
                         "last": r["last"],
                         "squad": r["thread"] in grouped,
+                        "guarded": r["shielded"],
                     }
                     for r in rows
                 ]
@@ -119,7 +123,11 @@ class SessionCommand:
         if not rows:
             return "no sessions"
         return "\n".join(
-            session_line(r, " (in a squad)" if r["thread"] in grouped else "")
+            session_line(
+                r,
+                (" (in a squad)" if r["thread"] in grouped else "")
+                + (" (guarded)" if r["shielded"] else ""),
+            )
             for r in rows
         )
 
@@ -189,6 +197,15 @@ class SessionCommand:
             return "error: this chat can't be deleted"
         if await self._manager.channel(thread) is None:
             return f"error: no session called '{short_name(thread)}'"
-        if not await self._manager.delete(thread):
+        if not await self._manager.delete(thread, actor="owner"):
             return busy_error(thread)
         return f"session {short_name(thread)} deleted"
+
+    async def _shield(self, shielded: bool, parsed: Parsed, message: Message) -> str:
+        [name] = parsed.words
+        # By its key first: the owner's iMessage thread is guarded too.
+        for thread in (name, WEB_PREFIX + name):
+            if await self._manager.set_shielded(thread, shielded):
+                state = "guarded" if shielded else "not guarded"
+                return f"session {short_name(thread)} is {state}"
+        return f"error: no session called '{short_name(name)}'"
