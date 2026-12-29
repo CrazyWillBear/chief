@@ -7,14 +7,24 @@ from a database created before the change and crash every query against it
 back the safe (nullable) columns so an additive change survives without a reset.
 """
 
+import importlib
+import subprocess
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Connection, inspect, text
+from sqlalchemy import Connection, MetaData, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from chief.persistence.db import init_schema, make_engine, make_session_factory
+from chief.home import code_dir
+from chief.persistence.db import (
+    SchemaDrift,
+    init_schema,
+    make_engine,
+    make_session_factory,
+)
+from chief.persistence.models import Base
 from chief.persistence.store import MessageStore
 
 
@@ -217,4 +227,106 @@ async def test_a_v0_25_0_peer_messages_table_gains_the_squad_key_and_keeps_its_m
     store = MessageStore(make_session_factory(engine))
     [mail] = await store.unread_mail("web:lead")
     assert (mail.text, mail.squad_key) == ("hi", None)
+    await engine.dispose()
+
+
+async def _peer_messages_without_text(tmp_path: Path) -> AsyncEngine:
+    """An engine whose ``peer_messages`` lacks a column no ALTER can add."""
+    engine = make_engine(tmp_path / "old.db")
+    async with engine.begin() as conn:
+        await conn.execute(text("CREATE TABLE peer_messages (id VARCHAR PRIMARY KEY)"))
+    return engine
+
+
+async def test_a_release_on_trial_stops_on_a_column_it_cannot_add(
+    tmp_path: Path,
+) -> None:
+    engine = await _peer_messages_without_text(tmp_path)
+    with pytest.raises(SchemaDrift, match=r"peer_messages\.text"):
+        await init_schema(engine, on_trial=True)
+    await engine.dispose()
+
+
+async def test_an_accepted_release_still_boots_on_a_column_it_cannot_add(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """There is no older release to go back to, so a stop would only be an outage."""
+    engine = await _peer_messages_without_text(tmp_path)
+    await init_schema(engine)
+    assert "peer_messages.text" in caplog.text
+    async with engine.begin() as conn:
+        assert "squad_key" in await conn.run_sync(_columns, "peer_messages")
+    await engine.dispose()
+
+
+def _released_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MetaData:
+    """The tables as the newest release behind this commit declares them."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ("git", *args), cwd=code_dir(), check=True, capture_output=True, text=True
+        ).stdout
+
+    tag = git("describe", "--tags", "--abbrev=0", "--match", "v*").strip()
+    source = tmp_path / "released_models.py"
+    source.write_text(git("show", f"{tag}:src/chief/persistence/models.py"))
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.delitem(sys.modules, source.stem, raising=False)
+    metadata = importlib.import_module(source.stem).Base.metadata
+    assert isinstance(metadata, MetaData)
+    return metadata
+
+
+def _broken_columns(conn: Connection) -> list[str]:
+    """Columns of an upgraded database that the current models cannot use."""
+    broken = []
+    for table in inspect(conn).get_table_names():
+        model = Base.metadata.tables.get(table)
+        if model is None:
+            continue  # a dropped table is never read
+        for column in inspect(conn).get_columns(table):
+            mapped = model.columns.get(column["name"])
+            if mapped is None:
+                usable = column["nullable"]  # else every insert fails
+            else:
+                same_type = str(mapped.type.compile(conn.dialect)) == str(
+                    column["type"]
+                )
+                usable = same_type and (column["nullable"] or not mapped.nullable)
+            if not usable:
+                broken.append(f"{table}.{column['name']}")
+    return broken
+
+
+async def test_a_database_from_the_last_release_works_with_these_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If this fails, make the new column nullable, or keep the old one as it was."""
+    released = _released_metadata(tmp_path, monkeypatch)
+    engine = make_engine(tmp_path / "released.db")
+    async with engine.begin() as conn:
+        await conn.run_sync(released.create_all)
+    await init_schema(engine, on_trial=True)
+    async with engine.begin() as conn:
+        assert await conn.run_sync(_broken_columns) == []
+    await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        pytest.param("old_name VARCHAR NOT NULL", id="renamed or dropped"),
+        pytest.param("delivered_at VARCHAR", id="new type"),
+        pytest.param("reply_to VARCHAR NOT NULL", id="now optional"),
+    ],
+)
+async def test_the_release_check_sees_a_column_the_models_cannot_use(
+    tmp_path: Path, columns: str
+) -> None:
+    engine = make_engine(tmp_path / "old.db")
+    async with engine.begin() as conn:
+        await conn.execute(text(f"CREATE TABLE peer_messages ({columns})"))
+        assert await conn.run_sync(_broken_columns) == [
+            f"peer_messages.{columns.split()[0]}"
+        ]
     await engine.dispose()

@@ -386,16 +386,17 @@ retune or delete the schedule, but clearing the key is what stops it coming back
 
 Cloned packages update separately via `chief-pkg update`, which restarts nothing.
 
-### There are no migrations — new columns are a manual deploy step
+### There are no migrations — boot adds new nullable columns
 
-The schema is created at boot, so an update that adds a column leaves an existing
-`data/state/chief.db` without it, and every read of that table raises `no such column`.
-Run the `ALTER TABLE` by hand at deploy; each such commit says which one in its
-message.
+`init_schema` (`src/chief/persistence/db.py`) creates missing tables and adds missing
+**nullable** columns to `data/state/chief.db`. It never renames, retypes or drops one,
+and a NOT NULL column can't be added to a table that has rows. So a model change to a
+released table may only add nullable columns;
+`tests/persistence/test_persistence_schema.py` checks that against the newest tag.
 
-The cron loop survives this rather than dying silently — a failed tick is logged
-and retried on the next poll — but **schedules stay broken until you run the
-ALTER**, so treat the log line as the alarm it is.
+If a release needs a column boot can't add, its first boot stops and the next one goes
+back to the previous release. On a release already accepted, boot logs an error and
+carries on, since there is nothing to go back to.
 
 ## Package CLI — `chief-pkg`
 

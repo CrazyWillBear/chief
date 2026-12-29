@@ -40,6 +40,7 @@ from chief.gate_store import APPROVED_NAME, load_approved
 from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
+from chief.install.update_guard import on_trial
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.build import photo_stash
 from chief.monitors.service import MonitorService
@@ -129,7 +130,7 @@ async def build_persistence(
         The engine, session factory and message store.
     """
     engine = make_engine(enter_state_dir(config.db_path, (INFLIGHT_FILE,)))
-    await init_schema(engine)
+    await init_schema(engine, on_trial=on_trial())
     factory = make_session_factory(engine)
     return engine, factory, MessageStore(factory)
 
