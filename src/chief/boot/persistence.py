@@ -5,6 +5,7 @@ from functools import partial
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.config import Config
+from chief.install.update_guard import on_trial
 from chief.owner import owner_thread
 from chief.persistence.db import (
     SessionFactory,
@@ -33,7 +34,7 @@ async def build_persistence(
         The engine, session factory and message store.
     """
     engine = make_engine(enter_state_dir(config.db_path, (INFLIGHT_FILE,)))
-    await init_schema(engine)
+    await init_schema(engine, on_trial=on_trial())
     factory = make_session_factory(engine)
     own = partial(owner_thread, owner_handles=config.imessage_owner_handles)
     store = MessageStore(factory, own)

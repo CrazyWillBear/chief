@@ -21,8 +21,6 @@ from chief.install.posture import ACCOUNT_REPORT, UntrustedRecord, chief_account
 from chief.install.service import ServiceManager
 from chief.install.wizard_io import WizardIO
 
-DEFAULT_LAUNCHER = Path.home() / ".local" / "bin" / "chief"
-
 
 def web_url(port: int | None = None) -> str:
     """Build the web UI's local URL.

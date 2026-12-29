@@ -1,9 +1,11 @@
 """The real ``amain`` settles a pending update: healthy keeps it, broken reverts."""
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,7 @@ from chief import entrypoint
 from chief.boot import app as boot_app
 from chief.install import update_guard
 from chief.install.update import update
+from chief.persistence.db import SchemaDrift
 from tests.boot.test_chief_home_boot import _connect, _free_port, _write
 from tests.fakes import FakeProvider
 from tests.install.test_update import SyncSpy, _head, _release, box, upstream
@@ -116,4 +119,32 @@ async def test_a_release_that_cannot_boot_is_reverted_on_the_next_boot(
 
     assert _head(box) == previous
     assert not marker.exists()
+    update_guard.mark_healthy(home, box)  # cancels the first boot's timer
+
+
+async def test_a_release_that_cannot_read_the_old_database_is_reverted(
+    home: Path,
+    box: Path,
+    upstream: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    previous, _ = _switch_to_new_release(box, upstream)
+    db = home / "data/state/chief.db"
+    db.parent.mkdir(parents=True)
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        conn.execute("CREATE TABLE peer_messages (id VARCHAR PRIMARY KEY)")
+
+    def exec_again() -> None:
+        raise _Exec
+
+    monkeypatch.setattr(entrypoint, "code_dir", lambda: box)
+    monkeypatch.setattr(entrypoint, "sync_deps", SyncSpy())
+    monkeypatch.setattr(entrypoint, "restart_daemon", exec_again)
+
+    with pytest.raises(SchemaDrift, match=r"peer_messages\.text"):
+        await entrypoint.amain()
+    with pytest.raises(_Exec):
+        await entrypoint.amain()
+
+    assert _head(box) == previous
     update_guard.mark_healthy(home, box)  # cancels the first boot's timer

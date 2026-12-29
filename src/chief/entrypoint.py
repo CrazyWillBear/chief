@@ -8,6 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+# Only what the update check needs, and nothing that imports the rest of chief: an
+# import error here ends the boot before a broken release can be reverted
+# (tests/test_early_boot.py).
 from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
 from chief.home import code_dir, enter_home, seed_instance
@@ -20,17 +23,15 @@ from chief.install.update_guard import (
 )
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
 from chief.jsonlog import JsonFormatter
-from chief.peers.envelope import PeerMessage, new_id
 from chief.persistence.state_dir import adopt_old_records
 from chief.restart.controller import restart_daemon
 from chief.restart.inflight import INFLIGHT_FILE
 from chief.restart.notice import take_restart_notice
-from chief.restart.resume import Resume, resume_interrupted, resume_plan
-from chief.subagents.notices import take_notices
 
 if TYPE_CHECKING:  # the runtime import is lazy, inside amain.
     from chief.config import Config
     from chief.daemon import App
+    from chief.restart.resume import Resume
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,9 @@ async def deliver_subagent_notices(app: "App", data_dir: Path) -> None:
         app: The running daemon, whose peer router delivers the notices.
         data_dir: Directory the dead subagents' notices were left in.
     """
+    from chief.peers.envelope import PeerMessage, new_id
+    from chief.subagents.notices import take_notices
+
     if app.peers is None:
         return
     for notice in take_notices(data_dir):
@@ -87,7 +91,7 @@ async def deliver_subagent_notices(app: "App", data_dir: Path) -> None:
 
 
 async def resume_messages(
-    app: "App", plan: dict[str, list[Resume]]
+    app: "App", plan: "dict[str, list[Resume]]"
 ) -> list[asyncio.Task[None]]:
     """Answer what the last process died holding, then wake sessions with mail.
 
@@ -98,6 +102,8 @@ async def resume_messages(
     Returns:
         The resume tasks; the caller must keep them referenced.
     """
+    from chief.restart.resume import resume_interrupted
+
     resuming = (
         resume_interrupted(app.dispatcher, app.inflight, plan) if app.inflight else []
     )
@@ -212,6 +218,7 @@ async def amain() -> None:
         from chief.boot.app import build_app
         from chief.config import load_config
         from chief.registry_apply import INSTALLED_REGISTRY, load_installed
+        from chief.restart.resume import resume_plan
 
         # Core's skills and classifiers, and each bundled package's classifiers:
         # missing ones, and stale unedited ones. ``kept`` lists the edited ones,
