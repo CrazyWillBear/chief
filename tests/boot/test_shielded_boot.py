@@ -35,7 +35,7 @@ async def test_a_restart_guards_an_old_main_but_keeps_the_owners_choice(
     app, streams = await boot(config, FakeProvider([]))
     try:
         async with app.store._factory() as db:  # as an older release left it
-            await db.execute(update(SessionRow).values(shielded=None))
+            await db.execute(update(SessionRow).values(shielded=None, verified=None))
             await db.commit()
         assert not await app.store.shielded("web:main")
     finally:
@@ -44,8 +44,15 @@ async def test_a_restart_guards_an_old_main_but_keeps_the_owners_choice(
     app, streams = await boot(config, FakeProvider([]))
     try:
         assert await app.store.shielded("web:main")
+        # Verified by the upgrade, so it stays guarded until the owner unverifies it.
         reply = await on_web(app, "/session unguard main", "web:main")
-        assert reply == "session main is not guarded"
+        assert reply == "error: a verified session stays guarded"
+        assert await on_web(app, "/session unverify main", "web:main") == (
+            "session main is not verified"
+        )
+        assert await on_web(app, "/session unguard main", "web:main") == (
+            "session main is not guarded"
+        )
     finally:
         await shutdown(app, streams)
 
