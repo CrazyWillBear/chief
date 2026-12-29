@@ -24,14 +24,14 @@ from tests.fakes import FakeProvider, text_turn, tool_turn, typesafe_stub
 JUDGE = "approval-model"
 CHECKS = ("outsider", "leak", "spend", "destroy", "publish", "safety", "forbidden")
 LEAK = "leak: sends private data somewhere the owner did not ask for"
-LEAD_STORING = ("\nsend_msg(", "\nsquad(", "\nsquad_post(", "\nsquad_task(")
+LEAD_STORING = ("\nsend_msg(", "\nsquad(", "\ngroup_chat(", "\nsquad_task(")
 SPEND = "spend: spends or trades money the owner did not ask about"
 
 
 class Cockpit:
     """A web thread with auto mode on, and the scores TypeSafe answers with."""
 
-    # Pass the leader's sends and board writes, so a test's scores reach its members.
+    # Pass the leader's sends and group posts, so a test's scores reach its members.
     lead_passes = False
 
     def __init__(self, tmp_path: Path, provider: FakeProvider) -> None:

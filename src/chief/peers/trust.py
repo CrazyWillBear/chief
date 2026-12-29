@@ -1,6 +1,7 @@
 """How far a message between sessions is trusted: the card rule and its label."""
 
 from chief.adapters.base import LEAD, PEER, SYSTEM
+from chief.agent.reply_reminder import GROUP_CHAT
 from chief.agent.squad_link import SquadLink
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
@@ -10,7 +11,7 @@ from chief.tools import ToolContext
 SUBAGENT_PREFIX = "sub:"
 # Calls that can store a message as the leader's words. They are allowed outright
 # unless the judge decides a call that stores one (see ``stores_as_lead``).
-LEAD_CAPABLE_TOOLS = frozenset({"squad", "squad_task", "squad_post"})
+LEAD_CAPABLE_TOOLS = frozenset({"squad", "squad_task", GROUP_CHAT})
 
 
 async def _reaches_only_owner(
@@ -87,7 +88,7 @@ def as_result(label: str) -> str:
 
 
 async def _speaks_as_lead(store: MessageStore, squads: SquadLink, sender: str) -> bool:
-    """Report whether a board post by ``sender`` is stored as the leader's words.
+    """Report whether a group chat post by ``sender`` is stored as the leader's words.
 
     A post takes its label from its author and reader (see ``label_for``): it is
     ``LEAD`` from a verified session, a leader, or a proxy for a session.
@@ -119,7 +120,7 @@ async def stores_as_lead(
         True for a message to a session the caller labels ``LEAD`` (see
         :func:`label_for`); a squad join with a first message; a squad task
         create or update that sets its name or description, which is the text
-        of its leader-labelled go mail; and a squad post with text from a
+        of its leader-labelled go mail; and a group chat post with text from a
         verified session, a leader or a proxy. A subagent's brief is not a stored
         message, so it is False.
     """
@@ -135,6 +136,6 @@ async def stores_as_lead(
     if call.name == "squad_task":
         sets_text = "name" in args or "description" in args
         return args.get("action") in ("create", "update") and sets_text
-    if call.name == "squad_post":
+    if call.name == GROUP_CHAT:
         return bool(args.get("text")) and await _speaks_as_lead(store, squads, sender)
     return False

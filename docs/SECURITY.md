@@ -52,8 +52,8 @@ A leader's post in the group chat is `lead` only for the members it mentions
   Exactly these calls are judged: a `send_msg` its sender labels `lead` (a verified session,
   a leader to its member, or a proxy to a session it speaks for); `squad` `create` or `add`
   with a `message`; `squad_task` `create` or `update` that sets a `name` or `description`,
-  which is the text of its leader-labelled go mail; and `squad_post` with `text` from a
-  verified session, a leader or a proxy. Not judged: a board read, a task's `finish` or
+  which is the text of its leader-labelled go mail; and `group_chat` with `text` from a
+  verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
   brief to a `sub:` subagent. A tripped call of a leader or verified session cards the
   owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
