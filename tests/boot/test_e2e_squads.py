@@ -610,6 +610,26 @@ async def test_a_proxy_chosen_while_another_is_saving_is_kept(
     await expect(through).to_have_value("web:alpha")
 
 
+async def test_a_stored_proxy_that_is_no_longer_a_choice_is_not_shown_as_none(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:beta")
+    # As after the owner's iMessage handle has changed.
+    await app.store.ensure_session("imessage:+15550001111", "imessage")
+    await _squads(app).set_proxy("web:beta", "imessage:+15550001111")
+    page = await signed_in(browser, base_url)
+    await _row(page, "beta").locator(".open").click()
+    await page.locator("#policy-btn").click()
+    through = page.locator("#proxy")
+    await expect(through).to_be_visible()
+    await expect(through).to_have_js_property("selectedIndex", -1)
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        await through.select_option(label="This chat")
+    await expect(through).to_have_js_property("selectedIndex", 0)
+    assert await _squads(app).proxies() == {}
+
+
 async def test_a_temporary_session_needs_a_job_and_then_shows_as_finished(
     live: tuple[App, str], browser: Browser
 ) -> None:

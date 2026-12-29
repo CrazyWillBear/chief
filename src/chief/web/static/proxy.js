@@ -12,10 +12,11 @@ async function fillProxy(tk, select, row, stillWanted){
   if (!p || !stillWanted()) return false;
   const [chosen] = select.selectedOptions, proxy = p.proxy || "";
   const unsaved = select.dataset.thread === tk && chosen && !chosen.defaultSelected;
-  const option = (label, key) => new Option(label, key, key === proxy, key === proxy);
+  const option = (label, key) => new Option(label, key, key === proxy);
   select.replaceChildren(option("This chat", ""),
     ...p.choices.map((key) => option(threadTitle(key), key)));
-  if (unsaved && p.choices.concat("").includes(chosen.value)) select.value = chosen.value;
+  const keep = unsaved && p.choices.concat("").includes(chosen.value);
+  select.value = keep ? chosen.value : proxy;  /* blank if it's no longer a choice */
   select.dataset.thread = tk;
   row.hidden = !p.choices.length;  /* a member, say, can't have one */
   return true;
