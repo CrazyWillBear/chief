@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
+from chief.agent.activity import Activity, read_activity
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import (
@@ -236,10 +237,12 @@ class Session:
         # The tool the running call is in, for the squad view; None between calls.
         self.current_tool: str | None = None
         # Wall-clock stamps the quiet check reads (#475): when output last arrived,
-        # when a non-talk tool last ran, and whether the owner typed the turn.
+        # when work last began (a turn, or a non-talk tool), whether the owner typed
+        # the turn, and whether one is running now.
         self._seen_at: float | None = None
         self._worked_at: float | None = None
         self._owner_opened = False
+        self._running = False
         self._budget = budget
         self._downgrade_model = downgrade_model
         self._compactor = compactor
@@ -546,7 +549,8 @@ class Session:
             self._inbox.open(on_mail)
             try:
                 self._on_activity()
-                self._stamp()
+                self._running = True
+                self._stamp(work=True)
                 if on_begin is not None:
                     await on_begin()
                 messages = opening()
@@ -572,6 +576,7 @@ class Session:
                     woken_by,
                 )
             finally:
+                self._running = False
                 self.current_tool = None
                 try:
                     self._inbox.close()
@@ -613,7 +618,7 @@ class Session:
         is_group: bool | None,
         woken_by: frozenset[str],
     ) -> TurnResult:
-        # Mail the owner sent is a leader's or peer's word, not the owner typing.
+        # Mail from the owner is delivered as mail, so it is not the owner typing.
         self._owner_opened = sender == "owner" and not any(  # adapters.base.OWNER
             MAIL_ID_KEY in message for message in opening
         )
@@ -786,31 +791,30 @@ class Session:
         return streamed
 
     def _stamp(self, work: bool = False) -> None:
-        """Note that output arrived, and with ``work`` that a non-talk tool ran."""
+        """Note that output arrived; with ``work``, also that work began."""
         now = time.time()
         self._seen_at = now
         if work:
             self._worked_at = now
 
-    async def activity(self) -> tuple[float | None, float | None]:
-        """Find when output last arrived and work last ran, as epoch seconds.
+    async def activity(self) -> Activity:
+        """Read how this thread has been going; see :class:`Activity`.
 
         Before this process has stamped anything, as after a restart, the
-        thread's newest transcript message stands in for both. A notice due
-        before the restart is then still owed, and one already sent is not owed
-        again, because the leader's heard-from record outlives the restart.
+        transcript says it instead.
 
         Returns:
-            The output time and the work time; each None when there is none.
+            The thread's activity.
         """
         if self._seen_at is None:
-            last = await self._store.last_message_at(self.thread_key)
-            return last, last
-        return self._seen_at, self._worked_at
-
-    def opened_by_owner_text(self) -> bool:
-        """Tell whether the owner typed the message that opened the latest turn."""
-        return self._owner_opened
+            return await read_activity(self._store, self.thread_key)
+        return Activity(
+            seen=self._seen_at,
+            worked=self._worked_at,
+            typed=self._owner_opened,
+            running=self._running,
+            tool=self.current_tool,
+        )
 
     async def _settle_sampling(self, result: TurnResult) -> TurnResult:
         """Drop a thread level the provider refused; tell the owner what changed."""

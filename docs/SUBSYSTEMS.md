@@ -861,13 +861,17 @@ answered, `subagents still running`. It is not the final report, which is `finis
 **A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
 member once a minute. A member is quiet when no output has arrived for
 `squads.quiet_minutes` (default 10; `0` is off). Output is any streamed text or
-reasoning, or a tool result arriving; the stamps live in memory on the session, with
-the newest transcript row as the fallback after a restart. A quiet member running a tool
-or waiting on the model, or stopped after work its leader never heard of, gets one
-notice from `"<member> (quiet)"`, naming what it does and any held call or approval. It
-is sent once per quiet spell: the next one waits until the member outputs again. It is
-not sent for a turn the owner typed to the member, for a member of a stopped squad, or
-for a member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`).
+reasoning, or a tool result arriving. A live session keeps its own stamps (`Session.activity`);
+a member with no live session, as after a restart, is read from its transcript
+(`agent/activity.py`), and no session is loaded just to look. Work is the start of
+its last turn or its last tool call other than a talk call. A quiet member is reported
+when it has not told its leader since that work: it runs a tool or waits on the model
+(so it gets a notice naming that), or it stopped without a word. A turn not yet begun
+(waiting for a free member slot) is not quiet. The notice comes from `"<member> (quiet)"`,
+names what it does and any call or approval the leader was not already told of. It is
+sent once per quiet spell: the next one waits until the member acts again. It is not
+sent for a turn the owner typed to the member, for a member of a stopped squad, or for
+a member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`).
 
 **The owner can type to members, and a squad's edge is closed.** `SquadView`
 (`view.py`) answers both questions from the stored rows, and everything outside

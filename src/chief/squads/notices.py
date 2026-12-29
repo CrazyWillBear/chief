@@ -6,10 +6,10 @@ the member owes it (see ``MessageStore.owes_report``), and never while the
 member's stop is only a pause: an outcome is queued, mail is unread, or work is
 still open (the notice then says what it waits on, and the final one follows).
 
-A quiet notice (``QuietNotices``) covers a member that is neither stopped nor
-output: it runs a tool or waits on the model with nothing arriving, or it stopped
-after work the leader never heard of. Nothing is sent while the member's squad is
-stopped. Both kinds send nothing while the squad is stopped.
+A quiet notice (``QuietNotices``) covers a member that goes silent mid-work: it
+runs a tool or waits on the model with nothing arriving, or it stopped after work
+its leader never heard of. A quiet notice is never sent for a member of a stopped
+squad.
 """
 
 import logging
@@ -17,7 +17,9 @@ import time
 from collections.abc import Callable, Sequence
 
 from chief.adapters.base import OWNER, PEER
+from chief.agent.activity import Activity, read_activity
 from chief.agent.manager import SessionManager
+from chief.agent.session import Session
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
 from chief.peers.envelope import PeerMessage, new_id, render
@@ -122,8 +124,8 @@ class QuietNotices(Periodic):
     it is running a tool or waiting on the model, or it stopped after work the
     leader never heard of. The notice is sent once per quiet spell: the next one
     waits until the member acts again. Nothing is sent for a member of a stopped
-    squad, for a turn the owner typed to it, or when the leader already knows of
-    the member's held call or approval.
+    squad, for a turn the owner typed to it, for a turn not yet begun, or when the
+    leader was already told of a call the member waits on.
     """
 
     def __init__(
@@ -167,47 +169,58 @@ class QuietNotices(Periodic):
                 await self._check(squad, member, now)
 
     async def _check(self, squad: Squad, member: str, now: float) -> None:
-        session = self._manager.peek(member)
-        if session is None or session.opened_by_owner_text():
-            return
         if await self._manager.stopped(member):
             return
-        seen, worked = await session.activity()
-        if (
-            seen is None
-            or not self._quiet_seconds <= now - seen <= QUIET_CUTOFF_SECONDS
-        ):
+        session = self._manager.peek(member)
+        if session is None:
+            # Nothing live: a session is not loaded just to look, so judge the
+            # transcript, and only for a member due a notice.
+            newest = await self._store.last_message_at(member)
+            if newest is None or not self._due(newest, now):
+                return
+        activity = await self._activity(member, session)
+        if activity.seen is None or activity.typed or not self._due(activity.seen, now):
+            return
+        # A turn still waiting for a free member slot has not begun.
+        if session is not None and session.busy and not activity.running:
             return
         heard = await self._store.heard_from(member, squad.leader)
-        cards = self._cards(member)
-        # The leader already knows of this member's held call or approval.
-        if any(card.held or card.shown_in != member for card in cards):
+        if activity.worked is None or (heard is not None and heard >= activity.worked):
             return
-        if session.busy:
-            if heard is not None and heard >= seen:
-                return
+        cards = self._cards(member)
+        # The leader was told of a call this member waits on; it knows.
+        if any(card.told_leader is not None for card in cards):
+            return
+        if activity.running:
             doing = (
-                f"running {session.current_tool}"
-                if session.current_tool
-                else "waiting on the model"
+                f"running {activity.tool}" if activity.tool else "waiting on the model"
             )
         else:
-            if worked is None or (heard is not None and heard >= worked):
-                return
             doing = "stopped without a word after its last work"
         extra = card_items(cards)
         if self._has_subagents(member):
             extra.append("subagents still running")
         reason = "; ".join([doing, *extra])
         # Re-read before sending: a member that output just now is not quiet.
-        if await session.activity() != (seen, worked):
+        if await self._activity(member, session) != activity:
             return
-        minutes = int((now - seen) // 60)
+        minutes = int((now - activity.seen) // 60)
+        unit = "minute" if minutes == 1 else "minutes"
         body = (
-            f"Member {member} has been quiet for {minutes} minutes: {reason}.\n"
+            f"Member {member} has been quiet for {minutes} {unit}: {reason}.\n"
             "(Automatic notice. Nothing more is sent until it acts again.)"
         )
         await send_notice(self._router, self._manager, squad, f"{member} (quiet)", body)
+
+    def _due(self, seen: float, now: float) -> bool:
+        """Tell whether output last at ``seen`` leaves a member due a notice."""
+        return self._quiet_seconds <= now - seen <= QUIET_CUTOFF_SECONDS
+
+    async def _activity(self, member: str, session: Session | None) -> Activity:
+        """Read a member's activity from its live session, else its transcript."""
+        if session is None:
+            return await read_activity(self._store, member)
+        return await session.activity()
 
 
 async def send_notice(

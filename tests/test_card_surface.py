@@ -170,6 +170,7 @@ async def test_a_held_call_reaches_the_leader_agent_and_not_the_owner(rig: Rig) 
     [(channel, thread, text)] = rig.told
     assert (channel, thread) == ("web", "web:lead")
     assert "#1" in text and "web:a" in text and "why: leak" in text
+    assert card.told_leader == "web:lead"
 
     await rig.cards.refresh()
     assert len(rig.told) == 1 and drain(lead) == []
@@ -279,6 +280,7 @@ async def test_a_new_leader_hears_of_a_held_call_once(rig: Rig) -> None:
     await rig.cards.refresh()
     assert [thread for _, thread, _ in rig.told] == ["web:lead", "web:b"]
     assert card.held
+    assert card.told_leader == "web:b"
 
 
 async def test_the_leader_is_told_when_a_held_call_lapses(

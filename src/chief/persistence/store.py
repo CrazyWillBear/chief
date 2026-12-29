@@ -245,6 +245,29 @@ class MessageStore(MailStore):
         # SQLite drops the zone; the column holds UTC.
         return None if last is None else last.replace(tzinfo=UTC).timestamp()
 
+    async def timed_messages(
+        self, thread_key: str
+    ) -> list[tuple[float, dict[str, Any]]]:
+        """Reload a thread's transcript with when each message was written.
+
+        Args:
+            thread_key: The thread's key.
+
+        Returns:
+            Epoch seconds and the wire message, oldest first.
+        """
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(MessageRow)
+                .where(MessageRow.thread_key == thread_key)
+                .order_by(MessageRow.id)
+            )
+            # SQLite drops the zone; the column holds UTC.
+            return [
+                (row.created_at.replace(tzinfo=UTC).timestamp(), dict(row.message))
+                for row in rows
+            ]
+
     async def load(self, thread_key: str) -> list[dict[str, Any]]:
         """Reload a thread's transcript in insertion order.
 

@@ -4,12 +4,13 @@ import asyncio
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import OWNER, SYSTEM, Message
+from chief.agent.activity import Activity
 from chief.agent.manager import SessionManager
 from chief.approvals import Card
 from chief.peers.envelope import PeerMessage, mail_row, new_id
@@ -18,12 +19,14 @@ from chief.persistence.db import make_session_factory
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
+from chief.provider.base import SENDER_KEY
+from chief.provider.images import MAIL_ID_KEY
 from chief.squads.notices import QUIET_CUTOFF_SECONDS, QuietNotices
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks
 from tests.squads.test_board import LEAD, A
 from tests.squads.test_service import manager
-from tests.squads.test_squad_cards import web_squad
+from tests.squads.test_squad_cards import carding, cards, member_wakes, web_squad
 
 __all__ = ["manager"]
 
@@ -35,21 +38,29 @@ QUIET = 10 * MIN
 class FakeSession:
     """A member's live session, as its quiet check reads it."""
 
-    busy: bool = False
+    running: bool = False  # a turn is in progress
+    waiting: bool = False  # a turn holds the member but has not begun
     current_tool: str | None = None
     seen: float | None = None
     worked: float | None = None
     typed: bool = False
-    # Answers for the next reads, in order; after them, ``seen`` and ``worked``.
-    reads: list[tuple[float | None, float | None]] = field(default_factory=list)
+    # Answers for the next reads, in order; after them, the fields above.
+    reads: list[Activity] = field(default_factory=list)
 
-    def opened_by_owner_text(self) -> bool:
-        return self.typed
+    @property
+    def busy(self) -> bool:
+        return self.running or self.waiting
 
-    async def activity(self) -> tuple[float | None, float | None]:
+    async def activity(self) -> Activity:
         if self.reads:
             return self.reads.pop(0)
-        return self.seen, self.worked
+        return Activity(
+            seen=self.seen,
+            worked=self.worked,
+            typed=self.typed,
+            running=self.running,
+            tool=self.current_tool,
+        )
 
 
 class Outbox:
@@ -134,19 +145,38 @@ def scene(
     return Scene(now, session, cards, subagents, outbox, notices, clock, store)
 
 
-def _card(thread: str, card_id: int, shown_in: str, *, held: bool = False) -> Card:
+def _card(thread: str, card_id: int, *, told: bool = False, held: bool = False) -> Card:
     card = Card(card_id, thread, "run it?", asyncio.get_running_loop().create_future())
-    card.shown_in = shown_in
     card.notice = "rm -rf" if held else ""
+    card.told_leader = LEAD if told else None
     return card
+
+
+def _mail_opener(sender: str) -> dict[str, Any]:
+    """A turn a member opens on mail another session sent it."""
+    return {"role": "user", "content": "go", SENDER_KEY: sender, MAIL_ID_KEY: "m"}
+
+
+def _calls(name: str) -> dict[str, Any]:
+    """An assistant message asking for one tool call, then its result follows."""
+    call = {
+        "id": "c",
+        "type": "function",
+        "function": {"name": name, "arguments": "{}"},
+    }
+    return {"role": "assistant", "content": "", "tool_calls": [call]}
+
+
+TOOL_RESULT = {"role": "tool", "tool_call_id": "c", "content": "ok"}
+CLOSING = {"role": "assistant", "content": "done"}
 
 
 async def test_a_member_quiet_in_a_tool_call_gets_one_notice_naming_it(
     scene: Scene,
 ) -> None:
-    scene.session.busy = True
+    scene.session.running = True
     scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.tick()
     [sent] = scene.outbox.sent
     assert (sent.sender, sent.to) == (f"{A} (quiet)", LEAD)
@@ -158,17 +188,17 @@ async def test_a_member_quiet_in_a_tool_call_gets_one_notice_naming_it(
 async def test_a_member_quiet_while_the_model_thinks_names_the_model(
     scene: Scene,
 ) -> None:
-    scene.session.busy = True
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.running = True
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.tick()
     [sent] = scene.outbox.sent
     assert "has been quiet for 11 minutes: waiting on the model." in sent.text
 
 
 async def test_a_member_still_producing_output_gets_no_notice(scene: Scene) -> None:
-    scene.session.busy = True
+    scene.session.running = True
     scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 1 * MIN
+    scene.session.seen = scene.session.worked = scene.now - 1 * MIN
     await scene.tick()
     assert scene.outbox.sent == []
 
@@ -176,8 +206,8 @@ async def test_a_member_still_producing_output_gets_no_notice(scene: Scene) -> N
 async def test_a_leader_told_since_the_last_output_gets_no_notice(
     scene: Scene,
 ) -> None:
-    scene.session.busy = True
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.running = True
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.mail(A, LEAD, scene.now - 5 * MIN)
     await scene.tick()
     assert scene.outbox.sent == []
@@ -186,11 +216,12 @@ async def test_a_leader_told_since_the_last_output_gets_no_notice(
 async def test_a_member_that_acts_again_and_goes_quiet_is_reported_again(
     scene: Scene,
 ) -> None:
-    scene.session.busy = True
+    scene.session.running = True
     scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.tick()
-    scene.session.seen = scene.now + 1 * MIN  # it output again after the notice
+    # It output and worked again after the notice.
+    scene.session.seen = scene.session.worked = scene.now + 1 * MIN
     await scene.tick(after=12 * MIN)
     assert len(scene.outbox.sent) == 2
 
@@ -202,9 +233,9 @@ async def test_a_stopped_squad_gets_no_notice(
         return True
 
     monkeypatch.setattr(manager, "stopped", stopped)
-    scene.session.busy = True
+    scene.session.running = True
     scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.tick()
     assert scene.outbox.sent == []
 
@@ -220,7 +251,8 @@ async def test_a_member_stopped_after_work_with_no_word_gets_one_notice(
 
 
 async def test_reports_then_a_closing_line_gets_no_notice(scene: Scene) -> None:
-    await scene.mail(A, LEAD, scene.now - 12 * MIN)  # the report, made earlier
+    scene.session.worked = scene.now - 13 * MIN  # the turn began here
+    await scene.mail(A, LEAD, scene.now - 12 * MIN)  # the report, in the turn
     scene.session.seen = scene.now - 11 * MIN  # the closing line; no tool ran
     await scene.tick()
     assert scene.outbox.sent == []
@@ -238,7 +270,7 @@ async def test_reports_then_more_commands_and_a_stop_gets_one_notice(
 
 async def test_an_action_older_than_the_cutoff_is_ignored(scene: Scene) -> None:
     old = scene.now - QUIET_CUTOFF_SECONDS - MIN
-    scene.session.busy = True
+    scene.session.running = True
     scene.session.current_tool = "shell"
     scene.session.seen = old
     scene.session.worked = old
@@ -249,39 +281,41 @@ async def test_an_action_older_than_the_cutoff_is_ignored(scene: Scene) -> None:
 async def test_a_turn_opened_by_the_owners_typed_text_gets_no_notice(
     scene: Scene,
 ) -> None:
-    scene.session.busy = True
+    scene.session.running = True
     scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     scene.session.typed = True
     await scene.tick()
     assert scene.outbox.sent == []
 
 
-async def test_a_held_call_is_not_repeated_to_its_leader(scene: Scene) -> None:
-    scene.cards.append(_card(A, 1, A, held=True))
-    scene.session.busy = True
-    scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 11 * MIN
-    await scene.tick()
-    assert scene.outbox.sent == []
-
-
-async def test_an_approval_the_leader_already_has_is_not_repeated(
+async def test_a_held_call_the_leader_was_told_of_is_not_repeated(
     scene: Scene,
 ) -> None:
-    scene.cards.append(_card(A, 1, LEAD))
-    scene.session.busy = True
+    scene.cards.append(_card(A, 1, told=True, held=True))
+    scene.session.running = True
     scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.tick()
     assert scene.outbox.sent == []
 
 
-async def test_an_approval_only_the_owner_sees_is_named(scene: Scene) -> None:
-    scene.cards.append(_card(A, 1, A))
-    scene.session.busy = True
+async def test_an_approval_the_leader_was_told_of_is_not_repeated(
+    scene: Scene,
+) -> None:
+    scene.cards.append(_card(A, 1, told=True))
+    scene.session.running = True
     scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    await scene.tick()
+    assert scene.outbox.sent == []
+
+
+async def test_an_approval_the_leader_was_not_told_of_is_named(scene: Scene) -> None:
+    scene.cards.append(_card(A, 1))
+    scene.session.running = True
+    scene.session.current_tool = "shell"
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.tick()
     [sent] = scene.outbox.sent
     assert "running shell; waiting for approval #1." in sent.text
@@ -289,22 +323,31 @@ async def test_an_approval_only_the_owner_sees_is_named(scene: Scene) -> None:
 
 async def test_running_subagents_are_named_in_the_notice(scene: Scene) -> None:
     scene.subagents.add(A)
-    scene.session.busy = True
+    scene.session.running = True
     scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.tick()
     [sent] = scene.outbox.sent
     assert "running shell; subagents still running." in sent.text
 
 
+async def test_a_turn_still_waiting_for_a_free_slot_gets_no_notice(
+    scene: Scene,
+) -> None:
+    # Its stamps are from the member's previous turn, long past.
+    scene.session.waiting = True
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    await scene.tick()
+    assert scene.outbox.sent == []
+
+
 async def test_an_output_seen_just_before_sending_cancels_the_notice(
     scene: Scene,
 ) -> None:
-    scene.session.busy = True
-    scene.session.current_tool = "shell"
+    quiet = Activity(scene.now - 11 * MIN, scene.now - 11 * MIN, running=True)
     scene.session.reads = [
-        (scene.now - 11 * MIN, None),  # the check
-        (scene.now, None),  # the re-read just before sending: it output again
+        quiet,  # the check
+        Activity(scene.now, scene.now - 11 * MIN, running=True),  # it output again
     ]
     await scene.tick()
     assert scene.outbox.sent == []
@@ -313,9 +356,9 @@ async def test_an_output_seen_just_before_sending_cancels_the_notice(
 async def test_a_quiet_notice_leaves_the_stop_notice_owed(scene: Scene) -> None:
     # The leader's task was read after the member joined the squad.
     await scene.mail(LEAD, A, time.time())
-    scene.session.busy = True
+    scene.session.running = True
     scene.session.current_tool = "shell"
-    scene.session.seen = scene.now - 11 * MIN
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
     await scene.tick()
     [sent] = scene.outbox.sent
     assert sent.sender == f"{A} (quiet)"
@@ -347,9 +390,9 @@ async def test_the_owners_typed_turn_is_stamped_and_is_not_work(
         session = await app.dispatcher._manager.get_or_create(A, "web")
         await app.dispatcher.handle(Message("web", OWNER, A, "OWNER-TYPED"))
         await ticks.wait(A)
-        seen, worked = await session.activity()
-        assert seen is not None and worked is None
-        assert session.opened_by_owner_text()
+        activity = await session.activity()
+        assert activity.seen is not None and activity.worked is not None
+        assert activity.typed
 
 
 async def test_a_turn_with_a_tool_call_is_stamped_as_work(
@@ -364,16 +407,76 @@ async def test_a_turn_with_a_tool_call_is_stamped_as_work(
         session = await app.dispatcher._manager.get_or_create(A, "web")
         await app.dispatcher.handle(Message("web", SYSTEM, A, "LEAD-GO"))
         await ticks.wait(A)
-        _, worked = await session.activity()
-        assert worked is not None
-        assert not session.opened_by_owner_text()
+        activity = await session.activity()
+        assert activity.worked is not None and not activity.typed
 
 
-async def test_after_a_restart_the_newest_message_stands_in_for_output(
-    manager: SessionManager, store: MessageStore
+async def test_a_real_card_from_the_gate_is_asked_not_held_and_untold(
+    tmp_path: Path, sock_path: Path
 ) -> None:
-    await store.append(A, [{"role": "user", "content": "work on it"}])
-    session = await manager.get_or_create(A, "web")
-    seen, worked = await session.activity()
-    assert seen is not None and seen == worked
-    assert abs(seen - time.time()) < 60
+    # With a leader present the card is shown in the leader's chat, not held,
+    # and the leader is not told of it: a quiet member waiting on it is named.
+    async with web_squad(tmp_path, sock_path, carding()) as (app, _client):
+        await member_wakes(app)
+        [card] = cards(app)
+        assert not card.held and card.told_leader is None
+        assert card.shown_in == LEAD
+
+
+# After a restart no session is loaded: the transcript is all there is to read.
+
+
+@pytest.fixture
+def restarted(
+    scene: Scene, manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> Scene:
+    monkeypatch.setattr(manager, "peek", lambda thread: None)
+    return scene
+
+
+async def test_after_a_restart_a_quiet_member_is_reported_once(
+    restarted: Scene,
+) -> None:
+    await restarted.store.append(A, [_mail_opener(LEAD), _calls("shell"), TOOL_RESULT])
+    await restarted.tick(after=11 * MIN)
+    [sent] = restarted.outbox.sent
+    assert "stopped without a word after its last work." in sent.text
+    await restarted.tick(after=12 * MIN)
+    assert len(restarted.outbox.sent) == 1
+
+
+async def test_after_a_restart_reports_then_a_closing_line_get_no_notice(
+    restarted: Scene,
+) -> None:
+    await restarted.store.append(
+        A, [_mail_opener(LEAD), _calls("send_msg"), TOOL_RESULT, CLOSING]
+    )
+    await restarted.mail(A, LEAD, time.time())
+    await restarted.tick(after=11 * MIN)
+    assert restarted.outbox.sent == []
+
+
+async def test_after_a_restart_a_turn_the_owner_typed_gets_no_notice(
+    restarted: Scene,
+) -> None:
+    opener = {"role": "user", "content": "hi", SENDER_KEY: OWNER}
+    await restarted.store.append(A, [opener, _calls("shell"), TOOL_RESULT])
+    await restarted.tick(after=11 * MIN)
+    assert restarted.outbox.sent == []
+
+
+async def test_after_a_restart_a_member_woken_by_mail_that_only_talks_is_reported(
+    restarted: Scene,
+) -> None:
+    await restarted.store.append(A, [_mail_opener(LEAD), CLOSING])
+    await restarted.tick(after=11 * MIN)
+    [sent] = restarted.outbox.sent
+    assert "stopped without a word after its last work." in sent.text
+
+
+async def test_after_a_restart_a_quiet_tool_call_is_reported_from_the_transcript(
+    restarted: Scene,
+) -> None:
+    await restarted.store.append(A, [_mail_opener(LEAD), _calls("shell"), TOOL_RESULT])
+    await restarted.tick(after=11 * MIN)
+    assert len(restarted.outbox.sent) == 1
