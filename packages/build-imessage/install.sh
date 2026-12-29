@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # Deterministic install for build-imessage: install the imsg CLI, copy the
 # skills verbatim, and set the standard config keys. The customizable +
-# interactive parts (which setup mode, Full Disk Access, the Automation
-# prompt, and any owner-requested per-chat monitor) are NOT here — the agent
+# interactive parts (Full Disk Access, the Automation prompt, and any owner-requested per-chat monitor) are NOT here — the agent
 # does them from INSTALL.md. No monitor is created at install: chief texts
 # only the owner by default.
 #
 # Parameters (env):
-#   IMESSAGE_HANDLES  comma-separated owner handle(s), e.g. "+15551234567"
-#                     (the self-chat id for self-DM mode, or the owner's phone
-#                     for a dedicated Apple ID) — see INSTALL.md step 1.
+#   IMESSAGE_HANDLES  comma-separated owner handle(s), e.g. "+15551234567":
+#                     the phone/email the owner texts from — INSTALL.md step 2.
 #
 # config.yaml is outside git and nothing rolls a write back: `restart` refusing
 # a config that fails to load is the only protection.
