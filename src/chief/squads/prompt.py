@@ -23,9 +23,7 @@ _GROUP_CHAT = (
     "nothing. @name wakes that session and @everyone wakes all of them; anyone else "
     "reads the post when their next turn starts."
 )
-_LEADER_ANSWERS = (
-    " A post from the owner that names no one wakes you, so you answer it there."
-)
+_LEADER_WAKES = " A post from the owner that names no one wakes you."
 
 _REPORTING = (
     "Message the leader only if it would do something different after reading: you "
@@ -86,7 +84,7 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
         f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
         "write files there without approval; use it for anything too long to post.\n"
         f"{reporting}"
-        f"Group chat: {_GROUP_CHAT}{_LEADER_ANSWERS if leads else ''}"
+        f"Group chat: {_GROUP_CHAT}{_LEADER_WAKES if leads else ''}"
     )
     return render_section("squad", _INTRO, body)
 

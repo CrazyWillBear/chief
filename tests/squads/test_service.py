@@ -500,7 +500,7 @@ async def test_the_block_names_the_squad_role_leader_and_members(
         assert "group_chat" in block
         assert "only what the whole squad needs" in block
         assert "@everyone" in block and "No acknowledgements" in block
-    assert "names no one wakes you" in leader
+    assert "names no one wakes you" in leader and "answer it" not in leader
     assert "names no one wakes you" not in member
     assert await squads.grouped() == {"web:lead", "web:a", "web:b"}
 

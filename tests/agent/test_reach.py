@@ -8,7 +8,10 @@ from chief.agent.text_owner import TEXT_OWNER_RULE
 PHONE = "+15550000001"
 TALKING = "You are talking with the owner"
 READS_HERE = "The owner reads your replies here when they type in this chat."
-GROUP = "Messages from the group chat are answered in the group chat"
+GROUP = (
+    "A <group_chat> block is answered with the group_chat tool; nobody in the group "
+    "sees a normal reply. "
+)
 
 
 def _reach(
@@ -87,24 +90,17 @@ def test_another_channel_is_named() -> None:
 @pytest.mark.parametrize(
     ("member", "proxied"), [(False, False), (False, True), (True, False)]
 )
-def test_a_squad_session_is_told_its_two_channels_apart(
+def test_a_squad_session_is_told_its_two_channels_apart_once(
     member: bool, proxied: bool
 ) -> None:
     text = _reach(in_squad=True, member=member, proxied=proxied)
-    assert GROUP in text
-    assert "Text typed in your own chat is answered by replying there." in text
-    assert (
-        "A <group_chat> block is answered with the group_chat tool; nobody in the "
-        "group sees a normal reply."
-    ) in text
+    rule = f"{GROUP}Text typed in your own chat is answered by replying here."
+    assert text.endswith(rule) and text.count("<group_chat>") == 1
+    assert "Messages from the group chat" not in text
     assert GROUP not in _reach(member=member, proxied=proxied)
-
-
-def test_a_member_answers_the_owner_in_the_group_chat_all_the_same() -> None:
-    assert f"{GROUP}, the owner's included." in _reach(in_squad=True, member=True)
 
 
 def test_an_imessage_leaders_own_chat_is_still_answered_by_text() -> None:
     text = _reach("imessage", in_squad=True)
-    assert "Text typed in your own chat is answered with text_owner." in text
-    assert TEXT_OWNER_RULE in text and GROUP in text
+    assert f"{GROUP}Text typed in your own chat is answered with text_owner." in text
+    assert TEXT_OWNER_RULE in text

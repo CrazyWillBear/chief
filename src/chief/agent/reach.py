@@ -21,16 +21,10 @@ PASS_ON = (
 )
 
 
-_IN_GROUP = "Messages from the group chat are answered in the group chat"
-
-
-def _two_channels(own_answer: str) -> str:
-    """Tell a squad's session its own chat and the group chat apart."""
-    return (
-        f"Text typed in your own chat is answered {own_answer}. A <{GROUP_CHAT}> block "
-        f"is answered with the {GROUP_CHAT} tool; nobody in the group sees a normal "
-        "reply."
-    )
+_IN_GROUP = (
+    f"A <{GROUP_CHAT}> block is answered with the {GROUP_CHAT} tool; nobody in the "
+    "group sees a normal reply."
+)
 
 
 def reach_text(
@@ -62,9 +56,9 @@ def reach_text(
     if not in_squad:
         return own
     texts = channel == IMESSAGE_CHANNEL and owner_only and not member
-    answer = f"with {TEXT_OWNER}" if texts else "by replying there"
-    group = f"{_IN_GROUP}, the owner's included." if member else f"{_IN_GROUP}."
-    return "\n".join(filter(None, (own, f"{group} {_two_channels(answer)}")))
+    answer = f"with {TEXT_OWNER}" if texts else "by replying here"
+    rule = f"{_IN_GROUP} Text typed in your own chat is answered {answer}."
+    return "\n".join(filter(None, (own, rule)))
 
 
 def _own_chat(
