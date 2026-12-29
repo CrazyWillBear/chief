@@ -170,8 +170,9 @@ path the shell can write and then opens it must do the same, resolving with
    and those waiting on its tasks),
    the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
-   renaming a server is a floor change), `send_msg` to an owner handle or between two
-   threads that all reach only the owner, `bcc` included (`peers.trust.between_owner_threads`;
+   renaming a server is a floor change), `send_msg` to owner handles only (every `to`,
+   `cc` and `bcc` is an owner handle) or between threads that all reach only the owner,
+   `bcc` included (`gate_rules.messages_owner`, `peers.trust.between_owner_threads`;
    never to a `sub:` target, whose messages extend a judged brief, nor a `lead` message
    while auto mode is on for the sender), `text_owner`
    (it reaches only the owner, and refuses a non-owner thread or a subagent), and

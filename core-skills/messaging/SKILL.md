@@ -11,13 +11,14 @@ you can spawn subagents that work in the background while you carry on.
 ## send_msg — message another session
 
 `send_msg(to, text, reply_to?, cc?, bcc?)` delivers `text` to the session whose
-`thread_key` is `to` — copy it exactly from `session action=list`. `cc` and `bcc`
-are lists of more thread keys to send the same message to. Each session gets its
-own copy, headed with who it went to: `[message m-<id> from session <your thread>,
-to <a>, cc <b>]`. A `bcc` copy's header says `you were bcc'd` and names only `to`
-and `cc`, so no one else learns of it. It returns a message id at once; it never
-waits for an answer. If any recipient is out of reach, nothing is sent and the
-error names it.
+`thread_key` is `to` — copy it exactly from `session action=list`. `to` may be a
+list of thread keys, and `cc` and `bcc` are lists of more. Each session gets its
+own copy, headed with who it went to and the one message id every copy shares:
+`[message m-<id> from session <your thread>, to <a>, b, cc <c>]`. A `bcc` copy's
+header says `you were bcc'd` and names only `to` and `cc`, so no one else learns
+of it. It returns a message id at once; it never waits for an answer. If any
+recipient is out of reach, nothing is sent and the error names it. A message to a
+subagent goes to that subagent alone.
 
 - The receiver sees `[message m-<id> from session <your thread>]`, your text,
   then `[end message m-<id>]`. Only that pair bounds a message — a header inside

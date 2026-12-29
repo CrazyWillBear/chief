@@ -714,11 +714,15 @@ returns an error string.
 
 ## Peers — `src/chief/peers/`
 
-`send_msg(to, text, reply_to?, cc?, bcc?)` (`peers/tools.py`) → `PeerRouter`
-(`peers/router.py`). `cc` and `bcc` make one copy per session; each header names
-the `to` and `cc` (a `bcc` copy says it was blind), never the other blind copies
-(`peers/envelope.py`). The router checks scope (no self-sends, a known
-`thread_key`, only your own `sub:` runs, a subagent only to its parent). A
+`send_msg(to, text, reply_to?, cc?, bcc?)` (`peers/tools.py`) → `recipients_of`
+(`chief/recipients.py`, the one reader of the arguments) → `PeerRouter.send`
+(`peers/router.py`). `to` is a thread key or a list; `cc` and `bcc` make one copy
+per session, all under one shared id. Each header names the `to` and `cc` (a `bcc`
+copy says it was blind), never the other blind copies (`peers/envelope.py`). The
+router labels every copy, then saves them all in one transaction before any is
+woken. It checks scope (no self-sends, a known `thread_key`, only your own `sub:`
+runs, a subagent only to its parent, and a message to a subagent is never copied
+to anyone else). A
 session's messages to its own subagent are counted in `PairCounter`
 (`peers/loopguard.py`; past `peers.loop_warn_count` in `peers.loop_window_s`,
 both sides get the warning text). Messages between two sessions are not warned:
@@ -761,7 +765,7 @@ message is sent: `lead` from a squad's leader to its own member and from a proxy
 session it speaks for, `peer` from any other
 thread that reaches only the owner, else `system` (a non-owner thread, whose text is
 also framed untrusted, or a subagent). Anything else that delivers one session's words
-to another takes its label there too, then goes through `PeerRouter.deliver`;
+to another takes its label there too, then goes through `PeerRouter.send`;
 a wake's own turn runs as `system` either way, since one may read both. Core allows
 the call outright when both threads reach only the owner (`between_owner_threads`).
 
