@@ -34,7 +34,9 @@ def test_a_session_outside_the_squad_is_refused() -> None:
         key_in(SITE, "nobody")
 
 
-@pytest.mark.parametrize("name", ["Owner", "THE  owner", "everyOne", " All "])
+@pytest.mark.parametrize(
+    "name", ["Owner", "THE  owner", "everyOne", " All ", "You", "you", "YOU"]
+)
 def test_a_name_chief_uses_itself_is_refused_in_any_case(name: str) -> None:
     with pytest.raises(SquadError, match="chief uses that name itself"):
         clean_name(name)

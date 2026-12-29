@@ -11,7 +11,7 @@ CHIEF = "chief"  # the sender of chief's own mail
 EVERYONE = ("everyone", "all")  # an "@" and either of these names the whole squad
 OWNER_NAME = "owner"
 # A session or squad called one of these would read as someone else.
-_KEPT_NAMES = {*EVERYONE, OWNER_NAME, f"the {OWNER_NAME}"}
+_KEPT_NAMES = {*EVERYONE, OWNER_NAME, f"the {OWNER_NAME}", "you"}
 POST_CHARS = 8_000  # the longest post, and task description
 CARD_WARNING = (
     "auto mode does not cover this squad, so expect more approval cards: install "

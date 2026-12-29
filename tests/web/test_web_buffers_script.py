@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from chief.persistence.session_files import session_dir, tidy_key
-from chief.squads.text import clean_name
+from chief.squads.text import _KEPT_NAMES, clean_name
 from chief.web.assets import CHAT_PAGE, read
 from tests.node_js import needs_node, run_js
 
@@ -63,6 +63,7 @@ def test_a_new_chats_name_is_one_the_server_never_tidies() -> None:
         ("The  owner", "Chat"),
         ("everyone", "Chat"),
         ("ALL", "Chat"),
+        ("You!", "Chat"),
         ("all hands", "all hands"),
     ],
 )
@@ -72,6 +73,10 @@ def test_a_first_message_names_a_chat_as_the_server_allows(
     """Else that message would be refused, for a name its sender never chose."""
     key = call(f"chatKey({json.dumps(text)}, [])")
     assert key == f"web:{name}" == f"web:{clean_name(name)}"
+
+
+def test_the_page_keeps_the_same_names_as_the_server() -> None:
+    assert set(call("KEPT_NAMES")) == _KEPT_NAMES
 
 
 def test_a_chat_can_never_be_named_onto_the_primary_or_a_draft() -> None:

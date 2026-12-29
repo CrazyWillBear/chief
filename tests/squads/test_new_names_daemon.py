@@ -43,6 +43,7 @@ async def as_agent(app: App, thread: str = LEAD) -> str:
     "command",
     [
         "/session new Owner",
+        "/session new You",
         "/session new everyone --squad site",
         "/squad new All",
         "/squad new shop --leader owner",
@@ -68,6 +69,7 @@ async def test_no_command_makes_a_session_or_squad_called_as_chief_calls_someone
         ("session", {"action": "create", "thread_key": "web:owner"}),
         ("session", {"action": "create", "thread_key": " web:The  Owner"}),
         ("session", {"action": "create", "thread_key": "Everyone"}),
+        ("session", {"action": "create", "thread_key": "web:YOU"}),
         (
             "session",
             {"action": "create", "thread_key": "web:all", "channel": "imessage"},
@@ -93,6 +95,7 @@ async def test_no_agent_makes_a_session_or_squad_called_as_chief_calls_someone(
     ("path", "body"),
     [
         ("/send", {"thread": "web:owner", "text": "hi"}),
+        ("/send", {"thread": "web:you", "text": "hi"}),
         ("/send", {"thread": "web:Everyone", "text": "/idle-compact on"}),
         ("/squads/create", {"leader": "all"}),
         ("/squads/create", {"leader": "other", "member": "owner"}),
@@ -120,27 +123,29 @@ async def sent(client: httpx.AsyncClient, thread: str) -> int:
     return (await client.post("/send", json=body)).status_code
 
 
+@pytest.mark.parametrize("name", ["owner", "you"])
 async def test_a_session_made_before_the_rule_still_opens_and_takes_messages(
-    tmp_path: Path, sock_path: Path
+    tmp_path: Path, sock_path: Path, name: str
 ) -> None:
-    again = {"action": "create", "thread_key": "web:owner"}
-    mail = {"to": "web:owner", "text": "news"}
+    kept = f"web:{name}"
+    again = {"action": "create", "thread_key": kept}
+    mail = {"to": kept, "text": "news"}
     provider = FakeProvider([tool_turn("session", again), text_turn("ok")])
     provider.route("MAIL-GO", [tool_turn("send_msg", mail), text_turn("ok")])
     provider.route("news", [text_turn("read it")])
     provider.route("typed", [text_turn("hello")])
     async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
-        for thread in ("web:owner", LEAD):
+        for thread in (kept, LEAD):
             await app.store.ensure_session(thread, "web")
-        assert await sent(client, "web:owner") == 202
-        await app.dispatcher.handle(owner("web", "web:owner", "typed"))
-        opened = await client.get("/history", params={"thread": "web:owner"})
+        assert await sent(client, kept) == 202
+        await app.dispatcher.handle(owner("web", kept, "typed"))
+        opened = await client.get("/history", params={"thread": kept})
         assert [row["text"] for row in opened.json()] == ["typed", "hello"]
         assert "already exists" in await as_agent(app)
         await app.dispatcher.handle(Message("web", SYSTEM, LEAD, "MAIL-GO"))
         await wakes_done(app)
-        assert "read it" in str(await app.store.load("web:owner"))
-        await on_web(app, "/squad new site --leader owner", "web:main")
+        assert "read it" in str(await app.store.load(kept))
+        await on_web(app, f"/squad new site --leader {name}", "web:main")
         assert (await names(app))[1] == {"site"}
 
 

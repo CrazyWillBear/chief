@@ -81,7 +81,7 @@ function threadTitle(tk){
    leaves out a leading "-", ":", '"' and what does not print, and a message that is
    only one of KEPT_NAMES names a plain "Chat". */
 const NAME_CHARS = 40, NAME_BYTES = 150, SPACES = /[\s\x1c-\x1f\x85:]+/g;
-const KEPT_NAMES = ["owner", "the owner", "everyone", "all"];
+const KEPT_NAMES = ["owner", "the owner", "everyone", "all", "you"];
 const nameable = (text) => text.toWellFormed().replace(SPACES, " ")
   .replace(/["\p{C}]/gu, "").replace(/ +/g, " ").replace(/^[ -]+/, "").trimEnd();
 function cutName(line){

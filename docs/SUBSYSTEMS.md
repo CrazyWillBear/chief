@@ -1011,7 +1011,7 @@ Each squad has one group chat, which every one of its sessions reads.
   `@everyone` and `@all` both name the whole squad, for any author. `@owner` is a name
   too, offered to sessions only, and wakes nobody: the owner reads every post. All three
   win over a session called that; a new web session or squad can't take one of these
-  names, or `the owner`, whether a command, a tool or the page makes it (`clean_name`,
+  names, or `the owner` or `you`, whether a command, a tool or the page makes it (`clean_name`,
   `squads/text.py`). Sessions that already have such a name go on working. A post of the owner's that names no
   session wakes the leader, so someone always answers; a session's wakes nobody. An
   unknown name or a post over `POST_CHARS` (8,000) is refused with the reason, and
