@@ -6,13 +6,10 @@ it already said. This reads a whole chat — inbound and ``is_from_me`` rows —
 by its ``chat_identifier``, which is what an iMessage ``thread_key`` is (a
 group's chat id, or a one-to-one correspondent's handle).
 
-Whose an ``is_from_me`` row is depends on the store: chief's own sends in a
-dedicated store; the owner's in the owner's store, which dedicated mode also
-reads; in a shared (``self`` mode) store it could be either — chief's only
-when it carries the reply prefix, which most sends do not — so such a line is
-marked ``shared`` and shown as "owner or you". An event names the store its
-row came from, and only that store is read: a 1:1's identifier is the same
-handle in both stores, so guessing would read the wrong conversation.
+Whose an ``is_from_me`` row is depends on the store: chief's own sends in
+chief's, the owner's in the owner's. An event names the store its row came
+from, and only that store is read: a 1:1's identifier is the same handle in
+both stores, so guessing would read the wrong conversation.
 """
 
 import logging
@@ -46,14 +43,10 @@ HISTORY_QUERY = (
 
 @dataclass(frozen=True)
 class HistoryStore:
-    """One ``chat.db`` and whose its ``is_from_me`` rows are.
-
-    ``from_me`` is ``"chief"``, ``"owner"``, or ``"prefixed"`` (chief's when
-    they carry the reply prefix).
-    """
+    """One ``chat.db`` and whose its ``is_from_me`` rows are."""
 
     db_path: Path
-    from_me: Literal["chief", "owner", "prefixed"]
+    from_me: Literal["chief", "owner"]
 
 
 class IMessageHistory:
@@ -63,7 +56,6 @@ class IMessageHistory:
         self,
         stores: Sequence[HistoryStore],
         owner_handles: Sequence[str] = (),
-        prefix: str = "",
         stash: ImageStash | None = None,
     ) -> None:
         """Bind the history reader to its stores.
@@ -71,13 +63,11 @@ class IMessageHistory:
         Args:
             stores: The stores that may be read.
             owner_handles: The owner's handles; the first labels owner rows.
-            prefix: Reply prefix marking chief's rows in a ``prefixed`` store.
             stash: Stashes the owner's photos, if photos are to be shown.
         """
         self._stores = tuple(stores)
         self._owner = owner_handles[0] if owner_handles else ""
         self._owners = frozenset(normalize_handle(h) for h in owner_handles)
-        self._prefix = prefix.strip()
         self._stash = stash
 
     def recent(
@@ -144,15 +134,8 @@ class IMessageHistory:
         date: int | None,
     ) -> Line:
         said = text_of(text, body).strip()
-        mine = shared = False
+        mine = bool(from_me) and store.from_me == "chief"
         if from_me:
-            if store.from_me == "chief":
-                mine = True
-            elif store.from_me == "prefixed":
-                if self._prefix and said.startswith(self._prefix):
-                    mine, said = True, said[len(self._prefix) :].strip()
-                else:
-                    shared = True
             sender = "" if mine else self._owner
         owner_photos = False
         if self._stash is not None and not mine:
@@ -166,5 +149,4 @@ class IMessageHistory:
             text=said.replace(OBJECT_MARK, "").strip(),
             mine=mine,
             owner_photos=owner_photos,
-            shared=shared,
         )

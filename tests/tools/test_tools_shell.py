@@ -25,7 +25,12 @@ from chief.tools.shell.frame import (
 from chief.tools.shell.host import ShellHost
 from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.prompt import host_label, shell_prompt_line
-from chief.tools.shell.service import ShellService, register_shell_tool
+from chief.tools.shell.service import (
+    GUARD_REFUSED_EXIT_CODE,
+    ShellService,
+    guarded_runner,
+    register_shell_tool,
+)
 
 
 @pytest.fixture
@@ -342,6 +347,13 @@ async def test_shell_guard_blocks_before_execution(tmp_path: Path) -> None:
     )
     assert "fine" in allowed
     await shell.aclose()
+
+
+async def test_guards_also_cover_the_unattended_runner(shell: ShellService) -> None:
+    run = guarded_runner(shell, (lambda _command: "error: blocked by guard",))
+    result = await run("t1", "echo hi")
+    assert result["exit_code"] == GUARD_REFUSED_EXIT_CODE
+    assert (result["stdout"], result["stderr"]) == ("", "error: blocked by guard")
 
 
 async def test_cwd_follows_the_threads_shell(tmp_path: Path) -> None:

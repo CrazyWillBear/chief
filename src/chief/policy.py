@@ -125,7 +125,7 @@ def owner_audience(channel: str, thread: str, owner_handles: tuple[str, ...]) ->
 
     Returns:
         True for an internal surface (web/cli) or a thread keyed on an owner
-        handle (the owner's 1:1 / self-chat). Everything else, a stranger's 1:1,
+        handle (the owner's 1:1). Everything else, a stranger's 1:1,
         a group, any unknown external channel, is a non-owner audience.
     """
     # Fails closed (PRD #308: nothing is auto-sent to a non-owner), so a
@@ -189,7 +189,7 @@ def guard_audience(
 ) -> bool:
     """Tell whether a reply-from-web needs the dashboard's confirm.
 
-    Internal surfaces (web/cli) and the owner's own self-DM are always
+    Internal surfaces (web/cli) and the owner's own 1:1 are always
     owner-only, so never guarded regardless of the channel default.
 
     Args:

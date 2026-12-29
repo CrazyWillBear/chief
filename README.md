@@ -50,9 +50,9 @@ an integration. Ask for one in chat and Chief installs it. More live in
 
 ## What you can build
 
-**A personal assistant.** Chief on a Mac mini with iMessage: you text it (in
-your own self-chat, or as a contact if it has its own Apple ID), it watches the conversations you point it at, keeps a memory, and
-handles errands on a schedule. The web UI is there for approvals and longer
+**A personal assistant.** Chief on a Mac mini with iMessage: you text it
+like any other contact, on its own Apple ID. It watches the conversations you
+point it at, keeps a memory, and handles errands on a schedule. The web UI is there for approvals and longer
 work.
 
 **A software squad.** Chief headless on a Linux box with one job. A lead session

@@ -9,11 +9,12 @@ The concerns living here:
   :func:`own_text`);
 * where chief is in each store — :mod:`.imessage_cursor`;
 * reading a row's ``date`` as when it was sent (:func:`sent_at`);
+* finding a message by its guid (:func:`has_guid`), which is the same in every
+  store that holds it;
 * extracting a row's text — which on modern macOS is NOT always in
-  ``message.text``. The owner's own sends (``is_from_me = 1``, i.e. every
-  self-DM to chief) store their body only in ``message.attributedBody``, an
-  Apple ``streamtyped`` (NSAttributedString) blob with ``text`` left NULL. A
-  poller that read ``text`` alone silently dropped every self-DM.
+  ``message.text``. A row, such as each of chief's own sends, can hold its
+  body only in ``message.attributedBody``, an Apple ``streamtyped``
+  (NSAttributedString) blob with ``text`` left NULL.
 """
 
 import sqlite3
@@ -22,26 +23,18 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-# Candidate rows past the cursor. A row qualifies when it is a real inbound
-# text (is_from_me = 0) OR it lives in the owner's self-chat
-# (chat.chat_identifier IN owner_handles) — that scope is what lets the owner
-# DM their own assistant from their own Apple ID without leaking their other
-# conversations, since owner->friend sends carry the friend's chat, not the
-# owner's. It also means chief's own group sends (is_from_me = 1, outside the
-# self-chat) never poll back, so a group needs no BOT_PREFIX echo guard.
+# Candidate rows past the cursor: real inbound texts only (is_from_me = 0), so
+# neither chief's own sends nor, in the owner's store, the owner's poll back.
 # associated_message_type 0 is a message and 2000-2002 the tapbacks that answer
 # a card (everything else is dropped); a tapback needs no body. ``group_chat`` carries a
 # group's chat_identifier and is NULL for one-to-one chats — one column for
 # both "is this a group" and "which group", so a group message can thread on
 # the conversation instead of on whoever spoke. A body counts when text is
-# present OR an attributedBody blob is (self-DMs carry only the latter).
-# Handles bind as parameters ({scope} is only placeholder count).
+# present OR an attributedBody blob is (some rows carry only the latter).
 POLL_QUERY = (
     "SELECT message.ROWID AS rowid, handle.id AS sender, message.text AS text, "
-    "message.is_from_me AS from_me, "
     "MAX(CASE WHEN (chat.style IS NOT NULL AND chat.style != 45) "
     "OR chat.room_name IS NOT NULL THEN chat.chat_identifier END) AS group_chat, "
-    "MAX(CASE WHEN self_chat.mid IS NOT NULL THEN 1 ELSE 0 END) AS in_self, "
     "message.attributedBody AS body, message.date AS date, "
     "message.guid AS guid, message.associated_message_type AS kind, "
     "message.associated_message_guid AS target, "
@@ -49,20 +42,25 @@ POLL_QUERY = (
     "FROM message JOIN handle ON message.handle_id = handle.ROWID "
     "LEFT JOIN chat_message_join ON chat_message_join.message_id = message.ROWID "
     "LEFT JOIN chat ON chat.ROWID = chat_message_join.chat_id "
-    "LEFT JOIN (SELECT j.message_id AS mid FROM chat_message_join j "
-    "JOIN chat c ON c.ROWID = j.chat_id WHERE c.chat_identifier IN ({scope})) "
-    "self_chat ON self_chat.mid = message.ROWID "
     "WHERE message.ROWID > ? "
     "AND message.associated_message_type IN (0, 2000, 2001, 2002) "
     "AND (message.associated_message_type != 0 "
     "OR (message.text IS NOT NULL AND message.text != '') "
     "OR message.attributedBody IS NOT NULL) "
-    "AND (message.is_from_me = 0 OR self_chat.mid IS NOT NULL) "
+    "AND message.is_from_me = 0 "
     "GROUP BY message.ROWID ORDER BY message.ROWID ASC LIMIT ?"
 )
 HEAD_QUERY = "SELECT COALESCE(MAX(ROWID), 0) FROM message"
 OWN_TEXT_QUERY = (
     "SELECT text, attributedBody FROM message WHERE guid = ? AND is_from_me = 1"
+)
+# Only a copy the poll has already read counts: one sitting unread past the
+# store's position is still to come, and hiding behind it loses the message.
+# is_from_me = 0 because the poll never reads the owner's own sends, even below
+# the position, and those carry the same guid as chief's inbound copy.
+GUID_QUERY = (
+    "SELECT 1 FROM message WHERE guid = ? AND is_from_me = 0 "
+    "AND ROWID > ? AND ROWID <= ? LIMIT 1"
 )
 # What each tapback answers a card with: 👍 like, ❤️ love, 👎 dislike.
 TAPBACK_ANSWERS = {2001: "yes", 2000: "always", 2002: "no"}
@@ -160,49 +158,38 @@ def open_ro(db_path: Path) -> closing[sqlite3.Connection]:
     return closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True))
 
 
-#: One polled row: (rowid, sender, text, from_me, group_chat, in_self, date,
-#: guid, kind, target, origin); ``date`` is the raw ``message.date``, 0 when the
-#: store has none. ``kind`` is ``associated_message_type`` (0 is a message),
-#: ``target`` the guid a tapback reacts to, ``origin`` the guid a threaded reply
-#: answers.
-PolledRow = tuple[int, str, str, int, str | None, int, int, str, int, str, str]
+#: One polled row: (rowid, sender, text, group_chat, date, guid, kind, target,
+#: origin); ``date`` is the raw ``message.date``, 0 when the store has none.
+#: ``kind`` is ``associated_message_type`` (0 is a message), ``target`` the guid
+#: a tapback reacts to, ``origin`` the guid a threaded reply answers.
+PolledRow = tuple[int, str, str, str | None, int, str, int, str, str]
 
 
-def fetch_rows(
-    db_path: Path, scope_handles: frozenset[str], after: int
-) -> list[PolledRow]:
+def fetch_rows(db_path: Path, after: int) -> list[PolledRow]:
     """Run :data:`POLL_QUERY` read-only and coerce the rows.
 
     Synchronous; callers thread it off the loop.
 
     Args:
         db_path: The ``chat.db`` to read.
-        scope_handles: The self-chat identifiers; empty (dedicated mode) turns
-            that scope off, leaving only real inbound rows.
         after: Only rows with a greater rowid are returned.
 
     Returns:
         Up to a batch of rows, oldest first.
     """
-    handles = tuple(scope_handles)
-    scope = ",".join("?" for _ in handles) if handles else "NULL"
-    query = POLL_QUERY.format(scope=scope)
-    params: tuple[object, ...] = (*handles, after, POLL_BATCH_LIMIT)
     with open_ro(db_path) as conn:
-        cur = conn.execute(query, params)
+        cur = conn.execute(POLL_QUERY, (after, POLL_BATCH_LIMIT))
         return [
             (
                 int(r[0]),
                 str(r[1]),
-                text_of(r[2], r[6]),
-                int(r[3]),
-                None if r[4] is None else str(r[4]),
-                int(r[5]),
-                int(r[7] or 0),
+                text_of(r[2], r[4]),
+                None if r[3] is None else str(r[3]),
+                int(r[5] or 0),
+                str(r[6] or ""),
+                int(r[7]),
                 str(r[8] or ""),
-                int(r[9]),
-                str(r[10] or ""),
-                str(r[11] or ""),
+                str(r[9] or ""),
             )
             for r in cur.fetchall()
         ]
@@ -250,3 +237,23 @@ def own_text(db_path: Path, guid: str) -> str | None:
     with open_ro(db_path) as conn:
         row = conn.execute(OWN_TEXT_QUERY, (guid,)).fetchone()
     return None if row is None else text_of(row[0], row[1])
+
+
+def has_guid(db_path: Path, guid: str, base: int, position: int) -> bool:
+    """Report whether a store's poll has already read a message with this guid.
+
+    Synchronous; callers thread it off the loop.
+
+    Args:
+        db_path: The ``chat.db`` to read.
+        guid: The ``message.guid`` to look for.
+        base: Where that store's cursor started; rows at or below it were
+            skipped, never read.
+        position: That store's saved position, the last row read.
+
+    Returns:
+        True when that store already read the message.
+    """
+    with open_ro(db_path) as conn:
+        found = conn.execute(GUID_QUERY, (guid, base, position)).fetchone()
+        return found is not None

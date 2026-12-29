@@ -25,8 +25,7 @@ from chief.safebin import exe
 logger = logging.getLogger(__name__)
 
 ATTACHMENT_QUERY = (
-    "SELECT attachment.filename, attachment.mime_type, attachment.transfer_name, "
-    "attachment.total_bytes FROM attachment "
+    "SELECT attachment.filename, attachment.mime_type FROM attachment "
     "JOIN message_attachment_join j ON j.attachment_id = attachment.ROWID "
     "WHERE j.message_id = ? ORDER BY attachment.ROWID"
 )
@@ -67,13 +66,11 @@ def _sips_convert(src: Path, dst: Path) -> bool:
 class Labelled:
     """A row's text with its photos labelled.
 
-    ``owner_photos``: it has photos to stash; ``fingerprint`` names them stably
-    across a row's twin copies.
+    ``owner_photos``: it has photos to stash.
     """
 
     text: str
     owner_photos: bool = False
-    fingerprint: str = ""
 
 
 class ImageStash:
@@ -108,17 +105,15 @@ class ImageStash:
             owner: Whether the row is the owner's, whose photos may be shown.
 
         Returns:
-            The labelled text, with a fingerprint of its photos.
+            The labelled text.
         """
         if OBJECT_MARK not in text:
             return Labelled(text)
         said = text.replace(OBJECT_MARK, "").strip()
-        rows = self._images(db_path, rowid)
-        if not rows:
+        if not self._images(db_path, rowid):
             return Labelled(said)
-        fingerprint = "|".join(f"{name}:{size}" for _, name, size in rows)
         label = PHOTO if owner else NOT_SHOWN
-        return Labelled(" ".join([label, said]).strip(), owner, fingerprint)
+        return Labelled(" ".join([label, said]).strip(), owner)
 
     def stash(self, db_path: Path, rowid: int) -> tuple[str, ...]:
         """Stash a row's photos as JPEGs; call for the owner's rows only.
@@ -130,7 +125,7 @@ class ImageStash:
         Returns:
             Paths of the photos that stashed; the rest are skipped.
         """
-        sources = [src for src, _, _ in self._images(db_path, rowid)]
+        sources = self._images(db_path, rowid)
         return tuple(
             p
             for i, src in enumerate(sources)
@@ -151,7 +146,7 @@ class ImageStash:
         text = message.text if images else message.text.replace(PHOTO, UNREADABLE, 1)
         return replace(message, text=text, attachments=images)
 
-    def _images(self, db_path: Path, rowid: int) -> list[tuple[Path, str, int]]:
+    def _images(self, db_path: Path, rowid: int) -> list[Path]:
         try:
             with open_ro(db_path) as conn:
                 rows = conn.execute(ATTACHMENT_QUERY, (rowid,)).fetchall()
@@ -162,15 +157,14 @@ class ImageStash:
             return []
         home = db_path.parents[2] if len(db_path.parents) > 2 else Path.home()
         found = []
-        for filename, mime, transfer, size in rows:
+        for filename, mime in rows:
             name = str(filename or "")
             if name and (
                 str(mime or "").startswith("image/")
                 or name.lower().endswith(IMAGE_SUFFIXES)
             ):
                 # "~" is the home of whoever owns this store, not chief's.
-                path = home / name[2:] if name.startswith("~/") else Path(name)
-                found.append((path, str(transfer or path.name), int(size or 0)))
+                found.append(home / name[2:] if name.startswith("~/") else Path(name))
         return found
 
     def _stash(self, db_path: Path, rowid: int, index: int, src: Path) -> str | None:

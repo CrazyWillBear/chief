@@ -75,7 +75,6 @@ imessage:
   db_path: chat.db
   owner_db_path: /o/chat.db
   poll_seconds: 5
-  mode: dedicated
 compaction:
   ratio: 0.8
   keep_chat: 4
@@ -149,7 +148,6 @@ EVERY_FIELD = {
     "imessage_db_path": Path("chat.db"),
     "imessage_owner_db_path": Path("/o/chat.db"),
     "imessage_poll_seconds": 5.0,
-    "imessage_mode": "dedicated",
     "compaction_ratio": 0.8,
     "compaction_keep_chat": 4,
     "compaction_keep_recent": 8,
@@ -419,10 +417,9 @@ def test_config_apply_parses_dotted_yaml_values(
 def test_config_apply_writes_settings_valid_only_together_at_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Dedicated mode refuses owner_db_path without self_handles: written one at
-    # a time, the first would fail validation.
+    # owner_db_path is refused without self_handles: written one at a time, the
+    # first would fail validation.
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "config.yaml").write_text("imessage:\n  mode: dedicated\n")
     config_apply_main(
         [
             "imessage.owner_db_path=/Users/owner/Library/Messages/chat.db",
@@ -649,12 +646,21 @@ def test_update_autonomy_levels(tmp_path: Path, written: str, level: str) -> Non
     assert load_config(path).update_autonomy == level
 
 
-def test_imessage_mode_defaults_to_todays_self_dm_posture(tmp_path: Path) -> None:
-    """Existing installs must be untouched by the dedicated-account work."""
-    assert load_config(tmp_path / "none.yaml").imessage_mode == "self"
+def test_a_leftover_dedicated_mode_line_is_ignored(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("imessage:\n  mode: dedicated\n")
-    assert load_config(path).imessage_mode == "dedicated"
+    config = load_config(path)
+    assert caplog.records == []
+    assert config == load_config(tmp_path / "none.yaml")
+
+
+def test_self_mode_is_refused_with_what_to_do(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("imessage:\n  mode: self\n")
+    with pytest.raises(ConfigError, match="own Apple ID.*delete.*OPERATIONS.md"):
+        load_config(path)
 
 
 def test_reaching_the_owners_store_without_self_handles_is_refused(
@@ -662,20 +668,14 @@ def test_reaching_the_owners_store_without_self_handles_is_refused(
 ) -> None:
     """`self_handles` is the only thing stopping the echo loop once chief also
     polls the owner's store: chief's replies land there as ordinary inbound
-    rows and dedicated mode has already turned BOT_PREFIX off. "Set both or
-    neither" is documented — fail closed on it like `imessage.mode` does."""
+    rows. "Set both or neither" is documented — fail closed on it."""
     path = tmp_path / "config.yaml"
-    both = "imessage:\n  mode: dedicated\n  owner_db_path: /o/chat.db\n"
-    path.write_text(both)
+    reach = "imessage:\n  owner_db_path: /o/chat.db\n"
+    path.write_text(reach)
     with pytest.raises(ConfigError, match="self_handles"):
         load_config(path)
-    path.write_text(both + "  self_handles: ['chief@example.com']\n")
+    path.write_text(reach + "  self_handles: ['chief@example.com']\n")
     assert load_config(path).imessage_self_handles == ("chief@example.com",)
-    # Neither is fine, and `self` mode never reaches the owner's store at all.
-    path.write_text("imessage:\n  mode: dedicated\n")
-    assert load_config(path).imessage_owner_db_path is None
-    path.write_text("imessage:\n  mode: self\n  owner_db_path: /o/chat.db\n")
-    assert load_config(path).imessage_owner_db_path == Path("/o/chat.db")
 
 
 def test_mode_flip_stays_inside_the_imessage_block(tmp_path: Path) -> None:
@@ -737,7 +737,7 @@ def test_every_default_is_written_once(
         # silently match nobody (this once put a box in a boot loop).
         ("imessage.owner_handles", "+15551234567"),
         ("imessage.owner_handles", "{a: 1}"),
-        # Read as `self`, this typo would leave the echo machinery on.
+        ("imessage.mode", "self"),
         ("imessage.mode", "dedicted"),
         ("stream.channel_defaults", "rich"),
         ("typesafe.screen_threshold", "0"),

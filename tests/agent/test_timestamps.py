@@ -462,7 +462,7 @@ async def test_an_imessage_polled_after_downtime_says_when_it_was_sent_and_read(
     sent = NOW - 90 * 60  # chief was down; this poll is the first
     harness = Harness(tmp_path)
     harness.store.add_message(
-        OWNER, "remind me in an hour", from_me=1, chat=OWNER, date=chat_db_date(sent)
+        OWNER, "remind me in an hour", chat=OWNER, date=chat_db_date(sent)
     )
     provider = FakeProvider([text_turn("will do"), text_turn("dropped")])
     dispatcher = Dispatcher(manager_for(provider, store))

@@ -490,5 +490,3 @@ persist across commands. Notable behavior:
   boundary.
 - `shell` runs with no card while sandboxed (no network); unsandboxed, it raises
   an approval card until "always allow".
-  It also carries `owner_send_guard`, blocking `imsg`/`osascript` commands that
-  reference an owner handle (the iMessage echo-loop guard).

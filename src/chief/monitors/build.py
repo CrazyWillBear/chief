@@ -6,7 +6,6 @@ concerns, not app wiring.
 """
 
 from chief.adapters.base import HandleMessage
-from chief.adapters.imessage import BOT_PREFIX
 from chief.adapters.imessage_attachments import ImageStash
 from chief.bus import EventBus
 from chief.classifiers import Classifier
@@ -82,14 +81,11 @@ def histories(config: Config) -> dict[str, HistorySource]:
     """
     if not config.imessage_enabled:
         return {}
-    if config.imessage_dedicated:
-        stores = [HistoryStore(config.imessage_db_path, "chief")]
-        if config.imessage_owner_db_path is not None:
-            stores.append(HistoryStore(config.imessage_owner_db_path, "owner"))
-    else:
-        stores = [HistoryStore(config.imessage_db_path, "prefixed")]
+    stores = [HistoryStore(config.imessage_db_path, "chief")]
+    if config.imessage_owner_db_path is not None:
+        stores.append(HistoryStore(config.imessage_owner_db_path, "owner"))
     return {
         "imessage": IMessageHistory(
-            stores, config.imessage_owner_handles, BOT_PREFIX, photo_stash(config)
+            stores, config.imessage_owner_handles, photo_stash(config)
         )
     }

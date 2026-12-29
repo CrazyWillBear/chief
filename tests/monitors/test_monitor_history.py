@@ -342,16 +342,6 @@ def test_chat_db_history_includes_chief_and_reads_one_chat(tmp_path: Path) -> No
     assert history.recent("nope", 10) == ("", [])
 
 
-def test_a_shared_store_reads_unprefixed_sends_as_the_owner(tmp_path: Path) -> None:
-    store = FakeStore(tmp_path / "chat.db")
-    store.add_message("", "from will", from_me=1, group=True, chat=GC)
-    store.add_message("", "🤖 from chief", from_me=1, group=True, chat=GC)
-    history = IMessageHistory([HistoryStore(store.path, "prefixed")], (OWNER,), "🤖 ")
-    owner, chief = history.recent(GC, 10)[1]
-    assert owner.sender == OWNER and not owner.mine and owner.shared
-    assert chief.mine and chief.text == "from chief"
-
-
 def test_limit_keeps_the_newest_lines_oldest_first(tmp_path: Path) -> None:
     store = FakeStore(tmp_path / "chat.db")
     for n in range(5):

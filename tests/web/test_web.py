@@ -345,10 +345,10 @@ async def test_sessions_marks_only_a_non_owner_audience_guarded(
     web: WebParts,
 ) -> None:
     """send_guard is True only for a deliverable non-owner thread (external 1:1
-    iMessage). The owner self-DM, a cli thread, and web buffers are owner-only."""
+    iMessage). The owner's 1:1, a cli thread, and web buffers are owner-only."""
     client, _adapter, _monitors, store, _, _, _ = web
     await store.ensure_session("+15551234567", "imessage")  # external peer
-    await store.ensure_session("+15550009999", "imessage")  # owner self-DM
+    await store.ensure_session("+15550009999", "imessage")  # the owner
     await store.ensure_session("cli:t", "cli")
     await store.ensure_session("web:main", "web")
     await login(client)

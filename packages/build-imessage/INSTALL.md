@@ -8,29 +8,10 @@ configures and enables it.
 
 ## How it works (read before installing)
 
-The adapter supports two setups. The install **must ask the owner which one**
-— do not assume; it is question 1 below. Both are handled by the same core
-code; the only real difference is what goes in `owner_handles`.
-
-- **Same-account self-DM (default, recommended)** — chief runs on the owner's
-  **own** Apple ID. The owner texts their own self-chat (note-to-self); there
-  is no second number, account, or device. Because Messages tags anything you
-  send as "from me", these arrive with `is_from_me = 1`. The adapter delivers
-  them by scoping to the self-chat: `chat.chat_identifier IN (owner_handles)`,
-  which provably isolates the self-chat from every other conversation
-  (owner→friend sends carry the friend's chat, so they never leak in). Here
-  `owner_handles` = the owner's **own** number/email (their self-chat id).
-- **Dedicated Apple ID** — chief runs on a **separate** Apple ID the owner
-  texts from their own phone. Those arrive `is_from_me = 0` with the owner's
-  phone as the handle, and the adapter delivers them by handle. Here
-  `owner_handles` = the **owner's phone** (the number that will text the
-  dedicated account). Use only if the owner wants a separate identity.
-
-**🤖 echo guard (self-DM mode):** chief prefixes every text it sends to an
-owner handle with 🤖, and the adapter skips any row starting with 🤖. This is
-the *sole* thing stopping chief's own texts (which re-enter the store as new
-`is_from_me = 1` rows) from re-dispatching in an infinite loop. It must stay
-airtight.
+Chief runs on its **own** Apple ID, signed into Messages in its own macOS
+account (docs/OPERATIONS.md). The owner texts it like any other contact.
+`owner_handles` is the owner's phone and/or email, the address they text
+**from**: a 1:1 message from one of them runs a turn as the owner. Anyone else is logged and published for monitors, never answered.
 
 ## Steps
 
@@ -42,12 +23,12 @@ chief texts only the owner: no non-owner message wakes it. The owner can later
 ask chief to engage a specific person or group, and chief builds a monitor
 scoped to that one chat then (see the build-imessage skill).
 
-1. **Ask the owner which setup they want** (explain the two above):
-   same-account self-DM (default) or a dedicated Apple ID. This decides what
-   `owner_handles` means, and how you verify at the end.
-2. Ask the owner for the handle(s), exactly as Messages shows them, e.g.
-   `+15551234567` — for self-DM their **own** number/email (the self-chat id +
-   send target); for a dedicated ID the **owner's phone** (the sender).
+1. Confirm chief has its own Apple ID and that Messages is signed into it in
+   chief's account. If not, stop and point the owner to docs/OPERATIONS.md:
+   never set this up on the owner's own Apple ID.
+2. Ask the owner for the handle(s) they will text from, exactly as Messages
+   shows them, e.g. `+15551234567`. A phone can send as a number or an email,
+   so take both if they use both.
 3. Install `screening` first (it is a prerequisite for any public-facing
    package) — follow the screening package's `INSTALL.md`. Then place this package's
    skills and set its config, deterministically:
@@ -80,19 +61,17 @@ scoped to that one chat then (see the build-imessage skill).
    terminal/launchd binary that runs chief), needed to read
    `~/Library/Messages/chat.db`.
 5. First outbound send triggers a macOS **Automation → Messages** prompt; tell
-   the owner to approve it (the same prompt covers `imsg send`). Verify per
-   mode: for self-DM, have the owner text their **own** self-chat; for a
-   dedicated ID, have them text the dedicated account from their phone. Then
-   confirm chief's answer arrives: the iMessage thread answers with
-   `text_owner` (its final reply is not sent), prefixed 🤖 in self-DM mode.
+   the owner to approve it (the same prompt covers `imsg send`). Verify: have
+   the owner text chief's address from their phone, then confirm chief's answer
+   arrives. The iMessage thread answers with `text_owner` (its final reply is
+   not sent).
 6. Verify the outbound CLI: `imsg --version` (or `command -v imsg`) with the
    `shell` tool confirms it is on PATH. With the owner's go-ahead, send one
    test text to a **non-owner** handle the owner names — `imsg send --to
-   "<their handle>" --text "test from chief"` — and confirm it lands. Never
-   `imsg send` to an owner handle (it bypasses the 🤖 echo guard and loops; see
-   the imsg skill).
-7. **Offer nightly compaction of the self-chat thread** (default: yes). The
-   iMessage self-chat is long-lived — it never gets a fresh start the way a new
+   "<their handle>" --text "test from chief"` — and confirm it lands. Reach
+   the owner with `text_owner`, not `imsg` (see the imsg skill).
+7. **Offer nightly compaction of the owner's iMessage thread** (default: yes).
+   That thread is long-lived — it never gets a fresh start the way a new
    web buffer does — so its transcript grows until compaction trips. A nightly
    forced compaction keeps it lean and cheap. It is the **customizable** piece,
    not baked into install.sh:
@@ -106,9 +85,9 @@ scoped to that one chat then (see the build-imessage skill).
      later cares.)
    - Create the schedule with the `schedule` tool: a **command** row (approval
      card fires — the owner is here to approve) running
-     `chief compact <owner-handle>`, where `<owner-handle>` is the self-chat
-     handle from step 2 (the thread_key is that bare handle). Example:
-     `action=create`, `description="nightly self-chat compaction"`,
+     `chief compact <owner-handle>`, where `<owner-handle>` is the handle
+     from step 2 the owner texts from (the thread_key is that bare handle).
+     Example: `action=create`, `description="nightly iMessage compaction"`,
      `spec="0 10 * * *"`, `command="chief compact +15551234567"`.
    - The command talks to the running daemon over its socket and force-compacts
      the thread in-process, so the live session is folded too. Confirm the row
