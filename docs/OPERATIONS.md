@@ -123,6 +123,11 @@ system-level service and starts at once, with no login. Otherwise:
   (`vnc://127.0.0.1`) and says what to do there: log in as chief, sign in to
   Messages with chief's Apple ID, and allow what macOS asks about. Chief starts by
   itself at that login, and the installer then opens the web UI.
+- **Keep chief's desktop off the Mac's own screen.** It is open to whoever sits
+  there. Chief, iMessage and the browser keep working with its desktop in the
+  background, behind yours or the login window: log in to it over Screen Sharing, or
+  switch users once it is open. Lock Screen does nothing on a desktop in the
+  background, and chief behind a locked screen has not been tested.
 - **After a reboot, disk encrypted (FileVault on, or unreadable):** pick chief on
   the screen that unlocks the disk. That one password opens its desktop and chief
   starts; then switch to your own account. The installer gives chief the right to
