@@ -137,6 +137,7 @@ function paintStatus(mark, st){
   mark.title = shown ? shown.reason : "";
 }
 function setStatus(thread, st){
+  rowChanges++;  /* a /sessions answer already in flight may predate this */
   clearTimeout(workingTimers[thread]); delete workingTimers[thread];
   const show = () => { statusOf[thread] = st; renderBuffers(); };
   if (st.status === "working") workingTimers[thread] = setTimeout(show, 1000);

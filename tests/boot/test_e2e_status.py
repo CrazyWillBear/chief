@@ -3,8 +3,10 @@ Working and clears when it ends, and a failed turn's error survives a reload. Th
 Chromium against a real daemon. Opt-in: marked ``browser`` like the other e2e tests.
 """
 
+import asyncio
+
 import pytest
-from playwright.async_api import Browser, expect
+from playwright.async_api import APIResponse, Browser, Route, expect
 
 from chief.boot.app import App
 from tests.boot.test_e2e_squads import _row, _seed, browser, live, provider, signed_in
@@ -40,3 +42,36 @@ async def test_a_failed_turns_error_is_shown_after_a_reload(
     await expect(alpha.locator(".status")).to_have_attribute(
         "title", "error: proxy down"
     )
+
+
+async def test_a_stale_list_does_not_overwrite_a_newer_status(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    alpha = _row(page, "alpha")
+    fetched, release = asyncio.Event(), asyncio.Event()
+    held: list[APIResponse] = []
+
+    async def hold_the_first_list(route: Route) -> None:
+        # The first answer is what the server said before the turn began, held back
+        # until the page has been told the turn is working.
+        if held:
+            await route.continue_()
+            return
+        held.append(await route.fetch())
+        fetched.set()
+        await release.wait()
+        await route.fulfill(response=held[0])
+
+    await page.route("**/sessions", hold_the_first_list)
+    await page.evaluate("void loadSessions()")  # the promise waits on the held answer
+    await fetched.wait()
+    session = await app.cleanup._manager.get_or_create("web:alpha", "web")
+    await session.lock.acquire()
+    await expect(alpha.locator(".status")).to_have_text("Working")
+    release.set()
+    await page.evaluate("sessionsLoad")  # the stale answer applies, or is refetched
+    await expect(alpha.locator(".status")).to_have_text("Working")
+    session.lock.release()
