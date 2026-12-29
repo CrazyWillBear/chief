@@ -77,6 +77,10 @@ Server side, `manager.list_sessions()` returns `{thread, channel, model, pinned,
 shielded, count, last}` per thread, newest-activity first, falling back to creation time for
 empty threads. `model` is the thread's override, null on the default.
 
+Each chat is one line: an icon for a channel other than web (named for screen
+readers), its name, its time and a dot when it has something unread. No reply preview.
+Its buttons (`×`, pin, `⋯`) show on hover or keyboard focus, and always on touch.
+
 Each stored chat's row has a pin control. Pinned chats lead the list, and pinned
 and unpinned each stay newest first; `sidebarOrder()` (`buffers_pure.js`) is the
 one place that order is made, so `state.sessions` itself stays newest first.
@@ -88,10 +92,15 @@ broadcasts a `pin` frame so every open page re-orders at once.
 A guarded chat (`shielded`) shows a shield by its name, and its row's `⋯` menu guards
 or unguards it. See [Guarded sessions](#guarded-sessions).
 
-A squad is one unit in that list: a header (its name, `+` for a new session, `×`
-to delete) over its leader, then its members, marked "Squad leader" or "Squad
+A squad is one unit in that list: a header (a fold button, its name, `+` for a new
+session, `×` to delete; on touch those last two are in a `⋯` menu) over its leader, then its members, marked "Squad leader" or "Squad
 member" for screen readers. A pinned leader lifts the whole group. A member's own
 pin is kept but idle while it is grouped, and applies again once it leaves.
+
+A squad folds to its header, and stays folded in that browser (`folded` in
+`localStorage`, by squad key). The folded header keeps the "waiting on you" badge and the
+stopped mark, shows a dot when a chat in it has something unread, and is filled like
+the open chat's row while that chat is one of its own.
 
 Moves are drags, or the row's `⋯` menu, which is the only route on touch. Drop a
 chat on another to make a squad led by the one dropped on; drop a chat on a header
@@ -111,37 +120,38 @@ Finished sessions leave the list for a folded "Finished" one under it, newest fi
 each labelled with its squad. One opens read-only: its input is hidden and a note says
 when it goes. A finished chat's name stays taken until it is deleted.
 
-Client side: a chat from another channel names it under the title. A `×` delete
-control appears **only** for web chats that aren't `web:main`. `Alt+1..9` opens
-the Nth chat from the top. A new chat is named by its first message and exists
+Client side: every chat but `web:main` has a `×` delete control, on any channel, unless
+it is guarded. Deleting an iMessage chat warns that one still being watched comes back
+empty, as monitors and schedules aimed at a deleted chat are kept. `Alt+1..9` opens the
+Nth chat shown, from the top. A new chat is named by its first message and exists
 only in the page until then. An iMessage group is **read-only** (input hidden,
 banner shown), having no core send path. A squad member's chat shows a note that
 links to its leader; its input stays, for slash commands; sending in any other chat
 whose surface reaches a non-owner asks first (`send_guard`).
 
-Deletion is guarded twice: the route rejects anything not prefixed `web:` and
-rejects `web:main` outright (400), then `manager.delete()` returns `False` if the
-thread is mid-turn, surfacing as **409**. `_wipe` holds the session lock across
+Deletion is guarded twice: the route rejects `web:main` and an empty key outright
+(400), then `manager.delete()` raises `ShieldedError` for a guarded thread and returns
+`False` for one mid-turn, both surfacing as **409**. `_wipe` holds the session lock across
 the store write to close a delete/clear TOCTOU, creates no session meanwhile, and
 empties the live one in place, so a message that lands mid-wipe starts on an empty
 history. It is the single guard shared by
-the `session` tool, `/prune`, and the web console, and it refuses a
-[guarded session](#guarded-sessions). A squad's leader is refused with
+the `session` tool, `/session delete`, `/prune`, and the web console, and it refuses a
+[guarded session](#guarded-sessions) whoever asks. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
 
 ### Guarded sessions
 
-Only the owner may delete or clear a guarded session, by its `×`, `/session delete` or
-`/clear`. The code says `shielded`, people read "guarded". It is a column of the
+Nobody deletes a guarded session, the owner included, until the owner unguards it. Only
+the owner may clear one, with `/clear`. The code says `shielded`, people read "guarded". It is a column of the
 session's row, so a clear keeps it and a deleted session's name does not. `/session
 guard|unguard <name>` and `POST /shield` set it through `SessionManager.set_shielded`;
 the agent has no tool for it. Compacting, messages and squads work as on any session.
 
-`SessionManager.clear` and `delete` take an `actor` (`owner`, `agent` or `schedule`) and
-raise `ShieldedError` for anyone but the owner. The default is `agent`, so a caller that
-does not say it acts for the owner is refused.
+`SessionManager.delete` raises `ShieldedError` for a guarded session. `clear` takes an
+`actor` (`owner`, `agent` or `schedule`) and raises it for anyone but the owner. The
+default is `agent`, so a caller that does not say it acts for the owner is refused.
 
-- `/prune` and a squad's delete spare guarded chats, even for the owner, and say how many.
+- `/prune` and a squad's delete spare guarded chats, and say how many.
 - The weekly cleanup of finished sessions skips a guarded one, which stays listed.
 - A `fresh` schedule can't be made for, or moved to, a guarded session. One whose target
   is guarded later still fires, without the wipe, and the owner is told once per daemon
@@ -202,12 +212,11 @@ Two frame shapes reach the browser:
   nobody is watching. Out-of-turn cards (see Approvals surface below) reach a
   tapped thread the same way. **Every** completed turn, on every channel, also
   emits one coarse `hub.tick()` frame (`{type, thread, channel, preview}`) so
-  the cockpit can track a thread it isn't tapped into (sidebar reorder/unread/
-  snippet) without mirroring its whole transcript.
+  the cockpit can track a thread it isn't tapped into (sidebar reorder/unread)
+  without mirroring its whole transcript.
 
-A `tick` bumps the thread to the top of the sidebar, marks it unread, and shows
-the reply preview as a snippet; a `tick` for an unknown thread triggers a
-session reload.
+A `tick` bumps the thread to the top of the sidebar and marks it unread; one for an
+unknown thread triggers a session reload. The page shows no `preview`.
 
 A squad's own sessions also send an `activity` frame (`{type, thread}`) when a turn
 or a tool call starts or ends, so an open squad page re-reads. The hub sends it only
