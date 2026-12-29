@@ -184,7 +184,8 @@ async def test_a_refused_mention_says_why_and_stores_nothing(
     async with squad_of_three(tmp_path, sock_path, provider_for({A: script})) as app:
         await turn(app, A)
         [unknown] = await results(app, A)
-        assert unknown.startswith("error") and "@lead, @a, @b, @everyone" in unknown
+        assert unknown.startswith("error")
+        assert "@lead, @a, @b, @everyone, @owner" in unknown
         assert await app.store.unread_mail(LEAD) == []
 
 

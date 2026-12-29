@@ -38,6 +38,8 @@ SITE = Squad(1, "site", LEAD, False, "1@x", {A: False, B: False, SPACED: False})
         ("run `@a` and\n```\n@dataclass\n```\nthen @b", [B]),
         ("at 5 @ noon", []),
         ("@lead done", [LEAD]),
+        ("@owner, it's ready", []),
+        ("@owner and @a", [A]),
     ],
 )
 def test_mentions(text: str, woken: list[str]) -> None:
@@ -48,8 +50,20 @@ def test_mentions(text: str, woken: list[str]) -> None:
 def test_an_unknown_name_is_refused_with_the_valid_ones(text: str) -> None:
     with pytest.raises(SquadError) as refused:
         mentioned(f"hey {text}", SITE)
-    for name in ("@lead", "@a", "@b", "@a team"):
+    for name in ("@lead", "@a", "@b", "@a team", "@owner"):
         assert name in str(refused.value)
+
+
+def test_the_owner_is_not_offered_their_own_name() -> None:
+    with pytest.raises(SquadError) as refused:
+        mentioned("@nobody", SITE, from_owner=True)
+    assert "@everyone" in str(refused.value) and "@owner" not in str(refused.value)
+
+
+def test_owner_names_no_session_even_one_called_that() -> None:
+    squad = Squad(1, "site", LEAD, False, "1@x", {"web:owner": False})
+    assert mentioned("@owner hi", squad) == []
+    assert mentioned("@web:owner hi", squad) == ["web:owner"]
 
 
 @pytest.mark.parametrize("word", ["@all", "@everyone"])
@@ -106,11 +120,13 @@ async def labels(store: MessageStore) -> dict[str, list[str]]:
         (None, "@b look", [B]),
         (None, "@lead and @b look", [LEAD, B]),
         (None, "@everyone go", [LEAD, A, B]),
+        (None, "@owner here", [LEAD]),
         (LEAD, "for the record", []),
         (LEAD, "@a start", [A]),
         (LEAD, "@all go", [A, B]),
         (A, "done", []),
         (A, "@a to myself", []),
+        (A, "@owner it's done", []),
         (A, "@b your turn", [B]),
         (A, "@lead done", [LEAD]),
         (A, "@all done", [LEAD, B]),

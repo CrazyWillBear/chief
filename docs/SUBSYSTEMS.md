@@ -984,10 +984,12 @@ Each squad has one group chat, which every one of its sessions reads.
 (`squads/board.py`) holds the rules for both.
 
 - **Who wakes.** Each `@name` in the text (`squads/mentions.py`), whoever wrote it.
-  `@everyone` and `@all` both name the whole squad, for any author. A post of the
-  owner's that names no one wakes the leader, so someone always answers; a session's
-  wakes nobody. An unknown name or a post over `POST_CHARS` (8,000) is refused with the
-  reason, and nothing is stored. The reply names who was woken.
+  `@everyone` and `@all` both name the whole squad, for any author. `@owner` is a name
+  too, offered to sessions only, and wakes nobody: the owner reads every post. All three
+  win over a session called that. A post of the owner's that names no session wakes the
+  leader, so someone always answers; a session's wakes nobody. An unknown name or a post
+  over `POST_CHARS` (8,000) is refused with the reason, and nothing is stored. The reply
+  names who was woken.
 - **Everyone else** gets no turn, and reads the post at the start of its next one. A
   session in the middle of a turn reads it after its next tool batch, like mail; only a
   post that names it keeps a turn going that would have ended.

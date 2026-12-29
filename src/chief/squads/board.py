@@ -147,7 +147,8 @@ class Board:
                     f"{len(text):,}; put it in a file in the squad's shared folder, "
                     f"{shared_dir(squad.key)}, and post where it is"
                 )
-            wakes = [key for key in mentioned(text, squad) if key != author]
+            named = mentioned(text, squad, from_owner=author is None)
+            wakes = [key for key in named if key != author]
             if author is None and not wakes:  # so someone always answers the owner
                 wakes = [squad.leader]
             label = await self._label(author, squad.leader)
