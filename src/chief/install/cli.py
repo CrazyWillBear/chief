@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from chief.home import code_dir
-from chief.install.lifecycle import DEFAULT_LAUNCHER
+from chief.install.launcher import DEFAULT_LAUNCHER
 
 # Owner commands the running daemon answers. Their words are forwarded exactly
 # as typed, so argparse never reads a dash in a name or message as its own flag.
