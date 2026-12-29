@@ -1,6 +1,7 @@
 """Browser e2e for the squad page's group chat (#496): "@" completion, whom a message
-will wake, marked names, live posts and who is working on an answer. Only the LLM is
-stubbed. Opt-in: marked ``browser`` like the other e2e tests.
+will wake, marked names, live posts and who is working on an answer; and how its
+messages look in a session's own chat. Only the LLM is stubbed. Opt-in:
+marked ``browser`` like the other e2e tests.
 """
 
 import asyncio
@@ -22,7 +23,9 @@ from tests.boot.test_e2e_squads import (
     signed_in,
 )
 from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.peers.test_peers import owner
 from tests.squads.test_board_daemon import at_call, let_through
+from tests.squads.test_squad_daemon import on_web
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
@@ -276,6 +279,84 @@ async def test_a_session_at_work_is_marked_once_it_has_read_the_message(
     provider.gate.set()
     await turn
     await expect(mark).to_be_empty()
+
+
+async def _expect_quiet_line(page: Page, line: str, text: str) -> None:
+    """The chat has one group row: ``line``, which opens to ``text`` and closes."""
+    row = page.locator("#log .msg.group")
+    await expect(row).to_have_count(1)
+    summary, body = row.locator("summary"), row.locator(".group-text")
+    await expect(summary).to_have_text(line)
+    await expect(body).to_be_hidden()
+    await summary.click()
+    await expect(body).to_be_visible()
+    await expect(body).to_contain_text(text)
+    await expect(body).not_to_contain_text("<")
+    await summary.click()
+    await expect(body).to_be_hidden()
+    await expect(page.locator("#log")).not_to_contain_text("You:")
+
+
+async def test_a_group_message_is_a_quiet_line_in_the_sessions_own_chat(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """The same as it arrives, once its turn has ended and after a reload."""
+    app, base_url = live
+    provider.gate = asyncio.Event()
+    answer = tool_turn("group_chat", {"text": "here"})
+    provider.route("PING", [answer, text_turn("told them")])
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await expect(page.locator("#conn")).to_have_class("live")
+    await expect(page.locator("#log .empty")).to_be_visible()
+
+    line, text = "Message from the group chat", "PING are you there?"
+    await on_web(app, f"/squad post crew {text}", "web:main")
+    await at_call(provider, 1)
+    await _expect_quiet_line(page, line, text)
+    shown = await page.locator("#log .msg.group").inner_html()
+
+    provider.gate.set()
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: told them")
+    await expect(page.locator("#working")).to_be_hidden()
+    await _expect_quiet_line(page, line, text)
+
+    await page.reload()
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: told them")
+    await _expect_quiet_line(page, line, text)
+    assert await page.locator("#log .msg.group").inner_html() == shown
+
+
+async def test_messages_that_woke_others_are_one_quiet_line_of_earlier_ones(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    provider.route("CATCH-UP", [text_turn("caught up")])
+    provider.route("PING", [text_turn("ok")] * 3)
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await expect(page.locator("#log .empty")).to_be_visible()
+    for text in ("one", "two"):
+        await on_web(app, f"/squad post crew @alpha PING {text}", "web:main")
+    await app.dispatcher.handle(owner("web", BETA, "CATCH-UP"))
+
+    async def shows_both() -> None:
+        said = page.locator("#log .msg.owner")
+        await expect(said).to_have_text(["You: CATCH-UP"])
+        row = page.locator("#log .msg.group")
+        await expect(row.locator("summary")).to_have_text("Earlier group chat messages")
+        await row.locator("summary").click()
+        for text in ("PING one", "PING two"):
+            await expect(row.locator(".group-text")).to_contain_text(text)
+
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: caught up")
+    await shows_both()
+    await page.reload()
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await shows_both()
 
 
 async def test_a_turn_that_ends_with_no_post_is_not_marked_as_answering_later(

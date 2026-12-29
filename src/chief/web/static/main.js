@@ -120,6 +120,18 @@ function addMsg(role, text, unsent){
   setBody(row, text); log.appendChild(row); follow(); return row;
 }
 
+const GROUP_LINES = {new: "Message from the group chat",
+  earlier: "Earlier group chat messages"};
+/* a message the session read, from an inbound frame or a history row: what was typed
+   here, or a quiet line that opens to what came from its squad's group chat */
+function addOwner({text, group}){
+  if (!group){ addMsg("owner", text); return; }
+  dropEmpty();
+  const row = details("msg group", GROUP_LINES[group]); row.raw = text;
+  row.append(make("div", "group-text", groupText(text)));
+  log.appendChild(row); follow();
+}
+
 /* ---- completion ---- */
 /* a list of completions over a text box, its first item lit. `find` reads the box:
    {matches, typed}, where `typed` leading characters of each match are written already.

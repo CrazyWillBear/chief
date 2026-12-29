@@ -20,7 +20,7 @@ cockpit can watch a thread it isn't tapped into (other tabs' unread/reorder/
 snippet); web turns also stream their own ``delta``/``final`` through the web
 adapter, so the dispatcher skips only the rich ``final`` for them. Every turn's
 ``inbound`` streams to its watchers when the turn begins (and an injected
-message's when the loop takes it). A slash command's answer is a ``command``
+message's or mail's when it is read). A slash command's answer is a ``command``
 frame to its watchers on every channel — for web *instead of* a ``final``, so
 the client never mistakes it for a streaming reply. A client *tapped into* a
 non-web thread

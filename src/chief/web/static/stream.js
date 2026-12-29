@@ -83,6 +83,7 @@ function paint(tk, rows){
   rows.forEach((r) => {
     if (r.role === "tool") addTool(r.call_id, r.name);
     else if (r.role === "thinking") addThinking(r.text);
+    else if (r.role === "owner") addOwner(r);
     else addMsg(r.role, r.text, r.unsent);
   });
   placeEphemeral(tk);
@@ -91,9 +92,8 @@ function paint(tk, rows){
   if (wasPinned) toBottom(); else scroller.scrollTop = top;
 }
 
-const shownRows = () => [...log.querySelectorAll(".msg.owner, .msg.chief")]
-  .filter((n) => !n.classList.contains("eph"))
-  .map((n) => ({role: n.classList.contains("owner") ? "owner" : "chief", text: n.raw}));
+const shownRows = () => [...log.querySelectorAll(".msg:not(.eph)")]
+  .map((n) => ({role: n.classList.contains("chief") ? "chief" : "owner", text: n.raw}));
 
 /* only the newest call may act, so a slow fetch can't overwrite a later one */
 async function resync(tk, repaint){
@@ -205,7 +205,7 @@ function render(f){
   /* any frame but more thinking ends the thinking block; inbound/tool/thinking
      close the streaming bubble, so later text lands below them as history has it */
   if (f.type !== "thinking") liveThink = null;
-  if (f.type === "inbound"){ live = null; onInbound(f.thread, f.text); }
+  if (f.type === "inbound"){ live = null; onInbound(f); }
   else if (f.type === "tool"){ live = null; addTool(f.call_id, f.name); }
   else if (f.type === "thinking"){
     live = null; if (!liveThink) liveThink = addThinking("");

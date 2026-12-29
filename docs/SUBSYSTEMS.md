@@ -236,7 +236,8 @@ Two frame shapes reach the browser:
 - A **web-origin** turn streams `delta`/`final` frames — `WebAdapter` (the
   origin channel for `web:` threads) calls `hub.to_watchers` from its
   `send`/`send_delta`, reaching only the client tapped into that thread. Its
-  `inbound` (at turn start, or when an injected message is taken), `tool` and
+  `inbound` (at turn start, or when the turn takes an injected message or reads mail;
+  `group` as in a [history row](#the-group-chat)), `tool` and
   `thinking` frames come via `Dispatcher.tapped()`, as for any thread.
 - A **slash command's answer** is a `command` frame (`{thread, command,
   text}`) via `tapped()` on every channel, never a `final` — so the client
@@ -1025,7 +1026,9 @@ Each squad has one group chat, which every one of its sessions reads.
   the chat, who wrote it and whom it mentions, the post, and where to answer. The posts
   that did not wake it come before, in one `<group_chat_earlier>` block under the lowest
   label of any of them, never `owner`. Both are marked `GROUP_KEY`, so `/history` rows
-  say `group: new` or `group: earlier` and nobody takes one for typed text.
+  and `inbound` frames say `group: new` or `group: earlier`, and the session's own chat
+  shows each as a quiet line that opens to its text (`addOwner`, `static/main.js`),
+  never as something the owner typed there.
 - **Reading back.** `group_chat` with no text returns the newest 10 posts, and
   `before=<post id>` the 10 before that one.
 
