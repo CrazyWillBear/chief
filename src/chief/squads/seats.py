@@ -7,6 +7,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_seeded
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
+from chief.persistence.session_files import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError, validate_model_name
@@ -98,7 +99,7 @@ class Seats:
                 one can't have that name or model, or it has finished or is keyed
                 as chief itself.
         """
-        who = " ".join(who.split())  # as clean_name stores a new session's name
+        who = tidy_key(who)  # as clean_name stores a new session's name
         for key in (who, WEB_PREFIX + who):
             if (known := await self._manager.channel(key) or channel) is None:
                 continue

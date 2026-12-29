@@ -20,7 +20,7 @@ from starlette.routing import Route
 
 from chief.adapters.base import OWNER, HandleMessage, Inject, Message, SendNow
 from chief.agent.restart_gate import TurnTicket
-from chief.persistence.session_files import nameable
+from chief.persistence.session_files import nameable, tidy_key
 from chief.persistence.store import MessageStore
 
 # An iMessage group's thread_key is an opaque 32-char hex chat id; a 1:1 key is
@@ -60,11 +60,13 @@ def build_send_routes(
         # The client sends the thread's real key; the channel is resolved from
         # the store (the device that owns the thread), never trusted from the
         # client. An unknown thread is a fresh web scratch buffer.
-        thread_key = str(body.get("thread") or "web:main")
+        thread_key = str(body.get("thread") or "")
+        if (channel := await store.channel(thread_key)) is None:
+            thread_key = tidy_key(thread_key) or "web:main"
+            channel = await store.channel(thread_key) or default_channel
         if not nameable(thread_key):
             # Its first turn would fail to make the folder, losing the message.
             return PlainTextResponse("that chat's name is too long", status_code=400)
-        channel = await store.channel(thread_key) or default_channel
         if channel == "imessage" and _GROUP_RE.match(thread_key):
             # A group's send path is imsg (owner-directed), not the core
             # one-to-one adapter; the cockpit keeps groups view-only.

@@ -8,6 +8,7 @@ from chief.agent.seeding import create_seeded
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
 from chief.gate import AskApproval
+from chief.persistence.session_files import tidy_key
 from chief.policy import StreamPolicy, owner_audience
 from chief.provider.model_names import UnknownModelError
 from chief.tools import Tool, ToolContext, ToolRegistry
@@ -72,6 +73,8 @@ def register_session_tools(
         model: str | None,
         effort: str | None,
     ) -> str:
+        if await manager.channel(thread_key) is None:
+            thread_key = tidy_key(thread_key)
         # Seed-only: changing an existing thread's model goes through that
         # thread's own approval-gated switch_model, never `session`'s gate.
         seeding = bool(model or effort)
@@ -197,7 +200,7 @@ def register_session_tools(
                 return f"error: {error}"
         if action not in ("create", "delete", "clear"):
             return f"error: unknown action '{action}'"
-        if not thread_key:
+        if not (thread_key and thread_key.strip()):
             return f"error: {action} needs thread_key"
         if action == "create":
             return await _create(context, thread_key, channel, policy, model, effort)

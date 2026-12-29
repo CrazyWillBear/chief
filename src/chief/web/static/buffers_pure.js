@@ -56,8 +56,9 @@ function threadTitle(tk){
 
 /* a new chat's thread key, from its first message; `taken` are existing keys.
    The server percent-encodes the key into a folder name (at most 255 bytes), so
-   the cut counts encoded bytes, and whole characters: never half an emoji. */
-const NAME_CHARS = 40, NAME_BYTES = 150;
+   the cut counts encoded bytes, and whole characters: never half an emoji. It also
+   collapses whitespace in a key (tidy_key), so SPACES holds all that Python's does. */
+const NAME_CHARS = 40, NAME_BYTES = 150, SPACES = /[\s\x1c-\x1f\x85]+/g;
 function cutName(line){
   let name = "", chars = 0, bytes = 0;
   for (const c of line){
@@ -68,7 +69,7 @@ function cutName(line){
   return name;
 }
 function chatKey(text, taken){
-  const line = text.startsWith("/") ? "" : text.replace(/\s+/g, " ").trim();
+  const line = text.startsWith("/") ? "" : text.replace(SPACES, " ").trim();
   const name = cutName(line.toWellFormed()).replace(/[\s.,;:!?]+$/, "") || "Chat";
   const used = new Set(taken.map((t) => t.toLowerCase()));
   let key = "web:" + name;
