@@ -28,6 +28,7 @@ from chief.agent.text_owner import (
     only_text_owner,
     register_text_owner_tool,
 )
+from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.boot.hooks import build_hooks
@@ -181,6 +182,7 @@ async def _build_agent_core(
             post_tool=post_tool,
             scope=scope,
             outright=outright,
+            wipe_rule=session_wipe_rule(manager),
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp
