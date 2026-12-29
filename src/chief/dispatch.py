@@ -767,8 +767,13 @@ class Dispatcher:
         )
 
     async def _policy(self, channel: str, thread_key: str) -> StreamPolicy:
-        override = await self._manager.stream_policy(thread_key)
-        return resolve(channel, override, self._channel_defaults)
+        # It only shapes the live view, so whatever is wrong with it, the turn runs.
+        try:
+            override = await self._manager.stream_policy(thread_key)
+            return resolve(channel, override, self._channel_defaults)
+        except Exception:
+            logger.exception("could not read the stream policy of %s", thread_key)
+            return resolve(channel, None, self._channel_defaults)
 
     async def _run_turn(
         self,
