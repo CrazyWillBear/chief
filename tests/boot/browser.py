@@ -6,6 +6,7 @@ import socket
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import httpx
 from playwright.async_api import Page, expect
@@ -47,7 +48,7 @@ async def wait_served(base_url: str) -> None:
     raise AssertionError("web server never came up")
 
 
-def live_config(tmp_path: Path, sock_path: Path) -> Config:
+def live_config(tmp_path: Path, sock_path: Path, **overrides: Any) -> Config:
     """A daemon's config: its web UI on a free localhost port, its data in tmp_path."""
     return Config(
         models={"default": "test-model"},
@@ -56,6 +57,7 @@ def live_config(tmp_path: Path, sock_path: Path) -> Config:
         web_password=PASSWORD,
         web_host="127.0.0.1",
         web_port=free_port(),
+        **overrides,
     )
 
 
