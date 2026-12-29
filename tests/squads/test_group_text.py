@@ -59,6 +59,18 @@ def test_a_post_that_wakes_a_member_is_one_block_that_says_where_to_answer() -> 
     assert message[SENDER_KEY] == "owner" and message[MAIL_ID_KEY] == "p-1"
 
 
+def test_another_agents_post_is_not_told_to_be_answered() -> None:
+    [message] = read(row("p-1", LEAD, "@a the file is ready", "lead"), woke=("p-1",))
+    assert message["content"] == (
+        '<group_chat squad="site" id="p-1">\n'
+        "In this chat: the owner, lead (leader), a (you), b\n"
+        "New, from lead, mentions you:\n"
+        "  @a the file is ready\n"
+        "If it needs an answer, use the group_chat tool.\n"
+        "</group_chat>"
+    )
+
+
 def test_the_leader_is_told_why_a_post_that_names_no_one_came_to_it() -> None:
     [message] = read(row("p-1", None, "yo", "owner"), reader=LEAD, woke=("p-1",))
     assert "In this chat: the owner, lead (leader, you), a, b\n" in message["content"]

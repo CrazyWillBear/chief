@@ -26,6 +26,8 @@ from chief.squads.text import short_name
 
 _EARLIER = "Earlier messages, for context only:"
 _ANSWER = f"Answer with the {GROUP_CHAT} tool. A normal reply is not seen here."
+# Another agent's post may need none, and an order to answer would start a loop.
+_MAY_ANSWER = f"If it needs an answer, use the {GROUP_CHAT} tool."
 
 
 def chat_messages(
@@ -63,7 +65,7 @@ def _new(squad: Squad, reader: str, row: PeerMessageRow) -> dict[str, Any]:
         f"In this chat: {', '.join(['the owner', *_roster(squad, reader)])}",
         f"New, from {_author(row)}, {_aimed_at(body, squad, reader)}:",
         textwrap.indent(body, "  ", lambda _: True),
-        _ANSWER,
+        _MAY_ANSWER if row.sender else _ANSWER,
     )
     text = _block("group_chat", f'squad="{squad.name}" id="{row.id}"', lines)
     return _message(row, text, row.sender_label, GROUP_NEW)
