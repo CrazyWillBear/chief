@@ -6,12 +6,45 @@ very next turn's ``dispatch._run_turn`` (which re-resolves fresh every turn)
 streams under it, no restart needed.
 """
 
+import logging
+from dataclasses import replace
+
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, StreamPolicy, resolve
+
+logger = logging.getLogger(__name__)
+
+
+async def readable_override(
+    store: MessageStore,
+    thread: str,
+    channel: str,
+    channel_defaults: dict[str, StreamPolicy],
+) -> dict[str, object] | None:
+    """Read a thread's stream policy override, standing in for a damaged one.
+
+    Args:
+        store: Holds the override.
+        thread: The thread key.
+        channel: The thread's channel.
+        channel_defaults: Per-channel default stream policies.
+
+    Returns:
+        The stored override, or None without one. One that can't be read gives
+        the channel's default with the send guard on, the safer side.
+    """
+    try:
+        override = await store.stream_policy(thread)
+        resolve(channel, override, channel_defaults)
+    except ValueError as exc:
+        logger.warning("could not read the stream policy of %s: %s", thread, exc)
+        default = channel_defaults.get(channel, COARSE)
+        return replace(default, send_guard=True).to_dict()
+    return override
 
 
 def build_policy_routes(
@@ -36,7 +69,7 @@ def build_policy_routes(
         if not thread:
             return JSONResponse({"error": "thread required"}, status_code=400)
         channel = await store.channel(thread) or default_channel
-        override = await store.stream_policy(thread)
+        override = await readable_override(store, thread, channel, channel_defaults)
         default = channel_defaults.get(channel, COARSE)
         return JSONResponse(
             {

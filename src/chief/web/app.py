@@ -28,7 +28,7 @@ from chief.web.assets import CHAT_PAGE, FONTS, LOGIN_PAGE, SCRIPT, STYLES, THEME
 from chief.web.auth import COOKIE_NAME, Auth
 from chief.web.live import build_live_routes
 from chief.web.oauth_routes import build_oauth_routes
-from chief.web.policy_routes import build_policy_routes
+from chief.web.policy_routes import build_policy_routes, readable_override
 from chief.web.send_route import build_send_routes
 from chief.web.status_routes import build_status_routes
 from chief.web.view import render_transcript, tool_call_response
@@ -111,13 +111,10 @@ def build_web_app(
             row["leader"] = leaders.get(str(row["thread"]))
             # ponytail: one stream_policy query per row; fine at LAN single-owner
             # scale (a handful of threads). Fold into list_sessions if it grows.
-            override = await manager.stream_policy(str(row["thread"]))
+            thread, channel = str(row["thread"]), str(row["channel"])
+            override = await readable_override(store, thread, channel, channel_defaults)
             row["send_guard"] = guard_audience(
-                str(row["channel"]),
-                str(row["thread"]),
-                override,
-                channel_defaults,
-                owner_handles,
+                channel, thread, override, channel_defaults, owner_handles
             )
         return JSONResponse(rows)
 
