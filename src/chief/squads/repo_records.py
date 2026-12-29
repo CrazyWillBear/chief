@@ -73,16 +73,24 @@ class RepoRecords:
 
     def _check_stashed(self, repo: Path, record: Path, folder: Path) -> None:
         """Refuse when a rebase or merge there set uncommitted changes aside."""
-        stashes = {"rebase": "rebase-*/autostash", "merge": "MERGE_AUTOSTASH"}
-        for doing, pattern in stashes.items():
-            for stash in record.glob(pattern):
-                # Left to the walled-off git to read: it may link to a secret.
-                name = stash.relative_to(record.parent.parent)
-                if not self._elsewhere(repo, str(name)):
-                    raise SquadError(
-                        f"{folder} was in the middle of a {doing}, with uncommitted "
-                        f"changes stashed as {name}; put a branch on that commit first"
-                    )
+        common = record.parent.parent
+        stashes = [
+            ("rebase", str(stash.relative_to(common)))
+            for stash in record.glob("rebase-*/autostash")
+        ]
+        merge = f"worktrees/{record.name}/MERGE_AUTOSTASH"
+        # A reftable repo has it in no file, and git skips over a file it can't read.
+        if os.path.lexists(common / merge) or self._out(
+            repo, "rev-parse", "--revs-only", merge
+        ):
+            stashes.append(("merge", merge))
+        for doing, name in stashes:
+            # Left to the walled-off git to read: it may link to a secret.
+            if not self._elsewhere(repo, name):
+                raise SquadError(
+                    f"{folder} was in the middle of a {doing}, with uncommitted "
+                    f"changes stashed as {name}; put a branch on that commit first"
+                )
 
 
 def _linked(records: Path) -> Iterator[tuple[Path, str]]:

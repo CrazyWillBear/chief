@@ -36,10 +36,10 @@ def git(folder: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def make_repo(folder: Path) -> Path:
+def make_repo(folder: Path, *init: str) -> Path:
     """A repo on ``main`` whose one commit holds ``f.txt``."""
     folder.mkdir(parents=True)
-    git(folder, "init", "-q", "-b", "main")
+    git(folder, "init", "-q", "-b", "main", *init)
     (folder / "f.txt").write_text("one\n")
     git(folder, "add", ".")
     git(folder, "commit", "-qm", "one")
@@ -399,7 +399,7 @@ def stop_midway(repo: Path, folder: Path, command: str) -> str:
     assert (folder / "g.txt").read_text() == "one\n"
     record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
     stash = STASHES[command]
-    assert (record / stash).exists()
+    assert (record / stash).exists() or git(folder, "rev-parse", "--verify", stash)
     return f"worktrees/{record.name}/{stash}"
 
 
@@ -422,6 +422,29 @@ def test_a_remake_keeps_the_changes_a_stopped_rebase_or_merge_stashed(
         record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
         path = os.path.relpath(folder / ".git", record)
         (record / "gitdir").write_text(f"{path}\n")
+    refuse_stashed(repo, boxed, tree, command, stash)
+
+
+def test_a_remake_keeps_a_merges_stash_that_is_only_a_ref(
+    tmp_path: Path, boxed: RepoGit
+) -> None:
+    usage = subprocess.run(["git", "init", "-h"], capture_output=True, text=True).stdout
+    if "--ref-format" not in usage:
+        pytest.skip("this git has no reftable")
+    repo = make_repo(tmp_path / "repo", "--ref-format=reftable")
+    folder = tmp_path / "a"
+    boxed.add(repo, folder, BRANCH)
+    tree = Worktree("web:a", "1@x", "web:lead", str(repo), str(folder), BRANCH)
+    stash = stop_midway(repo, folder, "merge")
+    assert not (repo / ".git" / stash).exists()
+    refuse_stashed(repo, boxed, tree, "merge", stash)
+
+
+def refuse_stashed(
+    repo: Path, boxed: RepoGit, tree: Worktree, command: str, stash: str
+) -> None:
+    """Lose the folder: it is remade only once a branch holds the stash."""
+    folder = Path(tree.path)
     shutil.rmtree(folder)
     before = git(repo, "worktree", "list", "--porcelain")
     tips = git(repo, "for-each-ref")
@@ -439,6 +462,16 @@ def test_a_remake_keeps_the_changes_a_stopped_rebase_or_merge_stashed(
     assert git(folder, "branch", "--show-current") == BRANCH
     git(folder, "stash", "apply", "saved")
     assert (folder / "g.txt").read_text() == "mine\n"
+
+
+def test_a_remake_refuses_a_merges_stash_that_git_cannot_read(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    stash = stop_midway(repo, Path(tree.path), "merge")
+    (repo / ".git" / stash).write_text("garbage\n")
+    shutil.rmtree(tree.path)
+    with pytest.raises(SquadError, match="malformed object name"):
+        boxed.remake(tree)
 
 
 def test_a_remake_ignores_a_stopped_rebase_in_another_worktree(
