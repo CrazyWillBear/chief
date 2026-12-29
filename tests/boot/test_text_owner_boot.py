@@ -23,6 +23,8 @@ from chief.persistence.state_dir import state_dir
 from chief.provider.base import Completion, ProviderError, ProviderEvent, Usage
 from chief.restart.inflight import InflightLog
 from chief.restart.resume import resume_interrupted, resume_plan
+from chief.subagents import tool_filter
+from chief.tools import OfferScope
 from tests.adapters.test_imessage import OWNER
 from tests.boot.test_app import DAILY_CHECKIN, boot, make_config, shutdown
 from tests.boot.test_imessage_approvals_boot import fake_messages
@@ -367,6 +369,48 @@ async def test_the_tool_errors_in_every_other_thread(
     assert "not available here" in provider.calls[1][-1]["content"]
     assert TEXT_OWNER_RULE not in provider.calls[0][0]["content"]
     assert len(provider.calls) == 2  # and no reminder
+
+
+async def test_the_handler_itself_refuses_a_strangers_thread(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(OfferScope, "allowed", lambda self, name: True)
+    provider = FakeProvider([texts("hi"), text_turn("bye")])
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        await app.dispatcher.handle(wake(STRANGER))
+        assert device.sent == []
+    refusal = "error: text_owner only works in the owner's own iMessage thread"
+    assert refusal in provider.calls[1][-1]["content"]
+
+
+async def test_the_handler_itself_refuses_a_subagent_of_the_owners_thread(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Offered, and called with the run's own context, which names the owner's thread.
+    monkeypatch.setattr(tool_filter, "SUBAGENT_NEVER", frozenset())
+    monkeypatch.setattr(tool_filter, "_WANT_RUN", frozenset({TEXT_OWNER}))
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "researcher.md").write_text(AGENT_MD)
+    provider = FakeProvider([])
+    provider.route(SUB_PROMPT, [texts("from the subagent"), text_turn("done")])
+    provider.route("GO", [spawn(wait=True), texts("hi"), text_turn("bye")])
+    async with running(
+        tmp_path,
+        sock_path,
+        provider,
+        agents_dir=agents,
+        gate_approved=("spawn_agent",),
+        **SPAWN_PASSES,
+    ) as (app, device, _web):
+        await app.dispatcher.handle(wake(OWNER_HANDLE, "GO"))
+        assert device.sent == [(OWNER_HANDLE, "hi")]
+    [refusal] = [
+        call[-1]["content"]
+        for call in provider.calls
+        if SUB_PROMPT in json.dumps(call) and call[-1]["role"] == "tool"
+    ]
+    assert "error: text_owner is for a session's own turn" in refusal
 
 
 @pytest.mark.parametrize(
