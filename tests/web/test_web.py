@@ -390,12 +390,11 @@ async def test_hub_tick_broadcasts_to_listeners() -> None:
     """A coarse tick reaches every hub listener (the non-web observation path)."""
     hub = ObserverHub()
     queue = hub.listen()
-    hub.tick("cli:t", "cli", "hey")
+    hub.tick("cli:t", "cli")
     assert queue.get_nowait() == {
         "type": "tick",
         "thread": "cli:t",
         "channel": "cli",
-        "preview": "hey",
     }
 
 
@@ -416,7 +415,7 @@ async def test_events_streams_a_tick_to_a_connected_client(web: WebParts) -> Non
     async def feed() -> None:
         while not hub._watchers:  # wait until the route registers its listener
             await asyncio.sleep(0)
-        hub.tick("cli:home", "cli", "hi back")
+        hub.tick("cli:home", "cli")
         hub.close()
 
     feeder = asyncio.create_task(feed())
@@ -431,7 +430,7 @@ async def test_events_streams_a_tick_to_a_connected_client(web: WebParts) -> Non
     finally:
         await feeder
     assert frames == [
-        {"type": "tick", "thread": "cli:home", "channel": "cli", "preview": "hi back"},
+        {"type": "tick", "thread": "cli:home", "channel": "cli"},
     ]
 
 

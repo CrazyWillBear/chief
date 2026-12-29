@@ -209,8 +209,8 @@ async function toggleShield(tk, shielded){
 
 /* a monitor aimed at a deleted chat stays, and its next wake makes the chat anew */
 const comesBack = (tk) => sessionOf(tk)?.channel === "imessage"
-  ? " The texts on your phone stay. If chief still watches this chat, it comes back " +
-    "empty when someone texts it." : "";
+  ? " The texts on your phone stay. If chief still watches this chat or has a " +
+    "schedule for it, it comes back empty when someone texts it or the schedule runs." : "";
 
 async function delBuf(tk){
   const home = squadOf(state.squads, tk);

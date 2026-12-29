@@ -87,6 +87,7 @@ async def test_deleting_an_imessage_chat_warns_that_it_can_come_back(
     await row.locator(".kill").click()
     ask = page.locator("#ask")
     await expect(ask).to_contain_text("comes back empty")
+    await expect(ask).to_contain_text("has a schedule for it")
     await ask.get_by_role("button", name="Cancel").click()
     await expect(ask).to_be_hidden()
     assert await app.store.channel(PEER) == "imessage"
@@ -400,6 +401,15 @@ async def test_on_a_touch_screen_a_folded_header_keeps_its_name_and_lines_up_its
     await expect(badge).to_have_text("1 waiting on you")
     label = await badge.locator(".label").bounding_box()
     assert label and label["width"] <= 1, label  # the number alone shows
+    centred = await badge.evaluate(
+        """(b) => {
+            const text = document.createRange();
+            text.selectNodeContents(b.firstChild);
+            const t = text.getBoundingClientRect(), box = b.getBoundingClientRect();
+            return [box.width, Math.abs((t.left + t.right - box.left - box.right) / 2)];
+        }"""
+    )
+    assert centred[0] <= 28 and centred[1] <= 2, centred  # a pill that fits its number
 
     assert (await page.request.post(f"{base_url}/squads/stop", data=CREW)).ok
     stopped = header.locator(".squad-stopped")

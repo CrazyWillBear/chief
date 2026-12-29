@@ -126,8 +126,9 @@ when it goes. A finished chat's name stays taken until it is deleted.
 
 Client side: every chat but `web:main` has a delete (`×` on hover, and in the `⋯` menu
 on touch), on any channel, unless it is guarded. Deleting an iMessage chat warns
-that one still being watched comes back empty, as monitors and schedules aimed at a
-deleted chat are kept. `Alt+1..9` opens the
+that one still watched, or with a schedule, comes back empty when someone texts it or
+the schedule runs, since monitors and schedules aimed at a deleted chat are kept.
+`Alt+1..9` opens the
 Nth chat shown, from the top. A new chat is named by its first message and exists
 only in the page until then. An iMessage group is **read-only** (input hidden,
 banner shown), having no core send path. A squad member's chat shows a note that

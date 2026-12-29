@@ -134,7 +134,6 @@ class CommandRunner(Protocol):
 logger = logging.getLogger(__name__)
 
 WEB_CHANNEL = "web"
-PREVIEW_CHARS = 120
 COMPACT_NOTICE = "Compacting before getting back to you\u2026"
 # Told when a turn stops: its thread, the text it ended with, and whether it failed.
 TurnStopped = Callable[[str, str, bool], Awaitable[None]]
@@ -1000,4 +999,4 @@ class Dispatcher:
         if message.channel != WEB_CHANNEL:
             mark = {"unsent": True} if unsent else {}
             self.tapped(tk, {"type": "final", "thread": tk, "text": reply, **mark})
-        self._hub.tick(tk, message.channel, reply[:PREVIEW_CHARS])
+        self._hub.tick(tk, message.channel)

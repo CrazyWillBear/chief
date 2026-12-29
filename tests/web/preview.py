@@ -165,11 +165,11 @@ async def main() -> None:
                 await asyncio.sleep(0.03)
                 if "error" in text and word == "snapshots":
                     emit("final", text="error: the model provider hung up")
-                    hub.tick(tk, message.channel, "error")
+                    hub.tick(tk, message.channel)
                     return
             await store.append(tk, [{"role": "assistant", "content": REPLY}])
             emit("final", text=REPLY)
-            hub.tick(tk, message.channel, REPLY[:80])
+            hub.tick(tk, message.channel)
 
         async def approve(tk: str) -> None:
             call = ToolCall("c", "shell", {"command": "git push origin main"})

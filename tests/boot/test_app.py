@@ -369,7 +369,6 @@ async def test_nonweb_turn_ticks_through_real_dispatch(
             "type": "tick",
             "thread": "cli:home",
             "channel": "cli",
-            "preview": "hi back",
         }
     finally:
         await shutdown(app, streams)
@@ -986,7 +985,6 @@ async def test_web_send_drives_the_real_cross_channel_dispatch_path(
         "type": "tick",
         "thread": "+15551234567",
         "channel": "imessage",
-        "preview": "told them",
     }
 
 

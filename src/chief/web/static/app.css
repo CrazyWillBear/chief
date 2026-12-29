@@ -264,6 +264,8 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   .squad .label{position:absolute; width:1px; height:1px; overflow:hidden;
     clip-path:inset(50%);}
   .squad-stopped svg{display:block; width:.9rem; height:.9rem;}
+  /* with only its number shown, the badge is as wide as the number */
+  .squad-badge{min-width:0; text-align:center;}
 }
 @media (hover:none){
   .rowbtn{opacity:.75;}

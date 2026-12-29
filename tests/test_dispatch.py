@@ -280,7 +280,7 @@ _THINKING = _frame("thinking", text="plan")
 _TOOL = _frame("tool", call_id="c1", name="read_file")
 _ENDING = [
     _frame("final", text="done"),
-    _frame("tick", channel="cli", preview="done"),
+    _frame("tick", channel="cli"),
 ]
 _DELTAS = [_frame("delta", text="do"), _frame("delta", text="ne")]
 
@@ -391,9 +391,7 @@ async def test_a_turn_puts_only_one_tick_on_an_untapped_listener(
     queue = hub.listen()
     thread = f"{channel}:main"
     await dispatcher.handle(Message(channel, sender, thread, "hi"))
-    assert _drain(queue) == [
-        {"type": "tick", "thread": thread, "channel": channel, "preview": "x" * 120}
-    ]
+    assert _drain(queue) == [{"type": "tick", "thread": thread, "channel": channel}]
 
 
 @bad_stream_policies
@@ -441,7 +439,6 @@ async def test_web_origin_turn_omits_the_rich_final(store: MessageStore) -> None
             "type": "tick",
             "thread": "web:main",
             "channel": "web",
-            "preview": "hello back",
         },
     ]
 
