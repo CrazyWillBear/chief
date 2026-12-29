@@ -86,9 +86,11 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
+from chief.squads.board_tool import SQUAD_POST
 from chief.squads.finish_tool import FINISH
 from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
+from chief.squads.task_tool import SQUAD_TASK
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
@@ -161,6 +163,8 @@ async def _build_agent_core(
         announce = channel_announcer(dispatcher, audience)
         offers = {
             FINISH: lambda: manager.squads.temporary(thread_key),
+            SQUAD_POST: lambda: manager.squads.in_squad(thread_key),
+            SQUAD_TASK: lambda: manager.squads.in_squad(thread_key),
             TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
         }
         gated = GatedTools(

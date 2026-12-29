@@ -8,8 +8,10 @@ from chief.squads.tasks import TaskBoard
 from chief.squads.text import SquadError
 from chief.tools import Tool, ToolContext, ToolRegistry
 
+SQUAD_TASK = "squad_task"
+
 _SPEC = ToolSpec(
-    name="squad_task",
+    name=SQUAD_TASK,
     description=(
         "Your squad's task board, which is optional: use it when work has steps "
         "that depend on each other. `list` shows the board, or one task with "

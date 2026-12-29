@@ -100,6 +100,10 @@ class SquadLink(Protocol):
         """Tell whether a thread was a temporary member when squads were last read."""
         ...
 
+    def in_squad(self, thread_key: str) -> bool:
+        """Tell whether a thread led or was in a squad when squads were last read."""
+        ...
+
     async def charged_to(
         self, thread_key: str, woken_by: frozenset[str] = frozenset()
     ) -> str | None:
@@ -179,6 +183,10 @@ class NoSquads:
 
     def temporary(self, thread_key: str) -> bool:
         """Return False: no thread is a member."""
+        return False
+
+    def in_squad(self, thread_key: str) -> bool:
+        """Return False: no thread is in a squad."""
         return False
 
     async def charged_to(

@@ -67,6 +67,14 @@ class SquadView(HeldSquads):
         """
         return thread_key in self._store.temporary
 
+    def in_squad(self, thread_key: str) -> bool:
+        """Tell whether a thread led or was in a squad when squads were last read.
+
+        Args:
+            thread_key: The thread.
+        """
+        return thread_key in self._store.inside
+
     async def stop_text(self, thread_key: str) -> str | None:
         """Say why a thread takes no model call; None when it may.
 

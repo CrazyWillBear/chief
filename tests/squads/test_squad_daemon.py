@@ -378,6 +378,42 @@ async def test_joining_and_leaving_a_squad_changes_the_next_prompt(
         assert TALKING not in await prompt(app, "web:a")
 
 
+async def test_only_a_session_in_a_squad_is_offered_its_board_and_tasks(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn(str(n)) for n in range(4)])
+
+    async def offered(app: App, thread: str) -> set[str]:
+        await next_prompt(provider, app, thread)
+        names = {spec.name for spec in provider.tool_specs[-1]}
+        return names & {"squad", "squad_post", "squad_task"}
+
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        for thread in ("web:lead", "web:a"):
+            tools = await offered(app, thread)
+            assert tools == {"squad", "squad_post", "squad_task"}
+        assert await offered(app, "web:main") == {"squad"}
+        await on_web(app, "/squad delete site")
+        assert await offered(app, "web:lead") == {"squad"}
+
+
+async def test_a_chat_that_creates_a_squad_can_post_in_the_same_turn(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    create = {"action": "create", "name": "site", "lead_self": True}
+    provider = FakeProvider(
+        [tool_turn("squad_post", {"text": "early"}), tool_turn("squad", create)]
+        + [tool_turn("squad_post", {"text": "hello"}, "t2"), text_turn("done")]
+    )
+    async with running(
+        tmp_path, sock_path, provider, gate_approved=("squad", "squad_post")
+    ) as (app, _, _web):
+        await app.dispatcher.handle(owner("web", "web:main", "go"))
+        results = [m["content"] for m in provider.calls[3] if m["role"] == "tool"]
+        assert "not available here" in results[0]
+        assert "not available" not in results[2] and "error" not in results[2]
+
+
 async def test_squads_survive_a_restart(tmp_path: Path, sock_path: Path) -> None:
     async with squad_of_two(tmp_path, sock_path, FakeProvider([])) as app:
         await on_web(app, "/squad add site made")

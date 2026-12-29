@@ -5,8 +5,10 @@ from chief.squads.board import PAGE_POSTS, Board
 from chief.squads.text import POST_CHARS, SquadError
 from chief.tools import Tool, ToolContext, ToolRegistry
 
+SQUAD_POST = "squad_post"
+
 _SPEC = ToolSpec(
-    name="squad_post",
+    name=SQUAD_POST,
     description=(
         "Post to your squad's message board, which every session in the squad "
         "reads. The leader is woken by every post. `@name` wakes that member; "
