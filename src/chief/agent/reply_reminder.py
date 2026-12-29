@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from chief.gate_text import CARDED
 from chief.provider.base import SENDER_KEY
 from chief.provider.images import GROUP_EARLIER, GROUP_KEY, HOOK_KEY, INJECTED_KEY
 
@@ -86,12 +87,14 @@ class Owed:
     def ran(self, tool: str, result: str) -> None:
         """Count a finished call, which may have been an owed answer.
 
+        One a card stopped counts too: made again, it would raise a second card.
+
         Args:
             tool: The tool's name.
             result: What it returned.
         """
         for reply in list(self._open):
-            if tool == reply.tool and result.startswith(reply.sent):
+            if tool == reply.tool and result.startswith((reply.sent, *CARDED)):
                 del self._open[reply]
 
     def due(self) -> list[Reply]:

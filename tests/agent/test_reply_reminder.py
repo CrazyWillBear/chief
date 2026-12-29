@@ -6,6 +6,8 @@ import pytest
 
 from chief.agent.reply_reminder import GROUP_CHAT, GROUP_REPLY, Owed, Reply, reminder
 from chief.agent.text_owner import TEXT_OWNER, TEXT_REPLY, TEXTED
+from chief.gate_held import held_text
+from chief.gate_text import card_denied, pending_text
 from chief.provider.base import SENDER_KEY
 from chief.provider.images import GROUP_EARLIER, GROUP_KEY, GROUP_NEW, HOOK_KEY
 
@@ -66,6 +68,15 @@ def test_a_refused_post_or_a_read_is_no_answer(result: str) -> None:
     turn.ran(GROUP_CHAT, result)
     turn.ran("shell", POSTED)
     assert turn.due() == [GROUP_REPLY]
+
+
+@pytest.mark.parametrize(
+    "result", [pending_text(1), held_text(1, "leak"), card_denied(GROUP_CHAT)]
+)
+def test_an_answer_a_card_stopped_is_not_asked_for_again(result: str) -> None:
+    turn = owed(FROM_OWNER)
+    turn.ran(GROUP_CHAT, result)
+    assert turn.due() == []
 
 
 def test_a_reminder_comes_once_until_new_input_joins() -> None:

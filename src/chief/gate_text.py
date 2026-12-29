@@ -31,6 +31,13 @@ DENIED_SUFFIX = " — denied by the gate"
 ONCE_ONLY_NOTE = 'owner-only: "always" (❤️) counts as once and saves no rule'
 NO_SCOPE_NOTE = '"always" counts as once: the scope hook gave no value'
 
+# How the result of a call starts when a card stopped it: it waits on the owner, is
+# held for a squad's leader, or was not approved. Made again, it raises another card.
+WAITING = "waiting for owner approval (#"
+HELD = "held (#"
+NOT_APPROVED = "error: the owner did not approve tool "
+CARDED = (WAITING, HELD, NOT_APPROVED)
+
 # A card's answers, each as (word to type, note shown after its number).
 YES = ("yes", "")
 ALWAYS = ("always", "")
@@ -99,7 +106,7 @@ def pending_text(card_id: int, reason: str = "") -> str:
         The text for the model.
     """
     why = f" because of: {reason}" if reason else ""
-    return f"waiting for owner approval (#{card_id}){why}; you'll be told the result."
+    return f"{WAITING}{card_id}){why}; you'll be told the result."
 
 
 def _with_reason(text: str, note: str, reason: str) -> tuple[str, str]:
@@ -220,7 +227,7 @@ def card_denied(tool_name: str, reason: str = "") -> str:
     # this must not claim the owner typed "no", only that no approval arrived.
     why = f"It was carded because of: {reason}. " if reason else ""
     return (
-        f"error: the owner did not approve tool {tool_name!r} — they declined, "
+        f"{NOT_APPROVED}{tool_name!r} — they declined, "
         f"or the card went unanswered. {why}Treat this as a no. Do not retry it on "
         "your own and do not reach the same effect another way (a shell "
         "equivalent, a different tool). Stop and tell the owner what you were "

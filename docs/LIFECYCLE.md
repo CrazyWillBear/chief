@@ -358,9 +358,10 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    of the owner's that woke a squad's session needs one successful `group_chat` call,
    and anything else on the owner's own iMessage threads, whatever started the turn,
    one `text_owner` call. A turn about to end without it first gets one more model
-   call with the matching reminder at the end of the request. The group chat's asks for
-   the call outright, as the owner's message there is always answered; the texts' one
-   allows for a silence that was meant. Each batch of messages
+   call with the matching reminder at the end of the request. A call a card stopped
+   (`gate_text.CARDED`) counts as made, as a second would raise a second card. The
+   group chat's asks for the call outright, as the owner's message there is always
+   answered; the texts' one allows for a silence that was meant. Each batch of messages
    taken mid-turn (step 5) is owed its own answers, so a reminder comes at most once
    per batch, not once per turn. The reminder is never stored, and
    neither is a text-only answer to it; an answer that calls a tool is stored

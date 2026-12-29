@@ -206,6 +206,23 @@ async def test_a_leaders_group_post_the_judge_trips_on_cards_the_owner_each_time
         assert "waiting for owner approval (#2)" in await leader._tools.dispatch(again)
 
 
+async def test_an_answer_waiting_on_its_card_is_not_asked_for_again(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        answer = tool_turn("group_chat", {"text": "it leaks"})
+        # Reminded, it would post again: a second card for the same answer.
+        script = [answer, text_turn("asked"), answer, text_turn("asked again")]
+        box.provider.route("Your role: leader", script)
+        done = box.ticks.seen.get(LEADER, 0)
+        await on_web(box.app, "/squad post site what did you find?", "web:main")
+        await box.ticks.wait(LEADER, done + 1)
+        assert [card.id for card in cards(box.app)] == [1]
+        assert len(box.provider.calls) == 2
+
+
 async def test_an_always_ask_call_cards_whatever_the_leader_asked(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
