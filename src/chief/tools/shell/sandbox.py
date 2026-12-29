@@ -72,22 +72,23 @@ def blocked_dirs(
 
     Args:
         raw_paths: The configured paths (``~`` expands).
-        unblocked: Those of ``LOGIN_DIRS`` to leave readable.
+        unblocked: Those to leave readable after all.
 
     Returns:
         The existing directories among them.
     """
-    allowed = {Path(raw).expanduser() for raw in unblocked}
-    built_in = [raw for raw in LOGIN_DIRS if Path(raw).expanduser() not in allowed]
+    paths = {Path(raw).expanduser(): raw for raw in (*LOGIN_DIRS, *raw_paths)}
+    for raw in unblocked:
+        if paths.pop(Path(raw).expanduser(), None) is None:
+            logger.warning("shell.unblocked_paths: %s is not a blocked folder", raw)
     dirs = []
-    for raw in dict.fromkeys((*built_in, *raw_paths)):
-        path = Path(raw).expanduser()
+    for path, raw in paths.items():
         if path.is_dir():
             dirs.append(path)
         elif path.exists():
-            logger.warning("shell.blocked_paths: %s is not a folder; skipped", raw)
+            logger.warning("blocked folder %s is not a folder; skipped", raw)
         else:
-            logger.info("shell.blocked_paths: %s does not exist; skipped", raw)
+            logger.info("blocked folder %s does not exist; skipped", raw)
     return tuple(dirs)
 
 
@@ -127,7 +128,9 @@ def sandbox_prefix(
     # UV_NO_SYNC: uv rewrites a project's .venv before running in it, which
     # fails on the read-only code dir.
     mark = (env, *unset, f"{SANDBOXED_ENV}=1", "UV_NO_SYNC=1")
-    real = [real_path(p) for p in hidden]
+    every = {real_path(p) for p in hidden}
+    # Hiding a folder hides what is inside, and bwrap can't mount in a hidden one.
+    real = sorted(p for p in every if every.isdisjoint(p.parents))
     walls = [real_path(p) for p in read_only]
     reopened = [real_path(p) for p in writable]
     if platform == "darwin" and (tool := which("sandbox-exec")):

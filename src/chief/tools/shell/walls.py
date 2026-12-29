@@ -16,23 +16,23 @@ SYSTEM_RESOLVERS = (
 )
 
 
-def renamable_ancestors(read_only: Sequence[Path]) -> list[Path]:
-    """The directories that could be renamed to get around a read-only path.
+def renamable_ancestors(walled: Sequence[Path]) -> list[Path]:
+    """The directories that could be renamed to get around a wall.
 
     Args:
-        read_only: Resolved paths the shell may not change.
+        walled: Resolved paths the shell may not change or may not read.
 
     Returns:
         Their ancestors whose parent is writable, shallowest first, leaving out
-        any already inside a read-only path.
+        any already inside a walled path.
     """
     found = {
         ancestor
-        for path in read_only
+        for path in walled
         for ancestor in path.parents
         if ancestor.parent != ancestor
         and os.access(ancestor.parent, os.W_OK)
-        and not any(ancestor.is_relative_to(wall) for wall in read_only)
+        and not any(ancestor.is_relative_to(wall) for wall in walled)
     }
     return sorted(found, key=lambda p: (len(p.parts), p))
 
@@ -57,7 +57,7 @@ def macos_args(
     Returns:
         The arguments following ``sandbox-exec``.
     """
-    ancestors = renamable_ancestors(read_only)
+    ancestors = renamable_ancestors([*read_only, *hidden])
     named = (
         ("P", hidden),
         ("S", sockets),
@@ -129,9 +129,9 @@ def linux_args(
     args += [] if network else ["--unshare-net"]
     args += ["--die-with-parent", "--proc", "/proc"]
     # A directory bound onto itself is a mount point, so renaming it fails
-    # (EBUSY) and the read-only path under it can't be swapped out. These come
+    # (EBUSY) and the walled path under it can't be swapped out. These come
     # first: a later recursive bind would cover the read-only mounts.
-    for ancestor in renamable_ancestors(read_only):
+    for ancestor in renamable_ancestors([*read_only, *hidden]):
         args += ["--bind", str(ancestor), str(ancestor)]
     for path in read_only:
         args += ["--ro-bind", str(path), str(path)]

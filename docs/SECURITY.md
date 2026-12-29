@@ -852,8 +852,8 @@ does not keep the model out, so two mechanisms do:
 - `read_file` and `edit_file` refuse any path that is the same file as, or sits
   inside, the instance's `secrets/` or a blocked folder: `shell.blocked_paths`
   and the built-in login folders (`LOGIN_DIRS` in `tools/shell/sandbox.py`: ssh,
-  gnupg, password managers, cloud, kube and docker logins), less any in
-  `shell.unblocked_paths` (`tools/files.py`; compared by device + inode, so symlinks, `..`,
+  gnupg, `~/.password-store`, the 1Password CLI, cloud, kube and docker logins, in
+  their default places only), less any in `shell.unblocked_paths` (`tools/files.py`; compared by device + inode, so symlinks, `..`,
   macOS case and firmlinks, and hardlinks all fail). There is no grep tool.
 - Every agent shell runs in an OS sandbox that cannot read those folders
   (`tools/shell/sandbox.py`, `walls.py`), covering every child process and cron
@@ -1030,7 +1030,10 @@ Limits:
   includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
   open because agents work through `gh` and `claude`. Log chief into GitHub with
   a fine-grained token for only the repos it works on.
-- A login folder created after boot is readable until the next restart.
+- A login folder created after boot is readable until the next restart. If one is
+  a symlink, the real folder is hidden, but the shell can delete or repoint the
+  link, and the next boot then misses that folder: list the real one in
+  `shell.blocked_paths`.
 - On Linux, `sudo` does not work inside the sandbox. Ubuntu 23.10+ restricts
   the user namespaces bwrap needs, so expect it to report unsandboxed there.
 
