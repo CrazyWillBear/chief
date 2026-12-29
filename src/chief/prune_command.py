@@ -3,6 +3,7 @@
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import ShieldedError
+from chief.owner import deletable
 
 
 async def prune(manager: SessionManager) -> str:
@@ -17,7 +18,7 @@ async def prune(manager: SessionManager) -> str:
     scratch = {
         row["thread"]
         for row in await manager.list_sessions()
-        if row["channel"] == "web" and row["thread"] != "web:main"
+        if row["channel"] == "web" and deletable(row["thread"])
     }
     targets = scratch - await manager.grouped()
     pruned = skipped = shielded = 0

@@ -96,17 +96,6 @@ def session_dir(thread_key: str, root: Path | None = None) -> Path:
     return root / name
 
 
-def deletable(thread_key: str) -> bool:
-    """Tell whether a thread may ever be deleted: every chat but Main.
-
-    A guard is not looked at here; ``SessionManager.delete`` refuses a guarded one.
-
-    Args:
-        thread_key: The thread's key.
-    """
-    return thread_key not in ("", "web:main")
-
-
 def tidy_key(thread_key: str) -> str:
     """Trim a new thread's key and collapse its runs of whitespace.
 

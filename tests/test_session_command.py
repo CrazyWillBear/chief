@@ -206,7 +206,6 @@ async def test_a_bad_squad_new_creates_nothing_and_moves_nobody(
             "the valid ones are --squad, --model, --effort, --message",
         ),
         ("delete nobody", "error: no session called 'nobody'"),
-        ("delete main", "error: this chat can't be deleted"),
         ("delete a --model opus", "it takes no flags"),
         ("list --json=yes", "--json takes no value"),
         ("dance", "usage: one of"),
@@ -332,6 +331,15 @@ async def test_a_guarded_session_is_deleted_only_once_unguarded(
     await run(command, "unguard a")
     assert await run(command, "delete a") == "session a deleted"
     assert await manager.channel("web:a") is None
+
+
+async def test_main_is_never_deleted_guarded_or_not(
+    command: SessionCommand, manager: SessionManager
+) -> None:
+    for verb in ("guard", "unguard"):
+        await run(command, f"{verb} main")
+        assert await run(command, "delete main") == "error: Main can never be deleted"
+    assert await manager.channel("web:main") == "web"
 
 
 @pytest.mark.parametrize(

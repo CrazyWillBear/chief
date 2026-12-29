@@ -464,7 +464,7 @@ async def test_web_main_is_never_counted_as_made_for_a_squad(
 ) -> None:
     # With an iMessage primary, web:main is an ordinary chat that may not exist yet.
     squads = make_service(engine, manager, told, [], primary=HANDLE)
-    assert await manager.delete("web:main")
+    await manager._store.delete_session("web:main")  # as if never opened
     await squads.create("site", "lead")
     await squads.add("site", "main")
     assert (await squads.delete("site", sessions=True)).sessions == []

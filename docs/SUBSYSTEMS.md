@@ -154,9 +154,11 @@ banner shown), having no core send path. A squad member's chat shows a note that
 links to its leader; its input stays, for slash commands; sending in any other chat
 whose surface reaches a non-owner asks first (`send_guard`).
 
-Deletion is guarded twice: the route rejects `web:main` and an empty key outright
-(400), then `manager.delete()` raises `ShieldedError` for a guarded thread and returns
-`False` for one mid-turn, both surfacing as **409**. `_wipe` holds the session lock across
+Main can never be deleted, guarded or not. `SessionManager.delete` alone enforces it
+(`owner.deletable`), with `DeleteRefusedError`, for the page, the route, `/session delete`
+and the `session` tool, whose delete of Main raises no card. The route rejects an empty
+key (400); every refusal of `manager.delete()` (Main, a guarded thread's `ShieldedError`,
+`False` for one mid-turn) surfaces as **409**. `_wipe` holds the session lock across
 the store write to close a delete/clear TOCTOU, creates no session meanwhile, and
 empties the live one in place, so a message that lands mid-wipe starts on an empty
 history. It is the single guard shared by
@@ -953,8 +955,8 @@ reply. The words travel as JSON, so a name or message arrives as typed. `/sessio
 squad; a `--message` is recorded and its first turn starts in the background, so
 the command replies at once; a turn still running at shutdown is cancelled and
 runs again at the next boot. A member takes no typing, so with `--squad` the message
-is saved as mail from the owner instead) and `delete <name>`. It refuses the owner's
-`web:main` and a leader with members, through the same rules as the web route.
+is saved as mail from the owner instead) and `delete <name>`. It refuses
+Main and a leader with members, through the same rules as the web route.
 Both commands parse their words with the shared `verbs.py`.
 
 **Stop and resume.** `/squad stop [name]` sets the squad's `stopped` flag

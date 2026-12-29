@@ -973,15 +973,23 @@ async def test_delete_refuses_a_busy_buffer_with_409(web: WebParts) -> None:
     assert "web:scratch" in threads
 
 
-async def test_delete_refuses_main_and_an_empty_key(web: WebParts) -> None:
+@pytest.mark.parametrize("guarded", [True, False])
+async def test_delete_refuses_main_guarded_or_not(web: WebParts, guarded: bool) -> None:
     client, _, _, store, _, _, _ = web
     await login(client)
     await store.ensure_session("web:main", "web")
+    await store.set_shielded("web:main", guarded)
 
-    for thread in ("web:main", ""):
-        response = await client.post("/delete", json={"thread": thread})
-        assert response.status_code == 400
+    response = await client.post("/delete", json={"thread": "web:main"})
+    assert (response.status_code, response.text) == (409, "Main can never be deleted")
     assert await store.channel("web:main") == "web"
+
+
+async def test_delete_needs_a_chat(web: WebParts) -> None:
+    client, *_ = web
+    await login(client)
+    response = await client.post("/delete", json={"thread": ""})
+    assert (response.status_code, response.text) == (400, "no chat named")
 
 
 @pytest.mark.parametrize(

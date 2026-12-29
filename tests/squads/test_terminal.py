@@ -224,7 +224,7 @@ async def test_a_refusal_exits_non_zero_with_the_reason_on_stderr(
 
     assert code == 1
     assert out == ""
-    assert "can't be deleted" in err
+    assert "Main can never be deleted" in err
 
 
 async def test_with_no_daemon_the_launcher_says_it_cant_reach_it(

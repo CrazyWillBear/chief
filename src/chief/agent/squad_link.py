@@ -22,7 +22,7 @@ FINISHED_TEXT = "finished: this session's job is done, so it takes no more turns
 
 
 class DeleteRefusedError(Exception):
-    """A session can't be deleted yet; the message says what to do first."""
+    """A session can't be deleted, guarded or not; the message says why."""
 
 
 class SquadLink(Protocol):

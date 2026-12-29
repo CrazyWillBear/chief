@@ -18,7 +18,6 @@ from chief.persistence.session_files import (
     SETTINGS_FILE,
     SETTINGS_MAX_CHARS,
     SessionFiles,
-    deletable,
     session_dir,
     sweep_orphans,
 )
@@ -648,10 +647,3 @@ def test_a_bad_pin_is_ignored_with_one_problem(tmp_path: Path) -> None:
     problem = files.take_problem("web:t")
     assert problem is not None and "'pinned' must be true or false" in problem
     assert files.take_problem("web:t") is None
-
-
-def test_every_chat_but_main_is_deletable() -> None:
-    for thread in ("web:a", "+15551234567", "cli:home"):
-        assert deletable(thread)
-    for thread in ("web:main", ""):
-        assert not deletable(thread)

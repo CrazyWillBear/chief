@@ -16,13 +16,20 @@ from chief.agent.mcp_globs import McpGlobs
 from chief.agent.reach import reach_text
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import Session, unanswered_calls
-from chief.agent.squad_link import NoSquads, SquadLink
+from chief.agent.squad_link import DeleteRefusedError, NoSquads, SquadLink
 from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_REPLY, only_text_owner
 from chief.agent.timestamps import tool_message
-from chief.agent.wipe import Actor, ShieldedError, StoreWipe, wipe_thread
+from chief.agent.wipe import (
+    MAIN_STAYS,
+    Actor,
+    ShieldedError,
+    StoreWipe,
+    wipe_thread,
+)
 from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks import HookRegistry
+from chief.owner import deletable
 from chief.persistence.session_files import INSTRUCTIONS_FILE, SessionFiles
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
@@ -635,9 +642,11 @@ class SessionManager:
             False when refused mid-turn (see ``wipe_thread``), else True.
 
         Raises:
-            DeleteRefusedError: If it leads a squad that still has members.
+            DeleteRefusedError: If it is Main, or leads a squad that still has members.
             ShieldedError: If it is guarded, whoever asks.
         """
+        if not deletable(thread_key):
+            raise DeleteRefusedError(MAIN_STAYS)
         async with self._squads.deleting(thread_key):
             deleted = await self._wipe(thread_key, self._store.delete_session)
             if deleted:

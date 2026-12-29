@@ -8,6 +8,7 @@ from chief.agent.seeding import create_seeded
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.agent.wipe import ShieldedError
+from chief.owner import deletable
 from chief.persistence.session_files import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
@@ -27,8 +28,6 @@ from chief.squads.wake import Wake, wake_held
 
 WEB_CHANNEL = "web"
 LEADER_CHANNELS = (WEB_CHANNEL, IMESSAGE_CHANNEL)
-# The web page's permanent chat: made on demand, but never disposable.
-_WEB_MAIN = "web:main"
 
 
 @dataclass(frozen=True)
@@ -42,7 +41,7 @@ class Seat:
     @property
     def made(self) -> bool:
         """Whether the squad may delete the session along with itself."""
-        return self.created and self.thread_key != _WEB_MAIN
+        return self.created and deletable(self.thread_key)
 
 
 def new_key_problem(thread_key: str, channel: str) -> str | None:

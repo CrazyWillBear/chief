@@ -21,7 +21,6 @@ from chief.approvals import ApprovalBroker
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
-from chief.persistence.session_files import deletable
 from chief.persistence.store import MessageStore
 from chief.policy import StreamPolicy, guard_audience
 from chief.session_status import SessionStatuses
@@ -151,8 +150,8 @@ def build_web_app(
 
     async def delete(request: Request) -> Response:
         thread = str((await request.json()).get("thread", ""))
-        if not deletable(thread):
-            return PlainTextResponse("this chat can't be deleted", status_code=400)
+        if not thread:
+            return PlainTextResponse("no chat named", status_code=400)
         try:
             deleted = await manager.delete(thread)
         except DeleteRefusedError as refusal:

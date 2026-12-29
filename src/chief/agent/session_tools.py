@@ -9,6 +9,7 @@ from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.wipe import ShieldedError
 from chief.gate import AskApproval
+from chief.owner import deletable
 from chief.persistence.session_files import tidy_key
 from chief.policy import StreamPolicy, owner_audience
 from chief.provider.model_names import UnknownModelError
@@ -125,14 +126,16 @@ def register_session_tools(
         return f"error: {problem}" if problem else None
 
     async def _delete(context: ToolContext, thread_key: str) -> str:
-        if thread_key == context.thread_key:
-            return (
-                "error: the thread you are mid-turn in can't self-delete — it "
-                "races the in-flight transcript commit; the owner must remove "
-                "it (or clear it with the /clear command)."
-            )
-        if problem := await _wipe_problem(context, thread_key):
-            return problem
+        # These send the caller to someone who may delete it; nobody may delete Main.
+        if deletable(thread_key):
+            if thread_key == context.thread_key:
+                return (
+                    "error: the thread you are mid-turn in can't self-delete — it "
+                    "races the in-flight transcript commit; the owner must remove "
+                    "it (or clear it with the /clear command)."
+                )
+            if problem := await _wipe_problem(context, thread_key):
+                return problem
         try:
             deleted = await manager.delete(thread_key)
         except DeleteRefusedError as refusal:

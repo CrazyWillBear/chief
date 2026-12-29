@@ -60,6 +60,22 @@ async def test_a_guarded_chat_has_no_delete_until_it_is_unguarded(
     assert await app.store.channel("web:alpha") is None
 
 
+async def test_main_has_no_delete_even_unguarded(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha")
+    await app.store.set_verified("web:main", False)
+    await app.store.set_shielded("web:main", False)
+    page = await signed_in(browser, base_url)
+    main = _row(page, "Main")
+    await expect(main).not_to_have_class(SHIELDED)
+    await expect(main.locator(".kill")).to_be_hidden()
+    menu = await _open_menu(page, "Main")
+    await expect(menu.get_by_role("button", name="Guard")).to_be_visible()
+    await expect(menu.get_by_role("button", name="Delete chat")).to_have_count(0)
+
+
 async def test_a_stale_page_cannot_delete_a_guarded_chat(
     live: tuple[App, str], browser: Browser
 ) -> None:
