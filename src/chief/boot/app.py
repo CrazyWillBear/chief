@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from chief.adapters.base import LEAD
-from chief.adapters.imessage_send import owner_send_guard
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
@@ -304,8 +303,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         mcp_servers=mcp_servers,
     )
     gate = build_gate(config, rules)
-    # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
-    shell_guards = (owner_send_guard(config.echo_guarded_handles),)
+    shell_guards: tuple[ShellGuard, ...] = ()  # for the tool and cron's runner
     # chief_home, not the cwd: history must never land in a code checkout.
     history = InstanceHistory(chief_home(), read_only, box=sandbox.git)
     await history.ensure()

@@ -171,8 +171,7 @@ _SHELL_SPEC = ToolSpec(
 
 #: A pre-flight over the raw command string: return a refusal message to block
 #: the command, or ``None`` to let it run. Guards are mechanical seatbelts for
-#: hazards prompts alone can't be trusted to prevent (e.g. the iMessage
-#: owner-handle echo loop) — keep them few and specific.
+#: hazards prompts alone can't be trusted to prevent — keep them few and specific.
 ShellGuard = Callable[[str], str | None]
 
 #: Exit code reported for a command a guard refused — nothing ran.
@@ -212,7 +211,7 @@ def guarded_runner(
 
     # The guards are wired into the shell tool only, so a caller reaching
     # ShellService.run directly (cron's command schedules) would otherwise bypass
-    # seatbelts like the iMessage owner-handle echo loop, with nobody watching.
+    # them, with nobody watching.
     async def run(thread_key: str, command: str) -> dict[str, Any]:
         refusal = refuse(guards, command)
         if refusal is not None:

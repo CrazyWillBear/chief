@@ -98,16 +98,13 @@ class Store:
             self.cursor.start().save(self.base)
         self.cursor.save(self.position)
 
-    def fetch(self, scope: frozenset[str]) -> list[PolledRow]:
+    def fetch(self) -> list[PolledRow]:
         """Read the rows past the current position.
-
-        Args:
-            scope: Handles whose rows are of interest.
 
         Returns:
             The new rows, oldest first.
         """
-        return fetch_rows(self.db_path, scope, self.position)
+        return fetch_rows(self.db_path, self.position)
 
     def advance(self, rowid: int) -> None:
         """Move the position forward and persist it.
