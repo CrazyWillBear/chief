@@ -36,7 +36,8 @@ async def go_mail(
         if results := results_text(task, after):
             stored.append(board_row(CHIEF, key, results, PEER))
         label = await messenger.label(squad.leader, key)
-        go = board_row(squad.leader, key, go_text(task), label)
+        text = go_text(task, temporary=key in squad.temporary)
+        go = board_row(squad.leader, key, text, label)
         stored.append(go)
         wakes.append(go)
     return stored, wakes

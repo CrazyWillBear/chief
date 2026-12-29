@@ -89,12 +89,19 @@ def test_go_text_carries_the_task_and_no_results() -> None:
         ),
     )
 
-    text = go_text(tasks[12])
+    text = go_text(tasks[12], temporary=False)
 
     assert "#12" in text and "page" in text and "Make it." in text
     assert "a, b" in text and "any one of you" in text
     assert "status=done, and a note saying" in text
     assert "SECRET" not in text
+
+
+def test_go_text_tells_a_temporary_member_to_finish_not_to_set_done() -> None:
+    text = go_text(task(1, status="todo", assignees=(A,)), temporary=True)
+
+    assert "call finish with the result" in text
+    assert "status=done" not in text and "squad_task" not in text
 
 
 def test_results_text_lists_each_dependency_with_its_result() -> None:

@@ -41,11 +41,12 @@ def task_detail(task: SquadTask, tasks: Mapping[int, SquadTask]) -> str:
     return f"{line}\n  {task.description}" if task.description else line
 
 
-def go_text(task: SquadTask) -> str:
+def go_text(task: SquadTask, *, temporary: bool) -> str:
     """Write the mail that wakes a task's assignees: the task and how to report it.
 
     Args:
         task: The task that is ready to start.
+        temporary: Whether the reader is a temporary member, which reports by finishing.
     """
     lines = [f"Task #{task.number} is ready for you: {task.name}."]
     if task.description:
@@ -55,7 +56,10 @@ def go_text(task: SquadTask) -> str:
             f"Assigned to {short_names(task.assignees)}; any one of you can finish it."
         )
     lines.append(
-        "When it's finished, report it with squad_task: action=update, "
+        "Once all your work is finished, call finish with the result: it marks this "
+        "task done and reports it."
+        if temporary
+        else "When it's finished, report it with squad_task: action=update, "
         f"number={task.number}, status=done, and a note saying what it ended with."
     )
     return "\n".join(lines)
