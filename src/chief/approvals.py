@@ -134,6 +134,14 @@ class MemoryLedger:
         """Nothing to forget."""
 
 
+def refusal_text(card_id: int) -> str:
+    """What the owner is told when a stop refuses their answer to a card."""
+    return (
+        f"chief is restarting, so your answer to #{card_id} was not taken "
+        "and the call did not run. The chat will be told and can ask again."
+    )
+
+
 class ApprovalBroker:
     """The open cards, numbered by the ledger (from 1 in memory by default)."""
 
@@ -157,6 +165,10 @@ class ApprovalBroker:
         self._cards: dict[int, Card] = {}
         self._stopping = False
         self._refused: list[int] = []
+
+    def refuses(self, card_id: int) -> bool:
+        """Whether a stop is under way and would refuse an answer to this card."""
+        return self._stopping and card_id in self._cards
 
     def take_refused(self) -> list[int]:
         """The numbers of the answers a stop refused since the last call."""

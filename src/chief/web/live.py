@@ -12,7 +12,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from chief.approvals import ApprovalBroker
+from chief.approvals import ApprovalBroker, refusal_text
 from chief.card_frame import card_frame
 from chief.hub import Frame, ObserverHub
 
@@ -49,9 +49,11 @@ def build_live_routes(
         card_id = body.get("id")
         answer = str(body.get("answer") or "")
         reason = str(body.get("reason") or "")
-        if not isinstance(card_id, int) or not approvals.answer(
-            card_id, answer, reason
-        ):
+        if not isinstance(card_id, int):
+            return PlainTextResponse("no pending card", status_code=409)
+        if approvals.refuses(card_id):
+            return PlainTextResponse(refusal_text(card_id), status_code=409)
+        if not approvals.answer(card_id, answer, reason):
             return PlainTextResponse("no pending card", status_code=409)
         return PlainTextResponse("", status_code=200)
 

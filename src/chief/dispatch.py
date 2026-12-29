@@ -69,7 +69,7 @@ from chief.agent.restart_gate import (
 )
 from chief.agent.session import Session
 from chief.agent.text_owner import only_text_owner
-from chief.approvals import ApprovalBroker
+from chief.approvals import ApprovalBroker, refusal_text
 from chief.bus import Event, EventBus
 from chief.hub import ObserverHub
 from chief.policy import (
@@ -356,12 +356,10 @@ class Dispatcher:
             )
         )
         for card_id in self._approvals.take_refused():
-            text = (
-                f"chief is restarting, so your answer to #{card_id} was not taken "
-                "and the call did not run. The chat will be told and can ask again."
-            )
             notice = asyncio.create_task(
-                self.post_notice(message.channel, message.thread_key, text)
+                self.post_notice(
+                    message.channel, message.thread_key, refusal_text(card_id)
+                )
             )
             self._refusal_notices.add(notice)
             notice.add_done_callback(self._refusal_notices.discard)
