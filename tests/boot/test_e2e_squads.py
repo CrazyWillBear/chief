@@ -712,7 +712,7 @@ async def test_a_chat_open_while_it_finishes_turns_read_only_in_place(
 async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
-    """The owner's post wakes the leader and the member it names; the member's post
+    """The owner's post wakes only the member it names; the member's post
     and its task change show on the open page with no reload, and markup is text."""
     app, base_url = live
     await _seed(app, "web:alpha", "web:beta")
@@ -767,10 +767,9 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
         "shipped"
     )
     assert await page.evaluate("window.pwned") is None
-    assert any(
-        "PING-ALPHA" in json.dumps(call) and "Your role: leader" in json.dumps(call)
-        for call in provider.calls
-    )
+    woken = [c for c in provider.calls if "New, from the owner" in json.dumps(c)]
+    assert woken
+    assert not [c for c in woken if "Your role: leader" in json.dumps(c)]
 
     await page.locator("#sp-posts .task-ref", has_text="#1").first.click()
     await expect(dialog).to_contain_text("shipped")
