@@ -206,11 +206,13 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   Install/uninstall are **document-driven** — follow the package's `INSTALL.md`
   with your file tools, record installs in `data/installed.yaml` (a sandboxed
   shell can't run `chief.registry_apply`), then `restart`.
-- **Standing chief up as its own user** — `src/chief/install/`: `account.py` +
-  `account_steps.py` (the pure, pinned plan), `session.py` (disk encryption →
-  auto-login or the documented screen-share reconnect), `dedicated.py` +
-  `dedicated_ask.py` (ask, show, run), `posture.py` (the boot check, surfaced by
-  `chief status` and `web/status_routes.py`).
+- **Chief's own account and service** — `src/chief/install/`: `account.py` +
+  `account_steps.py` (the pure, pinned plan), `account_ask.py` + `account_setup.py`
+  (ask, show, run), `identity.py` (which account is chief's, and the boot refusal),
+  `session.py` (a Mac's desktop login), `browser.py` (Chrome and its virtual screen),
+  `service.py` + `units.py` (systemd, launchd), `launcher.sh` (the `chief` command),
+  `posture.py` (the boot check, surfaced by `chief status` and
+  `web/status_routes.py`).
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
   resolution), `checkout.py` (the git operations), `update.py` (switch to the
   source's newest tag), `update_tool.py` (the `update` tool: that plus the

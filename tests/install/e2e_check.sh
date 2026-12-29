@@ -3,21 +3,31 @@
 set -euo pipefail
 export PATH="/usr/local/bin:$PATH"
 
-echo "--- chief status answers from the owner's account"
+# expect WHAT WANTED GOT: say each check, and which one failed.
+expect() {
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAILED: $1 (wanted '$2', got '$3')" >&2
+    exit 1
+  fi
+}
+there() { if sudo test -e "$1"; then echo there; else echo absent; fi; }
+status_of() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+
 chief status
-echo "--- the daemon runs as chief, never as the owner"
 pgrep -u chief -af chief.entrypoint
-test "$(pgrep -cf chief.entrypoint)" = "$(pgrep -u chief -cf chief.entrypoint)"
-echo "--- the instance is in chief's home, closed to others, and nowhere else"
-sudo test -f /home/chief/.chief/config.yaml
-test "$(sudo stat -c %a /home/chief/.chief)" = 700
-test ! -e "$HOME/.chief"
-test ! -e /opt/chief/config.yaml
-echo "--- web UI serves the login page at /"
-test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8130/)" = 200
-echo "--- the wizard-set password logs in, and chat renders"
+expect "every daemon process is chief's" \
+  "$(pgrep -cf chief.entrypoint)" "$(pgrep -u chief -cf chief.entrypoint)"
+expect "the instance is in chief's home" there "$(there /home/chief/.chief/config.yaml)"
+expect "and closed to others" 700 "$(sudo stat -c %a /home/chief/.chief)"
+expect "the owner has none" absent "$(there "$HOME/.chief")"
+expect "the checkout holds no config" absent "$(there /opt/chief/config.yaml)"
+
+web=http://127.0.0.1:8130
+expect "the web UI serves its login page" 200 "$(status_of "$web/")"
 jar=$(mktemp)
-test "$(curl -s -o /dev/null -w '%{http_code}' -c "$jar" \
-  --data-urlencode "password=$CHIEF_OWNER_PASSWORD" http://127.0.0.1:8130/login)" = 303
-grep -qi chat <<< "$(curl -sf -b "$jar" http://127.0.0.1:8130/)"
+expect "the wizard-set password logs in" 303 "$(status_of -c "$jar" \
+  --data-urlencode "password=$CHIEF_OWNER_PASSWORD" "$web/login")"
+grep -qi chat <<< "$(curl -sf -b "$jar" "$web/")"
 echo "PASS"

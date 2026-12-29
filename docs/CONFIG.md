@@ -386,11 +386,10 @@ leaves the service manager relaunching a daemon that keeps failing until
 
 chief is two directories:
 
-- **The code dir** — the git checkout (`~/.local/share/chief` from the
-  one-liner). It holds only code: `src/`, the bundled `packages/`, `prompts/`,
+- **The code dir** — the git checkout (`/opt/chief` from the one-liner). It holds only code: `src/`, the bundled `packages/`, `prompts/`,
   `core-skills/`, `core-classifiers/`, `core-agents/`, `core-sessions/`,
   `config.default.yaml` and these docs.
-- **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
+- **The instance dir** — `~/.chief` in chief's own home, or `CHIEF_HOME` when set (created mode
   0700). It holds everything that makes this install itself: `config.yaml`,
   `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `worktrees/<squad>/<name>`
   (a squad member's git worktree, kept out of the instance history), `packages/` (one

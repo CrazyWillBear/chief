@@ -48,4 +48,4 @@ jobs:
       # Cheap static gate on the installer scripts (#154); the full run is the
       # opt-in installer-e2e workflow.
       - name: shellcheck installer scripts
-        run: shellcheck bootstrap.sh install.sh
+        run: shellcheck bootstrap.sh install.sh src/chief/install/launcher.sh tests/install/e2e_check.sh

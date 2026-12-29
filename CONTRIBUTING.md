@@ -11,7 +11,11 @@ don't build against code that's about to change.
 git clone https://github.com/Wilcus-Industries/chief
 cd chief
 uv sync --group dev
+CHIEF_DEV=1 CHIEF_HOME=/tmp/chief-dev uv run python -m chief.entrypoint
 ```
+
+Installed, chief only runs as its own account. `CHIEF_DEV=1` lets it run as you, from
+a clone: it can then do anything you can, so never use that for real.
 
 ## The done-check
 

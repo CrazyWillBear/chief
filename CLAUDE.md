@@ -13,21 +13,18 @@ this. Only add a rule here when it differs from, or isn't covered by, the global
 
 Core runs natively on this machine — no containers, no migrations (the schema is
 created at boot). Fresh-machine setup is the one-liner (`bootstrap.sh` →
-`install.sh`, README.md); from a clone, `./install.sh` does prereqs, scaffold,
-deps, the first-run wizard (web password, OpenRouter key, optional TypeSafe key
-for the injection screen, monthly budget cap, auto-update schedule), the dedicated-account offer, the `chief` launcher, and
-the autostart service (`--no-service` / `--no-launch` / `--non-interactive` /
-`--single-user` for automation; re-runs are idempotent). By default chief gets
-its **own system user** and its own Apple ID (`imessage.mode: dedicated`, which
-switches off all four self-DM compensations); declining is first-class and gives
-today's single-user install. A dedicated install ends *without* starting the
-daemon — chief has no graphical session until its first login, and Messages only
-delivers into one. `docs/OPERATIONS.md` has the account plan, the session
-mechanism (auto-login vs the documented screen-share reconnect on an encrypted
-disk), the boot check, and the **migration checklist with its abort path**.
-Run in the foreground with `chief run` or
-`uv run python -m chief.entrypoint`; lifecycle via
-`chief start|stop|status|update|uninstall`. Upstream cuts tagged releases with
+`install.sh`, README.md; `--no-service` / `--no-launch` / `--non-interactive`,
+the last Linux only; reruns are safe). Chief **always** runs as its own system
+account, with its own Apple ID if it uses iMessage: the installer creates the
+account, then does everything else as chief (deps, wizard, instance in chief's
+`~/.chief`), and starts it as a system-level service. A Mac chief that uses iMessage
+or a browser needs a desktop session, so its service lives in chief's own login.
+The daemon refuses to boot as anyone else; **to run it from a clone, set
+`CHIEF_DEV=1`** (`CHIEF_DEV=1 CHIEF_HOME=/some/dir uv run python -m chief.entrypoint`;
+tests set it themselves). `docs/OPERATIONS.md` has the account, the desktop login
+and the boot check. Lifecycle via `chief start|stop|status|update|uninstall`, which
+goes through sudo from any account but chief's.
+Upstream cuts tagged releases with
 `chief release [major|minor|patch]`; core code is **read-only** on a box, so
 `chief update` (and chief's card-free `update` tool, which also restarts) switches
 the checkout to the newest release tag of `update.source` and syncs deps, and a

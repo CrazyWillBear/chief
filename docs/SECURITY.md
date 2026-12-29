@@ -975,14 +975,14 @@ does not keep the model out, so two mechanisms do:
   `osascript`, `sips`, the sandbox's own `env`/`bwrap`/`sandbox-exec`, and an
   MCP server's bare `command`; one with no safe copy fails like a missing
   program, loudly, when it is first run (`uv` is only needed by `update` and
-  the boot revert, and bootstrap.sh's Linux `uv` lands in `~/.local/bin`, so it
+  the boot revert, and a `uv` in chief's own `~/.local/bin` is not safe, so it
   isn't a boot requirement. With no safe `uv`, the `update` tool refuses with
   `no safe uv` before it moves the checkout; a boot revert still resets the
   code but cannot sync its dependencies, and says so in the restart notice and
   log). That covers only the
   program named: what it runs in turn
-  by `PATH` (an `npx` server's `node`), and the `chief` launcher and the `uv`
-  the service itself starts from, stay shell-writable (Limits below).
+  by `PATH` (an `npx` server's `node`), and a `uv` in chief's own home, stay
+  shell-writable (Limits below).
 - **macOS shims.** A `/usr/bin` tool there that Xcode also ships is the
   `xcrun` shim, which finds the real program through a lookup cache in the
   user's temp dir. So for any name found in `$(xcode-select -p)/usr/bin/`
@@ -1009,8 +1009,9 @@ Limits:
   only a plain clone's `.git/config` is protected (the daemon's isolated git
   follows such a worktree's `.git` file to its common dir).
 - **Code outside the walls that runs unsandboxed.** The shell can edit what
-  lives outside the code dir and the listed files: the `chief` launcher, the
-  autostart service file, shell rc files, `uv` and the Python it installed.
+  chief owns outside the code dir and the listed files: shell rc files, the Python
+  `uv` installed, and on a Mac that needs chief's desktop its autostart job. (The
+  `chief` command, the other service files and Linux's `uv` belong to root.)
   Inside the instance, a server that loads code from a path neither under its
   package's `data/<name>/` nor named in its `command` is not covered.
 - **A sandboxed shell cannot install a package**: `config.yaml`,
@@ -1084,25 +1085,23 @@ exit code 126 and logs it. Reaching
 
 ## The account boundary — chief as its own system user (#286)
 
-By default the installer gives chief its **own system account**, and its own
-email-only Apple ID, so the owner texts it as an ordinary contact. Declining
-falls back to the single-user install, which stays supported — but the account
-is where several of the trust claims above actually get teeth.
+Chief always runs as its **own system account**, never as the owner, root or an
+admin; the installer won't set it up otherwise and the daemon refuses to boot
+(`install/identity.py`). `CHIEF_DEV=1` skips that for working on chief's code, and
+chief can then do anything the developer can. The account is where several of the
+trust claims above get teeth.
 
 What the boundary buys:
 
 - **Chief's shell tool and file access carry chief's authority, not the
-  owner's.** Before, "chief made a mistake" and "the owner's home directory
-  is gone" were the same event.
-- **The owner cannot read chief's credentials without escalating.** The tree
-  and the instance dir (chief's `~/.chief`) are owned by chief and shared with
-  the group so the owner can still *edit the code* and the config; the instance's `secrets/` is carved
-  back out (`chmod -R go-rwx`) and is chief-only. The carve-out runs **after**
-  the group sweep — reversed, it re-opens what it just closed
-  (`install/account.py`). Each sweep runs only while its directory is still the
-  owner's: on a re-run where chief already owns it there is nothing to hand
-  over, and chief could have planted a hard link or symlink for root's
-  recursive pass to follow, so it is skipped.
+  owner's.** "Chief made a mistake" and "the owner's home directory is gone" are
+  different events.
+- **The owner cannot read chief's credentials without escalating, and neither can
+  anyone else.** The instance dir is in chief's home, made by chief with mode 0700.
+  Nothing of it ever passes through the owner's account. The checkout is chief's to
+  change and everyone's to read. The installer hands it over with root's recursive
+  `chown`/`chmod` only while it is still the owner's: once chief owns it, chief could
+  have planted a hard link or symlink for that pass to follow.
 - **The owner picks what chief may reach.** The wizard asks two questions —
   directories to read, directories to write — defaulting to **none**, applied
   as group permissions. Only existing directories strictly *inside* the
@@ -1139,25 +1138,19 @@ What the boundary buys:
   chief's account is sealed by root outside the tree, in a directory chief
   cannot write, and uninstall re-checks its ownership, mode, link count, every
   directory above it and the recorded uid before handing a name to `sudo
-  userdel` (`install/account_steps.py`, `install/posture.py`). An older
-  install's in-tree record is never trusted (docs/OPERATIONS.md).
+  userdel` (`install/account_steps.py`, `install/identity.py`).
 
 ### What the boundary does not cover
 
-**It is accident-scoped, not adversary-proof.** The tree is chief-owned and
-group-writable, so chief can rewrite every file in it — including
-`src/chief/install/*.py`, `src/chief/install/launcher.sh`, `.git/hooks/*` and
-`.git/config`. The `chief` launcher and any `git` command the owner types inside
-that tree run **as the owner**, so chief-authored code executes with the owner's
-uid and the owner's cached sudo timestamp. `launcher.sh` is also copied into the
-installed launcher (`install/launcher.py`): the daemon does it on each accepted
-boot, as the uid it runs under, and each `chief` command does it as whoever typed
-it. Either rewrites only a launcher whose header names this same checkout, and
-only where that uid can write the file. `chief update` is the documented deploy
-path and it goes through exactly that. "Its mistakes stop at its own account" is
-true; "an injected chief cannot reach the owner" is not, and this document does
-not claim it. Closing that would mean re-execing the launcher under
-`sudo -u chief`, which is not what ships today.
+**It is accident-scoped, not adversary-proof.** Chief owns the checkout, so it can
+rewrite every file in it, `src/chief/install/` and `.git/hooks/*` included. The
+`chief` command itself belongs to root and runs nearly everything as chief, but it
+runs `launcher.sh` from the checkout to get there, and `chief start`, `stop` and
+`uninstall` run the checkout's Python **as the owner**, for their sudo. So does the
+installer when it is run again. Chief-authored code can therefore run with the
+owner's uid and cached sudo timestamp. "Its mistakes stop at its own account" is
+true; "an injected chief cannot reach the owner" is not, and this document does not
+claim it.
 
 The corollary: **treat the tree as chief's code, not yours.** Read any local
 diff before running anything in that directory, the same way you would a pull
@@ -1204,12 +1197,12 @@ owner's store so chief cannot mistake its own reply for input.
    a control card never renders attacker-shaped text unescaped.
 10. **No unscoped classifier monitor ever reaches a model** — scope is checked
     before the classifier, and an unscoped row is disabled at boot.
-11. **`secrets/` is chief-only, and the carve-out runs after the group sweep.**
-    Reversed, the sweep re-opens it.
+11. **The instance, `secrets/` included, is chief's alone** (mode 0700, made by chief).
 12. **Chief never escalates *on its own*.** No sudo rule, no broker, no approval
     flow — it reports what the owner should run. The boundary is accident-scoped,
     not adversary-proof: see "What the boundary does not cover".
-13. **A non-interactive install never creates a system account.**
+13. **Chief never runs as its owner, root or an admin** (`CHIEF_DEV=1` aside), and a
+    scripted install creates an account only where sudo already needs no password.
 14. **An MCP login completes only against a live `state`.** The login flow hands
     the model no token or login link, and no `mcp_auth_*` audit line carries a code,
     token or URL. Two things sit outside that: a pasted address's single-use code
