@@ -324,6 +324,29 @@ async def _expect_quiet_line(page: Page, line: str, text: str) -> None:
     await expect(page.locator("#log")).not_to_contain_text("You:")
 
 
+async def test_a_direct_message_is_a_quiet_line_in_the_receivers_chat(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A session's message shows as its quiet line, live and after a reload."""
+    app, base_url = live
+    provider.route("DM-PING", [text_turn("heard you")])
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await expect(page.locator("#conn")).to_have_class("live")
+
+    line, text = "Message from alpha", "DM-PING are you there?"
+    assert app.peers is not None
+    await app.peers.router.send(ALPHA, BETA, text)
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: heard you")
+    await _expect_quiet_line(page, line, text)
+
+    await page.reload()
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: heard you")
+    await _expect_quiet_line(page, line, text)
+
+
 async def test_a_group_message_is_a_quiet_line_in_the_sessions_own_chat(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
