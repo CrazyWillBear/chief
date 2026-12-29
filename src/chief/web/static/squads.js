@@ -73,6 +73,15 @@ navEl.addEventListener("dragend", () => {
   dragged = null; dragout.hidden = true; lightDrop(null);
 });
 
+/* Main is never deleted, so its guard only says who may clear it */
+function guardLabel(tk, shielded){
+  if (tk === "web:main")
+    return shielded ? "Unguard: agents can clear it too, with your OK"
+      : "Guard: only you can clear it";
+  return shielded ? "Unguard: you and agents can delete or clear it again"
+    : "Guard: it can't be deleted, and only you can clear it";
+}
+
 /* the row menu: the chat's own actions, then every move a drag makes, so a touch screen
    can too. The moves are one per chat, so they would push the rest out of sight */
 function openRowMenu(tk, anchor){
@@ -101,8 +110,7 @@ function openRowMenu(tk, anchor){
       items.push(["Unverify: its messages are no longer the lead's",
         () => toggleVerify(tk, true)]);
     else {
-      items.push([s.shielded ? "Unguard: you and agents can delete or clear it again"
-        : "Guard: it can't be deleted, and only you can clear it",
+      items.push([guardLabel(tk, s.shielded),
         () => toggleShield(tk, s.shielded)]);
       if (s.verifiable)
         items.push(["Verify: its messages to others count as yours",

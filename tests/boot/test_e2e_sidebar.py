@@ -76,6 +76,28 @@ async def test_main_has_no_delete_even_unguarded(
     await expect(menu.get_by_role("button", name="Delete chat")).to_have_count(0)
 
 
+async def test_mains_menu_says_what_its_guard_stops(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha")
+    await app.store.set_verified("web:main", False)
+    await app.store.set_shielded("web:main", False)
+    page = await signed_in(browser, base_url)
+    await _settled(page)
+    menu = await _open_menu(page, "Main")
+    await menu.get_by_role("button", name="Guard: only you can clear it").click()
+    await expect(_row(page, "Main")).to_have_class(SHIELDED)
+
+    menu = await _open_menu(page, "Main")
+    unguard = "Unguard: agents can clear it too, with your OK"
+    await expect(menu.get_by_role("button", name=unguard)).to_be_visible()
+    await page.keyboard.press("Escape")
+    menu = await _open_menu(page, "alpha")
+    guard = "Guard: it can't be deleted, and only you can clear it"
+    await expect(menu.get_by_role("button", name=guard)).to_be_visible()
+
+
 async def test_a_stale_page_cannot_delete_a_guarded_chat(
     live: tuple[App, str], browser: Browser
 ) -> None:
