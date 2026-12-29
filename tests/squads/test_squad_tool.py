@@ -19,6 +19,7 @@ from chief.card_frame import card_frame
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
 from chief.squads.service import SquadService
+from chief.squads.text import CHIEF
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
 from tests.squads.test_squad_daemon import (
@@ -119,6 +120,19 @@ async def test_an_agent_creates_a_squad_led_by_a_new_session(
             if "LEAD-GO" in json.dumps(call) and "MAIN-GO" not in json.dumps(call)
         ]
         assert "Your role: leader" in str(leader_calls[0][0]["content"])
+
+
+async def test_a_session_keyed_as_chief_itself_creates_no_squad(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    create = {"action": "create", "name": "site", "message": "build it"}
+    provider.route("CHIEF-GO", [tool_turn("squad", create), text_turn("done")])
+    async with running(tmp_path, sock_path, provider) as (app, _, _web):
+        await app.dispatcher.handle(owner("web", CHIEF, "CHIEF-GO"))
+        [refusal] = await results(app, CHIEF)
+        assert "chief's own" in refusal
+        assert await state(app) == {}
 
 
 async def test_lead_self_makes_the_caller_the_leader_and_takes_no_message(

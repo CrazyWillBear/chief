@@ -260,6 +260,7 @@ class SquadService(SquadCreation):
             channel: Its channel.
 
         Raises:
-            SquadError: If it is not an owner-only web or iMessage thread.
+            SquadError: If it is not an owner-only web or iMessage thread, or is
+                keyed as chief itself.
         """
         self._seats.check_leader(Seat(thread_key, channel, False))

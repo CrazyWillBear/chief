@@ -13,7 +13,13 @@ from chief.squads.cards import proxy_question
 from chief.squads.proxy_text import proxy_state
 from chief.squads.roster import squad_of
 from chief.squads.seats import WEB_CHANNEL, Seat, Seats
-from chief.squads.text import WEB_PREFIX, SquadError, short_name, short_names
+from chief.squads.text import (
+    WEB_PREFIX,
+    SquadError,
+    reserved_problem,
+    short_name,
+    short_names,
+)
 from chief.squads.view import SquadView
 from chief.tools import ToolContext
 
@@ -214,6 +220,8 @@ class SquadProxies(SquadView):
         proxies: Mapping[str, str],
     ) -> str | None:
         """Say why a session can't speak to the owner for a thread, or None."""
+        if problem := reserved_problem(proxy.thread_key):
+            return problem
         name = short_name(proxy.thread_key)
         if proxy.thread_key == thread_key:
             return f"{name} can't be its own proxy"

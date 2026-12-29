@@ -14,11 +14,11 @@ from chief.provider.model_names import UnknownModelError, validate_model_name
 from chief.squads.outcomes import Deletion
 from chief.squads.roster import check_free
 from chief.squads.text import (
-    CHIEF,
     WEB_PREFIX,
     SquadError,
     clean_name,
     finished_only,
+    reserved_problem,
     short_name,
     short_names,
 )
@@ -95,19 +95,13 @@ class Seats:
             The session's seat, ``created`` when it is yet to be made.
 
         Raises:
-            SquadError: If an existing session is given a model or effort, a new
-                one can't have that name or model, or it has finished or is keyed
-                as chief itself.
+            SquadError: If an existing session is given a model or effort, or
+                a new one can't have that name or model, or it has finished.
         """
         who = tidy_key(who)  # as clean_name stores a new session's name
         for key in (who, WEB_PREFIX + who):
             if (known := await self._manager.channel(key) or channel) is None:
                 continue
-            if key == CHIEF:
-                # What it wrote on a task would read as chief's once it left.
-                raise SquadError(
-                    f"the session keyed {key!r} can't be used: that name is chief's own"
-                )
             if key in await self._finished():
                 raise SquadError(finished_only(key))
             if model is not None or effort is not None:
@@ -231,8 +225,11 @@ class Seats:
             seat: The session.
 
         Raises:
-            SquadError: If it is not an owner-only web or iMessage thread.
+            SquadError: If it is not an owner-only web or iMessage thread, or is
+                keyed as chief itself.
         """
+        if problem := reserved_problem(seat.thread_key):
+            raise SquadError(problem)
         if not self.owner_only(seat):
             raise SquadError(
                 f"{seat.thread_key} can't lead a squad: a leader is a web chat or "
@@ -279,6 +276,8 @@ class Seats:
             thread_key: The thread.
             channel: Its channel.
         """
+        if problem := reserved_problem(thread_key):
+            return problem
         if thread_key == self._primary:
             return (
                 f"{short_name(thread_key)} is your main chat: it can lead a squad "

@@ -91,6 +91,21 @@ def short_name(thread_key: str) -> str:
     return thread_key.removeprefix(WEB_PREFIX)
 
 
+def reserved_problem(thread_key: str) -> str | None:
+    """Say why a session can't lead, join or be a proxy if it is keyed as chief itself.
+
+    Args:
+        thread_key: The session's thread key.
+
+    Returns:
+        The refusal, or None for any other key.
+    """
+    # What it wrote, on a task say, would read as chief's own words.
+    if thread_key != CHIEF:
+        return None
+    return f"the session keyed {thread_key!r} can't be used: that name is chief's own"
+
+
 def spend_text(spend: SquadSpend, limit: float | None) -> str:
     """Say what a squad has spent, against its limit, for ``/squad list``."""
     cap = "no limit" if limit is None else f"limit ${limit:.2f}"
