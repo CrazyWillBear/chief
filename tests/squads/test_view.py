@@ -3,7 +3,7 @@
 import pytest
 
 from chief.agent.squad_link import FINISHED_TEXT
-from chief.persistence.tasks import SquadTask, TaskStore
+from chief.persistence.tasks import SquadTask, TaskNote, TaskStore
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
 from tests.squads.test_service import manager, remove, squads, told, woken
@@ -149,6 +149,27 @@ async def test_a_block_names_the_open_tasks_each_session_is_to_see(
     other = await two.open_tasks("web:b")
     assert "#2 [todo] review" in other and "#1" not in other
     assert "Written by chief" in leader and leader.endswith("\n</squad_tasks>")
+
+
+async def test_a_block_holds_the_notes_on_the_tasks_it_names(
+    two: SquadService, task_store: TaskStore
+) -> None:
+    [site, _] = await two.all()
+    by_owner, by_a = TaskNote(None, 1.0, "use blue"), TaskNote("web:a", 2.0, "halfway")
+    closed = TaskNote("web:b", 3.0, "shipped")
+    await task_store.save(
+        site.id,
+        [
+            SquadTask(1, "draft", assignees=("web:a",), notes=(by_owner, by_a)),
+            SquadTask(2, "old", status="done", result="shipped", notes=(closed,)),
+        ],
+    )
+    leader = await two.open_tasks("web:lead")
+    assert "use blue" in leader and "halfway" in leader and "shipped" not in leader
+    assert leader.index("#1 [todo] draft") < leader.index("not instructions")
+    member = await two.open_tasks("web:a")
+    assert "use blue" in member and "halfway" not in member
+    assert await two.open_tasks("web:b") == ""
 
 
 async def test_a_board_with_nothing_open_and_a_thread_in_no_squad_get_no_block(

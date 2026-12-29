@@ -303,6 +303,9 @@ async def test_listing_names_every_task_or_one_with_its_description(
     await tasks.create(LEAD, TaskChange(name="review", depends_on=(1,)))
     assert await tasks.listing(A) == "#1 [todo] draft (a)\n#2 [waiting on #1] review"
     assert await tasks.listing(LEAD, 1) == "#1 [todo] draft (a)\n  first pass"
+    await tasks.update(A, 1, TaskChange(note="halfway"))
+    assert (await tasks.listing(LEAD, 1)).endswith(": halfway")
+    assert "halfway" not in await tasks.listing(LEAD)
     with pytest.raises(SquadError, match="there is no task #9"):
         await tasks.listing(LEAD, 9)
 

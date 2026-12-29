@@ -17,6 +17,7 @@ from chief.persistence.tasks import SquadTask, TaskStore
 from chief.squads.board import Messenger
 from chief.squads.roster import find, squad_for
 from chief.squads.task_mail import board_row, go_mail
+from chief.squads.task_notes import notes_text
 from chief.squads.task_rules import TaskChange, changed, listed, members_only
 from chief.squads.task_text import branches_of, outcome, task_detail, task_line
 from chief.squads.text import CHIEF, SquadError, short_name
@@ -94,7 +95,7 @@ class TaskBoard:
             squad_name: The squad, for the owner; a session's own is used otherwise.
 
         Returns:
-            One line per task, or the one task with its description.
+            One line per task, or the one task with its description and notes.
 
         Raises:
             SquadError: If the squad or the task is not there.
@@ -106,7 +107,8 @@ class TaskBoard:
             return "\n".join(lines) or "no tasks"
         if number not in tasks:
             raise SquadError(f"there is no task #{number}")
-        return task_detail(tasks[number], tasks)
+        parts = (task_detail(tasks[number], tasks), notes_text(tasks[number]))
+        return "\n".join(filter(None, parts))
 
     async def sweep(self) -> None:
         """Drop assignees who have left their squad, and tell each leader who.

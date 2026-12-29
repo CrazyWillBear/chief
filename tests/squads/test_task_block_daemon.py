@@ -106,6 +106,39 @@ async def test_a_compacted_member_is_told_its_open_task_on_its_next_turn(
         assert "draft (a)" in block_in(calls_of(provider, A)[-1])[1]
 
 
+async def test_a_note_reaches_the_leaders_next_turn_and_no_system_prompt(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = provider_for(
+        {
+            LEAD: [
+                tool("create", name="draft", assignees=[A]),
+                tool("update", number=1, note="from the leader"),
+                *[text_turn("ok") for _ in range(6)],
+            ],
+            A: [
+                tool("update", number=1, note="halfway"),
+                *[text_turn("working") for _ in range(2)],
+            ],
+        }
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await turn(app, LEAD)
+        await on_web(app, "/squad tasks site edit 1 --note use-blue")
+        await settled(app)
+        await turn(app, LEAD, "next")
+        _, text = block_in(calls_of(provider, LEAD)[-1])
+        assert all(note in text for note in ("from the leader", "halfway", "use-blue"))
+        await turn(app, A, "next")
+        _, text = block_in(calls_of(provider, A)[-1])
+        assert "from the leader" in text and "use-blue" in text
+        assert "halfway" not in text
+        # Unchanged within the turn that wrote a note, and by every later one.
+        for thread in (LEAD, A):
+            systems = {str(call[0]["content"]) for call in calls_of(provider, thread)}
+            assert len(systems) == 1
+
+
 async def test_new_tasks_leave_the_system_prompt_byte_identical(
     tmp_path: Path, sock_path: Path
 ) -> None:

@@ -105,6 +105,23 @@ def _branch_note(dep: SquadTask) -> str:
     )
 
 
+def shown_tasks(
+    squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]
+) -> list[SquadTask]:
+    """The open tasks a session is told of: all of them, or a member's own.
+
+    Args:
+        squad: The squad.
+        thread_key: The session.
+        tasks: The board, by number.
+    """
+    return [
+        task
+        for task in tasks.values()
+        if task.open and (thread_key == squad.leader or thread_key in task.assignees)
+    ]
+
+
 def open_section(squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]) -> str:
     """Name a session's open tasks, as its turn starts or as it takes the lead.
 
@@ -119,12 +136,8 @@ def open_section(squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]) 
     Returns:
         The section, or an empty string when there are no open tasks to name.
     """
-    open_tasks = [task for task in tasks.values() if task.open]
-    if thread_key == squad.leader:
-        lines = [task_line(task, tasks) for task in open_tasks]
-    else:
-        mine = [task for task in open_tasks if thread_key in task.assignees]
-        lines = [task_detail(task, tasks) for task in mine]
+    describe = task_line if thread_key == squad.leader else task_detail
+    lines = [describe(task, tasks) for task in shown_tasks(squad, thread_key, tasks)]
     if not lines:
         return ""
     return "Open tasks on this squad's board:\n" + "\n".join(lines)

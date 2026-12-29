@@ -16,7 +16,8 @@ from chief.squads.changes import HeldSquads
 from chief.squads.prompt import prompt_block, tasks_block, worktree_folder
 from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
-from chief.squads.task_text import open_section
+from chief.squads.task_notes import prompt_notes
+from chief.squads.task_text import open_section, shown_tasks
 from chief.squads.text import (
     CHIEF,
     finished_only,
@@ -129,7 +130,7 @@ class SquadView(HeldSquads):
         return "\n\n".join(filter(None, sections))
 
     async def open_tasks(self, thread_key: str) -> str:
-        """Name the open tasks a squad's session is to see as its turn starts.
+        """Name the open tasks a squad's session is to see, and the notes on them.
 
         Args:
             thread_key: The thread whose turn is starting.
@@ -141,7 +142,10 @@ class SquadView(HeldSquads):
         if squad is None:
             return ""
         by_number = {task.number: task for task in await self.tasks(squad)}
-        return tasks_block(open_section(squad, thread_key, by_number))
+        section = open_section(squad, thread_key, by_number)
+        shown = shown_tasks(squad, thread_key, by_number)
+        notes = prompt_notes(squad, thread_key, shown)
+        return tasks_block("\n".join(filter(None, (section, notes))))
 
     async def tasks(self, squad: Squad) -> list[SquadTask]:
         """List a squad's task board, by number, closed tasks included.

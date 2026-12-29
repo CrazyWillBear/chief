@@ -177,8 +177,7 @@ SECTION_TAGS = (
     "instructions",
     "session_instructions",
     "skills",
-    "squad",
-    "squad_tasks",
+    "squad",  # a prefix, so <squad_tasks> too
     "proxy",
     "hook",
 )
