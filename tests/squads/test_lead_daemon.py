@@ -443,7 +443,10 @@ async def test_a_member_send_to_its_leader_is_peer_mail_and_not_judged(
         tmp_path, sock_path, monkeypatch, [send, text_turn("asked")]
     ) as box:
         box.provider.route("Your role: leader", [text_turn("noted")] * 4)
+        done = box.ticks.seen.get(LEADER, 0)
         await box.wake()
+        # The mail is stored when the leader's turn takes it, so wait for that turn.
+        await box.ticks.wait(LEADER, done + 1)
         [mail] = await mail_in(box.app, LEADER)
         assert mail[SENDER_KEY] == "peer"
         assert box.calls("send_msg") == ["core:allow"] and box.asked == []

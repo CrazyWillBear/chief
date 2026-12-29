@@ -87,6 +87,16 @@ async def carded(app: App, thread: str) -> None:
     await asyncio.wait_for(until(), timeout=5)
 
 
+async def mailed(app: App, thread: str) -> None:
+    """Wait until another session's message is in ``thread``'s transcript."""
+
+    async def until() -> None:
+        while not await mail_in(app, thread):
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(until(), timeout=5)
+
+
 def sending(to: str, verdict: str = "NONE") -> FakeProvider:
     """One session sends to ``to``; the judge, if asked, names ``verdict``."""
     provider = FakeProvider([])
@@ -232,6 +242,7 @@ async def test_always_on_a_judged_lead_message_saves_no_rule(
             owner("cli", "cli:a", f"always {card.id}")
         )
         await turn
+        await mailed(app, OWNER_HANDLE)
         assert len(await mail_in(app, OWNER_HANDLE)) == 1
         # Nothing was saved, so the same send is judged and carded again.
         turn = asyncio.create_task(

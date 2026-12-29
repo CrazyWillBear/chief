@@ -335,27 +335,33 @@ async def test_a_held_call_open_at_a_restart_is_told_once_to_both_sides(
 async def test_a_compacted_leader_still_leads_and_can_answer_its_held_call(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The leader's route for the notice is the first match, so its later turns
-    # come from it too: a send before the compaction, the summary, a send after.
+    # The leader's route is keyed on NOTICED in its context. The summary must
+    # carry it too, or the compacted leader's turns fall to the member's script.
     send = tool_turn("send_msg", {"to": MEMBER, "text": ASK})
     leader = [
         text_turn("noted"),
         send,
         text_turn("sent"),
-        text_turn("the note"),
+        text_turn(f"the note: {NOTICED}"),
         send,
         text_turn("sent"),
     ]
     async with tripping(tmp_path, sock_path, monkeypatch, leader) as box:
         await hold(box)
+
+        async def delivered(count: int) -> bool:
+            return len(await mail_in(box.app, MEMBER)) == count
+
+        # Mail lands when the member's own turn takes it, so wait for that.
         await box.app.dispatcher.handle(owner("web", LEADER, "status?"))
+        await eventually(lambda: delivered(1))
         assert "compacted" in await on_web(box.app, "/compact", LEADER)
 
         # Still the lead: its message to a member is stored as from the lead.
-        before = await mail_in(box.app, MEMBER)
         await box.app.dispatcher.handle(owner("web", LEADER, "send it"))
+        await eventually(lambda: delivered(2))
         after = await mail_in(box.app, MEMBER)
-        assert len(after) == len(before) + 1 and after[-1][SENDER_KEY] == "lead"
+        assert [m[SENDER_KEY] for m in after] == ["lead", "lead"]
 
         # The held call it heard of before the compaction is still its to decide.
         assert "asked the owner to approve #1" in await escalate(
