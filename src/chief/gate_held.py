@@ -90,20 +90,20 @@ def leader_expired(member: str, card_id: int) -> str:
     )
 
 
-def leader_dropped(member: str, card_id: int, question: str) -> str:
+def leader_dropped(member: str, card_id: int, call: str) -> str:
     """Build the message that tells a leader a restart cut a held call short.
 
     Args:
         member: The member's thread key.
         card_id: The call's number.
-        question: The card's text, which names the call.
+        call: The call, by tool name and arguments.
 
     Returns:
         The message.
     """
     return (
         f"The held call #{card_id} by {_line(member)} did not run: chief restarted "
-        f"before the owner answered it ({_line(question)}). If it is still wanted, "
+        f"before the owner answered it ({_line(call)}). If it is still wanted, "
         "have the member try it again."
     )
 

@@ -556,6 +556,30 @@ async def test_deliver_outcome_stores_the_pair_before_firing_a_pending_restart(
     assert provider.calls == []
 
 
+async def test_deliver_outcome_waits_behind_a_thread_held_for_its_resume(
+    store: MessageStore,
+) -> None:
+    adapter = RecordingAdapter()
+    provider = FakeProvider([text_turn("noted")])
+    dispatcher = Dispatcher(
+        make_manager(provider, store),
+        restart=RestartController(restart=lambda: None),
+    )
+    dispatcher.register(adapter)
+    dispatcher.hold(["cli:t"])
+
+    delivering = asyncio.create_task(
+        dispatcher.deliver_outcome("cli", "cli:t", _outcome())
+    )
+    await asyncio.sleep(0.01)
+    assert not delivering.done() and provider.calls == []
+    assert await store.load("cli:t") == []  # the replay's turn comes first
+
+    dispatcher.release("cli:t")
+    await asyncio.wait_for(delivering, 5)
+    assert adapter.sent == [("cli:t", "noted")]
+
+
 async def test_deliver_outcome_runs_a_turn_with_no_user_message(
     store: MessageStore,
 ) -> None:

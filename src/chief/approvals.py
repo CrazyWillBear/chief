@@ -18,6 +18,7 @@ deadlock the reply behind the session lock).
 
 import asyncio
 import itertools
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -99,14 +100,14 @@ class Card:
 
 SendCard = Callable[[Card], Awaitable[None]]
 
+logger = logging.getLogger(__name__)
+
 
 class CardLedger(Protocol):
     """Where open cards are recorded, so their numbers outlast the process."""
 
-    async def open(
-        self, thread_key: str, question: Callable[[int], str]
-    ) -> tuple[int, str]:
-        """Record a card and take its number; returns the number and text."""
+    async def open(self, thread_key: str, call: str) -> int:
+        """Record a card for ``call`` on ``thread_key``; returns its number."""
 
     async def mark(self, card_id: int, held: bool) -> None:
         """Record whether a card is held."""
@@ -122,12 +123,9 @@ class MemoryLedger:
         """Start numbering at 1."""
         self._ids = itertools.count(1)
 
-    async def open(
-        self, thread_key: str, question: Callable[[int], str]
-    ) -> tuple[int, str]:
-        """Take the next number and build the card's text from it."""
-        card_id = next(self._ids)
-        return card_id, question(card_id)
+    async def open(self, thread_key: str, call: str) -> int:
+        """Take the next number."""
+        return next(self._ids)
 
     async def mark(self, card_id: int, held: bool) -> None:
         """Nothing to record."""
@@ -159,7 +157,12 @@ class ApprovalBroker:
         self._cards: dict[int, Card] = {}
 
     async def park(
-        self, thread_key: str, question: Callable[[int], str], send: SendCard
+        self,
+        thread_key: str,
+        question: Callable[[int], str],
+        send: SendCard,
+        *,
+        call: str = "",
     ) -> Card:
         """Open a card and render it, without waiting for the answer.
 
@@ -167,6 +170,7 @@ class ApprovalBroker:
             thread_key: Thread the card belongs to.
             question: Builds the card text from the card's number.
             send: Delivers the card to the owner's surface.
+            call: The call the card asks about, named in a restart's notice.
 
         Returns:
             The card; its ``future`` resolves when it is answered, expires or is
@@ -176,15 +180,18 @@ class ApprovalBroker:
             Exception: Whatever ``send`` raised; the card is dropped.
         """
         loop = asyncio.get_running_loop()
-        card_id, text = await self._ledger.open(thread_key, question)
-        card = Card(card_id, thread_key, text, loop.create_future())
+        card_id = await self._ledger.open(thread_key, call)
+        card = Card(card_id, thread_key, question(card_id), loop.create_future())
         self._cards[card_id] = card
         self._start_expiry(card)
 
-        def closed(_future: asyncio.Future[Resolution]) -> None:
+        def closed(future: asyncio.Future[Resolution]) -> None:
             if card.timer is not None:
                 card.timer.cancel()
             self._cards.pop(card_id, None)
+            # Cancelled only by a stop, which must keep the row for the next boot.
+            if future.cancelled():
+                return
             task = asyncio.create_task(self._ledger.close(card_id))
             self._closing.add(task)
             task.add_done_callback(self._closing.discard)
@@ -192,14 +199,26 @@ class ApprovalBroker:
         card.future.add_done_callback(closed)
         try:
             await send(card)
+        except Exception:
+            # Never shown, so the call did not run; forget the row now.
+            self._cards.pop(card_id, None)
+            card.future.cancel()
+            await self._ledger.close(card_id)
+            raise
         except BaseException:
+            # Stopped mid-send: keep the row, so the next boot tells the session.
             self._cards.pop(card_id, None)
             card.future.cancel()
             raise
         return card
 
     async def ask(
-        self, thread_key: str, question: str | Callable[[int], str], send: SendCard
+        self,
+        thread_key: str,
+        question: str | Callable[[int], str],
+        send: SendCard,
+        *,
+        call: str = "",
     ) -> Approval:
         """Open a card and block until it is answered (or time out to deny).
 
@@ -208,21 +227,24 @@ class ApprovalBroker:
             question: Card text shown to the owner, or a builder of it from the
                 card's number.
             send: Delivers the card to the owner's surface.
+            call: The call the card asks about, named in a restart's notice.
 
         Returns:
             The owner's verdict; ``DENY`` when the card closes unanswered.
         """
         text = question if callable(question) else lambda _card_id: question
-        card = await self.park(thread_key, text, send)
+        card = await self.park(thread_key, text, send, call=call)
         try:
             resolution = await asyncio.wait_for(
                 asyncio.shield(card.future), self._timeout
             )
         except TimeoutError:
-            return Approval.DENY
-        finally:
-            # No-op once answered; closes a timed-out or cancelled card.
             self._settle(card.id, Settled.EXPIRED)
+            return Approval.DENY
+        except asyncio.CancelledError:
+            # A stop: the row stays, so the next boot tells the session.
+            card.future.cancel()
+            raise
         return resolution.verdict if isinstance(resolution, Answer) else Approval.DENY
 
     def answer(self, card_id: int, text: str, reason: str = "") -> bool:
@@ -293,12 +315,15 @@ class ApprovalBroker:
         await self.record(card)
 
     async def record(self, card: Card) -> None:
-        """Record in the ledger whether the card is held now.
+        """Record in the ledger whether the card is held now; a failure is logged.
 
         Args:
             card: The open card.
         """
-        await self._ledger.mark(card.id, card.held)
+        try:
+            await self._ledger.mark(card.id, card.held)
+        except Exception:
+            logger.exception("failed to record whether card #%d is held", card.id)
 
     def withdraw(self, card_id: int, thread_key: str) -> bool:
         """Close a card its own thread no longer wants.

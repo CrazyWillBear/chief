@@ -216,15 +216,15 @@ class CardSurface:
             card.thread_key, card.id, leader_expired(card.thread_key, card.id)
         )
 
-    async def dropped(self, thread_key: str, card_id: int, question: str) -> None:
+    async def dropped(self, thread_key: str, card_id: int, call: str) -> None:
         """Tell the leader that a held call was cut short by a restart (best effort).
 
         Args:
             thread_key: The member whose call it was.
             card_id: The call's number.
-            question: The card's text, which names the call.
+            call: The call, by tool name and arguments.
         """
-        text = leader_dropped(thread_key, card_id, question)
+        text = leader_dropped(thread_key, card_id, call)
         await self._tell_leader(thread_key, card_id, text)
 
     async def _tell_leader(self, thread_key: str, card_id: int, text: str) -> None:

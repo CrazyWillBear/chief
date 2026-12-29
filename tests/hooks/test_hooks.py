@@ -1077,7 +1077,9 @@ async def test_pre_tool_hook_sees_the_live_transcript_with_senders(
 
     hooks.register_pre_tool("auto", decide)
 
-    async def no_card(context: ToolContext, question: Callable[[int], str]) -> Approval:
+    async def no_card(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
         raise AssertionError("the hook allowed it; no card")
 
     def gated(thread: str, channel: str) -> GatedTools:

@@ -1,12 +1,12 @@
 """Boot-side: tell the sessions whose approval cards a restart cut short.
 
 A card the last process left open never ran its call. Its session is told once,
-as an outcome, and a held card's leader too. A thread resumed at boot already gets
-its replayed turn, so it is not told twice.
+as an outcome, and a held card's leader too. Every session is told, even one whose
+replayed turn ran: that turn may not be the one the card was parked in.
 """
 
 import logging
-from collections.abc import Awaitable, Callable, Container, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from chief.approval_tools import outcome_pair
 from chief.card_surface import CardSurface
@@ -23,7 +23,6 @@ Channel = Callable[[str], Awaitable[str | None]]
 async def tell_dropped(
     cards_left: Sequence[OpenCard],
     *,
-    resumed: Container[str],
     ledger: OpenCardStore,
     cards: CardSurface,
     channel: Channel,
@@ -36,7 +35,6 @@ async def tell_dropped(
 
     Args:
         cards_left: The cards the last process left open, read before any new one.
-        resumed: The threads whose replayed turn already covers them.
         ledger: Where the open cards are recorded.
         cards: Reaches a held card's leader.
         channel: Says which channel a thread is on.
@@ -45,10 +43,10 @@ async def tell_dropped(
     for card in cards_left:
         try:
             if card.held:
-                await cards.dropped(card.thread_key, card.id, card.question)
+                await cards.dropped(card.thread_key, card.id, card.call)
             thread_channel = await channel(card.thread_key)
-            if card.thread_key not in resumed and thread_channel is not None:
-                outcome = restarted(card.id, card.question)
+            if thread_channel is not None:
+                outcome = restarted(card.id, card.call)
                 pair = outcome_pair(card.id, outcome)
                 await deliver(thread_channel, card.thread_key, pair)
         except Exception:

@@ -117,7 +117,7 @@ async def _approve_command(
         )
 
     # ALWAYS has nothing to persist here — treat it as this one yes.
-    return await ask(context, question) is not Approval.DENY
+    return await ask(context, question, "schedule a command") is not Approval.DENY
 
 
 async def _create(

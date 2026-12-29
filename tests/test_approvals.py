@@ -13,6 +13,7 @@ from chief.approvals import (
     Approval,
     ApprovalBroker,
     Card,
+    MemoryLedger,
     Settled,
 )
 from chief.persistence.db import make_session_factory
@@ -311,3 +312,82 @@ async def test_an_answered_card_leaves_the_ledger(engine: AsyncEngine) -> None:
             break
         await asyncio.sleep(0.01)
     assert await store.left_open() == []
+
+
+async def test_a_card_cancelled_by_a_stop_keeps_its_ledger_row(
+    engine: AsyncEngine,
+) -> None:
+    store = OpenCardStore(make_session_factory(engine))
+    broker = ApprovalBroker(ledger=store)
+    card = await broker.park("web:a", lambda n: "ok?", send, call="shell ls")
+
+    async def wait_for_card() -> None:
+        await card.future
+
+    async def stop_slowly() -> None:
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await asyncio.sleep(0.05)  # a task still finishing as the loop stops
+
+    waiting = asyncio.create_task(wait_for_card())
+    stopping = asyncio.create_task(stop_slowly())
+    await asyncio.sleep(0)
+    waiting.cancel()
+    stopping.cancel()
+    await asyncio.gather(waiting, stopping, return_exceptions=True)
+    await asyncio.sleep(0.05)
+    assert card.future.cancelled()
+    assert [c.id for c in await store.left_open()] == [card.id]
+
+
+async def test_a_blocked_ask_cancelled_by_a_stop_keeps_its_ledger_row(
+    engine: AsyncEngine,
+) -> None:
+    store = OpenCardStore(make_session_factory(engine))
+    broker = ApprovalBroker(ledger=store)
+    asking = asyncio.create_task(broker.ask("web:a", "ok?", send, call="shell ls"))
+    await asyncio.sleep(0.05)
+    asking.cancel()
+    await asyncio.gather(asking, return_exceptions=True)
+    await asyncio.sleep(0.05)
+    assert [c.call for c in await store.left_open()] == ["shell ls"]
+
+
+async def test_a_card_that_could_not_be_sent_leaves_the_ledger(
+    engine: AsyncEngine,
+) -> None:
+    store = OpenCardStore(make_session_factory(engine))
+    broker = ApprovalBroker(ledger=store)
+
+    async def broken(card: Card) -> None:
+        raise OSError("surface is down")
+
+    with pytest.raises(OSError):
+        await broker.park("web:a", lambda n: "ok?", broken, call="shell ls")
+    assert await store.left_open() == []
+
+
+class _BrokenOpens(MemoryLedger):
+    async def open(self, thread_key: str, call: str) -> int:
+        raise OSError("disk full")
+
+
+class _BrokenMarks(MemoryLedger):
+    async def mark(self, card_id: int, held: bool) -> None:
+        raise OSError("disk full")
+
+
+async def test_a_card_whose_ledger_row_cannot_be_written_is_not_opened() -> None:
+    broker = ApprovalBroker(ledger=_BrokenOpens())
+    with pytest.raises(OSError):
+        await broker.park("web:a", lambda n: "ok?", send)
+    assert broker.open_cards() == []
+
+
+async def test_a_held_card_still_releases_when_its_ledger_mark_fails() -> None:
+    broker = ApprovalBroker(ledger=_BrokenMarks())
+    card = await broker.park("web:a", lambda n: "ok?", holding)
+    await broker.release(card)
+    assert not card.held
+    assert broker.pending("web:a") == [card]

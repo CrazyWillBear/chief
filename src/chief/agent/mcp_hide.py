@@ -94,5 +94,10 @@ async def approve_hide(
         return False
     # ALWAYS has nothing to persist here — treat it as this one yes.
     return (
-        await ask(context, partial(hide_question, target, globs)) is not Approval.DENY
+        await ask(
+            context,
+            partial(hide_question, target, globs),
+            "change which tools a session hides",
+        )
+        is not Approval.DENY
     )

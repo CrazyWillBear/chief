@@ -22,6 +22,7 @@ from chief.gate_outcomes import (
 )
 from chief.gate_policy import GatePolicy
 from chief.gate_text import (
+    call_text,
     card_denied,
     card_question,
     network_card_question,
@@ -31,8 +32,8 @@ from chief.hooks.posttool import PostTool
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
-# Raises a card (context, question by card number) and blocks for the answer.
-AskApproval = Callable[[ToolContext, Callable[[int], str]], Awaitable[Approval]]
+# Raises a card (context, question by card number, call) and blocks for the answer.
+AskApproval = Callable[[ToolContext, Callable[[int], str], str], Awaitable[Approval]]
 # Finishes a parked call once its card closes; what to tell its thread.
 Settle = Callable[[int, Resolution], Awaitable[Outcome]]
 
@@ -44,10 +45,11 @@ class Parked(NamedTuple):
     held: bool
 
 
-# Parks a card (context, question by card number, settle, notice). A notice tells a
-# squad's leader of the call and lets it be held; an empty one asks the owner now.
+# Parks a card (context, question by card number, settle, notice, call). A notice
+# tells a squad's leader of the call and lets it be held; an empty one asks the owner
+# now.
 ParkApproval = Callable[
-    [ToolContext, Callable[[int], str], Settle, str], Awaitable[Parked]
+    [ToolContext, Callable[[int], str], Settle, str, str], Awaitable[Parked]
 ]
 AllowAlways = Callable[[str], None]
 
@@ -111,7 +113,9 @@ class CardFlow:
             The pending or held notice for a parked card; else the call's outcome.
         """
         if self.park is None:
-            answer = await self.ask(self.context, self._question(carded))
+            answer = await self.ask(
+                self.context, self._question(carded), call_text(carded.call)
+            )
             self._record(carded, answer.value)
             if answer is Approval.DENY:
                 return card_denied(carded.call.name, carded.reason)
@@ -129,7 +133,13 @@ class CardFlow:
         """Park a call's card; what the model is told meanwhile."""
         self._record(carded, "pending")
         settle = partial(self._settle, park, carded)
-        card = await park(self.context, self._question(carded), settle, notice)
+        card = await park(
+            self.context,
+            self._question(carded),
+            settle,
+            notice,
+            call_text(carded.call),
+        )
         if card.held:
             self._record(carded, "held")
             return held_text(card.id, carded.reason)

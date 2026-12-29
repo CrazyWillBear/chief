@@ -811,7 +811,9 @@ def _judge(*verdicts: Verdict | None) -> PreTool:
     return decide
 
 
-async def _no_card(context: ToolContext, question: Callable[[int], str]) -> Approval:
+async def _no_card(
+    context: ToolContext, question: Callable[[int], str], call: str
+) -> Approval:
     raise AssertionError("the judge decides; no card")
 
 

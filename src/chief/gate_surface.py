@@ -70,7 +70,9 @@ def approval_asker(cards: CardSurface) -> AskApproval:
         number, returning the owner's verdict.
     """
 
-    async def ask(ctx: ToolContext, question: Callable[[int], str]) -> Approval:
+    async def ask(
+        ctx: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
         send = cards.sender(ctx)
         opened: list[Card] = []
 
@@ -78,7 +80,9 @@ def approval_asker(cards: CardSurface) -> AskApproval:
             opened.append(card)
             await send(card)
 
-        answer = await cards.approvals.ask(ctx.thread_key, question, send_and_note)
+        answer = await cards.approvals.ask(
+            ctx.thread_key, question, send_and_note, call=call
+        )
         cards.closed(opened[0], answer.value)
         return answer
 
@@ -133,10 +137,14 @@ def approval_parker(
             outcomes.settled(card.id)
 
     async def park(
-        ctx: ToolContext, question: Callable[[int], str], settle: Settle, notice: str
+        ctx: ToolContext,
+        question: Callable[[int], str],
+        settle: Settle,
+        notice: str,
+        call: str,
     ) -> Parked:
         send = cards.sender(ctx, notice)
-        card = await cards.approvals.park(ctx.thread_key, question, send)
+        card = await cards.approvals.park(ctx.thread_key, question, send, call=call)
         outcomes.parked(card)
         task = asyncio.create_task(follow_up(ctx, card, settle))
         follow_ups.add(task)

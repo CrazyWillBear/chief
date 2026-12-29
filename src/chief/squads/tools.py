@@ -183,7 +183,9 @@ class SquadTool:
         if key == squad.leader:
             raise SquadError("the leader can't be removed; use action=delete instead")
         if (question := await removal_question(self._at_limit, squad, key)) is not None:
-            if not await self._approved(context, question):
+            if not await self._approved(
+                context, question, "remove a session from a squad"
+            ):
                 return (
                     f"not removed: the owner did not approve removing "
                     f"{short_name(key)} from squad {squad.name}"
@@ -192,7 +194,9 @@ class SquadTool:
 
     async def _delete(self, context: ToolContext, name: str) -> str:
         squad = await self._led(context, name, "delete it")
-        if not await self._approved(context, partial(cards.delete_question, squad)):
+        if not await self._approved(
+            context, partial(cards.delete_question, squad), "delete a squad"
+        ):
             return f"not deleted: squad {squad.name} is unchanged"
         made = [key for key in made_by(squad) if key != context.thread_key]
         shielded = [key for key in made if await self._manager.shielded(key)]
@@ -200,7 +204,9 @@ class SquadTool:
         sessions = False
         if made:
             question = partial(cards.sessions_question, squad, made)
-            sessions = await self._approved(context, question)
+            sessions = await self._approved(
+                context, question, "delete sessions a squad made"
+            )
         # The card names no guarded session, so one unguarded since stays too.
         deletion = await self._squads.delete(
             squad.name,
@@ -227,9 +233,9 @@ class SquadTool:
         return squad
 
     async def _approved(
-        self, context: ToolContext, question: Callable[[int], str]
+        self, context: ToolContext, question: Callable[[int], str], call: str
     ) -> bool:
-        return await self._ask(context, question) is not Approval.DENY
+        return await self._ask(context, question, call) is not Approval.DENY
 
 
 def register_squad_tool(

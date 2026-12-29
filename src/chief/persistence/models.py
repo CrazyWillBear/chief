@@ -152,7 +152,8 @@ class OpenCardRow(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     thread_key: Mapped[str] = mapped_column(String)
-    question: Mapped[str] = mapped_column(String)
+    # The call the card asks about, as a restart's notice names it.
+    call: Mapped[str] = mapped_column(String)
     held: Mapped[bool] = mapped_column(Boolean, default=False)
 
 

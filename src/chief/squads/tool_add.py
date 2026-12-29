@@ -117,7 +117,10 @@ class SquadAdder:
                     f"not added: the owner did not approve going past the limit ({exc})"
                 )
                 limit = None
-            if await self._ask(context, question) is Approval.DENY:
+            if (
+                await self._ask(context, question, "add a session to a squad")
+                is Approval.DENY
+            ):
                 return refusal
             approved = squad
         done = f"added {short_name(seat.thread_key)} to squad {squad.name}"

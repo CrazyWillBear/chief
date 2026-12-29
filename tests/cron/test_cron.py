@@ -105,7 +105,7 @@ class Rig:
                 self.held.remove(finish)
 
     async def _ask(
-        self, context: ToolContext, question: Callable[[int], str]
+        self, context: ToolContext, question: Callable[[int], str], call: str
     ) -> Approval:
         self.cards.append(question(1))
         return self.answer

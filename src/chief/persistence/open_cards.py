@@ -4,7 +4,6 @@ A row is written when its card opens, marked when the card is held, and deleted
 when it closes. A row still there at boot is a card the last process never closed.
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import delete, select
@@ -20,13 +19,13 @@ class OpenCard:
     Attributes:
         id: Its number.
         thread_key: The thread the call belongs to.
-        question: The card's text.
+        call: The call, by tool name and arguments.
         held: Whether it was held for a squad leader.
     """
 
     id: int
     thread_key: str
-    question: str
+    call: str
     held: bool
 
 
@@ -41,27 +40,21 @@ class OpenCardStore:
         """
         self._factory = session_factory
 
-    async def open(
-        self, thread_key: str, question: Callable[[int], str]
-    ) -> tuple[int, str]:
+    async def open(self, thread_key: str, call: str) -> int:
         """Record a new card and take its number.
 
         Args:
             thread_key: The thread the call belongs to.
-            question: Builds the card's text from its number.
+            call: The call the card asks about.
 
         Returns:
-            The card's number and text.
+            The card's number.
         """
         async with self._factory() as db:
-            row = OpenCardRow(thread_key=thread_key, question="", held=False)
+            row = OpenCardRow(thread_key=thread_key, call=call, held=False)
             db.add(row)
-            await db.flush()
-            card_id = row.id
-            text = question(card_id)
-            row.question = text
             await db.commit()
-        return card_id, text
+            return row.id
 
     async def mark(self, card_id: int, held: bool) -> None:
         """Record whether a card is held; a closed card is left alone.
@@ -90,4 +83,4 @@ class OpenCardStore:
         """List the cards still recorded, oldest first."""
         async with self._factory() as db:
             rows = await db.scalars(select(OpenCardRow).order_by(OpenCardRow.id))
-            return [OpenCard(r.id, r.thread_key, r.question, r.held) for r in rows]
+            return [OpenCard(r.id, r.thread_key, r.call, r.held) for r in rows]

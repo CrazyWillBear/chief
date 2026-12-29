@@ -265,7 +265,6 @@ async def amain() -> None:
     dropping = asyncio.create_task(
         tell_dropped(
             dropped,
-            resumed=plan,
             ledger=app.open_cards,
             cards=app.cards,
             channel=app.store.channel,

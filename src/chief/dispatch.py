@@ -492,6 +492,9 @@ class Dispatcher:
             thread_key: The thread the parked call belongs to.
             pair: The synthetic assistant message and the tool result.
         """
+        # Behind the boot's replays of this thread, as any new message is.
+        if (resuming := self._held.get(thread_key)) is not None:
+            await resuming.wait()
         session = await self._manager.get_or_create(thread_key, channel)
         # Recorded like any message the dispatcher holds, so a death before the
         # turn runs still owes it after the reboot (``replay``).

@@ -147,7 +147,10 @@ class SquadProxies(SquadView):
             return f"{proxy_state(key, proxy)} already"
         # A proxy's words count as instructions, so nothing may skip this card.
         question = partial(proxy_question, key, proxy)
-        if ask is None or await ask(context, question) is Approval.DENY:
+        if (
+            ask is None
+            or await ask(context, question, "change a session's proxy") is Approval.DENY
+        ):
             return "proxy not changed: the owner did not approve it"
         return proxy_state(*await self.set_proxy(key, proxy or OFF, channel))
 

@@ -67,19 +67,19 @@ def pending_denied(card_id: int, call: ToolCall, reason: str) -> Outcome:
     )
 
 
-def restarted(card_id: int, question: str) -> Outcome:
+def restarted(card_id: int, call: str) -> Outcome:
     """Build the outcome of a card a restart cut short, before anyone answered it.
 
     Args:
         card_id: The card's number.
-        question: The card's text, which names the call.
+        call: The call, by tool name and arguments.
 
     Returns:
         The outcome.
     """
     return Outcome(
         "restarted",
-        f"restarted #{card_id}: {question} did not run: chief restarted before the "
+        f"restarted #{card_id}: {call} did not run: chief restarted before the "
         "owner answered. It may be asked again if it is still wanted.",
     )
 

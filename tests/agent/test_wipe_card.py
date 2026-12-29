@@ -234,11 +234,14 @@ async def test_the_gate_holds_a_fresh_schedule_until_the_owner_says_yes(
         question: Callable[[int], str],
         settle: Settle,
         notice: str,
+        call: str,
     ) -> Parked:
         settles.append(settle)
         return Parked(1, held=False)
 
-    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+    async def ask(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
         raise AssertionError("a parking gate never blocks on a card")
 
     gated = GatedTools(

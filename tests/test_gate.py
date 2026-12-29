@@ -114,7 +114,7 @@ def test_never_still_beats_core_approved() -> None:
 
 
 async def _no_blocking_card(
-    context: ToolContext, question: Callable[[int], str]
+    context: ToolContext, question: Callable[[int], str], call: str
 ) -> Approval:
     raise AssertionError("a parking gate never blocks on a card")
 
@@ -169,6 +169,7 @@ def make_gated(
         question: Callable[[int], str],
         settle: Settle,
         notice: str,
+        call: str,
     ) -> Parked:
         questions.append(question(1))
         resolution = answer if isinstance(answer, Settled) else Answer(answer)
@@ -286,6 +287,7 @@ async def test_carded_call_returns_exact_pending_text_and_does_not_run(
         question: Callable[[int], str],
         settle: Settle,
         notice: str,
+        call: str,
     ) -> Parked:
         parked.append(settle)
         return Parked(3, held=False)
@@ -408,7 +410,9 @@ async def test_without_a_parker_a_carded_call_blocks_for_the_answer(
     always: list[str] = []
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+    async def ask(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
         asked.append(question(1))
         return answer
 
@@ -525,6 +529,7 @@ async def test_announce_failure_does_not_break_the_call(tmp_path: Path) -> None:
         question: Callable[[int], str],
         settle: Settle,
         notice: str,
+        call: str,
     ) -> Parked:
         return Parked(1, held=False)
 
@@ -609,7 +614,9 @@ async def test_a_blocking_card_reaches_the_right_places_and_takes_one_answer(
     tapped, untapped = hub.listen(thread), hub.listen()
     ask = approval_asker(CardSurface(dispatcher, approvals))
 
-    task = asyncio.ensure_future(ask(ToolContext(thread, channel), _gray_card))
+    task = asyncio.ensure_future(
+        ask(ToolContext(thread, channel), _gray_card, "gray {}")
+    )
     assert await asyncio.wait_for(tapped.get(), 5) == {
         "type": "approval",
         "thread": thread,
@@ -967,7 +974,9 @@ async def test_floor_always_counts_once(tmp_path: Path, parks: bool) -> None:
     promoted: list[str] = []
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+    async def ask(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
         asked.append(question(1))
         return Approval.ALWAYS
 
@@ -1122,7 +1131,9 @@ async def test_a_blocking_card_shows_the_reason_and_its_denial_names_it(
 ) -> None:
     asked: list[str] = []
 
-    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+    async def ask(
+        context: ToolContext, question: Callable[[int], str], call: str
+    ) -> Approval:
         asked.append(question(1))
         return Approval.DENY
 
@@ -1211,7 +1222,9 @@ class _Net:
         spec = ToolSpec(name="shell", description=".", parameters={})
         registry.register(Tool(spec, shell, wants_context=True))
 
-        async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        async def ask(
+            context: ToolContext, question: Callable[[int], str], call: str
+        ) -> Approval:
             self.questions.append(question(1))
             return answer
 
@@ -1220,6 +1233,7 @@ class _Net:
             question: Callable[[int], str],
             settle: Settle,
             notice: str,
+            call: str,
         ) -> Parked:
             self.questions.append(question(1))
             self.notices.append(notice)
@@ -1463,7 +1477,9 @@ class _Scoped:
             self.promoted.append(rule)
             policy.allow_always(rule)
 
-        async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        async def ask(
+            context: ToolContext, question: Callable[[int], str], call: str
+        ) -> Approval:
             self.questions.append(question(1))
             if moves_to is not None:
                 self.site[0] = moves_to
@@ -1474,6 +1490,7 @@ class _Scoped:
             question: Callable[[int], str],
             settle: Settle,
             notice: str,
+            call: str,
         ) -> Parked:
             number = len(self.questions) + 1
             self.questions.append(question(number))
@@ -1665,6 +1682,7 @@ async def test_a_card_that_always_needs_the_owner_is_never_held(tmp_path: Path) 
         question: Callable[[int], str],
         settle: Settle,
         notice: str,
+        call: str,
     ) -> Parked:
         seen.append(notice)
         return Parked(1, held=False)

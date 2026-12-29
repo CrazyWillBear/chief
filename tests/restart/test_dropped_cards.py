@@ -1,7 +1,5 @@
 """Cards a restart left open: their session and any leader are told they did not run."""
 
-import json
-
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.approvals import ApprovalBroker
@@ -14,6 +12,7 @@ from chief.restart.dropped_cards import tell_dropped
 from tests.test_gate import _dispatcher
 
 LEADER = Elsewhere("web", "web:lead", "member a", leader=("web", "web:lead"))
+CALL = 'shell {"command": "rm x"}'
 
 
 def surface(
@@ -33,18 +32,15 @@ def surface(
 
 
 async def leftover(ledger: OpenCardStore, thread: str, held: bool) -> list[OpenCard]:
-    card_id, _ = await ledger.open(thread, lambda n: "approve rm?")
+    card_id = await ledger.open(thread, CALL)
     await ledger.mark(card_id, held)
     return await ledger.left_open()
 
 
 async def run(
-    dropped: list[OpenCard],
-    ledger: OpenCardStore,
-    cards: CardSurface,
-    resumed: frozenset[str] = frozenset(),
-) -> list[tuple[str, str, str]]:
-    delivered: list[tuple[str, str, str]] = []
+    dropped: list[OpenCard], ledger: OpenCardStore, cards: CardSurface
+) -> list[tuple[str, str, list[dict[str, object]]]]:
+    delivered: list[tuple[str, str, list[dict[str, object]]]] = []
 
     async def channel(thread_key: str) -> str | None:
         return "web"
@@ -52,15 +48,10 @@ async def run(
     async def deliver(
         channel: str, thread_key: str, pair: list[dict[str, object]]
     ) -> None:
-        delivered.append((channel, thread_key, json.dumps(pair)))
+        delivered.append((channel, thread_key, pair))
 
     await tell_dropped(
-        dropped,
-        resumed=resumed,
-        ledger=ledger,
-        cards=cards,
-        channel=channel,
-        deliver=deliver,
+        dropped, ledger=ledger, cards=cards, channel=channel, deliver=deliver
     )
     return delivered
 
@@ -72,19 +63,18 @@ async def test_a_dropped_card_tells_its_session_it_did_not_run(
     dropped = await leftover(ledger, "web:a", held=False)
     delivered = await run(dropped, ledger, surface(store, None, []))
     assert [(channel, thread) for channel, thread, _ in delivered] == [("web", "web:a")]
-    assert "did not run" in delivered[0][2] and "approve rm?" in delivered[0][2]
+    assert "did not run" in str(delivered[0][2]) and CALL in str(delivered[0][2])
     assert await ledger.left_open() == []
 
 
-async def test_a_thread_resumed_at_boot_is_not_told_twice(
+async def test_a_thread_resumed_at_boot_is_still_told(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
+    # A replayed turn may be a different one from the card's; the notice still goes.
     ledger = OpenCardStore(make_session_factory(engine))
     dropped = await leftover(ledger, "web:a", held=False)
-    delivered = await run(
-        dropped, ledger, surface(store, None, []), frozenset({"web:a"})
-    )
-    assert delivered == []
+    delivered = await run(dropped, ledger, surface(store, None, []))
+    assert [thread for _, thread, _ in delivered] == ["web:a"]
     assert await ledger.left_open() == []
 
 
@@ -94,9 +84,10 @@ async def test_a_held_dropped_card_tells_its_leader_too(
     ledger = OpenCardStore(make_session_factory(engine))
     dropped = await leftover(ledger, "web:a", held=True)
     told: list[str] = []
-    await run(dropped, ledger, surface(store, LEADER, told), frozenset({"web:a"}))
+    await run(dropped, ledger, surface(store, LEADER, told))
     assert len(told) == 1
-    assert "did not run" in told[0] and "approve rm?" in told[0]
+    assert "did not run" in told[0] and CALL in told[0]
+    assert "Reply" not in told[0]
     assert await ledger.left_open() == []
 
 
