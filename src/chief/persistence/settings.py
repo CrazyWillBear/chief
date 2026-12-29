@@ -140,18 +140,24 @@ class SessionSettings:
         await self._set_row_value(thread_key, SessionRow.verified, verified)
 
     async def start_owner_threads(self) -> None:
-        """Verify the owner's own threads (and so guard them), once per thread.
+        """Give the owner's own threads their first flags, once per thread.
 
-        A thread the owner has verified or unverified keeps that choice.
+        Only a flag still NULL is set. A thread the owner unguarded before verified
+        existed stays unguarded and unverified; any other owner thread is guarded
+        and verified.
         """
         async with self._factory() as db:
             rows = await db.scalars(
                 select(SessionRow).where(SessionRow.verified.is_(None))
             )
             for row in rows:
-                if self._owner_thread(row.channel, row.thread_key):
-                    row.verified = True
+                if not self._owner_thread(row.channel, row.thread_key):
+                    continue
+                if row.shielded is False:
+                    row.verified = False
+                else:
                     row.shielded = True
+                    row.verified = True
             await db.commit()
 
     async def _row_value[T](

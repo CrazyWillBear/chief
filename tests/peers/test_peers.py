@@ -129,9 +129,15 @@ async def test_cross_channel_relay_round_trip(tmp_path: Path, sock_path: Path) -
         ]
         relayed = (await user_texts(app, OWNER_HANDLE))[0]
         assert relayed.startswith("[message m-")
-        assert "from session web:main]\ntext the owner: 7pm" in relayed
+        assert (
+            "from session web:main, which speaks for the owner]\ntext the owner: 7pm"
+            in relayed
+        )
         reply = (await user_texts(app, "web:main"))[-1]
-        assert f"from session {OWNER_HANDLE}]\ntexted them" in reply
+        assert (
+            f"from session {OWNER_HANDLE}, which speaks for the owner]\ntexted them"
+            in reply
+        )
 
 
 async def test_message_to_a_busy_session_lands_at_its_next_tool_step(
