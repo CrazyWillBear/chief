@@ -45,7 +45,8 @@ class RepoRecords:
                 if made_for == str(folder):
                     self._check_stashed(repo, record, folder)
                 else:
-                    _check_rebased(record, made_for, branch)
+                    # Quoted: a forged record's path could add lines to chief's mail.
+                    _check_rebased(record, repr(made_for), branch)
         except OSError as error:
             raise SquadError(
                 f"could not read git's records of {repo}'s worktrees: {error}"
