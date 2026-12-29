@@ -240,7 +240,9 @@ async def test_session_messages_are_never_loop_warned_and_all_arrive(
         await app.dispatcher.handle(owner("cli", "cli:a", "spam b"))
         while len(await mail_in(app, "cli:b")) < 2:  # in one turn or two
             await asyncio.sleep(0.01)
-        results = [m["content"] for m in provider.calls[1] if m["role"] == "tool"]
+        # The peer's wake turn may come first; find the sender's tool turn.
+        sent = next(c for c in provider.calls if any(m["role"] == "tool" for m in c))
+        results = [m["content"] for m in sent if m["role"] == "tool"]
         assert results[1].startswith("sent m-") and LOOP_WARNING not in results[1]
         received = "\n".join(await user_texts(app, "cli:b"))
         assert "\none" in received and "\ntwo" in received  # both delivered
