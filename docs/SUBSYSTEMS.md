@@ -675,7 +675,7 @@ pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
 refuses a bad `tool_profiles` at boot).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
-`squad_post`, `squad_task`, `finish`, `text_owner`) before consulting the filters**, so a
+`group_chat`, `squad_task`, `finish`, `text_owner`) before consulting the filters**, so a
 subagent can never spawn further subagents, restart the daemon, act for its parent in a
 squad, post, change its task board, finish its job or text the owner, even if its
 frontmatter names them. A restart
@@ -699,7 +699,7 @@ both sides get the warning text). Messages between two sessions are not warned:
 instead `Pauses` (`peers/pauses.py`) counts rounds. A round is one finished turn
 of each session in the pair. It is empty when a message passed between them since
 the last round (a `send_msg` to the other, or a group chat post that woke the
-other) and both turns used only `send_msg` or `squad_post`. Any other tool, or
+other) and both turns used only `send_msg` or `group_chat`. Any other tool, or
 owner input into either session, breaks the row. After 10 empty rounds in a row
 the pair is paused: its mail is kept but not woken, a sender is told its message
 was kept, and the owner is told once with both names. `/session resume a b` or the
@@ -920,7 +920,7 @@ the next one asks the owner. `squads.max_concurrent` caps member turns running a
 across all members. A member's turn takes it in place of the global session cap, so
 the owner's turns never wait on it. `squads.max_subagents` caps member subagent turns
 running at once across all members, and one member holds at most `MEMBER_SUBAGENTS`
-(3) of them. No subagent is offered `squad`, `squad_post`, `squad_task` or a squad's
+(3) of them. No subagent is offered `squad`, `group_chat`, `squad_task` or a squad's
 `finish`.
 
 From a shell, `chief squad <words>` and `chief session <words>` send the same words
@@ -979,7 +979,7 @@ retried. The monthly budget still counts every call once, member or not.
 ### The squad board
 
 Each squad has one message board, which every one of its sessions reads.
-`squad_post(text)` (`squads/board_tool.py`) posts to it from any squad session, and
+`group_chat(text)` (`squads/board_tool.py`) posts to it from any squad session, and
 `/squad post <squad> <text>` posts as the owner, from any thread. `Board`
 (`squads/board.py`) holds the rules for both.
 
@@ -993,7 +993,7 @@ Each squad has one message board, which every one of its sessions reads.
 - **Labels** are fixed when the post is stored: the owner's is `owner` for everyone; a
   leader's is `lead` for those it mentions and `peer` for the rest; a member's is
   `peer`.
-- **Reading back.** `squad_post` with no text returns the newest 10 posts, and
+- **Reading back.** `group_chat` with no text returns the newest 10 posts, and
   `before=<post id>` the 10 before that one.
 
 A post is stored once, in `squad_posts` (`persistence/board.py`). `squad_wakes` holds

@@ -465,7 +465,7 @@ async def test_a_members_turn_and_post_send_the_page_frames_but_others_do_not(
 ) -> None:
     provider = FakeProvider([])
     provider.route(
-        "go post", [tool_turn("squad_post", {"text": "hi team"}), text_turn("posted")]
+        "go post", [tool_turn("group_chat", {"text": "hi team"}), text_turn("posted")]
     )
     provider.route("hi team", [text_turn("read")])  # the leader reads the post
     provider.route("solo", [text_turn("fine")])

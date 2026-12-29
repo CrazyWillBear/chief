@@ -17,7 +17,7 @@ _TASKS_INTRO = (
 )
 
 _BOARD = (
-    "post with squad_post. Every post wakes the leader, and @name wakes that "
+    "post with group_chat. Every post wakes the leader, and @name wakes that "
     "member; anyone else reads it when their next turn starts."
 )
 _LEADER_WAKES = (

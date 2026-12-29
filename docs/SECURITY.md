@@ -140,7 +140,7 @@ path the shell can write and then opens it must do the same, resolving with
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
    has no network and cannot write the floor), `schedule` / `session` /
-   `monitor`, `squad` (whose `escalate` only raises an owner card), `squad_post`,
+   `monitor`, `squad` (whose `escalate` only raises an owner card), `group_chat`,
    `squad_task` (its wakes are `lead`, its results `peer`: SUBSYSTEMS.md, the task board),
    `finish` (a temporary squad session's own end, whose result reaches only its leader
    and those waiting on its tasks),
@@ -678,7 +678,7 @@ session posts only to its own squad's board. Any session's files in the shared f
 may relay outside text, and reading one gives it no authority.
 
 **The task board** (`squads/tasks.py`) follows the same rules. `squad_task` runs with no
-card, like `squad_post`. A member can only set the status of its own task and add notes to
+card, like `group_chat`. A member can only set the status of its own task and add notes to
 it, so it cannot assign work or retitle it. A note approves nothing: the judge is not
 shown the message that carries notes. Code writes each one there on a single line under
 its author's role, and tells the reader that members' notes are information, not

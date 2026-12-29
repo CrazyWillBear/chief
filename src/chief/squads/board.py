@@ -140,7 +140,7 @@ class Board:
             return "no posts" if before is None else f"no posts before {before}"
         lines = [f"{stamp(post.created_at)} {post.text}" for post in shown]
         if len(posts) > len(shown):
-            lines.append(f"older posts: squad_post with before={shown[0].key}")
+            lines.append(f"older posts: group_chat with before={shown[0].key}")
         return "\n\n".join(lines)
 
     async def recent(

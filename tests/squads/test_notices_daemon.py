@@ -361,7 +361,7 @@ async def test_a_leaders_post_that_woke_the_member_owes_it_a_notice(
     provider.route("from chief]", [text_turn("ok")])
     provider.route("from session web:lead on the squad board]", [text_turn("done")])
     provider.route(
-        GO, [tool_turn("squad_post", {"text": "@a task"}), text_turn("posted")]
+        GO, [tool_turn("group_chat", {"text": "@a task"}), text_turn("posted")]
     )
     async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
         app,
@@ -385,7 +385,7 @@ async def test_a_member_post_counts_as_the_leader_hearing_from_it(
     )
     provider.route(
         "from session web:lead]",
-        [tool_turn("squad_post", {"text": "done"}), text_turn("posted")],
+        [tool_turn("group_chat", {"text": "done"}), text_turn("posted")],
     )
     provider.route(GO, leader_task())
     async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
@@ -406,7 +406,7 @@ async def test_a_leaders_post_that_did_not_wake_the_member_owes_it_nothing(
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")])
     provider.route("MEMBER-GO", [text_turn("read")])
-    provider.route(GO, [tool_turn("squad_post", {"text": "fyi"}), text_turn("posted")])
+    provider.route(GO, [tool_turn("group_chat", {"text": "fyi"}), text_turn("posted")])
     async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
         app,
         _client,
@@ -459,7 +459,7 @@ async def test_a_board_post_that_does_not_wake_the_member_does_not_hold_back_its
     provider.route("from chief]", [text_turn("ok")])
     provider.route("from session web:lead]", [text_turn("done")], hold=release)
     provider.route(
-        "LEAD-FYI", [tool_turn("squad_post", {"text": "fyi"}), text_turn("posted")]
+        "LEAD-FYI", [tool_turn("group_chat", {"text": "fyi"}), text_turn("posted")]
     )
     provider.route(GO, leader_task())
     async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (

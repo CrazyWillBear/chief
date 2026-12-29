@@ -1,4 +1,4 @@
-"""The ``squad_post`` native tool: a session's posts to its squad's board."""
+"""The ``group_chat`` native tool: a session's posts to its squad's board."""
 
 from chief.provider.base import ToolSpec
 from chief.squads.board import PAGE_POSTS, Board
@@ -6,7 +6,7 @@ from chief.squads.text import POST_CHARS, SquadError
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 _SPEC = ToolSpec(
-    name="squad_post",
+    name="group_chat",
     description=(
         "Post to your squad's message board, which every session in the squad "
         "reads. The leader is woken by every post. `@name` wakes that member; "
@@ -30,19 +30,19 @@ _SPEC = ToolSpec(
 )
 
 
-def register_squad_post_tool(registry: ToolRegistry, board: Board) -> None:
-    """Register the ``squad_post`` tool; the author is the calling session.
+def register_group_chat_tool(registry: ToolRegistry, board: Board) -> None:
+    """Register the ``group_chat`` tool; the author is the calling session.
 
     Args:
         registry: Tool registry to add the tool to.
         board: Posts and reads back.
     """
 
-    async def squad_post(
+    async def group_chat(
         context: ToolContext | None, text: str = "", before: str = ""
     ) -> str:
         if context is None:
-            return "error: squad_post needs a session context"
+            return "error: group_chat needs a session context"
         if text and before:
             return "error: give `text` to post or `before` to read, not both"
         try:
@@ -52,4 +52,4 @@ def register_squad_post_tool(registry: ToolRegistry, board: Board) -> None:
         except SquadError as error:
             return f"error: {error}"
 
-    registry.register(Tool(_SPEC, squad_post, wants_context=True))
+    registry.register(Tool(_SPEC, group_chat, wants_context=True))

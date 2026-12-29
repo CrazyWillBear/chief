@@ -497,7 +497,7 @@ async def test_the_block_names_the_squad_role_leader_and_members(
     [squad] = await squads.all()
     for block in (leader, member):
         assert f"Shared folder: {shared_dir(squad.key)}." in block
-        assert "squad_post" in block
+        assert "group_chat" in block
     assert "Waking members is your job" in leader
     assert "Waking members" not in member
     assert await squads.grouped() == {"web:lead", "web:a", "web:b"}

@@ -386,15 +386,15 @@ async def test_the_task_board_is_offered_only_in_a_squad_and_posting_to_all(
     async def offered(app: App, thread: str) -> set[str]:
         await next_prompt(provider, app, thread)
         names = {spec.name for spec in provider.tool_specs[-1]}
-        return names & {"squad", "squad_post", "squad_task"}
+        return names & {"squad", "group_chat", "squad_task"}
 
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         for thread in ("web:lead", "web:a"):
             tools = await offered(app, thread)
-            assert tools == {"squad", "squad_post", "squad_task"}
-        assert await offered(app, "web:main") == {"squad", "squad_post"}
+            assert tools == {"squad", "group_chat", "squad_task"}
+        assert await offered(app, "web:main") == {"squad", "group_chat"}
         await on_web(app, "/squad delete site")
-        assert await offered(app, "web:lead") == {"squad", "squad_post"}
+        assert await offered(app, "web:lead") == {"squad", "group_chat"}
 
 
 async def test_a_chat_that_creates_a_squad_gets_its_tasks_in_the_same_turn(
@@ -727,7 +727,7 @@ async def test_an_imessage_leader_woken_by_mail_reaches_the_phone_by_text_owner(
 
 
 def post_to(text: str) -> list[Any]:
-    return tool_turn("squad_post", {"text": text})
+    return tool_turn("group_chat", {"text": text})
 
 
 def pings(to: str, turns: int) -> list[list[Any]]:

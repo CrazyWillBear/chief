@@ -179,7 +179,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   and `/proxy`, `session_command.py` is `/session`, `tools.py` is the `squad` agent
   tool, schema in `tool_spec.py`, cards in `cards.py`, `report.py` for `members`,
   `worktrees.py` and `repo_git.py` for each session's git worktree; `board.py` is the
-  message board, `board_tool.py` its `squad_post` tool, `shared.py` the shared folder),
+  message board, `board_tool.py` its `group_chat` tool, `shared.py` the shared folder),
   rows in `src/chief/persistence/squads.py`, `board.py`, `worktrees.py` and `tasks.py`.
   The task board is `tasks.py` (`TaskBoard`), `task_rules.py`, `task_notes.py`,
   `task_text.py`, `task_tool.py` (the `squad_task` tool), `task_command.py`

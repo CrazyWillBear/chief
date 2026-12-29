@@ -32,7 +32,7 @@ Script = list[list[ProviderEvent]]
 
 
 def post(text: str) -> list[ProviderEvent]:
-    return tool_turn("squad_post", {"text": text})
+    return tool_turn("group_chat", {"text": text})
 
 
 def provider_for(scripts: dict[str, Script]) -> FakeProvider:
@@ -204,7 +204,7 @@ async def test_only_the_owners_own_post_is_stored_as_the_owners(
 
 
 async def test_a_member_reads_older_posts_back(tmp_path: Path, sock_path: Path) -> None:
-    script = [text_turn("seen"), tool_turn("squad_post", {}), text_turn("ok")]
+    script = [text_turn("seen"), tool_turn("group_chat", {}), text_turn("ok")]
     provider = provider_for({LEAD: [text_turn("noted")], B: script})
     async with squad_of_three(tmp_path, sock_path, provider) as app:
         await on_web(app, "/squad post site the plan")
@@ -251,7 +251,7 @@ async def test_the_judge_reads_a_leaders_post_as_the_task_even_after_a_compactio
         await box.wake()
         [read] = box.read_by_judge()
         assert read.count(AS_LEAD) == 1 and "@a write the notes" in read
-        assert box.calls("squad_post") == ["core:allow"]
+        assert box.calls("group_chat") == ["core:allow"]
 
 
 async def test_a_member_writes_the_shared_folder_unasked_and_an_outsider_is_judged(

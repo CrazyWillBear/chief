@@ -29,7 +29,7 @@ from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
 from chief.session_status import SessionStatuses
 from chief.squads.board import Board
-from chief.squads.board_tool import register_squad_post_tool
+from chief.squads.board_tool import register_group_chat_tool
 from chief.squads.cleanup import FinishedCleanup
 from chief.squads.command import SquadCommand
 from chief.squads.finish_tool import register_finish_tool
@@ -101,7 +101,7 @@ def build_squads(
 
     Args:
         core: The core services; its manager, cards and dispatcher follow the
-            squads, and its registry gets the ``squad``, ``squad_post``,
+            squads, and its registry gets the ``squad``, ``group_chat``,
             ``squad_task`` and ``finish`` tools.
         config: Supplies the owner's handles and the member limit.
         factory: Opens the database the squads live in.
@@ -255,7 +255,7 @@ def build_squads(
     )
 
     board = Board(BoardStore(factory, changed), service, router)
-    register_squad_post_tool(core.registry, board)
+    register_group_chat_tool(core.registry, board)
 
     core.manager.set_on_wipe(lambda _: changed())
     core.manager.set_on_listing(changed)

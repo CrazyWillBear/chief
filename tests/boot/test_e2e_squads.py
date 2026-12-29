@@ -722,7 +722,7 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
         "PING-ALPHA",
         [
             tool_turn(
-                "squad_post",
+                "group_chat",
                 {"text": 'Done with #1 <img src=x onerror="window.pwned=1">'},
                 "post-1",
             ),

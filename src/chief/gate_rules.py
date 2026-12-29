@@ -27,7 +27,7 @@ _OUTRIGHT_TOOLS = frozenset(
         "monitor",
         "text_owner",
         "squad",
-        "squad_post",
+        "group_chat",
         "squad_task",
         "finish",
     }

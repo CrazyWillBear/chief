@@ -41,9 +41,9 @@ existing chat in which the owner turned auto mode off.
 doing. Trust it over asking for status.
 
 - **`send_msg`**: one session needs to act or answer.
-- **`squad_post`**: what others should know. Every post wakes the leader. `@name` wakes
+- **`group_chat`**: what others should know. Every post wakes the leader. `@name` wakes
   that member; the rest read it on their next turn. `@all` is for the leader.
-  `squad_post before=<id>` reads older posts. Put long things in the shared folder
+  `group_chat before=<id>` reads older posts. Put long things in the shared folder
   and post where they are.
 - **`squad_task`**: optional. Use it only when work has an order or many parts.
   Assigning wakes the assignee at once; a task waits until what it depends on is done.
