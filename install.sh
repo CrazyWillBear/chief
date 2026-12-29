@@ -102,6 +102,12 @@ sudo -u "$CHIEF_USER" test -r "$REPO_DIR/pyproject.toml" \
   || fail "$CHIEF_USER can't read $REPO_DIR: move it out of your home directory (the one-liner uses /opt/chief) and run this again"
 
 # ---- chief's side ------------------------------------------------------------
+say "setting up chief's home"
+# shellcheck disable=SC2016  # chief's shell expands $HOME, not this one
+sudo -H -u "$CHIEF_USER" sh -c \
+  'umask 077 && mkdir -p "$HOME/.chief/data" "$HOME/.chief/secrets"'
+ok "~$CHIEF_USER/.chief"
+
 say "installing python dependencies (uv sync)"
 sudo -H -u "$CHIEF_USER" "$UV_BIN" sync --frozen
 
