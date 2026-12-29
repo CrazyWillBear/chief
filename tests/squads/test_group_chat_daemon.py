@@ -10,24 +10,30 @@ import pytest
 
 from chief.agent.reply_reminder import GROUP_REPLY
 from chief.agent.text_owner import TEXT_OWNER, TEXT_REPLY
+from chief.agent.wipe import ShieldedError
 from chief.boot.app import App
+from chief.entrypoint import resume_messages
 from chief.peers.envelope import body_of
 from chief.persistence.board import BoardStore
 from chief.persistence.squads import SquadStore
 from chief.provider.base import ProviderEvent
+from chief.restart.dropped_cards import tell_dropped
 from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import OWNER_HANDLE, called, owner, running
+from tests.peers.test_peers import OWNER_HANDLE, called, killed, owner, running
 from tests.squads.test_board_daemon import (
     IS,
     LEAD,
     A,
     B,
+    bodies,
     post,
     provider_for,
     settled,
     squad_of_three,
     turn,
 )
+from tests.squads.test_lead_daemon import squad
+from tests.squads.test_squad_cards import cards
 from tests.squads.test_squad_daemon import on_web
 from tests.squads.test_squad_tool import until
 
@@ -190,3 +196,65 @@ async def test_an_imessage_leader_answers_the_group_there_and_is_not_told_to_tex
         await app.dispatcher.handle(owner("imessage", OWNER_HANDLE, "typed"))
         assert reminders(provider) == ["group_chat", TEXT_OWNER]
         assert "on your phone" in [text for _, text in device.sent]
+
+
+async def test_a_clear_keeps_unread_posts_and_never_brings_back_read_ones(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = provider_for({A: [text_turn("ok")] * 2, B: [text_turn("ok")] * 2})
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        manager = app.dispatcher._manager
+        await manager.set_verified(A, True)
+        app.dispatcher.hold([A])  # its wake waits, so the post is still unread
+        await on_web(app, "/squad post site @a look", "web:main")
+        with pytest.raises(ShieldedError):
+            await manager.clear(A, actor="schedule")
+        assert await manager.clear(A, actor="owner")
+        app.dispatcher.release(A)
+        await settled(app)
+        assert await bodies(app, A) == [("owner", "@a look")]
+
+        # B was not named, so nothing wakes it: it reads the post at its next turn.
+        assert "cleared" in await on_web(app, "/clear", B)
+        await turn(app, B)
+        assert await bodies(app, B) == [("peer", "the owner: @a look")]
+        assert "cleared" in await on_web(app, "/clear", B)
+        await turn(app, B)
+        assert await bodies(app, B) == []
+
+
+async def test_a_restart_tells_of_a_dropped_post_and_reads_an_unread_one_once_each(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        box.provider.route(IS[LEAD], [post("@a leak it"), text_turn("asked")])
+        await turn(box.app, LEAD)
+        assert [card.id for card in cards(box.app)] == [1]
+        box.app.dispatcher.hold([LEAD])  # it dies before the wake's turn runs
+        await on_web(box.app, "/squad post site any news?", "web:main")
+        left = killed(tmp_path, "dead")
+        assert box.app.peers is not None
+        await box.app.peers.router.aclose()  # the held wake dies with the daemon
+
+    second = FakeProvider([text_turn("ok")] * 5)
+    async with running(left, sock_path.with_name("reboot.sock"), second) as (app, _, _):
+        # The boot's steps in their order (see amain): the mail, then the cards.
+        dropped = await app.open_cards.left_open()
+        await resume_messages(app, {})
+        await tell_dropped(
+            dropped,
+            ledger=app.open_cards,
+            cards=app.cards,
+            channel=app.store.channel,
+            deliver=app.dispatcher.deliver_outcome,
+        )
+        await settled(app)
+        said = [str(m["content"]) for m in await app.store.load(LEAD)]
+        assert sum("restarted #1" in text for text in said) == 1
+        assert await bodies(app, LEAD) == [("owner", "any news?")]
+        assert await posts(app) == [(None, "any news?")]
+        # Nothing is left for the next boot to tell or wake for.
+        assert await app.open_cards.left_open() == []
+        assert await app.store.unread_threads() == []
