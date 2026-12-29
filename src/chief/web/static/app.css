@@ -106,20 +106,18 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 /* a row's buttons share one box at its corner: the menu, then the x, then the pin,
    which holds the corner (on a pinned row it stays as the mark). The same blend
    keeps them readable on a filled or half-filled box */
-.acts{position:absolute; top:.45rem; right:.45rem; display:flex; gap:.1rem;}
-.kill,.pin,.more{width:1.75rem; height:1.75rem; color:#fff; mix-blend-mode:difference;
+.acts{position:absolute; top:.375rem; right:.45rem; display:flex; gap:.1rem;}
+.rowbtn{width:1.75rem; height:1.75rem; padding:0; color:#fff; mix-blend-mode:difference;
   opacity:0;}
-.kill{line-height:1; font-size:1.3rem;}
-.pin,.more{display:grid; place-items:center; padding:0;}
-.pin svg,.more svg{width:1.05rem; height:1.05rem;}
+.rowbtn svg{width:1.05rem; height:1.05rem;}
 .more{order:-1; fill:currentColor;}
 .pinned .pin svg{fill:currentColor;}
-:is(#buflist,#finished) li:is(:hover,:has(:focus-visible)) :is(.kill,.pin,.more),
-:is(.kill,.pin,.more):focus-visible,.pinned .pin{opacity:.75;}
-:is(#buflist,#finished) :is(.kill,.pin,.more):hover{opacity:1;}
-#buflist .kill:hover{font-weight:700;}
+:is(#buflist,#finished) li:is(:hover,:has(:focus-visible)) .rowbtn,
+.rowbtn:focus-visible,.pinned .pin{opacity:.75;}
+:is(#buflist,#finished) li .rowbtn:hover{opacity:1;}
 /* room for the corner box: a hovered or pinned row's time sits left of it */
-#buflist li:is(.pinned,:hover,:has(:focus-visible)) .open{padding-right:6rem;}
+#buflist li.pinned .open{padding-right:2.4rem;}
+#buflist li:is(:hover,:has(:focus-visible)) .open{padding-right:6rem;}
 /* a squad's members sit under its leader, on a rule */
 #buflist li.member{padding-left:1.1rem;}
 #buflist li.member::before{content:""; position:absolute; left:.45rem; top:0; bottom:0;
@@ -133,10 +131,9 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
   font-weight:700; white-space:nowrap;}
 .squad-stopped{padding:.02rem .45rem; border-radius:999px; border:1px solid currentColor;
   white-space:nowrap;}
-#buflist .squad .acts{position:static; display:flex;}
-#buflist .squad .acts button{opacity:.75;}
-#buflist .add{width:1.6rem; height:1.6rem; display:grid; place-items:center; padding:0;}
-#buflist .add svg{width:1rem; height:1rem; stroke-width:2.4;}
+/* a header's buttons take room only while they show */
+#buflist .squad .acts{top:auto; right:.2rem;}
+#buflist .squad:is(:hover,:has(:focus-visible)) .acts{position:static;}
 /* a drag's drop target: the row, header or take-out zone it is over */
 .over{outline:2px dashed var(--link); outline-offset:-2px;}
 #finished{margin-top:.5rem; font-size:.82rem; color:var(--muted);}
@@ -144,7 +141,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #finished ul{list-style:none; max-height:12rem; overflow-y:auto; padding:4px;}
 #finished .open{color:var(--ink); font-size:1rem;}
 #finished li{position:relative;}
-#finished .more{position:absolute; top:.45rem; right:.45rem;}
+#finished .more{position:absolute; top:.375rem; right:.45rem;}
 #dragout{margin:.5rem .2rem; padding:.6rem .8rem; border:2px dashed var(--line);
   border-radius:12px; font-size:.8rem; color:var(--muted); text-align:center;}
 #dragout.over{color:var(--ink);}
@@ -250,7 +247,7 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   #dock{padding:0 .75rem .75rem;}
 }
 @media (hover:none){
-  .kill,.pin,.more{opacity:.75;}
+  .rowbtn{opacity:.75;}
   #buflist li .open{padding-right:6rem;}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;

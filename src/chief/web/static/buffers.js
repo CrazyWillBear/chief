@@ -7,8 +7,16 @@ const PIN_ICON =
 const MORE_ICON = svgIcon('<circle cx="4" cy="10" r="1.6"/>' +
   '<circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/>');
 const PLUS_ICON = svgIcon('<path d="M10 4v12M4 10h12"/>');
+const CROSS_ICON = svgIcon('<path d="M5 5l10 10M15 5L5 15"/>');
 const BUBBLE_ICON = svgIcon('<path d="M4 4h12v9H9l-4 3.5V13H4z"/>');
 const TERMINAL_ICON = svgIcon('<path d="M4 6l4 4-4 4M10 14h6"/>');
+
+/* a small icon button on a row; the CSS shows it on hover or focus */
+function rowButton(cls, icon, act){
+  const b = make("button", "rowbtn magnet " + cls); b.type = "button";
+  b.innerHTML = icon; b.onclick = act; return b;
+}
+const nameButton = (b, text) => { b.title = text; b.setAttribute("aria-label", text); };
 
 /* rows are kept and updated in place: a replaced or moved one would lose its
    focus and cut its ripple off */
@@ -23,13 +31,11 @@ function chatRow({thread, channel}){
     chan.innerHTML = channel === "cli" ? TERMINAL_ICON : BUBBLE_ICON;
   open.append(chan, span("name"), span("when"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
-  const x = make("button", "kill", "\u00d7"); x.type = "button";
-  x.onclick = () => delBuf(li.dataset.thread);
-  const pin = make("button", "pin"); pin.type = "button"; pin.innerHTML = PIN_ICON;
-  pin.onclick = () => togglePin(li.dataset.thread);
-  const more = make("button", "more"); more.type = "button"; more.innerHTML = MORE_ICON;
-  more.onclick = () => openRowMenu(li.dataset.thread, more);
-  const acts = make("div", "acts"); acts.append(x, pin, more);
+  const acts = make("div", "acts");
+  acts.append(rowButton("kill", CROSS_ICON, () => delBuf(li.dataset.thread)),
+    rowButton("pin", PIN_ICON, () => togglePin(li.dataset.thread)),
+    rowButton("more", MORE_ICON,
+      (e) => openRowMenu(li.dataset.thread, e.currentTarget)));
   li.dataset.thread = thread; li.append(open, acts); return li;
 }
 
@@ -39,12 +45,9 @@ function squadRow(name){
   const li = make("li", "squad"), acts = make("div", "acts");
   const open = make("button", "squad-name", name); open.type = "button";
   open.onclick = () => openPage(li.dataset.squad);
-  const add = make("button", "add"); add.type = "button"; add.innerHTML = PLUS_ICON;
-  const del = make("button", "kill", "\u00d7"); del.type = "button";
-  add.title = "New session in " + name; del.title = "Delete squad " + name;
-  add.setAttribute("aria-label", add.title); del.setAttribute("aria-label", del.title);
-  add.onclick = () => newInSquad(li.dataset.squad);
-  del.onclick = () => deleteSquad(li.dataset.squad);
+  const add = rowButton("add", PLUS_ICON, () => newInSquad(li.dataset.squad));
+  const del = rowButton("kill", CROSS_ICON, () => deleteSquad(li.dataset.squad));
+  nameButton(add, "New session in " + name); nameButton(del, "Delete squad " + name);
   acts.append(add, del);
   li.dataset.squad = name;
   li.append(open, span("squad-badge"), span("squad-stopped", "Stopped"), acts);
@@ -75,15 +78,12 @@ function renderRow(s, squad){
     [channel, isNew ? "New messages" : "", role, s.shielded ? "Guarded" : ""]
       .filter(Boolean).join(". ")]
     .forEach((text, i) => { open.children[i + 1].textContent = text; });
-  x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
-  x.setAttribute("aria-label", x.title);
+  x.hidden = !deletable(s) || !!s.draft; nameButton(x, "Delete " + title);
   /* a squad's members are not pinned on their own: their own pin waits for them */
   li.classList.toggle("pinned", !!s.pinned && !member);
   pin.hidden = !s.last || member;  /* no time yet: nothing stored for the server */
-  pin.title = (s.pinned ? "Unpin " : "Pin ") + title;
-  pin.setAttribute("aria-label", pin.title);
-  more.hidden = !!s.draft; more.title = "Move or guard " + title;
-  more.setAttribute("aria-label", more.title);
+  nameButton(pin, (s.pinned ? "Unpin " : "Pin ") + title);
+  more.hidden = !!s.draft; nameButton(more, "Move or guard " + title);
   return li;
 }
 
@@ -135,9 +135,8 @@ function finishedRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
   open.append(span("name"), span("when"), span("snippet"));
   open.onclick = () => switchTo(thread);
-  const more = make("button", "more"); more.type = "button"; more.innerHTML = MORE_ICON;
-  more.title = "Guard or unguard"; more.setAttribute("aria-label", more.title);
-  more.onclick = () => openRowMenu(thread, more);
+  const more = rowButton("more", MORE_ICON, () => openRowMenu(thread, more));
+  nameButton(more, "Guard or unguard");
   li.append(open, more); return li;
 }
 

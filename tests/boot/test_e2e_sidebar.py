@@ -10,9 +10,11 @@ from playwright.async_api import Browser, Page, expect
 
 from chief.boot.app import App
 from tests.boot.test_e2e_squads import (
+    _crew,
     _open_menu,
     _row,
     _seed,
+    _squad,
     browser,
     live,
     provider,
@@ -143,3 +145,34 @@ async def test_a_chat_is_one_line_with_an_icon_for_its_channel(
         "(rows) => rows.map((row) => row.getBoundingClientRect().height)"
     )
     assert len(heights) == 5 and max(heights) - min(heights) < 0.5
+
+
+async def test_a_squads_buttons_show_on_hover_or_focus_and_lean_to_the_cursor(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    header = _squad(page, "crew")
+    add, kill = header.locator(".add"), header.locator(".kill")
+    await expect(add).to_have_css("opacity", "0")
+    await expect(kill).to_have_css("opacity", "0")
+
+    await header.locator(".squad-name").hover()
+    await expect(add).to_have_css("opacity", "0.75")
+    await expect(kill).to_have_css("opacity", "0.75")
+    await add.hover(position={"x": 3, "y": 12})
+    assert await add.evaluate("(b) => parseFloat(b.style.getPropertyValue('--x'))") < 0
+
+    await page.mouse.move(700, 300)
+    await expect(add).to_have_css("opacity", "0")
+    await page.keyboard.press("Tab")  # so focus counts as the keyboard's
+    await header.locator(".squad-name").focus()
+    await expect(add).to_have_css("opacity", "0.75")
+
+    buttons = page.locator("#buflist .rowbtn")
+    assert await buttons.count() > 0
+    assert await buttons.evaluate_all(
+        "(all) => all.every((b) => b.classList.contains('magnet'))"
+    )
