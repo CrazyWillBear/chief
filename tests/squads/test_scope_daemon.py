@@ -17,6 +17,7 @@ from chief.agent.restart_gate import NullTicket
 from chief.agent.squad_link import STOPPED_TEXT
 from chief.boot.app import App
 from chief.provider.base import SENDER_KEY
+from chief.recipients import Recipients
 from tests.boot.test_app import web_cockpit
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, called, mail_in, owner, user_texts
@@ -147,7 +148,7 @@ async def test_the_owners_text_to_a_member_stays_the_owners_after_a_leaders(
     provider = FakeProvider([text_turn("ok"), text_turn("ok")])
     async with squad(tmp_path, sock_path, provider) as app:
         assert app.peers is not None
-        await app.peers.router.send(LEADER, "web:a", "LEADER-SAYS-NO")
+        await app.peers.router.send(LEADER, Recipients(("web:a",)), "LEADER-SAYS-NO")
         await settled(app, "web:a", "ok")
         await app.dispatcher.handle(owner("web", "web:a", "OWNER-SAYS-YES"))
         await settled(app, "web:a", "ok")
@@ -422,3 +423,30 @@ async def test_the_web_routes_take_the_owners_text_to_a_member(
         leaders = {row["thread"]: row["leader"] for row in listed}
         assert leaders["web:a"] == LEADER
         assert leaders[LEADER] is None and leaders["web:other"] is None
+
+
+async def test_one_send_stores_each_copy_with_its_own_label(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("You now lead squad", [text_turn("leading")])
+    provider.route("from session", [text_turn("noted")] * 2)
+    async with squad(tmp_path, sock_path, provider) as app:
+        await use(
+            app,
+            provider,
+            LEADER,
+            "send_msg",
+            to="web:a",
+            cc=["web:other"],
+            text="both",
+        )
+        async with asyncio.timeout(5):
+            while not (await mail_in(app, "web:a") and await mail_in(app, "web:other")):
+                await asyncio.sleep(0.01)
+        [member] = await mail_in(app, "web:a")
+        [outside] = await mail_in(app, "web:other")
+        assert member["sender"] == "lead"
+        assert "which speaks for the owner" in member["content"]
+        assert outside["sender"] == "peer"
+        assert "which speaks" not in outside["content"]

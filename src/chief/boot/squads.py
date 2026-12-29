@@ -27,6 +27,7 @@ from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
+from chief.recipients import Recipients
 from chief.session_status import SessionStatuses
 from chief.squads.board import Board
 from chief.squads.board_tool import register_group_chat_tool
@@ -238,11 +239,14 @@ def build_squads(
     async def carded_by_choice(thread_key: str) -> bool:
         return await keeps_cards(core.hooks.keeps_cards(), thread_key, timeout, logger)
 
+    async def send_one(sender: str, to: str, text: str) -> str:
+        return await router.send(sender, Recipients((to,)), text)
+
     register_squad_tool(
         core.registry,
         service,
         core.manager,
-        send=router.send,
+        send=send_one,
         ask=core.ask,
         cards=core.cards,
         max_members=config.squads_max_members,

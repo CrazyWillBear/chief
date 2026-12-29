@@ -7,6 +7,7 @@ dedicated tool far more readily (PRD #308).
 
 from chief.peers.router import PeerRouter
 from chief.provider.base import ToolSpec
+from chief.recipients import recipients_of
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 _SPEC = ToolSpec(
@@ -20,7 +21,8 @@ _SPEC = ToolSpec(
         "receiver keeps its own authority — it acts as it "
         "would on any turn, on its own channel. `to` is "
         "a thread_key exactly as `session action=list` shows it, or the id of "
-        "a subagent you spawned. `cc` lists more threads to send the same "
+        "a subagent you spawned, or a list of them to send one message to "
+        "several. `cc` lists more threads to send the same "
         "message to, each with its own copy headed with who it went to. `bcc` "
         "threads get a copy that says they were blind-copied; no one else sees "
         "them named. Set `reply_to` to the id of the message you "
@@ -31,7 +33,13 @@ _SPEC = ToolSpec(
     parameters={
         "type": "object",
         "properties": {
-            "to": {"type": "string", "description": "target thread_key or subagent id"},
+            "to": {
+                "anyOf": [
+                    {"type": "string"},
+                    {"type": "array", "items": {"type": "string"}},
+                ],
+                "description": "target thread_key or subagent id, or a list of them",
+            },
             "cc": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -64,25 +72,23 @@ def register_send_msg_tool(registry: ToolRegistry, router: PeerRouter) -> None:
     async def send_msg(
         context: ToolContext | None,
         text: str,
-        to: str | None = None,
+        to: str | list[str] | None = None,
         reply_to: str | None = None,
         cc: list[str] | None = None,
         bcc: list[str] | None = None,
     ) -> str:
         if context is None:
             return "error: send_msg needs a session context"
-        cc, bcc = cc or [], bcc or []
-        for names in (cc, bcc):
-            if not isinstance(names, list) or not all(
-                isinstance(t, str) for t in names
-            ):
-                return "error: cc and bcc are lists of thread_keys"
         if context.subagent is not None:
-            if cc or bcc:
+            if cc or bcc or isinstance(to, list):
                 return "error: a subagent's message goes to its parent alone"
             return await router.send_from_subagent(context.subagent, to, text, reply_to)
-        if not to:
-            return "error: send_msg needs `to` (a thread_key from session list)"
-        return await router.send(context.thread_key, to, text, reply_to, cc, bcc)
+        recipients = recipients_of({"to": to, "cc": cc, "bcc": bcc})
+        if recipients is None:
+            return (
+                "error: send_msg needs `to` (a thread_key or a list of them from "
+                "session list), and cc and bcc as lists of thread_keys"
+            )
+        return await router.send(context.thread_key, recipients, text, reply_to)
 
     registry.register(Tool(_SPEC, send_msg, wants_context=True))

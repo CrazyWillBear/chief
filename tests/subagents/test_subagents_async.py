@@ -21,6 +21,7 @@ from chief.boot.app import App, build_app
 from chief.config import ToolProfile
 from chief.entrypoint import deliver_subagent_notices
 from chief.peers.envelope import PeerMessage
+from chief.recipients import Recipients
 from chief.restart.controller import RestartController
 from chief.subagents.notices import take_notices, write_notices
 from chief.subagents.pool import SubagentPool
@@ -685,7 +686,7 @@ async def test_a_result_being_saved_can_be_neither_cancelled_nor_messaged(
         release,
     ):
         assert app.peers is not None
-        sent = await app.peers.router.send("cli:a", SUB, "more")
+        sent = await app.peers.router.send("cli:a", Recipients((SUB,)), "more")
         assert sent == f"error: no live subagent of yours named '{SUB}'"
         await app.dispatcher.handle(owner("cli", "cli:z", "/tasks"))
         assert cli.sent[-1] == ("cli:z", "no subagents running")

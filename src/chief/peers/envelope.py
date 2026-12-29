@@ -9,11 +9,11 @@ which id to answer with ``reply_to``. Keep the header shape stable: core skills
 
 import secrets
 import time
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 from chief.persistence.models import PeerMessageRow
 from chief.policy import frame_untrusted, unframe_untrusted
+from chief.recipients import Recipients
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,12 @@ class PeerMessage:
     text: str
     reply_to: str | None = None
     squad_key: str | None = None
+    copy_id: str | None = None
+
+    @property
+    def row_id(self) -> str:
+        """The id of this message's stored row: its own copy's, else ``id``."""
+        return self.copy_id or self.id
 
 
 def new_id() -> str:
@@ -37,43 +43,22 @@ def new_id() -> str:
     return f"m-{secrets.token_hex(4)}"
 
 
-def copies_of(to: object, cc: object = (), bcc: object = ()) -> list[str]:
-    """Name the distinct sessions a send copies to: ``to``, then ``cc``, then ``bcc``.
-
-    A session named twice, or on both ``to`` and ``bcc``, is named once, under the
-    first list it appears in. Anything that is not a thread key is dropped, so a
-    malformed call names none.
-
-    Args:
-        to: The ``to`` argument.
-        cc: The ``cc`` argument; ignored unless it is a list.
-        bcc: The ``bcc`` argument; ignored unless it is a list.
-
-    Returns:
-        Each thread key once, in order.
-    """
-    extra = [t for lst in (cc, bcc) if isinstance(lst, list) for t in lst]
-    return list(dict.fromkeys(t for t in [to, *extra] if isinstance(t, str)))
-
-
-def addressing_of(to: str, cc: Sequence[str] = (), blind: bool = False) -> str:
+def addressing_of(recipients: Recipients, blind: bool = False) -> str:
     """Say who a copy went to, for its header; nothing for a lone recipient.
 
     Args:
-        to: The message's ``to``.
-        cc: The message's ``cc`` threads, as sent.
+        recipients: The whole send's recipients, as sent.
         blind: Whether this copy went by ``bcc``; its header then says so, and
             names only ``to`` and ``cc``, never the other blind copies.
 
     Returns:
-        ``, to <to>, cc <a>, <b>`` (and ``, you were bcc'd``) or the empty string.
+        ``, to <a>, <b>, cc <c>`` (and ``, you were bcc'd``) or the empty string.
     """
-    names = copies_of(to, cc)
-    if len(names) < 2 and not blind:
+    if len(recipients.visible) < 2 and not blind:
         return ""
-    parts = [f"to {names[0]}"]
-    if names[1:]:
-        parts.append(f"cc {', '.join(names[1:])}")
+    parts = [f"to {', '.join(recipients.to)}"]
+    if recipients.cc:
+        parts.append(f"cc {', '.join(recipients.cc)}")
     if blind:
         parts.append("you were bcc'd")
     return ", " + ", ".join(parts)
@@ -91,7 +76,7 @@ def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
         A new, unsaved ``peer_messages`` row.
     """
     return PeerMessageRow(
-        id=message.id,
+        id=message.row_id,
         sender=message.sender,
         recipient=message.to,
         text=rendered,

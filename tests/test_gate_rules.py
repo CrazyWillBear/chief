@@ -54,6 +54,27 @@ def test_housekeeping_and_exa_are_outright(tmp_path: Path) -> None:
         assert not rules.allowed_outright(_call(name)), name
 
 
+def test_messages_owner_needs_every_recipient_to_be_an_owner_handle(
+    tmp_path: Path,
+) -> None:
+    rules = _rules(tmp_path)
+    owner, stranger = "+15551234567", "+15559990000"
+    assert rules.messages_owner(_call("send_msg", to=[owner], cc=[owner], text="x"))
+    assert not rules.messages_owner(
+        _call("send_msg", to=owner, cc=[stranger], text="x")
+    )
+    assert not rules.messages_owner(
+        _call("send_msg", to=owner, bcc=[stranger], text="x")
+    )
+    malformed: list[dict[str, object]] = [
+        {"to": [owner, 3]},
+        {"to": [owner], "cc": stranger},
+        {"to": []},
+    ]
+    for args in malformed:
+        assert not rules.messages_owner(_call("send_msg", text="x", **args))
+
+
 def test_send_msg_to_owner_handle_only(tmp_path: Path) -> None:
     rules = _rules(tmp_path)
     assert rules.messages_owner(_call("send_msg", to="+15551234567", text="hi"))

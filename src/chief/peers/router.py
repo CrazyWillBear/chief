@@ -27,7 +27,6 @@ from chief.audit import AuditLog
 from chief.peers.envelope import (
     PeerMessage,
     addressing_of,
-    copies_of,
     mail_row,
     new_id,
     render,
@@ -38,6 +37,7 @@ from chief.peers.pauses import Pauses
 from chief.peers.trust import SUBAGENT_PREFIX, label_for
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
+from chief.recipients import Recipients
 
 # (channel, thread): run a turn on the thread's unread mail, if it has any.
 WakeMail = Callable[[str, str], Awaitable[None]]
@@ -107,11 +107,9 @@ class PeerRouter:
     async def send(
         self,
         sender: str,
-        to: str,
+        recipients: Recipients,
         text: str,
         reply_to: str | None = None,
-        cc: Sequence[str] = (),
-        bcc: Sequence[str] = (),
     ) -> str:
         """Handle a session's ``send_msg`` call.
 
@@ -121,22 +119,21 @@ class PeerRouter:
 
         Args:
             sender: The calling session's thread_key.
-            to: Target thread_key, or the id of a subagent the sender spawned.
+            recipients: Who it goes to, from :func:`recipients_of`.
             text: The message body.
             reply_to: Id of the message this answers, if any.
-            cc: More thread_keys to send the same message to.
-            bcc: Thread_keys to send it to without the others learning of them.
 
         Returns:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
             refusal. Nothing is sent unless every session can be reached.
         """
-        targets = copies_of(to, cc, bcc)
+        targets = recipients.threads
         if sender in targets:
             return "error: you can't send a message to yourself"
-        if to.startswith(SUBAGENT_PREFIX):
+        if any(t.startswith(SUBAGENT_PREFIX) for t in targets):
             if len(targets) > 1:
-                return "error: a subagent's message goes to its parent alone"
+                return "error: a message to a subagent can't be copied to anyone else"
+            to = targets[0]
             pool = self.pool
             run = pool.get(to) if pool is not None else None
             if pool is None or run is None or run.parent_key != sender:
@@ -163,31 +160,41 @@ class PeerRouter:
                 return f"error: {named}{problem}"
             channels.append(channel)
         shared = new_id()
-        visible = copies_of(to, cc)
-        sent: list[str] = []
-        kept: list[str] = []
+        copies: list[tuple[PeerMessage, str, str, str, bool]] = []
         for index, (thread, channel) in enumerate(zip(targets, channels, strict=True)):
-            copy_id = shared if len(targets) == 1 else f"{shared}.{index}"
-            message = PeerMessage(copy_id, sender, thread, text, reply_to)
-            self._record(message)
-            paused = self._pauses.paused(sender, thread)
-            self._pauses.sent(sender, thread)
+            copy_id = f"{shared}.{index}" if len(targets) > 1 else None
+            message = PeerMessage(
+                shared, sender, thread, text, reply_to, copy_id=copy_id
+            )
             label = await self.label(sender, thread)
             rendered = self._envelope(
                 message,
                 label == LEAD,
                 untrusted=label == SYSTEM,
-                addressing=addressing_of(to, cc, blind=thread not in visible),
+                addressing=addressing_of(
+                    recipients, blind=thread not in recipients.visible
+                ),
             )
-            await self.deliver(message, channel, rendered, label, wake=not paused)
-            if paused:
+            paused = self._pauses.paused(sender, thread)
+            copies.append((message, channel, rendered, label, paused))
+        # All or nothing: nothing is recorded or woken unless every copy is saved.
+        await self._store.save_mails(
+            [mail_row(m, rendered, label) for m, _, rendered, label, _ in copies]
+        )
+        sent: list[str] = []
+        kept: list[str] = []
+        for message, channel, _, _, paused in copies:
+            self._record(message)
+            self._pauses.sent(sender, message.to)
+            if not paused:
+                self._tell(channel, message.to, message.row_id)
+                sent.append(message.to)
+            else:
                 kept.append(
-                    f"kept {copy_id} for {thread}, not delivered: you and it are "
+                    f"kept {shared} for {message.to}, not delivered: you and it are "
                     "paused until the owner resumes you. Carry on without waiting "
                     "for an answer."
                 )
-            else:
-                sent.append(thread)
         report = [f"sent {shared} to {', '.join(sent)}"] if sent else []
         return "\n".join(report + kept)
 
@@ -292,7 +299,7 @@ class PeerRouter:
         """
         await self._store.save_mail(mail_row(message, rendered, sender_label))
         if wake:
-            self._tell(channel, message.to, message.id)
+            self._tell(channel, message.to, message.row_id)
 
     async def resume(self, a: str, b: str) -> str:
         """Lift a pause on a pair and wake both sessions for the mail kept meanwhile.
