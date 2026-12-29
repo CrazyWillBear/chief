@@ -6,9 +6,9 @@ const sqDialog = el("squad-ask"), sqForm = el("sq-form");
 /* the thread being dragged: dataTransfer can't be read in dragover */
 let dragged = null;
 
-/* a squad request: a refusal's text is shown, as is what a success has to say, and the
-   chats the server deleted, of those it may have (`gone`), leave the page. The sidebar then reloads, so it
-   shows what stayed. True when it went through */
+/* a squad request: a refusal's text is shown, as is what a success has to say; the
+   chats the server deleted, of those it may have (`gone`), leave the page. The sidebar
+   then reloads, so it shows what stayed. True when it went through */
 async function sendSquad(path, body, gone = []){
   const reason = await postJSON(path, body, notice);
   if (reason) notice(reason, "bad");
