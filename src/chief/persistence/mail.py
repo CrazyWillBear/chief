@@ -10,7 +10,16 @@ from datetime import UTC
 from heapq import merge
 from operator import attrgetter
 
-from sqlalchemy import ColumnElement, delete, func, literal_column, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    delete,
+    func,
+    literal_column,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.board import (
@@ -71,6 +80,19 @@ async def forget_read(db: AsyncSession, thread_key: str) -> None:
         )
     )
     await forget_read_wakes(db, thread_key)
+
+
+async def _posted(db: AsyncSession, member: str, leader: str) -> float | None:
+    """Find when a member last posted to the board in a way that woke its leader."""
+    posted: float | None = await db.scalar(
+        select(func.max(SquadPostRow.created_at))
+        .join(SquadWakeRow, SquadWakeRow.post_id == SquadPostRow.id)
+        .where(
+            SquadPostRow.author == member,
+            SquadWakeRow.thread_key == leader,
+        )
+    )
+    return posted
 
 
 class MailStore(SessionSettings):
@@ -180,14 +202,7 @@ class MailStore(SessionSettings):
                     PeerMessageRow.sender.in_((member, report_as)),
                 )
             )
-            posted = await db.scalar(
-                select(func.max(SquadPostRow.created_at))
-                .join(SquadWakeRow, SquadWakeRow.post_id == SquadPostRow.id)
-                .where(
-                    SquadPostRow.author == member,
-                    SquadWakeRow.thread_key == leader,
-                )
-            )
+            posted = await _posted(db, member, leader)
             joined = await db.scalar(
                 select(SquadMemberRow.created_at).where(
                     SquadMemberRow.thread_key == member
@@ -199,6 +214,34 @@ class MailStore(SessionSettings):
         joined_at = joined.replace(tzinfo=UTC).timestamp()
         read = max(mail or 0.0, woke or 0.0)
         return read > max(heard or 0.0, posted or 0.0, joined_at)
+
+    async def heard_from(self, member: str, leader: str) -> float | None:
+        """Find when a squad member last reached its leader.
+
+        That is a message the member sent, a stop notice it sent as
+        ``member (reason)``, or a board post of its that woke the leader.
+
+        Args:
+            member: The member's thread key.
+            leader: The squad leader's thread key.
+
+        Returns:
+            Epoch seconds of the latest such message, or None when there is none.
+        """
+        # Matched exactly: a LIKE would let "_" or "%" in a key match other threads.
+        notice = and_(
+            func.substr(PeerMessageRow.sender, 1, len(member) + 2) == f"{member} (",
+            PeerMessageRow.sender.endswith(")"),
+        )
+        async with self._factory() as db:
+            mail = await db.scalar(
+                select(func.max(PeerMessageRow.created_at)).where(
+                    PeerMessageRow.recipient == leader,
+                    or_(PeerMessageRow.sender == member, notice),
+                )
+            )
+            posted = await _posted(db, member, leader)
+        return max((t for t in (mail, posted) if t is not None), default=None)
 
     async def read_mail(
         self, thread_key: str, label: str, limit: int

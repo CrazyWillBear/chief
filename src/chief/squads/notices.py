@@ -1,15 +1,20 @@
-"""Stop notices: when a squad member's turn stops, its leader hears of it.
+"""Squad notices: when a member stops, or goes quiet, its leader hears of it.
 
-The notice is peer mail from the member, saved and woken like any ``send_msg``,
+A stop notice is peer mail from the member, saved and woken like any ``send_msg``,
 so the leader reads it in its next turn and need not poll. It is sent only when
 the member owes it (see ``MessageStore.owes_report``), and never while the
 member's stop is only a pause: an outcome is queued, mail is unread, or work is
 still open (the notice then says what it waits on, and the final one follows).
-Nothing is sent while the member's squad is stopped.
+
+A quiet notice (``QuietNotices``) covers a member that is neither stopped nor
+output: it runs a tool or waits on the model with nothing arriving, or it stopped
+after work the leader never heard of. Nothing is sent while the member's squad is
+stopped. Both kinds send nothing while the squad is stopped.
 """
 
 import logging
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 
 from chief.adapters.base import OWNER, PEER
 from chief.agent.manager import SessionManager
@@ -17,7 +22,8 @@ from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
-from chief.persistence.squads import SquadStore
+from chief.periodic import Periodic
+from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
 from chief.subagents.pool import SubagentPool
@@ -26,6 +32,10 @@ logger = logging.getLogger(__name__)
 
 # Longer final texts are cut here, so one member's essay can't flood the leader.
 _NOTICE_TEXT_CHARS = 2_000
+# A member quiet for longer than this is left alone: its work is long over.
+QUIET_CUTOFF_SECONDS = 24 * 60 * 60
+# How often the quiet check runs; a notice may come up to this late.
+_QUIET_TICK_SECONDS = 60
 
 
 class StopNotices:
@@ -88,20 +98,13 @@ class StopNotices:
             thread_key, squad.leader, report_as, briefer
         ):
             return
-        channel = await self._manager.channel(squad.leader)
-        if channel is None:
-            logger.warning(
-                "no channel for leader %s; stop notice dropped", squad.leader
-            )
-            return
-        message = PeerMessage(
-            new_id(),
+        await send_notice(
+            self._router,
+            self._manager,
+            squad,
             report_as,
-            squad.leader,
             _body(thread_key, reason, text),
-            squad_key=squad.key,
         )
-        await self._router.deliver(message, channel, render(message, "chief"), PEER)
 
     def _open_items(self, thread_key: str) -> list[str]:
         # Read now: a held call the leader has escalated is waiting on the owner.
@@ -110,6 +113,125 @@ class StopNotices:
         if self._pool.live(thread_key, ending=True):
             items.append("subagents still running")
         return items
+
+
+class QuietNotices(Periodic):
+    """Tells a squad's leader once when a member goes quiet in the middle of work.
+
+    A member is quiet once no output has arrived for ``quiet_seconds``. Then either
+    it is running a tool or waiting on the model, or it stopped after work the
+    leader never heard of. The notice is sent once per quiet spell: the next one
+    waits until the member acts again. Nothing is sent for a member of a stopped
+    squad, for a turn the owner typed to it, or when the leader already knows of
+    the member's held call or approval.
+    """
+
+    def __init__(
+        self,
+        squads: SquadStore,
+        store: MessageStore,
+        router: PeerRouter,
+        manager: SessionManager,
+        cards: Callable[[str], Sequence[Card]],
+        has_subagents: Callable[[str], bool],
+        quiet_seconds: float,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        """Wire the check to the services it reads and sends through.
+
+        Args:
+            squads: The squads whose members are checked.
+            store: Tells when a leader last heard from a member.
+            router: Saves each notice as mail and wakes the leader.
+            manager: Finds a member's live session and the leader's channel.
+            cards: Lists a member's open approval cards and held calls.
+            has_subagents: Tells whether a member has subagents running.
+            quiet_seconds: How long a member must be quiet before it is reported.
+            clock: The wall clock in epoch seconds; a test injects its own.
+        """
+        super().__init__(_QUIET_TICK_SECONDS)
+        self._squads = squads
+        self._store = store
+        self._router = router
+        self._manager = manager
+        self._cards = cards
+        self._has_subagents = has_subagents
+        self._quiet_seconds = quiet_seconds
+        self._clock = clock
+
+    async def tick(self) -> None:
+        """Check every member of every squad once."""
+        now = self._clock()
+        for squad in await self._squads.all():
+            for member in squad.members:
+                await self._check(squad, member, now)
+
+    async def _check(self, squad: Squad, member: str, now: float) -> None:
+        session = self._manager.peek(member)
+        if session is None or session.opened_by_owner_text():
+            return
+        if await self._manager.stopped(member):
+            return
+        seen, worked = await session.activity()
+        if (
+            seen is None
+            or not self._quiet_seconds <= now - seen <= QUIET_CUTOFF_SECONDS
+        ):
+            return
+        heard = await self._store.heard_from(member, squad.leader)
+        cards = self._cards(member)
+        # The leader already knows of this member's held call or approval.
+        if any(card.held or card.shown_in != member for card in cards):
+            return
+        if session.busy:
+            if heard is not None and heard >= seen:
+                return
+            doing = (
+                f"running {session.current_tool}"
+                if session.current_tool
+                else "waiting on the model"
+            )
+        else:
+            if worked is None or (heard is not None and heard >= worked):
+                return
+            doing = "stopped without a word after its last work"
+        extra = card_items(cards)
+        if self._has_subagents(member):
+            extra.append("subagents still running")
+        reason = "; ".join([doing, *extra])
+        # Re-read before sending: a member that output just now is not quiet.
+        if await session.activity() != (seen, worked):
+            return
+        minutes = int((now - seen) // 60)
+        body = (
+            f"Member {member} has been quiet for {minutes} minutes: {reason}.\n"
+            "(Automatic notice. Nothing more is sent until it acts again.)"
+        )
+        await send_notice(self._router, self._manager, squad, f"{member} (quiet)", body)
+
+
+async def send_notice(
+    router: PeerRouter,
+    manager: SessionManager,
+    squad: Squad,
+    report_as: str,
+    body: str,
+) -> None:
+    """Send a squad's leader a notice from one of its members.
+
+    Args:
+        router: Saves the notice as mail and wakes the leader.
+        manager: Finds the leader's channel.
+        squad: The squad whose leader is told.
+        report_as: The sender the notice carries.
+        body: The notice's text.
+    """
+    channel = await manager.channel(squad.leader)
+    if channel is None:
+        logger.warning("no channel for leader %s; notice dropped", squad.leader)
+        return
+    message = PeerMessage(new_id(), report_as, squad.leader, body, squad_key=squad.key)
+    await router.deliver(message, channel, render(message, "chief"), PEER)
 
 
 def card_items(cards: Sequence[Card], held_as: str = "held call") -> list[str]:

@@ -858,6 +858,17 @@ check held (no card yet), `waiting for approval #N` for a card the owner has not
 answered, `subagents still running`. It is not the final report, which is `finished` or
 `error` and comes when that work clears.
 
+**A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
+member once a minute. A member is quiet when no output has arrived for
+`squads.quiet_minutes` (default 10; `0` is off). Output is any streamed text or
+reasoning, or a tool result arriving; the stamps live in memory on the session, with
+the newest transcript row as the fallback after a restart. A quiet member running a tool
+or waiting on the model, or stopped after work its leader never heard of, gets one
+notice from `"<member> (quiet)"`, naming what it does and any held call or approval. It
+is sent once per quiet spell: the next one waits until the member outputs again. It is
+not sent for a turn the owner typed to the member, for a member of a stopped squad, or
+for a member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`).
+
 **The owner can type to members, and a squad's edge is closed.** `SquadView`
 (`view.py`) answers both questions from the stored rows, and everything outside
 `squads/` asks it through `SessionManager.squads` (read it per call: the service is

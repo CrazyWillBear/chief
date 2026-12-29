@@ -1,5 +1,6 @@
 """Message store: per-thread transcripts, over the mail that enters them."""
 
+from datetime import UTC
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
@@ -225,6 +226,24 @@ class MessageStore(MailStore):
                 )
             )
             await db.commit()
+
+    async def last_message_at(self, thread_key: str) -> float | None:
+        """Find when a thread's transcript last got a message.
+
+        Args:
+            thread_key: The thread's key.
+
+        Returns:
+            Epoch seconds of its newest message, or None when it has none.
+        """
+        async with self._factory() as db:
+            last = await db.scalar(
+                select(func.max(MessageRow.created_at)).where(
+                    MessageRow.thread_key == thread_key
+                )
+            )
+        # SQLite drops the zone; the column holds UTC.
+        return None if last is None else last.replace(tzinfo=UTC).timestamp()
 
     async def load(self, thread_key: str) -> list[dict[str, Any]]:
         """Reload a thread's transcript in insertion order.

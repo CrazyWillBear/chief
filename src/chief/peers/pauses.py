@@ -12,8 +12,9 @@ paused until the owner resumes it. In memory only: a restart clears every pause.
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from chief.agent.reply_reminder import TALK
+
 EMPTY_ROUNDS = 10
-TALK = frozenset({"send_msg", "group_chat"})
 
 
 @dataclass

@@ -135,6 +135,7 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `squads.max_members` | `squads_max_members` | positive `int` | `6` | — |
 | `squads.max_concurrent` | `squads_max_concurrent` | positive `int` | `6` | — |
 | `squads.max_subagents` | `squads_max_subagents` | positive `int` | `6` | — |
+| `squads.quiet_minutes` | `squads_quiet_minutes` | non-negative `int` | `10` | minutes a member may go without output before its leader is told; `0` is off |
 | `tool_profiles.<n>` | `tool_profiles` | `dict[str,ToolProfile]`: `{allow: [glob], deny: [glob]}` | `{}` | — |
 | `peers.loop_warn_count` | `peers_loop_warn_count` | positive `int` | `8` | — |
 | `peers.loop_window_s` | `peers_loop_window_s` | positive `int` | `600` | — |

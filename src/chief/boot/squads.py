@@ -34,7 +34,7 @@ from chief.squads.cleanup import FinishedCleanup
 from chief.squads.command import SquadCommand
 from chief.squads.finish_tool import register_finish_tool
 from chief.squads.finishing import Finishing
-from chief.squads.notices import StopNotices
+from chief.squads.notices import QuietNotices, StopNotices
 from chief.squads.repo_git import RepoGit
 from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
@@ -63,6 +63,8 @@ class Squads:
         routes: The web sidebar's routes.
         worktrees: The squads' worktrees, to start and close with the daemon.
         cleanup: Deletes finished sessions; to start and stop with the daemon.
+        quiet: Tells a leader its quiet member; None when ``squads_quiet_minutes``
+            is 0. To start and stop with the daemon.
         sweep: Drops departed assignees, for the boot checks.
         statuses: Each chat's status, for the sidebar.
     """
@@ -72,6 +74,7 @@ class Squads:
     routes: list[Route]
     worktrees: Worktrees
     cleanup: FinishedCleanup
+    quiet: QuietNotices | None
     sweep: Callable[[], Awaitable[None]]
     statuses: SessionStatuses
 
@@ -290,6 +293,19 @@ def build_squads(
         open_cards,
         lambda key: bool(pool.live(key, ending=True)),
     )
+    quiet = (
+        QuietNotices(
+            squads,
+            store,
+            router,
+            core.manager,
+            open_cards,
+            lambda key: bool(pool.live(key, ending=True)),
+            config.squads_quiet_minutes * 60,
+        )
+        if config.squads_quiet_minutes
+        else None
+    )
 
     async def on_stop(thread_key: str, text: str, failed: bool) -> None:
         await statuses.turn_stopped(thread_key, text, failed)
@@ -305,4 +321,6 @@ def build_squads(
     core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
-    return Squads(service, command, routes, worktrees, cleanup, tasks.sweep, statuses)
+    return Squads(
+        service, command, routes, worktrees, cleanup, quiet, tasks.sweep, statuses
+    )

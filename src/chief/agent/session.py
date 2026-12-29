@@ -11,6 +11,7 @@ before each turn; each model call's cost is recorded as it lands.
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -30,7 +31,7 @@ from chief.agent.inbox import (
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
-from chief.agent.reply_reminder import Reply
+from chief.agent.reply_reminder import TALK, Reply
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
 from chief.agent.timestamps import user_message
 from chief.agent.turn_budget import (
@@ -52,7 +53,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ToolCall, Usage, for_model
-from chief.provider.images import HOOK_KEY, INJECTED_KEY, TASKS_KEY
+from chief.provider.images import HOOK_KEY, INJECTED_KEY, MAIL_ID_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
 from chief.tools import ToolDispatcher
 
@@ -234,6 +235,11 @@ class Session:
         self._member_slot = member_slot
         # The tool the running call is in, for the squad view; None between calls.
         self.current_tool: str | None = None
+        # Wall-clock stamps the quiet check reads (#475): when output last arrived,
+        # when a non-talk tool last ran, and whether the owner typed the turn.
+        self._seen_at: float | None = None
+        self._worked_at: float | None = None
+        self._owner_opened = False
         self._budget = budget
         self._downgrade_model = downgrade_model
         self._compactor = compactor
@@ -540,6 +546,7 @@ class Session:
             self._inbox.open(on_mail)
             try:
                 self._on_activity()
+                self._stamp()
                 if on_begin is not None:
                     await on_begin()
                 messages = opening()
@@ -606,6 +613,10 @@ class Session:
         is_group: bool | None,
         woken_by: frozenset[str],
     ) -> TurnResult:
+        # Mail the owner sent is a leader's or peer's word, not the owner typing.
+        self._owner_opened = sender == "owner" and not any(  # adapters.base.OWNER
+            MAIL_ID_KEY in message for message in opening
+        )
         # A stopped squad's member keeps its message for after /squad resume:
         # stored and marked read, no model call, no hooks or compaction.
         if held := await self._stop_text():
@@ -683,7 +694,7 @@ class Session:
                 messages=transcript,
                 start=start,
                 tools=self._tools,
-                on_delta=on_delta,
+                on_delta=self._streamed(on_delta),
                 post_tool=tool_screener(
                     self._hooks, self._hooks_timeout_seconds, logger
                 ),
@@ -692,7 +703,7 @@ class Session:
                 on_tool_result=self._tool_ended(on_tool_result),
                 injections=self._inbox,
                 on_interim=on_interim,
-                on_reasoning=on_reasoning,
+                on_reasoning=self._streamed(on_reasoning),
                 stop=stop,
                 on_usage=on_usage,
                 effort=self.effort,
@@ -746,6 +757,7 @@ class Session:
         async def started(call: ToolCall) -> None:
             self.current_tool = call.name
             self._on_activity()
+            self._stamp(work=call.name not in TALK)
             if inner is not None:
                 await inner(call)
 
@@ -757,10 +769,48 @@ class Session:
         async def ended(call: ToolCall, result: str) -> None:
             self.current_tool = None
             self._on_activity()
+            self._stamp(work=call.name not in TALK)
             if inner is not None:
                 await inner(call, result)
 
         return ended
+
+    def _streamed(self, inner: OnDelta | None) -> OnDelta:
+        """Stamp each piece of output as it arrives, then pass it on."""
+
+        async def streamed(text: str) -> None:
+            self._stamp()
+            if inner is not None:
+                await inner(text)
+
+        return streamed
+
+    def _stamp(self, work: bool = False) -> None:
+        """Note that output arrived, and with ``work`` that a non-talk tool ran."""
+        now = time.time()
+        self._seen_at = now
+        if work:
+            self._worked_at = now
+
+    async def activity(self) -> tuple[float | None, float | None]:
+        """Find when output last arrived and work last ran, as epoch seconds.
+
+        Before this process has stamped anything, as after a restart, the
+        thread's newest transcript message stands in for both. A notice due
+        before the restart is then still owed, and one already sent is not owed
+        again, because the leader's heard-from record outlives the restart.
+
+        Returns:
+            The output time and the work time; each None when there is none.
+        """
+        if self._seen_at is None:
+            last = await self._store.last_message_at(self.thread_key)
+            return last, last
+        return self._seen_at, self._worked_at
+
+    def opened_by_owner_text(self) -> bool:
+        """Tell whether the owner typed the message that opened the latest turn."""
+        return self._owner_opened
 
     async def _settle_sampling(self, result: TurnResult) -> TurnResult:
         """Drop a thread level the provider refused; tell the owner what changed."""
@@ -965,6 +1015,7 @@ class Session:
 
     async def _live_append(self, message: dict[str, Any]) -> None:
         """Persist one turn message the instant the loop produces it."""
+        self._stamp()
         # ``self._messages`` is extended once, in ``_one_turn``, after the whole
         # turn finishes; this only writes the store early, so a concurrent
         # reader sees real progress mid-turn.
