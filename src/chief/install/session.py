@@ -168,6 +168,10 @@ def session_plan(
             "desktop opens and chief starts; then switch to your own account. If "
             "you unlocked it as yourself, open Screen Sharing to vnc://127.0.0.1 "
             f"and log in as {user}",
+            "Screen Sharing can't reach the screen that unlocks the disk. From "
+            "another computer, ssh to this Mac and type your password there (macOS "
+            "26 or later, with Remote Login on), then log in as "
+            f"{user} over Screen Sharing",
         ),
     )
 

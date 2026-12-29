@@ -129,6 +129,9 @@ system-level service and starts at once, with no login. Otherwise:
   unlock the disk (`sysadminctl -secureTokenOn`, which asks for your password
   itself). If that failed, or you unlocked the disk as yourself, log in as chief over
   Screen Sharing.
+  From another computer, Screen Sharing can't reach that first screen: `ssh` to the
+  Mac and type your password to unlock it (macOS 26 or later, with Remote Login on;
+  see `man apple_ssh_and_filevault`), then log in as chief over Screen Sharing.
 - **After a reboot, disk not encrypted:** macOS logs chief in by itself
   (`sysadminctl -autologin`). It refuses when the account's password matches its
   Apple ID password, so the installer checks and asks again.
