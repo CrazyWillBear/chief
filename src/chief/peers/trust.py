@@ -64,9 +64,11 @@ async def label_for(
 
     Returns:
         ``SYSTEM`` when the sender's surface reaches a non-owner, so its text may
-        be an outsider's; ``LEAD`` from a leader to its own member, or a proxy
-        to a session it speaks for; else ``PEER``.
+        be an outsider's; ``LEAD`` from a verified session, from a leader to its
+        own member, or a proxy to a session it speaks for; else ``PEER``.
     """
     if not await _reaches_only_owner(store, audience, sender):
         return SYSTEM
-    return LEAD if await squads.instructs(sender, to) else PEER
+    if await store.verified(sender) or await squads.instructs(sender, to):
+        return LEAD
+    return PEER

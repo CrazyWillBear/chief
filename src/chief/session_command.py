@@ -8,7 +8,7 @@ from functools import partial
 from typing import Protocol
 
 from chief.adapters.base import OWNER, Message
-from chief.agent.manager import SessionManager
+from chief.agent.manager import SessionManager, VerifiedError
 from chief.agent.restart_gate import TurnTicket
 from chief.agent.seeding import create_seeded
 from chief.agent.session_tools import busy_error, session_line
@@ -75,6 +75,8 @@ class SessionCommand:
             "delete": Verb(self._delete, "delete <name>", 1, 1),
             "guard": Verb(partial(self._shield, True), "guard <name>", 1, 1),
             "unguard": Verb(partial(self._shield, False), "unguard <name>", 1, 1),
+            "verify": Verb(partial(self._verify, True), "verify <name>", 1, 1),
+            "unverify": Verb(partial(self._verify, False), "unverify <name>", 1, 1),
             "resume": Verb(self._resume, "resume <a> <b>", 2, 2),
         }
 
@@ -95,7 +97,7 @@ class SessionCommand:
             message,
             change="change sessions",
             note="quote spaced names",
-            refusals=(SquadError, UnknownModelError, DeleteRefusedError),
+            refusals=(SquadError, UnknownModelError, DeleteRefusedError, VerifiedError),
         )
 
     async def aclose(self) -> None:
@@ -237,4 +239,12 @@ class SessionCommand:
         if not await self._manager.set_shielded(thread, shielded):
             raise SquadError(f"no session called '{short_name(thread)}'")
         state = "guarded" if shielded else "not guarded"
+        return f"session {short_name(thread)} is {state}"
+
+    async def _verify(self, verified: bool, parsed: Parsed, message: Message) -> str:
+        [name] = parsed.words
+        thread = await self._find(name)
+        if not await self._manager.set_verified(thread, verified):
+            raise SquadError(f"no session called '{short_name(thread)}'")
+        state = "verified" if verified else "not verified"
         return f"session {short_name(thread)} is {state}"

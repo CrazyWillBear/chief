@@ -904,6 +904,29 @@ def _box(tmp_path: Path, **overrides: object) -> CoreRules:
 FLOOR_CALL = ToolCall(id="1", name="write_file", arguments={"path": "config.yaml"})
 
 
+async def test_a_verified_sessions_calls_still_hit_never_the_floor_and_always_ask(
+    tmp_path: Path,
+) -> None:
+    # The gate takes no sender, so verifying a session cannot soften these.
+    # Each outcome gets its own gate so the card numbers start at 1.
+    denied, _ = make_gated(tmp_path, Approval.DENY, rules=_box(tmp_path))
+    never_call = ToolCall(id="1", name="rm_rf", arguments={})
+    assert await denied.dispatch(never_call) == never_denied("rm_rf")
+
+    floor, floor_questions = make_gated(
+        tmp_path, Approval.DENY, rules=_box(tmp_path), approved={"*"}
+    )
+    assert await floor.dispatch(FLOOR_CALL) == pending_text(1)
+    assert "write_file" in floor_questions[0]
+
+    ask, ask_questions = make_gated(
+        tmp_path, Approval.DENY, rules=_box(tmp_path), approved={"*"}
+    )
+    always = ToolCall(id="2", name="vault_rotate", arguments={})
+    assert await ask.dispatch(always) == pending_text(1)
+    assert "vault_rotate" in ask_questions[0]
+
+
 async def test_offline_shell_runs_without_card_or_hook(tmp_path: Path) -> None:
     seen: list[str] = []
     gated, questions = make_gated(

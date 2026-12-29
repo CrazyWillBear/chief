@@ -149,11 +149,12 @@ async def test_boot_guards_the_owners_old_threads_and_keeps_a_choice(
     store = own_store(engine)
     assert not await store.shielded("web:main")
 
-    await store.shield_owner_threads()
+    await store.start_owner_threads()
     assert await store.shielded("web:main") and await store.shielded(HANDLE)
-    assert not await store.shielded("web:a")
+    assert await store.verified("web:main") and await store.verified(HANDLE)
+    assert not await store.shielded("web:a") and not await store.verified("web:a")
 
     await store.set_shielded("web:main", False)
-    await store.shield_owner_threads()  # the next boot
+    await store.start_owner_threads()  # the next boot
     assert not await store.shielded("web:main")
     await engine.dispose()

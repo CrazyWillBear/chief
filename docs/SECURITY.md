@@ -28,7 +28,7 @@ saved mail, which a `system` wake reads):
 | `owner` | the owner, on a surface that proves it (above) | yes | yes | yes |
 | `system` | chief's own wakes (monitor, cron, resume), a subagent's message to its parent, and a message from a session whose surface reaches a non-owner | no | no | no |
 | `peer` | another session whose surface reaches only the owner (`policy.owner_audience`) | no | no | no |
-| `lead` | a squad's leader, writing to its own member or mentioning it on the squad board, or a proxy, writing to a session it speaks for (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
+| `lead` | a squad's leader, writing to its own member or mentioning it on the squad board, a proxy, writing to a session it speaks for, or a session the owner has verified (`peers.trust.label_for`) | no | no | no: it shows what was asked for, within that task |
 | anything else | a stranger, by raw handle; never runs a turn | yes | no | no |
 
 `peer` means "not an outsider", not the owner's authority: its text may relay what
@@ -37,10 +37,11 @@ iMessage handle spelled like one of these names is stored as `handle:<name>`.
 
 ### What `lead` can and cannot do
 
-`lead` is the label of a message from a squad's leader to a member of that squad, and
-from a proxy to a session it speaks for (`peers.trust.label_for`). Code decides it when
-the message is sent, from who leads or speaks for the session then: a former leader or
-proxy, a leader writing outside its squad, and a member quoting the word are all `peer`.
+`lead` is the label of a message from a squad's leader to a member of that squad, from
+a proxy to a session it speaks for, or from a verified session (`peers.trust.label_for`).
+Code decides it when the message is sent, from who leads, speaks for or verifies the
+session then: a former leader or proxy, a leader writing outside its squad, and a member
+quoting the word are all `peer`.
 A leader's post on the squad board is `lead` only for the members it mentions (`@all`
 mentions all); the rest read the same post as `peer`.
 
@@ -52,12 +53,16 @@ mentions all); the rest read the same post as `peer`.
   the session as before, and with auto mode off every undecided call still raises a card.
 - **The judge never sees the leader's or proxy's chat**, only what it sent this session:
   one chat may direct many squads, and words meant for one must not pass as approval for another.
+- **Only the owner verifies.** `/session verify` (or the squad menu) makes a session's
+  messages `lead` to every session it writes to. Only a session on the owner's own
+  surfaces (`policy.owner_audience`) can be verified, and verifying also guards it: an
+  unguard is refused while it is verified (`agent.manager.set_verified`).
 - **Only the owner makes a proxy.** Agents can change one with the `session` and `squad`
   tools, which core allows outright, so the tools raise the owner's card themselves
   (`SquadProxies.ask_proxy`): no approved list, `"*"` or hook skips it. The one exception
   is a squad an agent creates with a new leader, whose proxy is the chat that asked.
-- **Accepted by the owner:** if injected text gets past the screen and turns a leader or a
-  proxy, its messages carry that weight to every session it directs, where a `peer`'s
+- **Accepted by the owner:** if injected text gets past the screen and turns a leader, a
+  proxy or a verified session, its messages carry that weight to every session it directs, where a `peer`'s
   would not. What
   still guards it: outside text is screened before the leader reads it, the judge is told
   that text a lead quotes from outside is still from outside, and floor calls always card.

@@ -39,12 +39,14 @@ class MessageStore(MailStore):
         """
         async with self._factory() as db:
             if await db.get(SessionRow, thread_key) is None:
+                owner = self._owner_thread(channel, thread_key) or None
                 db.add(
                     SessionRow(
                         thread_key=thread_key,
                         channel=channel,
                         stream_policy=stream_policy,
-                        shielded=self._owner_thread(channel, thread_key) or None,
+                        shielded=owner,
+                        verified=owner,
                     )
                 )
                 await db.commit()
@@ -71,6 +73,7 @@ class MessageStore(MailStore):
                     SessionRow.channel,
                     SessionRow.created_at,
                     SessionRow.shielded,
+                    SessionRow.verified,
                     func.count(MessageRow.id),
                     func.max(MessageRow.created_at),
                 )
@@ -84,8 +87,11 @@ class MessageStore(MailStore):
                     "count": count,
                     "last": (last or created).isoformat(),
                     "shielded": bool(shielded),
+                    "verified": bool(verified),
                 }
-                for thread_key, channel, created, shielded, count, last in rows
+                for thread_key, channel, created, shielded, verified, count, last in (
+                    rows
+                )
             ]
         sessions.sort(key=lambda item: item["last"], reverse=True)
         return sessions

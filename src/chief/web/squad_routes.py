@@ -54,6 +54,7 @@ def build_squad_routes(
                 "squad": done.squad,
                 "at": done.at,
                 "shielded": await squads.shielded(done.thread_key),
+                "verified": await squads.verified(done.thread_key),
             }
             for done in await squads.finished_sessions()
         ]

@@ -164,6 +164,14 @@ async function toggleShield(tk, shielded){
   await loadSessions();
 }
 
+/* a verified chat's messages to others count as the owner's lead; only the owner sets it */
+async function toggleVerify(tk, verified){
+  const next = !verified;
+  const reason = await postJSON("/verify", {thread: tk, verified: next});
+  if (reason) notice(`Not ${next ? "verified" : "unverified"}: ${reason}.`, "bad");
+  await loadSessions();
+}
+
 async function delBuf(tk){
   const home = squadOf(state.squads, tk);
   if (home?.leader === tk && home.members.length) return leaderOut(home, true);

@@ -18,8 +18,9 @@ follow its parent thread's mode, judged on its own transcript with its parent's
 brief always pinned on top (the brief stands in for the owner's ask: handing it
 over was itself a judged ``spawn_agent`` call).
 
-What directs the session told it (``lead`` messages: from its squad's leader, or
-the proxy that speaks to the owner for it) counts like a brief.
+What directs the session told it (``lead`` messages: from its squad's leader, the
+proxy that speaks to the owner for it, or a session the owner verified) counts like a
+brief.
 The last few are read from the saved messages, so a compaction hides none.
 
 The classifier sees user and assistant messages, never tool results: those are

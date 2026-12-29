@@ -1,6 +1,6 @@
 """The web UI's ASGI app: login, chat, sessions, SSE stream, monitor list."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -14,7 +14,7 @@ from starlette.responses import (
 from starlette.routing import Route
 
 from chief.adapters.base import HandleMessage, Inject, SendNow
-from chief.agent.manager import SessionManager
+from chief.agent.manager import SessionManager, VerifiedError
 from chief.agent.squad_link import DeleteRefusedError
 from chief.approvals import ApprovalBroker
 from chief.hub import ObserverHub
@@ -165,14 +165,24 @@ def build_web_app(
         hub.broadcast({"type": "pin", "thread": thread, "pinned": pinned})
         return PlainTextResponse("", status_code=200)
 
-    async def shield(request: Request) -> Response:
-        body = await request.json()
-        thread, shielded = str(body.get("thread", "")), body.get("shielded")
-        if not isinstance(shielded, bool):
-            return PlainTextResponse("shielded must be true or false", status_code=400)
-        if not await manager.set_shielded(thread, shielded):
-            return PlainTextResponse("that chat isn't saved yet", status_code=404)
-        return PlainTextResponse("", status_code=200)
+    def flag(
+        name: str, setter: Callable[[str, bool], Awaitable[bool]]
+    ) -> Callable[[Request], Awaitable[Response]]:
+        """A route setting one owner's flag on a chat, refusals as text."""
+
+        async def route(request: Request) -> Response:
+            body = await request.json()
+            thread, value = str(body.get("thread", "")), body.get(name)
+            if not isinstance(value, bool):
+                return PlainTextResponse(f"{name} must be true or false", 400)
+            try:
+                if not await setter(thread, value):
+                    return PlainTextResponse("that chat isn't saved yet", 404)
+            except VerifiedError as refusal:
+                return PlainTextResponse(str(refusal), status_code=409)
+            return PlainTextResponse("", status_code=200)
+
+        return route
 
     async def commands(request: Request) -> Response:
         return JSONResponse(palette())
@@ -205,7 +215,16 @@ def build_web_app(
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),
                     Route("/pin", pin, methods=["POST"]),
-                    Route("/shield", shield, methods=["POST"]),
+                    Route(
+                        "/shield",
+                        flag("shielded", manager.set_shielded),
+                        methods=["POST"],
+                    ),
+                    Route(
+                        "/verify",
+                        flag("verified", manager.set_verified),
+                        methods=["POST"],
+                    ),
                     Route("/history", history),
                     Route("/history/tool", history_tool),
                     Route("/commands", commands),

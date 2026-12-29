@@ -122,14 +122,35 @@ class SessionSettings:
             row = await db.get(SessionRow, thread_key)
             return row is not None and row.made_by == creator and not row.owner_typed
 
-    async def shield_owner_threads(self) -> None:
-        """Guard the owner's own threads, except those the owner has unguarded."""
+    async def verified(self, thread_key: str) -> bool:
+        """Tell whether the owner has verified a thread.
+
+        Args:
+            thread_key: The thread's key.
+        """
+        return bool(await self._row_value(thread_key, SessionRow.verified))
+
+    async def set_verified(self, thread_key: str, verified: bool) -> None:
+        """Verify or unverify a thread; the caller has checked it may be.
+
+        Args:
+            thread_key: The thread's key; a thread with no row is ignored.
+            verified: Whether it is verified from now on.
+        """
+        await self._set_row_value(thread_key, SessionRow.verified, verified)
+
+    async def start_owner_threads(self) -> None:
+        """Verify the owner's own threads (and so guard them), once per thread.
+
+        A thread the owner has verified or unverified keeps that choice.
+        """
         async with self._factory() as db:
             rows = await db.scalars(
-                select(SessionRow).where(SessionRow.shielded.is_(None))
+                select(SessionRow).where(SessionRow.verified.is_(None))
             )
             for row in rows:
                 if self._owner_thread(row.channel, row.thread_key):
+                    row.verified = True
                     row.shielded = True
             await db.commit()
 
