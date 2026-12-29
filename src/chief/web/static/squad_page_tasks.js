@@ -13,7 +13,7 @@ let taskOpen = 0;  /* counts the dialog's opens: a late save closes only its own
 /* the four columns once a task exists; none for an empty board */
 function paintTasks(tasks){
   const box = el("sp-columns");
-  if (!tasks.length){ box.replaceChildren(make("p", "quiet", "No tasks yet.")); return; }
+  if (!tasks.length){ box.replaceChildren(); return; }
   const shown = COLUMNS.filter(([status]) =>
     status !== "cancelled" || tasks.some((t) => t.status === "cancelled"));
   setItems(box, shown.map(([status, label]) => {

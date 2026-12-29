@@ -1,0 +1,222 @@
+"""Browser e2e for the squad page's layout (#485): what waits on the owner comes
+first, then tasks, then tabs. Chromium against a real daemon; only the LLM is
+stubbed. Opt-in: marked ``browser`` like the other squad tests.
+"""
+
+from pathlib import Path
+
+import pytest
+from playwright.async_api import Browser, Page, expect
+
+from chief.boot.app import App
+from tests.boot.test_e2e_squads import (
+    _crew,
+    _row,
+    _seed,
+    _squad,
+    _squads,
+    browser,
+    live,
+    provider,
+    signed_in,
+)
+from tests.fakes import FakeProvider, text_turn, tool_turn
+
+__all__ = ["browser", "live", "provider"]  # fixtures
+
+pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
+
+# Elements on the page drawn past the right edge of the window. Tabs scroll
+# along their own row by design, so their contents are left out.
+SPILLING = """() => [...document.querySelectorAll('#squadpage *')].filter((e) => {
+  return e.getClientRects().length && !e.closest('.sp-tabs')
+    && e.getBoundingClientRect().right > innerWidth + 1;
+}).map((e) => e.id || e.className || e.tagName)"""
+
+
+async def _card_on_beta(
+    app: App,
+    provider: FakeProvider,
+    browser: Browser,
+    base_url: str,
+    width: int = 1280,
+    path: str = "probe.txt",
+) -> Page:
+    """Sign in with beta's chat holding a write that waits on the owner."""
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route(
+        "LEAD-WRITE",
+        [
+            tool_turn("write_file", {"path": path, "content": "hi"}),
+            text_turn("ok"),
+        ],
+    )
+    page = await signed_in(browser, base_url, width=width)
+    if width < 500:
+        await page.locator("#menu").click()
+    await _row(page, "beta").locator(".open").click()
+    await page.fill("#input", "LEAD-WRITE")
+    await page.press("#input", "Enter")
+    await expect(page.locator(".approval")).to_be_visible()
+    return page
+
+
+async def _open_crew(page: Page) -> None:
+    await _squad(page, "crew").locator(".squad-name").click()
+
+
+async def test_what_waits_on_the_owner_comes_first_then_tasks_then_tabs(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    page = await _card_on_beta(app, provider, browser, base_url)
+    await _open_crew(page)
+
+    order = page.locator("#squadpage > section, #squadpage > [role=tablist]")
+    await expect(order.nth(0)).to_have_attribute("id", "sp-waiting")
+    await expect(order.nth(0).locator(".approval")).to_be_visible()
+    await expect(order.nth(0).get_by_role("button", name="Open beta")).to_be_visible()
+    await expect(order.nth(1).locator("h3")).to_have_text("Tasks")
+    await expect(order.nth(2)).to_have_attribute("role", "tablist")
+    await expect(order.nth(2).get_by_role("tab")).to_have_text(
+        ["Group chat", "Members", "Settings"]
+    )
+
+
+async def test_a_card_waiting_on_the_owner_is_answered_from_the_page(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
+) -> None:
+    app, base_url = live
+    page = await _card_on_beta(
+        app, provider, browser, base_url, path=str(tmp_path / "probe.txt")
+    )
+    await _open_crew(page)
+
+    await (
+        page.locator("#sp-cards")
+        .get_by_role("button", name="Allow", exact=True)
+        .click()
+    )
+
+    await expect(page.locator("#sp-cards .approval")).to_have_count(0)
+    await expect(page.locator("#sp-waiting")).to_be_hidden()
+
+
+async def test_a_card_answered_in_its_chat_leaves_the_page_live(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
+) -> None:
+    app, base_url = live
+    page = await _card_on_beta(
+        app, provider, browser, base_url, path=str(tmp_path / "probe.txt")
+    )
+    await _open_crew(page)
+    await expect(page.locator("#sp-cards .approval")).to_have_count(1)
+
+    other = await signed_in(browser, base_url)
+    await _row(other, "beta").locator(".open").click()
+    await (
+        other.locator(".approval")
+        .get_by_role("button", name="Allow", exact=True)
+        .click()
+    )
+
+    await expect(page.locator("#sp-cards .approval")).to_have_count(0)
+    await expect(page.locator("#sp-waiting")).to_be_hidden()
+
+
+async def test_with_nothing_waiting_the_page_shows_no_box_and_only_the_tasks_line(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+
+    await expect(page.locator("#sp-waiting")).to_be_hidden()
+    await expect(page.get_by_role("heading", name="Waiting on you")).to_be_hidden()
+    await expect(page.locator("#squadpage .sp-bar h3")).to_have_text("Tasks")
+    await expect(page.locator("#sp-columns")).to_be_empty()
+    await expect(page.get_by_role("button", name="New task")).to_be_visible()
+
+
+async def test_the_header_names_the_leader_and_spend_with_stop_at_the_right(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+
+    await expect(page.locator("#model")).to_have_text("Led by beta · Spent $0.00")
+    stop, theme = page.locator("#topbar #sp-stop"), page.locator("#theme")
+    await expect(stop).to_be_visible()
+    stop_box, theme_box = await stop.bounding_box(), await theme.bounding_box()
+    assert stop_box and theme_box
+    assert stop_box["x"] > theme_box["x"]
+
+
+async def test_the_squad_tabs_switch_by_keyboard_and_keep_the_open_one(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+
+    group = page.get_by_role("tab", name="Group chat")
+    members = page.get_by_role("tab", name="Members")
+    await expect(group).to_have_attribute("aria-selected", "true")
+    await expect(page.locator("#sp-panel-posts")).to_be_visible()
+    await group.focus()
+    await page.keyboard.press("ArrowRight")
+    await expect(members).to_have_attribute("aria-selected", "true")
+    await expect(members).to_be_focused()
+    await expect(page.locator("#sp-panel-members")).to_be_visible()
+    await expect(page.locator("#sp-panel-posts")).to_be_hidden()
+
+    await page.get_by_role("tab", name="Settings").click()
+    await page.locator("#sp-repo").fill("/tmp/typed-draft")
+    await page.evaluate("() => refreshPage()")
+    await expect(page.get_by_role("tab", name="Settings")).to_have_attribute(
+        "aria-selected", "true"
+    )
+    await expect(page.locator("#sp-repo")).to_have_value("/tmp/typed-draft")
+
+
+async def test_the_open_tab_stays_when_switching_to_another_squad(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    await _squads(app).insert("hq", "web:gamma", made=False, member=None)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    await page.get_by_role("tab", name="Settings").click()
+
+    await _squad(page, "hq").locator(".squad-name").click()
+
+    await expect(page.get_by_role("tab", name="Settings")).to_have_attribute(
+        "aria-selected", "true"
+    )
+    await expect(page.locator("#sp-panel-settings")).to_be_visible()
+
+
+async def test_nothing_on_the_page_runs_past_the_edge_at_320px(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    long_path = "/".join(["a-folder-with-a-very-long-name"] * 4) + "/probe.txt"
+    page = await _card_on_beta(
+        app, provider, browser, base_url, width=320, path=long_path
+    )
+    await page.locator("#menu").click()
+    await _open_crew(page)
+    await expect(page.locator("#sp-cards")).to_contain_text("probe.txt")
+
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert await page.evaluate(SPILLING) == []

@@ -90,6 +90,11 @@ def _squad(page: Page, name: str) -> Locator:
     return page.locator("#buflist li.squad", has_text=name)
 
 
+async def _tab(page: Page, name: str) -> None:
+    """Opens one of the squad page's tabs."""
+    await page.get_by_role("tab", name=name).click()
+
+
 async def _open_menu(page: Page, title: str) -> Locator:
     """Open a row's menu from its ⋯ button; returns the menu."""
     await _row(page, title).locator(".more").click()
@@ -816,7 +821,7 @@ async def test_the_page_stops_and_resumes_its_squad(
     stop = page.locator("#sp-stop")
     await stop.click()
     await expect(stop).to_have_text("Resume")
-    await expect(page.locator("#sp-spend")).to_contain_text("Stopped")
+    await expect(page.locator("#model")).to_contain_text("Stopped")
     await expect(_squad(page, "crew").locator(".squad-stopped")).to_be_visible()
 
     await stop.click()
@@ -832,11 +837,12 @@ async def test_the_owner_sets_a_squads_spending_limit_on_its_page(
     await _crew(app)
     page = await signed_in(browser, base_url)
     await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Settings")
 
     await page.get_by_label("Spending limit in dollars").fill("12.5")
     async with page.expect_response(lambda r: r.request.method == "POST"):
         await page.locator("#sp-limit-form button").click()
-    await expect(page.locator("#sp-spend")).to_contain_text("$12.50 limit")
+    await expect(page.locator("#model")).to_contain_text("$12.50 limit")
     [crew] = await _squads(app).all()
     assert crew.limit_usd == 12.5
 
@@ -853,7 +859,8 @@ async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(
     await _squad(page, "crew").locator(".squad-name").focus()
     await page.keyboard.press("Enter")
     await expect(page.locator("#squadpage")).to_be_visible()
-    await expect(page.locator("#sp-columns")).to_contain_text("No tasks yet.")
+    await expect(page.locator("#sp-newtask")).to_be_enabled()
+    await expect(page.locator("#sp-columns")).to_be_empty()
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
     await page.locator("#sp-newtask").focus()
@@ -888,6 +895,7 @@ async def test_the_page_lists_a_squads_finished_sessions_to_read(
 
     page = await signed_in(browser, base_url)
     await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Members")
     await expect(page.locator("#sp-finished summary")).to_have_text("Finished (1)")
     await page.locator("#sp-finished summary").click()
     await page.locator("#sp-finished").get_by_role("button", name="alpha").click()
@@ -929,6 +937,7 @@ async def test_the_owner_sets_the_squads_repo_and_how_work_lands_on_its_page(
     repo = make_repo(tmp_path / "repo")
     page = await signed_in(browser, base_url)
     await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Settings")
     await page.locator("#sp-repo").fill(str(repo))
     await page.locator("#sp-landing").fill("merge into dev")
     async with page.expect_response(lambda r: r.url.endswith("/squads/repo")) as saved:
@@ -1059,6 +1068,7 @@ async def test_the_page_shows_the_leaders_proxy_and_retries_a_failed_read(
     page = await signed_in(browser, base_url)
     await page.route(lambda url: "/proxy?" in url, fail_first_read)
     await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Settings")
     await expect(page.locator("#squadpage")).to_be_visible()
 
     await page.locator("#sp-limit").fill("5")
@@ -1106,6 +1116,7 @@ async def _open_docs_after_crew(
     await page.route(lambda url: "/squads/page?squad=docs" in url, docs_read)
 
     await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Settings")
     await expect(page.locator("#sp-repo")).to_have_value("/repos/crew")
     await expect(page.locator("#sp-landing")).to_have_value("merge into dev")
     await expect(page.locator("#sp-limit")).to_have_value("12.5")
@@ -1118,16 +1129,19 @@ async def _open_docs_after_crew(
     return page
 
 
+# The squad page's controls, but not its tabs, which only change what is shown.
+PAGE_CONTROLS = "#squadpage :is(button, input, textarea, select):not([role=tab])"
+
+
 async def _expect_blank_page(page: Page) -> None:
     """The page shows nothing of any squad, and nothing on it can be changed."""
     for field in ("#sp-post", "#sp-repo", "#sp-landing", "#sp-limit"):
         await expect(page.locator(field)).to_have_value("")
-    for section in ("#sp-spend", "#sp-members", "#sp-columns", "#sp-posts"):
+    for section in ("#sp-members", "#sp-columns", "#sp-posts"):
         await expect(page.locator(section)).to_be_empty()
     for part in ("#sp-finished", "#sp-older", "#sp-proxy-form"):
         await expect(page.locator(part)).to_be_hidden()
-    controls = page.locator("#squadpage").locator("button, input, textarea, select")
-    await expect(controls.and_(page.locator(":enabled:not(#sp-older)"))).to_have_count(
+    await expect(page.locator(f"{PAGE_CONTROLS}:enabled:not(#sp-older)")).to_have_count(
         0
     )
 
@@ -1137,9 +1151,8 @@ async def _expect_docs_page(page: Page) -> None:
     await expect(page.locator("#sp-repo")).to_have_value("/repos/docs")
     await expect(page.locator("#sp-landing")).to_have_value("")
     await expect(page.locator("#sp-members")).to_contain_text("gamma")
-    await expect(page.locator("#sp-columns")).to_contain_text("No tasks yet.")
-    controls = page.locator("#squadpage").locator("button, input, textarea, select")
-    await expect(controls.and_(page.locator(":disabled"))).to_have_count(0)
+    await expect(page.locator("#sp-columns")).to_be_empty()
+    await expect(page.locator(f"{PAGE_CONTROLS}:disabled")).to_have_count(0)
 
 
 async def test_a_squads_page_is_blank_and_locked_until_that_squad_is_read(
@@ -1212,6 +1225,7 @@ async def test_a_proxy_saved_late_leaves_the_next_squads_page_alone(
     saving, save = await _hold_posts(page, "/proxy")
     proxy, submit = page.locator("#sp-proxy"), page.locator("#sp-proxy-form button")
     await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Settings")
     await proxy.select_option("web:main")
     await submit.click()
     await asyncio.wait_for(saving.wait(), 5)
@@ -1244,6 +1258,7 @@ async def test_a_proxy_picked_on_the_page_is_kept_until_the_squads_leader_change
     saving, save = await _hold_posts(page, "/proxy")
     proxy = page.locator("#sp-proxy")
     await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Settings")
     await proxy.select_option("web:main")
     await page.locator("#sp-proxy-form button").click()
     await asyncio.wait_for(saving.wait(), 5)
@@ -1260,7 +1275,7 @@ async def test_a_proxy_picked_on_the_page_is_kept_until_the_squads_leader_change
         f"{base_url}/squads/leader", data={"squad": "crew", "session": "alpha"}
     )
     assert reply.ok
-    await expect(page.locator("#model")).to_have_text("Led by alpha")
+    await expect(page.locator("#model")).to_contain_text("Led by alpha")
     await expect(proxy).to_be_visible()
     await expect(proxy).to_have_value("")
 
@@ -1527,6 +1542,7 @@ async def test_a_save_on_the_squad_page_shows_the_reply(
     await page.locator("#sp-post-form button").click()
     await expect(toast).to_contain_text("posted p-")
     await expect(toast).not_to_have_class("bad")
+    await _tab(page, "Settings")
     await page.locator("#sp-limit").fill("5")
     await page.locator("#sp-limit-form button").click()
     await expect(toast).to_have_text("squad crew limit set to $5.00")
@@ -1595,6 +1611,7 @@ async def test_a_squad_renamed_while_its_page_is_open_keeps_the_page(
     page = await signed_in(browser, base_url)
     await _squad(page, "crew").locator(".squad-name").click()
     await expect(page.locator("#sp-members")).to_contain_text("alpha")
+    await _tab(page, "Settings")
 
     reply = await page.request.post(
         f"{base_url}/send", data={"thread": "web:main", "text": "/squad rename crew hq"}
@@ -1606,7 +1623,7 @@ async def test_a_squad_renamed_while_its_page_is_open_keeps_the_page(
     await expect(page.locator("#sp-stop")).to_have_attribute("aria-label", "Stop hq")
     await page.locator("#sp-limit").fill("5")
     await page.locator("#sp-limit-form button").click()
-    await expect(page.locator("#sp-spend")).to_contain_text("$5.00 limit")
+    await expect(page.locator("#model")).to_contain_text("$5.00 limit")
 
 
 async def test_a_reply_in_the_chat_hidden_by_a_squad_page_is_marked_unread(

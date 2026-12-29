@@ -5,7 +5,7 @@ refuse the same things. A refusal is the service's own text, shown as a 409.
 """
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from starlette.requests import Request
@@ -14,6 +14,8 @@ from starlette.routing import Route
 
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
+from chief.approvals import Card
+from chief.card_frame import card_frame
 from chief.peers.envelope import body_of
 from chief.peers.router import PeerRouter
 from chief.persistence.models import SquadPostRow
@@ -45,6 +47,7 @@ def build_squad_page_routes(
     manager: SessionManager,
     statuses: SessionStatuses,
     router: PeerRouter,
+    open_cards: Callable[[str], list[Card]],
 ) -> list[Route]:
     """Build the squad page's read and the changes it makes.
 
@@ -56,6 +59,7 @@ def build_squad_page_routes(
         manager: Supplies each session's last error, and the posts it has read.
         statuses: Gives each session's status, as the sidebar shows it.
         router: Lists the paused pairs and resumes one.
+        open_cards: Lists the cards waiting on the owner in one thread.
 
     Returns:
         The ``/squads/page`` read, and the ``/squads`` posts that change a squad.
@@ -92,6 +96,11 @@ def build_squad_page_routes(
             ],
             "paused": [
                 pair for pair in router.paused_pairs() if inside.issuperset(pair)
+            ],
+            "cards": [
+                card_frame(card)
+                for thread, _ in roles(squad)
+                for card in open_cards(thread)
             ],
             "tasks": [_task(squad, task, by_number) for task in found],
             "posts": [_post(row, working[row.key]) for row in rows],

@@ -66,8 +66,7 @@ async def test_the_squad_page_calls_its_posts_the_group_chat(
     app, base_url = live
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
-    part = page.locator(".sp-part", has=page.locator("#sp-posts"))
-    await expect(part.locator("h3")).to_have_text("Group chat")
+    await expect(page.get_by_role("tabpanel", name="Group chat")).to_be_visible()
 
 
 async def test_typing_an_at_sign_offers_the_squads_names_by_keyboard(

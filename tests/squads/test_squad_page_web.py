@@ -95,6 +95,24 @@ async def test_the_page_gives_each_session_the_status_the_sidebar_shows(
         assert {thread: listed[thread] for thread in said} == said
 
 
+async def test_a_card_waiting_on_the_owner_comes_as_its_chat_frame(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    write = tool_turn("write_file", {"path": "x", "content": "hi"})
+    provider.route("PING", [write, text_turn("asked")])
+    provider.route("Your role:", [text_turn("ok")] * 10)
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        await made_squad(client)
+        await app.dispatcher.handle(Message("web", SYSTEM, "web:a", "PING"))
+        await wakes_done(app)
+
+        [card] = (await page_of(client))["cards"]
+        assert card["type"] == "approval"
+        assert card["thread"] == "web:lead"
+        assert card["tool"] == "write_file"
+
+
 async def test_the_page_reads_the_newest_posts_and_clamps_how_many(
     tmp_path: Path, sock_path: Path
 ) -> None:

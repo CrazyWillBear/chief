@@ -1,10 +1,9 @@
 
 /* approval card: mirrors a tool call's card to this page — the buttons answer
    it by number; typed text never does */
-function addApproval(frame){
-  const id = frame.id;
-  dropEmpty(); resolveApproval(id);        /* a replay never doubles a card */
-  const card = make("div", "approval"), parts = cardParts(frame);
+/* one card, built the same wherever it shows (the chat or the squad page) */
+function approvalCard(frame){
+  const id = frame.id, card = make("div", "approval"), parts = cardParts(frame);
   const detail = make("div", "detail"); detail.append(argList(parts.detail));
   card.dataset.id = id;
   const reason = make("input", "reason");
@@ -21,9 +20,20 @@ function addApproval(frame){
     detail);
   if (parts.note) card.append(make("p", "note", parts.note));
   card.append(reason, btns);
-  log.appendChild(card);
+  return card;
+}
+
+/* once a card is in the page: says so when its arguments run past their box */
+function fitCard(card){
+  const detail = card.querySelector(".detail");
   if (detail.scrollHeight > detail.clientHeight)
     detail.after(make("p", "note", "Scroll inside to see all of it."));
+}
+
+function addApproval(frame){
+  dropEmpty(); resolveApproval(frame.id);  /* a replay never doubles a card */
+  const card = approvalCard(frame);
+  log.appendChild(card); fitCard(card);
   follow();
 }
 
