@@ -117,7 +117,7 @@ rather than for observing an async write, fix the code instead.
 
 ## Meta-tests you must keep green
 
-- **`test_styleguide.py`** — every `src/**/*.py` at most **300 lines**, unless one of
+- **`test_styleguide.py`** — every `src/**/*.py` at most **600 lines**, unless one of
   the first 5 lines contains `styleguide: file-length`.
 - **`test_architecture_docs.py`** — `docs/ARCHITECTURE.md` must exist, and the
   `self-edit` skill body must reference it. **If you restructure these docs, this

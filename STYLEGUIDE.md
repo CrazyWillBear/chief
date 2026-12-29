@@ -9,14 +9,11 @@ workflow; this file covers how code is written.
   descriptive names over abbreviations (`order_count`, not `ordc`). All names, comments,
   and docs in English.
 - **Function length:** keep functions short (~50 lines). If one grows past that, extract a helper.
-- **File length:** 300 lines max per production file. Split by responsibility before
-  reaching it. A file may exceed the limit only when splitting would make it worse (one
-  cohesive state machine, a schema that reads as a unit), and must then carry a
-  `# styleguide: file-length — <justification>` comment in its first 5 lines. Exceptions
-  are rare: the default answer is to split. Tests are exempt.
-  `tests/test_styleguide.py` enforces this in the done-check.
-- **Files:** keep modules short and single-responsibility. A file should have one clear
-  reason to exist; split when it accumulates unrelated concerns.
+- **Files:** one clear job each. Split a file when it does more than one, never just for
+  length: a piece you can only follow with the other file open belongs in that file.
+- **File length:** past 600 lines, look for the second job and split there. If there is
+  none, say why in a `# styleguide: file-length — <justification>` comment in the first
+  5 lines. Tests are exempt. `tests/test_styleguide.py` enforces this in the done-check.
 - **No import cycles between packages.** Each top-level unit under `src/chief/` (a
   package or a flat module) may import others only in one direction. Code that assembles
   the app from its parts lives in `chief/boot/`, which nothing but the entrypoint

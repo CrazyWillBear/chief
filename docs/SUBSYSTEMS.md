@@ -15,8 +15,9 @@ Three subsystems share one shape, and learning it once covers all of them:
 | `classifiers/` | `ClassifierRegistry` | `classifiers.py` | **no** | **yes** |
 
 Each is a directory of frontmatter-markdown files, each has a `*_dir` config key,
-and each **rescans on every call** — no caching, so an edit applies without a
-restart.
+and each is read from disk on every lookup, so an edit applies without a restart.
+Only the skills index in the prompt is cached; `SkillsPoller` refreshes it about
+every 5 s.
 
 ## Web UI — `src/chief/web/`
 

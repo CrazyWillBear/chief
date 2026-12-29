@@ -135,7 +135,7 @@ goes back out the channel it came in on, except on your own iMessage thread,
 where the agent's words reach your phone only through `text_owner`.
 
 The agent loop is Chief's own, not a vendor SDK. The default tool set is small
-(`read_file`, `grep`, `write_file`, `edit_file`, `shell`, `restart`,
+(`read_file`, `write_file`, `edit_file`, `shell`, `restart`,
 `session`,
 `switch_model`, `text_owner`, `monitor`, `schedule`, `load_skill`,
 `spawn_agent`, `send_msg`); packages
@@ -143,7 +143,6 @@ register anything else, and package install itself is document-driven through
 `shell` rather than a dedicated tool.
 
 The done-check: `uv run pytest && uv run ruff format --check . && uv run ruff check . && uv run mypy .`.
-Files are capped at 300 lines so the core stays small enough to read.
 
 More detail is in [DESIGN.md](./DESIGN.md) and [docs/](./docs) (ARCHITECTURE,
 LIFECYCLE, SUBSYSTEMS, SECURITY, CONFIG, OPERATIONS, EXTENDING, TESTING).
@@ -172,6 +171,11 @@ Chief holds your keys and reads whatever you connect it to.
 - The bundled screening package runs a cheap-model check for prompt injection on
   untrusted content, and every public-facing package depends on it. It's a
   baseline; adjust it to your own threat model.
+- The TypeSafe key is optional, and setting it sends data to an outside service
+  (`api.typesafe.ai`): the output of screened tools (shell, subagents, MCP),
+  the messages your monitors watch, any other text chief classifies, and, in
+  auto mode, the recent conversation with each call being judged. Without the key
+  the same checks run on your own model provider.
 - Run Chief on a capable model. It's autonomous and edits itself, so a weak
   model will make messes. Be careful with standing `always` approvals. If you
   want the approval flow to work differently, ask Chief to change it.
