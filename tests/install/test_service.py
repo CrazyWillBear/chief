@@ -169,6 +169,7 @@ def test_chief_needs_no_sudo_for_its_own_login() -> None:
             "darwin",
             [
                 f"sudo launchctl bootout gui/{UID}/com.chief.daemon",
+                f"sudo launchctl print gui/{UID}/com.chief.daemon",
                 "sudo -u chief rm -f "
                 "/h/chief/Library/LaunchAgents/com.chief.daemon.plist",
             ],
@@ -178,7 +179,7 @@ def test_chief_needs_no_sudo_for_its_own_login() -> None:
 def test_uninstalling_stops_it_and_removes_the_definition(
     platform: str, expected: list[str]
 ) -> None:
-    runner = FakeRunner()
+    runner = FakeRunner(fails={"launchctl print": "no such service"})
     _manager(platform, runner, desktop=platform == "darwin").uninstall()
     assert runner.ran == expected
 
@@ -212,6 +213,14 @@ def test_a_mac_reinstall_waits_for_bootout_before_bootstrapping() -> None:
     boot = next(i for i, c in enumerate(runner.calls) if "bootstrap" in c)
     assert len(prints) == 3 and boot > prints[-1]
     assert "kickstart" in runner.calls[-1]
+
+
+def test_a_mac_stop_returns_once_the_job_is_gone() -> None:
+    """Or `chief stop && chief start` bootstraps onto the draining job."""
+    runner = ScriptedRunner({JOB: [0, 0, 113]})
+    _manager("darwin", runner).stop()
+    assert "bootout" in runner.calls[0]
+    assert sum(JOB in call for call in runner.calls) == 3
 
 
 def test_a_mac_reinstall_retries_a_transient_bootstrap_failure() -> None:

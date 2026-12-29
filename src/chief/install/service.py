@@ -141,15 +141,15 @@ class ServiceManager:
             return False
         # Bootstrap of an already-loaded label errors: bootout first (a failure
         # there just means "not loaded").
-        self._root("launchctl", "bootout", self._job)
-        self._bootstrap_after_bootout()
+        self._bootout()
+        self._bootstrap_retrying()
         self._root("launchctl", "kickstart", self._job)
         return True
 
     def uninstall(self) -> None:
         """Stop the service and remove its definition."""
         if self.platform == "darwin":
-            self._root("launchctl", "bootout", self._job)
+            self._bootout()
         else:
             self._root("systemctl", "disable", "--now", SYSTEMD_UNIT_NAME)
         self._checked("rm", "-f", str(self.definition_path), as_chief=self.desktop)
@@ -176,7 +176,7 @@ class ServiceManager:
             RuntimeError: The stop command failed.
         """
         if self.platform == "darwin":
-            self._checked("launchctl", "bootout", self._job)
+            self._succeeded(self._bootout(), "launchctl bootout")
         else:
             self._checked("systemctl", "stop", SYSTEMD_UNIT_NAME)
 
@@ -245,14 +245,18 @@ class ServiceManager:
         argv = ("launchctl", "bootstrap", self._domain, str(self.definition_path))
         return self._root(*argv).returncode == 0
 
-    def _bootstrap_after_bootout(self, attempts: int = 20) -> None:
-        """Wait for the old job to drain, then bootstrap, retrying."""
+    def _bootout(self, attempts: int = 20) -> subprocess.CompletedProcess[str]:
+        """Unload the job, and wait until it is gone."""
         # ``bootout`` returns while the old job drains, and a bootstrap then
         # fails ``5: Input/output error``.
+        result = self._root("launchctl", "bootout", self._job)
         for _ in range(attempts):
             if self._root("launchctl", "print", self._job).returncode:
                 break
             self.sleep(0.5)
+        return result
+
+    def _bootstrap_retrying(self, attempts: int = 20) -> None:
         for _ in range(attempts - 1):
             if self._bootstrap():
                 return
@@ -271,8 +275,10 @@ class ServiceManager:
             result = self.runner([*(() if mine else ("sudo", "-u", self.user)), *argv])
         else:
             result = self._root(*argv)
+        self._succeeded(result, " ".join(argv))
+
+    def _succeeded(self, result: subprocess.CompletedProcess[str], what: str) -> None:
         if result.returncode != 0:
             raise RuntimeError(
-                f"{' '.join(argv)} failed ({result.returncode}): "
-                f"{result.stderr.strip()}"
+                f"{what} failed ({result.returncode}): {result.stderr.strip()}"
             )
