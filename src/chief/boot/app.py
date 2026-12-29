@@ -67,7 +67,7 @@ from chief.gate_surface import (
 from chief.home import chief_home
 from chief.hooks.context import SquadFacts, SquadSeat
 from chief.hooks.posttool import tool_screener
-from chief.hooks.pretool import covered, tool_decider
+from chief.hooks.pretool import tool_decider
 from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
 from chief.idle_commands import IdleCompactCommand
@@ -152,7 +152,7 @@ async def _build_agent_core(
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     primary = primary_target(config)
 
-    async def judged_once(call: ToolCall, context: ToolContext) -> str | None:
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
         # A card for a lead's message the judge stopped saves no rule: "always" is once.
         if await stores_as_lead(store, audience, manager.squads, call, context):
             return "lead message"
@@ -161,17 +161,6 @@ async def _build_agent_core(
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         if in_shared_folder(await seat(context.thread_key), call):
             return True
-        if await stores_as_lead(store, audience, manager.squads, call, context):
-            # The judge decides a message that speaks as the lead, when it is on.
-            # A failed covers hook counts as covered: the judge, or a card, decides.
-            if await covered(
-                hooks.covers(),
-                context.thread_key,
-                config.hooks_timeout_seconds,
-                logger,
-                on_failure=True,
-            ):
-                return False
         rules = gate.policy.rules
         if rules.messages_owner(call) or call.name in LEAD_CAPABLE_TOOLS:
             return True
@@ -212,7 +201,7 @@ async def _build_agent_core(
             scope=scope,
             outright=outright,
             wipe_rule=session_wipe_rule(manager, fresh_schedule),
-            once_rule=judged_once,
+            lead_rule=judged_lead,
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp

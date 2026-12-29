@@ -21,7 +21,8 @@ from chief.dispatch import Dispatcher
 from chief.gate import (
     AskApproval,
     GatedTools,
-    OnceRule,
+    LeadRule,
+    Outright,
     ParkApproval,
     Settle,
     WipeCard,
@@ -135,7 +136,8 @@ def make_gated(
     rules: CoreRules | None = None,
     approved: set[str] | None = None,
     wipe_rule: WipeRule | None = None,
-    once_rule: OnceRule | None = None,
+    lead_rule: LeadRule | None = None,
+    outright: Outright | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -200,7 +202,8 @@ def make_gated(
         pre_tool=pre_tool,
         post_tool=post_tool,
         wipe_rule=wipe_rule,
-        once_rule=once_rule,
+        lead_rule=lead_rule,
+        outright=outright,
     )
     return gated, questions
 
@@ -230,11 +233,11 @@ async def test_a_call_the_wipe_rule_passes_is_not_carded_when_approved(
     assert questions == []
 
 
-async def test_a_card_its_once_rule_names_counts_always_once(tmp_path: Path) -> None:
+async def test_a_card_its_lead_rule_names_counts_always_once(tmp_path: Path) -> None:
     seen: list[str] = []
     promoted: list[str] = []
 
-    async def judged_once(call: ToolCall, context: ToolContext) -> str | None:
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
         return "lead message" if call.name == "gray" else None
 
     gated, questions = make_gated(
@@ -242,7 +245,7 @@ async def test_a_card_its_once_rule_names_counts_always_once(tmp_path: Path) -> 
         Approval.ALWAYS,
         on_always=promoted.append,
         pre_tool=fixed_decider(Verdict.ASK, seen),
-        once_rule=judged_once,
+        lead_rule=judged_lead,
     )
     call = ToolCall(id="1", name="gray", arguments={})
     await gated.dispatch(call)
@@ -251,12 +254,12 @@ async def test_a_card_its_once_rule_names_counts_always_once(tmp_path: Path) -> 
     assert promoted == [] and len(seen) == 2
 
 
-async def test_an_approved_call_runs_without_a_card_whatever_its_once_rule(
+async def test_an_approved_call_runs_without_a_card_whatever_its_lead_rule(
     tmp_path: Path,
 ) -> None:
     seen: list[str] = []
 
-    async def judged_once(call: ToolCall, context: ToolContext) -> str | None:
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
         return "lead message"
 
     gated, questions = make_gated(
@@ -264,10 +267,81 @@ async def test_an_approved_call_runs_without_a_card_whatever_its_once_rule(
         Approval.ONCE,
         approved={"gray"},
         pre_tool=fixed_decider(Verdict.ASK, seen),
-        once_rule=judged_once,
+        lead_rule=judged_lead,
     )
     result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
     assert result == "ran:"
+    assert questions == [] and seen == []
+
+
+def _says(value: bool) -> Outright:
+    async def outright(call: ToolCall, context: ToolContext) -> bool:
+        return value
+
+    return outright
+
+
+async def _lead(call: ToolCall, context: ToolContext) -> str | None:
+    return "lead message"
+
+
+async def test_a_lead_call_outright_still_cards_when_the_hook_asks(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(Verdict.ASK),
+        lead_rule=_lead,
+        outright=_says(True),
+    )
+    await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert len(questions) == 1 and ONCE_ONLY_NOTE in questions[0]
+
+
+async def test_a_lead_call_outright_is_cleared_when_the_hook_is_silent(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(None),
+        lead_rule=_lead,
+        outright=_says(True),
+    )
+    assert await gated.dispatch(ToolCall(id="1", name="echo", arguments={})) == "ran:"
+    assert questions == []
+
+
+async def test_a_lead_call_is_carded_when_outright_says_no_and_the_hook_is_silent(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(None),
+        lead_rule=_lead,
+        outright=_says(False),
+    )
+    await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert len(questions) == 1
+
+
+async def test_a_call_outright_clears_before_the_hooks_when_it_is_no_lead(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+        outright=_says(True),
+    )
+    assert await gated.dispatch(ToolCall(id="1", name="echo", arguments={})) == "ran:"
     assert questions == [] and seen == []
 
 

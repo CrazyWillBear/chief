@@ -170,6 +170,20 @@ async def test_a_message_from_or_to_a_non_owner_thread_is_judged_or_carded(
     assert provider.models.count(JUDGE) == 1
 
 
+async def test_a_verified_chats_message_to_a_non_owner_thread_cards_with_auto_mode_off(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = sending(STRANGER)
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "off") as app:
+        await app.store.set_verified("cli:a", True)
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        )
+        await carded(app, "cli:a")
+        assert await mail_in(app, STRANGER) == []
+        await _cancel(turn)
+
+
 async def test_a_lead_message_to_the_owners_phone_is_carded_when_judged(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

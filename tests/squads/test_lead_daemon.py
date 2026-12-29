@@ -16,7 +16,7 @@ import pytest
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.hooks.context import SquadSeat
-from chief.hooks.pretool import covered
+from chief.hooks.registry import HookRegistry
 from chief.provider.base import SENDER_KEY, ProviderEvent
 from chief.provider.images import TASKS_KEY
 from chief.squads.seats import Seat
@@ -463,22 +463,19 @@ async def test_a_send_the_judge_trips_on_waits_for_the_owner_and_tells_the_sende
         assert await mail_in(box.app, MEMBER) == []
 
 
-async def test_a_failing_covers_hook_judges_a_leaders_squad_join(
+async def test_a_judge_that_breaks_cards_a_leaders_squad_join_and_stores_nothing(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def broken(thread_key: str) -> bool:
-        raise RuntimeError("covers hook broke")
+    async def broken(*_args: object) -> object:
+        raise RuntimeError("judge hook broke")
 
-    # Only the broken hook answers covers; everything else in the app is real.
-    real = covered
-    monkeypatch.setattr(
-        "chief.boot.app.covered",
-        lambda _entries, *args, **kwargs: real([("broken", broken)], *args, **kwargs),
-    )
+    # Only the broken hook answers pre_tool; everything else in the app is real.
+    monkeypatch.setattr(HookRegistry, "pre_tool", lambda self: [("broken", broken)])
     join = tool_turn("squad", {"action": "add", "session": "web:c", "message": ASK})
     async with squad(tmp_path, sock_path, monkeypatch, []) as box:
         box.provider.route(LEADER_CHAT, [join, text_turn("joined")])
         await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
-        await box.ticks.wait(LEADER)
-        assert any(ASK in text for text in box.read_by_judge())
-        assert box.calls("squad") == ["hook:auto-tool-approval:allow"]
+        [card] = cards(box.app)
+        assert card.thread_key == LEADER
+        assert await mail_in(box.app, MEMBER) == []
+        assert box.calls("squad") == ["hook:broken:ask+card:pending"]

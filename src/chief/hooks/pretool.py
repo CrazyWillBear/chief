@@ -140,8 +140,6 @@ async def covered(
     thread_key: str,
     timeout: float,
     logger: logging.Logger,
-    *,
-    on_failure: bool = False,
 ) -> bool:
     """Report whether any package decides a thread's calls in place of cards.
 
@@ -149,10 +147,9 @@ async def covered(
         entries: The ``(package, hook)`` pairs, in registry order.
         thread_key: The thread.
         timeout: Seconds each hook may take.
-        logger: Where failed hooks are logged.
-        on_failure: What a hook that fails or times out counts as.
+        logger: Where failed hooks are logged; a failed one covers nothing.
     """
-    return await _any_true("covers", entries, thread_key, timeout, logger, on_failure)
+    return await _any_true("covers", entries, thread_key, timeout, logger, False)
 
 
 async def keeps_cards(
