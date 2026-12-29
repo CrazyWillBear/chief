@@ -14,9 +14,11 @@ import pytest
 
 from chief.adapters.base import Message
 from chief.agent.restart_gate import NullTicket
+from chief.agent.squad_link import STOPPED_TEXT
 from chief.boot.app import App
+from chief.provider.base import SENDER_KEY
 from tests.boot.test_app import web_cockpit
-from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, called, mail_in, owner, user_texts
 from tests.squads.test_squad_daemon import on_web, settled, squad_of_two
 from tests.squads.test_squad_tool import answer, next_card
@@ -117,6 +119,45 @@ async def test_a_members_commands_and_skills_run_for_the_owner(
         assert "model set to v/x" in await on_web(app, "/model v/x", "web:a")
         await on_web(app, "/brief now", "web:a")
         assert len(provider.calls) == 1
+
+
+async def test_owner_text_to_a_stopped_member_waits_for_the_resume(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("leader saw the stop")])
+    provider.route("HOLD-ME", [text_turn("answered")])
+    async with squad(tmp_path, sock_path, provider) as app:
+        web = app.dispatcher.adapter("web")
+        assert isinstance(web, CapturingAdapter)
+        await on_web(app, "/squad stop site")
+        sent = len(web.sent)
+        await app.dispatcher.handle(owner("web", "web:a", "HOLD-ME"))
+        assert [text for _, text in web.sent[sent:]] == [STOPPED_TEXT]
+        assert not [call for call in provider.calls if "HOLD-ME" in str(call)]
+
+        await on_web(app, "/squad resume site")
+        await settled(app, "web:a", "answered")
+        held = [call for call in provider.calls if "HOLD-ME" in str(call)]
+        assert len(held) == 1
+
+
+async def test_the_owners_text_to_a_member_stays_the_owners_after_a_leaders(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("ok"), text_turn("ok")])
+    async with squad(tmp_path, sock_path, provider) as app:
+        assert app.peers is not None
+        await app.peers.router.send(LEADER, "web:a", "LEADER-SAYS-NO")
+        await settled(app, "web:a", "ok")
+        await app.dispatcher.handle(owner("web", "web:a", "OWNER-SAYS-YES"))
+        await settled(app, "web:a", "ok")
+        [instruction, said] = [
+            m for m in await app.store.load("web:a") if m["role"] == "user"
+        ][-2:]
+        assert "LEADER-SAYS-NO" in str(instruction["content"])
+        assert instruction[SENDER_KEY] == "lead"
+        assert said["content"].endswith("OWNER-SAYS-YES")
+        assert said[SENDER_KEY] == "owner"
 
 
 async def test_a_session_that_left_takes_owner_text_again(

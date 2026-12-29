@@ -9,8 +9,8 @@ approval card would deadlock behind the session lock otherwise); an owner
 message sent as an interrupt is offered to the thread's running turn
 (``try_inject``) instead of queuing behind it; strangers
 are logged and published to the bus but never run a turn, owner messages go on
-the event bus and run a turn, except in a squad member's thread, where only a
-slash command works and anything else is answered with a pointer to its leader.
+the event bus and run a turn, except a finished squad session's thread, which
+refuses their text (its commands still run).
 ``system`` senders (monitor/cron wakes) and ``peer`` ones (the owner's other
 sessions) run a turn but are never published — that would let monitors trigger
 themselves.
@@ -390,7 +390,7 @@ class Dispatcher:
         Returns:
             True if the turn took it (or will hand it back through ``requeue``).
             False if no turn is running, the sender is a stranger, the thread
-            is a squad member's, or it is a slash command (those always route
+            is a finished squad session's, or it is a slash command (those always route
             through :meth:`handle`).
         """
         if message.sender != OWNER:
@@ -447,7 +447,7 @@ class Dispatcher:
 
         It keeps its place in the queue until the turn takes it, so if the turn
         ends first the message still runs as a turn of its own, or is refused if
-        its thread was a squad member's when the message arrived.
+        its thread was a finished squad session's when the message arrived.
 
         Args:
             thread_key: The thread the message waits on.

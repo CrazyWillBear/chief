@@ -115,6 +115,18 @@ async def test_a_replaced_leader_instructs_no_one(two: SquadService) -> None:
     assert await two.instructs("web:b", "web:lead")
 
 
+async def test_each_member_is_led_by_its_squads_leader_until_removed(
+    two: SquadService,
+) -> None:
+    assert await two.leaders() == {
+        "web:a": "web:lead",
+        "web:b": "web:lead",
+        "web:c": "web:boss",
+    }
+    await two.remove("site", "a")
+    assert "web:a" not in await two.leaders()
+
+
 async def test_the_owner_may_type_to_any_member(two: SquadService) -> None:
     for thread in ("web:a", "web:lead", "web:other"):
         assert await two.typing_refusal(thread) is None
