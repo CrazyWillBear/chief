@@ -25,6 +25,8 @@ _OUTRIGHT_TOOLS = frozenset(
         "session",
         "text_owner",
         "finish",
+        "schedule",
+        "monitor",
     }
 )
 # Folded, as a case-insensitive disk (macOS) opens any spelling of them.

@@ -8,13 +8,9 @@ from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
 SUBAGENT_PREFIX = "sub:"
-# Calls that can store a message as the leader's words. A board write's mail
-# carries the squad leader's label whoever makes the call, so any squad member
-# may trigger it; these are judged whenever the caller sits in a squad.
-SQUAD_BOARD_TOOLS = frozenset({"squad_task", "squad_post"})
-# Tools that can store a leader's message; allowed outright unless the judge
-# decides a call that does.
-LEAD_CAPABLE_TOOLS = frozenset({"squad", "schedule", "monitor"}) | SQUAD_BOARD_TOOLS
+# Calls that can store a message as the leader's words. They are allowed outright
+# unless the judge decides a call that stores one (see ``stores_as_lead``).
+LEAD_CAPABLE_TOOLS = frozenset({"squad", "squad_task", "squad_post"})
 
 
 async def _reaches_only_owner(
@@ -81,17 +77,17 @@ async def label_for(
     return PEER
 
 
-def _receiver(call: ToolCall) -> object:
-    """The session a call messages, or None if it messages nobody."""
-    args = call.arguments
-    if call.name == "send_msg":
-        return args.get("to")
-    if call.name == "squad":
-        creates = args.get("action") in ("create", "add") and not args.get("lead_self")
-        return args.get("session") if creates else None
-    if call.name in ("schedule", "monitor"):
-        return args.get("target_session")
-    return None
+async def _speaks_as_lead(store: MessageStore, squads: SquadLink, sender: str) -> bool:
+    """Report whether a board post by ``sender`` is stored as the leader's words.
+
+    A post takes its label from its author and reader (see ``label_for``): it is
+    ``LEAD`` from a verified session, a leader, or a proxy for a session.
+    """
+    if await store.verified(sender):
+        return True
+    leaders = (await squads.leaders()).values()
+    proxies = (await squads.proxies()).values()
+    return sender in leaders or sender in proxies
 
 
 async def stores_as_lead(
@@ -101,7 +97,7 @@ async def stores_as_lead(
     call: ToolCall,
     context: ToolContext,
 ) -> bool:
-    """Report whether a call stores a message to another session as ``LEAD``.
+    """Report whether a call stores a message as ``LEAD``, so the judge reads it.
 
     Args:
         store: Resolves the sender's channel and verification.
@@ -111,15 +107,25 @@ async def stores_as_lead(
         context: Where it was made.
 
     Returns:
-        True for a board write from inside a squad, or a message, squad join or
-        scheduled or monitored wake aimed at a session that the caller labels as
-        ``LEAD`` (see :func:`label_for`). A subagent's brief is not a stored
+        True for a message to a session the caller labels ``LEAD`` (see
+        :func:`label_for`); a squad join with a first message; a squad task
+        create or update that sets its name or description, which is the text
+        of its leader-labelled go mail; and a squad post with text from a
+        verified session, a leader or a proxy. A subagent's brief is not a stored
         message, so it is False.
     """
     sender = context.thread_key
-    if call.name in SQUAD_BOARD_TOOLS:
-        return await squads.seat(sender) is not None
-    to = _receiver(call)
-    if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
-        return False
-    return await label_for(store, audience, squads, sender, to) == LEAD
+    args = call.arguments
+    if call.name == "send_msg":
+        to = args.get("to")
+        if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
+            return False
+        return await label_for(store, audience, squads, sender, to) == LEAD
+    if call.name == "squad":
+        return args.get("action") in ("create", "add") and bool(args.get("message"))
+    if call.name == "squad_task":
+        sets_text = "name" in args or "description" in args
+        return args.get("action") in ("create", "update") and sets_text
+    if call.name == "squad_post":
+        return bool(args.get("text")) and await _speaks_as_lead(store, squads, sender)
+    return False

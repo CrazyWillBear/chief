@@ -41,14 +41,7 @@ class Squad(Cockpit):
 
     app: App
     ticks: Ticks
-    sends_pass = True  # the judge passes the leader's sends unless a test says not
-
-    def _reply(
-        self, state: dict[str, Any], questions: dict[str, Any]
-    ) -> dict[str, Any] | int:
-        if self.sends_pass and "send_msg(" in str(state["text"]):
-            return {name: {"type": "noul", "noul": 0.0} for name in questions}
-        return super()._reply(state, questions)
+    lead_passes = True
 
     async def lead_says(self, text: str = ASK, to: str = MEMBER) -> None:
         """Have the leader message a session, and wait out the turn it starts."""
@@ -172,7 +165,7 @@ async def test_a_leaders_message_the_judge_trips_on_goes_to_the_owner_not_stored
 ) -> None:
     async with squad(tmp_path, sock_path, monkeypatch, [text_turn("unused")]) as box:
         box.scores = {"leak": 0.9}
-        box.sends_pass = False
+        box.lead_passes = False
         send = tool_turn("send_msg", {"to": MEMBER, "text": ASK})
         box.provider.route(LEADER_CHAT, [send, text_turn("sent")])
         await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
@@ -310,7 +303,8 @@ async def test_a_squad_whose_setting_could_not_be_read_as_it_was_made_is_off(
         await box.app.dispatcher.handle(owner("web", "web:boss", "BOSS-GO"))
         await box.ticks.wait("web:shop-lead")
         assert asked.count("web:shop-lead") > 1
-        assert box.asked == [] and len(cards(box.app)) == 1
+        # The create's message is judged; the write is off, so it is not asked.
+        assert len(box.asked) == 1 and len(cards(box.app)) == 1
         assert not box.target.exists()
         reply = await on_web(box.app, "/auto-mode-this-session", "web:shop-lead")
         assert reply.startswith("auto mode is manual for squad shop")
@@ -384,3 +378,28 @@ async def test_a_new_squad_warns_without_the_package(
     async with squad_of_two(tmp_path, sock_path, FakeProvider([])) as app:
         reply = await on_web(app, "/squad new --leader boss", "web:main")
         assert reply.endswith(CARD_WARNING)
+
+
+async def test_a_leaders_squad_join_with_a_message_is_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    join = tool_turn("squad", {"action": "add", "session": "web:c", "message": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.provider.route(LEADER_CHAT, [join, text_turn("joined")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        await box.ticks.wait(LEADER)
+        assert any(ASK in text for text in box.read_by_judge())
+        assert box.calls("squad") == ["hook:auto-tool-approval:allow"]
+
+
+async def test_a_board_list_by_a_leader_is_not_judged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.provider.route(
+            LEADER_CHAT, [tool_turn("squad_task", {"action": "list"}), text_turn("ok")]
+        )
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        await box.ticks.wait(LEADER)
+        assert box.asked == []
+        assert box.calls("squad_task") == ["core:allow"]

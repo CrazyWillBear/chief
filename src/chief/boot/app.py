@@ -157,8 +157,13 @@ async def _build_agent_core(
             return True
         if await stores_as_lead(store, audience, manager.squads, call, context):
             # The judge decides a message that speaks as the lead, when it is on.
+            # A failed covers hook counts as covered: the judge, or a card, decides.
             if await covered(
-                hooks.covers(), context.thread_key, config.hooks_timeout_seconds, logger
+                hooks.covers(),
+                context.thread_key,
+                config.hooks_timeout_seconds,
+                logger,
+                on_failure=True,
             ):
                 return False
         if call.name in LEAD_CAPABLE_TOOLS:

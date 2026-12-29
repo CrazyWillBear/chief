@@ -249,9 +249,9 @@ async def test_the_judge_reads_a_leaders_post_as_the_task_even_after_a_compactio
         assert "compacted" in await on_web(box.app, "/compact", A)
         assert await mail_in(box.app, A) == []
         await box.wake()
-        [read] = box.read_by_judge()
+        _, read = box.read_by_judge()  # the leader's post, then the member's write
         assert read.count(AS_LEAD) == 1 and "@a write the notes" in read
-        assert box.calls("squad_post") == ["core:allow"]
+        assert box.calls("squad_post") == ["hook:auto-tool-approval:allow"]
 
 
 async def test_a_member_writes_the_shared_folder_unasked_and_an_outsider_is_judged(

@@ -2,7 +2,6 @@
 
 from chief.adapters.base import LEAD, PEER, SYSTEM
 from chief.agent.squad_link import NoSquads
-from chief.hooks.context import SquadSeat
 from chief.peers.trust import label_for, stores_as_lead
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
@@ -33,16 +32,6 @@ async def test_a_verified_session_off_the_owners_surfaces_is_still_system(
     assert label == SYSTEM
 
 
-class Leads(NoSquads):
-    """A link in which every thread is in one squad and leads its members."""
-
-    async def seat(self, thread_key: str) -> SquadSeat:
-        return SquadSeat(key="s1", name="s", leader="web:b", origin="web:b")
-
-    async def instructs(self, caller: str, target: str) -> bool:
-        return True
-
-
 async def test_a_send_stores_as_lead_only_from_a_verified_session(
     store: MessageStore,
 ) -> None:
@@ -67,47 +56,55 @@ async def test_a_send_to_a_subagent_or_nobody_is_not_a_lead_message(
     assert not await stores_as_lead(store, on_web, NoSquads(), no_to, context)
 
 
-async def test_a_squad_add_stores_as_lead_when_the_adder_leads(
+async def test_a_squad_join_with_a_message_is_judged_whoever_adds(
+    store: MessageStore,
+) -> None:
+    context = ToolContext("web:a", "web")
+    add = {"action": "add", "session": "web:c", "message": "hi"}
+    create = {"action": "create", "name": "s", "message": "hi"}
+    for arguments in (add, create):
+        call = ToolCall(id="1", name="squad", arguments=arguments)
+        assert await stores_as_lead(store, on_web, NoSquads(), call, context)
+    bare = ToolCall(
+        id="2", name="squad", arguments={"action": "add", "session": "web:c"}
+    )
+    remove = ToolCall(
+        id="3", name="squad", arguments={"action": "remove", "session": "web:c"}
+    )
+    assert not await stores_as_lead(store, on_web, NoSquads(), bare, context)
+    assert not await stores_as_lead(store, on_web, NoSquads(), remove, context)
+
+
+async def test_a_task_that_sets_text_is_judged_but_finishing_is_not(
+    store: MessageStore,
+) -> None:
+    context = ToolContext("web:a", "web")
+    text = {"action": "create", "name": "draft", "description": "write it"}
+    finish = {"action": "update", "number": 1, "status": "done", "note": "ok"}
+    listing = {"action": "list"}
+    for arguments, judged in ((text, True), (finish, False), (listing, False)):
+        call = ToolCall(id="1", name="squad_task", arguments=arguments)
+        assert await stores_as_lead(store, on_web, NoSquads(), call, context) is judged
+
+
+async def test_a_post_is_judged_only_from_a_verified_session_without_a_squad(
     store: MessageStore,
 ) -> None:
     await store.ensure_session("web:a", "web")
-    await store.ensure_session("web:c", "web")
-    call = ToolCall(
-        id="1", name="squad", arguments={"action": "add", "session": "web:c"}
-    )
     context = ToolContext("web:a", "web")
-    assert not await stores_as_lead(store, on_web, NoSquads(), call, context)
-    assert await stores_as_lead(store, on_web, Leads(), call, context)
-
-
-async def test_a_squad_remove_stores_nothing(store: MessageStore) -> None:
+    post = ToolCall(id="1", name="squad_post", arguments={"text": "done"})
+    read = ToolCall(id="2", name="squad_post", arguments={})
+    assert not await stores_as_lead(store, on_web, NoSquads(), post, context)
     await store.set_verified("web:a", True)
-    call = ToolCall(
-        id="1", name="squad", arguments={"action": "remove", "session": "web:c"}
-    )
-    assert not await stores_as_lead(
-        store, on_web, Leads(), call, ToolContext("web:a", "web")
-    )
+    assert await stores_as_lead(store, on_web, NoSquads(), post, context)
+    assert not await stores_as_lead(store, on_web, NoSquads(), read, context)
 
 
-async def test_a_squad_board_write_stores_as_lead_inside_a_squad(
+async def test_a_schedule_or_monitor_stores_nothing_as_lead(
     store: MessageStore,
 ) -> None:
-    call = ToolCall(id="1", name="squad_task", arguments={"action": "finish"})
-    context = ToolContext("web:a", "web")
-    assert not await stores_as_lead(store, on_web, NoSquads(), call, context)
-    assert await stores_as_lead(store, on_web, Leads(), call, context)
-
-
-async def test_a_schedule_or_monitor_aimed_at_a_session_stores_as_lead_if_verified(
-    store: MessageStore,
-) -> None:
-    await store.ensure_session("web:a", "web")
-    await store.ensure_session("web:b", "web")
+    await store.set_verified("web:a", True)
     context = ToolContext("web:a", "web")
     for name in ("schedule", "monitor"):
         call = ToolCall(id="1", name=name, arguments={"target_session": "web:b"})
         assert not await stores_as_lead(store, on_web, NoSquads(), call, context)
-        await store.set_verified("web:a", True)
-        assert await stores_as_lead(store, on_web, NoSquads(), call, context)
-        await store.set_verified("web:a", False)

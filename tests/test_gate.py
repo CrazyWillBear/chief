@@ -961,14 +961,12 @@ async def test_owner_send_exa_and_housekeeping_run_without_card(
     for name, arguments in (
         ("send_msg", {"to": "+15551234567"}),
         ("mcp_exa_search", {}),
-        ("schedule", {}),
-        ("squad", {"action": "escalate", "id": 1}),
         ("write_file", {"path": "notes.md"}),
     ):
         call = ToolCall(id="1", name=name, arguments=arguments)
         assert await gated.dispatch(call) == "ran:"
     assert questions == [] and seen == []
-    assert _outcomes(tmp_path) == ["core:allow"] * 5
+    assert _outcomes(tmp_path) == ["core:allow"] * 3
 
 
 async def test_an_exa_named_tool_no_server_is_on_record_for_cards(
