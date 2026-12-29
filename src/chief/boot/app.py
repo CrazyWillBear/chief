@@ -33,6 +33,7 @@ from chief.approvals_command import approvals_command
 from chief.boot.hooks import build_hooks
 from chief.boot.mcp import build_mcp
 from chief.boot.peers import build_peers
+from chief.boot.persistence import build_persistence
 from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
 from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
@@ -42,7 +43,6 @@ from chief.boot.wiring import (
     build_adapters,
     build_compactor,
     build_gate,
-    build_persistence,
     build_provider,
 )
 from chief.budget import Budget
