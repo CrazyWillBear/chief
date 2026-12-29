@@ -165,8 +165,8 @@ Core owns a small adapter interface: deliver inbound `Message(channel, sender,
 thread_key, text, attachments)`, expose `send(thread_key, text/file)`, publish to the
 event bus. Reference adapters shipped in core:
 
-- **Web UI** — minimal rebuild: chat, approval cards, monitor list. Server-rendered
-  htmx + SSE, owner-password auth, in-process ASGI. Cockpit extras come later.
+- **Web UI** — chat, approval cards, monitors, squads. Static pages filled by plain
+  JS over SSE, owner-password auth, in-process ASGI.
 - **CLI/socket** — local control plane, always on.
 - **iMessage** — shipped in core but **macOS-only**; its notify policy is configured
   by the BUILD-IMESSAGE package skill (below).
@@ -232,7 +232,7 @@ first with `read_file` and `grep` in the `shell` (package discovery is the
 refused if `config.yaml` fails to load. No human review required; the audit log
 records everything.
 
-The default native tool set is deliberately small — `read_file`, `grep`,
+The default native tool set is deliberately small — `read_file`,
 `write_file`, `edit_file`, `shell`, `restart`, `load_skill`, `session`,
 `switch_model`, `text_owner`, `monitor`, `schedule`, `spawn_agent`,
 `send_msg` — with the

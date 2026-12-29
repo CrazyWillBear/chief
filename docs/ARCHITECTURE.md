@@ -253,5 +253,5 @@ until someone fixes it; `data/config-history/` holds healthy-boot copies of
 uv run pytest && uv run ruff format --check . && uv run ruff check . && uv run mypy .
 ```
 
-Production files stay **at or under 300 lines** — a CI-enforced cap. See
+Production files do **one job each**; over 600 lines CI wants a justification. See
 [TESTING.md](./TESTING.md) for the meta-tests that guard this doc set itself.

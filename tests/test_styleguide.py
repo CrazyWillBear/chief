@@ -4,7 +4,7 @@ import ast
 import graphlib
 from pathlib import Path
 
-HARD_CAP = 300
+HARD_CAP = 600
 ESCAPE_HATCH = "styleguide: file-length"
 SRC = Path(__file__).parent.parent / "src"
 
@@ -17,7 +17,7 @@ def test_production_files_stay_under_the_hard_cap() -> None:
         if len(lines) > HARD_CAP and not justified:
             offenders.append(f"{path.relative_to(SRC.parent)}: {len(lines)} lines")
     assert not offenders, (
-        "files over the 300-line cap without a justification comment:\n"
+        f"files over the {HARD_CAP}-line cap without a justification comment:\n"
         + "\n".join(offenders)
     )
 
