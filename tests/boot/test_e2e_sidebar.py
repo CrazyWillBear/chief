@@ -143,6 +143,14 @@ async def test_a_chat_is_one_line_with_an_icon_for_its_channel(
     await expect(alpha).to_have_class(UNREAD)
     await expect(alpha).not_to_contain_text("the answer")
     await expect(_row(page, "kept")).to_have_class(SHIELDED)
+    # It shows on a filled row too, so it inverts what it covers as the fill does.
+    assert (
+        await _row(page, "kept").evaluate(
+            "(row) => getComputedStyle("
+            "row.querySelector('.name'), '::before').mixBlendMode"
+        )
+        == "difference"
+    )
     heights = await page.locator("#buflist .open").evaluate_all(
         "(rows) => rows.map((row) => row.getBoundingClientRect().height)"
     )
@@ -251,6 +259,16 @@ async def test_a_folded_squad_shows_a_card_waiting_on_the_owner(
     await _reply_in(page, base_url, "web:beta", "LEAD-WRITE")
     await expect(badge).to_have_text("1 waiting on you")
     await expect(badge).to_be_visible()
+
+    # The fullest header, its buttons showing too, still fits its line.
+    assert (await page.request.post(f"{base_url}/squads/stop", data=CREW)).ok
+    await expect(header.locator(".squad-stopped")).to_be_visible()
+    await header.locator(".squad-name").hover()
+    await expect(header.locator(".kill")).to_have_css("opacity", "0.75")
+    assert await header.evaluate("(li) => li.scrollWidth <= li.clientWidth")
+    assert await badge.evaluate(
+        "(b) => b.clientWidth > 2.5 * parseFloat(getComputedStyle(b).fontSize)"
+    )  # its number is not cut
 
     await header.locator(".fold").click()
     await _row(page, "beta").locator(".open").click()

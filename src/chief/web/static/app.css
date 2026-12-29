@@ -97,9 +97,10 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .chan:empty{display:none;}
 .chan svg{width:1rem; height:1rem;}
 .unread .name{font-weight:700;}
-/* a guarded chat's shield, in the text's own colour */
+/* a guarded chat's shield. Its clip paints it over a filled row's circle, which then
+   can't invert it, so it inverts what is under it itself */
 .shielded .name::before{content:""; display:inline-block; width:.8em; height:.9em;
-  margin-right:.35rem; vertical-align:-.08em; background:currentColor;
+  margin-right:.35rem; vertical-align:-.08em; background:#fff; mix-blend-mode:difference;
   clip-path:polygon(50% 0,100% 16%,100% 52%,84% 80%,50% 100%,16% 80%,0 52%,0 16%);}
 .unread .when::after{content:""; display:inline-block; width:8px; height:8px;
   margin-left:.4rem; border-radius:50%; background:var(--link);}
@@ -122,13 +123,13 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #buflist li.member{padding-left:1.1rem;}
 #buflist li.member::before{content:""; position:absolute; left:.45rem; top:0; bottom:0;
   border-left:2px solid var(--soft);}
-#buflist .squad{display:flex; align-items:center; gap:.4rem; margin:.6rem 0 .2rem;
+#buflist .squad{display:flex; align-items:center; gap:.25rem; margin:.6rem 0 .2rem;
   padding:0 .2rem 0 .3rem; font-size:.8rem; color:var(--muted);}
-.squad-name{flex:1; min-width:3rem; overflow:hidden; text-overflow:ellipsis;
+.squad-name{flex:1; min-width:1.6rem; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:inherit; font-weight:700; text-align:left; color:inherit;
   background:none; border:0; padding:0; cursor:pointer;}
-/* in a full header the badge is cut short before the name is */
-.squad-badge{min-width:0; overflow:hidden; text-overflow:ellipsis; padding:.02rem .45rem; border-radius:999px; background:var(--ink); color:var(--page);
+/* in a full header the badge is cut short, but never its number */
+.squad-badge{min-width:2.3rem; overflow:hidden; text-overflow:ellipsis; padding:.02rem .45rem; border-radius:999px; background:var(--ink); color:var(--page);
   font-weight:700; white-space:nowrap;}
 .squad-stopped{padding:.02rem .45rem; border-radius:999px; border:1px solid currentColor;
   white-space:nowrap;}
