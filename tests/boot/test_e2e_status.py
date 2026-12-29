@@ -44,37 +44,42 @@ async def test_a_failed_turns_error_is_shown_after_a_reload(
     )
 
 
-async def test_a_stale_list_does_not_overwrite_a_newer_status(
+async def test_a_list_held_across_a_status_push_ends_on_the_newest_status(
     live: tuple[App, str], browser: Browser
 ) -> None:
     app, base_url = live
     await _seed(app, "web:alpha")
     page = await signed_in(browser, base_url)
     alpha = _row(page, "alpha")
+    # The stream's open refetches the list before it says "Connected"; wait it out.
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await page.evaluate("sessionsLoad")
     fetched, release = asyncio.Event(), asyncio.Event()
     held: list[APIResponse] = []
+    requests = 0
 
     async def stale_then_newer(route: Route) -> None:
-        # The first answer predates the status pushed below; the next one, asked
-        # for because the page noticed, says what the server now knows.
-        if held:
-            answer = await route.fetch()
-            rows = await answer.json()
-            for row in rows:
-                if row["thread"] == "web:alpha":
-                    row["status"], row["reason"] = "needs_you", ""
-            await route.fulfill(response=answer, json=rows)
+        nonlocal requests
+        requests += 1
+        if not held:  # the first answer predates the error pushed below
+            held.append(await route.fetch())
+            fetched.set()
+            await release.wait()
+            await route.fulfill(response=held[0])
             return
-        held.append(await route.fetch())
-        fetched.set()
-        await release.wait()
-        await route.fulfill(response=held[0])
+        answer = await route.fetch()  # a later answer says what the server now knows
+        rows = await answer.json()
+        for row in rows:
+            if row["thread"] == "web:alpha":
+                row["status"], row["reason"] = "needs_you", ""
+        await route.fulfill(response=answer, json=rows)
 
     await page.route("**/sessions", stale_then_newer)
-    await page.evaluate("void loadSessions()")  # the promise waits on the held answer
+    await page.evaluate("void loadSessions()")  # the chain waits on the held answer
     await fetched.wait()
-    await page.evaluate("setStatus('web:alpha', {status: 'working', reason: ''})")
-    await expect(alpha.locator(".status")).to_have_text("Working")
+    await page.evaluate("setStatus('web:alpha', {status: 'error', reason: 'x'})")
+    await expect(alpha.locator(".status")).to_have_text("Error")
     release.set()
-    await page.evaluate("sessionsLoad")  # the stale answer applies, or is refetched
+    await page.evaluate("sessionsLoad")
+    assert requests == 2
     await expect(alpha.locator(".status")).to_have_text("Needs you")

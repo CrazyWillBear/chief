@@ -173,3 +173,20 @@ def test_a_member_dropped_on_a_lone_chat_goes_to_the_service_to_refuse() -> None
         "path": "create",
         "body": {"leader": "web:y", "member": "web:a"},
     }
+
+
+def test_a_status_says_its_words_and_idle_says_none() -> None:
+    assert call('statusWords({status: "needs_you", reason: "x"})') == "Needs you"
+    assert call('statusWords({status: "idle", reason: ""})') == ""
+    assert call("statusWords(undefined)") == ""
+
+
+def test_a_folded_squad_counts_only_the_chats_with_a_status() -> None:
+    statuses = '{"web:a": {status: "working"}, "web:b": {status: "idle"}}'
+    assert call(f'notIdle(["web:a", "web:b", "web:c"], {statuses})') == ["web:a"]
+
+
+def test_an_icon_letter_is_the_first_character_even_of_an_emoji_name() -> None:
+    assert call('initialOf("Plan")') == "P"
+    assert call('initialOf("🙂 hi")') == "🙂"
+    assert call('initialOf("")') == "?"

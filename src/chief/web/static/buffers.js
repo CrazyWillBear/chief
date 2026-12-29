@@ -128,12 +128,10 @@ function renderRow(s, squad){
 /* each chat's status and reason: the server's for every row, then each frame's. A
    working chat is shown a second after its frame, so a short turn never flashes it */
 const statusOf = {}, workingTimers = {};
-const STATUS_LABELS = {needs_you: "Needs you", error: "Error", working: "Working",
-  stopped: "Stopped", waiting: "Waiting"};
 function paintStatus(mark, st){
   const shown = st && st.status !== "idle" ? st : null;
   mark.hidden = !shown; mark.dataset.status = shown ? shown.status : "";
-  mark.textContent = shown ? STATUS_LABELS[shown.status] : "";
+  mark.textContent = statusWords(shown);
   mark.title = shown ? shown.reason : "";
 }
 function setStatus(thread, st){
