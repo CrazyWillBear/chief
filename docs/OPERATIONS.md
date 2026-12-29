@@ -389,14 +389,21 @@ Cloned packages update separately via `chief-pkg update`, which restarts nothing
 ### There are no migrations — boot adds new nullable columns
 
 `init_schema` (`src/chief/persistence/db.py`) creates missing tables and adds missing
-**nullable** columns to `data/state/chief.db`. It never renames, retypes or drops one,
-and a NOT NULL column can't be added to a table that has rows. So a model change to a
-released table may only add nullable columns;
-`tests/persistence/test_persistence_schema.py` checks that against the newest tag.
+**nullable** columns to `data/state/chief.db`. It never renames, retypes or drops
+one, and never adds an index or unique rule to a table that exists. So a released
+table may only gain nullable columns. `tests/persistence/test_persistence_schema.py`
+checks the models against the newest tag; list a deliberate removal in its `DROPPED`.
 
 If a release needs a column boot can't add, its first boot stops and the next one goes
 back to the previous release. On a release already accepted, boot logs an error and
-carries on, since there is nothing to go back to.
+carries on, since there is nothing to go back to. A box in that state also turns down
+every later update that needs the column. The log names it; stop chief and add it by
+hand, with a default for the rows already there:
+
+```
+sqlite3 ~/.chief/data/state/chief.db \
+  "ALTER TABLE <table> ADD COLUMN <column> <type> NOT NULL DEFAULT <value>"
+```
 
 ## Package CLI — `chief-pkg`
 
