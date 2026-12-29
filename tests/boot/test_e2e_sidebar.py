@@ -371,14 +371,15 @@ async def test_a_chats_menu_has_its_own_actions_before_the_squad_moves(
     await _settled(page)
     items = (await _open_menu(page, "gamma")).locator("button")
     guard = "Guard: it can't be deleted, and only you can clear it"
+    verify = "Verify: its messages to others count as yours"
     moves = [
         "Add to crew",
         "Join a new squad led by alpha",
         "Join a new squad led by Main",
     ]
     order = await items.all_text_contents()
-    assert order[:4] == ["Pin", guard, "Delete chat", moves[0]]
-    assert sorted(order[3:]) == sorted(moves)
+    assert order[:5] == ["Pin", guard, verify, "Delete chat", moves[0]]
+    assert sorted(order[4:]) == sorted(moves)
     await expect(items.first).to_be_focused()
 
     # With neither a pin nor a guard to offer, Delete still does not take the focus.

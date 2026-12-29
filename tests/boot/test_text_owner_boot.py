@@ -425,8 +425,9 @@ async def test_no_phone_line_without_an_imessage_thread(
         _device,
         _web,
     ):
-        if deleted:  # boot made its row
+        if deleted:  # boot made its row, verified and so guarded
             manager = app.dispatcher._manager
+            assert await manager.set_verified(OWNER_HANDLE, False)
             assert await manager.set_shielded(OWNER_HANDLE, False)
             assert await manager.delete(OWNER_HANDLE)
         await app.dispatcher.handle(Message("web", "owner", "web:main", "go"))
