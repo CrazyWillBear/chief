@@ -9,7 +9,7 @@ import json
 import sys
 
 from chief.home import chief_home
-from chief.socket_client import encode
+from chief.socket_client import FRAME_LIMIT, encode
 
 
 def main() -> None:
@@ -30,7 +30,9 @@ def main() -> None:
 
 async def _repl(socket_path: str, thread: str) -> None:
     try:
-        reader, writer = await asyncio.open_unix_connection(socket_path)
+        reader, writer = await asyncio.open_unix_connection(
+            socket_path, limit=FRAME_LIMIT
+        )
     except (ConnectionRefusedError, FileNotFoundError):
         print(f"cannot reach daemon at {socket_path} — is chief running?")
         sys.exit(1)
