@@ -37,6 +37,7 @@ __all__ = ["instance", "repo"]  # the repo fixtures, used by the repo job
 
 LEAD, A = "web:lead", "web:a"
 IS_LEAD, IS_A = "Your role: leader", "Your role: member"
+IF_GONE = "; if it no longer exists, it was already merged or had no commits"
 
 
 def from_chief(thread: str, text: str) -> Message:
@@ -292,7 +293,7 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         await until(lambda: len(router._tasks) == 1)
         assert (trees / "a" / "a.txt").read_text() == "draft\n"
         assert any(
-            "#1 draft (branch squad/site/a): wrote a.txt" in str(m["content"])
+            f"#1 draft (branch squad/site/a{IF_GONE}): wrote a.txt" in str(m["content"])
             for m in await mail_in(app, B)
         )
         assert any("draft is committed" in body for _, body in await bodies(app, LEAD))
@@ -469,8 +470,8 @@ async def test_a_departed_members_branch_still_reaches_the_task_that_waited_on_i
         await settled(app)
         assert await state(app) == {"site": (LEAD, [B])}
         mail = " ".join(str(m["content"]) for m in await mail_in(app, B))
-        assert "#1 draft (branch squad/site/temp): wrote a.txt" in mail
-        assert "#2 build (branch squad/site/b): built b.txt" in mail
+        assert f"#1 draft (branch squad/site/temp{IF_GONE}): wrote a.txt" in mail
+        assert f"#2 build (branch squad/site/b{IF_GONE}): built b.txt" in mail
         # Temp's and b's calls on their tasks: temp shell+finish, b update+review.
         assert len(calls_with(provider, "Task #1 is ready")) == 2
         assert len(calls_with(provider, "Task #2 is ready")) == 2

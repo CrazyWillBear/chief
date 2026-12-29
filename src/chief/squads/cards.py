@@ -55,6 +55,28 @@ def add_question(
     )
 
 
+def keeps_cards_question(squad: Squad, thread_key: str, card_id: int) -> str:
+    """The card for adding a chat the owner took out of auto mode.
+
+    Args:
+        squad: The squad it would join.
+        thread_key: The chat.
+        card_id: The card's number.
+    """
+    note = (
+        "You turned auto mode off in that chat, or its setting could not be read. In "
+        "the squad it follows the squad's setting instead, until it leaves."
+    )
+    return _card(
+        f"approve adding {json.dumps(short_name(thread_key))} to squad "
+        f"{json.dumps(squad.name)} (#{card_id})? {note}",
+        card_id,
+        title="Add a chat you took out of auto mode?",
+        args={"name": squad.name, "session": short_name(thread_key)},
+        note=note,
+    )
+
+
 def remove_question(squad: Squad, key: str, card_id: int) -> str:
     """The card for taking a squad's last member out, which deletes the squad.
 

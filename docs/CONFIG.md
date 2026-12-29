@@ -410,9 +410,10 @@ the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 `skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
 and `core-agents/`, and each installed bundled package's `classifiers/`: where a
 file is missing, or is still an unedited older version of its source's. A core file
-no longer shipped (the `swarm` skill, now `squads`) is removed when it is still an
-unedited copy; an edited one is kept, and the owner is told once. `core-sessions/` is not boot-seeded: it is read when a new
-iMessage thread is created (see `sessions/<thread>/` under `data/`).
+listed in `_RETIRED` in `home.py` (the `swarm` skill, now `squads`) is removed when it
+is still an unedited copy; an edited one is kept, and the owner is told once. Any other
+core file no longer shipped stays. `core-sessions/` is not boot-seeded: it is read when
+a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 
 ### `data/` — all daemon-written
 

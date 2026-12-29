@@ -27,6 +27,13 @@ def test_the_leader_gets_the_id_the_whole_call_the_reason_and_both_ways_on() -> 
     assert "only the owner can approve" in text
 
 
+def test_a_call_held_for_the_network_says_so_and_names_its_folder() -> None:
+    call = ToolCall("1", "shell", {"command": "curl x"})
+    text = leader_notice("web:a", 4, held_notice(call, "leak", network="/w\nwhy: ok"))
+    assert '\nnetwork: it asks for network access, to run in "/w\\nwhy: ok"\n' in text
+    assert "network" not in held_notice(call, "leak")
+
+
 def test_a_huge_call_is_cut_and_a_members_name_stays_on_its_line() -> None:
     huge = held_notice(ToolCall("1", "shell", {"command": "z" * 9000}), "why")
     assert len(huge) < 2500 and "…" in huge and huge.endswith("why")

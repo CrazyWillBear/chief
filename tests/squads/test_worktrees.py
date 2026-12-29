@@ -2,16 +2,19 @@
 
 import asyncio
 import os
+import shutil
+import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
+from chief.gitrun import GitClosedError
 from chief.home import code_dir
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
@@ -27,7 +30,7 @@ from chief.squads.text import SquadError
 from chief.squads.worktrees import Worktrees
 from tests.squads.test_command import run
 from tests.squads.test_repo_git import commit, git, make_repo, sandboxed_git
-from tests.squads.test_service import HANDLE, manager
+from tests.squads.test_service import HANDLE, manager, remove
 
 __all__ = ["manager"]  # a fixture
 
@@ -77,6 +80,9 @@ def boot(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> Box:
         tell,
     )
 
+    async def tell_as_owner(thread: str, text: str) -> None:
+        raise AssertionError(text)
+
     async def tell_owner(text: str) -> None:
         raise AssertionError(text)
 
@@ -91,6 +97,7 @@ def boot(tmp_path: Path, engine: AsyncEngine, manager: SessionManager) -> Box:
         "web:main",
         frozenset(),
         tell_new_leader,
+        tell_as_owner,
         tell_owner,
         changed,
         lambda channel, thread_key: None,
@@ -161,6 +168,79 @@ async def test_the_prompt_names_the_worktree_and_the_leader_reads_the_note(
         await site.squads.set_repo("site", None, "x" * 501)
 
 
+async def test_an_empty_landing_note_clears_it_and_none_keeps_it(site: Box) -> None:
+    await site.squads.set_repo("site", None, "merge into dev")
+    assert (await site.squads.set_repo("site", None, None)).landing == "merge into dev"
+    assert (await site.squads.set_repo("site", None, "")).landing is None
+    assert "Ask the owner" in await site.squads.block("web:lead")
+
+
+async def test_the_prompt_says_a_deleted_worktree_is_gone(site: Box) -> None:
+    for name in ("a", "lead"):
+        folder = await site.folder(f"web:{name}")
+        shutil.rmtree(folder)
+        block = " ".join((await site.squads.block(f"web:{name}")).split())
+        assert f"Your worktree {folder} is gone from disk" in block
+        assert "start there" not in block and "Commit your work" not in block
+        assert ("ask your leader" in block) == (name == "a")
+    assert "start there" in await site.squads.block("web:b")
+
+
+@pytest.mark.parametrize("by_git", [False, True])
+async def test_setting_the_repo_again_remakes_a_deleted_worktree(
+    site: Box, by_git: bool
+) -> None:
+    folder, other = await site.folder("web:a"), await site.folder("web:b")
+    commit(folder)
+    (other / "draft.txt").write_text("x")
+    if by_git:
+        git(site.repo, "worktree", "remove", str(folder))
+    else:
+        shutil.rmtree(folder)
+    await site.squads.rename("site", "shop")  # an ordinary change leaves it gone
+    assert not folder.exists()
+    assert "is gone from disk" in await site.squads.block("web:a")
+    await site.squads.set_repo("shop", str(site.repo), None)
+    assert await site.folder("web:a") == folder
+    assert git(folder, "branch", "--show-current") == "squad/site/a"
+    assert (folder / "new.txt").exists()
+    assert await site.squads.worktree("web:a") == folder
+    assert "start there" in await site.squads.block("web:a")
+    assert (other / "draft.txt").exists() and site.news == []
+    assert await site.branches() == ["squad/site/a", "squad/site/b", "squad/site/lead"]
+
+
+async def test_a_deleted_worktree_whose_branch_is_gone_gets_a_new_one(
+    site: Box,
+) -> None:
+    folder = await site.folder("web:a")
+    shutil.rmtree(folder)
+    git(site.repo, "update-ref", "-d", "refs/heads/squad/site/a")
+    commit(site.repo)
+    await site.squads.set_repo("site", str(site.repo), None)
+    assert await site.folder("web:a") == folder and (folder / "new.txt").exists()
+    assert git(folder, "branch", "--show-current") == "squad/site/a"
+    assert site.news == []
+
+
+async def test_a_deleted_worktree_that_cannot_be_remade_keeps_its_branch(
+    site: Box,
+) -> None:
+    folder = await site.folder("web:a")
+    commit(folder)
+    git(site.repo, "worktree", "remove", str(folder))
+    git(site.repo, "checkout", "-q", "squad/site/a")  # git checks it out only once
+    await site.squads.set_repo("site", str(site.repo), None)
+    [(leader, text)] = site.news
+    assert leader == "web:lead" and "no worktree for a:" in text and "again" in text
+    assert not folder.exists() and "squad/site/a" in await site.branches()
+    git(site.repo, "checkout", "-q", "main")
+    await site.squads.rename("site", "shop")
+    assert not folder.exists()
+    await site.squads.set_repo("shop", str(site.repo), None)
+    assert (folder / "new.txt").exists() and len(site.news) == 1
+
+
 async def test_uncommitted_changes_are_reported_to_the_leader(site: Box) -> None:
     (site.repo / "draft.txt").write_text("x")
     await site.squads.add("site", "other")
@@ -175,11 +255,11 @@ async def test_leaving_removes_a_clean_worktree_and_keeps_unmerged_work(
 ) -> None:
     clean, busy = await site.folder("web:a"), await site.folder("web:b")
     commit(busy)
-    await site.squads.remove("site", "a")
+    await remove(site.squads, "site", "a")
     assert not clean.exists() and site.news == []
     assert await site.branches() == ["squad/site/b", "squad/site/lead"]
     await site.squads.add("site", "a")
-    await site.squads.remove("site", "b")
+    await remove(site.squads, "site", "b")
     [(leader, text)] = site.news
     assert leader == "web:lead" and str(busy) in text and "squad/site/b" in text
     assert (busy / "new.txt").exists()
@@ -220,7 +300,7 @@ async def test_a_new_leader_keeps_its_worktree_and_hears_the_news(site: Box) -> 
     assert await site.squads.worktree("web:lead") == before["web:lead"]
     assert await site.squads.worktree("web:a") is None
     commit(await site.folder("web:b"))
-    await site.squads.remove("site", "b")
+    await remove(site.squads, "site", "b")
     assert [leader for leader, _ in site.news] == ["web:a"]
 
 
@@ -291,7 +371,7 @@ async def test_a_failure_is_told_once_and_retried_when_asked(site: Box) -> None:
     await site.squads.add("shop", "c")  # only the newcomer is tried
     assert len(site.news) == 2 and "other" not in site.news[1][1]
     block.unlink()
-    await site.squads.remove("shop", "c")
+    await remove(site.squads, "shop", "c")
     await site.squads.add("shop", "c")
     assert (await site.folder("web:c")).exists()
     await site.squads.set_repo("shop", str(site.repo), None)
@@ -343,13 +423,16 @@ async def test_a_slow_repo_holds_up_no_other_squad(site: Box, gate: Gate) -> Non
         await site.squads.add("shop", name)
     setting = asyncio.create_task(site.squads.set_repo("shop", str(gate.repo), None))
     await until(gate.began)
-    leaving = asyncio.create_task(site.squads.remove("shop", "d"))
-    moving = asyncio.create_task(site.squads.remove("shop", "e"))
+    leaving = asyncio.create_task(remove(site.squads, "shop", "d"))
+    async with asyncio.timeout(20):
+        while "web:d" in await site.squads.leaders():
+            await asyncio.sleep(0.02)
+    moving = asyncio.create_task(remove(site.squads, "shop", "e"))
     async with asyncio.timeout(20):
         while "web:e" in await site.squads.leaders():
             await asyncio.sleep(0.02)
         await site.squads.add("site", "new")
-        await site.squads.remove("site", "a")
+        await remove(site.squads, "site", "a")
         await site.squads.add("site", "e")  # while shop has yet to settle it
         await site.squads.rename("site", "place")
     for name in ("new", "e"):
@@ -385,12 +468,61 @@ async def test_after_a_restart_only_boot_takes_on_what_was_left(
     await again.worktrees.start()
     await until(gate.began)
     async with asyncio.timeout(20):
-        await again.squads.remove("site", "new")
+        await remove(again.squads, "site", "new")
     gate.open()
     await again.worktrees.sync(shop.key)  # waits for the one boot began
     assert (await again.folder("web:other")).exists()
     assert "squad/shop/other-2" not in git(gate.repo, "branch")
     await again.worktrees.aclose()
+
+
+@pytest.fixture
+def spawned(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The process id of each program started, which leads its own group."""
+    pids: list[int] = []
+
+    class Recorded(subprocess.Popen[bytes]):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            pids.append(self.pid)
+
+    monkeypatch.setattr(subprocess, "Popen", Recorded)
+    return pids
+
+
+@pytest.mark.parametrize("from_boot", [True, False])
+async def test_closing_kills_a_git_that_hangs(
+    box: Box,
+    gate: Gate,
+    spawned: list[int],
+    caplog: pytest.LogCaptureFixture,
+    from_boot: bool,
+) -> None:
+    shop = await box.squads.create("shop", "other")
+    await box.store.set_repo(shop.id, str(gate.repo), None)
+    changing = None
+    if from_boot:
+        await box.worktrees.start()
+    else:
+        changing = asyncio.create_task(box.worktrees.sync(shop.key))
+    await until(gate.began)
+    async with asyncio.timeout(10):
+        await box.worktrees.aclose()
+        if changing:
+            await changing
+        started = len(spawned)
+        await box.worktrees.sync(shop.key)
+        with pytest.raises(GitClosedError):
+            await box.worktrees.check(str(gate.repo))
+        # The daemon's exit waits for the threads git runs in.
+        await asyncio.get_running_loop().shutdown_default_executor()
+    assert len(spawned) == started
+    async with asyncio.timeout(5):  # init may take a moment to reap the last of it
+        with pytest.raises(ProcessLookupError):
+            while True:
+                os.killpg(spawned[-1], 0)
+                await asyncio.sleep(0.02)
+    assert box.news == [] and "failed to update" not in caplog.text
 
 
 async def test_boot_settles_what_a_deleted_squad_left(
@@ -433,7 +565,7 @@ async def test_one_who_leaves_while_its_worktree_is_made_is_settled(
     await box.squads.add("shop", "c")
     setting = asyncio.create_task(box.squads.set_repo("shop", str(gate.repo), None))
     await until(gate.began)
-    leaving = asyncio.create_task(box.squads.remove("shop", "c"))
+    leaving = asyncio.create_task(remove(box.squads, "shop", "c"))
     async with asyncio.timeout(20):
         while await box.squads.all():  # its last member: the squad goes too
             await asyncio.sleep(0.02)

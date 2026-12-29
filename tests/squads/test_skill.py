@@ -193,3 +193,13 @@ def test_a_progress_note_does_not_stand_in_for_the_result() -> None:
     assert "carries its result" not in body
     assert "progress note" in body
     assert "sends its result with `send_msg`" in body
+
+
+def test_every_task_update_example_names_its_task() -> None:
+    updates = [
+        span
+        for span in SPAN.findall(_skill_body())
+        if span.startswith("squad_task action=update")
+    ]
+    assert updates
+    assert [span for span in updates if "number=<N>" not in span] == []

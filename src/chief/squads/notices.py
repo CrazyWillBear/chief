@@ -11,7 +11,7 @@ Nothing is sent while the member's squad is stopped.
 import logging
 from collections.abc import Sequence
 
-from chief.adapters.base import PEER
+from chief.adapters.base import OWNER, PEER
 from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
@@ -20,13 +20,12 @@ from chief.peers.router import PeerRouter
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
-from chief.squads.text import CHIEF
 from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
 
 # Longer final texts are cut here, so one member's essay can't flood the leader.
-NOTICE_TEXT_CHARS = 2_000
+_NOTICE_TEXT_CHARS = 2_000
 
 
 class StopNotices:
@@ -83,8 +82,8 @@ class StopNotices:
             return
         reason = "; ".join((["error"] if failed else []) + open_items) or "finished"
         report_as = f"{thread_key} ({reason})" if open_items else thread_key
-        # Chief delivers the job of a temporary session the owner made.
-        briefer = CHIEF if thread_key in squad.temporary else None
+        # The owner gives the job to a temporary session made without the leader.
+        briefer = OWNER if thread_key in squad.temporary else None
         if not await self._store.owes_report(
             thread_key, squad.leader, report_as, briefer
         ):
@@ -96,7 +95,11 @@ class StopNotices:
             )
             return
         message = PeerMessage(
-            new_id(), report_as, squad.leader, _body(thread_key, reason, text)
+            new_id(),
+            report_as,
+            squad.leader,
+            _body(thread_key, reason, text),
+            squad_key=squad.key,
         )
         await self._router.deliver(message, channel, render(message, "chief"), PEER)
 
@@ -109,24 +112,25 @@ class StopNotices:
         return items
 
 
-def card_items(cards: Sequence[Card]) -> list[str]:
+def card_items(cards: Sequence[Card], held_as: str = "held call") -> list[str]:
     """Name a session's open cards: its held calls apart from those asked.
 
     Args:
         cards: The cards, oldest first.
+        held_as: What to call the held ones.
     """
     held = [f"#{card.id}" for card in cards if card.held]
     asked = [f"#{card.id}" for card in cards if not card.held]
     items = []
     if held:
-        items.append("held call " + ", ".join(held))
+        items.append(f"{held_as} " + ", ".join(held))
     if asked:
         items.append("waiting for approval " + ", ".join(asked))
     return items
 
 
 def _body(thread_key: str, reason: str, text: str) -> str:
-    shown = text if len(text) <= NOTICE_TEXT_CHARS else text[:NOTICE_TEXT_CHARS] + "…"
+    shown = text if len(text) <= _NOTICE_TEXT_CHARS else text[:_NOTICE_TEXT_CHARS] + "…"
     return (
         f"Member {thread_key} stopped: {reason}.\n"
         f"Its final text:\n{shown or '(none)'}\n"

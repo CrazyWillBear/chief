@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from chief.gitrun import GitClosedError
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.worktrees import Worktree, WorktreeStore
 from chief.squads.repo_git import GitTimeoutError, RepoGit
@@ -24,7 +25,7 @@ from chief.tools.nofollow import real_path
 logger = logging.getLogger(__name__)
 
 #: Under the instance, and never in its history (``instance_repo.IGNORED``).
-WORKTREES_DIR = "worktrees"
+_WORKTREES_DIR = "worktrees"
 _NOTE_CHARS = 500
 #: Room for a ``-2`` and git's ``.lock`` in a 255-byte file name.
 _SLUG_CHARS = 60
@@ -86,7 +87,7 @@ class Worktrees:
         self._squads = squads
         self._store = store
         self._git = git
-        self._folder = real_path(root) / WORKTREES_DIR
+        self._folder = real_path(root) / _WORKTREES_DIR
         self._forbidden = tuple(forbidden)
         self._tell = tell
         #: By ``Squad.key``: git may take minutes, and holds up only its own squad.
@@ -108,9 +109,10 @@ class Worktrees:
         self._leftovers = {asyncio.create_task(self.sync(key)) for key in keys}
 
     async def aclose(self) -> None:
-        """Stop what :meth:`start` began."""
+        """Stop what :meth:`start` began, and any git still running."""
         for task in self._leftovers:
             task.cancel()
+        self._git.close()  # a cancelled task leaves its git running in a thread
         await asyncio.gather(*self._leftovers, return_exceptions=True)
 
     async def check(self, path: str) -> str:
@@ -178,6 +180,8 @@ class Worktrees:
         async with self._locks[squad_key]:
             try:
                 await self._sync(squad_key)
+            except GitClosedError:
+                return  # chief is stopping; the next boot takes it on
             except Exception:
                 logger.exception("failed to update squad %s's worktrees", squad_key)
 
@@ -186,23 +190,26 @@ class Worktrees:
         seats = _seats(squad) if squad else []
         if squad:
             await self._store.set_leader(squad_key, squad.leader)
-        if squad_key in self._retry:
+        if retrying := squad_key in self._retry:
             self._retry.discard(squad_key)
             self._failed.pop(squad_key, None)
         self._failed[squad_key] &= set(seats)
-        served = set()
+        served: set[_Seat] = set()
+        lost: dict[_Seat, Worktree] = {}
         for made in await self._store.all():
             if made.squad_key != squad_key:
                 continue
             seat = _Seat(squad_key, made.repo, made.thread_key)
-            if seat in seats:
-                served.add(seat)
-            else:
+            if seat not in seats:
                 await self._settle(made)
+            elif retrying and not os.path.lexists(made.path):
+                lost[seat] = made
+            else:
+                served.add(seat)
         skip = served | self._failed[squad_key]
         missing = [seat for seat in seats if seat not in skip]
         if squad and missing:
-            await self._fill(squad, missing)
+            await self._fill(squad, missing, lost)
 
     async def _settle(self, made: Worktree) -> None:
         """Remove a worktree nobody works in now, unless that would lose work."""
@@ -220,14 +227,20 @@ class Worktrees:
                 f"is kept: {made.path} on branch {made.branch}. Why: {reason}",
             )
 
-    async def _fill(self, squad: Squad, seats: list[_Seat]) -> None:
-        """Make the worktrees of a squad's sessions and tell its leader the news."""
+    async def _fill(
+        self, squad: Squad, seats: list[_Seat], lost: dict[_Seat, Worktree]
+    ) -> None:
+        """Make worktrees, those in ``lost`` as they were, and tell the leader."""
         done: list[str] = []
         news: list[str] = []
         async with self._naming[_slug(squad.name)]:
             for number, seat in enumerate(seats):
                 try:
-                    made = await asyncio.to_thread(self._make, squad, seat)
+                    if seat in lost:
+                        await asyncio.to_thread(self._git.remake, lost[seat])
+                    else:
+                        made = await asyncio.to_thread(self._make, squad, seat)
+                        await self._store.add(made)
                 except SquadError as error:
                     # The others would wait as long for the same repo.
                     hung = isinstance(error, GitTimeoutError)
@@ -238,7 +251,6 @@ class Worktrees:
                     if hung:
                         break
                     continue
-                await self._store.add(made)
                 done.append(seat.thread_key)
         if news:
             news.append("Once that is fixed, set the squad's repo again to retry.")

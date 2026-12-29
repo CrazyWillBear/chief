@@ -30,8 +30,8 @@ from chief.squads.tasks import TaskBoard
 from chief.squads.text import repo_text, short_name
 from chief.web.squad_routes import Body, answering, refusing, text_of
 
-POSTS_DEFAULT = 50
-POSTS_MAX = 1000
+_POSTS_DEFAULT = 50
+_POSTS_MAX = 1000
 
 
 def build_squad_page_routes(
@@ -82,7 +82,8 @@ def build_squad_page_routes(
             ],
             "tasks": [_task(task, by_number) for task in found],
             "posts": [_post(row) for row in rows],
-            "older": older,
+            # At the cap the page can ask for no more, whatever is left.
+            "older": older and limit < _POSTS_MAX,
             "finished": [
                 done.thread_key
                 for done in await squads.finished_sessions()
@@ -116,7 +117,7 @@ def build_squad_page_routes(
         squad = await squads.set_repo(
             text_of(body, "squad"),
             text_of(body, "path") or None,
-            text_of(body, "landing") or None,
+            _field(body, "landing"),  # an empty note clears the one it has
         )
         return repo_text(squad)
 
@@ -142,11 +143,11 @@ def build_squad_page_routes(
 
 
 def _posts_limit(text: str) -> int:
-    """How many posts a page shows: its count, from 1 to POSTS_MAX; else the default."""
+    """How many posts a page shows: its count, from 1 to the most; else the default."""
     try:
-        return min(max(int(text), 1), POSTS_MAX)
+        return min(max(int(text), 1), _POSTS_MAX)
     except ValueError:
-        return POSTS_DEFAULT
+        return _POSTS_DEFAULT
 
 
 def _field(body: Body, key: str) -> str | None:

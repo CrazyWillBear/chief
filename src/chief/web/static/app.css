@@ -191,6 +191,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
   transform:translate(var(--x,0px),var(--y,0px)) scale(1);}
 #readonly,#finishedonly,#viewonly,#toast{padding:.55rem 1rem; margin-bottom:.5rem; border-radius:12px;
   border:2px solid var(--line); background:var(--page);}
+#toast{white-space:pre-line; overflow-wrap:anywhere;}  /* a reply may have lines */
 #toast.bad{color:var(--bad); border-color:currentColor;}
 #jump{position:absolute; left:50%; bottom:calc(100% + .5rem); transform:translateX(-50%);
   background:var(--page); padding:.4rem 1.1rem;}

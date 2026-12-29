@@ -57,11 +57,14 @@ async def hold(box: Squad) -> None:
     await box.ticks.wait(LEADER)
 
 
-async def escalate(app: App, thread: str, **args: Any) -> str:
+async def call_squad(app: App, thread: str, **args: Any) -> str:
     """Call the tool as a thread's agent would, through its gate."""
     session = await app.dispatcher._manager.get_or_create(thread, "web")
-    call = ToolCall("c", "squad", {"action": "escalate", **args})
-    return await session._tools.dispatch(call)
+    return await session._tools.dispatch(ToolCall("c", "squad", args))
+
+
+async def escalate(app: App, thread: str, **args: Any) -> str:
+    return await call_squad(app, thread, **{"action": "escalate", **args})
 
 
 async def tool_results(app: App, thread: str) -> list[str]:
@@ -133,6 +136,25 @@ async def test_the_leader_escalates_and_the_owners_yes_runs_the_original_call(
         prefix = "hook:auto-tool-approval:ask+card"
         states = ("pending", "held", "once")
         assert box.calls("write_file") == [f"{prefix}:{state}" for state in states]
+
+
+async def test_the_members_report_tells_held_calls_from_those_the_owner_was_asked(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with tripping(tmp_path, sock_path, monkeypatch) as box:
+        second = [write(tmp_path / "two.txt"), text_turn("carrying on")]
+        box.provider.route("SECOND-GO", second)
+
+        async def member_line() -> str:
+            report = await call_squad(box.app, LEADER, action="members")
+            return report.splitlines()[-1]
+
+        await hold(box)
+        assert "): held #1; last active" in await member_line()
+        await escalate(box.app, LEADER, id=1)
+        assert "): waiting for approval #1; last active" in await member_line()
+        await box.app.dispatcher.handle(Message("web", SYSTEM, MEMBER, "SECOND-GO"))
+        assert "): held #2; waiting for approval #1; last" in await member_line()
 
 
 async def test_only_the_members_own_leader_escalates_and_only_once(

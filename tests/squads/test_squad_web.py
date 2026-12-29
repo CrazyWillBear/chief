@@ -7,17 +7,29 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
+import pytest
 from starlette.applications import Starlette
 
 from chief.adapters.base import SYSTEM, Message
 from chief.approvals import ApprovalBroker
-from chief.squads.seats import Deletion
+from chief.hooks.context import SquadSeat
+from chief.persistence.squads import SquadStore
+from chief.squads.outcomes import Deletion
 from chief.squads.service import SquadService
+from chief.squads.text import CARD_WARNING
+from chief.squads.view import SquadView
 from chief.web.squad_routes import build_squad_routes
 from tests.boot.test_app import web_cockpit
+from tests.boot.test_auto_mode_checks import cockpit, write
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, owner
-from tests.squads.test_squad_daemon import on_web, squad_of_two, state
+from tests.squads.test_squad_cards import cards
+from tests.squads.test_squad_daemon import (
+    assert_owners_mail,
+    on_web,
+    squad_of_two,
+    state,
+)
 from tests.squads.test_squad_tool import answer, next_card, wake
 from tests.squads.test_temporary_daemon import finish, provider_for, reported
 
@@ -52,8 +64,10 @@ async def test_the_list_gives_each_squads_leader_members_and_made_sessions(
         await on_web(app, "/squad add squad-1 b")
         body = (await client.get("/squads")).json()
         assert body["models"] == sorted(body["models"])
+        [crew] = await SquadStore(app.store._factory).all()
         assert body["squads"] == [
             {
+                "key": crew.key,
                 "name": "squad-1",
                 "leader": "web:lead",
                 "members": ["web:a", "web:b"],
@@ -131,6 +145,15 @@ async def test_each_post_makes_its_move(tmp_path: Path, sock_path: Path) -> None
         assert await state(app) == {}
 
 
+async def test_a_squad_can_be_made_with_no_member(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        resp = await client.post("/squads/create", json={"leader": "lead"})
+        assert (resp.status_code, resp.text) == (200, CARD_WARNING)
+        assert await state(app) == {"squad-1": ("web:lead", [])}
+
+
 async def test_a_refused_move_is_a_409_with_the_reason_and_writes_nothing(
     tmp_path: Path, sock_path: Path
 ) -> None:
@@ -189,6 +212,20 @@ async def test_the_page_reads_and_changes_a_chats_proxy(
         assert (await client.get(read)).json()["proxy"] is None
 
 
+async def test_the_page_can_choose_a_primary_that_has_no_session_yet(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await app.store.ensure_session("web:lead", "web")
+        await app.store.delete_session("web:main")
+        [primary, *_] = (await client.get("/proxy?thread=web:lead")).json()["choices"]
+        chosen = {"thread": "web:lead", "proxy": primary}
+        resp = await client.post("/proxy", json=chosen)
+        assert (resp.status_code, resp.text) == (200, "")
+        shown = (await client.get("/proxy?thread=web:lead")).json()
+        assert shown["proxy"] == "web:main"
+
+
 async def test_joining_a_squad_from_the_page_says_that_the_proxy_went(
     tmp_path: Path, sock_path: Path
 ) -> None:
@@ -199,6 +236,7 @@ async def test_joining_a_squad_from_the_page_says_that_the_proxy_went(
         joined = {"leader": "lead", "member": "a"}
         resp = await client.post("/squads/create", json=joined)
         assert resp.text.startswith("a no longer has a proxy")
+        assert resp.text.endswith(f"; {CARD_WARNING}")  # the package is missing
         added = {"squad": "squad-1", "session": "b"}
         resp = await client.post("/squads/add", json=added)
         assert resp.text.startswith("b no longer has a proxy")
@@ -240,6 +278,74 @@ async def test_a_session_added_with_a_model_and_effort_runs_on_them(
         assert provider.samplings[-1].effort == "high"
 
 
+@pytest.mark.parametrize("pin, other", [("off", "on"), ("on", "off")])
+async def test_a_squad_made_on_the_page_keeps_its_setting_through_a_leader_change(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pin: str,
+    other: str,
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("stopped")]
+    async with cockpit(tmp_path, sock_path, monkeypatch, script) as box:
+        ticks = Ticks(box.app)
+        for thread, word in (("web:boss", pin), ("web:next", other)):
+            await box.app.store.ensure_session(thread, "web")
+            await on_web(box.app, f"/auto-mode-this-session {word}", thread)
+        made = {"leader": "boss", "member": "next"}
+        assert (await box.client.post("/squads/create", json=made)).status_code == 200
+        # Before any call the package would have to decide.
+        change = {"squad": "squad-1", "session": "next"}
+        assert (await box.client.post("/squads/leader", json=change)).status_code == 200
+        await ticks.wait("web:next")
+        assert box.target.exists() is (pin == "on")
+        assert len(box.asked) == (pin == "on")
+        assert len(cards(box.app)) == (pin == "off")
+
+
+@pytest.mark.parametrize("pin", ["on", "off"])
+async def test_a_squad_made_on_the_page_warns_when_auto_mode_is_off(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pin: str,
+) -> None:
+    async with cockpit(tmp_path, sock_path, monkeypatch, []) as box:
+        await box.app.store.ensure_session("web:boss", "web")
+        await on_web(box.app, f"/auto-mode-this-session {pin}", "web:boss")
+        made = {"leader": "boss", "member": "next"}
+        reply = await box.client.post("/squads/create", json=made)
+        warning = CARD_WARNING if pin == "off" else ""
+        assert (reply.status_code, reply.text) == (200, warning)
+
+
+@pytest.mark.parametrize("on_page", [True, False])
+async def test_a_squad_the_owner_makes_whose_setting_could_not_be_read_is_off(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, on_page: bool
+) -> None:
+    read = SquadView.seat
+    failed: list[str] = []
+
+    async def seat(view: SquadView, thread_key: str) -> SquadSeat | None:
+        found = await read(view, thread_key)
+        if found and not failed:
+            failed.append(thread_key)
+            raise OSError("disk I/O error")
+        return found
+
+    monkeypatch.setattr(SquadView, "seat", seat)
+    async with cockpit(tmp_path, sock_path, monkeypatch, []) as box:
+        if on_page:
+            made = {"leader": "boss", "member": "next"}
+            reply = await box.client.post("/squads/create", json=made)
+            assert reply.status_code == 200
+        else:
+            await on_web(box.app, "/squad new --members next", "web:boss")
+        assert failed == ["web:boss"]
+        setting = await on_web(box.app, "/auto-mode-this-session", "web:boss")
+        assert setting.startswith("auto mode is manual for squad squad-1")
+
+
 class _KeepsBusyChat:
     """Stands in for the service: the squad goes, but a busy made chat stayed."""
 
@@ -248,8 +354,11 @@ class _KeepsBusyChat:
 
 
 async def test_a_delete_that_keeps_a_busy_chat_says_so_as_a_409() -> None:
+    async def covered(thread_key: str) -> bool:
+        return True
+
     routes = build_squad_routes(
-        cast(SquadService, _KeepsBusyChat()), frozenset(), ApprovalBroker()
+        cast(SquadService, _KeepsBusyChat()), frozenset(), ApprovalBroker(), covered
     )
     transport = httpx.ASGITransport(app=Starlette(routes=routes))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -276,6 +385,7 @@ async def test_the_page_can_add_a_temporary_session_with_its_job(
         await ticks.wait("web:job")
         first = json.dumps(provider.calls[0])
         assert "count the files" in first and "You are temporary" in first
+        await assert_owners_mail(app, "web:job", "count the files")
         await ticks.wait("web:lead")  # it stopped without finishing: the usual notice
         assert "web:job" in (await state(app))["squad-1"][1]
 

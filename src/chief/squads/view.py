@@ -1,92 +1,33 @@
 """What squads mean for everyone else: who may type to, message or wipe whom.
 
-Reads only; the one lock it takes holds squads still while a session is deleted
-or a post is stored.
+Reads only; what must hold squads still is in :mod:`chief.squads.changes`.
 The dispatcher, the message router, the web page and the tools reach it through
 ``SessionManager.squads``.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 
-from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT, DeleteRefusedError
+from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT
 from chief.hooks.context import SquadSeat
 from chief.persistence.finished import Finished
-from chief.persistence.squads import Squad, SquadStore
+from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
+from chief.squads.changes import HeldSquads
+from chief.squads.prompt import prompt_block, worktree_folder
 from chief.squads.proxy_text import proxy_section
-from chief.squads.roster import find, squad_of
+from chief.squads.roster import squad_of
 from chief.squads.task_text import open_section
 from chief.squads.text import (
     CHIEF,
     finished_only,
     inside_only,
-    leader_choices,
     leader_only,
-    prompt_block,
     wipe_refusal,
 )
-from chief.tools.nofollow import real_path
 
 
-class SquadView:
+class SquadView(HeldSquads):
     """Answers questions about the squads as they are stored now."""
-
-    def __init__(
-        self, store: SquadStore, lock: AbstractAsyncContextManager[set[str]]
-    ) -> None:
-        """Bind to the stored squads.
-
-        Args:
-            store: Holds the squads.
-            lock: The lock squad changes hold; it takes the keys of those changed.
-        """
-        self._store = store
-        self._held = lock
-
-    @asynccontextmanager
-    async def deleting(self, thread_key: str) -> AsyncIterator[None]:
-        """Hold squads still while a session is deleted.
-
-        Args:
-            thread_key: The session about to go.
-
-        Raises:
-            DeleteRefusedError: If it leads a squad that still has members.
-        """
-        async with self._held as touched:
-            squad = squad_of(await self._store.all(), thread_key)
-            if squad and squad.leader == thread_key and squad.members:
-                raise DeleteRefusedError(leader_choices(squad))
-            if squad:
-                touched.add(squad.key)
-            yield
-
-    @asynccontextmanager
-    async def holding(self) -> AsyncIterator[list[Squad]]:
-        """Hold squads still, handing out every squad, oldest first."""
-        async with self._held:
-            yield await self._store.all()
-
-    @asynccontextmanager
-    async def changing(self, squad: str) -> AsyncIterator[tuple[list[Squad], Squad]]:
-        """Hold squads still while one of them is changed.
-
-        Args:
-            squad: The name of the squad about to change.
-
-        Yields:
-            Every squad, and that one.
-
-        Raises:
-            SquadError: If there is no such squad.
-        """
-        async with self._held as touched:
-            squads = await self._store.all()
-            found = find(squads, squad)
-            touched.add(found.key)
-            yield squads, found
 
     async def all(self) -> list[Squad]:
         """List every squad, oldest first."""
@@ -143,14 +84,15 @@ class SquadView:
     ) -> str | None:
         """Name the squad a model call by a thread is charged to, if any.
 
-        A member's calls always are. A leader's are only when mail from one of
-        its members, from chief, or from an owner post (sender ``""``) opened the
-        turn, so its ordinary chat with the owner is not charged.
+        A member's calls always are. A leader's are only when mail opened the
+        turn: from one of its members, from chief, from an owner post (sender
+        ``""``), or carrying the squad's key, as news of a member's stop or finish
+        does. So its ordinary chat with the owner is not charged.
 
         Args:
             thread_key: The thread making the call.
-            woken_by: The senders of the mail that opened the turn; empty for a
-                typed turn.
+            woken_by: The senders of the mail that opened the turn and the squad
+                keys it carries; empty for a typed turn.
 
         Returns:
             The squad's key, or None when the call is charged to no squad.
@@ -160,7 +102,7 @@ class SquadView:
             return None
         if thread_key != squad.leader:
             return squad.key
-        if woken_by & {CHIEF, "", *squad.members}:
+        if woken_by & {CHIEF, "", squad.key, *squad.members}:
             return squad.key
         return None
 
@@ -197,7 +139,9 @@ class SquadView:
             thread_key: The thread.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        return SquadSeat(squad.key, squad.name, squad.leader) if squad else None
+        if squad is None:
+            return None
+        return SquadSeat(squad.key, squad.name, squad.leader, squad.origin)
 
     async def worktree(self, thread_key: str) -> Path | None:
         """Find the worktree a member works in.
@@ -212,11 +156,8 @@ class SquadView:
         squad = squad_of(await self._store.all(), thread_key)
         if squad is None or thread_key not in squad.members:
             return None
-        if (made := squad.worktrees.get(thread_key)) is None:
-            return None
-        folder = Path(made.path)
-        # Any member's shell could swap in a link that leads somewhere else.
-        return folder if folder.is_dir() and real_path(folder) == folder else None
+        made = squad.worktrees.get(thread_key)
+        return worktree_folder(made) if made else None
 
     async def view_only(self, thread_key: str) -> str | None:
         """Say why the owner can't type to a thread.

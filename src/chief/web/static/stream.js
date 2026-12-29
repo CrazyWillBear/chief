@@ -66,12 +66,13 @@ function keepUnstored(tk, rows){
 }
 
 function bumpThread(thread, preview){
+  rowChanges++;
   if (preview != null) snippets[thread] = preview;
   const i = state.sessions.findIndex((s) => s.thread === thread);
   if (i < 0){ loadSessions(); return; }            /* unknown thread: refetch */
   const [s] = state.sessions.splice(i, 1);
   s.last = new Date().toISOString(); state.sessions.unshift(s);  /* newest first */
-  if (thread !== state.current) unread.add(thread);
+  if (thread !== state.current || state.page) unread.add(thread);  /* out of sight */
   renderBuffers();
 }
 
@@ -124,8 +125,8 @@ function connect(tk){
     "/events" + (draft ? "" : "?thread=" + encodeURIComponent(tk)));
   src.onopen = () => {
     if (src !== es) return;
-    /* a reconnect may have missed squad and chat changes: refetch the sidebar */
-    if (el("conn").className === "down"){ loadSessions(); refreshPage(); }
+    /* squad and chat changes made before this went to no one: refetch them */
+    loadSessions(); refreshPage();
     setConn("live", "Connected"); lastFrame = Date.now();
     if (draft) return;
     /* the server replays every open card, so one answered meanwhile goes */

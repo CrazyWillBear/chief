@@ -74,6 +74,22 @@ async def test_a_session_changing_its_own_proxy_always_asks_the_owner(
         assert await results(app, WORKER) == ["lead reaches the owner through main"]
 
 
+@pytest.mark.parametrize("through", ["on", MAIN])
+async def test_a_card_can_choose_a_primary_that_has_no_session_yet(
+    tmp_path: Path, sock_path: Path, through: str
+) -> None:
+    provider = FakeProvider([])
+    provider.route("GO", asks("session", proxy=through))
+    async with running(tmp_path, sock_path, provider) as (app, _, _web):
+        await sessions(app, WORKER)
+        await app.store.delete_session(MAIN)
+        asking = turn(app, WORKER, "GO")
+        answer(app, WORKER, f"yes {await next_card(app, WORKER)}")
+        await asking
+        assert await results(app, WORKER) == ["lead reaches the owner through main"]
+        assert await proxies(app) == {WORKER: MAIN}
+
+
 async def test_a_denied_proxy_changes_nothing_and_the_same_one_asks_nothing(
     tmp_path: Path, sock_path: Path
 ) -> None:

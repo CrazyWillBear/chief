@@ -28,7 +28,7 @@ from chief.hooks import (
 from chief.hooks.context import NO_SQUADS, SquadFacts, SquadSeat, TurnResult
 from chief.hooks.loader import load_hooks
 from chief.hooks.posttool import VETO_NOTICE
-from chief.hooks.pretool import covered
+from chief.hooks.pretool import CoversHook, covered, keeps_cards
 from chief.hooks.runner import (
     HOOK_HEADER,
     SESSION_INSTRUCTIONS_INTRO,
@@ -1202,17 +1202,24 @@ async def test_a_package_reads_squads_and_says_which_threads_it_covers(
         assert await covered(registry.covers(), "web:x", 1, log) is False
 
 
+async def crash(thread: str) -> bool:
+    raise RuntimeError("boom")
+
+
+async def hang(thread: str) -> bool:
+    await asyncio.Event().wait()
+    return False
+
+
+async def yes(thread: str) -> bool:
+    return True
+
+
+async def no(thread: str) -> bool:
+    return False
+
+
 async def test_a_covers_hook_that_fails_covers_nothing_and_stops_no_other() -> None:
-    async def crash(thread: str) -> bool:
-        raise RuntimeError("boom")
-
-    async def hang(thread: str) -> bool:
-        await asyncio.Event().wait()
-        return True
-
-    async def yes(thread: str) -> bool:
-        return True
-
     log = logging.getLogger("t")
     registry = HookRegistry()
     assert await covered(registry.covers(), "web:a", 0.01, log) is False
@@ -1221,3 +1228,18 @@ async def test_a_covers_hook_that_fails_covers_nothing_and_stops_no_other() -> N
     assert await covered(registry.covers(), "web:a", 0.01, log) is False
     registry.register_covers("c", yes)
     assert await covered(registry.covers(), "web:a", 0.01, log) is True
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected"),
+    [((), False), ((no,), False), ((no, yes), True), ((crash,), True), ((hang,), True)],
+)
+async def test_a_chat_keeps_its_cards_when_a_package_says_so_or_cannot_say(
+    answers: tuple[CoversHook, ...], expected: bool
+) -> None:
+    registry = HookRegistry()
+    for number, answer in enumerate(answers):
+        PackageHookRegistrar(registry, f"p{number}").keeps_cards(answer)
+    log = logging.getLogger("t")
+    entries = registry.keeps_cards()
+    assert await keeps_cards(entries, "web:a", 0.01, log) is expected

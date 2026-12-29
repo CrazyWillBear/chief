@@ -297,6 +297,21 @@ def test_an_edited_swarm_copy_is_kept_and_reported_once_as_retired(
     assert kept == [("skills/swarm/SKILL.md", None)]
 
 
+def test_a_dropped_core_file_that_is_not_retired_stays(tmp_path: Path) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    _commit(code, "core-skills/dropped/SKILL.md", "shipped\n")
+    (code / "core-skills/dropped/SKILL.md").unlink()
+    _write(home / "skills/dropped/SKILL.md", "shipped\n")
+    kept: list[tuple[str, Path | None]] = []
+
+    seed_instance(code, home, kept=kept)
+
+    assert (home / "skills/dropped/SKILL.md").read_text() == "shipped\n"
+    assert kept == []
+
+
 def test_the_checkout_seeds_the_general_agent() -> None:
     general = AgentRegistry(code_dir() / "core-agents").get("general")
     assert general is not None

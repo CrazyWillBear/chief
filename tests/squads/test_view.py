@@ -4,9 +4,10 @@ import pytest
 
 from chief.agent.squad_link import FINISHED_TEXT
 from chief.persistence.tasks import SquadTask, TaskStore
+from chief.squads.prompt import prompt_block
 from chief.squads.service import SquadService
-from chief.squads.text import SquadError, prompt_block
-from tests.squads.test_service import manager, squads, told, woken
+from chief.squads.text import SquadError
+from tests.squads.test_service import manager, remove, squads, told, woken
 from tests.squads.test_tasks import task_store
 
 __all__ = ["manager", "squads", "task_store", "told", "woken"]  # the service fixtures
@@ -106,7 +107,7 @@ async def test_only_a_member_is_view_only_and_only_while_it_is_one(
         "web:b": "web:lead",
         "web:c": "web:boss",
     }
-    await two.remove("site", "a")
+    await remove(two, "site", "a")
     assert await two.view_only("web:a") is None
 
 
@@ -178,11 +179,22 @@ async def test_a_leader_is_charged_only_for_mail_from_its_members_chief_or_the_o
         assert await two.charged_to("web:lead", frozenset(woken_by)) is None
 
 
+async def test_a_leader_is_charged_for_mail_that_carries_its_own_squads_key(
+    two: SquadService,
+) -> None:
+    [site, other] = [s.key for s in await two.all()]
+    for sender in ("web:a (held call #1)", "web:job"):
+        assert await two.charged_to("web:lead", frozenset({sender, site})) == site
+        assert await two.charged_to("web:lead", frozenset({sender, other})) is None
+        gone = frozenset({sender, "9@2026-01-01T00:00:00"})
+        assert await two.charged_to("web:lead", gone) is None
+
+
 async def test_outsiders_and_removed_members_are_not_charged(
     two: SquadService,
 ) -> None:
     assert await two.charged_to("web:other", frozenset({"chief"})) is None
-    await two.remove("site", "a")
+    await remove(two, "site", "a")
     assert await two.charged_to("web:a", frozenset()) is None
 
 

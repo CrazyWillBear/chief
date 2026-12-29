@@ -18,6 +18,7 @@ from chief.adapters.base import SYSTEM, Message
 from chief.agent.text_owner import REMINDER
 from chief.boot.app import App
 from chief.persistence.squads import SquadStore
+from chief.provider.base import SENDER_KEY
 from chief.socket_client import send_once
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -268,7 +269,64 @@ async def test_a_new_leader_runs_on_its_model_and_hears_about_the_squad(
         assert "from chief]" in first[0]["content"]
         assert "You now lead squad site" in first[0]["content"]
         assert "web:a, web:lead" in first[0]["content"]
+        assert "tasks" not in first[0]["content"]
         assert await state(app) == {"site": ("web:boss", ["web:a", "web:lead"])}
+
+
+async def test_a_new_leader_is_told_the_squads_open_tasks(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("ok")] * 10)
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        ticks = Ticks(app)
+        busy = ["web:lead", "web:a"]
+        app.dispatcher.hold(busy)  # so their task mail starts no turn yet
+        for command in (
+            'tasks site add "draft" --assign a',
+            'tasks site add "dropped"',
+            'tasks site add "ship"',
+            "tasks site edit 2 --status cancelled",
+            "leader site boss",
+        ):
+            await on_web(app, f"/squad {command}", "web:main")
+        await ticks.wait("web:boss")
+        [first] = await mail_in(app, "web:boss")
+        listed = (
+            "Open tasks on this squad's board:\n#1 [todo] draft (a)\n#3 [todo] ship"
+        )
+        assert listed in first["content"]
+        for thread in busy:
+            app.dispatcher.release(thread)
+
+
+async def assert_owners_mail(app: App, thread: str, text: str) -> None:
+    """Check a thread's first message is the owner's own, saved as mail."""
+    [first] = await mail_in(app, thread)
+    assert first[SENDER_KEY] == "owner"
+    [saved] = await app.store.read_mail(thread, "owner", 5)
+    assert saved.sender == "owner"
+    # No untrusted frame: exactly the header, the owner's words and the close.
+    assert first["content"].endswith(
+        f"[message {saved.id} from the owner]\n{text}\n[end message {saved.id}]"
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/session new job --squad site --message count",
+        "/squad add site job --message count",
+    ],
+)
+async def test_a_members_first_message_from_the_owner_is_stored_as_the_owners(
+    tmp_path: Path, sock_path: Path, command: str
+) -> None:
+    provider = FakeProvider([text_turn("counted")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        ticks = Ticks(app)
+        await on_web(app, command)
+        await ticks.wait("web:job")
+        await assert_owners_mail(app, "web:job", "count")
 
 
 async def test_the_prompt_follows_roles_and_members_without_a_wake(

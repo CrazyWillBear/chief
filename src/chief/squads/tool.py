@@ -18,7 +18,7 @@ from chief.squads.proxy_text import proxy_state
 from chief.squads.roster import find, squad_of
 from chief.squads.seats import Seat
 from chief.squads.service import SquadService
-from chief.squads.text import SquadError, repo_text, short_name
+from chief.squads.text import CARD_WARNING, SquadError, repo_text, short_name
 from chief.squads.view import SquadView
 from chief.tools import ToolContext
 
@@ -34,6 +34,7 @@ async def create_led(
     message: str,
     model: str | None,
     effort: str | None,
+    covered: Callable[[str], Awaitable[bool]],
 ) -> str:
     """Create a squad led by a new session, which reaches the owner through this one.
 
@@ -45,9 +46,12 @@ async def create_led(
         message: The new leader's brief.
         model: The new leader's model.
         effort: The new leader's reasoning effort.
+        covered: Tells whether a package decides a thread's calls in place of
+            approval cards.
 
     Returns:
-        What was created, how it reaches the owner, and how the brief went.
+        What was created, how it reaches the owner, how the brief went, and a
+        warning for the owner if auto mode is off.
 
     Raises:
         SquadError: If the squad can't be created.
@@ -59,13 +63,27 @@ async def create_led(
         model=model,
         effort=effort,
         proxy=(context.thread_key, context.channel),
+        origin=context.thread_key,
     )
+    # A package starts a squad on its chat's setting when first asked about it:
+    # ask now, before the owner can change that chat's.
+    warning = card_note(await covered(made.leader))
     speaks = proxy_state(made.leader, await squads.proxy_of(made.leader))
     reply = await send(context.thread_key, made.leader, message)
     return (
         f"created squad {made.name}, led by {short_name(made.leader)}; "
-        f"{speaks}; {reply}"
+        f"{speaks}; {reply}{warning}"
     )
+
+
+def card_note(is_covered: bool) -> str:
+    """End a created squad's result with the warning the caller owes the owner.
+
+    Args:
+        is_covered: Whether a package decides the squad's calls in place of
+            approval cards; then there is nothing to say.
+    """
+    return "" if is_covered else f"\nTell the owner: {CARD_WARNING}"
 
 
 async def introduce(
@@ -195,13 +213,16 @@ async def remove_member(squads: SquadService, squad: Squad, key: str) -> str:
 
     Args:
         squads: The squad service.
-        squad: The squad.
+        squad: The squad as read before the removal was decided on.
         key: The member's thread key.
 
     Returns:
         What happened, saying so when the squad went with its last member.
+
+    Raises:
+        SquadError: If the squad has changed since; nothing is changed then.
     """
-    if await squads.remove(squad.name, key):
+    if await squads.remove(squad, key):
         return (
             f"removed {short_name(key)}; squad {squad.name} had no members "
             "left, so it is deleted"

@@ -73,6 +73,9 @@ class PeerMessageRow(Base):
     created_at: Mapped[float] = mapped_column(Float)
     # None until the message is in the recipient's transcript.
     delivered_at: Mapped[float | None] = mapped_column(Float, default=None)
+    # The key of the squad whose member's stop or finish this tells of, else None.
+    # Nullable so _reconcile_columns adds it.
+    squad_key: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class SquadRow(_Stamped, Base):
@@ -93,6 +96,11 @@ class SquadRow(_Stamped, Base):
     landing: Mapped[str | None] = mapped_column(String, default=None)
     # Dollars the squad's members may spend before it stops; None is no limit.
     limit_usd: Mapped[float | None] = mapped_column(Float, default=None)
+    # The chat or leader whose auto-mode setting the squad was made with.
+    # Kept because the squad's auto mode is settled only after this row is saved. If
+    # chief stops in between, or that read fails, this is all that tells the package
+    # on a later read to start the squad off, not on the default or a changed pin.
+    origin: Mapped[str | None] = mapped_column(String, default=None)
 
 
 class SquadMemberRow(_Stamped, Base):

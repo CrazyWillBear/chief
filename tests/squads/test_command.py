@@ -16,7 +16,7 @@ from chief.squads.command import SquadCommand
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
 from chief.squads.tasks import TaskBoard
-from chief.squads.text import CARD_WARNING
+from chief.squads.text import CARD_WARNING, SquadError
 from tests.fakes import disk_settings
 from tests.squads.test_board import FakeRouter
 from tests.squads.test_service import HANDLE, manager, squads, state, told
@@ -147,11 +147,15 @@ async def test_list_json_is_the_squads_as_data(
             "name": "site",
             "leader": "web:lead",
             "members": ["web:a"],
+            "stopped": False,
             "spent": 0.0,
             "limit": None,
             "uncosted": False,
         }
     ]
+    await run(command, "stop site")
+    [row] = json.loads(await run(command, "list --json"))
+    assert row["stopped"] is True
     peer = json.loads(await run(command, "list --json", sender="peer"))
     assert [squad["name"] for squad in peer] == ["site"]
 
@@ -392,6 +396,55 @@ async def test_joining_as_a_member_says_that_the_proxy_went(
     assert "no longer" not in await run(command, "add site b")
 
 
+async def test_new_names_each_member_that_lost_its_proxy(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await proxy(command, "on", thread="web:a")
+    await proxy(command, "other", thread="web:b")
+    assert await run(command, "new site --members a,b,fresh") == (
+        "squad site created, led by lead; members: a, b, fresh (new session); "
+        "a, b no longer have a proxy: a squad's member reaches the owner through "
+        "its leader"
+    )
+    assert await squads.proxies() == {}
+
+
+async def test_a_refused_member_gives_the_ones_before_it_their_proxies_back(
+    command: SquadCommand, squads: SquadService
+) -> None:
+    await proxy(command, "on", thread="web:a")
+    await proxy(command, "other", thread="web:b")
+    before = await squads.proxies()
+    reply = await run(command, "new site --members a,b,lead")
+    assert reply.startswith("error: lead is already in squad site")
+    assert await state(squads) == {}
+    assert await squads.proxies() == before
+
+
+async def test_a_proxy_that_cannot_be_given_back_hides_neither_error_nor_the_rest(
+    command: SquadCommand,
+    squads: SquadService,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await proxy(command, "other", thread="web:a")
+    await proxy(command, "on", thread="web:b")
+    set_proxy = squads.set_proxy
+
+    async def only_b(
+        who: str, through: str, channel: str | None = None
+    ) -> tuple[str, str | None]:
+        if who == "web:a":
+            raise SquadError("there is no session called 'web:other'")
+        return await set_proxy(who, through, channel)
+
+    monkeypatch.setattr(squads, "set_proxy", only_b)
+    reply = await run(command, "new site --members a,b,lead")
+    assert reply.startswith("error: lead is already in squad site")
+    assert await squads.proxies() == {"web:b": "web:main"}
+    assert "web:a" in caplog.text and "no session called" in caplog.text
+
+
 async def test_the_owner_runs_the_task_board(command: SquadCommand, site: None) -> None:
     assert await run(command, "tasks site") == "no tasks"
     draft = 'tasks site add "draft" --desc "a first pass" --assign a'
@@ -539,7 +592,7 @@ async def test_add_can_make_a_temporary_session_and_start_it_on_its_job(
     assert reply == "job joined squad site (new session)"
     [site] = await squads.all()
     assert site.temporary == {"web:job"}
-    assert told == [("web", "web:job", "count the files")]
+    assert told == [("from the owner", "web:job", "count the files")]
 
 
 async def test_a_temporary_session_must_be_new_and_have_a_job(

@@ -13,11 +13,12 @@ from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
 from chief.squads.creation import SquadCreation
+from chief.squads.outcomes import Deletion, LeaderChange
 from chief.squads.roster import check_free, find, free_name, key_in, made_by
-from chief.squads.seats import WEB_CHANNEL, Deletion, LeaderChange, Seat, Seats
+from chief.squads.seats import Seat, Seats
+from chief.squads.task_text import open_section
 from chief.squads.text import (
     SquadError,
-    SquadFullError,
     leader_choices,
     short_name,
     summary,
@@ -37,6 +38,7 @@ class SquadService(SquadCreation):
         primary: str,
         model_aliases: frozenset[str],
         tell: Tell,
+        tell_as_owner: Callable[[str, str], Awaitable[None]],
         tell_owner: Callable[[str], Awaitable[None]],
         on_change: Callable[[set[str]], Awaitable[None]],
         wake: Wake,
@@ -51,7 +53,8 @@ class SquadService(SquadCreation):
             primary: The owner's primary thread, which may lead but not join;
                 the default proxy.
             model_aliases: Model aliases a created session may use.
-            tell: Delivers chief's own mail: a new session's first message.
+            tell: Delivers chief's own mail: what a new leader now leads.
+            tell_as_owner: Delivers the owner's own words to a member's thread.
             tell_owner: Tells the owner that sessions lost their proxy.
             wake: Runs the held input of a session leaving a stopped squad.
             on_change: Called after each change is stored, with the lock free and
@@ -72,67 +75,25 @@ class SquadService(SquadCreation):
         )
         super().__init__(store, self._lock, manager, seats, primary, tell_owner)
         self._tell = tell
+        self._tell_as_owner = tell_as_owner
         self._primary = primary
         self._worktrees = worktrees
 
-    async def add(
-        self,
-        squad: str,
-        who: str,
-        *,
-        model: str | None = None,
-        effort: str | None = None,
-        limit: int | None = None,
-        temporary: bool = False,
-    ) -> Seat:
-        """Add a session to a squad, creating it if it doesn't exist.
-
-        Args:
-            squad: The squad's name.
-            who: The session's name or thread key.
-            model: A created session's model.
-            effort: A created session's reasoning effort.
-            limit: Most members the squad may have; None means no limit.
-            temporary: Whether it does one job, then finishes; it must be new.
-
-        Returns:
-            The session that joined.
-
-        Raises:
-            SquadFullError: If the squad already has ``limit`` members.
-            SquadError: If there is no such squad or the session can't join.
-        """
-        async with self.changing(squad) as (squads, found):
-            seat = await self._seats.joining(squads, who, model, effort)
-            if limit is not None and len(found.members) >= limit:
-                raise SquadFullError(
-                    f"squad {found.name} is full: it has {limit} members"
-                )
-            if temporary and not seat.created:
-                raise SquadError(
-                    f"{short_name(seat.thread_key)} already exists; only a new "
-                    "session can be temporary"
-                )
-            await self._seats.fill(seat, model, effort)
-            await self._store.add_member(
-                found.id, seat.thread_key, seat.made, temporary
-            )
-            return seat
-
-    async def remove(self, squad: str, who: str) -> bool:
+    async def remove(self, approved: Squad, who: str) -> bool:
         """Take a session out of a squad; the session itself stays.
 
         Args:
-            squad: The squad's name.
+            approved: The squad as read before the removal was decided on.
             who: The session's name or thread key.
 
         Returns:
             Whether that deleted the squad, as it left no members.
 
         Raises:
-            SquadError: If it isn't in the squad, or leads one with members.
+            SquadError: If it isn't in the squad, or leads one with members, or
+                the squad is not as approved.
         """
-        async with self.changing(squad) as (_, found):
+        async with self.changing(approved.name, approved) as (_, found):
             key = key_in(found, who)
             if key == found.leader and found.members:
                 raise SquadError(
@@ -169,7 +130,7 @@ class SquadService(SquadCreation):
         Args:
             squad: The squad's name.
             path: A folder in the repo; None keeps the one it has.
-            landing: The note; None keeps the one it has.
+            landing: The note; None keeps the one it has, and an empty one clears it.
 
         Returns:
             The squad, once each session's worktree is made or has failed.
@@ -182,7 +143,7 @@ class SquadService(SquadCreation):
         async with self.changing(squad) as (_, found):
             if (repo := checked or found.repo) is None:
                 raise SquadError(f"squad {found.name} has no repo; give its path")
-            note = landing_note(landing) if landing else found.landing
+            note = found.landing if landing is None else landing_note(landing) or None
             await self._store.set_repo(found.id, repo, note)
             if checked:
                 self._worktrees.retry(found.key)
@@ -236,11 +197,19 @@ class SquadService(SquadCreation):
             made = found.members.get(key, seat.made)
             await self._store.set_leader(found, key, made, demote=stays)
             changed = find(await self._store.all(), found.name)
-        await self._tell(seat.channel, key, summary(changed, old))
+        # Read after the change, whose sweep unassigns whoever left.
+        board = {task.number: task for task in await self.tasks(changed)}
+        text = summary(changed, old, open_section(changed, key, board))
+        await self._tell(seat.channel, key, text)
         return LeaderChange(seat, old, stays)
 
     async def delete(
-        self, squad: str, *, sessions: bool = False, keep: str | None = None
+        self,
+        squad: str,
+        *,
+        sessions: bool = False,
+        keep: str | None = None,
+        approved: Squad | None = None,
     ) -> Deletion:
         """Delete a squad; its sessions stay unless asked otherwise.
 
@@ -248,15 +217,16 @@ class SquadService(SquadCreation):
             squad: The squad's name.
             sessions: Also delete the sessions in it that were created for it.
             keep: A session to leave alone even if it was created for the squad.
+            approved: The squad as the owner's card showed it, if there was one.
 
         Returns:
             Which sessions went, and which could not be deleted.
 
         Raises:
-            SquadError: If there is no such squad, or a session to delete is
-                mid-turn; nothing is deleted then.
+            SquadError: If there is no such squad, it is not as approved, or a
+                session to delete is mid-turn; nothing is deleted then.
         """
-        async with self.changing(squad) as (_, found):
+        async with self.changing(squad, approved) as (_, found):
             made = [key for key in made_by(found) if sessions and key != keep]
             if busy := [short_name(key) for key in made if self._seats.busy(key)]:
                 raise SquadError(
@@ -272,8 +242,13 @@ class SquadService(SquadCreation):
         return result
 
     async def brief(self, thread_key: str, text: str) -> None:
-        """Start a new member on ``text``, sent as chief's mail: it takes no typing."""
-        await self._tell(WEB_CHANNEL, thread_key, text)
+        """Start a member on the owner's own words; never call it with anyone else's.
+
+        Args:
+            thread_key: The member, which takes no typing, so they go as mail.
+            text: The owner's words.
+        """
+        await self._tell_as_owner(thread_key, text)
 
     def check_leader(self, thread_key: str, channel: str) -> None:
         """Refuse a thread that can't lead a squad.

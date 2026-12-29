@@ -1,13 +1,19 @@
 """Squad git on a real repo, through the real sandbox."""
 
+import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
+from chief.gitrun import GitClosedError
 from chief.persistence.worktrees import Worktree
 from chief.squads import repo_git
 from chief.squads.repo_git import GitTimeoutError, RepoGit
@@ -76,6 +82,24 @@ def commit(folder: Path, name: str = "new.txt") -> None:
     (folder / name).write_text("x\n")
     git(folder, "add", ".")
     git(folder, "commit", "-qm", name)
+
+
+def act_before(
+    boxed: RepoGit,
+    monkeypatch: pytest.MonkeyPatch,
+    acts: dict[str, Callable[[], object]],
+) -> list[str]:
+    """Do something just before git runs a command, once; list what git runs."""
+    run, ran = boxed._out, []
+
+    def out(folder: Path, *args: str) -> str:
+        ran.append(" ".join(args))
+        if act := acts.pop(" ".join(args[:2]), None):
+            act()
+        return run(folder, *args)
+
+    monkeypatch.setattr(boxed, "_out", out)
+    return ran
 
 
 def test_a_repo_cannot_reach_past_the_walls(tmp_path: Path, repo: Path) -> None:
@@ -200,6 +224,7 @@ def test_a_failed_checkout_leaves_nothing_behind(
         boxed.add(repo, tmp_path / "w" / "a", BRANCH)
     assert not (tmp_path / "w" / "a").exists()
     assert not boxed.has_branch(repo, BRANCH)
+    assert git(repo, "worktree", "list").count("\n") == 0
 
 
 def test_a_checkout_that_hangs_leaves_nothing_behind(
@@ -217,6 +242,275 @@ def test_a_checkout_that_hangs_leaves_nothing_behind(
     assert git(repo, "worktree", "list").count("\n") == 0
 
 
+def test_a_remake_leaves_a_folder_that_came_back(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    commit(folder)
+    shutil.rmtree(folder)
+    git(repo, "worktree", "add", "-qf", str(folder), BRANCH)  # its session was faster
+    (folder / "draft.txt").write_text("mine\n")
+    before = git(repo, "worktree", "list"), git(repo, "rev-parse", BRANCH)
+    boxed.remake(tree)
+    assert (folder / "draft.txt").read_text() == "mine\n"
+    assert (git(repo, "worktree", "list"), git(repo, "rev-parse", BRANCH)) == before
+
+
+@pytest.mark.parametrize("branch", ["there", "gone", "back"])
+def test_a_remake_never_deletes_a_folder_restored_meanwhile(
+    repo: Path,
+    boxed: RepoGit,
+    tree: Worktree,
+    monkeypatch: pytest.MonkeyPatch,
+    branch: str,
+) -> None:
+    folder = Path(tree.path)
+    (folder / "draft.txt").write_text("mine\n")
+    away = folder.rename(folder.with_name("a.bak"))
+    acts: dict[str, Callable[[], object]] = {
+        "worktree list": lambda: away.rename(folder)
+    }
+    if branch != "there":
+        git(repo, "update-ref", "-d", f"refs/heads/{BRANCH}")
+    if branch == "back":
+        acts["branch --no-track"] = lambda: git(repo, "branch", BRANCH)
+    ran = act_before(boxed, monkeypatch, acts)
+    with pytest.raises(SquadError):
+        boxed.remake(tree)
+    assert acts == {}
+    assert (folder / "draft.txt").exists(), "the restored folder was deleted"
+    assert not [args for args in ran if "--force" in args]
+
+
+def test_a_remake_replaces_a_locked_record_without_removing_anything(
+    repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(tree.path)
+    commit(folder)
+    tip = git(folder, "rev-parse", "HEAD")
+    git(repo, "worktree", "lock", str(folder))
+    shutil.rmtree(folder)
+    ran = act_before(boxed, monkeypatch, {})
+    boxed.remake(tree)
+    assert git(folder, "rev-parse", "HEAD") == git(repo, "rev-parse", BRANCH) == tip
+    assert git(folder, "branch", "--show-current") == BRANCH
+    assert not [args for args in ran if args.startswith("worktree remove")]
+
+
+@pytest.mark.parametrize("moment", ["worktree list", "worktree add"])
+def test_a_remake_leaves_a_clean_folder_restored_meanwhile(
+    repo: Path,
+    boxed: RepoGit,
+    tree: Worktree,
+    monkeypatch: pytest.MonkeyPatch,
+    moment: str,
+) -> None:
+    folder = Path(tree.path)
+    (folder / ".gitignore").write_text(".env\n")
+    commit(folder)
+    (folder / ".env").write_text("mine\n")
+    assert git(folder, "status", "--short") == ""  # git would remove it unforced
+    before = git(repo, "worktree", "list")
+    away = folder.rename(folder.with_name("a.bak"))
+    acts: dict[str, Callable[[], object]] = {moment: lambda: away.rename(folder)}
+    act_before(boxed, monkeypatch, acts)
+    with pytest.raises(SquadError, match="already exists"):
+        boxed.remake(tree)
+    assert acts == {}
+    assert (folder / ".env").read_text() == "mine\n"
+    assert git(repo, "worktree", "list") == before
+
+
+def test_a_remake_refuses_a_branch_checked_out_elsewhere(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    git(folder, "checkout", "-q", "--detach")
+    shutil.rmtree(folder)
+    git(repo, "checkout", "-q", BRANCH)
+    before = git(repo, "worktree", "list")
+    with pytest.raises(SquadError) as refused:
+        boxed.remake(tree)
+    assert git(repo, "worktree", "list") == before
+    assert str(refused.value) == (
+        f"{BRANCH} is checked out in {repo}; switch to another branch there first"
+    )
+    assert not folder.exists()
+
+
+def test_closing_git_never_deletes_a_folder_restored_meanwhile(
+    repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(tree.path)
+    (folder / "draft.txt").write_text("mine\n")
+    away = folder.rename(folder.with_name("a.bak"))
+    git(repo, "update-ref", "-d", f"refs/heads/{BRANCH}")
+    act_before(
+        boxed,
+        monkeypatch,
+        {
+            "worktree list": lambda: away.rename(folder),
+            "branch --no-track": boxed.close,
+        },
+    )
+    with pytest.raises(GitClosedError):
+        boxed.remake(tree)
+    assert (folder / "draft.txt").exists(), "the restored folder was deleted"
+
+
+def test_a_remake_keeps_detached_commits_that_are_on_no_branch(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    git(folder, "checkout", "-q", "--detach")
+    commit(folder)
+    tip = git(folder, "rev-parse", "HEAD")
+    shutil.rmtree(folder)
+    before = git(repo, "worktree", "list")
+    with pytest.raises(SquadError) as refused:
+        boxed.remake(tree)
+    assert str(refused.value) == (
+        f"{folder} had commits on no branch, up to {tip}; "
+        "put a branch on that commit first"
+    )
+    assert git(repo, "worktree", "list") == before and tip[:7] in before
+    assert not folder.exists() and boxed.has_branch(repo, BRANCH)
+    git(repo, "branch", "saved", tip)  # what the error asks for
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+
+
+def stop_a_rebase(repo: Path, folder: Path, backend: str) -> str:
+    """Leave a rebase stopped on a conflict; name the commit with the edits in it."""
+    (folder / "g.txt").write_text("one\n")
+    commit(folder)
+    (repo / "new.txt").write_text("other\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "other")
+    (folder / "g.txt").write_text("mine\n")
+    with pytest.raises(subprocess.CalledProcessError):
+        git(folder, "rebase", backend, "--autostash", "main")
+    assert (folder / "g.txt").read_text() == "one\n"
+    kind = backend.removeprefix("--")
+    record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
+    assert (record / f"rebase-{kind}" / "autostash").exists()
+    return f"worktrees/{record.name}/rebase-{kind}/autostash"
+
+
+@pytest.mark.parametrize("backend", ["--merge", "--apply"])
+@pytest.mark.parametrize("relative", [False, True])
+def test_a_remake_keeps_the_changes_a_stopped_rebase_stashed(
+    repo: Path, boxed: RepoGit, tree: Worktree, backend: str, relative: bool
+) -> None:
+    folder = Path(tree.path)
+    stash = stop_a_rebase(repo, folder, backend)
+    if relative:  # as worktree.useRelativePaths has it
+        record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
+        path = os.path.relpath(folder / ".git", record)
+        (record / "gitdir").write_text(f"{path}\n")
+    shutil.rmtree(folder)
+    before = git(repo, "worktree", "list", "--porcelain")
+    tips = git(repo, "for-each-ref")
+    with pytest.raises(SquadError) as refused:
+        boxed.remake(tree)
+    assert str(refused.value) == (
+        f"{folder} was in the middle of a rebase, with uncommitted changes "
+        f"stashed as {stash}; put a branch on that commit first"
+    )
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    assert git(repo, "for-each-ref") == tips
+    assert not folder.exists()
+    git(repo, "branch", "saved", stash)  # what the error asks for
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+    git(folder, "stash", "apply", "saved")
+    assert (folder / "g.txt").read_text() == "mine\n"
+
+
+def test_a_remake_ignores_a_stopped_rebase_in_another_worktree(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    other = folder.with_name("b")
+    boxed.add(repo, other, "squad/site/b")
+    stash = stop_a_rebase(repo, other, "--merge")
+    shutil.rmtree(folder)
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+    assert git(repo, "rev-parse", "--verify", stash)
+
+
+@pytest.mark.parametrize("on_its_branch", [False, True])
+def test_a_remake_goes_on_when_a_detached_head_holds_nothing_new(
+    repo: Path, boxed: RepoGit, tree: Worktree, on_its_branch: bool
+) -> None:
+    folder = Path(tree.path)
+    if on_its_branch:  # and on no other
+        commit(folder)
+    git(folder, "checkout", "-q", "--detach")
+    shutil.rmtree(folder)
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+    assert (folder / "new.txt").exists() == on_its_branch
+
+
+@pytest.mark.parametrize("head_written", [True, False])
+def test_a_remake_gets_past_the_record_a_killed_one_left(
+    repo: Path, boxed: RepoGit, tree: Worktree, head_written: bool
+) -> None:
+    folder = Path(tree.path)
+    commit(folder)
+    record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
+    shutil.rmtree(folder)
+    (record / "locked").write_text("initializing")
+    (record / "index.lock").touch()
+    if not head_written:  # git fills in zeros until it knows the branch
+        (record / "HEAD").write_text("0" * 40 + "\n")
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+    assert (folder / "new.txt").exists() and git(folder, "status", "--short") == ""
+
+
+@pytest.mark.parametrize("branch_gone", [False, True])
+def test_closing_git_during_a_remake_leaves_no_folder(
+    tmp_path: Path, repo: Path, boxed: RepoGit, tree: Worktree, branch_gone: bool
+) -> None:
+    folder, began = Path(tree.path), tmp_path / "began"
+    shutil.rmtree(folder)
+    if branch_gone:
+        git(repo, "update-ref", "-d", f"refs/heads/{BRANCH}")
+    (repo / ".git" / "info" / "attributes").write_text("*.txt filter=slow\n")
+    git(repo, "config", "filter.slow.smudge", f"touch {began}; sleep 1000")
+    with ThreadPoolExecutor() as pool:
+        remaking = pool.submit(boxed.remake, tree)
+        deadline = time.monotonic() + 20
+        while not began.exists():
+            assert time.monotonic() < deadline and not remaking.done()
+            time.sleep(0.02)
+        assert folder.exists()
+        boxed.close()
+        assert isinstance(remaking.exception(timeout=10), GitClosedError)
+    assert not folder.exists()
+    git(repo, "config", "--unset", "filter.slow.smudge")
+    sandboxed_git(tmp_path).remake(tree)  # as the next start of chief would
+    assert git(folder, "branch", "--show-current") == BRANCH
+
+
+def test_a_remake_that_hangs_leaves_only_the_branch(
+    repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(tree.path)
+    commit(folder)
+    shutil.rmtree(folder)
+    monkeypatch.setattr(repo_git, "_TIMEOUT_SECONDS", 3.0)
+    (repo / ".git" / "info" / "attributes").write_text("*.txt filter=slow\n")
+    git(repo, "config", "filter.slow.smudge", "sleep 1000")
+    with pytest.raises(GitTimeoutError):
+        boxed.remake(tree)
+    assert not folder.exists()
+    assert "new.txt" in git(repo, "ls-tree", "--name-only", BRANCH)
+
+
 def test_a_filter_that_floods_is_cut_off(
     tmp_path: Path, repo: Path, boxed: RepoGit, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -232,6 +526,30 @@ def test_a_filter_that_floods_is_cut_off(
     assert not boxed.has_branch(repo, BRANCH)
 
 
+@pytest.mark.parametrize("code", [-9, 137])
+def test_a_git_killed_from_outside_counts_as_killed(
+    repo: Path, boxed: RepoGit, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    done = subprocess.CompletedProcess(["git"], code, "", "")
+    monkeypatch.setattr(repo_git, "run_git", lambda *args, **kwargs: done)
+    with pytest.raises(SquadError, match=f"exit code {code}") as failed:
+        boxed.dirty(repo)
+    assert failed.type is repo_git._GitKilledError
+
+
+def test_a_worktree_is_made_whatever_bytes_the_last_subject_holds(
+    tmp_path: Path, repo: Path, boxed: RepoGit
+) -> None:
+    # By hand, as "git commit" turns what is not UTF-8 into it.
+    raw = tmp_path / "commit"
+    old = git(repo, "cat-file", "commit", "HEAD").encode()
+    raw.write_bytes(old.replace(b"\n\none", b"\n\ncaf\xe9\n"))
+    tip = git(repo, "hash-object", "-t", "commit", "-w", str(raw))
+    git(repo, "update-ref", "HEAD", tip)
+    boxed.add(repo, tmp_path / "w" / "a", BRANCH)
+    assert git(tmp_path / "w" / "a", "branch", "--show-current") == BRANCH
+
+
 def test_a_failed_add_leaves_a_folder_it_did_not_make(
     tmp_path: Path, repo: Path, boxed: RepoGit
 ) -> None:
@@ -241,3 +559,18 @@ def test_a_failed_add_leaves_a_folder_it_did_not_make(
         boxed.add(repo, taken, BRANCH)
     assert (taken / "f.txt").exists()
     assert not boxed.has_branch(repo, BRANCH)
+
+
+def test_an_add_that_git_refuses_deletes_no_worktree_there(
+    repo: Path, boxed: RepoGit, tree: Worktree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(tree.path)
+    (folder / "draft.txt").write_text("mine\n")
+    away = folder.rename(folder.with_name("a.bak"))
+    # As late as it can come back: only git itself still looks.
+    ran = act_before(boxed, monkeypatch, {"worktree add": lambda: away.rename(folder)})
+    with pytest.raises(SquadError, match="already exists"):
+        boxed.add(repo, folder, "squad/site/b")
+    assert (folder / "draft.txt").exists(), "the restored folder was deleted"
+    assert not [args for args in ran if "--force" in args]
+    assert not boxed.has_branch(repo, "squad/site/b")

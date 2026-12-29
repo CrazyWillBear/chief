@@ -37,6 +37,7 @@ class Squad:
             to who is in the squad.
         limit_usd: Dollars its members may spend before it stops; None for none.
         temporary: The members that do one job, then finish.
+        origin: The chat or leader whose auto-mode setting the squad was made with.
     """
 
     id: int
@@ -51,6 +52,7 @@ class Squad:
     worktrees: dict[str, Worktree] = field(default_factory=dict, compare=False)
     limit_usd: float | None = None
     temporary: set[str] = field(default_factory=set)
+    origin: str | None = None
 
 
 def _squad(row: SquadRow) -> Squad:
@@ -66,6 +68,7 @@ def _squad(row: SquadRow) -> Squad:
         repo=row.repo,
         landing=row.landing,
         limit_usd=row.limit_usd,
+        origin=row.origin,
     )
 
 
@@ -122,7 +125,12 @@ class SquadStore(SquadSettings):
         return list(squads.values())
 
     async def insert(
-        self, name: str, leader: str, made: bool, member: tuple[str, bool] | None = None
+        self,
+        name: str,
+        leader: str,
+        made: bool,
+        member: tuple[str, bool] | None = None,
+        origin: str | None = None,
     ) -> Squad:
         """Create a squad, and optionally put one session in it, in one commit.
 
@@ -132,13 +140,14 @@ class SquadStore(SquadSettings):
             made: Whether the leader's session was created for it.
             member: A session to join it, as (thread key, whether it was made
                 for the squad).
+            origin: The chat or leader whose auto-mode setting it is made with.
 
         Returns:
             The new squad.
         """
         members: dict[str, bool] = {}
         async with self._factory() as db:
-            row = SquadRow(name=name, leader=leader, leader_made=made)
+            row = SquadRow(name=name, leader=leader, leader_made=made, origin=origin)
             db.add(row)
             await db.flush()  # gives the row its id
             await take_seat(db, row.id, leader)

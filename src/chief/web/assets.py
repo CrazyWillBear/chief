@@ -24,7 +24,9 @@ SCRIPT_PARTS = (
     "tools_pure.js",
     "tools.js",  # expandable steps and approval cards
     "squad_page_pure.js",  # the squad page's task references and task edits
-    "squad_page.js",  # the squad page: one squad's members, board, tasks and settings
+    "squad_page.js",  # the squad page: one squad's members, settings and refreshes
+    "squad_page_tasks.js",  # its task columns and task dialog
+    "squad_page_board.js",  # its posts, and the "#N" links to tasks
     "markdown.js",  # the markdown renderer
 )
 

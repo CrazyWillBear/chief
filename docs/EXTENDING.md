@@ -361,7 +361,8 @@ owner — strangers never get past the dispatcher.
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
 `budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.
 `squads` holds two reads: `await squads.seat(thread_key)` gives the thread's
-`SquadSeat` (`key`, stable for the squad's life; `name`; `leader`) or None, and
+`SquadSeat` (`key`, stable for the squad's life; `name`; `leader`; `origin`, the
+chat or leader whose auto-mode setting the squad was made with) or None, and
 `await squads.instructions(thread_key, limit)` the last `lead` messages the thread
 has read, oldest first, from the saved messages, so a compaction loses none.
 
@@ -440,8 +441,16 @@ Rules that matter:
   and is the only trustworthy authorship signal. `auto-tool-approval` is the
   worked example.
 - A `covers` hook, `(thread_key) -> bool`, says whether your `pre_tool` hook
-  decides that thread's calls right now. Core asks it only to warn the owner that a
-  new squad will raise more cards; a raise or timeout counts as False.
+  decides that thread's calls right now. Core asks it of a new squad's leader: to warn
+  the owner that the squad will raise more cards, and as soon as the squad is made,
+  so a setting taken from its `origin` is the one of that moment. A raise or
+  timeout counts as False.
+- A `keeps_cards` hook, `(thread_key) -> bool`, says whether the owner turned your
+  `pre_tool` hook off for that very thread, not by a default. Core then asks the
+  owner before an agent adds that chat to its squad, whose setting would replace
+  the chat's own. It is asked while squad changes wait, so keep it a cheap read. A
+  raise or timeout counts as True, so the owner is asked; with no such hook
+  installed nobody is.
 - A `scope` hook, `(call, context) -> str | None`, says what "always" covers for
   a tool that `gate.always_scope` maps to `{hook: <your package>}`: a browser
   package answers `site=<host>` for its click tool. One per package. A raise,

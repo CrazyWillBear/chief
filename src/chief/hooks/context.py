@@ -57,11 +57,13 @@ class SquadSeat:
             new leader: what a package stores a squad's setting under.
         name: Its name now.
         leader: The leading thread's key now.
+        origin: The chat or leader whose auto-mode setting the squad was made with.
     """
 
     key: str
     name: str
     leader: str
+    origin: str | None = None
 
 
 async def _no_seat(thread_key: str) -> SquadSeat | None:

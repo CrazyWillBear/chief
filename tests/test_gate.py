@@ -1164,6 +1164,7 @@ class _Net:
         self.questions: list[str] = []
         self.promoted: list[str] = []
         self.settled: list[Outcome] = []
+        self.notices: list[str] = []
         self._audit = tmp_path / "audit.jsonl"
         registry = ToolRegistry()
 
@@ -1187,6 +1188,7 @@ class _Net:
             notice: str,
         ) -> Parked:
             self.questions.append(question(1))
+            self.notices.append(notice)
             self.settled.append(await settle(1, Answer(answer)))
             return Parked(1, held=False)
 
@@ -1262,6 +1264,17 @@ async def test_the_judge_asking_for_network_raises_a_card(tmp_path: Path) -> Non
     net = _Net(tmp_path, pre_tool=sequence_decider(Verdict.ASK))
     assert await net.gate.dispatch(_SHELL) == pending_text(1)
     assert net.outcomes()[-1] == "network:hook:auto:ask+card:once"
+
+
+async def test_a_leader_is_told_a_held_call_asks_for_network(tmp_path: Path) -> None:
+    net = _Net(tmp_path, pre_tool=sequence_decider(Verdict.ASK))
+    await net.gate.dispatch(_SHELL)
+    assert net.notices == [held_notice(_SHELL, "", network="/w")]
+    offline = _Net(
+        tmp_path, approved=frozenset(), pre_tool=sequence_decider(Verdict.ASK)
+    )
+    await offline.gate.dispatch(_SHELL)
+    assert offline.notices == [held_notice(_SHELL, "")]
 
 
 async def test_star_approval_still_cards_for_network(tmp_path: Path) -> None:

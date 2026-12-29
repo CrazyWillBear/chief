@@ -2,7 +2,8 @@ const el = (id) => document.getElementById(id);
 const log = el("log"), scroller = el("scroll"), input = el("input"),
   pop = el("complete");
 const state = {current: null, sessions: [], squads: [], models: [], finished: [],
-  commands: [], page: null,  /* the squad whose page is open in place of the chat */
+  commands: [],
+  page: null, pageKey: null,  /* the squad whose page is open in place of the chat */
   matches: [], sel: -1};
 const unread = new Set();
 const snippets = {};  /* thread -> last reply preview, shown in the sidebar */
@@ -79,9 +80,14 @@ function renderHeader(){
 el("to-leader").onclick = () => switchTo(sessionOf(state.current).leader);
 
 function switchTo(tk){
+  const open = tk === state.current;
+  /* not for the page's own first chat: the owner may have the drawer open already */
+  if (state.current) closeDrawer();
   closePage();
   state.current = tk; unread.delete(tk);
-  renderHeader(); renderBuffers(); closeDrawer(); openThread(tk);
+  renderHeader(); renderBuffers();
+  /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
+  if (open) toBottom(); else openThread(tk);
   if (!sessionOf(tk)?.draft) loadPolicy(tk);
   if (!input.disabled) input.focus();
 }

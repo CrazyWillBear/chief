@@ -120,8 +120,9 @@ class CardFlow:
             # Unscreened here: the turn loop screens what a call returns.
             return await self._approved(carded, answer)
         # Only a call a hook stopped: the rest always need the owner.
-        stopped = carded.via is not None
-        notice = held_notice(carded.call, carded.reason) if stopped else ""
+        notice = ""
+        if carded.via is not None:
+            notice = held_notice(carded.call, carded.reason, carded.network)
         return await self._parked(self.park, carded, notice)
 
     async def _parked(self, park: ParkApproval, carded: Carded, notice: str) -> str:

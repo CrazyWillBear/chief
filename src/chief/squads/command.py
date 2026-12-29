@@ -4,16 +4,16 @@ from collections.abc import Awaitable, Callable
 
 from chief.adapters.base import OWNER, Message
 from chief.squads.board import Board
+from chief.squads.new_command import created_note, new_command
 from chief.squads.proxy_text import direct_note, proxy_state
 from chief.squads.roster import find
-from chief.squads.seats import LEADER_CHANNELS
 from chief.squads.service import SquadService
 from chief.squads.spend_command import limit_command, list_command
 from chief.squads.stopping import SquadStops
 from chief.squads.task_command import USAGE, tasks_command
 from chief.squads.tasks import TaskBoard
 from chief.squads.temporary import add_for_owner
-from chief.squads.text import CARD_WARNING, SquadError, repo_text, short_name
+from chief.squads.text import SquadError, repo_text, short_name
 from chief.verbs import Parsed, UsageError, Verb, run_verb, split_words
 
 _SEED = {"model": True, "effort": True}
@@ -26,18 +26,6 @@ _TASK_FLAGS = {
     "status": True,
     "result": True,
 }
-
-
-def _created(created: bool) -> str:
-    return " (new session)" if created else ""
-
-
-def _members(text: str) -> list[str]:
-    """Split ``--members`` on commas, dropping blanks."""
-    members = [who.strip() for who in text.split(",") if who.strip()]
-    if not members:
-        raise SquadError("--members needs a value")
-    return members
 
 
 class SquadCommand:
@@ -175,38 +163,7 @@ class SquadCommand:
         return await list_command(squads, self._stops, "json" in parsed.switches)
 
     async def _new(self, parsed: Parsed, message: Message) -> str:
-        name = parsed.words[0] if parsed.words else None
-        model, effort = parsed.values.get("model"), parsed.values.get("effort")
-        members = _members(text) if (text := parsed.values.get("members")) else []
-        channel = None
-        if (leader := parsed.values.get("leader")) is None:
-            if message.channel not in LEADER_CHANNELS:
-                raise SquadError(
-                    "this chat can't lead a squad; name a leader with --leader"
-                )
-            leader, channel = message.thread_key, message.channel
-        squad = await self._squads.create(
-            name, leader, channel=channel, model=model, effort=effort
-        )
-        seats = []
-        try:
-            for who in members:
-                seats.append(await self._squads.add(squad.name, who))
-        except SquadError:  # a bad member: undo the squad and the sessions it made
-            await self._squads.delete(squad.name, sessions=True)
-            raise
-        reply = (
-            f"squad {squad.name} created, led by {short_name(squad.leader)}"
-            f"{_created(squad.leader_made)}"
-        )
-        if seats:
-            joined = ", ".join(
-                short_name(seat.thread_key) + _created(seat.created) for seat in seats
-            )
-            reply += f"; members: {joined}"
-        if not await self._covered(squad.leader):
-            reply += f"\n{CARD_WARNING}"
-        return reply
+        return await new_command(self._squads, self._covered, parsed, message)
 
     async def _add(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
@@ -220,11 +177,12 @@ class SquadCommand:
             message=parsed.values.get("message", ""),
         )
         name = short_name(seat.thread_key)
-        return f"{name} joined squad {squad}{_created(seat.created)}{note}"
+        return f"{name} joined squad {squad}{created_note(seat.created)}{note}"
 
     async def _remove(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
-        deleted = await self._squads.remove(squad, who)
+        found = find(await self._squads.all(), squad)
+        deleted = await self._squads.remove(found, who)
         reply = f"{short_name(who)} left squad {squad}"
         if deleted:
             reply += "; it had no members left, so it is deleted"
@@ -260,7 +218,7 @@ class SquadCommand:
         change = await self._squads.set_leader(squad, who, model=model, effort=effort)
         new, old = short_name(change.seat.thread_key), short_name(change.old_leader)
         fate = "stays as a member" if change.old_leader_stays else "left the squad"
-        new += _created(change.seat.created)
+        new += created_note(change.seat.created)
         note = direct_note(before, await self._squads.proxies())
         return f"{new} now leads squad {squad}; {old} {fate}{note}"
 

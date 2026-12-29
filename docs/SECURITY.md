@@ -278,10 +278,22 @@ cannot loosen the safety floor.
 
 A squad has one setting for its leader, members and their subagents, stored under the
 squad and set only in the leader's thread. It starts on, so a team can work without a
-card per step, unless the owner had already pinned the leader's chat off. That pin is
-copied to the squad once, so a later change of leader never changes it. `/squad new`
-warns when it is off or the package is missing. `/auto-mode off` leaves squads alone
-and says so; `/auto-mode off override` turns them off too.
+card per step, unless the owner had already pinned the leader's chat off. When an agent
+makes the squad (`squad create`), whoever leads it, the pin that counts is the one on
+the agent's chat; a chat already in a squad cannot make one. `squads.origin` names the
+chat or leader whose pin counts. The setting is copied to the squad once, as it is made,
+so a later change of leader or of that chat's pin never changes it. If that copy fails,
+or chief stops between saving the squad and making it, the squad starts off, whoever
+made it. So does a squad made before the package was installed.
+When a new squad's setting is off or the package is missing, `/squad new` and the page
+warn the owner, and `squad create` tells the agent to. `/auto-mode off` leaves squads
+alone and says so; `/auto-mode off override` turns them off too.
+
+A member follows the squad's setting, not its own. So when an agent adds an existing chat
+that the owner pinned off (`/auto-mode-this-session off`), the owner gets a card first,
+which neither `approved` nor `"*"` skips. The package says which chats those are through
+the `keeps_cards` hook; one that fails counts as yes. No other add raises this card: a
+new session, a chat with no pin or pinned on, or the owner's own `/squad add`.
 
 Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
@@ -413,9 +425,11 @@ escalate. If the proxy no longer reaches only the owner (a handle taken out of
 **Held calls.** When a `pre_tool` hook asks for a card on a member's (or its subagent's)
 call, the gate parks the card with a notice, and `CardSurface` holds it (`Card.held`): the
 member reads why and that its leader was notified, and the leader gets a message from
-chief (`gate_held.py`) with the number, the call and the reason. The owner sees nothing, and
-no answer closes a held card, `/approve` and `yes N` included. The leader messages the
-member another way, or calls `squad` `escalate` with the number and an optional note.
+chief (`gate_held.py`) with the number, the call and the reason, and, for a call that
+asks for network access, that it does and the folder it would run in. The owner sees
+nothing, and no answer closes a held card, `/approve` and `yes N` included. The leader
+messages the member another way, or calls `squad` `escalate` with the number and an
+optional note.
 Escalating turns it into an ordinary card with the reason and note, under the same number;
 a yes runs the original arguments. **The leader never approves**: `escalate` can only put
 the question to the owner, and only the member's current leader may call it. The card's
@@ -452,7 +466,7 @@ is not told, and numbering starts over at 1.
 Fail-closed: an unparseable answer denies, a timeout or expiry never runs the
 call, and a card that cannot be sent is dropped and the call fails.
 
-`ALWAYS_ANSWERS` is checked **before** `YES_ANSWERS` so "always" wins rather than
+`_ALWAYS_ANSWERS` is checked **before** `_YES_ANSWERS` so "always" wins rather than
 matching as a plain yes. That ordering is load-bearing.
 
 **Only the owner answers a card.** `Dispatcher.resolve_approval` returns False
@@ -644,6 +658,14 @@ retargeted schedule or monitor wakes, and only a squad's leader may delete or cl
 its sessions with the `session` tool (`squads/view.py`). A finished temporary session can
 neither message nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
+
+**The owner's first message to a squad member** is the one mail stored as `owner`. It
+carries the owner's authority: the judge reads it as the owner's request. Only
+`SquadService.brief` writes it, reached from `/session new --squad --message`,
+`/squad add --message` (both refuse any sender but the owner) and the squad page (behind
+the session cookie). Code sets the label and the `from the owner` header, so a
+session's message that copies the header is still a `peer`'s. An agent's
+`squad action=add` message is the leader's, stored as `lead`.
 
 **The squad board** (`squads/board.py`) follows the same rules: code writes each post's
 header, close and label, so text that copies the owner's header is still a `peer`'s post.
@@ -1182,9 +1204,10 @@ own reply for input.
     token or URL. Two things sit outside that: a pasted address's single-use code
     can reach the transcript, and the file tools can read the token file itself —
     see "MCP OAuth", "Tokens at rest".
-15. **A squad's edge is code.** A member takes no owner text and reaches only its
-    squad. `lead` is set from who leads when the message is sent, never from its
-    text. A leader can escalate a held call but never approve one.
+15. **A squad's edge is code.** A member takes no typing from the owner, only a first
+    message and board posts, and reaches only its squad. `lead` is set from who leads
+    when the message is sent, never from its text. A leader can escalate a held call
+    but never approve one.
 
 Tests for this layer: `tests/test_gate.py`, `test_approvals.py`,
 `test_audit_and_bus.py`, `test_budget.py`, `test_instance_lock.py`,

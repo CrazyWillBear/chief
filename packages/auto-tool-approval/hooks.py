@@ -12,7 +12,8 @@ exactly as without this package.
 Mode is a global default plus per-thread pins, persisted in the package's data
 dir and set only by owner slash commands (commands never reach strangers). A
 squad has one setting for its leader and members, on by default and set in the
-leader's thread; a session's own pin waits until it leaves. A subagent's calls
+leader's thread; it starts on the pin of the chat it was made from, and a session's
+own pin waits until it leaves. A subagent's calls
 follow its parent thread's mode, judged on its own transcript with its parent's
 brief always pinned on top (the brief stands in for the owner's ask: handing it
 over was itself a judged ``spawn_agent`` call).
@@ -107,16 +108,18 @@ class Modes:
         return self.squads_on if chosen is None else chosen
 
     def adopt(self, seat: SquadSeat) -> None:
-        """Start a squad not seen before on its leader's own pin, if it has one.
+        """Start a squad not seen before on the setting of the chat it came from.
 
-        Only once: a later leader's pin must not change the squad's setting.
+        That is the chat whose session made it, else its leader's. Only once: a
+        later leader's pin must not change the squad's setting.
 
         Args:
             seat: The squad.
         """
-        if seat.key not in self.squads:
-            self.squads[seat.key] = self.sessions.get(seat.leader)
-            self.save()
+        if seat.key in self.squads:
+            return
+        self.squads[seat.key] = self.sessions.get(seat.origin or seat.leader)
+        self.save()
 
     def save(self) -> None:
         """Write the modes back to disk."""
@@ -271,30 +274,41 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     model = context.models.get("approval")
     records = DecisionRecords(context.data_dir / Path(DECISIONS_DIR).name)
 
-    async def seat_of(thread_key: str) -> SquadSeat | None:
+    async def seat_of(thread_key: str, made_now: bool = False) -> SquadSeat | None:
         seat = await context.squads.seat(thread_key)
-        if seat is not None:
+        if seat is None or seat.key in modes.squads:
+            return seat
+        if seat.origin and not made_now:
+            # The read as it was made failed, and its chat's pin may have changed.
+            modes.squads[seat.key] = False
+            modes.save()
+        else:
             modes.adopt(seat)
         return seat
 
     @hooks.covers
     async def on(thread_key: str) -> bool:
-        return modes.on(thread_key, await seat_of(thread_key))
+        # Core asks this of a new leader as a squad is made, whether by an agent,
+        # `/squad new` or the web page.
+        return modes.on(thread_key, await seat_of(thread_key, made_now=True))
+
+    @hooks.keeps_cards
+    async def pinned_off(thread_key: str) -> bool:
+        return modes.sessions.get(thread_key) is False
 
     @hooks.pre_tool
     async def judge(
         call: ToolCall, tool_context: ToolContext, turn: Turn
     ) -> Verdict | Ruling | None:
-        if not await on(tool_context.thread_key):
+        thread_key = tool_context.thread_key
+        if not modes.on(thread_key, await seat_of(thread_key)):
             return None
         if not judgeable(call):
             return Ruling(Verdict.ASK, TOO_LONG)
         if tool_context.subagent is None:  # one works from its brief instead
-            told = await context.squads.instructions(
-                tool_context.thread_key, LEAD_MESSAGES
-            )
+            told = await context.squads.instructions(thread_key, LEAD_MESSAGES)
             turn = _restore(turn, told)
-        text = judge_input(call, tool_context.thread_key, turn)
+        text = judge_input(call, thread_key, turn)
         checked = None
         try:
             checked = await context.classifier.check(CLASSIFIER, text, model=model)
@@ -397,7 +411,7 @@ def session_command(
         modes.save()
     if seat is not None:
         chosen = modes.squads.get(seat.key) is not None
-        source = "set in its leader's chat" if chosen else "squad default"
+        source = "the squad's own setting" if chosen else "squad default"
         label = _label(modes.on(thread_key, seat))
         return f"auto mode is {label} for squad {seat.name} ({source})"
     pinned = thread_key in modes.sessions

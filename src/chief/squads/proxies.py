@@ -184,7 +184,10 @@ class SquadProxies(SquadView):
             raise SquadError(problem)
         if through == OFF:
             return seat, None
-        proxy = self._primary_seat() if through == ON else await self._existing(through)
+        if through in (ON, self._primary):
+            proxy = self._primary_seat()
+        else:
+            proxy = await self._existing(through)
         problem = self._proxy_problem(seat.thread_key, proxy, squads, proxies)
         if problem:
             raise SquadError(problem)

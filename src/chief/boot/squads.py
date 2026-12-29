@@ -8,6 +8,7 @@ from pathlib import Path
 
 from starlette.routing import Route
 
+from chief.adapters.base import OWNER
 from chief.approval_tools import CardOutcomes
 from chief.approvals import ApprovalBroker, Card
 from chief.boot.wiring import Core
@@ -15,7 +16,7 @@ from chief.card_surface import Elsewhere
 from chief.config import Config
 from chief.gate_surface import owner_notifier
 from chief.home import code_dir
-from chief.hooks.pretool import covered
+from chief.hooks.pretool import covered, keeps_cards
 from chief.owner import primary_target
 from chief.peers.envelope import PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
@@ -33,6 +34,7 @@ from chief.squads.finish_tool import register_finish_tool
 from chief.squads.finishing import Finishing
 from chief.squads.notices import StopNotices
 from chief.squads.repo_git import RepoGit
+from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
 from chief.squads.stall import StallReminder
 from chief.squads.stopping import SquadStops
@@ -124,6 +126,11 @@ def build_squads(
         message = PeerMessage(new_id(), CHIEF, thread_key, text)
         await router.deliver(message, channel, render(message, CHIEF))
 
+    async def tell_as_owner(thread_key: str, text: str) -> None:
+        message = PeerMessage(new_id(), OWNER, thread_key, text)
+        rendered = render(message, "the owner")
+        await router.deliver(message, WEB_CHANNEL, rendered, OWNER)
+
     async def announce(channel: str, thread_key: str, text: str) -> None:
         # A refused record still reaches the owner live; the notice is not kept.
         if not await core.dispatcher.post_notice(channel, thread_key, text):
@@ -197,18 +204,26 @@ def build_squads(
         primary,
         model_aliases,
         tell,
+        tell_as_owner,
         owner_notifier(core.dispatcher, primary_target(config)),
         resync,
         wake,
         worktrees,
     )
     notices = StopNotices(squads, store, core.manager, router, pool, outcomes)
-    core.dispatcher.set_on_stop(notices.stopped)
     core.manager.set_squads(service)
     shells.start_dir = service.worktree
     core.cards.set_placer(place, tell, lambda key: seen(key, {"type": "squads"}))
     stops = SquadStops(squads, core.manager, tell, wake, core.budget, alert)
     core.budget.set_on_squad_spend(stops.charged)
+    timeout = config.hooks_timeout_seconds
+
+    async def carded_less(thread_key: str) -> bool:
+        return await covered(core.hooks.covers(), thread_key, timeout, logger)
+
+    async def carded_by_choice(thread_key: str) -> bool:
+        return await keeps_cards(core.hooks.keeps_cards(), thread_key, timeout, logger)
+
     register_squad_tool(
         core.registry,
         service,
@@ -218,14 +233,12 @@ def build_squads(
         cards=core.cards,
         max_members=config.squads_max_members,
         at_limit=stops.at_limit,
+        keeps_cards=carded_by_choice,
+        covered=carded_less,
     )
 
     board = Board(BoardStore(factory, changed), service, router)
     register_squad_post_tool(core.registry, board)
-
-    async def carded_less(thread_key: str) -> bool:
-        hooks, timeout = core.hooks.covers(), config.hooks_timeout_seconds
-        return await covered(hooks, thread_key, timeout, logger)
 
     core.manager.set_on_wipe(lambda _: changed())
     core.manager.set_on_activity(
@@ -234,7 +247,7 @@ def build_squads(
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
     routes = [
-        *build_squad_routes(service, model_aliases, approvals),
+        *build_squad_routes(service, model_aliases, approvals, carded_less),
         *build_squad_page_routes(service, board, tasks, stops, core.manager, approvals),
     ]
 
@@ -257,10 +270,20 @@ def build_squads(
         squads.tasks,
         router,
         core.manager,
-        approvals,
+        open_cards,
         lambda key: bool(pool.live(key, ending=True)),
     )
-    core.manager.add_on_turn_end(stall.turn_ended)
+
+    async def on_stop(thread_key: str, text: str, failed: bool) -> None:
+        with stall.stopping(thread_key):
+            try:
+                await notices.stopped(thread_key, text, failed)
+            except Exception:
+                logger.exception("could not send the stop notice of %s", thread_key)
+        # After the notice, whose turn may leave nothing to remind the leader of.
+        await stall.turn_ended(thread_key)
+
+    core.dispatcher.set_on_stop(on_stop)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
     return Squads(service, command, routes, worktrees, cleanup, tasks.sweep)

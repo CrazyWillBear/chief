@@ -10,16 +10,10 @@ from chief.tools import ToolContext
 SUBAGENT_PREFIX = "sub:"
 
 
-async def reaches_only_owner(
+async def _reaches_only_owner(
     store: MessageStore, audience: Audience, thread: str
 ) -> bool:
-    """Report whether a thread's surface reaches only the owner.
-
-    Args:
-        store: Resolves the thread's channel.
-        audience: Tells whether a channel and thread reach only the owner.
-        thread: The thread.
-    """
+    """Report whether a thread's surface reaches only the owner."""
     # Fails closed: a thread with no row is not the owner's.
     channel = await store.channel(thread)
     return channel is not None and audience(channel, thread)
@@ -48,9 +42,9 @@ async def between_owner_threads(
     # was. Told by prefix, as ``send`` routes: a session row can bear any name.
     if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
         return False
-    return await reaches_only_owner(
+    return await _reaches_only_owner(
         store, audience, context.thread_key
-    ) and await reaches_only_owner(store, audience, to)
+    ) and await _reaches_only_owner(store, audience, to)
 
 
 async def label_for(
@@ -73,6 +67,6 @@ async def label_for(
         be an outsider's; ``LEAD`` from a leader to its own member, or a proxy
         to a session it speaks for; else ``PEER``.
     """
-    if not await reaches_only_owner(store, audience, sender):
+    if not await _reaches_only_owner(store, audience, sender):
         return SYSTEM
     return LEAD if await squads.instructs(sender, to) else PEER

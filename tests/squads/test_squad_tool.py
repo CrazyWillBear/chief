@@ -6,8 +6,9 @@ way an owner answers one, and each turn is a scripted route on a unique marker.
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -15,10 +16,18 @@ from chief.adapters.base import Message
 from chief.approvals import Card
 from chief.boot.app import App
 from chief.card_frame import card_frame
+from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
+from chief.squads.service import SquadService
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
-from tests.squads.test_squad_daemon import on_web, squad_of_two, state, threads
+from tests.squads.test_squad_daemon import (
+    member_turns,
+    on_web,
+    squad_of_two,
+    state,
+    threads,
+)
 from tests.subagents.test_subagents_async import AGENT_MD, SUB_PROMPT, spawn
 
 TASKS = [f"task-{n}" for n in range(1, 9)]
@@ -133,6 +142,27 @@ async def test_lead_self_makes_the_caller_the_leader_and_takes_no_message(
         assert refused.startswith("error")
         assert not made.startswith("error")
         assert await state(app) == {"site": ("web:main", [])}
+
+
+@pytest.mark.parametrize("caller", ["web:lead", "web:a"])
+async def test_a_session_in_a_squad_cannot_create_another(
+    tmp_path: Path, sock_path: Path, caller: str
+) -> None:
+    create = {"action": "create", "name": "shop"}
+    provider = FakeProvider(
+        [
+            tool_turn("squad", {**create, "message": "SHOP-GO"}),
+            tool_turn("squad", {**create, "lead_self": True}),
+            text_turn("refused"),
+        ]
+    )
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        before = await threads(app)
+        await wake(app, caller, "MORE-GO")
+        refused = "error: this session is already in squad site"
+        assert await results(app, caller) == [refused, refused]
+        assert await state(app) == {"site": ("web:lead", ["web:a"])}
+        assert await threads(app) == before
 
 
 async def test_a_leader_recruits_two_members_and_each_runs_its_first_message(
@@ -388,6 +418,99 @@ async def test_removing_the_last_member_asks_and_only_approval_deletes_the_squad
         assert "web:a" in await threads(app)
 
 
+@pytest.mark.parametrize("action", ["remove", "delete"])
+async def test_a_change_that_lands_just_after_the_owners_yes_is_not_overrun(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "RISKY-GO",
+        [
+            tool_turn("squad", {"action": action, "name": "site", "session": "a"}),
+            text_turn("tried"),
+        ],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        service = app.dispatcher._manager.squads
+        assert isinstance(service, SquadService)
+        real = getattr(service, action)
+
+        async def beaten(*args: Any, **kwargs: Any) -> Any:
+            """Another change wins the race for the lock."""
+            await service.add("site", "b")
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(service, action, beaten)
+        pending = turn(app, "web:lead", "RISKY-GO")
+        card = await next_card(app, "web:lead")
+        answer(app, "web:lead", f"yes {card}")
+        await pending
+        assert await state(app) == {"site": ("web:lead", ["web:a", "web:b"])}
+        [reply] = await results(app, "web:lead")
+        assert "changed meanwhile" in reply
+
+
+async def b_goes(app: App) -> None:
+    assert await app.dispatcher._manager.delete("web:b")
+
+
+async def b_leads(app: App) -> None:
+    await on_web(app, "/squad leader site b", "web:other")
+
+
+async def spend_reaches_its_limit(app: App) -> None:
+    held = await on_web(app, "/squad limit site 0.5", "web:other")
+    assert "so it is stopped" in held
+
+
+@pytest.mark.parametrize(
+    ("change", "left"),
+    [
+        (b_goes, ("web:lead", ["web:a"])),
+        (b_leads, ("web:b", ["web:a", "web:lead"])),
+        (spend_reaches_its_limit, ("web:lead", ["web:a", "web:b"])),
+    ],
+)
+async def test_a_removal_with_no_card_is_refused_once_the_squad_has_changed(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[App], Awaitable[None]],
+    left: tuple[str, list[str]],
+) -> None:
+    provider = FakeProvider([text_turn("ok") for _ in range(3)])
+    provider.route(
+        "REMOVE-GO",
+        [
+            tool_turn("squad", {"action": "remove", "name": "site", "session": "a"}),
+            text_turn("tried"),
+        ],
+    )
+    spending = Completion(text="worked", tool_calls=(), usage=Usage(cost=0.6))
+    provider.route("WORK-B", [[spending], text_turn("told")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad add site b")
+        await wake(app, "web:b", "WORK-B")
+        service = app.dispatcher._manager.squads
+        assert isinstance(service, SquadService)
+        real = service.remove
+
+        async def beaten(*args: Any, **kwargs: Any) -> bool:
+            """Another change wins the race for the lock."""
+            await change(app)
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(service, "remove", beaten)
+        # A card would leave the turn waiting: the two members mean there is none.
+        await asyncio.wait_for(turn(app, "web:lead", "REMOVE-GO"), 5)
+        squads = await state(app)
+        assert {name: (lead, sorted(m)) for name, (lead, m) in squads.items()} == {
+            "site": left
+        }
+        [reply] = await results(app, "web:lead")
+        assert reply == "error: squad site changed meanwhile; nothing was changed"
+
+
 @pytest.mark.parametrize(("verdict", "joined"), [("yes", True), ("no", False)])
 async def test_a_member_past_the_limit_asks_first(
     tmp_path: Path, sock_path: Path, verdict: str, joined: bool
@@ -416,6 +539,23 @@ async def test_a_member_past_the_limit_asks_first(
         else:
             assert await state(app) == {"site": ("web:lead", ["web:a"])}
             assert "web:b" not in await threads(app)
+
+
+async def test_an_unknown_model_past_the_limit_is_refused_without_a_card(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "LEAD-GO",
+        [
+            tool_turn("squad", {"action": "add", "session": "b", "model": "sonet"}),
+            text_turn("tried"),
+        ],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider, squads_max_members=1) as app:
+        await asyncio.wait_for(turn(app, "web:lead", "LEAD-GO"), 5)
+        [reply] = await results(app, "web:lead")
+        assert "unknown model 'sonet'" in reply
 
 
 async def test_the_add_card_shows_the_model_effort_and_first_message(
@@ -558,6 +698,31 @@ async def test_with_every_member_slot_busy_the_owners_chat_still_runs(
         await asyncio.wait_for(ticks.wait("web:main"), 5)
         held.set()
         await member
+
+
+async def test_with_one_member_slot_a_second_members_turn_waits_for_the_first(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    held = asyncio.Event()
+    provider.route("A-HOLD", member_turns("a"), hold=held)
+    provider.route("B-GO", [text_turn("b done")])
+    async with squad_of_two(
+        tmp_path, sock_path, provider, squads_max_concurrent=1
+    ) as app:
+        await on_web(app, "/squad add site b")
+        first = wake(app, "web:a", "A-HOLD")
+        await until(lambda: bool(runs_of(provider, "A-HOLD")))
+        second = wake(app, "web:b", "B-GO")
+        slots = app.dispatcher._manager._member_semaphore
+        assert slots is not None
+        await until(lambda: bool(slots._waiters))  # web:b is queued for the slot
+        assert runs_of(provider, "B-GO") == []
+        held.set()
+        await asyncio.wait_for(asyncio.gather(first, second), 5)
+        # Both of web:a's calls came first: it keeps the slot for its whole turn.
+        order = ["B-GO" in json.dumps(call) for call in provider.calls]
+        assert order == [False, False, True]
 
 
 async def test_a_member_runs_three_subagents_at_a_time_and_others_keep_their_slots(

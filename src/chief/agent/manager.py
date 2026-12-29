@@ -119,7 +119,6 @@ class SessionManager:
         self.mcp = McpGlobs(self._files)
         self._create_lock = asyncio.Lock()
         self._on_wipe: list[Callable[[str], None]] = []
-        self._turn_end_callbacks: list[Callable[[str], Awaitable[None]]] = []
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
 
@@ -175,7 +174,7 @@ class SessionManager:
                 hooks=self._hooks,
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),
-                on_turn_end=self._turn_ended,
+                on_turn_end=self._on_turn_end,
                 text_owner=only_text_owner(origin, thread_key, self._audience),
             )
             self._sessions[thread_key] = session
@@ -396,17 +395,6 @@ class SessionManager:
         """
         self._on_activity = callback
 
-    def add_on_turn_end(self, callback: Callable[[str], Awaitable[None]]) -> None:
-        """Add a callback run after every turn, once the history hook has run.
-
-        Late-bound because its user (the squad stall reminder) is built after
-        the manager.
-
-        Args:
-            callback: Called with the thread key of each turn that ends.
-        """
-        self._turn_end_callbacks.append(callback)
-
     def set_squads(self, squads: SquadLink) -> None:
         """Attach the squad service, which is built after the manager.
 
@@ -492,13 +480,6 @@ class SessionManager:
                 # A recreated thread must not inherit the old override.
                 self._files.remove(thread_key)
             return deleted
-
-    async def _turn_ended(self, thread_key: str, user_text: str) -> None:
-        """Commit a turn's history hook, then run each added callback."""
-        if self._on_turn_end is not None:
-            await self._on_turn_end(thread_key, user_text)
-        for callback in self._turn_end_callbacks:
-            await callback(thread_key)
 
     async def _wipe(self, thread_key: str, op: StoreWipe) -> bool:
         # A session created mid-wipe would load the rows being wiped.

@@ -449,7 +449,7 @@ async def test_one_setting_from_the_leaders_chat_covers_the_whole_squad(
     registry, provider = wire(tmp_path, [], squads=site.facts)
     await command(registry, "auto-mode-this-session", "off", "web:other")
     reply = await command(registry, "auto-mode-this-session", "off", "web:lead")
-    assert reply == "auto mode is manual for squad site (set in its leader's chat)"
+    assert reply == "auto mode is manual for squad site (the squad's own setting)"
     ((_, judge),) = registry.pre_tool()
     for thread, subagent in (("web:lead", None), ("web:a", None), ("web:a", "sub:1")):
         context = ToolContext(thread, "web", subagent)
@@ -499,6 +499,72 @@ async def test_a_leader_already_pinned_off_starts_its_squad_off(
     # The owner can still undo it, and it stays undone.
     reply = await command(registry, "auto-mode-this-session", "clear", "web:lead")
     assert reply == "auto mode is auto for squad site (squad default)"
+    assert await covers(registry, "web:a")
+
+
+async def test_only_a_chat_the_owner_pinned_off_keeps_its_cards(
+    tmp_path: Path,
+) -> None:
+    registry, _ = wire(tmp_path, [])
+    ((_, keeps),) = registry.keeps_cards()
+    assert not await keeps("web:x")  # off by the global default is no choice of its
+    await command(registry, "auto-mode-this-session", "on", "web:x")
+    assert not await keeps("web:x")
+    await command(registry, "auto-mode-this-session", "off", "web:x")
+    assert await keeps("web:x")
+    await command(registry, "auto-mode-this-session", "clear", "web:x")
+    assert not await keeps("web:x")
+
+
+@pytest.mark.parametrize("word", ["off", "on"])
+async def test_a_squad_made_from_a_chat_starts_on_that_chats_pin(
+    tmp_path: Path, word: str
+) -> None:
+    site = Site()
+    site.seat = SquadSeat("1@then", "site", "web:lead", origin="web:chat")
+    registry, _ = wire(tmp_path, [], squads=site.facts)
+    # Neither the default nor a pin of the new leader's may stand in for it.
+    other = "on" if word == "off" else "off override"
+    await command(registry, "auto-mode", other, "web:z")
+    await command(registry, "auto-mode-this-session", word, "web:chat")
+    assert await covers(registry, "web:a") is (word == "on")
+    # Once only: the chat's later changes are its own.
+    await command(registry, "auto-mode-this-session", "clear", "web:chat")
+    assert await covers(registry, "web:a") is (word == "on")
+
+
+async def test_a_chats_squad_whose_setting_was_not_read_when_made_starts_off(
+    tmp_path: Path,
+) -> None:
+    site = Site()
+    site.seat = SquadSeat("1@then", "site", "web:lead", origin="web:chat")
+    failed: list[str] = []
+
+    async def seat(thread: str) -> SquadSeat | None:
+        if not failed:
+            failed.append(thread)
+            raise OSError("disk I/O error")
+        return await site.facts.seat(thread)
+
+    squads = SquadFacts(seat, site.facts.instructions)
+    registry, provider = wire(tmp_path, [], squads=squads)
+    with pytest.raises(OSError, match="disk I/O error"):
+        await covers(registry, "web:lead")  # what core asks as the squad is made
+    # Too late to be what the chat was on then.
+    await command(registry, "auto-mode-this-session", "on", "web:chat")
+    assert await decide(registry, "web:lead", []) is None
+    assert await decide(registry, "web:a", []) is None
+    assert provider.calls == []
+    reply = await command(registry, "auto-mode-this-session", "", "web:lead")
+    assert reply == "auto mode is manual for squad site (the squad's own setting)"
+
+
+async def test_a_squad_made_from_a_chat_with_no_pin_follows_the_squad_default(
+    tmp_path: Path,
+) -> None:
+    site = Site()
+    site.seat = SquadSeat("1@then", "site", "web:lead", origin="web:chat")
+    registry, _ = wire(tmp_path, [], squads=site.facts)
     assert await covers(registry, "web:a")
 
 

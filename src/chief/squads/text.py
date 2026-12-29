@@ -3,10 +3,8 @@
 from collections.abc import Iterable
 
 from chief.budget import SquadSpend
-from chief.hooks.runner import render_section
 from chief.persistence.session_files import nameable
 from chief.persistence.squads import Squad
-from chief.squads.shared import shared_dir
 
 WEB_PREFIX = "web:"
 CHIEF = "chief"  # the sender of chief's own mail
@@ -16,16 +14,6 @@ CARD_WARNING = (
     "the auto-tool-approval package, or send /auto-mode-this-session on in its "
     "leader's chat"
 )
-_INTRO = "This session is in a squad, a team of sessions with one leader:"
-
-_BOARD = (
-    "post with squad_post. Every post wakes the leader, and @name wakes that "
-    "member; anyone else reads it when their next turn starts."
-)
-_LEADER_WAKES = (
-    " Waking members is your job: when a post, yours or another's, matters to a "
-    "member now, mention them in a post (@all for everyone)."
-)
 
 
 class SquadError(ValueError):
@@ -34,6 +22,19 @@ class SquadError(ValueError):
 
 class SquadFullError(SquadError):
     """A squad is at its member limit, so a new member was refused."""
+
+
+class KeepsCardsError(SquadError):
+    """A session needs the owner's approval to join: they took it out of auto mode."""
+
+    def __init__(self, thread_key: str) -> None:
+        """Name the session.
+
+        Args:
+            thread_key: Its thread key.
+        """
+        super().__init__(f"{short_name(thread_key)} joins only if the owner approves")
+        self.thread_key = thread_key
 
 
 def clean_name(name: str) -> str:
@@ -167,84 +168,6 @@ def wipe_refusal(squad: Squad, target: str) -> str:
     )
 
 
-def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
-    """Write the system-prompt section for one of a squad's sessions.
-
-    Args:
-        squad: The squad as it is now.
-        thread_key: The leader or member the prompt is for.
-        tasks: The open-tasks section to end with, or empty when there is none.
-
-    Returns:
-        The section: the squad, the session's role, its leader and members, its
-        shared folder, how its message board works and its open tasks.
-    """
-    leads = thread_key == squad.leader
-    if leads:
-        role = "leader. You direct the members and speak to the owner for the squad"
-        members = list(squad.members)
-    else:
-        role = (
-            "member. You work for the leader, and can message only the sessions "
-            "in this squad"
-        )
-        if thread_key in squad.temporary:
-            role += (
-                ". You are temporary, here for one job: when it is done, call finish "
-                "with your result, and you leave the squad"
-            )
-        members = [member for member in squad.members if member != thread_key]
-    label = "Members" if leads else "Other members"
-    state = (
-        "\nState: stopped; members are held until /squad resume"
-        if squad.stopped and thread_key == squad.leader
-        else ""
-    )
-    work = _work_lines(squad, thread_key) if squad.repo is not None else []
-    repo = "".join(f"\n{line}" for line in work)
-    body = (
-        f"Squad: {squad.name}\n"
-        f"Your role: {role}.\n"
-        f"Leader: {listed([squad.leader])}\n"
-        f"{label}: {listed(members)}{state}{repo}\n"
-        f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
-        "write files there without approval; use it for anything too long to post.\n"
-        f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}"
-    )
-    return render_section("squad", _INTRO, f"{body}\n{tasks}" if tasks else body)
-
-
-def _work_lines(squad: Squad, thread_key: str) -> list[str]:
-    """Tell a session where it works, and the leader how that work lands."""
-    lines = [f"Repo: {squad.repo}"]
-    leads = thread_key == squad.leader
-    if (made := squad.worktrees.get(thread_key)) is None:
-        lines.append("Your git worktree: none; do not work in the repo itself.")
-    elif leads:
-        lines.append(
-            f"Your git worktree: {made.path} (branch {made.branch}). Your shell does "
-            "not start there."
-        )
-    else:
-        lines.append(
-            f"Your git worktree: {made.path} (branch {made.branch}). Your shell and "
-            "your subagents' shells start there; give the file tools full paths in "
-            "it. Commit your work on this branch."
-        )
-    if leads:
-        lines.append(
-            "Each member works in its own worktree and branch. Nothing is merged or "
-            "pushed for you."
-        )
-        lines.append(
-            f"How work lands: {squad.landing}"
-            if squad.landing
-            else "How work lands: not decided. Ask the owner before you merge or "
-            "push, then record the answer with squad action=repo landing=..."
-        )
-    return lines
-
-
 def repo_text(squad: Squad) -> str:
     """Describe a squad's repo and worktrees, for a reply.
 
@@ -264,19 +187,21 @@ def repo_text(squad: Squad) -> str:
     return "\n".join(lines)
 
 
-def summary(squad: Squad, old_leader: str) -> str:
+def summary(squad: Squad, old_leader: str, open_tasks: str) -> str:
     """Write a new leader's first message.
 
     Args:
         squad: The squad as it is now.
         old_leader: The session it replaces.
+        open_tasks: The section naming the squad's open tasks; empty for none.
     """
     fate = "is now a member" if old_leader in squad.members else "has left the squad"
-    return (
+    text = (
         f"You now lead squad {squad.name}.\n"
         f"Members: {listed(list(squad.members))}\n"
         f"The leader before you, {listed([old_leader])}, {fate}."
     )
+    return f"{text}\n{open_tasks}" if open_tasks else text
 
 
 def kept_notice(kept: list[str]) -> str:

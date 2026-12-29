@@ -2,7 +2,8 @@
 
 The routes hold no rules: each calls one service method. A refusal is the
 service's own text, shown to the owner as a 409. Success is a 200, empty unless a
-session lost its proxy by joining a squad: then its text says so.
+session lost its proxy by joining a squad or auto mode does not cover a new squad:
+then its text says so.
 """
 
 from collections.abc import Awaitable, Callable
@@ -16,15 +17,19 @@ from chief.approvals import ApprovalBroker, Card
 from chief.persistence.squads import Squad
 from chief.squads.proxies import OFF
 from chief.squads.proxy_text import direct_note
+from chief.squads.roster import find
 from chief.squads.service import SquadService
 from chief.squads.temporary import add_for_owner
-from chief.squads.text import SquadError, kept_notice
+from chief.squads.text import CARD_WARNING, SquadError, kept_notice
 
 Body = dict[str, Any]
 
 
 def build_squad_routes(
-    squads: SquadService, models: frozenset[str], approvals: ApprovalBroker
+    squads: SquadService,
+    models: frozenset[str],
+    approvals: ApprovalBroker,
+    covered: Callable[[str], Awaitable[bool]],
 ) -> list[Route]:
     """Build the routes that show and change squads and proxies.
 
@@ -34,6 +39,8 @@ def build_squad_routes(
         squads: Holds every squad and its rules.
         models: The model names a new session may be given.
         approvals: The open cards, counted for each squad's badge.
+        covered: Tells whether a package decides a thread's calls in place of
+            approval cards.
 
     Returns:
         The ``/squads`` and ``/proxy`` routes.
@@ -69,10 +76,19 @@ def build_squad_routes(
         return _sentence(direct_note(before, await squads.proxies()))
 
     async def create(body: Body) -> str:
-        member = text_of(body, "member")
-        return await joining(
-            squads.create(None, text_of(body, "leader"), member=member)
-        )
+        warning = ""
+
+        async def settled() -> None:
+            nonlocal warning
+            made = await squads.create(
+                None, text_of(body, "leader"), member=text_of(body, "member") or None
+            )
+            # Settles its auto mode now, as create_led does: its leader may change.
+            if not await covered(made.leader):
+                warning = CARD_WARNING
+
+        note = await joining(settled())
+        return "; ".join(filter(None, (note, warning)))
 
     async def add(body: Body) -> str:
         model, effort = _seat(body)
@@ -88,7 +104,8 @@ def build_squad_routes(
         return _sentence(note)
 
     async def remove(body: Body) -> None:
-        await squads.remove(text_of(body, "squad"), text_of(body, "session"))
+        squad = find(await squads.all(), text_of(body, "squad"))
+        await squads.remove(squad, text_of(body, "session"))
 
     async def leader(body: Body) -> str:
         model, effort = _seat(body)
@@ -172,6 +189,7 @@ def _view(squad: Squad, cards: list[Card]) -> dict[str, Any]:
     inside = {squad.leader, *squad.members}
     waiting = sum(1 for card in cards if not card.held and card.thread_key in inside)
     return {
+        "key": squad.key,  # outlives a rename, so an open page can follow one
         "name": squad.name,
         "leader": squad.leader,
         "members": list(squad.members),

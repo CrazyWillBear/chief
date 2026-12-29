@@ -7,7 +7,7 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -23,7 +23,7 @@ from playwright.async_api import (
 from chief.boot.app import App, build_app
 from chief.config import Config
 from chief.persistence.squads import SquadStore
-from tests.boot.browser import PASSWORD, free_port, login, wait_served
+from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
 
@@ -890,3 +890,469 @@ async def test_the_page_shows_the_leaders_proxy_and_retries_a_failed_read(
         await page.locator("#sp-proxy-form button").click()
     await expect(proxy).to_have_value("web:main")
     assert await _squads(app).proxies() == {"web:beta": "web:main"}
+
+
+async def _open_docs_after_crew(
+    live: tuple[App, str],
+    browser: Browser,
+    docs_read: Callable[[Route], Awaitable[None]],
+) -> Page:
+    """Open the page of crew, which has every setting, a task and a post, then that of
+    docs, which has only a repo; `docs_read` handles each read of docs."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    crew = (await _squads(app).all())[0]
+    await _squads(app).set_repo(crew.id, "/repos/crew", "merge into dev")
+    await _squads(app).set_limit(crew.id, 12.5)
+    docs = await _squads(app).insert("docs", "web:gamma", made=False)
+    await _squads(app).set_repo(docs.id, "/repos/docs", None)
+    page = await signed_in(browser, base_url)
+    for path, change in (("tasks", {"name": "Ship it"}), ("post", {"text": "Go"})):
+        reply = await page.request.post(
+            f"{base_url}/squads/{path}", data={"squad": "crew", **change}
+        )
+        assert reply.ok
+    await page.route(lambda url: "/squads/page?squad=docs" in url, docs_read)
+
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#sp-repo")).to_have_value("/repos/crew")
+    await expect(page.locator("#sp-landing")).to_have_value("merge into dev")
+    await expect(page.locator("#sp-limit")).to_have_value("12.5")
+    await expect(page.locator("#sp-columns")).to_contain_text("Ship it")
+    await expect(page.locator("#sp-posts li")).to_have_count(1)
+    await expect(page.locator("#sp-proxy-form")).to_be_visible()
+
+    await _squad(page, "docs").locator(".squad-name").click()
+    await expect(page.locator("#title")).to_have_text("Squad docs")
+    return page
+
+
+async def _expect_blank_page(page: Page) -> None:
+    """The page shows nothing of any squad, and nothing on it can be changed."""
+    for field in ("#sp-post", "#sp-repo", "#sp-landing", "#sp-limit"):
+        await expect(page.locator(field)).to_have_value("")
+    for section in ("#sp-spend", "#sp-members", "#sp-columns", "#sp-posts"):
+        await expect(page.locator(section)).to_be_empty()
+    for part in ("#sp-finished", "#sp-older", "#sp-proxy-form"):
+        await expect(page.locator(part)).to_be_hidden()
+    controls = page.locator("#squadpage").locator("button, input, textarea, select")
+    await expect(controls.and_(page.locator(":enabled:not(#sp-older)"))).to_have_count(
+        0
+    )
+
+
+async def _expect_docs_page(page: Page) -> None:
+    """The page shows docs's own settings, and its controls work."""
+    await expect(page.locator("#sp-repo")).to_have_value("/repos/docs")
+    await expect(page.locator("#sp-landing")).to_have_value("")
+    await expect(page.locator("#sp-members")).to_contain_text("gamma")
+    await expect(page.locator("#sp-columns")).to_contain_text("No tasks yet.")
+    controls = page.locator("#squadpage").locator("button, input, textarea, select")
+    await expect(controls.and_(page.locator(":disabled"))).to_have_count(0)
+
+
+async def test_a_squads_page_is_blank_and_locked_until_that_squad_is_read(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """The last squad's settings never show while the next squad's read runs."""
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    read = asyncio.Event()
+
+    async def hold_read(route: Route) -> None:
+        await read.wait()
+        await route.continue_()
+
+    page = await _open_docs_after_crew(live, browser, hold_read)
+    await _expect_blank_page(page)
+
+    read.set()
+    await _expect_docs_page(page)
+
+
+async def test_a_squads_page_stays_blank_and_locked_when_its_read_fails(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A failed read says so and unlocks nothing; the next read that works does."""
+    app, base_url = live
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    failing = True
+
+    async def fail_read(route: Route) -> None:
+        await (route.abort() if failing else route.continue_())
+
+    page = await _open_docs_after_crew(live, browser, fail_read)
+    await expect(page.locator("#toast")).to_contain_text("load this squad")
+    await _expect_blank_page(page)
+
+    failing = False
+    reply = await page.request.post(
+        f"{base_url}/squads/limit", data={"squad": "docs", "limit": "7"}
+    )
+    assert reply.ok
+    await _expect_docs_page(page)
+    await expect(page.locator("#sp-limit")).to_have_value("7")
+
+
+async def _hold_posts(page: Page, path: str) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold the page's posts to ``path``. The first event is set once one is held,
+    and setting the second lets them go."""
+    held, release = asyncio.Event(), asyncio.Event()
+
+    async def hold(route: Route) -> None:
+        if route.request.method == "POST" and not release.is_set():
+            held.set()
+            await release.wait()
+        await route.continue_()
+
+    await page.route(lambda url: url.endswith(path), hold)
+    return held, release
+
+
+async def test_a_proxy_saved_late_leaves_the_next_squads_page_alone(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A squad's save that ends once another's page is open never fills that page."""
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    await _squads(app).insert("docs", "web:gamma", made=False)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = await _hold_posts(page, "/proxy")
+    proxy, submit = page.locator("#sp-proxy"), page.locator("#sp-proxy-form button")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await proxy.select_option("web:main")
+    await submit.click()
+    await asyncio.wait_for(saving.wait(), 5)
+
+    await _squad(page, "docs").locator(".squad-name").click()
+    await expect(page.locator("#sp-members")).to_contain_text("gamma")
+    await expect(proxy).to_be_visible()
+    await expect(proxy).to_have_value("")
+    async with page.expect_response(lambda r: r.url.endswith("/proxy")):
+        save.set()
+    # A round trip of the page's own, so what the late save started has ended.
+    await page.locator("#sp-limit").fill("5")
+    async with page.expect_response(lambda r: r.url.endswith("/squads/limit")):
+        await page.locator("#sp-limit-form button").click()
+
+    async with page.expect_response(lambda r: r.url.endswith("/proxy")):
+        await submit.click()
+    assert await _squads(app).proxies() == {"web:beta": "web:main"}
+    await expect(proxy).to_have_value("")
+
+
+@pytest.mark.parametrize("reopened", ["crew", "docs"])
+async def test_a_task_saved_late_leaves_the_dialog_opened_since_alone(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, reopened: str
+) -> None:
+    """A save that ends once a page was opened again never closes that page's form."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    await _squads(app).insert("docs", "web:gamma", made=False)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = await _hold_posts(page, "/squads/tasks")
+    dialog = page.locator("#task-dialog")
+    name = dialog.get_by_label("Name")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await page.locator("#sp-newtask").click()
+    await name.fill("Slow")
+    await dialog.get_by_role("button", name="Save").click()
+    await asyncio.wait_for(saving.wait(), 5)
+    await page.keyboard.press("Escape")
+
+    await _row(page, "alpha").locator(".open").click()
+    await _squad(page, reopened).locator(".squad-name").click()
+    await page.locator("#sp-newtask").click()
+    await name.fill("Draft")
+    async with page.expect_response(lambda r: r.url.endswith("/squads/tasks")):
+        save.set()
+    # A round trip of the page's own, so what the late save started has ended.
+    await page.evaluate("() => loadSessions()")
+
+    await expect(dialog).to_be_visible()
+    await expect(name).to_have_value("Draft")
+    [crew, _] = await _squads(app).all()
+    assert [task.name for task in await _squads(app).tasks.all(crew.id)] == ["Slow"]
+
+
+async def test_a_squad_delete_that_keeps_a_busy_chat_drops_the_deleted_ones(
+    live: tuple[App, str], browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, made=True, member=("web:alpha", True))
+    manager = app.cleanup._manager
+    delete = manager.delete
+
+    async def beta_just_got_busy(thread_key: str) -> bool:
+        return thread_key != "web:beta" and await delete(thread_key)
+
+    monkeypatch.setattr(manager, "delete", beta_just_got_busy)
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await _squad(page, "crew").locator(".kill").click()
+    dialog = page.locator("#squad-ask")
+    await dialog.get_by_label("Delete the chats made for this squad").check()
+    await dialog.locator("#sq-ok").click()
+
+    await expect(page.locator("#toast")).to_contain_text("still working: beta")
+    await expect(_row(page, "alpha")).to_have_count(0)
+    await expect(page.locator("#title")).to_have_text("Main")
+    await expect(_row(page, "beta")).to_be_visible()
+
+
+async def _hold_streams(page: Page) -> asyncio.Event:
+    """Hold every stream the page opens from now on, until the event is set."""
+    release = asyncio.Event()
+
+    async def hold(route: Route) -> None:
+        await release.wait()
+        await route.continue_()
+
+    await page.route(lambda url: "/events" in url, hold)
+    return release
+
+
+async def test_clicking_the_open_chat_keeps_its_stream_and_closes_a_squad_page(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    """A stream opened again would miss a slash command's reply sent meanwhile."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await wait_for(lambda: app.hub.is_watched("web:alpha"))
+    release = await _hold_streams(page)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#squadpage")).to_be_visible()
+
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#squadpage")).to_be_hidden()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await page.fill("#input", "/squad list")
+    await page.press("#input", "Enter")
+    await expect(page.locator("#log .msg.chief")).to_contain_text("crew")
+    release.set()
+
+
+async def test_a_new_chat_named_by_its_first_message_shows_the_reply(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    _, base_url = live
+    provider.route("hello there", [text_turn("hi yourself")])
+    page = await signed_in(browser, base_url)
+    await page.locator("#newbuf").click()
+    await _row(page, "New chat").locator(".open").click()
+    await page.fill("#input", "hello there")
+    await page.press("#input", "Enter")
+    await expect(page.locator("#title")).to_have_text("hello there")
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: hi yourself")
+
+
+async def test_a_squad_change_made_while_a_chats_stream_opens_still_shows(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    """No client is listening then, so the change's one frame reaches no one."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    release = await _hold_streams(page)
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#viewonly")).to_be_visible()
+
+    [crew] = await _squads(app).all()
+    await app.cleanup._finished.finish(crew, "web:alpha", time.time(), [], [])
+    release.set()
+    await expect(page.locator("#finishedonly")).to_be_visible()
+
+
+async def test_the_page_loading_leaves_a_drawer_the_owner_opened(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    _, base_url = live
+    page = await browser.new_page(viewport={"width": 390, "height": 500})
+    loading = asyncio.Event()
+
+    async def hold(route: Route) -> None:
+        await loading.wait()
+        await route.continue_()
+
+    await page.route(lambda url: url.endswith("/sessions"), hold)
+    await login(page, base_url)
+    await page.locator("#menu").click()
+    await expect(page.locator("#buffers")).to_be_visible()
+    loading.set()
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await expect(page.locator("body")).to_have_class("drawer")
+
+
+async def test_a_save_on_the_squad_page_shows_the_reply(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    repo = make_repo(tmp_path / "repo")
+    page = await signed_in(browser, base_url)
+    toast = page.locator("#toast")
+    await _squad(page, "crew").locator(".squad-name").click()
+
+    await page.locator("#sp-post").fill("Go")
+    await page.locator("#sp-post-form button").click()
+    await expect(toast).to_contain_text("posted p-")
+    await expect(toast).not_to_have_class("bad")
+    await page.locator("#sp-limit").fill("5")
+    await page.locator("#sp-limit-form button").click()
+    await expect(toast).to_have_text("squad crew limit set to $5.00")
+    await page.locator("#sp-repo").fill(str(repo))
+    await page.locator("#sp-repo-form button").click()
+    await expect(toast).to_contain_text(f"squad crew works on {repo}")
+
+
+async def test_a_post_saved_late_leaves_the_draft_typed_since_alone(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A save empties its form only on the page it was made on, not one opened again."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = await _hold_posts(page, "/squads/post")
+    draft = page.locator("#sp-post")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await draft.fill("Go")
+    await page.locator("#sp-post-form button").click()
+    await asyncio.wait_for(saving.wait(), 5)
+
+    await _row(page, "alpha").locator(".open").click()
+    await _squad(page, "crew").locator(".squad-name").click()
+    await draft.fill("Draft")
+    save.set()
+    await expect(page.locator("#sp-posts")).to_contain_text("Go")
+    # A round trip of the page's own, so what the late save started has ended.
+    await page.evaluate("() => loadSessions()")
+    await expect(draft).to_have_value("Draft")
+
+
+async def test_a_post_saved_late_on_the_same_open_page_keeps_the_next_draft(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A save empties only the fields that still hold what it sent."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = await _hold_posts(page, "/squads/post")
+    draft = page.locator("#sp-post")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await draft.fill("first")
+    await page.locator("#sp-post-form button").click()
+    await asyncio.wait_for(saving.wait(), 5)
+
+    await draft.fill("second")
+    save.set()
+    await expect(page.locator("#toast")).to_contain_text("posted p-")
+    await expect(page.locator("#sp-posts")).to_contain_text("first")
+    await expect(draft).to_have_value("second")
+    await page.locator("#sp-post-form button").click()
+    await expect(draft).to_have_value("")
+
+
+async def test_a_squad_renamed_while_its_page_is_open_keeps_the_page(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await expect(page.locator("#sp-members")).to_contain_text("alpha")
+
+    reply = await page.request.post(
+        f"{base_url}/send", data={"thread": "web:main", "text": "/squad rename crew hq"}
+    )
+    assert reply.ok
+    await expect(page.locator("#title")).to_have_text("Squad hq")
+    await expect(page.locator("#squadpage")).to_be_visible()
+    await expect(page.locator("#toast")).to_be_hidden()
+    await expect(page.locator("#sp-stop")).to_have_attribute("aria-label", "Stop hq")
+    await page.locator("#sp-limit").fill("5")
+    await page.locator("#sp-limit-form button").click()
+    await expect(page.locator("#sp-spend")).to_contain_text("$5.00 limit")
+
+
+async def test_a_reply_in_the_chat_hidden_by_a_squad_page_is_marked_unread(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma", "web:delta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    unread = re.compile("unread")
+
+    async def reply_behind_the_page(title: str) -> Locator:
+        """Have a chat in view answer once the squad's page hides it; its row."""
+        release = asyncio.Event()
+        provider.route(f"PING-{title}", [text_turn("ok")], hold=release)
+        row = _row(page, title)
+        await row.locator(".open").click()
+        await page.fill("#input", f"PING-{title}")
+        await page.press("#input", "Enter")
+        await expect(page.locator("#working")).to_be_visible()
+        await _squad(page, "crew").locator(".squad-name").click()
+        await expect(row).not_to_have_class(unread)
+        release.set()
+        await expect(row).to_have_class(unread)
+        return row
+
+    gamma = await reply_behind_the_page("gamma")
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await expect(gamma).to_have_class(unread)  # not seen yet
+    await gamma.locator(".open").click()
+    await expect(gamma).not_to_have_class(unread)
+
+    delta = await reply_behind_the_page("delta")
+    reply = await page.request.post(f"{base_url}/squads/delete", data={"squad": "crew"})
+    assert reply.ok
+    await expect(page.locator("#title")).to_have_text("delta")
+    await expect(delta).not_to_have_class(unread)
+
+
+async def test_a_pin_made_while_the_sidebar_reloads_is_kept(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    """The reload's answer was made before the pin, so it must not undo it."""
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    read, release = asyncio.Event(), asyncio.Event()
+
+    async def answer_late(route: Route) -> None:
+        response = await route.fetch()
+        read.set()
+        await release.wait()
+        await route.fulfill(response=response)
+
+    await page.route(lambda url: url.endswith("/sessions"), answer_late)
+    await page.evaluate("() => { window.reloaded = loadSessions(); }")
+    await asyncio.wait_for(read.wait(), 5)
+    await page.get_by_role("button", name="Pin alpha", exact=True).click()
+    unpin = page.get_by_role("button", name="Unpin alpha", exact=True)
+    await expect(unpin).to_have_count(1)
+    release.set()
+    await page.evaluate("() => window.reloaded")
+    await expect(unpin).to_have_count(1)

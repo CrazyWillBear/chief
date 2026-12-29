@@ -28,6 +28,7 @@ from chief.hooks.runner import (
     SKILLS_INTRO,
     SOUL_INTRO,
 )
+from chief.peers.envelope import PeerMessage, mail_row
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.session_files import (
@@ -1062,24 +1063,6 @@ async def test_turn_end_hook_fires_once_per_turn_failed_or_not(
     assert seen == [("t1", "do it")]
 
 
-async def test_added_turn_end_callbacks_run_after_the_history_hook(
-    store: MessageStore,
-) -> None:
-    seen: list[str] = []
-
-    async def record(thread_key: str, text: str) -> None:
-        seen.append(f"history {thread_key} {text}")
-
-    async def added(thread_key: str) -> None:
-        seen.append(f"added {thread_key}")
-
-    manager = make_manager(FakeProvider([text_turn("ok")]), store, on_turn_end=record)
-    manager.add_on_turn_end(added)
-    session = await manager.get_or_create("t1", "socket")
-    await session.run_turn("do it", noop_delta, "owner")
-    assert seen == ["history t1 do it", "added t1"]
-
-
 async def test_a_raising_turn_end_hook_still_returns_the_reply(
     store: MessageStore,
 ) -> None:
@@ -1521,6 +1504,20 @@ async def test_a_mail_opened_turn_charges_its_calls_with_the_mail_senders(
     await _save_mail(store, "one", "two")  # both from cli:a
     await session.run_outcome_turn(noop_delta, "system")
     assert link.asked == [("cli:t", frozenset({"cli:a"}))]
+
+
+async def test_a_mail_opened_turn_charges_its_calls_with_the_mails_squad_key(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    link = Charging()
+    provider = FakeProvider([costed("ok", 0.1)])
+    budget = Budget(make_session_factory(engine), cap_usd=0.0)
+    manager = make_manager(provider, store, budget=budget, squads=link)
+    session = await manager.get_or_create("cli:t", "cli")
+    message = PeerMessage("m-1", "cli:a", "cli:t", "done", squad_key="1@site")
+    await store.save_mail(mail_row(message, "done", "peer"))
+    await session.run_outcome_turn(noop_delta, "system")
+    assert link.asked == [("cli:t", frozenset({"cli:a", "1@site"}))]
 
 
 async def test_a_typed_turn_that_reads_mail_charges_with_no_senders(

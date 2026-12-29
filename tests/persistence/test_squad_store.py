@@ -45,6 +45,14 @@ async def test_a_squad_from_before_the_stopped_column_is_running(
     assert squad.stopped is False
 
 
+async def test_the_chat_a_squad_was_made_from_round_trips(squads: SquadStore) -> None:
+    made = await squads.insert("site", "web:lead", made=True, origin="web:chat")
+    assert made.origin == "web:chat"
+    plain = await squads.insert("shop", "web:boss", made=False)
+    assert plain.origin is None
+    assert await squads.all() == [made, plain]
+
+
 async def test_members_keep_their_join_order_and_made_mark(squads: SquadStore) -> None:
     squad = await squads.insert("site", "web:lead", made=False)
     await squads.add_member(squad.id, "web:z", made=True)

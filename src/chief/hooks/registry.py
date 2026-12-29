@@ -1,6 +1,6 @@
 """HookRegistry: package-tagged agent-loop hook registrations.
 
-Seven kinds, each an async callable a package registers under its name:
+Eight kinds, each an async callable a package registers under its name:
 
 - ``pre_turn`` ``(turn) -> str | None`` — context added to every turn, as a
   user-role block just before the user's message, never saved by default
@@ -18,6 +18,8 @@ is recomputed and never saved. Neither ever sits in the system message.
   a gray-zone call before the card (:mod:`chief.hooks.pretool`)
 - ``covers`` ``(thread_key) -> bool`` — whether the package's ``pre_tool`` hook
   decides that thread's calls now, so core can say when to expect cards
+- ``keeps_cards`` ``(thread_key) -> bool`` — whether the owner turned the package's
+  ``pre_tool`` hook off for that very thread, so core asks before a squad takes it in
 - ``scope`` ``(call, context) -> str | None`` — the value an "always" rule for
   one of the package's tools is for (:mod:`chief.hooks.scope`)
 
@@ -39,7 +41,7 @@ from typing import Any, NamedTuple
 
 from chief.hooks.context import TurnContext, TurnResult
 from chief.hooks.posttool import FailClosed, PostToolHook
-from chief.hooks.pretool import CoversHook, PreToolHook
+from chief.hooks.pretool import CoversHook, KeepsCardsHook, PreToolHook
 from chief.hooks.scope import ScopeHook
 
 PreTurnHook = Callable[[TurnContext], Awaitable[str | None]]
@@ -70,6 +72,7 @@ class HookRegistry:
         self._post_tool: list[tuple[str, PostToolHook]] = []
         self._pre_tool: list[tuple[str, PreToolHook]] = []
         self._covers: list[tuple[str, CoversHook]] = []
+        self._keeps_cards: list[tuple[str, KeepsCardsHook]] = []
         self._fail_closed: FailClosed | None = None
         self._scope: dict[str, ScopeHook] = {}
         self._commands: list[tuple[str, str, CommandHook]] = []
@@ -156,6 +159,15 @@ class HookRegistry:
         """
         self._covers.append((package, fn))
 
+    def register_keeps_cards(self, package: str, fn: KeepsCardsHook) -> None:
+        """Register a ``keeps_cards`` hook.
+
+        Args:
+            package: Name of the contributing package.
+            fn: The hook callable.
+        """
+        self._keeps_cards.append((package, fn))
+
     def register_scope(self, package: str, fn: ScopeHook) -> None:
         """Register a package's one ``scope`` hook; the last one wins.
 
@@ -198,6 +210,10 @@ class HookRegistry:
     def covers(self) -> list[tuple[str, CoversHook]]:
         """Return the ``covers`` hooks as ``(package, hook)``, by package name."""
         return sorted(self._covers, key=lambda entry: entry[0])
+
+    def keeps_cards(self) -> list[tuple[str, KeepsCardsHook]]:
+        """Return the ``keeps_cards`` hooks as ``(package, hook)``, by package name."""
+        return sorted(self._keeps_cards, key=lambda entry: entry[0])
 
     def scope(self, package: str) -> ScopeHook | None:
         """Return a package's ``scope`` hook, or None."""

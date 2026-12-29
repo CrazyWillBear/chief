@@ -32,7 +32,8 @@ fewest sessions that fit: every message costs a turn.
 
 Set `model` and `effort` when you create or add a session: a cheaper model or low
 effort for mechanical work, a stronger one for design, debugging and review. Left out,
-it gets the default model. Going past 6 members asks the owner.
+it gets the default model. Going past 6 members asks the owner, and so does adding an
+existing chat in which the owner turned auto mode off.
 
 ## Running it
 
@@ -46,8 +47,9 @@ doing. Trust it over asking for status.
   and post where they are.
 - **`squad_task`**: optional. Use it only when work has an order or many parts.
   Assigning wakes the assignee at once; a task waits until what it depends on is done.
-  Members mark their own task `squad_task action=update status=in_progress`, then
-  `squad_task action=update status=done result=<summary>`.
+  Members mark their own task
+  `squad_task action=update number=<N> status=in_progress`, then
+  `squad_task action=update number=<N> status=done result=<summary>`.
 
 A member reaches only its squad. Members don't report to the owner; the leader does.
 No status pings or acknowledgements.

@@ -5,6 +5,8 @@ leader escalates it. These texts reach the member as tool results and the leader
 as a message from chief.
 """
 
+import json
+
 from chief.gate_text import call_text
 from chief.provider.base import ToolCall
 
@@ -31,17 +33,24 @@ def held_text(card_id: int, reason: str) -> str:
     )
 
 
-def held_notice(call: ToolCall, reason: str) -> str:
+def held_notice(call: ToolCall, reason: str, network: str | None = None) -> str:
     """Describe a held call for the leader.
 
     Args:
         call: The call.
         reason: Why it was held, if the hook said.
+        network: The folder it would run in, for a call that asks for network access.
 
     Returns:
-        The call, its arguments cut if very long, and the reason.
+        The call, its arguments cut if very long, any network request, and the reason.
     """
-    return f"call: {call_text(call, _CALL_LIMIT)}\nwhy: {reason or 'no reason given'}"
+    lines = [f"call: {call_text(call, _CALL_LIMIT)}"]
+    if network is not None:
+        # Quoted, so a folder's name can't forge a line.
+        folder = json.dumps(network)
+        lines.append(f"network: it asks for network access, to run in {folder}")
+    lines.append(f"why: {reason or 'no reason given'}")
+    return "\n".join(lines)
 
 
 def leader_notice(member: str, card_id: int, notice: str) -> str:

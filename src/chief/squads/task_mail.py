@@ -42,11 +42,22 @@ async def go_mail(
     return stored, wakes
 
 
-def board_row(sender: str, to: str, text: str, label: str) -> PeerMessageRow:
-    """Build a stored message from a task change, as its receiver will read it."""
-    message = PeerMessage(new_id(), sender, to, text)
+def board_row(
+    sender: str, to: str, text: str, label: str, squad_key: str | None = None
+) -> PeerMessageRow:
+    """Build a stored message from a task change, as its receiver will read it.
+
+    Args:
+        sender: The session it is from, or chief.
+        to: The receiving session.
+        text: The message body.
+        label: Who the receiver's transcript says it is from.
+        squad_key: The squad it reports a member's finish in, if it does.
+    """
+    message = PeerMessage(new_id(), sender, to, text, squad_key=squad_key)
     source = sender if sender == CHIEF else session_label(sender)
-    rendered = render(message, source, untrusted=label == SYSTEM)
+    # A session that reaches a non-owner is labelled SYSTEM, as chief itself is.
+    rendered = render(message, source, untrusted=label == SYSTEM and sender != CHIEF)
     return mail_row(message, rendered, label)
 
 

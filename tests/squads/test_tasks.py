@@ -14,7 +14,7 @@ from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
 from chief.squads.text import CHIEF, SquadError
 from tests.squads.test_board import LEAD, A, B, FakeRouter, router
-from tests.squads.test_service import manager, squads, told, woken
+from tests.squads.test_service import manager, remove, squads, told, woken
 
 __all__ = ["manager", "router", "squads", "told", "woken"]  # the service fixtures
 
@@ -184,7 +184,7 @@ async def test_the_leader_finishing_a_stopped_members_task_frees_its_dependents(
     await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
     await tasks.create(LEAD, TaskChange(name="review", assignees=(B,), depends_on=(1,)))
     await tasks.update(A, 1, TaskChange(status="in_progress"))
-    await squads.remove("site", "a")
+    await remove(squads, "site", "a")
     reply = await tasks.update(LEAD, 1, TaskChange(status="done"))
     assert reply == "#1 is now done. #2 is ready; woken: b."
     *_, go = await store.unread_mail(B)
@@ -218,6 +218,25 @@ async def test_the_owners_change_is_reported_to_the_leader(
     assert (note.sender, note.sender_label) == (CHIEF, SYSTEM)
     assert "The owner changed the task board:" in note.text
     assert "they're being woken now" in note.text
+    assert "untrusted content" not in note.text
+
+
+async def test_a_finish_from_a_session_that_reaches_a_non_owner_is_framed(
+    site: None,
+    tasks: TaskBoard,
+    router: FakeRouter,
+    store: MessageStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def outsider(sender: str, to: str) -> str:
+        return SYSTEM
+
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
+    monkeypatch.setattr(router, "label", outsider)
+    await tasks.update(A, 1, TaskChange(status="done", result="sketch"))
+    [report] = await store.unread_mail(LEAD)
+    assert (report.sender, report.sender_label) == (A, SYSTEM)
+    assert "untrusted content" in report.text and "Result: sketch" in report.text
 
 
 async def test_a_member_finishing_twice_writes_nothing_the_second_time(
@@ -253,12 +272,13 @@ async def test_removing_a_member_unassigns_its_open_tasks_and_tells_the_leader(
     await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
     await tasks.create(LEAD, TaskChange(name="review", assignees=(A,)))
     await tasks.update(A, 1, TaskChange(status="in_progress"))
-    await squads.remove("site", "a")
+    await remove(squads, "site", "a")
     await tasks.sweep()
     assert await tasks.listing(LEAD) == "#1 [todo] draft\n#2 [todo] review"
     [note] = await store.unread_mail(LEAD)
     assert (note.sender, note.sender_label) == (CHIEF, SYSTEM)
     assert "a left the squad, so they're unassigned from #1, #2." in note.text
+    assert "untrusted content" not in note.text
     assert router.woken[-1] == (CHIEF, [LEAD])
 
 
@@ -281,7 +301,7 @@ async def test_a_failing_sweep_is_logged_and_not_raised(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
-    await squads.remove("site", "a")
+    await remove(squads, "site", "a")
 
     async def fail(*args: object, **kwargs: object) -> None:
         raise RuntimeError("disk full")
@@ -295,7 +315,7 @@ async def test_overlapping_sweeps_tell_the_leader_once(
     site: None, tasks: TaskBoard, squads: SquadService, store: MessageStore
 ) -> None:
     await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
-    await squads.remove("site", "a")
+    await remove(squads, "site", "a")
     await asyncio.gather(tasks.sweep(), tasks.sweep())
     [note] = await store.unread_mail(LEAD)
     assert "unassigned from #1" in note.text
@@ -315,7 +335,7 @@ async def test_reopening_a_task_never_wakes_an_assignee_who_left(
 ) -> None:
     await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
     await tasks.update(LEAD, 1, close)
-    await squads.remove("site", "a")
+    await remove(squads, "site", "a")
     woken = list(router.woken)
     assert await tasks.update(LEAD, 1, TaskChange(status="todo")) == "#1 is now todo."
     assert router.woken == woken
@@ -331,7 +351,7 @@ async def test_a_dependent_released_after_its_assignee_left_wakes_nobody(
 ) -> None:
     await tasks.create(LEAD, TaskChange(name="draft"))
     await tasks.create(LEAD, TaskChange(name="review", assignees=(A,), depends_on=(1,)))
-    await squads.remove("site", "a")
+    await remove(squads, "site", "a")
     reply = await tasks.update(LEAD, 1, TaskChange(status="done", result="sketch"))
     assert reply == "#1 is now done. #2 is ready; nobody is assigned to it."
     assert await store.unread_mail(A) == []
