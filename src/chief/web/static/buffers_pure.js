@@ -76,8 +76,14 @@ function threadTitle(tk){
 /* a new chat's thread key, from its first message; `taken` are existing keys.
    The server percent-encodes the key into a folder name (at most 255 bytes), so
    the cut counts encoded bytes, and whole characters: never half an emoji. It also
-   collapses whitespace in a key (tidy_key), so SPACES holds all that Python's does. */
-const NAME_CHARS = 40, NAME_BYTES = 150, SPACES = /[\s\x1c-\x1f\x85]+/g;
+   collapses whitespace in a key (tidy_key), so SPACES holds all that Python's does.
+   It refuses some names (clean_name, squads/text.py), so none is made here: nameable
+   leaves out a leading "-", ":", '"' and what does not print, and a message that is
+   only one of KEPT_NAMES names a plain "Chat". */
+const NAME_CHARS = 40, NAME_BYTES = 150, SPACES = /[\s\x1c-\x1f\x85:]+/g;
+const KEPT_NAMES = ["owner", "the owner", "everyone", "all"];
+const nameable = (text) => text.toWellFormed().replace(SPACES, " ")
+  .replace(/["\p{C}]/gu, "").replace(/ +/g, " ").replace(/^[ -]+/, "").trimEnd();
 function cutName(line){
   let name = "", chars = 0, bytes = 0;
   for (const c of line){
@@ -88,8 +94,9 @@ function cutName(line){
   return name;
 }
 function chatKey(text, taken){
-  const line = text.startsWith("/") ? "" : text.replace(SPACES, " ").trim();
-  const name = cutName(line.toWellFormed()).replace(/[\s.,;:!?]+$/, "") || "Chat";
+  const cut = cutName(text.startsWith("/") ? "" : nameable(text));
+  const line = cut.replace(/[\s.,;!?]+$/, "");
+  const name = line && !KEPT_NAMES.includes(line.toLowerCase()) ? line : "Chat";
   const used = new Set(taken.map((t) => t.toLowerCase()));
   let key = "web:" + name;
   for (let n = 2; used.has(key.toLowerCase()); n++) key = `web:${name} ${n}`;

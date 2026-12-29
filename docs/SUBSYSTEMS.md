@@ -37,7 +37,7 @@ file-length cap):
 |---|---|
 | `GET /` | login page or chat page |
 | `POST /login` | sets cookie, 303 to `/` |
-| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
+| `POST /send` | `{thread, text, interrupt?}` → 202 whose body says what became of it: `queued`, `injected` (into the running turn), `command` (slash command); 400 when a new thread can't have that name; 409 with the reason when the thread is a squad's member or a finished session and the text isn't a command |
 | `POST /send/now` | `{thread, text}`: move a `queued` message into the running turn (`Dispatcher.send_now`), 202, or 409 when it is no longer waiting |
 | `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; `status` and `reason` are the chat's status ring (below); finished sessions are left out |
 | `POST /delete` | buffer deletion |
@@ -146,8 +146,8 @@ on touch), on any channel, unless it is guarded. Deleting an iMessage chat warns
 that one still watched, or with a schedule, comes back empty when someone texts it or
 the schedule runs, since monitors and schedules aimed at a deleted chat are kept.
 `Alt+1..9` opens the
-Nth chat shown, from the top. A new chat is named by its first message and exists
-only in the page until then. An iMessage group is **read-only** (input hidden,
+Nth chat shown, from the top. A new chat is named by its first message, less what a name
+can't hold (`chatKey`, `static/buffers_pure.js`), and exists only in the page until then. An iMessage group is **read-only** (input hidden,
 banner shown), having no core send path. A squad member's chat shows a note that
 links to its leader; its input stays, for slash commands; sending in any other chat
 whose surface reaches a non-owner asks first (`send_guard`).
@@ -1000,8 +1000,9 @@ Each squad has one group chat, which every one of its sessions reads.
 - **Who wakes.** Each `@name` in the text (`squads/mentions.py`), whoever wrote it.
   `@everyone` and `@all` both name the whole squad, for any author. `@owner` is a name
   too, offered to sessions only, and wakes nobody: the owner reads every post. All three
-  win over a session called that; a new session or squad can't take one of these names,
-  or `the owner` (`clean_name`, `squads/text.py`). A post of the owner's that names no
+  win over a session called that; a new web session or squad can't take one of these
+  names, or `the owner`, whether a command, a tool or the page makes it (`clean_name`,
+  `squads/text.py`). Sessions that already have such a name go on working. A post of the owner's that names no
   session wakes the leader, so someone always answers; a session's wakes nobody. An
   unknown name or a post over `POST_CHARS` (8,000) is refused with the reason, and
   nothing is stored. The reply says who will answer in a turn of their own, or, when

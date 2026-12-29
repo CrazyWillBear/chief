@@ -4,7 +4,10 @@ node, page wiring as text. Skipped without node."""
 import json
 from typing import Any
 
+import pytest
+
 from chief.persistence.session_files import session_dir, tidy_key
+from chief.squads.text import clean_name
 from chief.web.assets import CHAT_PAGE, read
 from tests.node_js import needs_node, run_js
 
@@ -46,6 +49,29 @@ def test_a_new_chats_name_is_one_the_server_never_tidies() -> None:
     for space in ("\\x1c", "\\x85", "\\u00a0", "\\ufeff", "\\t "):
         key = call(f'chatKey(" a{space}b ", [])')
         assert key == tidy_key(key) == "web:a b"
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Remind me: buy milk", "Remind me buy milk"),
+        ('Say "hello" to Sam', "Say hello to Sam"),
+        ("- buy milk", "buy milk"),
+        ("a\u200bb \u00ad\ue000c", "ab c"),
+        ('":"', "Chat"),
+        ("Owner!", "Chat"),
+        ("The  owner", "Chat"),
+        ("everyone", "Chat"),
+        ("ALL", "Chat"),
+        ("all hands", "all hands"),
+    ],
+)
+def test_a_first_message_names_a_chat_as_the_server_allows(
+    text: str, name: str
+) -> None:
+    """Else that message would be refused, for a name its sender never chose."""
+    key = call(f"chatKey({json.dumps(text)}, [])")
+    assert key == f"web:{name}" == f"web:{clean_name(name)}"
 
 
 def test_a_chat_can_never_be_named_onto_the_primary_or_a_draft() -> None:

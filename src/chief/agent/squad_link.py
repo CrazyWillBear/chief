@@ -92,6 +92,10 @@ class SquadLink(Protocol):
         """Say why one session may not message, wake or wipe another."""
         ...
 
+    def new_key_problem(self, thread_key: str, channel: str) -> str | None:
+        """Say why no new session may have a thread key; None when one may."""
+        ...
+
     async def is_member(self, thread_key: str) -> bool:
         """Tell whether a thread is a squad's member; its leader is not."""
         ...
@@ -188,6 +192,10 @@ class NoSquads:
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False
     ) -> str | None:
+        """Refuse nothing."""
+        return None
+
+    def new_key_problem(self, thread_key: str, channel: str) -> str | None:
         """Refuse nothing."""
         return None
 

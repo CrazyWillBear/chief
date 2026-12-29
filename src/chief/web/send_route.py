@@ -22,6 +22,7 @@ from chief.adapters.base import OWNER, HandleMessage, Inject, Message, SendNow
 from chief.agent.restart_gate import TurnTicket
 from chief.persistence.session_files import nameable, tidy_key
 from chief.persistence.store import MessageStore
+from chief.squads.seats import new_key_problem
 
 # An iMessage group's thread_key is an opaque 32-char hex chat id; a 1:1 key is
 # a phone/email handle. Groups have no core send path (imsg only).
@@ -63,7 +64,10 @@ def build_send_routes(
         thread_key = str(body.get("thread") or "")
         if (channel := await store.channel(thread_key)) is None:
             thread_key = tidy_key(thread_key) or "web:main"
-            channel = await store.channel(thread_key) or default_channel
+            if (channel := await store.channel(thread_key)) is None:
+                channel = default_channel
+                if problem := new_key_problem(thread_key, channel):
+                    return PlainTextResponse(problem, status_code=400)
         if not nameable(thread_key):
             # Its first turn would fail to make the folder, losing the message.
             return PlainTextResponse("that chat's name is too long", status_code=400)

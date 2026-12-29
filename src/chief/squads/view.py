@@ -21,6 +21,7 @@ from chief.squads.group_text import chat_messages
 from chief.squads.prompt import prompt_block, tasks_block, worktree_folder
 from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
+from chief.squads.seats import new_key_problem
 from chief.squads.task_notes import prompt_notes
 from chief.squads.task_text import open_section, shown_tasks
 from chief.squads.text import (
@@ -187,6 +188,15 @@ class SquadView(HeldSquads):
             squad: The squad.
         """
         return await self._store.tasks.all(squad.id)
+
+    def new_key_problem(self, thread_key: str, channel: str) -> str | None:
+        """Say why no new session may have a thread key; None when one may.
+
+        Args:
+            thread_key: The key asked for.
+            channel: The channel the session would be on.
+        """
+        return new_key_problem(thread_key, channel)
 
     async def seat(self, thread_key: str) -> SquadSeat | None:
         """Look up the squad a thread leads or belongs to, for package hooks.

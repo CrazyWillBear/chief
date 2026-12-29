@@ -45,6 +45,25 @@ class Seat:
         return self.created and self.thread_key != _WEB_MAIN
 
 
+def new_key_problem(thread_key: str, channel: str) -> str | None:
+    """Say why no new session may have a thread key; None when one may.
+
+    Only a web session's name is checked: other keys follow rules of their own.
+
+    Args:
+        thread_key: The key asked for.
+        channel: The channel the session would be on.
+    """
+    bare = channel == WEB_CHANNEL and ":" not in thread_key
+    if not (thread_key.startswith(WEB_PREFIX) or bare):
+        return None
+    try:
+        clean_name(short_name(thread_key))
+    except SquadError as problem:
+        return str(problem)
+    return None
+
+
 class Seats:
     """Resolves and deletes the sessions squad changes name; holds no state."""
 
