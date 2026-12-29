@@ -589,7 +589,7 @@ async def test_the_global_switch_leaves_squads_alone_unless_it_overrides(
     tmp_path: Path,
 ) -> None:
     registry, _ = wire(tmp_path, [], squads=Site().facts)
-    own = "squads are on auto unless set in their leader's chat"
+    own = "squads are on auto unless a squad has its own setting"
     reply = await command(registry, "auto-mode", "off", "web:z")
     assert reply == f"auto mode is now manual globally\n{own}"
     assert await covers(registry, "web:a")
