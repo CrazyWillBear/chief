@@ -324,3 +324,51 @@ async def test_the_phone_shows_no_empty_task_column(
     await expect(page.locator("#sp-columns .col h4")).to_have_text(["To do", "Done"])
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert await page.evaluate(SPILLING) == []
+
+
+CARD_GEOMETRY = """() => {
+  const box = document.getElementById('sp-cards').getBoundingClientRect().width;
+  return [...document.querySelectorAll('#sp-cards li')].map((li) => {
+    const card = li.querySelector('.approval').getBoundingClientRect();
+    const link = [...li.querySelectorAll('button')]
+      .find((b) => b.textContent.startsWith('Open')).getBoundingClientRect();
+    return {box, width: card.width, cardBottom: card.bottom, linkTop: link.top};
+  });
+}"""
+
+
+@pytest.mark.parametrize("width", [1280, 390, 320])
+async def test_each_waiting_card_fills_the_box_with_its_link_below(
+    live: tuple[App, str],
+    browser: Browser,
+    provider: FakeProvider,
+    tmp_path: Path,
+    width: int,
+) -> None:
+    app, base_url = live
+    long_path = str(tmp_path / ("long-" + "x" * 120 + ".txt"))
+    page = await _card_on_beta(
+        app, provider, browser, base_url, width=width, path=long_path
+    )
+    if width < 500:
+        await page.locator("#menu").click()
+    await _open_crew(page)
+    provider.route(
+        "PING-SECOND",
+        [
+            tool_turn("write_file", {"path": "s.txt", "content": "hi"}),
+            text_turn("asked"),
+            text_turn("done"),
+        ],
+    )
+    provider.route("Your role:", [text_turn("ok")] * 10)
+
+    # A member's chat takes no typed messages, so its turn is started directly.
+    await app.dispatcher.handle(Message("web", SYSTEM, "web:alpha", "PING-SECOND"))
+
+    await expect(page.locator("#sp-cards .approval")).to_have_count(2)
+    rows = await page.evaluate(CARD_GEOMETRY)
+    assert len(rows) == 2
+    for row in rows:
+        assert row["width"] == pytest.approx(row["box"], abs=1)
+        assert row["linkTop"] >= row["cardBottom"]

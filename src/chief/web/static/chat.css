@@ -127,6 +127,8 @@ details[open]::details-content{height:auto; opacity:1;}
 .sp-part > h3{font-size:1rem; margin-bottom:.5rem;}
 #sp-waiting{border-left:4px solid var(--ink); padding-left:.9rem;}
 #sp-waiting .sp-list li{display:flex; flex-wrap:wrap; align-items:baseline; gap:.2rem .7rem;}
+/* each card fills the row; its Open link sits on the line below */
+#sp-waiting #sp-cards li{display:block;}
 .sp-tabs{display:flex; gap:.25rem; overflow-x:auto; border-bottom:2px solid var(--soft);
   margin-bottom:0;}
 #squadpage > [role=tabpanel]{margin-top:.9rem;}
