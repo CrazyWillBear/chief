@@ -83,6 +83,80 @@ async def test_an_icon_has_no_title_to_cover_its_words(
     assert await alpha.locator(".icon").evaluate("(i) => !i.closest('[title]')")
 
 
+async def test_hovering_an_icon_shows_its_words_at_once_and_keeps_them_live(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    await _scripted(page)
+    tip, icon = page.locator("#tip"), _icon(page, "alpha")
+    await icon.hover()
+    await expect(tip).to_be_hidden()  # idle: nothing to say
+    await _say(page, "web:alpha", "error", "error: <b>proxy</b> down")
+    await expect(tip).to_have_text("Error: <b>proxy</b> down")
+    await _say(page, "web:alpha", "needs_you", "wants to use shell")
+    await expect(tip).to_have_text("Needs you: wants to use shell")
+    await _say(page, "web:alpha", "idle")
+    await expect(tip).to_be_hidden()
+
+    await _say(page, "web:alpha", "waiting", "its leader decides")
+    await _row(page, "alpha").locator(".name").hover()
+    await expect(tip).to_be_hidden()
+    await icon.hover()
+    assert await tip.is_visible()  # with no delay, unlike a title's
+    near = await icon.evaluate(
+        """(icon) => { const i = icon.getBoundingClientRect(),
+          t = document.getElementById("tip").getBoundingClientRect();
+        return [t.left - i.left, t.top - i.bottom]; }"""
+    )
+    assert abs(near[0]) < 1 and 0 <= near[1] < 12, near
+
+
+async def test_the_keyboard_shows_an_icons_words_and_escape_hides_them(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url, width=390)
+    await _scripted(page)
+    await _say(page, "web:alpha", "error", "x")
+    tip, opener = page.locator("#tip"), _row(page, "alpha").locator(".open")
+    await page.locator("#menu").click()
+    await expect(opener).to_be_visible()  # the drawer is out
+    await page.keyboard.press("Tab")  # so focus counts as the keyboard's
+    await opener.focus()
+    await expect(tip).to_have_text("Error: x")
+    await page.evaluate("renderBuffers()")  # a redraw keeps it
+    await expect(tip).to_be_visible()
+    await page.keyboard.press("Escape")
+    await expect(tip).to_be_hidden()
+    # A tip is not a menu: the one Escape closes the drawer as well.
+    await expect(page.locator("body.drawer")).to_have_count(0)
+
+    await page.locator("#menu").click()
+    await expect(opener).to_be_visible()  # the drawer is out
+    await page.keyboard.press("Tab")
+    await opener.focus()
+    await expect(tip).to_be_visible()
+    await page.keyboard.press("Enter")  # the chat opens and takes the focus
+    await expect(tip).to_be_hidden()
+
+
+async def test_a_tip_goes_with_its_chat(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    await _scripted(page)
+    await _say(page, "web:alpha", "error", "x")
+    await _icon(page, "alpha").hover()
+    await expect(page.locator("#tip")).to_be_visible()
+    await page.evaluate("forgetChat('web:alpha'); renderBuffers()")
+    await expect(page.locator("#tip")).to_be_hidden()
+
+
 async def test_clicking_an_icon_opens_its_chat(
     live: tuple[App, str], browser: Browser
 ) -> None:

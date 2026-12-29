@@ -55,3 +55,30 @@ function paintIcon(icon, {thread, channel}){
   icon.dataset.status = status;
   icon.dataset.words = sr.textContent = statusLine(st);
 }
+
+/* the words of the icon under the mouse, or of the row the keyboard is on: at once,
+   where a title waits. A touch screen has them in the row's menu */
+let tipFor = null;
+function showTip(){
+  const tip = el("tip"), words = tipFor?.isConnected ? tipFor.dataset.words : "";
+  if (!words){ tip.hidePopover(); return; }
+  tip.textContent = words; tip.showPopover();
+  const r = tipFor.getBoundingClientRect();
+  placePopover(tip, r.left, r.bottom + 6);
+}
+function tipOn(icon){ if (tipFor !== icon){ tipFor = icon; showTip(); } }
+document.addEventListener("pointerover", (e) => {
+  const icon = e.pointerType !== "touch" && e.target.closest?.(".icon");
+  if (icon) tipOn(icon);
+});
+document.addEventListener("pointerout", (e) => {
+  const icon = e.target.closest?.(".icon");
+  if (icon && !icon.contains(e.relatedTarget)) tipOn(null);
+});
+document.addEventListener("focusin", (e) => {
+  const open = e.target.closest("#buflist .open");
+  if (open?.matches(":focus-visible")) tipOn(open.querySelector(".icon"));
+});
+document.addEventListener("focusout", () => tipOn(null));
+document.addEventListener("scroll", () => { if (tipFor) showTip(); }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") tipOn(null); });

@@ -137,7 +137,7 @@ function renderBuffers(){
     if (li.classList.contains("squad")) delete headOf[li.dataset.squad];
     else delete rowOf[li.dataset.thread];
   });
-  placeRows(list, rows); renderFinished();
+  placeRows(list, rows); renderFinished(); showTip();
 }
 
 /* puts the rows in a list, touching it only when they changed */
@@ -298,8 +298,8 @@ function nameDraft(text){
 const closeDrawer = () => document.body.classList.remove("drawer");
 el("menu").onclick = () => document.body.classList.add("drawer");
 el("scrim").onclick = closeDrawer;
-/* a dialog or menu open over the drawer takes its own Escape */
+/* a dialog or menu open over the drawer takes its own Escape; a tip is neither */
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !document.querySelector("dialog[open], :popover-open"))
-    closeDrawer();
+  if (e.key === "Escape"
+    && !document.querySelector("dialog[open], :popover-open:not(#tip)")) closeDrawer();
 });

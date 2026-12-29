@@ -116,14 +116,19 @@ function showMenu(anchor, entries){
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
   menu.showPopover();
-  /* under the button with its right edge on the button's, pulled back inside the
-     window when a long label or a low row would push it off the edge */
+  /* under the button with its right edge on the button's */
   const r = anchor.getBoundingClientRect();
-  const fit = (at, size, room) => Math.max(8, Math.min(at, room - size - 8));
-  Object.assign(menu.style, {inset: "auto",  /* first: left and top below replace it */
-    left: `${fit(r.right - menu.offsetWidth, menu.offsetWidth, innerWidth)}px`,
-    top: `${fit(r.bottom + 4, menu.offsetHeight, innerHeight)}px`});
+  placePopover(menu, r.right - menu.offsetWidth, r.bottom + 4);
   items[0]?.focus();
+}
+
+/* puts an open popover at a point, pulled back inside the window when a long label or
+   a low row would push it off the edge */
+function placePopover(node, left, top){
+  const fit = (at, size, room) => Math.max(8, Math.min(at, room - size - 8));
+  Object.assign(node.style, {inset: "auto",  /* first: left and top below replace it */
+    left: `${fit(left, node.offsetWidth, innerWidth)}px`,
+    top: `${fit(top, node.offsetHeight, innerHeight)}px`});
 }
 
 const SQ_OK = {new: "Create", delete: "Delete", leader: "Continue"};

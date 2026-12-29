@@ -100,7 +100,9 @@ elsewhere, or helpers running; grey dashes) and no ring when idle.
 `src/chief/session_status.py` computes it in that order, with a reason;
 `boot/session_status.py` feeds it from the turn lock, helper pool, approval cards,
 squads and the stored error. A `session_status` frame carries each change, and `GET /sessions`
-gives the current value on load. Screen readers get the status and reason in words.
+gives the current value on load. The status and reason show in words, in one shared tip
+(`#tip`), on hovering the icon or reaching its row by keyboard; Escape hides it. Screen
+readers get the same words.
 
 A guarded chat (`shielded`) shows a shield by its name, and its row's `⋯` menu guards
 or unguards it. See [Guarded sessions](#guarded-sessions).
