@@ -210,9 +210,15 @@ as text. A `#N` in a post or task links to task N (`taskRefs`,
 In the group chat's message box, typing `@` offers the squad's sessions and `everyone`
 (`static/squad_mentions.js`), but not `owner`, which wakes nobody. The popup is the
 composer's own (`completion`, `static/main.js`). A line under the box says whom the
-message will wake (`wakeHint`), and names stand out in the posts. The page reads names by
-its own copy of the rules in `squads/mentions.py` (`mentionRefs`,
+message will wake (`wakeHint`), and names stand out in the posts. The page reads names
+by its own copy of the rules in `squads/mentions.py` (`mentionRefs`,
 `static/squad_page_pure.js`); a test holds the two to the same answers.
+
+New posts show as they are made. A post says which of the sessions it woke are working
+on an answer (`paintAnswering`): those whose [status](#live-stream) is Working and that
+have neither posted since nor ended a turn since. The page works that out itself and
+only sees turns end while it is open, so after a reload a session that left a post
+unanswered can show there again when it next works.
 
 ### Live stream
 

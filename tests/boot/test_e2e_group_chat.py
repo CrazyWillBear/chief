@@ -3,9 +3,12 @@ will wake, marked names, live posts and who is working on an answer. Only the LL
 stubbed. Opt-in: marked ``browser`` like the other e2e tests.
 """
 
+import asyncio
+
 import pytest
 from playwright.async_api import Browser, Page, expect
 
+from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from tests.boot.browser import login
 from tests.boot.test_e2e_squads import (
@@ -18,7 +21,7 @@ from tests.boot.test_e2e_squads import (
     provider,
     signed_in,
 )
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, tool_turn
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
@@ -195,3 +198,57 @@ async def test_names_in_posts_stand_out_and_the_rest_is_plain_text(
     await expect(post.locator(".mention")).to_have_text(
         ["@gamma ray", "@alpha", "@everyone"]
     )
+
+
+async def test_a_woken_session_shows_as_working_on_an_answer_until_it_posts(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """The mark is on the message that woke it, and its answer shows with no reload."""
+    app, base_url = live
+    hold = asyncio.Event()
+    answer = tool_turn("group_chat", {"text": "here, on it"})
+    provider.route("PING", [answer, text_turn("done")], hold=hold)
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    await page.locator("#sp-post").fill("@alpha PING are you there?")
+    await page.locator("#sp-post-form button").click()
+
+    asked = page.locator("#sp-posts li", has_text="PING")
+    await expect(asked.locator(".answering")).to_have_text(
+        "alpha is working on an answer"
+    )
+    hold.set()
+    await expect(page.locator("#sp-posts li")).to_have_count(2)
+    said = page.locator("#sp-posts li").nth(1)
+    await expect(said).to_contain_text("here, on it")
+    await expect(said.locator(".meta")).to_have_text("alpha, just now")
+    await expect(asked.locator(".answering")).to_be_empty()
+
+
+async def test_a_turn_that_ends_with_no_post_is_not_marked_as_answering_later(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    first, later = asyncio.Event(), asyncio.Event()
+    thanks = tool_turn("group_chat", {"text": "@alpha PING all done, thanks"})
+    # It is told of each stop of alpha's too.
+    provider.route("NUDGE", [thanks, *[text_turn("told it")] * 5])
+    provider.route("LATER", [text_turn("ok")], hold=later)
+    provider.route("PING", [text_turn("no need to answer")], hold=first)
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    await app.dispatcher.handle(Message("web", SYSTEM, BETA, "NUDGE"))
+    mark = page.locator("#sp-posts li .answering")
+    await expect(mark).to_have_text("alpha is working on an answer")
+    first.set()
+    await expect(mark).to_be_empty()
+
+    # Returns once the turn it starts ends, so it runs beside the checks.
+    turn = asyncio.create_task(
+        app.dispatcher.handle(Message("web", SYSTEM, ALPHA, "LATER"))
+    )
+    icon = page.locator(f'#buflist li[data-thread="{ALPHA}"] .icon')
+    await expect(icon).to_have_attribute("data-status", "working")
+    await expect(mark).to_be_empty()
+    later.set()
+    await turn

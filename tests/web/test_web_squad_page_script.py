@@ -195,3 +195,29 @@ def test_the_names_in_a_post_are_told_apart_from_its_text() -> None:
     assert "".join(p if isinstance(p, str) else p["text"] for p in pieces) == (
         "hi @alpha, not me@beta or @bob"
     )
+
+
+def owed(posts: list[tuple[str, str, str]], ended: dict[str, str]) -> Any:
+    """Which post each session still owes an answer to; a post is (id, author, text)."""
+    rows = [{"id": key, "author": who, "text": text} for key, who, text in posts]
+    return call(
+        "Object.fromEntries(owedAnswers("
+        f"{json.dumps(rows)}, {SQUAD}, {json.dumps(ended)}))"
+    )
+
+
+def test_a_woken_session_owes_an_answer_until_it_posts() -> None:
+    asked = ("p-1", "the owner", "@alpha there?")
+    assert owed([asked], {}) == {"web:alpha": "p-1"}
+    assert owed([asked, ("p-2", "beta", "hi")], {}) == {"web:alpha": "p-1"}
+    assert owed([asked, ("p-2", "alpha", "yes")], {}) == {}
+    again = ("p-3", "beta", "@alpha more")
+    assert owed([asked, ("p-2", "alpha", "yes"), again], {}) == {"web:alpha": "p-3"}
+
+
+def test_a_turn_that_ended_without_a_post_leaves_nothing_owed() -> None:
+    asked = ("p-1", "beta", "@alpha done, thanks")
+    assert owed([asked], {"web:alpha": "p-1"}) == {}
+    assert owed([asked, ("p-2", "beta", "@alpha one more")], {"web:alpha": "p-1"}) == {
+        "web:alpha": "p-2"
+    }

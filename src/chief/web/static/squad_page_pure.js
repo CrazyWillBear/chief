@@ -67,8 +67,9 @@ function mentionRefs(text, members) {
     m[1] ? { threads: names.get(m[1]) } : { stray: m[2].replace(/[.:/-]+$/, "") });
 }
 
-/* The members a post wakes: whom it names but its author, or the leader when the owner
-   names no one. `stray` is its first "@" that names no one, which the server refuses. */
+/* The members a post wakes: whom it names but its author, or the leader when the
+   owner names no one. `stray` is its first "@" that names no one, which the server
+   refuses. */
 function wakesOf(text, author, members) {
   const refs = mentionRefs(text.replace(POST_CODE, " "), members);
   const named = new Set(refs.flatMap((r) => r.threads ?? []));
@@ -101,4 +102,17 @@ function mentionOffers(text, members) {
   const names = [...new Set([...own, "everyone"])];
   const start = typed.toLowerCase();
   return { at, typed, names: names.filter((n) => n.toLowerCase().startsWith(start)) };
+}
+
+/* Which post each woken session still owes an answer to, as a map of thread to post
+   id: the newest that woke it, until it posts, or ends a turn without posting. `ended`
+   gives each thread the newest post there was when its last turn ended. */
+function owedAnswers(posts, members, ended) {
+  const owed = new Map();
+  for (const p of posts) {
+    for (const m of wakesOf(p.text, p.author, members).woken) owed.set(m.thread, p.id);
+    for (const m of members)
+      if (m.name === p.author || ended[m.thread] === p.id) owed.delete(m.thread);
+  }
+  return owed;
 }

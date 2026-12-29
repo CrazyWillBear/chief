@@ -1,6 +1,6 @@
 
-/* The squad page's message box: typing "@" offers the squad's sessions and everyone, and
-   a line under the box says who the message will wake. */
+/* The squad page's message box: typing "@" offers the squad's sessions and everyone,
+   and a line under the box says who the message will wake. */
 
 /* hooks the offers and that line to the box. Enter picks an offer, and is a new line
    when none show */

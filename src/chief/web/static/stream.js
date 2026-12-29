@@ -171,7 +171,7 @@ function onFrame(f){
   if (f.type === "activity"){ refreshPage(f.thread); return; }
   if (f.type === "tick"){ bumpThread(f.thread); refreshPage(f.thread); }
   if (f.type === "pin"){ showPin(f.thread, f.pinned); return; }
-  if (f.type === "session_status"){ setStatus(f.thread, f); return; }
+  if (f.type === "session_status"){ noteTurnEnd(f); setStatus(f.thread, f); return; }
   if (f.thread !== state.current) return;
   /* cards are never in history, so they don't wait for it */
   if (f.type === "approval"){
