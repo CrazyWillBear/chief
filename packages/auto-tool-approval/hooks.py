@@ -68,7 +68,7 @@ OMITTED = "<messages-left-out/>"
 # key order).
 CALL_CHARS = 20_000
 # The same limit for the call as the judge reads it, HTML-escaped. Escaping
-# grows quotes six-fold, so a quote-heavy call can be long here and short raw.
+# grows quotes several-fold, so a quote-heavy call can be long here and short raw.
 CALL_ESCAPED_CHARS = 60_000
 KNOWN_SENDERS = ("owner", "lead", "peer", "system", "agent")
 # Whose blocks go last when the input is too long.

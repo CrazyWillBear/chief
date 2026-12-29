@@ -57,7 +57,7 @@ mentions all); the rest read the same post as `peer`.
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
   brief to a `sub:` subagent. A tripped call of a leader or verified session cards the
   owner; a member's goes to its leader. If a package's `covers` hook fails or times out,
-  a call that stores a `lead` message still goes to the judge, never through outright.
+  a call that stores a `lead` message is never allowed outright.
 - **It cannot** answer an approval card, run a slash command, reach the bus as the owner,
   or cover anything it did not ask for. `never`, the floor and `gate.always_ask` apply to
   the session as before, and with auto mode off every undecided call still raises a card.
