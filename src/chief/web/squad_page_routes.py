@@ -4,7 +4,8 @@ Each change is the call the ``/squad`` command makes, so the page and the comman
 refuse the same things. A refusal is the service's own text, shown as a 409.
 """
 
-from collections.abc import Mapping
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from starlette.requests import Request
@@ -66,6 +67,7 @@ def build_squad_page_routes(
         found = await squads.tasks(squad)
         by_number = {task.number: task for task in found}
         inside = {squad.leader, *squad.members}
+        working = await _answering(squad, rows, squads, manager)
         return {
             "name": squad.name,
             "leader": squad.leader,
@@ -89,7 +91,7 @@ def build_squad_page_routes(
                 pair for pair in router.paused_pairs() if inside.issuperset(pair)
             ],
             "tasks": [_task(squad, task, by_number) for task in found],
-            "posts": [_post(row) for row in rows],
+            "posts": [_post(row, working[row.key]) for row in rows],
             # At the cap the page can ask for no more, whatever is left.
             "older": older and limit < _POSTS_MAX,
             "finished": [
@@ -191,11 +193,35 @@ def _task(
     }
 
 
-def _post(row: SquadPostRow) -> dict[str, Any]:
+async def _answering(
+    squad: Squad,
+    newest: Sequence[SquadPostRow],
+    squads: SquadService,
+    manager: SessionManager,
+) -> defaultdict[str, list[str]]:
+    """Name, per post id, the sessions it woke that are working on an answer.
+
+    Those are the ones whose running turn has read it and that have not posted since.
+    """
+    # Only right because these are the newest: a later post can't be missing.
+    last_post = {row.author: row.id for row in newest}
+    names = defaultdict(list)
+    for thread, _ in roles(squad):
+        session = manager.peek(thread)
+        read = session.mail_read if session is not None else frozenset()
+        since = last_post.get(thread, 0)
+        open_posts = [row.key for row in newest if row.key in read and row.id > since]
+        for key in await squads.woken_by(thread, open_posts):
+            names[key].append(short_name(thread))
+    return names
+
+
+def _post(row: SquadPostRow, answering: list[str]) -> dict[str, Any]:
     return {
         "id": row.key,
         "author": short_name(row.author) if row.author else "the owner",
         "owner": row.author is None,  # a session may be called "the owner" too
         "at": row.created_at,
         "text": body_of(row.text, untrusted=row.label == SYSTEM),
+        "answering": answering,
     }

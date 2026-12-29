@@ -5,6 +5,7 @@ The dispatcher, the message router, the web page and the tools reach it through
 ``SessionManager.squads``.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -150,6 +151,16 @@ class SquadView(HeldSquads):
             return await one_each(rows)
         posts = await self._store.posts_among(thread_key, [row.id for row in rows])
         return chat_messages(squad, thread_key, rows, posts)
+
+    async def woken_by(self, thread_key: str, ids: Sequence[str]) -> list[str]:
+        """List which of some posts woke a thread, rather than being context to it.
+
+        Args:
+            thread_key: The thread.
+            ids: The posts' ids.
+        """
+        posts = await self._store.posts_among(thread_key, ids) if ids else {}
+        return [key for key, woke in posts.items() if woke]
 
     async def open_tasks(self, thread_key: str) -> str:
         """Name the open tasks a squad's session is to see, and the notes on them.

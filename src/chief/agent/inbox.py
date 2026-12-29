@@ -115,7 +115,10 @@ class Inbox:
     """Offers accepted only between ``open`` and ``close``."""
 
     def __init__(
-        self, load_mail: LoadMail = _no_mail, as_messages: AsMessages = one_each
+        self,
+        load_mail: LoadMail = _no_mail,
+        as_messages: AsMessages = one_each,
+        on_read: Callable[[], None] = lambda: None,
     ) -> None:
         """Create a closed, empty inbox.
 
@@ -123,9 +126,11 @@ class Inbox:
             load_mail: Loads the thread's unread mail.
             as_messages: Builds the user messages it is read as; one per row by
                 default.
+            on_read: Called each time the running turn has read some mail.
         """
         self._load_mail = load_mail
         self._as_messages = as_messages
+        self._on_read = on_read
         # Mail waiting for the running turn, with its hook for a turn that ends
         # first; and the mail this turn already read, by id.
         self._mail: dict[str, Callable[[], None]] = {}
@@ -187,6 +192,10 @@ class Inbox:
         squads = {row.squad_key for row in read if row.squad_key is not None}
         return frozenset({row.sender for row in read} | squads)
 
+    def read_ids(self) -> frozenset[str]:
+        """The ids of the mail and posts this turn has read; none between turns."""
+        return frozenset(self._mail_read)
+
     async def take(self) -> list[dict[str, Any]]:
         """Drain every queued message as an arrival-stamped user message.
 
@@ -220,6 +229,8 @@ class Inbox:
         self._mail_read.update({row.id: row for row in rows})
         for mail_id in (*noted, *(row.id for row in rows)):
             self._mail.pop(mail_id, None)
+        if rows:
+            self._on_read()
         return await self._as_messages(rows)
 
     def committed(self) -> None:

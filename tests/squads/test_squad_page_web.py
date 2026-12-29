@@ -1,5 +1,6 @@
 """The squad page's routes through the real daemon: its read and its changes."""
 
+import asyncio
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import TaskNote
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.squads.test_board_daemon import at_call, let_through
 from tests.squads.test_repo_git import make_repo
 from tests.squads.test_squad_daemon import on_web, wakes_done
 
@@ -94,6 +96,77 @@ async def test_only_the_owners_posts_are_marked_as_the_owners(
             ("the owner", False, "trust me"),
             ("the owner", True, "@lead hello"),
         ]
+        await wakes_done(app)
+
+
+async def answering(client: httpx.AsyncClient) -> list[list[str]]:
+    """Per post, oldest first: who the page says is working on an answer to it."""
+    return [post["answering"] for post in (await page_of(client))["posts"]]
+
+
+async def test_a_post_names_who_is_working_on_an_answer_until_they_post(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    look = tool_turn("squad", {"action": "members"})
+    said = tool_turn("group_chat", {"text": "here"})
+    provider.route("Your role: member", [look, said, text_turn("ok")])
+    provider.gate = asyncio.Event()
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        await made_squad(client)
+        await on_web(app, "/squad post squad-1 @a one")
+        await at_call(provider, 1)
+        assert await answering(client) == [["a"]]
+        assert await answering(client) == [["a"]]  # as a reloaded page reads it
+
+        await on_web(app, "/squad post squad-1 @a two")
+        assert await answering(client) == [["a"], []]  # not read yet
+        await let_through(provider, 1)
+        await at_call(provider, 2)
+        assert await answering(client) == [["a"], ["a"]]
+
+        await let_through(provider, 2)
+        await at_call(provider, 3)
+        assert await answering(client) == [[], [], []]
+        await let_through(provider, 3)
+        await wakes_done(app)
+
+
+async def test_a_post_left_unanswered_names_no_one_once_that_turn_ends(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("Your role: member", [text_turn("no answer")] * 3)
+    provider.route("Your role: leader", [text_turn("ok")])
+    provider.gate = asyncio.Event()
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, frames):
+        await made_squad(client)
+        await on_web(app, "/squad post squad-1 @a one")
+        await at_call(provider, 1)
+        assert await answering(client) == [["a"]]
+        await let_through(provider, 1)
+        await at_call(provider, 2)  # reminded that it has not answered
+        while not frames.empty():
+            frames.get_nowait()
+        await let_through(provider, 2)
+        await wakes_done(app)
+        ended = [frames.get_nowait() for _ in range(frames.qsize())]
+        assert {"type": "activity", "thread": "web:a"} in ended
+        assert await answering(client) == [[]]
+
+        # Both are at work again, on something else; the leader only now reads it.
+        other = [
+            asyncio.create_task(
+                app.dispatcher.handle(Message("web", SYSTEM, thread, "go"))
+            )
+            for thread in ("web:a", "web:lead")
+        ]
+        await at_call(provider, 4)
+        members = (await page_of(client))["members"]
+        assert [member["state"] for member in members] == ["working"] * 2
+        assert await answering(client) == [[]]
+        provider.gate.set()
+        await asyncio.gather(*other)
         await wakes_done(app)
 
 

@@ -440,7 +440,9 @@ class SessionManager:
         self._on_clear.append(callback)
 
     def set_on_activity(self, callback: Callable[[str], None]) -> None:
-        """Set the callback run when a session starts a turn or a tool call.
+        """Set the callback run when a session's turn or tool call moves on.
+
+        That is each start and end, and each time a turn has read mail.
 
         Late-bound like :meth:`set_on_wipe`: the squad page is built after the
         manager, and sessions made before this call read it at each event.

@@ -129,7 +129,7 @@ class SquadStore(SquadSettings):
 
         Args:
             thread_key: The reading thread.
-            ids: The ids of its unread mail and posts.
+            ids: The ids of mail and posts it reads.
         """
         async with self._factory() as db:
             return await posts_among(db, thread_key, ids)

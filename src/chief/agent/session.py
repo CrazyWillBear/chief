@@ -197,8 +197,9 @@ class Session:
                 carries; None charges none.
                 Asked at each call, so a session that joins or leaves is charged
                 from then on.
-            on_activity: Called whenever the session starts a turn, or starts or
-                ends a tool call, so a page showing it can be refreshed.
+            on_activity: Called whenever the session starts or ends a turn or a
+                tool call, or a turn has read mail, so a page showing it can be
+                refreshed.
             on_busy: Called whenever the turn lock is taken or let go (turns,
                 compaction, clear), so a status page can show it is working.
             reply: The tool that alone reaches the owner on this thread, so the
@@ -245,7 +246,9 @@ class Session:
         # Set while a forced compaction holds the lock, so a message that queues
         # behind it can be told why it waits.
         self._compacting = False
-        self._inbox = Inbox(partial(store.unread_mail, thread_key), mail_messages)
+        self._inbox = Inbox(
+            partial(store.unread_mail, thread_key), mail_messages, self._on_activity
+        )
         # Closed approval cards' messages, appended when the lock next frees.
         self._outcomes: list[dict[str, Any]] = []
         self.restart(history)
@@ -283,6 +286,11 @@ class Session:
     def busy(self) -> bool:
         """Whether a turn is in flight (the lock is held for all of ``run_turn``)."""
         return self._lock.locked()
+
+    @property
+    def mail_read(self) -> frozenset[str]:
+        """The ids of the mail and posts the running turn has read; empty when idle."""
+        return self._inbox.read_ids()
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -558,6 +566,7 @@ class Session:
                     self._inbox.close()
                 finally:
                     self._gate.leave_turn()
+                    self._on_activity()
                     # Last, so a cancelled stamp can't strand the gate.
                     await self._stamp_turn_end()
                     await self._record_change(user_text)

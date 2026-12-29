@@ -1706,7 +1706,7 @@ async def test_a_forced_compaction_is_charged_like_a_typed_turn(
     assert (await budget.squad_spend("1@site")).spent == 0.5
 
 
-async def test_activity_fires_as_a_turn_starts_and_around_each_tool(
+async def test_activity_fires_around_a_turn_and_each_of_its_tools(
     store: MessageStore,
 ) -> None:
     async def quick() -> str:
@@ -1722,4 +1722,45 @@ async def test_activity_fires_as_a_turn_starts_and_around_each_tool(
 
     await session.run_turn("go", noop_delta, sender="owner")
 
-    assert seen == [("cli:t", None), ("cli:t", "slow"), ("cli:t", None)]
+    tools = [None, "slow", None, None]  # the turn's start, the tool's two, its end
+    assert seen == [("cli:t", tool) for tool in tools]
+
+
+async def test_each_change_to_what_a_turn_has_read_is_announced(
+    store: MessageStore,
+) -> None:
+    async def write() -> str:
+        await _save_mail(store, "two")
+        assert session.offer_mail("m-two", lambda: None)
+        return "sent"
+
+    registry = ToolRegistry()
+    registry.register(Tool(ToolSpec("write", "", {"type": "object"}), write))
+    provider = FakeProvider([tool_turn("write", {}), text_turn("read both")])
+    manager = make_manager(provider, store, registry=registry)
+    session = await manager.get_or_create("cli:t", "cli")
+    seen: list[set[str]] = []
+    manager.set_on_activity(lambda _: seen.append(set(session.mail_read)))
+    await _save_mail(store, "one")
+    assert session.mail_read == frozenset()
+
+    await session.run_outcome_turn(noop_delta, "system")
+
+    one, both = {"m-one"}, {"m-one", "m-two"}
+    # The start, the first mail, the tool's start and end, the second mail, the end.
+    assert seen == [set(), one, one, one, both, set()]
+
+
+async def test_a_failed_turns_end_is_announced_with_nothing_read(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([ProviderError("down")]), store)
+    session = await manager.get_or_create("cli:t", "cli")
+    seen: list[set[str]] = []
+    manager.set_on_activity(lambda _: seen.append(set(session.mail_read)))
+    await _save_mail(store, "one")
+
+    with pytest.raises(ProviderError):
+        await session.run_outcome_turn(noop_delta, "system")
+
+    assert seen == [set(), {"m-one"}, set()]
