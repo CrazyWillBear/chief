@@ -1361,22 +1361,6 @@ async def test_a_finished_chat_can_be_guarded_and_unguarded_from_its_menu(
     assert not await app.store.shielded("web:alpha")
 
 
-async def test_the_owner_deletes_a_guarded_chat_by_hand(
-    live: tuple[App, str], browser: Browser
-) -> None:
-    app, base_url = live
-    await _seed(app, "web:alpha")
-    await app.store.set_shielded("web:alpha", True)
-    page = await signed_in(browser, base_url)
-    alpha = _row(page, "alpha")
-    await expect(alpha).to_have_class(re.compile(r"\bshielded\b"))
-
-    await alpha.locator(".kill").click()
-    await page.locator("#ask").get_by_role("button", name="Delete").click()
-    await expect(alpha).to_have_count(0)
-    assert await app.store.channel("web:alpha") is None
-
-
 async def test_a_squad_delete_leaves_a_guarded_chat_on_screen(
     live: tuple[App, str], browser: Browser
 ) -> None:

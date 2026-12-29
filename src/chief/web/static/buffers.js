@@ -156,7 +156,7 @@ function showPin(tk, pinned){
   s.pinned = pinned; renderBuffers();
 }
 
-/* a guarded chat is one no agent can delete or clear; only the owner sets it */
+/* a guarded chat can't be deleted, and only the owner clears or unguards it */
 async function toggleShield(tk, shielded){
   const next = !shielded;
   const reason = await postJSON("/shield", {thread: tk, shielded: next});
@@ -164,18 +164,27 @@ async function toggleShield(tk, shielded){
   await loadSessions();
 }
 
+/* a monitor aimed at a deleted chat stays, and its next wake makes the chat anew */
+const comesBack = (tk) => sessionOf(tk)?.channel === "imessage"
+  ? " The texts on your phone stay. If chief still watches this chat, it comes back " +
+    "empty when someone texts it." : "";
+
 async function delBuf(tk){
   const home = squadOf(state.squads, tk);
   if (home?.leader === tk && home.members.length) return leaderOut(home, true);
   if (!await ask(`Delete \u201c${threadTitle(tk)}\u201d?`,
-    "Everything said in this chat is erased. This can't be undone.", "Delete")) return;
+    "Everything said in this chat is erased. This can't be undone." + comesBack(tk),
+    "Delete")) return;
   await eraseChat(tk);
 }
 
 /* the server deletes the chat, then the page drops it; false when refused */
 async function eraseChat(tk){
   const reason = await postJSON("/delete", {thread: tk});
-  if (reason){ notice(`Not deleted: ${reason}.`, "bad"); return false; }
+  if (reason){
+    notice(`Not deleted: ${reason}.`, "bad");
+    await loadSessions(); return false;  /* it may be guarded since the last read */
+  }
   forgetChat(tk); await loadSessions(); notice(`Deleted \u201c${threadTitle(tk)}\u201d.`);
   return true;
 }

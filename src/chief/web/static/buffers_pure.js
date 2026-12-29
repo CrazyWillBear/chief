@@ -41,8 +41,8 @@ function squadMove(squads, from, to){
   return {path: "add", body: {squad: into, session: from}};
 }
 
-/* mirrors /delete: web scratch chats only, never the primary */
-const deletable = (s) => s.channel === "web" && s.thread !== "web:main";
+/* mirrors the server: any chat but Main, once it is not guarded */
+const deletable = (s) => s.thread !== "web:main" && !s.shielded;
 
 const GROUP_RE = /^[0-9a-f]{32}$/i;
 const DRAFT = "web:(new chat)";  /* an unsent chat; named by its first message */

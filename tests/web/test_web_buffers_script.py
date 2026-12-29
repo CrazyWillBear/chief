@@ -16,10 +16,12 @@ def call(expr: str) -> Any:
     return run_js(read("buffers_pure.js") + program)
 
 
-def test_only_web_scratch_buffers_offer_delete_matching_the_server() -> None:
+def test_every_unguarded_chat_but_main_offers_delete_matching_the_server() -> None:
     assert call('deletable({thread: "web:scratch", channel: "web"})')
+    assert call('deletable({thread: "+15551234567", channel: "imessage"})')
+    assert call('deletable({thread: "cli:home", channel: "cli"})')
     assert not call('deletable({thread: "web:main", channel: "web"})')
-    assert not call('deletable({thread: "+15551234567", channel: "imessage"})')
+    assert not call('deletable({thread: "web:a", channel: "web", shielded: true})')
 
 
 def test_a_sidebar_snippet_drops_markdown_marks_and_line_breaks() -> None:

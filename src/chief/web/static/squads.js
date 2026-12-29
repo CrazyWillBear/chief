@@ -95,8 +95,8 @@ function openRowMenu(tk, anchor){
   };
   const items = moves.map(([label, to]) => item(label, () => doMove(tk, to)));
   if (s?.last || done)  /* else nothing is stored for the server to guard */
-    items.push(item(s.shielded ? "Unguard: agents can delete or clear it again"
-      : "Guard: only you can delete or clear it", () => toggleShield(tk, s.shielded)));
+    items.push(item(s.shielded ? "Unguard: you and agents can delete or clear it again"
+      : "Guard: it can't be deleted, and only you can clear it", () => toggleShield(tk, s.shielded)));
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
   menu.showPopover();
@@ -180,7 +180,8 @@ async function leaderOut(squad, erase){
   const a = await askSquad(
     erase ? `Delete \u201c${who}\u201d?`
       : `Take \u201c${who}\u201d out of ${squad.name}?`,
-    `${who} leads ${squad.name}. Choose what happens next.`, "leader", squad.members);
+    `${who} leads ${squad.name}. Choose what happens next.`
+      + (erase ? comesBack(squad.leader) : ""), "leader", squad.members);
   if (!a) return;
   const done = a.how === "delete" ? await deleteSquadNow(squad, a.chats)
     : await sendSquad("/squads/leader", {squad: squad.name, leaving: true,
