@@ -59,11 +59,10 @@ mentions all); the rest read the same post as `peer`.
   owner; a member's goes to its leader. That card is once-only (`gate.lead_rule`):
   "always" saves no rule, so the next such message is judged again. An approved entry,
   a saved rule or `"*"` still clears the call before the judge. A lead's call the judge
-  stays silent on (auto mode off) is cleared only if a package's `outright` rule allows
-  it; a judge that breaks raises a card and stores nothing.
+  stays silent on (auto mode off) is cleared only if core would allow it outright; a judge that breaks raises a card and stores nothing.
 - **It cannot** answer an approval card, run a slash command, reach the bus as the owner,
   or cover anything it did not ask for. `never`, the floor and `gate.always_ask` apply to
-  the session as before, and with auto mode off a call no `outright` rule clears still raises a card.
+  the session as before, and with auto mode off a call core would not allow outright still raises a card.
 - **The judge never sees the leader's or proxy's chat**, only what it sent this session:
   one chat may direct many squads, and words meant for one must not pass as approval for another.
 - **Only the owner verifies.** `/session verify` (or the chat's menu) makes a session's

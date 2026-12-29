@@ -222,7 +222,7 @@ class GatedTools:
         return await self._run(call)
 
     async def _is_outright(self, call: ToolCall) -> bool:
-        """Whether the package's outright rule clears this call without a card."""
+        """Whether the app's outright rule clears this call without a card."""
         return self._outright is not None and await self._outright(call, self._context)
 
     async def _clear(self, call: ToolCall, outcome: str) -> str:
