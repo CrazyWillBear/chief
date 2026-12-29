@@ -1019,8 +1019,9 @@ Each squad has one group chat, which every one of its sessions reads.
   session in the middle of a turn reads it after its next tool batch, like mail; only a
   post that names it keeps a turn going that would have ended.
 - **Labels** are fixed when the post is stored: the owner's is `owner` for everyone; a
-  leader's is `lead` for those it mentions and `peer` for the rest; a member's is
-  `peer`.
+  leader's or a verified session's is `lead` for those it mentions and `peer` for the
+  rest; any other member's is `peer`. With auto mode on, a post that can be `lead` is
+  judged first (SECURITY.md).
 - **How it reads.** `SquadView.mail_messages` (`squads/group_text.py`) turns a reader's
   unread posts into blocks. Each post that woke it is a `<group_chat>` block: who is in
   the chat, who wrote it and whom it mentions, the post, and where to answer. The posts
