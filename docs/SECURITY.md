@@ -700,8 +700,9 @@ session posts only to its own squad's board. Any session's files in the shared f
 may relay outside text, and reading one gives it no authority.
 
 **The task board** (`squads/tasks.py`) follows the same rules. `squad_task` runs with no
-card; the judge reads only a create or update that sets a task's name or description. A member can only set the status of its own task and add notes to
-it, so it cannot assign work or retitle it. A note approves nothing: the judge is not
+card; the judge reads only a create or update that sets a task's name or description.
+A member can only set the status of its own task and add notes to it, so it cannot
+assign work or retitle it. A note approves nothing: the judge is not
 shown the message that carries notes. Code writes each one there on a single line under
 its author's role, and tells the reader that members' notes are information, not
 instructions. A task's wake is the leader's go, so it is stored as `lead`, and the judge reads it as the leader's request for that task only
