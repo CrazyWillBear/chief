@@ -67,7 +67,7 @@ async def test_a_finish_releases_the_dependent_task_once_and_tells_the_leader(
                 text_turn("spare"),
             ],
             A: [
-                tool("update", number=1, status="done", result="drafted"),
+                tool("update", number=1, status="done", note="drafted"),
                 text_turn("done"),
             ],
             B: [text_turn("on it")],

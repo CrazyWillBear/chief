@@ -652,7 +652,7 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
                     "action": "update",
                     "number": 1,
                     "status": "done",
-                    "result": "shipped",
+                    "note": "shipped",
                 },
                 "task-1",
             ),

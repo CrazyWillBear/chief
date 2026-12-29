@@ -104,7 +104,7 @@ def build_squad_page_routes(
             name=_field(body, "name"),
             description=_field(body, "description"),
             status=_field(body, "status"),
-            result=_field(body, "result"),
+            note=_field(body, "result"),
             depends_on=numbers(body.get("depends_on")),
             assignees=names(body.get("assignees")),
         )

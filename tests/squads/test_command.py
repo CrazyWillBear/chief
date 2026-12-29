@@ -445,7 +445,9 @@ async def test_a_proxy_that_cannot_be_given_back_hides_neither_error_nor_the_res
     assert "web:a" in caplog.text and "no session called" in caplog.text
 
 
-async def test_the_owner_runs_the_task_board(command: SquadCommand, site: None) -> None:
+async def test_the_owner_runs_the_task_board(
+    command: SquadCommand, site: None, store: MessageStore
+) -> None:
     assert await run(command, "tasks site") == "no tasks"
     draft = 'tasks site add "draft" --desc "a first pass" --assign a'
     assert await run(command, draft) == "#1 assigned to a; they're being woken now."
@@ -463,6 +465,11 @@ async def test_the_owner_runs_the_task_board(command: SquadCommand, site: None) 
     assert (
         await run(command, "tasks site") == "#1 [done] final (a)\n#2 [todo] review (b)"
     )
+    await run(command, "tasks site edit 1 --status todo")
+    await run(command, "tasks site edit 1 --status done --note shipped")
+    first, _, again, _ = await store.unread_mail("web:b")
+    assert "#1 final: no completion note" in first.text
+    assert "#1 final: shipped" in again.text
     await run(command, "tasks site edit 2 --after none --assign none")
     assert await run(command, "tasks site 2") == "#2 [todo] review"
 

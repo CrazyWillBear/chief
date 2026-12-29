@@ -8,11 +8,13 @@ import pytest
 from chief.approvals import Card
 from chief.hooks.pretool import CURRENT_TURN, Turn
 from chief.persistence.store import MessageStore
+from chief.persistence.tasks import TaskNote
 from chief.provider.base import ToolCall
 from chief.squads.finish_tool import FINISH, register_finish_tool
 from chief.squads.finishing import Finishing
 from chief.squads.service import SquadService
-from chief.squads.task_rules import RESULT_CHARS, TaskChange
+from chief.squads.task_notes import RESULT_CHARS
+from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
 from chief.squads.text import SquadError
 from chief.tools import OfferScope, ToolContext, ToolRegistry
@@ -75,6 +77,7 @@ async def test_the_result_is_the_leaders_one_message(
     [site] = await world.squads.all()
     board = await world.squads.tasks(site)
     assert [(t.status, t.result) for t in board] == [("done", long[:RESULT_CHARS])] * 2
+    assert [t.notes for t in board] == [(TaskNote(JOB, 7.0, long[:RESULT_CHARS]),)] * 2
     [done] = await world.squads._store.finished.all()
     assert (done.thread_key, done.at) == (JOB, 7.0)
     assert world.tidied == [JOB]

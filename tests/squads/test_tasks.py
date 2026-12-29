@@ -82,7 +82,7 @@ async def test_finishing_the_last_dependency_wakes_the_assignee_once(
     await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
     await tasks.create(LEAD, TaskChange(name="review", assignees=(B,), depends_on=(1,)))
     router.woken.clear()
-    reply = await tasks.update(A, 1, TaskChange(status="done", result="sketch"))
+    reply = await tasks.update(A, 1, TaskChange(status="done", note="sketch"))
     assert reply == "#1 is now done. #2 is ready; woken: b."
     results, go = await store.unread_mail(B)
     assert (results.sender, results.sender_label) == (CHIEF, "peer")
@@ -100,7 +100,7 @@ async def test_finishing_the_last_dependency_with_nobody_assigned_tells_the_lead
 ) -> None:
     await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
     await tasks.create(LEAD, TaskChange(name="review", depends_on=(1,)))
-    await tasks.update(A, 1, TaskChange(status="done", result="sketch"))
+    await tasks.update(A, 1, TaskChange(status="done", note="sketch"))
     [report] = await store.unread_mail(LEAD)
     assert "#2 is ready; nobody is assigned to it." in report.text
     assert "Result: sketch" in report.text
@@ -166,8 +166,8 @@ async def test_a_member_cannot_create_a_task(site: None, tasks: TaskBoard) -> No
     [
         (A, TaskChange(assignees=(B,)), "members can only change a task's status"),
         (A, TaskChange(status="cancelled"), "members can only set a task to"),
-        (A, TaskChange(status="done"), "finish the task with a result"),
-        (B, TaskChange(status="done", result="mine"), "#1 isn't assigned to you"),
+        (A, TaskChange(status="done"), "finish the task with a `note`"),
+        (B, TaskChange(status="done", note="mine"), "#1 isn't assigned to you"),
     ],
 )
 async def test_a_member_cannot_change_a_task_beyond_its_own_progress(
@@ -185,7 +185,7 @@ async def test_the_leader_finishing_a_stopped_members_task_frees_its_dependents(
     await tasks.create(LEAD, TaskChange(name="review", assignees=(B,), depends_on=(1,)))
     await tasks.update(A, 1, TaskChange(status="in_progress"))
     await remove(squads, "site", "a")
-    reply = await tasks.update(LEAD, 1, TaskChange(status="done"))
+    reply = await tasks.update(LEAD, 1, TaskChange(status="done", note="by hand"))
     assert reply == "#1 is now done. #2 is ready; woken: b."
     *_, go = await store.unread_mail(B)
     assert (go.sender, go.sender_label) == (LEAD, "lead")
@@ -233,7 +233,7 @@ async def test_a_finish_from_a_session_that_reaches_a_non_owner_is_framed(
 
     await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
     monkeypatch.setattr(router, "label", outsider)
-    await tasks.update(A, 1, TaskChange(status="done", result="sketch"))
+    await tasks.update(A, 1, TaskChange(status="done", note="sketch"))
     [report] = await store.unread_mail(LEAD)
     assert (report.sender, report.sender_label) == (A, SYSTEM)
     assert "untrusted content" in report.text and "Result: sketch" in report.text
@@ -243,8 +243,8 @@ async def test_a_member_finishing_twice_writes_nothing_the_second_time(
     site: None, tasks: TaskBoard, store: MessageStore
 ) -> None:
     await tasks.create(LEAD, TaskChange(name="draft", assignees=(A,)))
-    await tasks.update(A, 1, TaskChange(status="done", result="sketch"))
-    again = await tasks.update(A, 1, TaskChange(status="done", result="again"))
+    await tasks.update(A, 1, TaskChange(status="done", note="sketch"))
+    again = await tasks.update(A, 1, TaskChange(status="done", note="again"))
     assert again == "nothing changed."
     assert len(await store.unread_mail(LEAD)) == 1
 
@@ -323,7 +323,7 @@ async def test_overlapping_sweeps_tell_the_leader_once(
 
 @pytest.mark.parametrize(
     "close",
-    [TaskChange(status="done", result="sketch"), TaskChange(status="cancelled")],
+    [TaskChange(status="done", note="sketch"), TaskChange(status="cancelled")],
 )
 async def test_reopening_a_task_never_wakes_an_assignee_who_left(
     site: None,
@@ -352,7 +352,7 @@ async def test_a_dependent_released_after_its_assignee_left_wakes_nobody(
     await tasks.create(LEAD, TaskChange(name="draft"))
     await tasks.create(LEAD, TaskChange(name="review", assignees=(A,), depends_on=(1,)))
     await remove(squads, "site", "a")
-    reply = await tasks.update(LEAD, 1, TaskChange(status="done", result="sketch"))
+    reply = await tasks.update(LEAD, 1, TaskChange(status="done", note="sketch"))
     assert reply == "#1 is now done. #2 is ready; nobody is assigned to it."
     assert await store.unread_mail(A) == []
     await tasks.sweep()

@@ -14,12 +14,13 @@ from dataclasses import replace
 from chief.approvals import Card
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad, SquadStore
-from chief.persistence.tasks import SquadTask
+from chief.persistence.tasks import SquadTask, TaskNote
 from chief.squads.board import Messenger
 from chief.squads.notices import card_items
 from chief.squads.roster import squad_of
 from chief.squads.task_mail import board_row, go_mail
-from chief.squads.task_rules import RESULT_CHARS, members_only, settle
+from chief.squads.task_notes import RESULT_CHARS, finished
+from chief.squads.task_rules import members_only, settle
 from chief.squads.task_text import branches_of, outcome
 from chief.squads.text import SquadError, short_name
 from chief.squads.view import SquadView
@@ -117,12 +118,10 @@ class Finishing:
         """The board once its tasks are done, the mail to store, and what wakes."""
         before = {task.number: task for task in await self._squads.tasks(squad)}
         mine = [t for t in before.values() if t.open and thread_key in t.assignees]
+        note = TaskNote(thread_key, self._clock(), result[:RESULT_CHARS])
         done = {
             task.number: replace(
-                task,
-                status="done",
-                result=result[:RESULT_CHARS],
-                branches=branches_of(task, squad.worktrees),
+                finished(task, note), branches=branches_of(task, squad.worktrees)
             )
             for task in mine
         }

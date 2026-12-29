@@ -3,6 +3,7 @@
 from typing import TypeGuard
 
 from chief.provider.base import ToolSpec
+from chief.squads.task_notes import NOTE_CHARS, RESULT_CHARS
 from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
 from chief.squads.text import SquadError
@@ -17,12 +18,13 @@ _SPEC = ToolSpec(
         "that depend on each other. `list` shows the board, or one task with "
         "`number`. The leader or the owner `create`s and `update`s tasks: any "
         "field, and `status` (todo, in_progress, done or cancelled). An assignee "
-        "may only `update` its own task, to in_progress or done, and done needs a "
-        "`result` saying what it ended with. Omitted fields stay as they are; an "
-        "empty `assignees` or `depends_on` clears it. Assigning means go: "
-        "assignees are woken at once. Dependencies delay the go: a task waits until "
-        "everything it depends on is done, then its assignees are woken. Nobody "
-        "sets waiting by hand."
+        "may only `update` its own task: to in_progress or done, or to add a `note`. "
+        "A note says how the work is going and wakes nobody; done needs one saying "
+        "what the task ended with, which wakes the leader. Omitted fields stay "
+        "as they are; an empty `assignees` or `depends_on` clears it. Assigning "
+        "means go: assignees are woken at once. Dependencies delay the "
+        "go: a task waits until everything it depends on is done, then its assignees "
+        "are woken. Nobody sets waiting by hand."
     ),
     parameters={
         "type": "object",
@@ -48,9 +50,12 @@ _SPEC = ToolSpec(
                 "type": "string",
                 "enum": ["todo", "in_progress", "done", "cancelled"],
             },
-            "result": {
+            "note": {
                 "type": "string",
-                "description": "what the task ended with, when it is done",
+                "description": (
+                    f"a note to add, at most {NOTE_CHARS} characters; with status "
+                    f"done, what the task ended with, at most {RESULT_CHARS:,}"
+                ),
             },
         },
         "required": ["action"],
@@ -75,11 +80,17 @@ def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
         depends_on: list[int] | None = None,
         assignees: list[str] | None = None,
         status: str | None = None,
+        note: str | None = None,
         result: str | None = None,
     ) -> str:
         if context is None:
             return "error: squad_task needs a session context"
         try:
+            # Its name in v0.26.0, which a chat's history may still show the model.
+            if result is not None:
+                raise SquadError(
+                    "`result` is now `note`: nothing was changed; send it again"
+                )
             number = task_number(number)
             if action == "list":
                 return await tasks.listing(context.thread_key, number)
@@ -87,7 +98,7 @@ def register_squad_task_tool(registry: ToolRegistry, tasks: TaskBoard) -> None:
                 name=name,
                 description=description,
                 status=status,
-                result=result,
+                note=note,
                 depends_on=numbers(depends_on),
                 assignees=names(assignees),
             )

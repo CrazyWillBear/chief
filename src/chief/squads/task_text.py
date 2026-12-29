@@ -56,7 +56,7 @@ def go_text(task: SquadTask) -> str:
         )
     lines.append(
         "When it's finished, report it with squad_task: action=update, "
-        f"number={task.number}, status=done, and a result saying what it ended with."
+        f"number={task.number}, status=done, and a note saying what it ended with."
     )
     return "\n".join(lines)
 
@@ -88,7 +88,7 @@ def results_text(task: SquadTask, tasks: Mapping[int, SquadTask]) -> str:
         return ""
     lines = [
         f"#{number} {tasks[number].name}{_branch_note(tasks[number])}: "
-        f"{tasks[number].result or 'no result'}"
+        f"{tasks[number].result or 'no completion note'}"
         for number in task.depends_on
     ]
     return f"Results of what #{task.number} waited on:\n" + "\n".join(lines)

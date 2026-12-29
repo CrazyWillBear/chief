@@ -197,13 +197,13 @@ class TaskBoard:
                 "The owner changed the task board:",
                 outcome(before, after, target),
             ]
-            if change.result:
-                lines.append(f"Result: {change.result}")
+            if change.note:
+                lines.append(f"Result: {change.note}")
             return board_row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
         if after[target].status != "done":
             return None
         label = await self._messenger.label(actor, squad.leader)
-        text = "\n".join([outcome(before, after, target), f"Result: {change.result}"])
+        text = "\n".join([outcome(before, after, target), f"Result: {change.note}"])
         return board_row(actor, squad.leader, text, label)
 
     async def _any_gone(self) -> bool:

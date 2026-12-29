@@ -49,7 +49,7 @@ doing. Trust it over asking for status.
   Assigning wakes the assignee at once; a task waits until what it depends on is done.
   Members mark their own task
   `squad_task action=update number=<N> status=in_progress`, then
-  `squad_task action=update number=<N> status=done result=<summary>`.
+  `squad_task action=update number=<N> status=done note=<summary>`.
 
 A member reaches only its squad. Members don't report to the owner; the leader does.
 No status pings or acknowledgements.

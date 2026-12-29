@@ -37,6 +37,26 @@ class KeepsCardsError(SquadError):
         self.thread_key = thread_key
 
 
+def limited(raw: str, limit: int, what: str) -> str:
+    """Check the length of a text someone wrote.
+
+    Args:
+        raw: The text as given.
+        limit: The most characters it may have.
+        what: What it is, for the refusal.
+
+    Returns:
+        It without the space around it.
+
+    Raises:
+        SquadError: If it is too long.
+    """
+    text = raw.strip()
+    if len(text) > limit:
+        raise SquadError(f"the {what} is over {limit} characters")
+    return text
+
+
 def clean_name(name: str) -> str:
     """Check a new squad's or session's name.
 

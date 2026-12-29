@@ -24,7 +24,7 @@ _TASK_FLAGS = {
     "assign": True,
     "after": True,
     "status": True,
-    "result": True,
+    "note": True,
 }
 
 

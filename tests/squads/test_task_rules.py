@@ -1,11 +1,13 @@
 """The task board's rules: one case per rule, over a plain board and squad."""
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from chief.persistence.squads import Squad
-from chief.persistence.tasks import SquadTask
+from chief.persistence.tasks import SquadTask, TaskNote
+from chief.squads.task_notes import KEPT_NOTES, NOTE_CHARS, RESULT_CHARS
 from chief.squads.task_rules import TaskChange, changed, live, settle
 from chief.squads.text import SquadError
 
@@ -51,7 +53,7 @@ def test_a_new_task_with_an_unfinished_dependency_starts_waiting(squad: Squad) -
 def test_finishing_the_last_dependency_makes_a_waiting_task_ready(squad: Squad) -> None:
     tasks = board(task(1, status="todo"), task(2, status="waiting", depends_on=(1,)))
 
-    after = changed(squad, tasks, 1, TaskChange(status="done", result="ok"), None)
+    after = changed(squad, tasks, 1, TaskChange(status="done", note="ok"), None)
 
     assert after[2].status == "todo"
 
@@ -136,10 +138,10 @@ def test_a_member_cannot_touch_a_task_assigned_to_another(squad: Squad) -> None:
         changed(squad, tasks, 1, TaskChange(status="in_progress"), A)
 
 
-def test_a_member_changes_only_status_and_result(squad: Squad) -> None:
+def test_a_member_changes_only_status_and_adds_notes(squad: Squad) -> None:
     tasks = board(task(1, status="todo", assignees=(A,)))
 
-    with pytest.raises(SquadError, match="only change a task's status and result"):
+    with pytest.raises(SquadError, match="only change a task's status or add a note"):
         changed(squad, tasks, 1, TaskChange(name="renamed"), A)
 
 
@@ -150,19 +152,88 @@ def test_a_member_sets_only_in_progress_or_done(squad: Squad) -> None:
         changed(squad, tasks, 1, TaskChange(status="todo"), A)
 
 
-def test_a_member_finishes_its_task_with_a_result(squad: Squad) -> None:
+def test_an_assignee_the_leader_and_the_owner_each_add_a_note(squad: Squad) -> None:
     tasks = board(task(1, status="in_progress", assignees=(A,)))
 
-    after = changed(squad, tasks, 1, TaskChange(status="done", result="shipped"), A)
+    for at, actor in enumerate([A, LEAD, None]):
+        tasks = changed(squad, tasks, 1, TaskChange(note=" halfway ", at=at), actor)
+
+    assert tasks[1].notes == (
+        TaskNote(A, 0, "halfway"),
+        TaskNote(LEAD, 1, "halfway"),
+        TaskNote(None, 2, "halfway"),
+    )
+    assert (tasks[1].status, tasks[1].result) == ("in_progress", "")
+
+
+def test_a_blank_note_is_no_note(squad: Squad) -> None:
+    tasks = board(task(1, assignees=(A,)))
+
+    assert changed(squad, tasks, 1, TaskChange(note=" \n "), A) == tasks
+
+
+def test_a_member_adds_no_note_to_a_task_that_is_closed_or_anothers(
+    squad: Squad,
+) -> None:
+    tasks = board(
+        task(1, status="done", assignees=(A,)), task(2, status="todo", assignees=(B,))
+    )
+
+    with pytest.raises(SquadError, match="#1 is done"):
+        changed(squad, tasks, 1, TaskChange(note="late"), A)
+    with pytest.raises(SquadError, match="#2 isn't assigned to you"):
+        changed(squad, tasks, 2, TaskChange(note="mine"), A)
+
+
+def test_a_task_keeps_its_newest_notes(squad: Squad) -> None:
+    full = tuple(TaskNote(A, n, str(n)) for n in range(KEPT_NOTES))
+    tasks = board(task(1, assignees=(A,), notes=full))
+
+    after = changed(squad, tasks, 1, TaskChange(note="new", at=500), A)
+
+    assert after[1].notes == (*full[1:], TaskNote(A, 500, "new"))
+
+
+def test_a_completion_note_is_both_a_note_and_the_result(squad: Squad) -> None:
+    tasks = board(task(1, status="in_progress", assignees=(A,)))
+
+    after = changed(squad, tasks, 1, TaskChange(status="done", note="shipped", at=3), A)
 
     assert (after[1].status, after[1].result) == ("done", "shipped")
+    assert after[1].notes == (TaskNote(A, 3, "shipped"),)
 
 
-def test_a_member_cannot_finish_without_a_result(squad: Squad) -> None:
+@pytest.mark.parametrize("actor", [A, LEAD])
+def test_a_member_and_the_leader_cannot_finish_without_a_note(
+    squad: Squad, actor: str
+) -> None:
     tasks = board(task(1, status="in_progress", assignees=(A,)))
 
-    with pytest.raises(SquadError, match="result"):
-        changed(squad, tasks, 1, TaskChange(status="done"), A)
+    for note in (None, "  "):
+        with pytest.raises(SquadError, match="with a `note`"):
+            changed(squad, tasks, 1, TaskChange(status="done", note=note), actor)
+
+
+def test_the_owner_may_finish_without_a_note_and_an_old_result_does_not_stand_in(
+    squad: Squad,
+) -> None:
+    tasks = board(task(1, status="in_progress", result="from before it was reopened"))
+
+    after = changed(squad, tasks, 1, TaskChange(status="done"), None)
+
+    assert (after[1].status, after[1].result, after[1].notes) == ("done", "", ())
+
+
+def test_a_temporary_member_ends_its_last_open_task_with_finish(squad: Squad) -> None:
+    squad = replace(squad, temporary={A})
+    done = TaskChange(status="done", note="shipped")
+    tasks = board(task(1, assignees=(A,)), task(2, assignees=(A,)))
+
+    after = changed(squad, tasks, 1, done, A)
+
+    assert after[1].status == "done"
+    with pytest.raises(SquadError, match="call finish with the result"):
+        changed(squad, after, 2, done, A)
 
 
 def test_a_member_marking_its_done_task_done_changes_nothing(squad: Squad) -> None:
@@ -184,7 +255,7 @@ def test_the_leader_can_mark_a_stopped_members_task_done(squad: Squad) -> None:
         task(2, status="waiting", depends_on=(1,)),
     )
 
-    after = changed(squad, tasks, 1, TaskChange(status="done", result="by hand"), LEAD)
+    after = changed(squad, tasks, 1, TaskChange(status="done", note="by hand"), LEAD)
 
     assert (after[1].status, after[2].status) == ("done", "todo")
 
@@ -212,14 +283,19 @@ def test_a_name_is_collapsed_and_checked(squad: Squad) -> None:
         changed(squad, board(), None, TaskChange(name="x" * 201), None)
 
 
-def test_a_description_and_a_result_have_length_limits(squad: Squad) -> None:
+def test_a_description_and_the_notes_have_length_limits(squad: Squad) -> None:
     with pytest.raises(SquadError, match="description"):
         changed(
             squad, board(), None, TaskChange(name="x", description="d" * 8001), None
         )
     tasks = board(task(1, status="in_progress", assignees=(A,)))
-    with pytest.raises(SquadError, match="result"):
-        changed(squad, tasks, 1, TaskChange(status="done", result="r" * 2001), A)
+    with pytest.raises(SquadError, match="the note is over 300"):
+        changed(squad, tasks, 1, TaskChange(note="n" * (NOTE_CHARS + 1)), A)
+    long = "r" * RESULT_CHARS
+    done = changed(squad, tasks, 1, TaskChange(status="done", note=long), A)
+    assert done[1].result == long
+    with pytest.raises(SquadError, match="the completion note is over 2000"):
+        changed(squad, tasks, 1, TaskChange(status="done", note=long + "r"), A)
 
 
 def test_live_is_the_assignees_of_a_ready_task_only() -> None:
