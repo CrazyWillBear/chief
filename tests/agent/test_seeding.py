@@ -52,7 +52,7 @@ async def test_new_tells_open_pages_after_the_model_is_set(
     manager: SessionManager,
 ) -> None:
     seen: list[dict[str, object]] = []
-    manager.set_on_create(lambda: seen.append(disk_settings("web:a")))
+    manager.set_on_listing(lambda: seen.append(disk_settings("web:a")))
     await create_seeded(manager, ALIASES, "web:a", "web", model="opus", effort="high")
     await create_seeded(manager, ALIASES, "web:a", "web")  # not new: tells nobody
     assert seen == [{"model": "opus", "effort": "high"}]

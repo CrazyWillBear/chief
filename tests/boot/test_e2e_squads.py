@@ -1311,6 +1311,51 @@ async def test_a_task_saved_late_leaves_the_dialog_opened_since_alone(
     assert [task.name for task in await _squads(app).tasks.all(crew.id)] == ["Slow"]
 
 
+async def test_the_row_menu_guards_and_unguards_a_chat(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    shielded = re.compile(r"\bshielded\b")
+    alpha = _row(page, "alpha")
+    await expect(_row(page, "Main")).to_have_class(shielded)  # from the start
+    await expect(alpha).not_to_have_class(shielded)
+
+    menu = await _open_menu(page, "alpha")
+    await menu.get_by_role("button", name="Guard").click()
+    await expect(alpha).to_have_class(shielded)
+    await expect(alpha.locator(".sr")).to_contain_text("Guarded")
+    assert await app.store.shielded("web:alpha")
+    await page.reload()
+    await expect(alpha).to_have_class(shielded)
+
+    menu = await _open_menu(page, "alpha")
+    await menu.get_by_role("button", name="Unguard").click()
+    await expect(alpha).not_to_have_class(shielded)
+    assert not await app.store.shielded("web:alpha")
+
+
+async def test_a_squad_delete_leaves_a_guarded_chat_on_screen(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app, made=True, member=("web:alpha", True))
+    await app.store.set_shielded("web:alpha", True)
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+    await expect(page.locator("#title")).to_have_text("alpha")
+    await _squad(page, "crew").locator(".kill").click()
+    dialog = page.locator("#squad-ask")
+    await dialog.get_by_label("Delete the chats made for this squad").check()
+    await dialog.locator("#sq-ok").click()
+
+    await expect(page.locator("#toast")).to_contain_text("skipped 1 guarded: alpha")
+    await expect(_row(page, "beta")).to_have_count(0)
+    await expect(page.locator("#title")).to_have_text("alpha")
+
+
 async def test_a_squad_delete_that_keeps_a_busy_chat_drops_the_deleted_ones(
     live: tuple[App, str], browser: Browser, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -126,7 +126,7 @@ class SessionManager:
         self._on_wipe: list[Callable[[str], None]] = []
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
-        self._on_create: Callable[[], None] = lambda: None
+        self._on_listing: Callable[[], None] = lambda: None
 
     async def get_or_create(self, thread_key: str, channel: str) -> Session:
         """Return the live session for a thread, resuming history from disk."""
@@ -330,6 +330,7 @@ class SessionManager:
             if await self._store.channel(thread_key) is None:
                 return False
             await self._store.set_shielded(thread_key, shielded)
+        self._on_listing()
         return True
 
     @property
@@ -423,13 +424,19 @@ class SessionManager:
         """
         self._on_activity = callback
 
-    def set_on_create(self, callback: Callable[[], None]) -> None:
-        """Set the callback :meth:`announce_created` runs, late-bound like the rest."""
-        self._on_create = callback
+    def set_on_listing(self, callback: Callable[[], None]) -> None:
+        """Set the callback run when the session list changes: a new one, a guard.
+
+        Late-bound like the rest.
+
+        Args:
+            callback: Has every open page read the list again.
+        """
+        self._on_listing = callback
 
     def announce_created(self) -> None:
         """Say a new thread is set up; ``create`` cannot, its model is not set yet."""
-        self._on_create()
+        self._on_listing()
 
     def set_squads(self, squads: SquadLink) -> None:
         """Attach the squad service, which is built after the manager.

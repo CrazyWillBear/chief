@@ -139,7 +139,7 @@ chief run        # foreground, instead of the service
 chief wizard     # re-run the first-run wizard
 chief account    # give chief its own system user (interactive only)
 chief squad ...  # squads, as /squad in chat (list [--json], new, add, remove, delete)
-chief session ...  # web sessions, as /session in chat (list [--json], new, delete)
+chief session ...  # web sessions, as /session in chat (list [--json], new, delete, guard, unguard)
 chief uninstall  # remove service + launcher; --purge-data removes data too
 ```
 

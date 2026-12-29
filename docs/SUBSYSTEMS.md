@@ -41,13 +41,14 @@ file-length cap):
 | `GET /sessions` | JSON buffer list; `leader` is the leading thread of a squad's member, else null; finished sessions are left out |
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
-| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
+| `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
+| `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
 | `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, repo, landing, limit, `spent`, proxy, members, tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000 |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
-| `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it |
+| `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it, except guarded ones, which the reply names |
 | `POST /squads/post` | `{squad, text}`: the owner's post to the board; it wakes the leader and the members it names |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
@@ -72,7 +73,7 @@ fails closed twice, and with no password **no HTTP listener is built at all**.
 ### Buffer switcher
 
 Server side, `manager.list_sessions()` returns `{thread, channel, model, pinned,
-count, last}` per thread, newest-activity first, falling back to creation time for
+shielded, count, last}` per thread, newest-activity first, falling back to creation time for
 empty threads. `model` is the thread's override, null on the default.
 
 Each stored chat's row has a pin control. Pinned chats lead the list, and pinned
@@ -82,6 +83,9 @@ The pin is `pinned: true` in the thread's `Settings.yaml`, so it is shared by
 every device, outlives a restart and `/clear`, and goes with a deleted thread. It
 is display only: no turn reads it and the agent has no tool for it. `POST /pin`
 broadcasts a `pin` frame so every open page re-orders at once.
+
+A guarded chat (`shielded`) shows a shield by its name, and its row's `⋯` menu guards
+or unguards it. See [Guarded sessions](#guarded-sessions).
 
 A squad is one unit in that list: a header (its name, `+` for a new session, `×`
 to delete) over its leader, then its members, marked "Squad leader" or "Squad
@@ -120,8 +124,31 @@ thread is mid-turn, surfacing as **409**. `_wipe` holds the session lock across
 the store write to close a delete/clear TOCTOU, creates no session meanwhile, and
 empties the live one in place, so a message that lands mid-wipe starts on an empty
 history. It is the single guard shared by
-the `session` tool, `/prune`, and the web console. A squad's leader is refused with
+the `session` tool, `/prune`, and the web console, and it refuses a
+[guarded session](#guarded-sessions). A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
+
+### Guarded sessions
+
+Only the owner may delete or clear a guarded session, by its `×`, `/session delete` or
+`/clear`. The code says `shielded`, people read "guarded". It is a column of the
+session's row, so a clear keeps it and a deleted session's name does not. `/session
+guard|unguard <name>` and `POST /shield` set it through `SessionManager.set_shielded`;
+the agent has no tool for it. Compacting, messages and squads work as on any session.
+
+`SessionManager.clear` and `delete` take an `actor` (`owner`, `agent` or `schedule`) and
+raise `ShieldedError` for anyone but the owner. The default is `agent`, so a caller that
+does not say it acts for the owner is refused.
+
+- `/prune` and a squad's delete spare guarded chats, even for the owner, and say how many.
+- The weekly cleanup of finished sessions skips a guarded one, which stays listed.
+- A `fresh` schedule can't be made for, or moved to, a guarded session. One whose target
+  is guarded later still fires, without the wipe, and the owner is told once per daemon
+  run (`cron/firing.py`).
+
+Main and the owner's iMessage thread (`owner.owner_thread`) are guarded when their row is
+made. Boot also guards any such row from before the column existed (NULL); a row the
+owner has unguarded holds `false` and is left alone.
 
 ### Squad page
 
@@ -716,7 +743,8 @@ how to run one. The rules above are enforced in code, not by that skill, and
 `DeleteRefusedError` for a leader with members, so the web route, the `session` tool
 and `/squad` all refuse with the same three choices: promote a member, create a new
 leader, or delete the squad. The service lock is held across that delete, so never
-call `manager.delete` while holding it. `/prune` skips every session in a squad.
+call `manager.delete` while holding it. `/prune` skips every session in a squad, and
+a squad's own delete skips a [guarded](#guarded-sessions) one.
 Losing its last member, by `/squad remove` or a deleted session, deletes a squad;
 `MessageStore.delete_session` drops the member row in the same commit.
 
@@ -972,7 +1000,7 @@ and label `owner`, header `from the owner`, no untrusted frame (`SquadService.br
   kept and the leader told where. `SessionManager.stop_text` ends its running turn with
   no further model call and answers any later one with `FINISHED_TEXT`.
 - **Seven days later** `FinishedCleanup` (`cleanup.py`, an hourly `Periodic` loop)
-  deletes the chat; one that is busy waits for the next pass. Each pass also repeats the
+  deletes the chat; one that is busy waits for the next pass, a guarded one stays. Each pass also repeats the
   tidying above, for a death right after the commit. Until then the chat can be read,
   even when the squad is gone, and `/prune` leaves it alone.
 

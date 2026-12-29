@@ -445,6 +445,10 @@ async def test_a_finished_session_is_listed_apart_and_still_opens(
         [done] = body["finished"]
         assert (done["thread"], done["squad"]) == ("web:job", "squad-1")
         assert before <= done["at"] <= time.time()
+        assert done["shielded"] is False
+        await on_web(app, "/session guard job", "web:main")
+        [done] = (await client.get("/squads")).json()["finished"]
+        assert done["shielded"] is True
         listed = {row["thread"] for row in (await client.get("/sessions")).json()}
         assert "web:job" not in listed and "web:lead" in listed
         history = (await client.get("/history?thread=web:job")).json()

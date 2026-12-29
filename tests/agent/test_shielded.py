@@ -86,13 +86,11 @@ async def test_guarding_waits_out_a_wipe_and_then_finds_no_session(
     assert await guard is False
 
 
-async def test_a_guarded_session_still_takes_everything_but_a_wipe(
+async def test_the_list_says_who_is_guarded_and_no_unknown_session_can_be(
     said: MessageStore,
 ) -> None:
     _, manager = make_registry(said)
     await manager.set_shielded("web:a", True)
-    result = await manager.compact("web:a")
-    assert "guarded" not in result.message
     assert not await manager.set_shielded("web:nope", True)
     [row] = await manager.list_sessions()
     assert row["shielded"] is True

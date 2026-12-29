@@ -7,12 +7,12 @@ const sqDialog = el("squad-ask"), sqForm = el("sq-form");
 let dragged = null;
 
 /* a squad request: a refusal's text is shown, as is what a success has to say, and the
-   chats the server deleted, of those it may have (`gone`), leave the page: a delete
-   that kept a busy one is refused, yet the rest went. The sidebar then reloads, so it
+   chats the server deleted, of those it may have (`gone`), leave the page. The sidebar then reloads, so it
    shows what stayed. True when it went through */
 async function sendSquad(path, body, gone = []){
   const reason = await postJSON(path, body, notice);
-  if (reason){ notice(reason, "bad"); gone = await unlisted(gone); }
+  if (reason) notice(reason, "bad");
+  gone = await unlisted(gone);  /* a guarded or busy one stayed */
   gone.forEach((tk) => forgetChat(tk));
   await loadSessions(); return !reason;
 }
@@ -73,7 +73,7 @@ navEl.addEventListener("dragend", () => {
   dragged = null; dragout.hidden = true; lightDrop(null);
 });
 
-/* the row menu: every move a drag makes, so a touch screen can make it too */
+/* the row menu: the guard, and every move a drag makes, so a touch screen can too */
 function openRowMenu(tk, anchor){
   const menu = el("rowmenu"), home = squadOf(state.squads, tk), moves = [];
   if (home) moves.push([`Take out of ${home.name}`, {out: true}]);
@@ -84,11 +84,16 @@ function openRowMenu(tk, anchor){
         moves.push([`Join a new squad led by ${threadTitle(s.thread)}`,
           {thread: s.thread}]);
   }
-  const items = moves.map(([label, to]) => {
+  const item = (label, act) => {
     const b = make("button", "", label); b.type = "button";
-    b.onclick = () => { menu.hidePopover(); doMove(tk, to); };
+    b.onclick = () => { menu.hidePopover(); act(); };
     return b;
-  });
+  };
+  const items = moves.map(([label, to]) => item(label, () => doMove(tk, to)));
+  const s = sessionOf(tk);
+  if (s?.last)  /* else nothing is stored for the server to guard */
+    items.push(item(s.shielded ? "Unguard: agents can delete or clear it again"
+      : "Guard: only you can delete or clear it", () => toggleShield(tk)));
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
   menu.showPopover();

@@ -463,6 +463,20 @@ async def test_compact_targets_a_named_thread(
     assert persisted[0]["content"].startswith(NOTE_PREFIX + "group note")
 
 
+async def test_a_guarded_thread_still_compacts(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    provider = FakeProvider([text_turn("the note")])
+    commands, manager = make_commands_with_compactor(provider, store, factory)
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", chat(20))
+    await manager.set_shielded("cli:t", True)
+    reply = await commands.run(msg("/compact"))
+    assert isinstance(reply, str) and reply.startswith("compacted")
+    assert "the note" in (await store.load("cli:t"))[0]["content"]
+
+
 async def test_compact_unknown_thread_reports_cleanly(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

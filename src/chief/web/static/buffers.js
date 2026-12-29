@@ -63,10 +63,11 @@ function renderRow(s, squad){
   const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
   const sub = [channel, snip && plainSnippet(snip)].filter(Boolean).join(": ");
   li.classList.toggle("unread", isNew); markOpen(open, here);
+  li.classList.toggle("shielded", !!s.shielded);
   li.classList.toggle("member", member); li.draggable = !s.draft;
   open.title = s.channel === "web" ? title : s.thread;
   [title, s.draft ? "" : ago(s.last, Date.now()), sub,
-    [isNew ? "New messages" : "", role].filter(Boolean).join(". ")]
+    [isNew ? "New messages" : "", role, s.shielded ? "Guarded" : ""].filter(Boolean).join(". ")]
     .forEach((text, i) => { open.children[i].textContent = text; });
   x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
   x.setAttribute("aria-label", x.title);
@@ -75,7 +76,7 @@ function renderRow(s, squad){
   pin.hidden = !s.last || member;  /* no time yet: nothing stored for the server */
   pin.title = (s.pinned ? "Unpin " : "Pin ") + title;
   pin.setAttribute("aria-label", pin.title);
-  more.hidden = !!s.draft; more.title = "Move " + title;
+  more.hidden = !!s.draft; more.title = "Move or guard " + title;
   more.setAttribute("aria-label", more.title);
   return li;
 }
@@ -117,8 +118,10 @@ function renderFinished(){
   placeRows(list, state.finished.map((f) => {
     const li = doneOf[f.thread] ||= finishedRow(f.thread), [open] = li.children;
     const here = f.thread === state.current && !state.page;
-    [threadTitle(f.thread), agoAt(f.at, Date.now()), f.squad]
+    [threadTitle(f.thread), agoAt(f.at, Date.now()),
+      f.squad + (f.shielded ? " \u00b7 guarded" : "")]
       .forEach((text, i) => { open.children[i].textContent = text; });
+    li.classList.toggle("shielded", f.shielded);
     markOpen(open, here); return li;
   }));
 }
@@ -148,6 +151,14 @@ function showPin(tk, pinned){
   const s = sessionOf(tk);
   if (!s){ loadSessions(); return; }
   s.pinned = pinned; renderBuffers();
+}
+
+/* a guarded chat is one no agent can delete or clear; only the owner sets it */
+async function toggleShield(tk){
+  const shielded = !sessionOf(tk)?.shielded;
+  const reason = await postJSON("/shield", {thread: tk, shielded});
+  if (reason) notice(`Not ${shielded ? "guarded" : "unguarded"}: ${reason}.`, "bad");
+  await loadSessions();
 }
 
 async function delBuf(tk){

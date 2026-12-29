@@ -241,7 +241,7 @@ def build_squads(
     register_squad_post_tool(core.registry, board)
 
     core.manager.set_on_wipe(lambda _: changed())
-    core.manager.set_on_create(changed)
+    core.manager.set_on_listing(changed)
     core.manager.set_on_activity(
         lambda key: seen(key, {"type": "activity", "thread": key})
     )

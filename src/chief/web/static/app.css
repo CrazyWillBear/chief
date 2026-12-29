@@ -93,6 +93,10 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .snippet{grid-column:1/-1;}
 .snippet:empty{display:none;}
 .unread .name{font-weight:700;}
+/* a guarded chat's shield, in the text's own colour */
+.shielded .name::before{content:""; display:inline-block; width:.8em; height:.9em;
+  margin-right:.35rem; vertical-align:-.08em; background:currentColor;
+  clip-path:polygon(50% 0,100% 16%,100% 52%,84% 80%,50% 100%,16% 80%,0 52%,0 16%);}
 .unread .when::after{content:""; display:inline-block; width:8px; height:8px;
   margin-left:.4rem; border-radius:50%; background:var(--link);}
 /* a row's buttons share one box at its corner: the menu, then the x, then the pin,
