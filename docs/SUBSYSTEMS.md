@@ -531,8 +531,8 @@ wakes withheld, tool results bannered) — loud, not silent.
 Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 `description`, `system_prompt`, `tools` (allow globs; empty = every tool minus
-spawn), `model | None`, `effort | None`, `tool_profile | None`, `deny_tools`,
-and `invalid | None` (why a bad tool list makes the file unrunnable).
+`SUBAGENT_NEVER`, below), `model | None`, `effort | None`, `tool_profile | None`,
+`deny_tools`, and `invalid | None` (why a bad tool list makes the file unrunnable).
 
 `spawn_agent` (PRD #308) folds `action=spawn|list|cancel`:
 

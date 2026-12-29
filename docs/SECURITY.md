@@ -700,11 +700,10 @@ shell's walls below).
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
-may deny it); `spawn_agent`, `restart`, `update`, `squad`, `squad_post`, `squad_task`,
-`text_owner` and a squad's `finish` never are. A spawn's tool
-lists are a second filter on the definition's, so a parent can only narrow a
-subagent's tools, never hand a `readonly` agent a shell. A subagent's own `finish` never reaches the gate (it only ends
-the run).
+may deny it); a tool in `SUBAGENT_NEVER` (listed in SUBSYSTEMS.md, "Subagents") never
+is. A spawn's tool lists are a second filter on the definition's, so a parent can only
+narrow a subagent's tools, never hand a `readonly` agent a shell. A subagent's own
+`finish` never reaches the gate (it only ends the run).
 
 ## Audit — `audit.py`
 

@@ -248,10 +248,9 @@ have not touched is replaced when core ships a newer one. Delete it to get
 core's back on the next boot (until then a no-name spawn fails with the
 known-agents error).
 
-No profile and no lists grants every tool **minus `spawn_agent`, `squad`, `restart` and
-`update`** — hardcoded ahead of the filters, so a subagent can never spawn another one, and
-never restart the daemon (a detached run has no turn boundary for the restart to
-fire at).
+No profile and no lists grants every tool **minus `SUBAGENT_NEVER`** — hardcoded
+ahead of the filters, so no definition can grant those. SUBSYSTEMS.md, "Subagents",
+lists them and says why.
 
 A spawn is async by default: the run works detached and its result arrives at the
 parent as a message (`wait=true` keeps the blocking form). The core `PREAMBLE` is
