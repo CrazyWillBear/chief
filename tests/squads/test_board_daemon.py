@@ -17,7 +17,7 @@ import pytest
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.peers.envelope import body_of
-from chief.provider.base import SENDER_KEY, ProviderEvent
+from chief.provider.base import SENDER_KEY, Completion, ProviderEvent, ToolCall
 from chief.provider.images import GROUP_KEY
 from chief.squads.shared import shared_dir
 from chief.web.view import render_transcript
@@ -37,6 +37,15 @@ Script = list[list[ProviderEvent]]
 
 def post(text: str) -> list[ProviderEvent]:
     return tool_turn("group_chat", {"text": text})
+
+
+def posts_in_one_message(*texts: str) -> list[ProviderEvent]:
+    """Script entry: one model message that makes a group_chat call per text."""
+    calls = tuple(
+        ToolCall(id=f"call-{i}", name="group_chat", arguments={"text": text})
+        for i, text in enumerate(texts)
+    )
+    return [Completion(text="", tool_calls=calls)]
 
 
 def provider_for(scripts: dict[str, Script]) -> FakeProvider:
@@ -211,6 +220,35 @@ async def test_a_turn_makes_three_posts_at_most_and_the_next_turn_starts_over(
         assert (await results(app, A))[-1].startswith("posted p-")
         unread = await app.store.unread_mail(LEAD)
         assert [body_of(row.text) for row in unread] == ["1", "2", "3", "5"]
+
+
+async def test_one_message_of_posts_obeys_the_turn_limit_and_the_same_text_rule(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    script = [
+        posts_in_one_message("a", "b", "a", "c", "d"),
+        text_turn("ok"),
+    ]
+    async with squad_of_three(tmp_path, sock_path, provider_for({A: script})) as app:
+        await turn(app, A)
+        said = await results(app, A)
+        assert [result.startswith("posted p-") for result in said] == [
+            True,
+            True,
+            False,
+            True,
+            False,
+        ]
+        assert said[2] == (
+            "error: not posted, you already posted that text in this turn. "
+            "End your turn now."
+        )
+        assert said[4] == (
+            "error: not posted, 3 posts is the most one turn can make. "
+            "End your turn now."
+        )
+        unread = await app.store.unread_mail(LEAD)
+        assert [body_of(row.text) for row in unread] == ["a", "b", "c"]
 
 
 async def test_a_turn_posts_the_same_text_once(tmp_path: Path, sock_path: Path) -> None:
