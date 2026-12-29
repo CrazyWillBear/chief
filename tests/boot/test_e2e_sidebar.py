@@ -366,6 +366,26 @@ async def test_on_a_touch_screen_a_chat_has_only_its_menu_and_keeps_its_name(
     assert await app.store.channel("web:Lisbon trip") is None
 
 
+async def test_on_a_touch_screen_the_open_chat_keeps_its_marks_in_its_row(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    # The row's own fill circle is a pseudo-element and is clipped, so scrollWidth
+    # overstates the row; only real child boxes are checked against its edge.
+    _, base_url = live
+    page = await _phone(browser, base_url)
+    await page.locator('#buflist li[data-thread="web:main"] .open').tap()
+    await page.locator("#menu").tap()
+    await _settled(page)
+    row = page.locator('#buflist li[data-thread="web:main"] .open')
+    spilled = await row.evaluate(
+        """(row) => { const edge = row.getBoundingClientRect().right;
+        return [...row.children].filter((n) => {
+          const b = n.getBoundingClientRect();
+          return b.width > 1 && b.right > edge + 1; }).map((n) => n.className); }"""
+    )
+    assert spilled == []
+
+
 async def test_on_a_touch_screen_a_pinned_chat_shows_a_pin_mark(
     live: tuple[App, str], browser: Browser
 ) -> None:
