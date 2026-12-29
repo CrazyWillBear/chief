@@ -18,6 +18,7 @@ from chief.install.account_setup import StepRunner, default_step_runner, run_ste
 from chief.install.account_steps import Step, remove_steps
 from chief.install.identity import UntrustedRecord, chief_account, record_path
 from chief.install.service import ServiceManager
+from chief.install.session import desktop_removal_steps
 from chief.install.wizard_io import WizardIO
 
 
@@ -133,6 +134,7 @@ def uninstall(
         return 0
     user = account[0]
     steps = (
+        *(desktop_removal_steps(user) if service.platform == "darwin" else ()),
         *remove_steps(service.platform, user, group),
         Step(
             # Or the next account made with this uid would own chief's code.

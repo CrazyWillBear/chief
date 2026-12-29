@@ -23,6 +23,7 @@ __all__ = [
     "LOGIN_WINDOW",
     "Desktop",
     "SessionPlan",
+    "desktop_removal_steps",
     "disk_encrypted",
     "password_conflict",
     "read_desktop",
@@ -167,6 +168,39 @@ def session_plan(
             "desktop opens and chief starts; then switch to your own account. If "
             "you unlocked it as yourself, open Screen Sharing to vnc://127.0.0.1 "
             f"and log in as {user}",
+        ),
+    )
+
+
+def desktop_removal_steps(user: str) -> tuple[Step, ...]:
+    """Plan undoing a Mac's desktop setup, before the account is deleted.
+
+    macOS keeps both after the account is gone. Each does nothing if it was never
+    set up.
+
+    Args:
+        user: Chief's account name.
+
+    Returns:
+        The steps, in order.
+    """
+    auto = f'"$(defaults read {LOGIN_WINDOW} autoLoginUser 2>/dev/null)"'
+    member = f'dseditgroup -o checkmember -m "$0" {_SHARING_GROUP} >/dev/null 2>&1'
+    return (
+        Step(
+            f"stop logging {user} in at boot",
+            ("sh", "-c", f'[ {auto} != "$0" ] || sysadminctl -autologin off', user),
+            run_as="root",
+        ),
+        Step(
+            f"take {user} off the screen sharing list",
+            (
+                "sh",
+                "-c",
+                f'! {member} || dseditgroup -o edit -d "$0" -t user {_SHARING_GROUP}',
+                user,
+            ),
+            run_as="root",
         ),
     )
 

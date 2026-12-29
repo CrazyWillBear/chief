@@ -9,8 +9,8 @@
 #   there, so chief is started without the service;
 # - the runner itself, a throwaway VM with systemd, as an ordinary sudo user: the
 #   service, and the owner's `chief` commands;
-# - a Mac, answering the questions in a terminal: no browser or iMessage, since a
-#   first desktop login can't be scripted.
+# - a Mac, answering the questions in a terminal. With a browser and iMessage it
+#   stops short of starting: a first desktop login can't be scripted.
 #
 # Never run the second one in a privileged container on your own machine: its
 # systemd takes over your terminal. The first-chat round-trip needs live model
@@ -116,7 +116,7 @@ jobs:
           chmod o+x "$HOME"
           mkdir "$HOME/notes" && echo hello > "$HOME/notes/a.txt"
           export CHIEF_REPO_URL="file://$PWD"
-          expect tests/install/answer.exp "$HOME/notes" \
+          expect tests/install/answer.exp n "$HOME/notes" \
             bash -c 'curl -fsSL "$CHIEF_REPO_URL/bootstrap.sh" | bash'
 
       - name: Check it, stop it, start it, run the installer again, remove it
@@ -130,13 +130,30 @@ jobs:
           chief stop
           if sudo launchctl print "$job" >/dev/null 2>&1; then exit 1; fi
           chief start
-          expect tests/install/answer.exp "" \
+          expect tests/install/answer.exp n "" \
             bash -c 'curl -fsSL "$CHIEF_REPO_URL/bootstrap.sh" | bash'
           bash tests/install/e2e_check.sh
           chief uninstall --yes --remove-account
           if id chief; then exit 1; fi
           test ! -e /Library/LaunchDaemons/com.chief.daemon.plist
           test ! -e "/Library/Application Support/chief/account"
+
+      - name: Install again, with a browser and iMessage, and remove that
+        run: |
+          export CHIEF_REPO_URL="file://$PWD" PATH="/usr/local/bin:$PATH"
+          window=/Library/Preferences/com.apple.loginwindow
+          plist=/Users/chief/Library/LaunchAgents/com.chief.daemon.plist
+          fdesetup status
+          expect tests/install/answer.exp y "" \
+            bash -c 'curl -fsSL "$CHIEF_REPO_URL/bootstrap.sh" | bash -s -- --no-launch'
+          dscl . -authonly chief e2e-login-pass1
+          test "$(defaults read "$window" autoLoginUser)" = chief
+          sudo launchctl print system/com.apple.screensharing >/dev/null
+          test "$(sudo stat -f %Su "$plist")" = chief
+          test ! -e /Library/LaunchDaemons/com.chief.daemon.plist
+          chief uninstall --yes --remove-account
+          if id chief; then exit 1; fi
+          if defaults read "$window" autoLoginUser; then exit 1; fi
 
       - name: Show chief's log
         if: failure()

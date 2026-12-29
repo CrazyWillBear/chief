@@ -86,6 +86,11 @@ def create_steps(
                 run_as="root",
                 stdin=f"{password}\n",
             ),
+            Step(
+                "make its home, which macOS otherwise leaves to the first login",
+                ("createhomedir", "-c", "-u", user),
+                run_as="root",
+            ),
         )
     return (
         Step(

@@ -1,5 +1,6 @@
 """How chief's desktop comes up on a Mac, and the check that says when it won't."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from chief.install.posture import ON, UNKNOWN, Posture, read_posture
 from chief.install.session import (
     Desktop,
     SessionPlan,
+    desktop_removal_steps,
     disk_encrypted,
     password_conflict,
     read_desktop,
@@ -195,3 +197,29 @@ def test_an_unreadable_encryption_probe_still_flags_a_doomed_auto_login() -> Non
     unknown = Posture("chief", UNKNOWN, "chief", "present")
     assert any("macOS ignores it" in p for p in unknown.problems())
     assert unknown.problems() == Posture("chief", ON, "chief", "present").problems()
+
+
+@pytest.mark.parametrize("was_set_up", [True, False])
+def test_removing_the_desktop_setup_undoes_only_what_is_there(
+    tmp_path: Path, was_set_up: bool
+) -> None:
+    """macOS keeps a deleted account's name in both places. Run for real, with
+    stand-ins for the Mac's commands."""
+    ran = tmp_path / "ran"
+    stubs = {
+        "defaults": f"echo {'chief' if was_set_up else 'owner'}",
+        "dseditgroup": f'[ "$2" != checkmember ] || exit {0 if was_set_up else 67}\n'
+        f'echo "dseditgroup $*" >> {ran}',
+        "sysadminctl": f'echo "sysadminctl $*" >> {ran}',
+    }
+    for name, body in stubs.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / name).chmod(0o755)
+    ran.touch()
+    for step in desktop_removal_steps("chief"):
+        env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+        assert subprocess.run(step.argv, env=env, check=False).returncode == 0
+    assert ran.read_text().splitlines() == was_set_up * [
+        "sysadminctl -autologin off",
+        "dseditgroup -o edit -d chief -t user com.apple.access_screensharing",
+    ]

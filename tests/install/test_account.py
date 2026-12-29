@@ -40,6 +40,7 @@ def test_the_mac_plan_is_pinned() -> None:
     assert [" ".join(step.command()) for step in (*plan.account, *plan.rest)] == [
         "sudo sysadminctl -addUser chief -fullName chief -home /Users/chief "
         "-shell /bin/zsh -password -",
+        "sudo createhomedir -c -u chief",
         "sudo dseditgroup -o create chief",
         "sudo dseditgroup -o edit -a chief -t user chief",
         "sudo dseditgroup -o edit -a owner -t user chief",
