@@ -425,19 +425,51 @@ def test_a_remake_keeps_the_changes_a_stopped_rebase_or_merge_stashed(
     refuse_stashed(repo, boxed, tree, command, stash)
 
 
-def test_a_remake_keeps_a_merges_stash_that_is_only_a_ref(
-    tmp_path: Path, boxed: RepoGit
-) -> None:
+@pytest.fixture
+def reftable_tree(tmp_path: Path, boxed: RepoGit) -> Worktree:
+    """A worktree of a repo that keeps its refs in tables, not in files."""
     usage = subprocess.run(["git", "init", "-h"], capture_output=True, text=True).stdout
     if "--ref-format" not in usage:
         pytest.skip("this git has no reftable")
     repo = make_repo(tmp_path / "repo", "--ref-format=reftable")
     folder = tmp_path / "a"
     boxed.add(repo, folder, BRANCH)
-    tree = Worktree("web:a", "1@x", "web:lead", str(repo), str(folder), BRANCH)
-    stash = stop_midway(repo, folder, "merge")
+    return Worktree("web:a", "1@x", "web:lead", str(repo), str(folder), BRANCH)
+
+
+def test_a_remake_keeps_a_merges_stash_that_is_only_a_ref(
+    boxed: RepoGit, reftable_tree: Worktree
+) -> None:
+    repo = Path(reftable_tree.repo)
+    stash = stop_midway(repo, Path(reftable_tree.path), "merge")
     assert not (repo / ".git" / stash).exists()
-    refuse_stashed(repo, boxed, tree, "merge", stash)
+    refuse_stashed(repo, boxed, reftable_tree, "merge", stash)
+
+
+def test_a_remake_refuses_a_ref_table_that_git_cannot_read(
+    boxed: RepoGit, reftable_tree: Worktree
+) -> None:
+    repo, folder = Path(reftable_tree.repo), Path(reftable_tree.path)
+    stash = stop_midway(repo, folder, "merge")
+    record = (repo / ".git" / stash).parent
+    shutil.rmtree(folder)
+    tables = list(record.glob("reftable/*.ref"))
+    assert tables
+    for table in tables:
+        os.truncate(table, 0)  # not chmod, which root reads past
+    with pytest.raises(SquadError, match="failed to look up reference"):
+        boxed.remake(reftable_tree)
+    assert all(table.exists() for table in tables), "the record was deleted"
+    assert not folder.exists()
+
+
+def test_a_remake_goes_on_when_the_ref_tables_hold_no_stash(
+    boxed: RepoGit, reftable_tree: Worktree
+) -> None:
+    folder = Path(reftable_tree.path)
+    shutil.rmtree(folder)
+    boxed.remake(reftable_tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
 
 
 def refuse_stashed(

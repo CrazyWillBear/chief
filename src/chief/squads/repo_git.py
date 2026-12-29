@@ -13,7 +13,7 @@ from pathlib import Path
 from chief.gitrun import GitClosedError, GitOutputError, GitRuns, run_git
 from chief.persistence.worktrees import Worktree
 from chief.policy import frame_untrusted
-from chief.squads.repo_records import RepoRecords
+from chief.squads.repo_records import GitExitError, RepoRecords
 from chief.squads.text import SquadError
 
 logger = logging.getLogger(__name__)
@@ -258,5 +258,5 @@ class RepoGit:
                 failed += f". It said:\n{frame_untrusted(said, _SAID_OPEN)}"
             if done.returncode in (-9, 137):  # SIGKILL, bare and through the sandbox
                 raise _GitKilledError(failed)
-            raise SquadError(failed)
+            raise GitExitError(failed, done.returncode)
         return done.stdout.strip()

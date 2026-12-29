@@ -7,6 +7,23 @@ from pathlib import Path
 from chief.squads.text import SquadError
 from chief.tools.nofollow import read_no_link
 
+#: How ``git show-ref --exists`` ends for a missing ref; it fails otherwise with 1.
+_REF_MISSING = 2
+
+
+class GitExitError(SquadError):
+    """Git ended by itself with a failure."""
+
+    def __init__(self, message: str, code: int) -> None:
+        """Keep git's exit code beside the message.
+
+        Args:
+            message: What to tell whoever asked.
+            code: Git's exit code.
+        """
+        super().__init__(message)
+        self.code = code
+
 
 class RepoRecords:
     """Refuses to remake a worktree whose records still matter."""
@@ -80,10 +97,8 @@ class RepoRecords:
             for stash in record.glob("rebase-*/autostash")
         ]
         merge = f"worktrees/{record.name}/MERGE_AUTOSTASH"
-        # A reftable repo has it in no file, and git skips over a file it can't read.
-        if os.path.lexists(common / merge) or self._out(
-            repo, "rev-parse", "--revs-only", merge
-        ):
+        # A reftable repo has it in no file.
+        if os.path.lexists(common / merge) or self._has_ref(repo, merge):
             stashes.append(("merge", merge))
         for doing, name in stashes:
             # Left to the walled-off git to read: it may link to a secret.
@@ -92,6 +107,16 @@ class RepoRecords:
                     f"{folder} was in the middle of a {doing}, with uncommitted "
                     f"changes stashed as {name}; put a branch on that commit first"
                 )
+
+    def _has_ref(self, repo: Path, name: str) -> bool:
+        """Tell whether a ref exists; one that git can't look up is an error."""
+        try:
+            self._out(repo, "show-ref", "--exists", name)
+        except GitExitError as error:
+            if error.code == _REF_MISSING:
+                return False
+            raise
+        return True
 
 
 def _linked(records: Path) -> Iterator[tuple[Path, str]]:
