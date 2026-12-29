@@ -33,6 +33,7 @@ class SocketAdapter(Adapter):
         self._server: asyncio.Server | None = None
         self._writers: dict[str, asyncio.StreamWriter] = {}
         self._tasks: set[asyncio.Task[None]] = set()
+        self._connections: set[asyncio.StreamWriter] = set()
 
     async def start(self) -> None:
         """Bind the unix socket, replacing a stale one."""
@@ -45,13 +46,17 @@ class SocketAdapter(Adapter):
     async def stop(self) -> None:
         """Close the server, cancel in-flight handlers and remove the socket."""
         if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
+            self._server.close()  # no new client; the open ones are closed below
         # A snapshot: a finished handler drops itself from the set as we wait.
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        for writer in list(self._connections):
+            writer.close()
+        if self._server is not None:
+            # On 3.12+ this waits for every client connection to close.
+            await self._server.wait_closed()
         self._socket_path.unlink(missing_ok=True)
 
     async def send(self, thread_key: str, text: str) -> None:
@@ -85,10 +90,12 @@ class SocketAdapter(Adapter):
     async def _on_connect(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        self._connections.add(writer)
         try:
             while line := await reader.readline():
                 self._on_frame(line, writer)
         finally:
+            self._connections.discard(writer)
             self._drop_writer(writer)
             writer.close()
 
