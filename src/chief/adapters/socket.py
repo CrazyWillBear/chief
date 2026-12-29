@@ -47,8 +47,11 @@ class SocketAdapter(Adapter):
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
-        for task in self._tasks:
+        # A snapshot: a finished handler drops itself from the set as we wait.
+        tasks = list(self._tasks)
+        for task in tasks:
             task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         self._socket_path.unlink(missing_ok=True)
 
     async def send(self, thread_key: str, text: str) -> None:

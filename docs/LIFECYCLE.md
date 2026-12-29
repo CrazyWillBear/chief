@@ -210,7 +210,8 @@ once it leaves the call. Otherwise the cancel repeats every second for at most
 `STOP_LIMIT` seconds, because a turn that swallows a cancel would run on. A turn
 still running after that is logged by thread and left, its record kept. While
 stopping, a turn's error counts as a cancel: no error reply, no stored error,
-and the record stays.
+and the record stays. Whoever cancels a task at a stop waits for it to end,
+because a second cancel during a database call hangs the exit.
 
 ## 5. Session and the turn — `agent/session.py`, `agent/manager.py`
 
