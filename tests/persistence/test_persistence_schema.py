@@ -7,14 +7,24 @@ from a database created before the change and crash every query against it
 back the safe (nullable) columns so an additive change survives without a reset.
 """
 
+import importlib
+import subprocess
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Connection, inspect, text
+from sqlalchemy import Connection, MetaData, UniqueConstraint, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from chief.persistence.db import init_schema, make_engine, make_session_factory
+from chief.home import code_dir
+from chief.persistence.db import (
+    SchemaDrift,
+    init_schema,
+    make_engine,
+    make_session_factory,
+)
+from chief.persistence.models import Base
 from chief.persistence.store import MessageStore
 
 
@@ -217,4 +227,156 @@ async def test_a_v0_25_0_peer_messages_table_gains_the_squad_key_and_keeps_its_m
     store = MessageStore(make_session_factory(engine))
     [mail] = await store.unread_mail("web:lead")
     assert (mail.text, mail.squad_key) == ("hi", None)
+    await engine.dispose()
+
+
+async def _peer_messages_without_text(tmp_path: Path) -> AsyncEngine:
+    """An engine whose ``peer_messages`` lacks a column no ALTER can add."""
+    engine = make_engine(tmp_path / "old.db")
+    async with engine.begin() as conn:
+        await conn.execute(text("CREATE TABLE peer_messages (id VARCHAR PRIMARY KEY)"))
+    return engine
+
+
+async def test_a_release_on_trial_stops_on_a_column_it_cannot_add(
+    tmp_path: Path,
+) -> None:
+    engine = await _peer_messages_without_text(tmp_path)
+    with pytest.raises(SchemaDrift, match=r"peer_messages\.text"):
+        await init_schema(engine, on_trial=True)
+    await engine.dispose()
+
+
+async def test_an_accepted_release_still_boots_on_a_column_it_cannot_add(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """There is no older release to go back to, so a stop would only be an outage."""
+    engine = await _peer_messages_without_text(tmp_path)
+    await init_schema(engine)
+    assert "peer_messages.text" in caplog.text
+    async with engine.begin() as conn:
+        assert "squad_key" in await conn.run_sync(_columns, "peer_messages")
+    await engine.dispose()
+
+
+def _released_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MetaData:
+    """The tables as the newest release behind this commit declares them."""
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ("git", *args), cwd=code_dir(), capture_output=True, text=True
+        )
+        if done.returncode:
+            pytest.fail(
+                "needs a full clone with the release tags (git fetch --tags "
+                f"--unshallow): {done.stderr.strip()}"
+            )
+        return done.stdout
+
+    tag = git("describe", "--tags", "--abbrev=0", "--match", "v*").strip()
+    source = tmp_path / "released_models.py"
+    source.write_text(git("show", f"{tag}:src/chief/persistence/models.py"))
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.delitem(sys.modules, source.stem, raising=False)
+    metadata = importlib.import_module(source.stem).Base.metadata
+    assert isinstance(metadata, MetaData)
+    return metadata
+
+
+#: Tables and ``table.column`` names removed on purpose since the last release.
+DROPPED: set[str] = set()
+
+
+def _broken(conn: Connection) -> list[str]:
+    """What the current models cannot use in an upgraded database."""
+    database = inspect(conn)
+    broken = []
+    for table in database.get_table_names():
+        model = Base.metadata.tables.get(table)
+        if model is None:
+            broken += [table] if table not in DROPPED else []
+            continue
+        for column in database.get_columns(table):
+            name = f"{table}.{column['name']}"
+            mapped = model.columns.get(column["name"])
+            if mapped is None:
+                # Left in place, a required one fails every insert.
+                if name not in DROPPED or not column["nullable"]:
+                    broken.append(name)
+            elif str(mapped.type.compile(conn.dialect)) != str(column["type"]) or (
+                mapped.nullable and not column["nullable"]
+            ):
+                broken.append(name)
+        # Boot adds columns only, never an index or a unique rule.
+        indexes = {index["name"] for index in database.get_indexes(table)}
+        broken += [str(i.name) for i in model.indexes if i.name not in indexes]
+        rules = [set(r["column_names"]) for r in database.get_unique_constraints(table)]
+        broken += [
+            f"{table} unique {sorted(rule.columns.keys())}"
+            for rule in model.constraints
+            if isinstance(rule, UniqueConstraint)
+            and set(rule.columns.keys()) not in rules
+        ]
+    return broken
+
+
+async def test_a_database_from_the_last_release_works_with_these_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If this fails: new columns must be nullable, old ones and tables stay as is.
+
+    List one removed on purpose in ``DROPPED``.
+    """
+    released = _released_metadata(tmp_path, monkeypatch)
+    engine = make_engine(tmp_path / "released.db")
+    async with engine.begin() as conn:
+        await conn.run_sync(released.create_all)
+    await init_schema(engine, on_trial=True)
+    async with engine.begin() as conn:
+        assert await conn.run_sync(_broken) == []
+    await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("statement", "broken"),
+    [
+        pytest.param(
+            "ALTER TABLE peer_messages RENAME reply_to TO old_name",
+            "peer_messages.old_name",
+            id="renamed column",
+        ),
+        pytest.param("ALTER TABLE spend RENAME TO costs", "costs", id="renamed table"),
+        pytest.param(
+            "ALTER TABLE spend DROP COLUMN cost; ALTER TABLE spend ADD cost VARCHAR",
+            "spend.cost",
+            id="new type",
+        ),
+        pytest.param(
+            "ALTER TABLE spend DROP COLUMN squad; "
+            "ALTER TABLE spend ADD squad VARCHAR NOT NULL DEFAULT ''",
+            "spend.squad",
+            id="now optional",
+        ),
+        pytest.param(
+            "DROP INDEX ix_peer_messages_recipient",
+            "ix_peer_messages_recipient",
+            id="new index",
+        ),
+        pytest.param(
+            "DROP TABLE squads; CREATE TABLE squads (name VARCHAR NOT NULL)",
+            "squads unique ['name']",
+            id="new unique rule",
+        ),
+    ],
+)
+async def test_the_release_check_sees_what_the_models_cannot_use(
+    tmp_path: Path, statement: str, broken: str
+) -> None:
+    engine = make_engine(tmp_path / "old.db")
+    await init_schema(engine)
+    async with engine.begin() as conn:
+        assert await conn.run_sync(_broken) == []
+        for step in statement.split("; "):
+            await conn.execute(text(step))
+        assert broken in await conn.run_sync(_broken)
     await engine.dispose()
