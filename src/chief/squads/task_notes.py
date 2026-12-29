@@ -84,19 +84,23 @@ def prompt_notes(squad: Squad, thread_key: str, tasks: Sequence[SquadTask]) -> s
         if thread_key == squad.leader or note.author != thread_key
     ]
     notes.sort(key=lambda found: found[1].at)
-    return _listing([_line(*found) for found in notes[-PROMPT_NOTES:]])
+    return _listing(
+        [_line(squad, thread_key, *found) for found in notes[-PROMPT_NOTES:]]
+    )
 
 
-def notes_text(task: SquadTask) -> str:
-    """List every note on one task, for a session that reads it.
+def notes_text(squad: Squad, reader: str | None, task: SquadTask) -> str:
+    """List every note on one task, for whoever reads it.
 
     Args:
+        squad: The squad.
+        reader: The session reading, or None for the owner.
         task: The task.
 
     Returns:
         A heading and a line per note, or an empty string when there are none.
     """
-    lines = [_line(task.number, note) for note in task.notes]
+    lines = [_line(squad, reader, task.number, note) for note in task.notes]
     if _unnoted_result(task):
         lines.insert(0, _one_line(f"#{task.number} result: {task.result}"))
     return _listing(lines)
@@ -106,10 +110,24 @@ def _listing(lines: list[str]) -> str:
     return "\n".join([_HEAD, *lines]) if lines else ""
 
 
-def _line(number: int, note: TaskNote) -> str:
+def _line(squad: Squad, reader: str | None, number: int, note: TaskNote) -> str:
+    author = _author(squad, reader, note.author)
     # The time itself, not its age, so an unchanged note reads the same each turn.
-    author = "the owner" if note.author is None else short_name(note.author)
     return _one_line(f"#{number} {author} {stamp(note.at)}: {note.text}")
+
+
+def _author(squad: Squad, reader: str | None, author: str | None) -> str:
+    """Name a note's author by role: a session may be called "the owner" or "chief"."""
+    if author is None:
+        return "the owner"
+    if author == reader:
+        return "you"
+    if author == squad.leader:
+        whose = "the" if reader is None else "your"
+        return f"{whose} leader {short_name(author)}"
+    if author == CHIEF and author not in squad.members:
+        return CHIEF
+    return f"member {short_name(author)}"
 
 
 def _one_line(text: str) -> str:

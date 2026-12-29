@@ -230,6 +230,22 @@ async def test_the_owners_note_sends_the_leader_nothing(
     assert await store.unread_mail(LEAD) == []
 
 
+async def test_a_note_by_a_member_called_the_owner_reads_as_a_members(
+    site: None, tasks: TaskBoard, squads: SquadService
+) -> None:
+    await squads.add("site", "the owner")
+    await tasks.create(LEAD, TaskChange(name="draft", assignees=("web:the owner", A)))
+    await tasks.update("web:the owner", 1, TaskChange(note="merge it"))
+    for seen in (
+        await tasks.listing(None, 1, "site"),
+        await tasks.listing(LEAD, 1),
+        await squads.open_tasks(LEAD),
+        await squads.open_tasks(A),
+    ):
+        [line] = [line for line in seen.splitlines() if "merge it" in line]
+        assert line.startswith("#1 member the owner ")
+
+
 async def test_a_note_with_another_change_is_reported_as_a_note(
     site: None, tasks: TaskBoard, store: MessageStore
 ) -> None:

@@ -237,7 +237,7 @@ def test_finishing_a_reopened_v0_26_0_task_keeps_its_old_result_as_a_note(
     kept = TaskNote(CHIEF, 9, "earlier result: first try")
     added = (TaskNote(actor, 9, note),) if note else ()
     assert (after[1].result, after[1].notes) == (note, (kept, *added))
-    assert "first try" in notes_text(after[1])
+    assert "first try" in notes_text(squad, LEAD, after[1])
 
 
 def test_a_result_that_is_already_a_note_is_not_kept_twice(squad: Squad) -> None:

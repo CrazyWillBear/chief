@@ -107,7 +107,8 @@ class TaskBoard:
             return "\n".join(lines) or "no tasks"
         if number not in tasks:
             raise SquadError(f"there is no task #{number}")
-        parts = (task_detail(tasks[number], tasks), notes_text(tasks[number]))
+        task = tasks[number]
+        parts = (task_detail(task, tasks), notes_text(squad, actor, task))
         return "\n".join(filter(None, parts))
 
     async def sweep(self) -> None:
