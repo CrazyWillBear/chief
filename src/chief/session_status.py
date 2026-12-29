@@ -91,6 +91,7 @@ class SessionStatuses:
         self,
         read_board: Callable[[], Awaitable[Board]],
         error_of: Callable[[str], Awaitable[str | None]],
+        set_error: Callable[[str, str | None], Awaitable[None]],
         emit: Callable[[dict[str, Any]], None],
     ) -> None:
         """Wire the reads and the push.
@@ -98,10 +99,12 @@ class SessionStatuses:
         Args:
             read_board: Gathers the board, at the moment it is called.
             error_of: The error a chat's last turn ended with, if any.
+            set_error: Keeps a chat's error, or clears it with None.
             emit: Sends one frame to every page.
         """
         self._read_board = read_board
         self._error_of = error_of
+        self._set_error = set_error
         self._emit = emit
         self._last: dict[str, Status] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -119,6 +122,17 @@ class SessionStatuses:
         task = asyncio.get_running_loop().create_task(update)
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
+
+    async def turn_started(self, thread: str) -> None:
+        """A turn is starting: the chat's last error goes, so it shows as working."""
+        await self._set_error(thread, None)
+        await self.refresh(thread)
+
+    async def turn_stopped(self, thread: str, text: str, failed: bool) -> None:
+        """A turn ended; a failed one keeps its text as the chat's error."""
+        if failed:
+            await self._set_error(thread, text)
+            await self.refresh(thread)
 
     async def refresh_squads(self) -> None:
         """Re-check every chat a squad change can move, pushing what changed.

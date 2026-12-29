@@ -42,7 +42,7 @@ def build_statuses(
             helpers=frozenset(r.parent_key for r in pool.live(ending=True)),
         )
 
-    statuses = SessionStatuses(read_board, store.error_of, emit)
+    statuses = SessionStatuses(read_board, store.error_of, store.set_error, emit)
     manager.set_on_busy(statuses.changed)
     pool.set_on_change(statuses.changed)
     return statuses

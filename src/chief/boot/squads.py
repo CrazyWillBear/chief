@@ -292,6 +292,7 @@ def build_squads(
     )
 
     async def on_stop(thread_key: str, text: str, failed: bool) -> None:
+        await statuses.turn_stopped(thread_key, text, failed)
         with stall.stopping(thread_key):
             try:
                 await notices.stopped(thread_key, text, failed)
@@ -301,6 +302,7 @@ def build_squads(
         await stall.turn_ended(thread_key)
 
     core.dispatcher.set_on_stop(on_stop)
+    core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
     return Squads(service, command, routes, worktrees, cleanup, tasks.sweep)

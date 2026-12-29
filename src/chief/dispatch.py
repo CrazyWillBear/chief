@@ -137,6 +137,8 @@ WEB_CHANNEL = "web"
 COMPACT_NOTICE = "Compacting before getting back to you\u2026"
 # Told when a turn stops: its thread, the text it ended with, and whether it failed.
 TurnStopped = Callable[[str, str, bool], Awaitable[None]]
+# Told when a turn starts: its thread.
+TurnStarted = Callable[[str], Awaitable[None]]
 # Told when a turn completes: its thread and the names of its tool calls.
 TurnRecorded = Callable[[str, tuple[str, ...]], Awaitable[None]]
 
@@ -210,6 +212,7 @@ class Dispatcher:
         self._commands: CommandRunner | None = None
         self._owner_notice: Callable[[str], Awaitable[None]] | None = None
         self._on_stop: TurnStopped | None = None
+        self._on_start: TurnStarted | None = None
         self._on_turn: TurnRecorded | None = None
         self._on_owner: Callable[[str], None] | None = None
         self._inflight = inflight
@@ -240,6 +243,14 @@ class Dispatcher:
             notify: Called with the thread, its final text and whether it failed.
         """
         self._on_stop = notify
+
+    def set_on_start(self, notify: TurnStarted) -> None:
+        """Set the callback told when a turn starts.
+
+        Args:
+            notify: Called with the thread once its turn is starting.
+        """
+        self._on_start = notify
 
     def set_on_turn(self, record: TurnRecorded) -> None:
         """Attach the hook told when a turn completes, to count peer pauses.
@@ -817,6 +828,7 @@ class Dispatcher:
             message.thread_key, message.channel
         )
         tk = message.thread_key
+        await self._started(tk)
         calls: list[str] = []
         # Absolute: ignores the sender, so owner-from-web is quiet here too.
         quiet = not self._audience(message.channel, tk)
@@ -942,6 +954,14 @@ class Dispatcher:
                 await self._owner_notice(f"thread {tk}: {result.notice}")
             self._tap_notice(tk, result.notice)
         return True
+
+    async def _started(self, thread_key: str) -> None:
+        if self._on_start is None:
+            return
+        try:
+            await self._on_start(thread_key)
+        except Exception:
+            logger.exception("could not report that %s started", thread_key)
 
     async def _stopped(self, thread_key: str, text: str, failed: bool) -> None:
         if self._on_stop is None:

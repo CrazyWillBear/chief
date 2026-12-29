@@ -196,6 +196,27 @@ async def test_restart_turn_fires_restart_after_reply_sent(
     assert fired == [[("cli:t", "done")]]
 
 
+async def test_a_turn_reports_its_start_and_a_failure_to_the_hooks(
+    store: MessageStore,
+) -> None:
+    dispatcher = Dispatcher(make_manager(FakeProvider([ProviderError("down")]), store))
+    dispatcher.register(RecordingAdapter())
+    starts: list[str] = []
+    stops: list[tuple[str, str, bool]] = []
+
+    async def on_start(thread_key: str) -> None:
+        starts.append(thread_key)
+
+    async def on_stop(thread_key: str, text: str, failed: bool) -> None:
+        stops.append((thread_key, text, failed))
+
+    dispatcher.set_on_start(on_start)
+    dispatcher.set_on_stop(on_stop)
+    await dispatcher.handle(owner_message("hi"))
+    assert starts == ["cli:t"]
+    assert stops == [("cli:t", "error: down", True)]
+
+
 @pytest.mark.parametrize(
     ("failure", "told"),
     [

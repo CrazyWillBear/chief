@@ -21,6 +21,10 @@ from chief.session_status import (
 LEAD, MEMBER = "web:lead", "web:member"
 
 
+async def _set_error(_thread: str, _text: str | None) -> None:
+    return None
+
+
 def _card(thread: str, *, shown_in: str | None = None, held: bool = False) -> Card:
     future = asyncio.get_running_loop().create_future()
     card = Card(7, thread, "Run it?", future, call="shell")
@@ -124,7 +128,7 @@ def _statuses(board: Board) -> tuple[SessionStatuses, _Recorder]:
         return None
 
     recorder = _Recorder()
-    return SessionStatuses(read, error_of, recorder), recorder
+    return SessionStatuses(read, error_of, _set_error, recorder), recorder
 
 
 async def test_a_change_is_pushed_once_and_a_repeat_is_not() -> None:
@@ -152,7 +156,7 @@ async def test_two_updates_out_of_order_still_end_with_the_newer_status() -> Non
         return None
 
     recorder = _Recorder()
-    statuses = SessionStatuses(read, error_of, recorder)
+    statuses = SessionStatuses(read, error_of, _set_error, recorder)
     first = asyncio.create_task(statuses.refresh("web:a"))
     second = asyncio.create_task(statuses.refresh("web:a"))
     await asyncio.sleep(0)
@@ -171,7 +175,7 @@ async def test_a_listing_uses_one_board_and_the_errors_it_is_given() -> None:
     async def error_of(_thread: str) -> None:
         raise AssertionError("a listing must not read errors one by one")
 
-    statuses = SessionStatuses(read, error_of, _Recorder())
+    statuses = SessionStatuses(read, error_of, _set_error, _Recorder())
     listed = await statuses.listing({"web:a": None, "web:b": "boom"})
     assert listed == {"web:a": (WORKING, ""), "web:b": (ERROR, "boom")}
     assert reads == [1]
@@ -201,11 +205,33 @@ async def test_a_squad_change_rechecks_members_and_chats_already_pushed() -> Non
         return None
 
     recorder = _Recorder()
-    statuses = SessionStatuses(read, error_of, recorder)
+    statuses = SessionStatuses(read, error_of, _set_error, recorder)
     await statuses.refresh(MEMBER)
     boards.reverse()
     await statuses.refresh_squads()
     assert [(f["thread"], f["status"]) for f in recorder.frames] == [
         (MEMBER, STOPPED),
         (MEMBER, IDLE),
+    ]
+
+
+async def test_a_failed_turn_keeps_its_error_until_the_next_turn_starts() -> None:
+    errors: dict[str, str | None] = {}
+
+    async def read() -> Board:
+        return _board()
+
+    async def error_of(thread: str) -> str | None:
+        return errors.get(thread)
+
+    async def set_error(thread: str, text: str | None) -> None:
+        errors[thread] = text
+
+    recorder = _Recorder()
+    statuses = SessionStatuses(read, error_of, set_error, recorder)
+    await statuses.turn_stopped(MEMBER, "error: boom", True)
+    await statuses.turn_started(MEMBER)
+    assert [(f["status"], f["reason"]) for f in recorder.frames] == [
+        (ERROR, "error: boom"),
+        (IDLE, ""),
     ]
