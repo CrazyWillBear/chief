@@ -48,10 +48,16 @@ mentions all); the rest read the same post as `peer`.
 - **It can** say what the session was asked to do. The auto-mode judge reads the last 5
   that the session has read as it reads a subagent's brief: they stand in for the owner's
   request, for that task only. Sending one raises no card. With auto mode on for its
-  thread, a call that stores a `lead` message to another session is judged first
-  (`peers.trust.stores_as_lead`): a leader's send to a member, a squad join, a board write
-  from inside a squad, a wake aimed at a session it directs. A tripped call of a leader or
-  verified session cards the owner; a member's goes to its leader.
+  thread, a call that stores a `lead` message is judged first (`peers.trust.stores_as_lead`).
+  Exactly these calls are judged: a `send_msg` its sender labels `lead` (a verified session,
+  a leader to its member, or a proxy to a session it speaks for); `squad` `create` or `add`
+  with a `message`; `squad_task` `create` or `update` that sets a `name` or `description`,
+  which is the text of its leader-labelled go mail; and `squad_post` with `text` from a
+  verified session, a leader or a proxy. Not judged: a board read, a task's `finish` or
+  `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
+  brief to a `sub:` subagent. A tripped call of a leader or verified session cards the
+  owner; a member's goes to its leader. If a package's `covers` hook fails or times out,
+  a call that stores a `lead` message still goes to the judge, never through outright.
 - **It cannot** answer an approval card, run a slash command, reach the bus as the owner,
   or cover anything it did not ask for. `never`, the floor and `gate.always_ask` apply to
   the session as before, and with auto mode off every undecided call still raises a card.
@@ -152,9 +158,9 @@ path the shell can write and then opens it must do the same, resolving with
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
-   has no network and cannot write the floor), `session`, and `schedule` / `monitor` /
+   has no network and cannot write the floor), `session`, `schedule` and `monitor`, and
    `squad` / `squad_post` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
-   stores a `lead` message while auto mode is on for its thread (judged, as above).
+   is one of the judged calls above while auto mode is on for its thread.
    `squad` (whose `escalate` only raises an owner card); `squad_task`'s wakes are `lead`
    and its results `peer` (SUBSYSTEMS.md, the task board),
    `finish` (a temporary squad session's own end, whose result reaches only its leader
@@ -684,7 +690,7 @@ carries the owner's authority: the judge reads it as the owner's request. Only
 `/squad add --message` (both refuse any sender but the owner) and the squad page (behind
 the session cookie). Code sets the label and the `from the owner` header, so a
 session's message that copies the header is still a `peer`'s. An agent's
-`squad action=add` message is the leader's, stored as `lead`.
+`squad action=add` message is the leader's, stored as `lead`, and judged.
 
 **The squad board** (`squads/board.py`) follows the same rules: code writes each post's
 header, close and label, so text that copies the owner's header is still a `peer`'s post.
@@ -694,7 +700,7 @@ session posts only to its own squad's board. Any session's files in the shared f
 may relay outside text, and reading one gives it no authority.
 
 **The task board** (`squads/tasks.py`) follows the same rules. `squad_task` runs with no
-card, like `squad_post`. A member can only set the status of its own task and add notes to
+card; the judge reads only a create or update that sets a task's name or description. A member can only set the status of its own task and add notes to
 it, so it cannot assign work or retitle it. A note approves nothing: the judge is not
 shown the message that carries notes. Code writes each one there on a single line under
 its author's role, and tells the reader that members' notes are information, not
