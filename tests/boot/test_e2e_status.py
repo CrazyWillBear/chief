@@ -32,7 +32,7 @@ STATUSES = {
     "working": "Working",
     "stopped": "Stopped",
     "waiting": "Waiting",
-    "idle": "",
+    "idle": "Idle",
 }
 
 
@@ -63,10 +63,10 @@ async def test_each_status_has_its_own_ring_and_words(
     await _scripted(page)
     drawn = set()
     for status, words in STATUSES.items():
-        await _say(page, f"web:chat {status}", status, "why" if words else "")
+        await _say(page, f"web:chat {status}", status, "why")
         icon = _icon(page, f"chat {status}")
         await expect(icon).to_have_attribute("data-status", status)
-        await expect(icon.locator(".sr")).to_have_text(f"{words}: why" if words else "")
+        await expect(icon.locator(".sr")).to_have_text(f"{words}: why")
         await expect(icon.locator(".face")).to_have_text("c")
         drawn.add(
             await icon.evaluate(
@@ -101,13 +101,13 @@ async def test_hovering_an_icon_shows_its_words_at_once_and_keeps_them_live(
     await _scripted(page)
     tip, icon = page.locator("#tip"), _icon(page, "alpha")
     await icon.hover()
-    await expect(tip).to_be_hidden()  # idle: nothing to say
+    await expect(tip).to_have_text("Idle")
     await _say(page, "web:alpha", "error", "error: <b>proxy</b> down")
     await expect(tip).to_have_text("Error: <b>proxy</b> down")
     await _say(page, "web:alpha", "needs_you", "wants to use shell")
     await expect(tip).to_have_text("Needs you: wants to use shell")
     await _say(page, "web:alpha", "idle")
-    await expect(tip).to_be_hidden()
+    await expect(tip).to_have_text("Idle")
 
     await _say(page, "web:alpha", "waiting", "its leader decides")
     await _row(page, "alpha").locator(".name").hover()
@@ -168,8 +168,8 @@ async def test_on_a_touch_screen_the_row_menu_says_the_status_first(
     await expect(menu.locator(".words")).to_have_text("Error: x")
     await expect(phone.locator("#tip")).to_be_hidden()
     await phone.keyboard.press("Escape")
-    menu = await _open_menu(phone, "beta")  # idle: nothing to say
-    await expect(menu.locator(".words")).to_have_count(0)
+    menu = await _open_menu(phone, "beta")
+    await expect(menu.locator("> :first-child")).to_have_text("Idle")
 
     menu = await _open_menu(desk, "alpha")  # a mouse has the tip for it
     await expect(menu.locator(".words")).to_have_count(0)

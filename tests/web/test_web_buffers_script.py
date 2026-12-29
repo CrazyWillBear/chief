@@ -175,9 +175,9 @@ def test_a_member_dropped_on_a_lone_chat_goes_to_the_service_to_refuse() -> None
     }
 
 
-def test_a_status_says_its_words_and_idle_says_none() -> None:
+def test_a_status_says_its_words_and_an_unknown_one_says_none() -> None:
     assert call('statusWords({status: "needs_you", reason: "x"})') == "Needs you"
-    assert call('statusWords({status: "idle", reason: ""})') == ""
+    assert call('statusWords({status: "idle", reason: ""})') == "Idle"
     assert call("statusWords(undefined)") == ""
 
 
@@ -185,7 +185,7 @@ def test_a_status_line_gives_the_reason_and_says_error_once() -> None:
     assert call('statusLine({status: "waiting", reason: "x"})') == "Waiting: x"
     assert call('statusLine({status: "working", reason: ""})') == "Working"
     assert call('statusLine({status: "error", reason: "error: down"})') == "Error: down"
-    assert call('statusLine({status: "idle", reason: ""})') == ""
+    assert call('statusLine({status: "idle", reason: ""})') == "Idle"
     assert call("statusLine(undefined)") == ""
 
 

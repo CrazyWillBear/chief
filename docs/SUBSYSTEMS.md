@@ -94,13 +94,13 @@ broadcasts a `pin` frame so every open page re-orders at once.
 A ring around the icon shows what the chat is doing (`static/status_icon.js`): Needs you
 (an open card it is showing; amber with a question badge), Error (its last turn failed,
 kept until the next turn starts; red with a warning badge), Working (its turn lock is
-held; a green arc that turns, still under reduced motion, shown after a second), Stopped
+held; a green arc, turning unless motion is reduced, shown after a second), Stopped
 (in a stopped squad; grey with a pause badge), Waiting (a held card, a card shown
-elsewhere, or helpers running; grey dashes) and no ring when idle.
+elsewhere, or helpers running; grey dashes) or, with no ring, Idle.
 `src/chief/session_status.py` computes it in that order, with a reason;
 `boot/session_status.py` feeds it from the turn lock, helper pool, approval cards,
-squads and the stored error. A `session_status` frame carries each change, and `GET /sessions`
-gives the current value on load. The status and reason show in words, in one shared tip
+squads and the stored error. A `session_status` frame carries each change, and
+`GET /sessions` gives the current value on load. The status and reason show in words, in one shared tip
 (`#tip`), on hovering the icon or reaching its row by keyboard; Escape hides it. A
 touch screen has them first in the row's `⋯` menu, and screen readers get them too.
 

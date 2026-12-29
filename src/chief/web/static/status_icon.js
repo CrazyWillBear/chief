@@ -50,7 +50,7 @@ function paintIcon(icon, {thread, channel}){
   if (channel === "web") face.textContent = initialOf(threadTitle(thread));
   else if (!face.firstChild)
     face.innerHTML = channel === "cli" ? TERMINAL_ICON : BUBBLE_ICON;
-  const status = statusWords(st) ? st.status : "idle";
+  const status = st?.status ?? "idle";
   if (icon.dataset.status !== status) badge.innerHTML = BADGES[status] || "";
   icon.dataset.status = status;
   icon.dataset.words = sr.textContent = statusLine(st);
