@@ -24,6 +24,10 @@ log = logging.getLogger(__name__)
 SessionFactory = async_sessionmaker[AsyncSession]
 
 
+class SchemaDrift(RuntimeError):
+    """The database lacks columns this release needs and cannot add."""
+
+
 def make_engine(db_path: Path) -> AsyncEngine:
     """Create the async sqlite engine for a database file.
 
@@ -50,13 +54,14 @@ def make_session_factory(engine: AsyncEngine) -> SessionFactory:
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
-def _reconcile_columns(conn: Connection) -> None:
-    """Add missing nullable columns to tables that already exist."""
+def _reconcile_columns(conn: Connection) -> list[str]:
+    """Add missing nullable columns to existing tables; return those it can't add."""
     # create_all never alters an existing table, so a model column added by a
     # newer release would be missing from an older database and crash every query
     # against that table. ADD COLUMN (no Alembic) lets it survive in place.
     inspector = inspect(conn)
     existing = set(inspector.get_table_names())
+    stuck = []
     for table in Base.metadata.sorted_tables:
         if table.name not in existing:
             continue
@@ -65,28 +70,34 @@ def _reconcile_columns(conn: Connection) -> None:
             if column.name in present:
                 continue
             if not column.nullable:
-                # A NOT NULL column can't be added to populated data: log and
-                # skip rather than raise; fresh installs get it from create_all.
-                log.warning(
-                    "schema drift: %s.%s missing and NOT NULL; cannot add to "
-                    "populated table, skipping",
-                    table.name,
-                    column.name,
-                )
+                # Rows already there would have no value for it.
+                stuck.append(f"{table.name}.{column.name}")
                 continue
             coltype = column.type.compile(dialect=conn.dialect)
             conn.execute(
                 text(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {coltype}')
             )
             log.info("schema: added %s.%s (%s)", table.name, column.name, coltype)
+    return stuck
 
 
-async def init_schema(engine: AsyncEngine) -> None:
+async def init_schema(engine: AsyncEngine, *, on_trial: bool = False) -> None:
     """Create absent tables, then additively reconcile columns (no migrations).
 
     Args:
         engine: The engine to initialise the schema on.
+        on_trial: Whether a failed boot goes back to the previous release.
+
+    Raises:
+        SchemaDrift: On trial, the database lacks a column that can't be added.
     """
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(_reconcile_columns)
+        stuck = await conn.run_sync(_reconcile_columns)
+    if not stuck:
+        return
+    drift = f"the database lacks NOT NULL columns: {', '.join(stuck)}"
+    if on_trial:
+        raise SchemaDrift(drift)
+    # Nothing to go back to, so stopping would only take chief down.
+    log.error("%s; reading those tables will fail", drift)
