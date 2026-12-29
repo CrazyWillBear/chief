@@ -164,6 +164,7 @@
         <dt>For</dt><dd id="task-for"></dd>
         <dt>Waits on</dt><dd id="task-waits"></dd>
         <dt>Result</dt><dd id="task-result" class="md"></dd>
+        <dt>Notes</dt><dd><ul id="task-notes" class="sp-list"></ul></dd>
       </dl>
     </div>
     <div id="task-edit" hidden>
@@ -177,7 +178,8 @@
         <option value="waiting" disabled>Waiting</option></select></label>
       <fieldset><legend>For</legend><div id="task-assignees" class="checks"></div></fieldset>
       <fieldset><legend>Waits on</legend><div id="task-deps" class="checks"></div></fieldset>
-      <label>Result <textarea name="result" rows="2"></textarea></label>
+      <label>Note <textarea name="note" rows="2" aria-describedby="task-note-hint"></textarea></label>
+      <p id="task-note-hint" class="quiet">A note on its own wakes nobody. To redirect work, write to the leader.</p>
     </div>
     <div class="row">
       <button class="box" type="button" id="task-close">Close</button>

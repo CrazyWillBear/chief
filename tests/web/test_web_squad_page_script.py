@@ -65,5 +65,14 @@ def test_a_list_changes_only_when_its_items_do() -> None:
 
 
 def test_an_unchanged_task_has_no_change() -> None:
-    task = '{name: "a", description: "", status: "todo", result: ""}'
+    task = '{name: "a", description: "", status: "todo", note: ""}'
     assert call(f"taskChange({task}, {task})") == {}
+
+
+def test_a_typed_note_is_sent_and_a_result_never_is() -> None:
+    before = '{status: "done", note: "", result: "old"}'
+    after = '{status: "done", note: "tell sales", result: "new"}'
+    assert call(f"taskChange({before}, {after})") == {"note": "tell sales"}
+    for part in ("chat.html", "squad_page_tasks.js"):
+        assert 'name="result"' not in read(part)
+        assert 'taskField("result")' not in read(part)

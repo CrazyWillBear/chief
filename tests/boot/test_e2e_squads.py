@@ -23,6 +23,7 @@ from playwright.async_api import (
 from chief.boot.app import App, build_app
 from chief.config import Config
 from chief.persistence.squads import SquadStore
+from chief.persistence.tasks import SquadTask, TaskNote
 from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
@@ -887,6 +888,74 @@ async def test_a_task_made_to_wait_on_another_says_so_on_its_card(
         "Second"
     )
     await expect(page.locator("#sp-columns")).to_contain_text("Waits on #1")
+
+
+async def test_the_owner_adds_a_note_on_the_page(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A note is kept beside a done task's result, wakes nobody, and is all that is
+    sent; finishing the task again does not send the old result back."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    done = SquadTask(
+        1,
+        "Write the docs",
+        status="done",
+        result="shipped",
+        notes=(TaskNote("web:alpha", time.time(), "shipped"),),
+    )
+    await _squads(app).tasks.save(crew.id, [done])
+    provider.route("Your role: leader", [text_turn("noted")] * 2)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    card = page.locator("#sp-columns .task")
+    dialog = page.locator("#task-dialog")
+    note, notes = dialog.get_by_label("Note"), dialog.locator("#task-notes li")
+
+    await card.get_by_role("button").click()
+    await expect(dialog.locator("#task-result")).to_have_text("shipped")
+    await expect(notes).to_have_text(["member alpha, just nowshipped"])
+    await dialog.get_by_role("button", name="Edit").click()
+    await expect(note).to_have_value("")
+    await expect(note).to_have_accessible_description(
+        "A note on its own wakes nobody. To redirect work, write to the leader."
+    )
+    await note.fill("Tell sales <b>too</b>")
+    async with page.expect_request("**/squads/tasks") as sent:
+        await dialog.get_by_role("button", name="Save").click()
+    assert (await sent.value).post_data_json == {
+        "squad": "crew",
+        "number": 1,
+        "note": "Tell sales <b>too</b>",
+    }
+    await expect(dialog).to_be_hidden()
+    assert provider.calls == []
+
+    await page.evaluate("() => refreshPage()")
+    await expect(card).to_contain_text("shipped")
+    await card.get_by_role("button").click()
+    await expect(notes).to_have_text(
+        ["member alpha, just nowshipped", "the owner, just nowTell sales <b>too</b>"]
+    )
+    await expect(dialog.locator("#task-result")).to_have_text("shipped")
+
+    await dialog.get_by_role("button", name="Edit").click()
+    await dialog.get_by_label("Status").select_option("in_progress")
+    await dialog.get_by_role("button", name="Save").click()
+    await expect(page.locator('[data-status="in_progress"] .task')).to_have_count(1)
+    await card.get_by_role("button").click()
+    await dialog.get_by_role("button", name="Edit").click()
+    await expect(note).to_have_value("")
+    await dialog.get_by_label("Status").select_option("done")
+    async with page.expect_request("**/squads/tasks") as sent:
+        await dialog.get_by_role("button", name="Save").click()
+    assert (await sent.value).post_data_json == {
+        "squad": "crew",
+        "number": 1,
+        "status": "done",
+    }
 
 
 async def test_the_page_shows_the_leaders_proxy_and_retries_a_failed_read(

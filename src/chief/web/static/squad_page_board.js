@@ -3,14 +3,17 @@
    use too. */
 
 function paintPosts(view, numbers){
-  setItems(el("sp-posts"), view.posts.map((p) => {
-    const li = make("li", "post"), body = make("div", "md");
-    const age = agoAt(p.at, Date.now());
-    li.append(make("p", "meta", `${p.author}, ${age === "now" ? "just now" : age + " ago"}`), body);
-    setMarkdown(body, p.text); linkTasks(body, numbers);  /* markdown renders no raw HTML */
-    return li;
-  }));
+  setItems(el("sp-posts"), view.posts.map((p) => postItem(p, numbers)));
   el("sp-older").hidden = !view.older;
+}
+
+/* a post, or a note on a task: who wrote it, how long ago, and its text */
+function postItem(p, numbers){
+  const li = make("li", "post"), body = make("div", "md");
+  const age = agoAt(p.at, Date.now());
+  li.append(make("p", "meta", `${p.author}, ${age === "now" ? "just now" : age + " ago"}`), body);
+  setMarkdown(body, p.text); linkTasks(body, numbers);  /* markdown renders no raw HTML */
+  return li;
 }
 
 /* a "#N" that names a task, as a button that opens it */

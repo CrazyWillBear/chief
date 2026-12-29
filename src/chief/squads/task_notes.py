@@ -126,13 +126,19 @@ def _listing(squad: Squad, reader: str | None, lines: list[str]) -> str:
 
 
 def _line(squad: Squad, reader: str | None, number: int, note: TaskNote) -> str:
-    author = _author(squad, reader, note.author)
+    author = author_label(squad, reader, note.author)
     # The time itself, not its age, so an unchanged note reads the same each turn.
     return _one_line(f"#{number} {author} {stamp(note.at)}: {note.text}")
 
 
-def _author(squad: Squad, reader: str | None, author: str | None) -> str:
-    """Name a note's author by role: a session may be called "the owner" or "chief"."""
+def author_label(squad: Squad, reader: str | None, author: str | None) -> str:
+    """Name a note's author by role: a session may be called "the owner" or "chief".
+
+    Args:
+        squad: The squad whose task it is on.
+        reader: The session reading, or None for the owner.
+        author: The author's thread key, or None for the owner.
+    """
     if author is None:
         return "the owner"
     if author == reader:
