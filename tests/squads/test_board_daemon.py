@@ -27,7 +27,7 @@ from tests.peers.test_peers import called, killed, mail_in, owner, rebooted
 from tests.squads.test_lead_daemon import AS_LEAD, squad
 from tests.squads.test_squad_cards import cards
 from tests.squads.test_squad_daemon import on_web, squad_of_two
-from tests.squads.test_squad_tool import results
+from tests.squads.test_squad_tool import results, until
 
 LEAD, A, B = "web:lead", "web:a", "web:b"
 # A line only that session's prompt has.
@@ -262,6 +262,74 @@ async def test_a_turn_posts_the_same_text_once(tmp_path: Path, sock_path: Path) 
         )
         await turn(app, A)
         assert len(await app.store.unread_mail(LEAD)) == 2
+
+
+async def at_call(provider: FakeProvider, calls: int) -> None:
+    """Wait until the model holds its ``calls``-th call."""
+    await until(lambda: len(provider.calls) == calls)
+
+
+async def let_through(provider: FakeProvider, calls: int) -> None:
+    """Let the model answer its ``calls``-th call, and hold the one after it."""
+    await at_call(provider, calls)
+    waiting, provider.gate = provider.gate, asyncio.Event()
+    assert waiting is not None
+    waiting.set()
+
+
+async def test_each_message_of_the_owners_in_a_long_turn_can_be_answered(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    answers = [post(f"answer {n}") for n in range(4)]
+    script = [tool_turn("squad", {"action": "members"}), *answers, text_turn("ok")]
+    provider = provider_for({A: script})
+    provider.gate = asyncio.Event()
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        busy = asyncio.create_task(turn(app, A))
+        for n in range(4):
+            await at_call(provider, n + 1)
+            await on_web(app, f"/squad post site @a question {n}", "web:main")
+            await let_through(provider, n + 1)
+        for calls in (5, 6):
+            await let_through(provider, calls)
+        await busy
+        said = (await results(app, A))[1:]
+        assert [result.startswith("posted p-") for result in said] == [True] * 4
+
+
+@pytest.mark.parametrize(
+    ("who", "posted"),
+    [
+        # The count and the texts start over at the owner's message only.
+        ("typed", [True, True, True, True, False]),
+        ("in the group", [True, True, True, True, False]),
+        ("another agent", [True, False, True, True, False]),
+    ],
+)
+async def test_only_a_message_of_the_owners_starts_the_turns_posts_over(
+    tmp_path: Path, sock_path: Path, who: str, posted: list[bool]
+) -> None:
+    hold = asyncio.Event()
+    provider = provider_for({B: [post("@lead more"), text_turn("ok")]})
+    script = [post(text) for text in ("same", "same", "2", "3", "4")]
+    provider.route(IS[LEAD], [*script, text_turn("ok")], hold=hold)
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        busy = asyncio.create_task(turn(app, LEAD))
+        await called(provider, IS[LEAD])
+        match who:
+            case "typed":
+                typed = owner("web", LEAD, "more")
+                assert await app.dispatcher.try_inject(typed, lambda *_: None)
+            case "in the group":
+                await on_web(app, "/squad post site more", "web:main")
+            case _:
+                await app.dispatcher.handle(Message("web", SYSTEM, B, "go"))
+        hold.set()
+        await busy
+        calls = [c for c in provider.calls if IS[LEAD] in str(c[0]["content"])]
+        assert "more" in str(calls[1][-1]["content"])  # read before the second post
+        said = await results(app, LEAD)
+        assert [result.startswith("posted p-") for result in said] == posted
 
 
 async def test_only_the_owners_own_post_is_stored_as_the_owners(

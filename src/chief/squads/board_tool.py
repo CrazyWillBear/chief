@@ -2,14 +2,17 @@
 
 import json
 
+from chief.adapters.base import OWNER
 from chief.agent.reply_reminder import GROUP_CHAT, POSTED
 from chief.hooks.pretool import CURRENT_TURN
-from chief.provider.base import ToolSpec
+from chief.provider.base import SENDER_KEY, ToolSpec
 from chief.squads.board import PAGE_POSTS, Board
 from chief.squads.text import POST_CHARS, SquadError
 from chief.tools import Tool, ToolContext, ToolRegistry
 
-TURN_POSTS = 3  # the most one turn can make: a model can post without end
+# The most one turn can make, since the owner's last message in it if it had one: a
+# model can post without end.
+TURN_POSTS = 3
 
 _SPEC = ToolSpec(
     name=GROUP_CHAT,
@@ -67,7 +70,7 @@ def register_group_chat_tool(registry: ToolRegistry, board: Board) -> None:
 
 def _check_turn(text: str) -> None:
     """Refuse a post the running turn may not make, before anything is stored."""
-    posted = _posted_this_turn()
+    posted = _posted_since_owner()
     if len(posted) >= TURN_POSTS:
         problem = f"{TURN_POSTS} posts is the most one turn can make"
     elif text.strip() in posted:
@@ -77,12 +80,16 @@ def _check_turn(text: str) -> None:
     raise SquadError(f"not posted, {problem}. End your turn now.")
 
 
-def _posted_this_turn() -> list[str]:
-    """Read back the texts the running turn has posted, from its transcript."""
+def _posted_since_owner() -> list[str]:
+    """Read the texts the running turn posted since the owner's last message in it."""
     turn = CURRENT_TURN.get()
-    posted = []
+    posted: list[str] = []
     calls = {}
     for message in turn.messages[turn.start :] if turn else []:
+        # Only the owner's words start the count over: if another session's did, two
+        # could keep each other posting.
+        if message.get(SENDER_KEY) == OWNER:
+            posted.clear()
         calls.update({c["id"]: c["function"] for c in message.get("tool_calls", ())})
         call = calls.get(message.get("tool_call_id"))
         if (
