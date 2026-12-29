@@ -209,7 +209,10 @@ as text. A `#N` in a post or task links to task N (`taskRefs`,
 
 In the group chat's message box, typing `@` offers the squad's sessions and `everyone`
 (`static/squad_mentions.js`), but not `owner`, which wakes nobody. The popup is the
-composer's own (`completion`, `static/main.js`).
+composer's own (`completion`, `static/main.js`). A line under the box says whom the
+message will wake (`wakeHint`), and names stand out in the posts. The page reads names by
+its own copy of the rules in `squads/mentions.py` (`mentionRefs`,
+`static/squad_page_pure.js`); a test holds the two to the same answers.
 
 ### Live stream
 

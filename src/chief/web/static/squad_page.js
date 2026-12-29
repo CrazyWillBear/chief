@@ -105,7 +105,10 @@ function paintPage(view){
   if (sectionChanged("paused", view.paused)) paintPaused(view.paused);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
-  if (sectionChanged("posts", [view.posts, numbers, view.older])) paintPosts(view, numbers);
+  const names = view.members.map((m) => m.name);
+  if (sectionChanged("posts", [view.posts, numbers, view.older, names]))
+    paintPosts(view, numbers);
+  showWakes();
   setSettings(view.repo || "", view.landing || "",
     view.limit == null ? "" : String(view.limit));
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);

@@ -1,10 +1,15 @@
 """The squad page's pure helpers (``squad_page_pure.js``) run under node: which
-``#N`` in a post links to a task, and which fields a task edit changes. Skipped
-without node."""
+``#N`` in a post links to a task, which fields a task edit changes, and whom an ``@``
+offers and wakes. Skipped without node."""
 
 import json
 from typing import Any
 
+import pytest
+
+from chief.persistence.squads import Squad
+from chief.squads.mentions import mentioned
+from chief.squads.text import SquadError
 from chief.web.assets import read
 from tests.node_js import needs_node, run_js
 
@@ -116,3 +121,77 @@ def test_nothing_is_offered_outside_a_name() -> None:
 def test_an_offer_says_where_the_name_being_typed_starts() -> None:
     found = call(f'mentionOffers("ask @al", {SQUAD})')
     assert (found["at"], found["typed"]) == (4, "al")
+
+
+def wakes(text: str, author: str = "the owner") -> tuple[list[str], str | None]:
+    """Who a post wakes, by name, and its first ``@`` that names no one."""
+    found = call(f"wakesOf({json.dumps(text)}, {json.dumps(author)}, {SQUAD})")
+    return [member["name"] for member in found["woken"]], found.get("stray")
+
+
+def test_a_post_wakes_whom_it_names_and_the_owners_own_wakes_the_leader() -> None:
+    assert wakes("hello") == (["beta"], None)
+    assert wakes("@alpha go") == (["alpha"], None)
+    assert wakes("@everyone go") == (["beta", "alpha", "alpha two", "owner"], None)
+    assert wakes("hello", "alpha") == ([], None)
+    assert wakes("@everyone go", "alpha") == (["beta", "alpha two", "owner"], None)
+    assert wakes("@alpha and me", "alpha") == ([], None)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "hello",
+        "@alpha @beta",
+        "@alpha two, and @alpha.",
+        "@alphabet",
+        "@web:alpha go",
+        "@all",
+        "@everyone!",
+        "@owner",
+        "me@alpha.com",
+        "(@alpha)",
+        "@alpha.py",
+        "@alpha-one",
+        "`@nobody` and @alpha",
+        "```\n@nobody\n``` @beta",
+        "```\n@alpha",
+        "@nobody: @alpha",
+        "@\u00e9lan",
+        "\u00e9@alpha",
+        "@Alpha",
+    ],
+)
+def test_the_page_reads_a_posts_names_as_the_server_does(text: str) -> None:
+    members = json.loads(SQUAD)
+    leader, *rest = [member["thread"] for member in members]
+    squad = Squad(1, "crew", leader, False, "k", members=dict.fromkeys(rest, False))
+    found = call(f'wakesOf({json.dumps(text)}, "the owner", {SQUAD})')
+    try:
+        named = mentioned(text, squad, from_owner=True) or [leader]
+    except SquadError as refused:
+        assert str(refused).startswith(f"@{found['stray']} is not in squad")
+    else:
+        assert "stray" not in found
+        assert sorted(m["thread"] for m in found["woken"]) == sorted(named)
+
+
+def test_the_box_says_who_a_message_will_wake() -> None:
+    def hint(text: str) -> Any:
+        return call(f"wakeHint({json.dumps(text)}, {SQUAD})")
+
+    assert hint("") == "This will wake beta (the leader)."
+    assert hint("@alpha go") == "This will wake alpha."
+    assert hint("@alpha @beta") == "This will wake beta (the leader) and alpha."
+    assert (
+        hint("@bob: hi") == "@bob is not in this squad, so this can\u2019t be posted."
+    )
+
+
+def test_the_names_in_a_post_are_told_apart_from_its_text() -> None:
+    pieces = call(f'mentionRefs("hi @alpha, not me@beta or @bob", {SQUAD})')
+    marked = [p["text"] for p in pieces if isinstance(p, dict) and "threads" in p]
+    assert marked == ["@alpha"]
+    assert "".join(p if isinstance(p, str) else p["text"] for p in pieces) == (
+        "hi @alpha, not me@beta or @bob"
+    )

@@ -83,9 +83,11 @@
         <form id="sp-post-form" class="sp-form">
           <div class="sp-say">
             <label>Post to the squad <textarea id="sp-post" rows="2" placeholder="Type @ to name a session"
-              aria-autocomplete="list" aria-controls="sp-names"></textarea></label>
+              aria-autocomplete="list" aria-controls="sp-names"
+              aria-describedby="sp-wakes"></textarea></label>
             <ul id="sp-names" class="complete" role="listbox" aria-label="Names" hidden></ul>
           </div>
+          <p id="sp-wakes" class="meta"></p>
           <button class="box on" type="submit">Post</button>
         </form>
       </section>

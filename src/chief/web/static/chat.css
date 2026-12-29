@@ -147,6 +147,8 @@ details[open]::details-content{height:auto; opacity:1;}
   border:2px solid var(--line); border-radius:8px; padding:.35rem .5rem; max-width:100%;}
 .sp-form textarea{resize:vertical;}
 .sp-say{position:relative;}
+.mention{font-weight:700; background:var(--soft); border-radius:5px;
+  padding:.05em .25em;}
 .sp-form .box{justify-self:start;}
 #task-dialog{width:min(34rem,calc(100vw - 2rem));}
 #task-read dl{display:grid; grid-template-columns:auto 1fr; gap:.4rem 1rem; margin:.9rem 0;}

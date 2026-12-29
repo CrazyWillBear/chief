@@ -18,6 +18,7 @@ from tests.boot.test_e2e_squads import (
     provider,
     signed_in,
 )
+from tests.fakes import FakeProvider, text_turn
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
@@ -152,3 +153,45 @@ async def test_the_composer_still_completes_a_slash_command(
     await box.fill("/model")
     await box.press("Enter")  # typed in full: sent
     await expect(page.locator("#log .msg.owner")).to_have_text(["You: /model"])
+
+
+async def test_the_box_says_who_a_message_will_wake_before_it_is_sent(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    provider.route("PING", [text_turn("ok")] * 3)
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    box, hint = page.locator("#sp-post"), page.locator("#sp-wakes")
+    await expect(hint).to_have_text("This will wake beta (the leader).")
+    await box.press_sequentially("PING @al")
+    await box.press("Enter")
+    await expect(hint).to_have_text("This will wake alpha.")
+    await box.press_sequentially("@everyone")
+    await expect(hint).to_have_text(
+        "This will wake beta (the leader), alpha, and gamma ray."
+    )
+    await box.fill("PING @bob")
+    await expect(hint).to_contain_text("@bob is not in this squad")
+
+    await box.fill("PING @alpha")
+    await page.locator("#sp-post-form button").click()
+    await expect(box).to_have_value("")
+    await expect(hint).to_have_text("This will wake beta (the leader).")
+
+
+async def test_names_in_posts_stand_out_and_the_rest_is_plain_text(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    provider.route("PING", [text_turn("ok")] * 3)
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    text = "PING @gamma ray **see @alpha** `@beta` me@beta <b>@everyone</b>"
+    await page.locator("#sp-post").fill(text)
+    await page.locator("#sp-post-form button").click()
+    post = page.locator("#sp-posts li")
+    await expect(post).to_contain_text("<b>@everyone</b>")
+    await expect(post.locator(".mention")).to_have_text(
+        ["@gamma ray", "@alpha", "@everyone"]
+    )

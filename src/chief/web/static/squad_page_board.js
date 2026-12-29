@@ -1,9 +1,11 @@
 
 /* The squad page's group chat: its posts, and the "#N" links to tasks, which task
-   texts use too. */
+   texts use too, and the names it marks. */
 
 function paintPosts(view, numbers){
-  setItems(el("sp-posts"), view.posts.map((p) => postItem(p, numbers)));
+  setItems(el("sp-posts"), view.posts.map((p) => {
+    const li = postItem(p, numbers); markNames(li, view.members); return li;
+  }));
   el("sp-older").hidden = !view.older;
 }
 
@@ -22,15 +24,24 @@ function taskLink(number){
   b.onclick = () => openTaskRead(number); return b;
 }
 
-/* turns each "#N" naming a task into a link, in the text of a rendered node, but never
-   inside a link, code or a block of code */
-function linkTasks(node, numbers){
+/* turns each "#N" naming a task into a link, in the text of a rendered node */
+const linkTasks = (node, numbers) => rewriteText(node,
+  (text) => taskRefs(text, numbers), (p) => taskLink(p.number));
+
+/* makes each "@name" that names a squad's session, or all of them, stand out */
+const markNames = (node, members) => rewriteText(node,
+  (text) => mentionRefs(text, members),
+  (p) => p.threads ? span("mention", p.text) : p.text);
+
+/* redraws the pieces `split` finds in a rendered node's text, but never inside a link,
+   code or a block of code */
+function rewriteText(node, split, draw){
   const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), texts = [];
   for (let t = walk.nextNode(); t; t = walk.nextNode()) texts.push(t);
   for (const t of texts){
     if (t.parentElement.closest("a, code, pre")) continue;
-    const pieces = taskRefs(t.data, numbers);
+    const pieces = split(t.data);
     if (pieces.some((p) => typeof p !== "string"))
-      t.replaceWith(...pieces.map((p) => typeof p === "string" ? p : taskLink(p.number)));
+      t.replaceWith(...pieces.map((p) => typeof p === "string" ? p : draw(p)));
   }
 }
