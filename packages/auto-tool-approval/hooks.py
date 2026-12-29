@@ -63,10 +63,13 @@ INPUT_CHARS = 80_000
 # Stands where blocks were left out to fit. Bodies are escaped, so only code
 # can write it.
 OMITTED = "<messages-left-out/>"
-# A call whose escaped text is longer than this is never judged: the owner gets
-# a card. Clipping it
-# would let the judge pass arguments it never saw (the model picks key order).
+# A call longer than this, as written, is never judged: the owner gets a card.
+# Clipping it would let the judge pass arguments it never saw (the model picks
+# key order).
 CALL_CHARS = 20_000
+# The same limit for the call as the judge reads it, HTML-escaped. Escaping
+# grows quotes six-fold, so a quote-heavy call can be long here and short raw.
+CALL_ESCAPED_CHARS = 60_000
 KNOWN_SENDERS = ("owner", "lead", "peer", "system", "agent")
 # Whose blocks go last when the input is too long.
 KEPT_SENDERS = ("owner", "lead")
@@ -262,8 +265,10 @@ def _restore(turn: Turn, instructions: list[dict[str, Any]]) -> Turn:
 
 def judgeable(call: ToolCall) -> bool:
     """Report whether a call is short enough for the judge to see whole."""
-    # Escaping only grows the text, so the escaped size bounds the raw one.
-    return len(html.escape(_render_call(call))) <= CALL_CHARS
+    rendered = _render_call(call)
+    return (
+        len(rendered) <= CALL_CHARS and len(html.escape(rendered)) <= CALL_ESCAPED_CHARS
+    )
 
 
 def register(context: HookContext, hooks: PackageHookRegistrar) -> None:

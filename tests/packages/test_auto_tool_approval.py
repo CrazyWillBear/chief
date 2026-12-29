@@ -381,6 +381,17 @@ def test_a_call_whose_escaped_text_is_too_long_is_not_judgeable() -> None:
     assert not hooks.judgeable(quoted)
 
 
+def test_a_call_whose_raw_text_is_too_long_is_not_judgeable() -> None:
+    long = ToolCall(id="1", name="shell", arguments={"command": "a" * 20_000})
+    assert not hooks.judgeable(long)
+
+
+def test_a_quote_heavy_call_within_the_escaped_cap_is_judged() -> None:
+    # Escaped, this is about 30,000 characters: short enough for the judge.
+    quoted = ToolCall(id="1", name="shell", arguments={"command": "'" * 5_000})
+    assert hooks.judgeable(quoted)
+
+
 async def test_a_quote_heavy_call_gets_a_card_and_no_judge_call(
     tmp_path: Path,
 ) -> None:
