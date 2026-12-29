@@ -868,12 +868,17 @@ tools are registered).
   work and a skill does not, on every channel and on a boot replay; `try_inject`
   refuses an interrupt, and `/send` answers 409. Monitor, schedule and mail wakes
   still run a member's turns. A finished session is refused the same way.
-- `reach_problem(caller, target, wipes=False)`: a member reaches only its own squad,
-  an outside session reaches a squad only through its leader, and a leader reaches
-  anyone. `PeerRouter.send` applies it to messages, and the `schedule` and `monitor`
-  tools to the session a new or retargeted wake aims at. A finished session reaches
-  nobody and nobody reaches it. With `wipes` (the `session`
-  tool's `delete` and `clear`, and a `fresh` schedule) only the squad's leader may.
+- `message_problem(caller, target, answering=False)`: any session may message a member;
+  a member messages outside its squad only when `answering` (the target has messaged
+  it). `PeerRouter.send` applies it. A finished session reaches nobody and nobody
+  reaches it.
+- `reach_problem(caller, target, wipes=False)`: the narrower rule for everything else:
+  a member reaches only its own squad, an outside session reaches a squad only through
+  its leader, and a leader reaches anyone. The `schedule` and `monitor` tools, the
+  proxy change and `session` apply it to the session a new or retargeted wake aims
+  at. A finished session reaches nobody and nobody reaches it. With `wipes` (the
+  `session` tool's `delete` and `clear`, and a `fresh` schedule) only the squad's
+  leader may.
   Subagents still message only their parent, and chief's own mail
   (`PeerRouter.deliver`) is not scoped.
 - `instructs(caller, target)`: true only from a squad's current leader to its own

@@ -682,10 +682,12 @@ toolset, tells the receiver only that header/close pair bounds a message.
 Scope is code-enforced in `PeerRouter`: no self-sends; a target must be a known
 `thread_key`; a `sub:` target must be a live run *of the sender*; a subagent may
 message only its parent; any session may message a squad's member, but a member may
-message outside its squad only to answer a session that messaged it. The same rule covers the session a new or
-retargeted schedule or monitor wakes, and only a squad's leader may delete or clear
-its sessions with the `session` tool (`squads/view.py`). A finished temporary session can
-neither message nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
+message outside its squad only to answer a session that messaged it
+(`SquadView.message_problem`). A schedule or monitor is held to the narrower rule
+(`SquadView.reach_problem`): a member may wake only sessions in its squad, and only
+its own squad may wake or act on a member. Only a squad's leader may delete or clear
+its sessions with the `session` tool. A finished temporary session can neither message
+nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
 
 **The owner's first message to a squad member** is the one mail stored as `owner`. It

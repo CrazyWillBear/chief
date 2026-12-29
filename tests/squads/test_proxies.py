@@ -8,6 +8,7 @@ from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
 from chief.squads.service import SquadService
 from chief.squads.text import CHIEF, SquadError
+from chief.tools import ToolContext
 from tests.squads.test_service import (
     GROUP,
     HANDLE,
@@ -106,6 +107,16 @@ async def test_a_session_others_use_as_proxy_cannot_become_a_member(
     await squads.set_proxy("b", "other")
     with pytest.raises(SquadError, match="it is the proxy for b"):
         await squads.add("site", "other")
+
+
+async def test_a_session_outside_the_squad_cannot_change_a_members_proxy(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    outsider = ToolContext("web:other", "web")
+    with pytest.raises(SquadError, match="reaches you through its leader"):
+        await squads.ask_proxy(None, outsider, "a", "web:main")
 
 
 async def test_a_replaced_leader_that_is_a_proxy_leaves_the_squad(

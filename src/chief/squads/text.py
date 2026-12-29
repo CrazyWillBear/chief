@@ -163,15 +163,16 @@ def listed(threads: list[str]) -> str:
 
 
 def leader_only(squad: Squad, member: str) -> str:
-    """Send someone who tried to write to a member to its leader instead.
+    """Refuse an outsider that would wake or act on a member, and point it onward.
 
     Args:
         squad: The member's squad.
         member: The member.
     """
     return (
-        f"{listed([member])} is a member of squad {squad.name} and takes messages "
-        f"only from its squad; write to its leader, {listed([squad.leader])}"
+        f"{listed([member])} is a member of squad {squad.name}; only its squad can "
+        "wake it on a schedule or act on it. send_msg still reaches it, or write to "
+        f"its leader, {listed([squad.leader])}"
     )
 
 
@@ -191,8 +192,8 @@ def inside_only(squad: Squad) -> str:
         squad: The member's squad.
     """
     return (
-        f"a member of squad {squad.name} can reach only sessions in the squad or "
-        f"ones that messaged it; ask its leader, {listed([squad.leader])}"
+        f"a member of squad {squad.name} can reach only sessions in the squad; "
+        f"ask its leader, {listed([squad.leader])}"
     )
 
 

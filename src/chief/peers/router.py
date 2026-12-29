@@ -126,7 +126,8 @@ class PeerRouter:
                 return f"error: no live subagent of yours named '{to}'"
             message = PeerMessage(new_id(), sender, to, text, reply_to)
             warning = self._note(message)
-            pool.deliver(to, self._envelope(message, False, warning))
+            rendered = self._envelope(message, False, warning, subagent=True)
+            pool.deliver(to, rendered)
             return self._sent(message, warning)
         channel = await self._store.channel(to)
         if channel is None:
@@ -135,7 +136,7 @@ class PeerRouter:
                 "`session action=list`"
             )
         answering = await self._store.messaged(to, sender)
-        problem = await self._manager.squads.reach_problem(
+        problem = await self._manager.squads.message_problem(
             sender, to, answering=answering
         )
         if problem:
@@ -319,12 +320,20 @@ class PeerRouter:
         lead: bool,
         warning: str | None = None,
         untrusted: bool = False,
+        subagent: bool = False,
     ) -> str:
         label = session_label(message.sender, lead)
-        answer = (
-            f"If it needs an answer, use send_msg to {message.sender} with reply_to "
-            f"{message.id}; it can't see a normal reply."
-        )
+        if subagent:
+            answer = (
+                "If it needs an answer before you finish, use send_msg to "
+                f"{message.sender} with reply_to {message.id}; your final text "
+                "reaches it anyway."
+            )
+        else:
+            answer = (
+                f"If it needs an answer, use send_msg to {message.sender} with "
+                f"reply_to {message.id}; it can't see a normal reply."
+            )
         return render(message, label, warning, untrusted, answer)
 
     def _record(self, message: PeerMessage) -> None:

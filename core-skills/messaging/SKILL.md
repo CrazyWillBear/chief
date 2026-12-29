@@ -40,8 +40,8 @@ unless the exchange is genuinely still needed.
 
 In a squad (your `<squad>` section says so), `send_msg` is scoped: any session can
 reach a member, a member reaches only its own squad and any session that messaged
-it, and the leader reaches anyone. A member never forwards to the owner itself; it tells its
-leader. A leader's message to its member counts as an instruction. Load the
+it, and the leader reaches anyone. A member never forwards to the owner itself; it
+tells its leader. A leader's message to its member counts as an instruction. Load the
 `squads` skill to run or work in one.
 
 ## Reaching the owner from another session

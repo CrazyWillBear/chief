@@ -64,7 +64,8 @@ wakes the leader and goes to the tasks that waited on it, so don't also send it 
 message. A temporary member reports by finishing. For work that is not a task, a member
 sends its result with `send_msg`.
 
-A member reaches only its squad. Members don't report to the owner; the leader does.
+A member messages only its squad, or a session that messaged it, and a schedule or
+monitor it sets wakes only its squad. Members don't report to the owner; the leader does.
 No status pings or acknowledgements.
 
 ## Temporary sessions

@@ -346,6 +346,23 @@ async def test_a_session_and_its_own_subagent_get_the_loop_warning(
         assert len(pool.delivered) == 2 and LOOP_WARNING in pool.delivered[1]
 
 
+async def test_a_subagent_is_told_its_final_text_already_reaches_the_parent(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    sub = "sub:cli:a:abc123"
+    provider = FakeProvider(
+        [tool_turn("send_msg", {"to": sub, "text": "a number?"}), text_turn("ok")]
+    )
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        assert app.peers is not None
+        pool = _Pool()
+        app.peers.router.pool = pool
+        await app.dispatcher.handle(owner("cli", "cli:a", "ask my subagent"))
+        (text,) = pool.delivered
+        assert "your final text reaches it anyway" in text
+        assert "with reply_to m-" in text
+
+
 def ping_pong(to: str, turns: int) -> list[list[Any]]:
     """One session's turns: each sends one message to ``to`` and then stops."""
     return [
