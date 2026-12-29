@@ -211,6 +211,21 @@ async def test_a_leader_recruits_two_members_and_each_runs_its_first_message(
         assert {m for m, _ in runs_of(provider, "Your role: member")} == {"test-model"}
 
 
+async def test_a_helper_a_leader_adds_is_one_the_leader_made(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("from chief]", [text_turn("noted")])
+    add = {"action": "add", "name": "site", "session": "d", "message": "D-GO"}
+    provider.route("LEAD-GO", [tool_turn("squad", add), text_turn("recruited")])
+    provider.route("D-GO", [text_turn("d here")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-GO recruit"))
+        await ticks.wait("web:d")
+        assert await app.store.made_unasked("web:d", "web:lead")
+
+
 async def test_a_recruit_runs_on_the_model_and_effort_it_was_given(
     tmp_path: Path, sock_path: Path
 ) -> None:

@@ -223,6 +223,22 @@ async def test_a_squad_an_agent_creates_records_that_agent_as_the_maker(
     assert await manager.made_unasked("web:newa", "web:chat")
 
 
+async def test_a_session_an_agent_adds_records_that_agent_as_the_maker(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "ownlead")
+    await squads.add("site", "newa", origin="web:chat")
+    assert await manager.made_unasked("web:newa", "web:chat")
+
+
+async def test_an_existing_session_an_agent_adds_is_never_its_maker(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "ownlead")
+    await squads.add("site", "b", origin="web:chat")
+    assert not await manager.made_unasked("web:b", "web:chat")
+
+
 async def test_a_squad_the_owner_creates_records_no_maker(
     squads: SquadService, manager: SessionManager
 ) -> None:

@@ -72,7 +72,13 @@ class SquadAdder:
         if not session:
             raise SquadError("add needs a session")
         need_job(temporary, message)
-        add = partial(self._squads.add, model=model, effort=effort, temporary=temporary)
+        add = partial(
+            self._squads.add,
+            model=model,
+            effort=effort,
+            temporary=temporary,
+            origin=context.thread_key,
+        )
         before = await self._squads.proxies()
         # Each card the owner approves lifts its own check for the next try.
         who, approved = session, None
