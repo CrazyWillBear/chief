@@ -1,0 +1,144 @@
+"""Answering in the group chat, through the real daemon: who wakes, and the reminder.
+
+Only the model and the device transports are fakes.
+"""
+
+import asyncio
+from pathlib import Path
+
+from chief.agent.reply_reminder import GROUP_REPLY
+from chief.agent.text_owner import TEXT_OWNER, TEXT_REPLY
+from chief.boot.app import App
+from chief.peers.envelope import body_of
+from chief.persistence.board import BoardStore
+from chief.persistence.squads import SquadStore
+from chief.provider.base import ProviderEvent
+from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.peers.test_peers import OWNER_HANDLE, called, owner, running
+from tests.squads.test_board_daemon import (
+    IS,
+    LEAD,
+    A,
+    B,
+    post,
+    provider_for,
+    settled,
+    squad_of_three,
+    turn,
+)
+from tests.squads.test_squad_daemon import on_web
+
+READ = tool_turn("squad", {"action": "members"})
+
+
+async def posts(app: App) -> list[tuple[str | None, str]]:
+    """The group chat itself, past the tool: each post's author and body."""
+    [squad] = await SquadStore(app.store._factory).all()
+    rows = await BoardStore(app.store._factory).page(squad.id, 20) or []
+    return [(row.author, body_of(row.text)) for row in rows]
+
+
+def reminders(provider: FakeProvider) -> list[str]:
+    """The tool each reminder sent to the model asked for, in order."""
+    asked = {str(r.reminder["content"]): r.tool for r in (GROUP_REPLY, TEXT_REPLY)}
+    said = [str(m["content"]) for call in provider.calls for m in call[-2:]]
+    return [asked[text] for text in said if text in asked]
+
+
+async def test_only_the_named_member_wakes_and_its_answer_is_in_the_group_chat(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = provider_for({A: [post("yes, I am here"), text_turn("answered")]})
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad post site @a are you there?")
+        await settled(app)
+        assert await posts(app) == [
+            (None, "@a are you there?"),
+            (A, "yes, I am here"),
+        ]
+        assert await app.store.load(LEAD) == await app.store.load(B) == []
+        assert len(provider.calls) == 2 and reminders(provider) == []
+
+
+async def test_an_owners_message_answered_in_the_wrong_chat_is_reminded_once(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = provider_for(
+        {LEAD: [text_turn("here!"), post("here!"), text_turn("done")]}
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad post site anyone there?")
+        await settled(app)
+        assert (LEAD, "here!") in await posts(app)
+        assert reminders(provider) == ["group_chat"]
+
+
+async def test_a_turn_may_still_end_without_a_post(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = provider_for({LEAD: [text_turn("noted"), text_turn("nothing to add")]})
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await on_web(app, "/squad post site thanks all")
+        await settled(app)
+        assert reminders(provider) == ["group_chat"]
+        assert (await app.store.load(LEAD))[-1]["content"] == "noted"
+
+
+async def test_a_session_woken_by_another_session_is_not_reminded(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = provider_for(
+        {A: [post("@b look"), text_turn("ok")], B: [text_turn("looked")]}
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await turn(app, A)
+        assert (await app.store.load(B))[-1]["content"] == "looked"
+        assert reminders(provider) == []
+
+
+async def test_a_message_that_joins_a_working_turn_is_owed_an_answer_too(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold = asyncio.Event()
+    provider = FakeProvider([])
+    script = [READ, text_turn("typed answer"), post("in the group"), text_turn("bye")]
+    provider.route(IS[LEAD], script, hold=hold)
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        busy = asyncio.create_task(app.dispatcher.handle(owner("web", LEAD, "typed")))
+        await called(provider, IS[LEAD])
+        for text in ("one", "two"):
+            await on_web(app, f"/squad post site {text}", "web:main")
+        hold.set()
+        await busy
+        await settled(app)
+        # What was typed is answered in the chat's own reply, the posts by one post.
+        assert (LEAD, "in the group") in await posts(app)
+        replies = [m["content"] for m in await app.store.load(LEAD)]
+        assert "typed answer" in replies
+        assert reminders(provider) == ["group_chat"]
+        assert len(provider.calls) == 4
+
+
+def texts(text: str) -> list[ProviderEvent]:
+    return tool_turn(TEXT_OWNER, {"text": text})
+
+
+async def test_an_imessage_leader_answers_the_group_there_and_is_not_told_to_text(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [text_turn("hi"), post("in the group"), text_turn("ok")]
+        + [text_turn("typed answer"), texts("on your phone"), text_turn("ok")]
+    )
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        for command in ("/squad new site", "/squad add site a"):
+            await app.dispatcher.handle(owner("imessage", OWNER_HANDLE, command))
+        await on_web(app, "/squad post site hello", "web:main")
+        await settled(app)
+        assert (OWNER_HANDLE, "in the group") in await posts(app)
+        assert reminders(provider) == ["group_chat"]
+        assert "in the group" not in [text for _, text in device.sent]
+
+        await app.dispatcher.handle(owner("imessage", OWNER_HANDLE, "typed"))
+        assert reminders(provider) == ["group_chat", TEXT_OWNER]
+        assert "on your phone" in [text for _, text in device.sent]

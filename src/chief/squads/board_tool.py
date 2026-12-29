@@ -1,12 +1,13 @@
 """The ``group_chat`` native tool: a session's posts to its squad's group chat."""
 
+from chief.agent.reply_reminder import GROUP_CHAT
 from chief.provider.base import ToolSpec
 from chief.squads.board import PAGE_POSTS, Board
 from chief.squads.text import POST_CHARS, SquadError
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 _SPEC = ToolSpec(
-    name="group_chat",
+    name=GROUP_CHAT,
     description=(
         "Post to your squad's group chat, which every session in the squad and "
         "the owner read. Post only what the whole squad needs: send_msg reaches "

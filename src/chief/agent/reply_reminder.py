@@ -1,17 +1,21 @@
 """Reminds a turn that is about to end without the answer its input is owed.
 
-Some input is answered only by a tool: the owner's texts by ``text_owner``. The
-tool loop (:mod:`chief.agent.loop`) tells an :class:`Owed` what the turn was given
-and which calls ran, and asks it what is still unanswered when the turn would end.
+Some input is answered only by a tool: the owner's texts by ``text_owner``, their
+group chat messages by ``group_chat``. The tool loop (:mod:`chief.agent.loop`) tells an
+:class:`Owed` what the turn was given and which calls ran, and asks it what is still
+unanswered when the turn would end.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from chief.provider.images import HOOK_KEY, INJECTED_KEY
+from chief.adapters.base import OWNER
+from chief.provider.base import SENDER_KEY
+from chief.provider.images import GROUP_EARLIER, GROUP_KEY, HOOK_KEY, INJECTED_KEY
 
 GROUP_CHAT = "group_chat"
+POSTED = "posted "  # how the group_chat tool's result starts for a new post
 
 
 def reminder(text: str) -> dict[str, Any]:
@@ -39,6 +43,17 @@ class Reply:
     reminder: dict[str, Any]
 
 
+GROUP_REPLY = Reply(
+    tool=GROUP_CHAT,
+    sent=POSTED,
+    reminder=reminder(
+        "The owner's message in the group chat got no answer there, because no "
+        f"{GROUP_CHAT} call has gone through since it arrived. If that was intended, "
+        "end your turn again."
+    ),
+)
+
+
 class Owed:
     """The answers one turn still owes, each reminded of once."""
 
@@ -57,8 +72,17 @@ class Owed:
         Args:
             messages: What the turn starts with, or the messages that joined it.
         """
-        if self._own is not None and any(HOOK_KEY not in m for m in messages):
-            self._open[self._own] = False
+        for message in messages:
+            if (reply := self._answer_to(message)) is not None:
+                self._open[reply] = False
+
+    def _answer_to(self, message: dict[str, Any]) -> Reply | None:
+        kind = message.get(GROUP_KEY)
+        if message.get(HOOK_KEY) or kind == GROUP_EARLIER:
+            return None
+        # A session's post is owed no answer there, but its news may be the owner's.
+        from_owner = message.get(SENDER_KEY) == OWNER
+        return GROUP_REPLY if kind and from_owner else self._own
 
     def ran(self, tool: str, result: str) -> None:
         """Count a finished call, which may have been an owed answer.

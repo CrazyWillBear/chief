@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from chief.adapters.base import OWNER, SYSTEM
+from chief.agent.reply_reminder import GROUP_CHAT, POSTED
 from chief.agent.timestamps import stamp
 from chief.peers.envelope import PeerMessage, render, session_label
 from chief.persistence.board import BoardStore
@@ -105,7 +106,7 @@ class Board:
             return "no posts" if before is None else f"no posts before {before}"
         lines = [f"{stamp(post.created_at)} {post.text}" for post in shown]
         if len(posts) > len(shown):
-            lines.append(f"older posts: group_chat with before={shown[0].key}")
+            lines.append(f"older posts: {GROUP_CHAT} with before={shown[0].key}")
         return "\n\n".join(lines)
 
     async def recent(
@@ -164,7 +165,7 @@ class Board:
             )
         kept = await self._messenger.announce(author or OWNER, post_id, wakes)
         woke = short_names(wakes) if wakes else "no one"
-        done = f"posted {post_id} in squad {squad.name}'s group chat; woke {woke}"
+        done = f"{POSTED}{post_id} in squad {squad.name}'s group chat; woke {woke}"
         return f"{done}\n{kept}" if kept else done
 
     async def _label(self, author: str | None, reader: str) -> str:

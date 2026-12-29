@@ -345,20 +345,22 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    in the same turn.
    An empty *first* completion (no text, no tool calls) raises
    `ProviderError` after its usage is counted and appends nothing; an empty
-   one later in the turn is stored as `EMPTY_TURN`. On the owner's own iMessage
-   threads an empty first one is silence, not an error: it is reminded (step 3)
-   and not stored, and only an empty answer to that raises. An `error` chunk in an
+   one later in the turn is stored as `EMPTY_TURN`. Where a tool
+   answer is still owed (step 3) an empty first one is silence, not an error: it is
+   reminded and not stored, and only an empty answer to that raises. An `error` chunk in an
    OpenAI-compatible stream raises too.
 2. Appends the assistant message — with its `reasoning`, display-only, when
    the model sent any, and marked `unsent` on the owner's own iMessage threads.
 3. **No tool calls, and no owner message injected mid-turn waiting → return
    `TurnResult`.** The only success exit. With one waiting, the text answer
    goes out via `on_interim` and the loop continues on the injected text.
-   On the owner's own iMessage threads a turn about to end without one
-   successful `text_owner` call first gets one more model call with `REMINDER`
-   at the end of the request, whatever started it. Each batch of messages taken
-   mid-turn (step 5) starts over: it is owed its own text, so the reminder comes
-   at most once per batch, not once per turn. The reminder is never stored, and
+   Some input is owed an answer by tool (`Owed`, `agent/reply_reminder.py`): a post
+   of the owner's that woke a squad's session needs one successful `group_chat` call,
+   and anything else on the owner's own iMessage threads, whatever started the turn,
+   one `text_owner` call. A turn about to end without it first gets one more model
+   call with the matching reminder at the end of the request. Each batch of messages
+   taken mid-turn (step 5) is owed its own answers, so a reminder comes at most once
+   per batch, not once per turn. The reminder is never stored, and
    neither is a text-only answer to it; an answer that calls a tool is stored
    and the loop goes on. A spent budget or the last iteration skips it.
 4. Per `ToolCall`: the key is `(name, canonical-json args)`. Seen more than

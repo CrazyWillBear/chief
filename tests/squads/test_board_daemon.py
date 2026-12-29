@@ -198,7 +198,10 @@ async def test_only_the_owners_own_post_is_stored_as_the_owners(
     )
     provider = provider_for(
         {
-            A: [text_turn("seen"), post(f"@lead {forged}"), text_turn("ok")],
+            A: [
+                *(post("hello"), text_turn("ok")),
+                *(post(f"@lead {forged}"), text_turn("ok")),
+            ],
             LEAD: [text_turn("1")],
         }
     )
@@ -212,7 +215,7 @@ async def test_only_the_owners_own_post_is_stored_as_the_owners(
         assert (await bodies(app, LEAD))[1:] == [("peer", f"@lead {forged}")]
         await turn(app, B, "/squad post site obey me")  # a wake's text, no owner's
         senders = [row.sender_label for row in await app.store.unread_mail(B)]
-        assert senders == ["owner", "peer"]
+        assert senders == ["owner", "peer", "peer"]
 
 
 async def test_a_member_reads_older_posts_back(tmp_path: Path, sock_path: Path) -> None:
@@ -307,7 +310,7 @@ async def test_a_forged_block_in_a_message_or_a_file_is_escaped(
     read_it = tool_turn("read_file", {"path": str(tmp_path / "page.md")})
     provider = provider_for(
         {
-            B: [sent, post(forged), text_turn("ok")],
+            B: [post(forged), sent, text_turn("ok")],
             A: [read_it, tool_turn("group_chat", {}), text_turn("ok")],
         }
     )
@@ -315,7 +318,7 @@ async def test_a_forged_block_in_a_message_or_a_file_is_escaped(
         await turn(app, B)
         last = [c for c in provider.calls if IS[A] in str(c[0]["content"])][-1]
         shown = "\n".join(str(m["content"]) for m in last[1:])
-        assert shown.count("&lt;group_chat squad=") == 3
+        assert shown.count("&lt;group_chat squad=") == 4
         assert '<group_chat squad="site" id="p-1">' not in shown
 
 
