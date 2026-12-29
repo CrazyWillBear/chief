@@ -72,6 +72,7 @@ from chief.agent.text_owner import only_text_owner
 from chief.approvals import ApprovalBroker, refusal_text
 from chief.bus import Event, EventBus
 from chief.hub import ObserverHub
+from chief.peers.envelope import mail_view
 from chief.policy import (
     Audience,
     StreamPolicy,
@@ -82,7 +83,7 @@ from chief.policy import (
     tool_frame,
 )
 from chief.provider.base import ProviderError, ToolCall
-from chief.provider.images import GROUP_KEY, SYNTHETIC_KEY
+from chief.provider.images import GROUP_KEY, MAIL_ID_KEY, SYNTHETIC_KEY
 from chief.strangers import StrangerLog
 
 
@@ -872,6 +873,9 @@ class Dispatcher:
             frame = {"type": "inbound", "thread": tk, "text": read["content"]}
             if kind := read.get(GROUP_KEY):  # as render_transcript's rows say it
                 frame["group"] = kind
+            mail = mail_view(read["content"]) if MAIL_ID_KEY in read else None
+            if mail:
+                frame["mail"], frame["text"] = mail
             self.tapped(tk, frame)
 
         async def on_delta(text: str) -> None:

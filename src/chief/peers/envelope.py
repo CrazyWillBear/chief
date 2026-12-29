@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from chief.persistence.models import PeerMessageRow
 from chief.policy import frame_untrusted, unframe_untrusted
+from chief.squads.text import CHIEF, short_name
 
 
 @dataclass(frozen=True)
@@ -87,17 +88,51 @@ def subagent_label(run_id: str, agent_name: str) -> str:
     return f"subagent {run_id} ({agent_name})"
 
 
+# The owner's own mail: its header names this, and it stays an owner message.
+OWNER_LABEL = "the owner"
+
+
+def mail_view(rendered: str) -> tuple[str, str] | None:
+    """Name a direct message for its chat: the quiet line above, and its body.
+
+    Args:
+        rendered: What :func:`render` returned, warning or not; any other text
+            (a group chat block) is not mail.
+
+    Returns:
+        ``(line, body)``, or None when the owner sent it (that stays an owner
+        message) or the text is not a message. The line names the sender as the
+        chat says it: a notice from chief, or a message from a session's short
+        name.
+    """
+    if not rendered.startswith("[message "):
+        return None
+    header = rendered.split("\n", 1)[0].removesuffix("]")
+    label = header.split(" from ", 1)[1].split(" re m-", 1)[0]
+    if label == OWNER_LABEL:
+        return None
+    body = body_of(rendered)
+    if body.startswith("[untrusted content "):
+        body = unframe_untrusted(body)
+    if label == CHIEF:
+        return "Notice from chief", body
+    if label.startswith("session "):
+        label = short_name(label.removeprefix("session ").split(",")[0])
+    return f"Message from {label}", body
+
+
 def body_of(rendered: str, untrusted: bool = False) -> str:
     """Read a rendered message's body back, without its header and end lines.
 
     Args:
-        rendered: What :func:`render` returned, with no warning appended.
+        rendered: What :func:`render` returned, warning or not.
         untrusted: Whether it was rendered ``untrusted``, so its frame comes off too.
 
     Returns:
         The body the sender wrote.
     """
-    body = rendered.split("\n", 1)[1].rsplit("\n", 1)[0]
+    # The last end line is the message's own: a warning follows it.
+    body = rendered.split("\n", 1)[1].rsplit("\n[end message ", 1)[0]
     return unframe_untrusted(body) if untrusted else body
 
 

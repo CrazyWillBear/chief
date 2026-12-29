@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+from chief.provider.images import MAIL_ID_KEY
 from chief.web.view import find_tool_call, render_transcript
 
 
@@ -97,3 +98,17 @@ def test_a_saved_hook_message_is_not_an_owner_row() -> None:
     ]
 
     assert render_transcript(messages) == [{"role": "owner", "text": "hi"}]
+
+
+def test_a_saved_direct_message_is_a_quiet_mail_row() -> None:
+    messages: list[dict[str, Any]] = [
+        {
+            "role": "user",
+            "content": "[message m-1 from session web:alpha]\nhi\n[end message m-1]",
+            MAIL_ID_KEY: "m-1",
+        },
+    ]
+
+    assert render_transcript(messages) == [
+        {"role": "owner", "text": "hi", "mail": "Message from alpha"}
+    ]

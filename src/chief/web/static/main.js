@@ -123,12 +123,14 @@ function addMsg(role, text, unsent){
 const GROUP_LINES = {new: "Message from the group chat",
   earlier: "Earlier group chat messages"};
 /* a message the session read, from an inbound frame or a history row: what was typed
-   here, or a quiet line that opens to what came from its squad's group chat */
-function addOwner({text, group}){
-  if (!group){ addMsg("owner", text); return; }
+   here, or a quiet line that opens to what came from its squad's group chat, or from
+   another session (`mail` is that line, and `text` its body) */
+function addOwner({text, group, mail}){
+  if (!group && !mail){ addMsg("owner", text); return; }
   dropEmpty();
-  const row = details("msg group", GROUP_LINES[group]); row.raw = text;
-  row.append(make("div", "group-text", groupText(text)));
+  const row = mail ? details("msg group mail", mail) : details("msg group", GROUP_LINES[group]);
+  row.raw = text;
+  row.append(make("div", "group-text", mail ? text : groupText(text)));
   log.appendChild(row); follow();
 }
 
