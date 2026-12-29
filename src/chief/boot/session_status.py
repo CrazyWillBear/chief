@@ -45,4 +45,5 @@ def build_statuses(
     statuses = SessionStatuses(read_board, store.error_of, store.set_error, emit)
     manager.set_on_busy(statuses.changed)
     pool.set_on_change(statuses.changed)
+    manager.set_on_wipe(statuses.forget)
     return statuses
