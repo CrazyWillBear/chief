@@ -31,6 +31,11 @@ from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
 
+
+class VerifiedError(Exception):
+    """A verify or unguard the owner's rules refuse; the text says why."""
+
+
 # Builds the (possibly gated) tool dispatcher for one session's context.
 ToolsFactory = Callable[[str, str], ToolDispatcher]
 # Shipped with the code; a new iMessage thread's Instructions.md is copied from it.
@@ -331,6 +336,10 @@ class SessionManager:
         """Tell whether this agent made a session and the owner never typed in it."""
         return await self._store.made_unasked(thread_key, creator)
 
+    async def verified(self, thread_key: str) -> bool:
+        """Tell whether the owner has verified a thread."""
+        return await self._store.verified(thread_key)
+
     async def set_shielded(self, thread_key: str, shielded: bool) -> bool:
         """Guard or unguard a thread; for the owner's own surfaces only.
 
@@ -340,12 +349,47 @@ class SessionManager:
 
         Returns:
             False for an unknown thread, which is left alone.
+
+        Raises:
+            VerifiedError: To unguard a verified thread, which stays guarded.
         """
         # The lock a wipe holds, so nothing just said to be guarded is then deleted.
         async with self._create_lock:
             if await self._store.channel(thread_key) is None:
                 return False
+            if not shielded and await self._store.verified(thread_key):
+                raise VerifiedError("a verified session stays guarded")
             await self._store.set_shielded(thread_key, shielded)
+        self._on_listing()
+        return True
+
+    def verifiable(self, channel: str, thread_key: str) -> bool:
+        """Tell whether the owner may verify a thread: only on the owner's surfaces."""
+        return self._audience(channel, thread_key)
+
+    async def set_verified(self, thread_key: str, verified: bool) -> bool:
+        """Verify or unverify a thread; verifying it guards it too.
+
+        Args:
+            thread_key: Thread to verify or unverify.
+            verified: Whether the owner vouches for it from now on: its messages
+                to others are the lead's.
+
+        Returns:
+            False for an unknown thread, which is left alone.
+
+        Raises:
+            VerifiedError: To verify a thread off the owner's own surfaces.
+        """
+        async with self._create_lock:
+            channel = await self._store.channel(thread_key)
+            if channel is None:
+                return False
+            if verified and not self.verifiable(channel, thread_key):
+                raise VerifiedError("only a session on your own surfaces can verify")
+            if verified:
+                await self._store.set_shielded(thread_key, True)
+            await self._store.set_verified(thread_key, verified)
         self._on_listing()
         return True
 

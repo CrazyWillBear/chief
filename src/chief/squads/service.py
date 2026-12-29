@@ -254,6 +254,14 @@ class SquadService(SquadCreation):
         """
         return await self._manager.shielded(thread_key)
 
+    async def verified(self, thread_key: str) -> bool:
+        """Tell whether the owner has verified a session.
+
+        Args:
+            thread_key: The session.
+        """
+        return await self._manager.verified(thread_key)
+
     async def brief(self, thread_key: str, text: str) -> None:
         """Start a member on the owner's own words; never call it with anyone else's.
 

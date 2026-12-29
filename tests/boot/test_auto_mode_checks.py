@@ -24,11 +24,15 @@ from tests.fakes import FakeProvider, text_turn, tool_turn, typesafe_stub
 JUDGE = "approval-model"
 CHECKS = ("outsider", "leak", "spend", "destroy", "publish", "safety", "forbidden")
 LEAK = "leak: sends private data somewhere the owner did not ask for"
+LEAD_STORING = ("\nsend_msg(", "\nsquad(", "\nsquad_post(", "\nsquad_task(")
 SPEND = "spend: spends or trades money the owner did not ask about"
 
 
 class Cockpit:
     """A web thread with auto mode on, and the scores TypeSafe answers with."""
+
+    # Pass the leader's sends and board writes, so a test's scores reach its members.
+    lead_passes = False
 
     def __init__(self, tmp_path: Path, provider: FakeProvider) -> None:
         self.provider = provider
@@ -44,6 +48,9 @@ class Cockpit:
     def _reply(
         self, state: dict[str, Any], questions: dict[str, Any]
     ) -> dict[str, Any] | int:
+        judged = str(state["text"]).rpartition("<call>")[2]
+        if self.lead_passes and judged.startswith(LEAD_STORING):
+            return {name: {"type": "noul", "noul": 0.0} for name in questions}
         if isinstance(self.scores, int):
             return self.scores
         return {

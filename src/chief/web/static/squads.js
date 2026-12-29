@@ -94,9 +94,21 @@ function openRowMenu(tk, anchor){
   /* a member's pin waits for its squad's leader; no time yet, nothing to pin */
   if (!done && s.last && !member)
     items.push([s.pinned ? "Unpin" : "Pin", () => togglePin(tk)]);
-  if (s?.last || done)  /* else nothing is stored for the server to guard */
-    items.push([s.shielded ? "Unguard: you and agents can delete or clear it again"
-      : "Guard: it can't be deleted, and only you can clear it", () => toggleShield(tk, s.shielded)]);
+  /* else nothing is stored for the server to guard; a verified chat stays guarded,
+     so only its unverify is offered, and only a chat on the owner's surfaces verifies */
+  if (s?.last || done) {
+    if (s.verified)
+      items.push(["Unverify: its messages are no longer the lead's",
+        () => toggleVerify(tk, true)]);
+    else {
+      items.push([s.shielded ? "Unguard: you and agents can delete or clear it again"
+        : "Guard: it can't be deleted, and only you can clear it",
+        () => toggleShield(tk, s.shielded)]);
+      if (s.verifiable)
+        items.push(["Verify: its messages to others count as yours",
+          () => toggleVerify(tk, false)]);
+    }
+  }
   /* the first item takes the focus, so Delete is never it */
   const own = items.length;
   items.push(...moves.map(([label, to]) => [label, () => doMove(tk, to)]));

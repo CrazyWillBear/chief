@@ -10,6 +10,7 @@ from chief.approvals import Approval
 from chief.gate import AskApproval
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
+from chief.policy import Audience
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
@@ -21,6 +22,7 @@ def make_registry(
     primary: tuple[str, str] | None = None,
     tools_factory: ToolsFactory = lambda thread, channel: ToolRegistry(),
     ask: AskApproval | None = None,
+    audience: Audience | None = None,
 ) -> tuple[ToolRegistry, SessionManager]:
     manager = SessionManager(
         provider=FakeProvider([]),
@@ -29,6 +31,7 @@ def make_registry(
         default_model="default-model",
         system_prompt="s",
         max_concurrent=4,
+        audience=audience,
     )
     registry = ToolRegistry()
     register_session_tools(

@@ -62,7 +62,10 @@ async def test_one_leader_message_and_one_member_turn_send_one_notice(
 ) -> None:
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok"), text_turn("ok")])
-    provider.route("from session web:lead]", [text_turn("x" * 3000), text_turn("y")])
+    provider.route(
+        "from session web:lead, which speaks for the owner]",
+        [text_turn("x" * 3000), text_turn("y")],
+    )
     provider.route(GO, leader_task())
     async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
         app,
@@ -91,7 +94,7 @@ async def test_a_member_that_messaged_the_leader_in_its_turn_gets_no_notice(
     provider.route("from chief]", [text_turn("ok")])
     provider.route("from session web:a]", [text_turn("heard"), text_turn("heard")])
     provider.route(
-        "from session web:lead]",
+        "from session web:lead, which speaks for the owner]",
         [tool_turn("send_msg", {"to": LEAD, "text": "done"}), text_turn("told")],
     )
     provider.route(GO, leader_task())
@@ -120,7 +123,7 @@ async def test_a_turn_started_by_another_member_or_a_wake_gets_no_notice(
         "B-GO", [tool_turn("send_msg", {"to": MEMBER, "text": "hi"}), text_turn("sent")]
     )
     provider.route(
-        "from session web:lead]",
+        "from session web:lead, which speaks for the owner]",
         [text_turn("first"), text_turn("from b"), text_turn("from wake")],
     )
     provider.route(GO, leader_task())
@@ -145,7 +148,7 @@ async def test_a_member_stopped_on_a_card_is_reported_again_once_it_finishes(
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")] * 3)
     provider.route(
-        "from session web:lead]",
+        "from session web:lead, which speaks for the owner]",
         [
             tool_turn("schedule", DAILY_CHECKIN),
             text_turn("asked"),
@@ -185,7 +188,10 @@ async def test_a_card_answered_while_the_turn_runs_gives_one_notice_after_it(
         [text_turn("asked"), text_turn("member read it")],
         hold=hold,
     )
-    provider.route("from session web:lead]", [tool_turn("schedule", DAILY_CHECKIN)])
+    provider.route(
+        "from session web:lead, which speaks for the owner]",
+        [tool_turn("schedule", DAILY_CHECKIN)],
+    )
     provider.route(GO, leader_task())
     async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
         app,
@@ -214,7 +220,9 @@ async def test_a_member_whose_turn_errors_says_so(
 ) -> None:
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")])
-    provider.route("from session web:lead]", [ProviderError("boom")])
+    provider.route(
+        "from session web:lead, which speaks for the owner]", [ProviderError("boom")]
+    )
     provider.route(GO, leader_task())
     async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
         app,
@@ -238,7 +246,7 @@ async def test_a_member_with_subagents_still_running_reports_again_when_done(
     provider.route(SUB_PROMPT, [text_turn("sub findings")], hold=hold)
     provider.route("from chief]", [text_turn("ok")] * 2)
     provider.route(
-        "from session web:lead]",
+        "from session web:lead, which speaks for the owner]",
         [
             tool_turn("spawn_agent", {"name": "researcher", "task": "dig"}),
             text_turn("spawned"),
@@ -282,7 +290,7 @@ async def test_a_member_that_stops_while_a_result_is_saved_still_reports_its_fin
         spawned, [text_turn("spawned"), text_turn("member finished")], hold=hold
     )
     provider.route(
-        "from session web:lead]",
+        "from session web:lead, which speaks for the owner]",
         [tool_turn("spawn_agent", {"name": "researcher", "task": "dig"})],
     )
     provider.route(GO, leader_task())
@@ -329,7 +337,9 @@ async def test_a_notice_saved_before_a_death_is_read_once_after_it(
     provider.route("LEAD-BUSY", [text_turn("busy")], hold=busy_hold)
     provider.route(GO, leader_task())
     provider.route(
-        "from session web:lead]", [text_turn("member done")], hold=member_hold
+        "from session web:lead, which speaks for the owner]",
+        [text_turn("member done")],
+        hold=member_hold,
     )
     async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
         app,
@@ -386,7 +396,7 @@ async def test_a_member_post_counts_as_heard_only_if_it_woke_the_leader(
         [text_turn("seen"), text_turn("seen")],
     )
     provider.route(
-        "from session web:lead]",
+        "from session web:lead, which speaks for the owner]",
         [tool_turn("group_chat", {"text": post}), text_turn("posted")],
     )
     provider.route(GO, leader_task())
@@ -459,7 +469,11 @@ async def test_a_board_post_that_does_not_wake_the_member_does_not_hold_back_its
     release = asyncio.Event()
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")])
-    provider.route("from session web:lead]", [text_turn("done")], hold=release)
+    provider.route(
+        "from session web:lead, which speaks for the owner]",
+        [text_turn("done")],
+        hold=release,
+    )
     provider.route(
         "LEAD-FYI", [tool_turn("group_chat", {"text": "fyi"}), text_turn("posted")]
     )
@@ -470,7 +484,9 @@ async def test_a_board_post_that_does_not_wake_the_member_does_not_hold_back_its
     ):
         ticks = Ticks(app)
         await app.dispatcher.handle(lead_says(GO))
-        await called(provider, "from session web:lead]")  # the member is mid-turn
+        await called(
+            provider, "from session web:lead, which speaks for the owner]"
+        )  # the member is mid-turn
         await app.dispatcher.handle(lead_says("LEAD-FYI"))
         assert "fyi" in str(provider.calls)  # the post is stored, mid-turn
         release.set()
@@ -487,7 +503,7 @@ async def test_a_squad_stop_sends_no_notice_and_the_resume_sends_one(
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")] * 3)
     provider.route(
-        "from session web:lead]",
+        "from session web:lead, which speaks for the owner]",
         [tool_turn("read_file", {"path": "README.md"}), text_turn("done")],
         hold=hold,
     )
@@ -498,7 +514,9 @@ async def test_a_squad_stop_sends_no_notice_and_the_resume_sends_one(
     ):
         ticks = Ticks(app)
         await app.dispatcher.handle(lead_says(GO))
-        await called(provider, "from session web:lead]")  # the member is mid-turn
+        await called(
+            provider, "from session web:lead, which speaks for the owner]"
+        )  # the member is mid-turn
         await on_web(app, "/squad stop site")
         hold.set()
         await ticks.wait(MEMBER)

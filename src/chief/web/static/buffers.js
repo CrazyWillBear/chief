@@ -207,6 +207,14 @@ const comesBack = (tk) => sessionOf(tk)?.channel === "imessage"
   ? " The texts on your phone stay. If chief still watches this chat or has a " +
     "schedule for it, it comes back empty when someone texts it or the schedule runs." : "";
 
+/* a verified chat's messages to others count as the owner's lead; only the owner sets it */
+async function toggleVerify(tk, verified){
+  const next = !verified;
+  const reason = await postJSON("/verify", {thread: tk, verified: next});
+  if (reason) notice(`Not ${next ? "verified" : "unverified"}: ${reason}.`, "bad");
+  await loadSessions();
+}
+
 async function delBuf(tk){
   const home = squadOf(state.squads, tk);
   if (home?.leader === tk && home.members.length) return leaderOut(home, true);

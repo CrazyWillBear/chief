@@ -74,3 +74,41 @@ async def test_every_open_page_hears_of_a_guard_however_it_was_set(
         await on_web(app, "/session unguard a", "web:main")
         seen = [frames.get_nowait() for _ in range(frames.qsize())]
         assert {"type": "squads"} in seen
+
+
+async def _verify(web: WebParts, thread: str, verified: object = True) -> int:
+    body = {"thread": thread, "verified": verified}
+    return (await web[0].post("/verify", json=body)).status_code
+
+
+async def test_verifying_needs_the_owners_login_and_a_saved_chat(
+    web: WebParts,
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await store.ensure_session("web:a", "web")
+    assert await _verify(web, "web:a") == 401
+    await login(client)
+    assert await _verify(web, "web:nope") == 404
+    assert await _verify(web, "web:a", "yes") == 400
+    assert not await store.verified("web:a")
+
+
+async def test_a_verified_chat_is_guarded_until_unverified(web: WebParts) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:a", "web")
+    assert await _verify(web, "web:a") == 200
+    assert await store.verified("web:a") and await store.shielded("web:a")
+    assert await _shield(web, "web:a", False) == 409
+    assert await _verify(web, "web:a", False) == 200
+    assert await _shield(web, "web:a", False) == 200
+
+
+async def test_sessions_says_a_chat_on_the_owners_surface_is_verifiable(
+    web: WebParts,
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await store.ensure_session("web:a", "web")
+    await login(client)
+    rows = (await client.get("/sessions")).json()
+    assert [r["verifiable"] for r in rows if r["thread"] == "web:a"] == [True]

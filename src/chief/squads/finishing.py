@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 
 from chief.approvals import Card
+from chief.peers.trust import as_result
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.tasks import SquadTask, TaskNote
@@ -138,7 +139,7 @@ class Finishing:
             *(outcome(seen_before, seen_after, number) for number in done),
             f"Its result:\n{result}",
         ]
-        label = await self._messenger.label(thread_key, squad.leader)
+        label = as_result(await self._messenger.label(thread_key, squad.leader))
         report = board_row(thread_key, squad.leader, "\n".join(lines), label, squad.key)
         if done:  # the board changed, so a later stall is worth a new reminder
             after = {n: replace(task, reminded=False) for n, task in after.items()}

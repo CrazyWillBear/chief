@@ -21,6 +21,8 @@ from chief.dispatch import Dispatcher
 from chief.gate import (
     AskApproval,
     GatedTools,
+    LeadRule,
+    Outright,
     ParkApproval,
     Settle,
     WipeCard,
@@ -134,6 +136,8 @@ def make_gated(
     rules: CoreRules | None = None,
     approved: set[str] | None = None,
     wipe_rule: WipeRule | None = None,
+    lead_rule: LeadRule | None = None,
+    outright: Outright | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -198,6 +202,8 @@ def make_gated(
         pre_tool=pre_tool,
         post_tool=post_tool,
         wipe_rule=wipe_rule,
+        lead_rule=lead_rule,
+        outright=outright,
     )
     return gated, questions
 
@@ -225,6 +231,118 @@ async def test_a_call_the_wipe_rule_passes_is_not_carded_when_approved(
     gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_nothing)
     await gated.dispatch(ToolCall(id="1", name="echo", arguments={"text": "x"}))
     assert questions == []
+
+
+async def test_a_card_its_lead_rule_names_counts_always_once(tmp_path: Path) -> None:
+    seen: list[str] = []
+    promoted: list[str] = []
+
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message" if call.name == "gray" else None
+
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ALWAYS,
+        on_always=promoted.append,
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+        lead_rule=judged_lead,
+    )
+    call = ToolCall(id="1", name="gray", arguments={})
+    await gated.dispatch(call)
+    await gated.dispatch(call)
+    assert len(questions) == 2 and ONCE_ONLY_NOTE in questions[0]
+    assert promoted == [] and len(seen) == 2
+
+
+async def test_an_approved_call_runs_without_a_card_whatever_its_lead_rule(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message"
+
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved={"gray"},
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+        lead_rule=judged_lead,
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    assert result == "ran:"
+    assert questions == [] and seen == []
+
+
+def _says(value: bool) -> Outright:
+    async def outright(call: ToolCall, context: ToolContext) -> bool:
+        return value
+
+    return outright
+
+
+async def _lead(call: ToolCall, context: ToolContext) -> str | None:
+    return "lead message"
+
+
+async def test_a_lead_call_outright_still_cards_when_the_hook_asks(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(Verdict.ASK),
+        lead_rule=_lead,
+        outright=_says(True),
+    )
+    await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert len(questions) == 1 and ONCE_ONLY_NOTE in questions[0]
+
+
+async def test_a_lead_call_outright_is_cleared_when_the_hook_is_silent(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(None),
+        lead_rule=_lead,
+        outright=_says(True),
+    )
+    assert await gated.dispatch(ToolCall(id="1", name="echo", arguments={})) == "ran:"
+    assert questions == []
+
+
+async def test_a_lead_call_is_carded_when_outright_says_no_and_the_hook_is_silent(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(None),
+        lead_rule=_lead,
+        outright=_says(False),
+    )
+    await gated.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert len(questions) == 1
+
+
+async def test_a_call_outright_clears_before_the_hooks_when_it_is_no_lead(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved=set(),
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+        outright=_says(True),
+    )
+    assert await gated.dispatch(ToolCall(id="1", name="echo", arguments={})) == "ran:"
+    assert questions == [] and seen == []
 
 
 async def test_never_tool_is_denied_without_asking(tmp_path: Path) -> None:
@@ -904,6 +1022,36 @@ def _box(tmp_path: Path, **overrides: object) -> CoreRules:
 FLOOR_CALL = ToolCall(id="1", name="write_file", arguments={"path": "config.yaml"})
 
 
+# The gate takes no sender, so verifying a session cannot soften these three.
+
+
+async def test_a_verified_sessions_never_call_is_still_denied(tmp_path: Path) -> None:
+    gated, _ = make_gated(tmp_path, Approval.DENY, rules=_box(tmp_path))
+    call = ToolCall(id="1", name="rm_rf", arguments={})
+    assert await gated.dispatch(call) == never_denied("rm_rf")
+
+
+async def test_a_verified_sessions_floor_write_still_gets_a_card(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path, Approval.DENY, rules=_box(tmp_path), approved={"*"}
+    )
+    assert await gated.dispatch(FLOOR_CALL) == pending_text(1)
+    assert "write_file" in questions[0]
+
+
+async def test_a_verified_sessions_always_ask_call_still_gets_a_card(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(
+        tmp_path, Approval.DENY, rules=_box(tmp_path), approved={"*"}
+    )
+    call = ToolCall(id="1", name="vault_rotate", arguments={})
+    assert await gated.dispatch(call) == pending_text(1)
+    assert "vault_rotate" in questions[0]
+
+
 async def test_offline_shell_runs_without_card_or_hook(tmp_path: Path) -> None:
     seen: list[str] = []
     gated, questions = make_gated(
@@ -918,7 +1066,7 @@ async def test_offline_shell_runs_without_card_or_hook(tmp_path: Path) -> None:
     assert _outcomes(tmp_path) == ["core:allow"]
 
 
-async def test_owner_send_exa_and_housekeeping_run_without_card(
+async def test_owner_exa_and_housekeeping_run_without_card(
     tmp_path: Path,
 ) -> None:
     seen: list[str] = []
@@ -929,16 +1077,29 @@ async def test_owner_send_exa_and_housekeeping_run_without_card(
         pre_tool=fixed_decider(Verdict.DENY, seen),
     )
     for name, arguments in (
-        ("send_msg", {"to": "+15551234567"}),
         ("mcp_exa_search", {}),
-        ("schedule", {}),
-        ("squad", {"action": "escalate", "id": 1}),
         ("write_file", {"path": "notes.md"}),
     ):
         call = ToolCall(id="1", name=name, arguments=arguments)
         assert await gated.dispatch(call) == "ran:"
     assert questions == [] and seen == []
-    assert _outcomes(tmp_path) == ["core:allow"] * 5
+    assert _outcomes(tmp_path) == ["core:allow"] * 2
+
+
+async def test_a_send_to_the_owner_handle_is_not_outright_in_the_gate(
+    tmp_path: Path,
+) -> None:
+    # Whether it runs is for the outright callback, which judges a lead's message.
+    seen: list[str] = []
+    gated, _ = make_gated(
+        tmp_path,
+        Approval.DENY,
+        rules=_box(tmp_path),
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    call = ToolCall(id="1", name="send_msg", arguments={"to": "+15551234567"})
+    assert await gated.dispatch(call) != "ran:"
+    assert seen == ["send_msg"]
 
 
 async def test_an_exa_named_tool_no_server_is_on_record_for_cards(

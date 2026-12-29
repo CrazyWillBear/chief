@@ -87,6 +87,9 @@ def test_linux_prefix_isolates_pids_and_masks_read_only(
     sock = tmp_path / "chief.sock"
     sock.write_text("")
     prefix = sandbox_prefix((folder,), (sock,), (), "linux", _which)
+    # The folder's parents, so that renaming one can't expose it.
+    parents = renamable_ancestors([folder.resolve()])
+    binds = [arg for p in parents for arg in ("--bind", str(p), str(p))]
     assert prefix == (
         "/usr/bin/env",
         f"{SANDBOXED_ENV}=1",
@@ -100,6 +103,7 @@ def test_linux_prefix_isolates_pids_and_masks_read_only(
         "--die-with-parent",
         "--proc",
         "/proc",
+        *binds,
         "--tmpfs",
         str(folder.resolve()),
         "--remount-ro",
@@ -283,8 +287,9 @@ def test_no_sandbox_tool_means_no_prefix(tmp_path: Path) -> None:
 
 
 def test_blocked_dirs_keeps_existing_folders_only(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     caplog.set_level(logging.INFO)
     (tmp_path / "keys").mkdir()
     (tmp_path / "token").write_text("t")
@@ -293,6 +298,30 @@ def test_blocked_dirs_keeps_existing_folders_only(
     )
     assert dirs == (tmp_path / "keys",)
     assert "not a folder" in caplog.text and "does not exist" in caplog.text
+
+
+def test_blocked_dirs_always_has_the_login_folders_not_unblocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in (".ssh", ".aws", ".config/gcloud", ".config/gh", "mine"):
+        (tmp_path / name).mkdir(parents=True)
+    ssh, aws = tmp_path / ".ssh", tmp_path / ".aws"
+    gcloud, mine = tmp_path / ".config/gcloud", tmp_path / "mine"
+
+    # An older config still lists ~/.ssh itself; gh stays readable on purpose.
+    assert set(blocked_dirs(("~/.ssh", "~/mine"))) == {ssh, aws, gcloud, mine}
+    assert set(blocked_dirs((), unblocked=("~/.aws/",))) == {ssh, gcloud}
+    # Opening one works even where an older config lists it as blocked.
+    assert ssh not in blocked_dirs(("~/.ssh",), unblocked=("~/.ssh",))
+
+
+def test_unblocking_what_is_not_blocked_is_reported(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    blocked_dirs((), unblocked=("~/.docker/run",))
+    assert "~/.docker/run" in caplog.text
 
 
 def test_build_sandbox_creates_secrets(tmp_path: Path) -> None:
@@ -435,6 +464,33 @@ def _live_service(tmp_path: Path) -> ShellService:
     (blocked / "id").write_text("ssh-SUPERSECRET")
     (tmp_path / "public.txt").write_text("hello")
     return _service(tmp_path, blocked=(blocked,))
+
+
+async def test_a_hidden_folder_cannot_be_exposed_by_renaming_its_parent(
+    tmp_path: Path,
+) -> None:
+    login = tmp_path / ".config" / "gcloud"
+    login.mkdir(parents=True)
+    (login / "credentials").write_text("gcloud-SUPERSECRET")
+    service = _service(tmp_path, blocked=(login,))
+    # Two shells: the walls are drawn again, by path, for the second.
+    await service.run("cli:a", "mv .config moved")
+    result = await service.run("cli:b", "cat moved/gcloud/* .config/gcloud/*")
+    await service.aclose()
+    assert "SUPERSECRET" not in str(result)
+    assert (login / "credentials").exists()
+
+
+async def test_a_blocked_folder_inside_another_keeps_the_sandbox_on(
+    tmp_path: Path,
+) -> None:
+    outer = tmp_path / ".docker"
+    (outer / "run").mkdir(parents=True)
+    (outer / "run" / "token").write_text("docker-SUPERSECRET")
+    service = _service(tmp_path, blocked=(outer, outer / "run"))
+    result = await service.run("cli:a", "cat .docker/run/token")
+    await service.aclose()
+    assert "SUPERSECRET" not in str(result)
 
 
 #: Relative to the instance dir, the shell's working directory.

@@ -105,7 +105,8 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `shell.timeout_seconds` | `shell_timeout_seconds` | `float` | `20.0` | — |
 | `shell.output_limit` | `shell_output_limit` | `int` | `30000` (characters per stream) | — |
 | `shell.sandbox` | `shell_sandbox` | `bool` | `True` | — |
-| `shell.blocked_paths` | `shell_blocked_paths` | `tuple` | `("~/.ssh",)` | — |
+| `shell.blocked_paths` | `shell_blocked_paths` | `tuple` | `()` (added to the built-in login folders) | — |
+| `shell.unblocked_paths` | `shell_unblocked_paths` | `tuple` | `()` (built-in login folders to open) | — |
 | `shell.network_commands` | `shell_network_commands` | `tuple` | `()` (added to the core list) | — |
 | `shell.network_errors` | `shell_network_errors` | `tuple` | `()` (added to the core list) | — |
 | `hooks.timeout_seconds` | `hooks_timeout_seconds` | `float` | `10.0` | — |

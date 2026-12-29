@@ -13,7 +13,6 @@ from chief.audit import AuditLog
 from chief.boot.wiring import Core
 from chief.config import Config
 from chief.daemon import Peers
-from chief.gate_surface import owner_notifier
 from chief.owner import primary_target
 from chief.peers.loopguard import PairCounter
 from chief.peers.pauses import Pauses
@@ -21,7 +20,7 @@ from chief.peers.router import PeerRouter
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
-from chief.squads.text import short_name
+from chief.squads.text import as_argument, short_name
 from chief.subagents.drive import RunDeps
 from chief.subagents.notices import write_notices
 from chief.subagents.pool import SubagentPool
@@ -56,14 +55,18 @@ def build_peers(
     if core.tools_factory is None:
         raise ValueError("build_peers needs the core's tools_factory")
     counter = PairCounter(config.peers_loop_warn_count, config.peers_loop_window_s)
-    notify = owner_notifier(core.dispatcher, primary_target(config))
 
     async def paused(a: str, b: str) -> None:
-        await notify(
+        first, second = (as_argument(short_name(key)) for key in (a, b))
+        text = (
             f"Paused {short_name(a)} and {short_name(b)}: they kept messaging each "
             "other for 10 rounds without doing anything else. Their messages are "
-            f"kept. To let them go on: /session resume {short_name(a)} "
-            f"{short_name(b)}"
+            f"kept. To let them go on: /session resume {first} {second}"
+        )
+        # Saved in the owner's primary thread, as a wake so the pause never waits.
+        channel, thread = primary_target(config)
+        router.wake_later(
+            channel, thread, partial(core.dispatcher.keep_notice, text=text)
         )
 
     pauses = Pauses(paused)

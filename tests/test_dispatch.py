@@ -1195,3 +1195,19 @@ async def test_a_message_sent_now_is_replayed_if_chief_stops_during_its_lookup(
     assert urgent.cancelled()
     held = InflightLog(tmp_path).take_interrupted()
     assert [turn.text for turn in held] == ["start", "urgent"]
+
+
+async def test_an_answer_during_a_stop_is_refused_with_a_notice_and_runs_no_turn(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([])
+    approvals = ApprovalBroker()
+    dispatcher = Dispatcher(make_manager(provider, store), approvals=approvals)
+    card = await approvals.park("cli:t", lambda n: "ok?", _no_card_send)
+    approvals.begin_stop()
+    assert dispatcher.resolve_approval(owner_message("yes 1")) is True
+    await asyncio.sleep(0.05)  # the notice is posted in the background
+    assert not card.future.done()  # the call does not run
+    assert provider.calls == []
+    texts = [str(m["content"]) for m in await store.load("cli:t")]
+    assert any("was not taken and the call did not run" in t for t in texts)

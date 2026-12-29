@@ -116,6 +116,7 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
     first = FakeProvider([])
     box = Cockpit(tmp_path, first)
     box.scores = {"leak": 0.9}
+    box.lead_passes = True  # the leader's adds pass; the members' writes trip
     settings = {**judged(tmp_path, monkeypatch, box), "gate_approved": ()}
     first.route(
         IS_LEAD,
@@ -179,9 +180,10 @@ async def test_a_message_only_job_runs_through_a_proxy_across_a_restart(
         await on_web(app, "/auto-mode-this-session on", MAIN)
         await app.dispatcher.handle(owner("web", MAIN, MAIN_ASK))
         await ticks.wait(SITE_LEAD)  # the leader has recruited both
+        recruited = len(box.asked)  # its adds were judged too
         go.set()
         await ticks.wait(SITE_LEAD, 2)  # the researcher's held call; the owner is asked
-        assert len(box.asked) == 1
+        assert len(box.asked) - recruited == 1
         assert await next_card(app, MAIN) == 1
         released.set()
         await ticks.wait(SITE_LEAD, 3)  # the leader hears the researcher's held notice
@@ -354,13 +356,15 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         assert (mine / "a.txt").read_text() == "draft\n"
         assert [t.status for t in await store.tasks.all(squad.id)] == ["done", "done"]
         box.scores = {"leak": 0.9}
+        box.lead_passes = True  # the leader's own messages pass; b's write trips
+        asked_before = len(box.asked)  # the job's own calls were judged too
         ticks = Ticks(app)
         await app.dispatcher.handle(from_chief(LEAD, "PUBLISH-GO write the page"))
         await ticks.wait(LEAD)  # the leader has sent the publish
         go_b.set()  # b's write returns now, so the risk note comes after that turn
         await ticks.wait(LEAD, 2)  # the risk note, then the escalate asks the owner
         assert await next_card(app, LEAD) == 1
-        assert len(box.asked) == 1
+        assert len(box.asked) - asked_before == 2  # the publish, then b's write
         released.set()  # b's held reply comes only once the card is asked
         await ticks.wait(B)  # b's held turn ends, with its notice to the leader
         await ticks.wait(LEAD, 3)  # the leader reads b's held notice

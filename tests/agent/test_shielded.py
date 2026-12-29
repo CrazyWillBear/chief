@@ -154,11 +154,44 @@ async def test_boot_guards_the_owners_old_threads_and_keeps_a_choice(
     store = own_store(engine)
     assert not await store.shielded("web:main")
 
-    await store.shield_owner_threads()
+    await store.start_owner_threads()
     assert await store.shielded("web:main") and await store.shielded(HANDLE)
-    assert not await store.shielded("web:a")
+    assert await store.verified("web:main") and await store.verified(HANDLE)
+    assert not await store.shielded("web:a") and not await store.verified("web:a")
 
     await store.set_shielded("web:main", False)
-    await store.shield_owner_threads()  # the next boot
+    await store.start_owner_threads()  # the next boot
     assert not await store.shielded("web:main")
+    await engine.dispose()
+
+
+async def test_an_upgrade_keeps_an_owner_thread_the_owner_had_unguarded(
+    tmp_path: Path,
+) -> None:
+    engine = make_engine(tmp_path / "old.db")
+    async with engine.begin() as conn:  # a database from before verified existed
+        await conn.execute(
+            text(
+                "CREATE TABLE sessions (thread_key VARCHAR NOT NULL PRIMARY KEY, "
+                "channel VARCHAR NOT NULL, created_at DATETIME NOT NULL, "
+                "shielded BOOLEAN)"
+            )
+        )
+        await conn.execute(
+            text("INSERT INTO sessions VALUES ('web:main', 'web', '2026-01-01', 0)")
+        )
+        await conn.execute(
+            text("INSERT INTO sessions VALUES (:t, 'imessage', '2026-01-01', NULL)"),
+            {"t": HANDLE},
+        )
+    await init_schema(engine)
+    store = own_store(engine)
+    await store.start_owner_threads()
+
+    assert not await store.shielded("web:main")
+    assert await store.shielded(HANDLE) and await store.verified(HANDLE)
+    async with engine.connect() as conn:
+        rows = await conn.execute(text("SELECT thread_key, verified FROM sessions"))
+        flags = {(key, flag) for key, flag in rows.all()}
+    assert flags == {("web:main", 0), (HANDLE, 1)}
     await engine.dispose()

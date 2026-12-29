@@ -129,9 +129,15 @@ async def test_cross_channel_relay_round_trip(tmp_path: Path, sock_path: Path) -
         ]
         relayed = (await user_texts(app, OWNER_HANDLE))[0]
         assert relayed.startswith("[message m-")
-        assert "from session web:main]\ntext the owner: 7pm" in relayed
+        assert (
+            "from session web:main, which speaks for the owner]\ntext the owner: 7pm"
+            in relayed
+        )
         reply = (await user_texts(app, "web:main"))[-1]
-        assert f"from session {OWNER_HANDLE}]\ntexted them" in reply
+        assert (
+            f"from session {OWNER_HANDLE}, which speaks for the owner]\ntexted them"
+            in reply
+        )
 
 
 async def test_message_to_a_busy_session_lands_at_its_next_tool_step(
@@ -234,7 +240,9 @@ async def test_session_messages_are_never_loop_warned_and_all_arrive(
         await app.dispatcher.handle(owner("cli", "cli:a", "spam b"))
         while len(await mail_in(app, "cli:b")) < 2:  # in one turn or two
             await asyncio.sleep(0.01)
-        results = [m["content"] for m in provider.calls[1] if m["role"] == "tool"]
+        # The peer's wake turn may come first; find the sender's tool turn.
+        sent = next(c for c in provider.calls if any(m["role"] == "tool" for m in c))
+        results = [m["content"] for m in sent if m["role"] == "tool"]
         assert results[1].startswith("sent m-") and LOOP_WARNING not in results[1]
         received = "\n".join(await user_texts(app, "cli:b"))
         assert "\none" in received and "\ntwo" in received  # both delivered
@@ -323,12 +331,44 @@ async def test_ten_empty_rounds_pause_the_pair_until_the_owner_resumes(
         await asyncio.sleep(0.2)
         assert len(provider.calls) == at_pause  # nothing wakes a paused pair
         assert await mail_in(app, "cli:b")  # its messages are kept
-        told = [text for _, text in said(web) if "Paused" in text]  # the owner's web
+        told = await paused_notices(app)
         assert len(told) == 1
 
         await app.dispatcher.handle(
             owner("cli", "cli:a", "/session resume cli:a cli:b")
         )
+        assert router.paused_pairs() == []
+
+
+async def paused_notices(app: App) -> list[str]:
+    """The pause notices saved in the owner's primary thread (the web here)."""
+    rows = await app.store.load("web:main")
+    return [str(m["content"]) for m in rows if "Paused" in str(m["content"])]
+
+
+async def test_a_pause_notice_resumes_a_session_whose_name_has_spaces(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("KICK", ping_pong("cli:my b", 12))
+    provider.route("from session cli:my b", ping_pong("cli:my b", 12))
+    provider.route("from session cli:a", ping_pong("cli:a", 12))
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        assert app.peers is not None
+        router = app.peers.router
+        await app.store.ensure_session("cli:my b", "cli")
+        await app.dispatcher.handle(owner("cli", "cli:a", "KICK"))
+
+        async def paused() -> None:
+            while not router.paused_pairs():
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(paused(), timeout=10)
+        await asyncio.sleep(0.2)  # the notice is saved after the pause
+        [notice] = await paused_notices(app)
+        command = notice.rsplit("To let them go on: ", 1)[1]
+        assert '"cli:my b"' in command
+        await app.dispatcher.handle(owner("cli", "cli:a", command))
         assert router.paused_pairs() == []
 
 
@@ -367,7 +407,7 @@ async def test_a_third_session_working_does_not_keep_a_chatting_pair_going(
 
         assert len(pair_calls()) == at_pause
         assert await mail_in(app, "cli:b")
-        assert len([text for _, text in said(web) if "Paused" in text]) == 1
+        assert len(await paused_notices(app)) == 1
 
         await app.dispatcher.handle(
             owner("cli", "cli:a", "/session resume cli:a cli:b")

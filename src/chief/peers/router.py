@@ -21,7 +21,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
-from chief.adapters.base import OWNER, SYSTEM
+from chief.adapters.base import LEAD, OWNER, SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
 from chief.peers.envelope import (
@@ -126,7 +126,7 @@ class PeerRouter:
                 return f"error: no live subagent of yours named '{to}'"
             message = PeerMessage(new_id(), sender, to, text, reply_to)
             warning = self._note(message)
-            pool.deliver(to, self._envelope(message, warning))
+            pool.deliver(to, self._envelope(message, False, warning))
             return self._sent(message, warning)
         channel = await self._store.channel(to)
         if channel is None:
@@ -141,7 +141,7 @@ class PeerRouter:
         self._record(message)
         paused = self._pauses.paused(sender, to)
         self._pauses.sent(sender, to)
-        rendered = self._envelope(message, untrusted=label == SYSTEM)
+        rendered = self._envelope(message, label == LEAD, untrusted=label == SYSTEM)
         await self.deliver(message, channel, rendered, label, wake=not paused)
         if paused:
             return (
@@ -311,9 +311,13 @@ class PeerRouter:
 
     @staticmethod
     def _envelope(
-        message: PeerMessage, warning: str | None = None, untrusted: bool = False
+        message: PeerMessage,
+        lead: bool,
+        warning: str | None = None,
+        untrusted: bool = False,
     ) -> str:
-        return render(message, session_label(message.sender), warning, untrusted)
+        label = session_label(message.sender, lead)
+        return render(message, label, warning, untrusted)
 
     def _record(self, message: PeerMessage) -> None:
         # Who talked to whom, never what: transcripts hold the content.

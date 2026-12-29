@@ -343,3 +343,33 @@ async def test_delete_takes_an_imessage_and_a_terminal_session(
     await manager._store.ensure_session(thread, channel)
     assert await run(command, f"delete {thread}") == f"session {thread} deleted"
     assert await manager.channel(thread) is None
+
+
+async def test_the_owner_verifies_a_session_and_that_guards_it_too(
+    command: SessionCommand, manager: SessionManager
+) -> None:
+    assert await run(command, "verify a") == "session a is verified"
+    assert await manager._store.verified("web:a")
+    assert await manager._store.shielded("web:a")
+    assert await run(command, "unverify a") == "session a is not verified"
+    assert not await manager._store.verified("web:a")
+
+
+async def test_a_verified_session_stays_guarded_until_it_is_unverified(
+    command: SessionCommand, manager: SessionManager
+) -> None:
+    await run(command, "verify a")
+    refused = "error: a verified session stays guarded"
+    assert await run(command, "unguard a") == refused
+    assert await manager._store.shielded("web:a")
+    await run(command, "unverify a")
+    assert await run(command, "unguard a") == "session a is not guarded"
+
+
+async def test_only_the_owner_verifies_even_a_lead(
+    command: SessionCommand, manager: SessionManager
+) -> None:
+    refused = "error: only the owner can change sessions"
+    assert await run(command, "verify a", sender="lead") == refused
+    assert await run(command, "verify a", sender="peer") == refused
+    assert not await manager._store.verified("web:a")

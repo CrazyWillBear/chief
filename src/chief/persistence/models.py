@@ -58,6 +58,9 @@ class SessionRow(_Stamped, Base):
     # The owner-visible text of the error that ended the last turn; None = none.
     # Kept until the next turn or a clear, so a restart still shows it.
     error: Mapped[str | None] = mapped_column(String, default=None)
+    # Verified: the owner vouches for it, so its messages to others are the lead's
+    # (verifying also guards it). None = not verified. Nullable likewise.
+    verified: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
 
 class MessageRow(_Stamped, Base):

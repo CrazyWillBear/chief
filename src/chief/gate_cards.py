@@ -61,7 +61,8 @@ class Carded:
     Attributes:
         call: The call awaiting approval.
         via: The package whose pre_tool hook asked for the card.
-        rule: Why the call is owner-only, if it is; "always" then saves nothing.
+        rule: Why the call is owner-only, or once-only as a judged call is; "always"
+            then saves nothing.
         network: The directory of a call carded for a network grant.
         scope: What the tool's scope hook read for this card.
         reason: Why the card was asked, if its hook or rule said.

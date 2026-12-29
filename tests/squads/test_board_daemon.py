@@ -408,9 +408,9 @@ async def test_the_judge_reads_a_leaders_post_as_the_task_even_after_a_compactio
         assert "compacted" in await on_web(box.app, "/compact", A)
         assert await mail_in(box.app, A) == []
         await box.wake()
-        [read] = box.read_by_judge()
+        _, read = box.read_by_judge()  # the leader's post, then the member's write
         assert read.count(AS_LEAD) == 1 and "@a write the notes" in read
-        assert box.calls("group_chat") == ["core:allow"]
+        assert box.calls("group_chat") == ["hook:auto-tool-approval:allow"]
 
 
 async def test_a_members_word_for_the_owner_reaches_the_judge_as_a_peers(
