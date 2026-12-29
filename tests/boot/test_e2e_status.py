@@ -10,11 +10,12 @@ from playwright.async_api import APIResponse, Browser, Locator, Page, Route, exp
 
 from chief.boot.app import App
 from tests.boot.browser import login
-from tests.boot.test_e2e_sidebar import _phone, _settled
+from tests.boot.test_e2e_sidebar import _fold, _phone, _settled
 from tests.boot.test_e2e_squads import (
     _open_menu,
     _row,
     _seed,
+    _squads,
     browser,
     live,
     provider,
@@ -172,6 +173,84 @@ async def test_on_a_touch_screen_the_row_menu_says_the_status_first(
 
     menu = await _open_menu(desk, "alpha")  # a mouse has the tip for it
     await expect(menu.locator(".words")).to_have_count(0)
+
+
+async def _folded_team(
+    app: App, browser: Browser, base_url: str, width: int
+) -> tuple[Page, Locator]:
+    """A folded squad of six, all but one with a status, and its header."""
+    members = ("web:ann", "web:ben", "web:cat", "web:dan", "web:eve")
+    await _seed(app, "web:lead", *members, "web:main")
+    squad = await _squads(app).insert("crew", "web:lead", made=False)
+    for member in members:
+        await _squads(app).add_member(squad.id, member, made=False)
+    if width == 390:
+        page = await _phone(browser, base_url)
+    else:
+        page = await signed_in(browser, base_url, width)
+    await _scripted(page)
+    for member, status in zip(
+        ("web:lead", *members), ("needs_you", "idle", *["error"] * 4), strict=True
+    ):
+        await _say(page, member, status, "x")
+    return page, await _fold(page)
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_a_folded_squad_shows_three_icons_and_counts_the_rest(
+    live: tuple[App, str], browser: Browser, width: int
+) -> None:
+    app, base_url = live
+    page, header = await _folded_team(app, browser, base_url, width)
+    icons, rest = header.locator(".icons .icon"), header.locator(".rest")
+    await expect(icons).to_have_count(3)  # ann is idle, so she is left out
+    await expect(icons.locator(".face")).to_have_text(["l", "b", "c"])
+    await expect(rest).to_contain_text("+2")
+    await expect(icons.first).to_have_accessible_name("lead: Needs you: x")
+
+    # The fullest header still fits its line, its buttons showing too.
+    await page.evaluate(
+        """() => { state.squads[0].stopped = true;
+          state.squads[0].members.forEach((tk) => unread.add(tk)); renderBuffers(); }"""
+    )
+    await expect(header.locator(".squad-stopped")).to_be_visible()
+    await expect(header.locator(".dot")).to_be_visible()
+    assert await header.evaluate("(li) => li.scrollWidth <= li.clientWidth")
+    if width == 1280:
+        before = await icons.first.bounding_box()
+        await header.locator(".squad-name").hover()
+        await expect(header.locator(".kill")).to_have_css("opacity", "0.75")
+        assert await header.evaluate("(li) => li.scrollWidth <= li.clientWidth")
+        # The buttons take the name's room: an icon must not move from under the mouse.
+        assert await icons.first.bounding_box() == before
+
+    await _say(page, "web:dan", "idle")
+    await _say(page, "web:eve", "idle")
+    await expect(rest).to_be_hidden()
+    await expect(icons).to_have_count(3)
+    await header.locator(".fold").click()
+    await expect(icons).to_have_count(0)  # each row shows its own now
+
+
+async def test_a_folded_squads_icon_names_its_chat_and_opens_it(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page, header = await _folded_team(app, browser, base_url, 1280)
+    tip, ben = page.locator("#tip"), header.locator(".icon").nth(1)
+    await ben.hover()
+    await expect(tip).to_have_text("ben: Error: x")
+    await page.mouse.move(700, 300)
+    await expect(tip).to_be_hidden()
+
+    await page.keyboard.press("Tab")
+    await ben.focus()
+    await expect(tip).to_have_text("ben: Error: x")
+    await _say(page, "web:lead", "idle")  # the icons close up, and ben keeps the focus
+    await expect(header.locator(".icon").first).to_be_focused()
+    await expect(tip).to_have_text("ben: Error: x")
+    await page.keyboard.press("Enter")
+    await expect(page.locator("#title")).to_have_text("ben")
 
 
 async def test_a_tip_goes_with_its_chat(

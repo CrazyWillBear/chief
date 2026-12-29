@@ -114,11 +114,12 @@ pinned leader lifts the whole group. A member's own pin is kept but idle while i
 grouped, and applies again once it leaves.
 
 A squad folds to its header, and stays folded in that browser (`folded` in
-`localStorage`, by squad key). The folded header keeps the "waiting on you" badge and the
-stopped mark, shows a dot when a chat in it has something unread, and is filled like
-the open chat's row while that chat is one of its own. On a narrow screen the badge
-shows only its number and Stopped only its pause mark; both keep their words for
-screen readers.
+`localStorage`, by squad key). The folded header shows the icons of up to three of its
+chats that are not idle, in squad order, then "+N" for the rest; an icon says its chat's
+name and status, and opens it. The header keeps the stopped mark, shows a dot when a
+chat in it has something unread, and is filled like the open chat's row while that chat
+is one of its own. Beside the icons, and on a narrow screen, Stopped shows only its pause
+mark and keeps its word for screen readers.
 
 Moves are drags, or the row's `⋯` menu, which is the only route on touch. Drop a
 chat on another to make a squad led by the one dropped on; drop a chat on a header
@@ -194,8 +195,7 @@ read-only); Tasks
 a task opens to its result and notes, newest last, and its form adds a note);
 Board (posts, the owner's post form, older posts 50 at a time); Settings (repo,
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
-"N waiting on you" badge on a squad while a card waits on the owner, and a "Stopped"
-tag.
+"Stopped" tag on the squad.
 
 Each section repaints only when its data changed (`sectionChanged`), so a refresh never
 wipes a draft; a settings form resets only after its save succeeds. Opening another

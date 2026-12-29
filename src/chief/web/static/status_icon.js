@@ -38,8 +38,8 @@ function readStatuses(rows){
 }
 function forgetStatus(thread){ stopTimer(thread); delete statusOf[thread]; }
 
-function makeIcon(){
-  const icon = span("icon"), face = span("face"), badge = span("badge");
+function makeIcon(tag = "span"){
+  const icon = make(tag, "icon"), face = span("face"), badge = span("badge");
   icon.innerHTML = RING;
   for (const drawn of [face, icon.firstChild, badge])
     drawn.setAttribute("aria-hidden", "true");  /* .sr says it in words */
@@ -56,7 +56,28 @@ function paintIcon(icon, {thread, channel}){
   icon.dataset.words = sr.textContent = statusLine(st);
 }
 
-/* the words of the icon under the mouse, or of the row the keyboard is on: at once,
+/* a folded squad's chats with a status: an icon for the first few, which says its
+   chat's name and opens it, and a count of the rest */
+const STACK_MAX = 3;
+function stackIcon(thread){
+  const icon = makeIcon("button"); icon.type = "button"; icon.dataset.thread = thread;
+  icon.onclick = () => switchTo(thread); return icon;
+}
+function paintStack(icons, rest, threads){
+  const drawn = new Map([...icons.children].map((i) => [i.dataset.thread, i]));
+  placeRows(icons, threads.slice(0, STACK_MAX).map((tk) => {
+    const icon = drawn.get(tk) || stackIcon(tk);
+    paintIcon(icon, sessionOf(tk) || {thread: tk, channel: "web"});
+    icon.dataset.words = icon.lastChild.textContent =
+      `${threadTitle(tk)}: ${icon.dataset.words}`;
+    return icon;
+  }));
+  const more = threads.length - icons.children.length;
+  icons.hidden = !threads.length; rest.hidden = !more;
+  rest.replaceChildren(`+${more}`, span("sr", " more with a status"));
+}
+
+/* the words of the icon under the mouse, or that the keyboard is on: shown at once,
    where a title waits. A touch screen has them in the row's menu */
 let tipFor = null;
 function showTip(){
@@ -76,8 +97,8 @@ document.addEventListener("pointerout", (e) => {
   if (icon && !icon.contains(e.relatedTarget)) tipOn(null);
 });
 document.addEventListener("focusin", (e) => {
-  const open = e.target.closest("#buflist .open");
-  if (open?.matches(":focus-visible")) tipOn(open.querySelector(".icon"));
+  if (!e.target.matches("#buflist :is(.open,.icon):focus-visible")) return;
+  tipOn(e.target.matches(".icon") ? e.target : e.target.querySelector(".icon"));
 });
 document.addEventListener("focusout", () => tipOn(null));
 document.addEventListener("scroll", () => { if (tipFor) showTip(); }, true);

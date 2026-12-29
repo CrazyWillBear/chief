@@ -165,9 +165,15 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .squad-name{flex:1; min-width:1.6rem; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:inherit; font-weight:700; text-align:left; color:inherit;
   background:none; border:0; padding:0; cursor:pointer;}
-/* in a full header the badge is cut short, but never its number */
-.squad-badge{min-width:2.3rem; overflow:hidden; text-overflow:ellipsis; padding:.02rem .45rem; border-radius:999px; background:var(--ink); color:var(--page);
-  font-weight:700; white-space:nowrap;}
+/* a folded header's icons, smaller than a row's */
+.icons{display:flex; gap:.12rem;}
+.icons .icon{width:1.5rem; height:1.5rem; padding:0; border-radius:50%;}
+.icons .face{width:1.05rem; height:1.05rem; font-size:.6rem;}
+.rest{font-weight:700;}
+/* beside them, as on a narrow screen (below), Stopped is a pause mark */
+.icons:not([hidden]) ~ .squad-stopped .label{position:absolute; width:1px;
+  height:1px; overflow:hidden; clip-path:inset(50%);}
+.icons:not([hidden]) ~ .squad-stopped svg{display:block; width:.9rem; height:.9rem;}
 .squad-stopped{padding:.02rem .45rem; border-radius:999px; border:1px solid currentColor;
   white-space:nowrap;}
 .squad-stopped svg{display:none;}
@@ -297,12 +303,10 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   .drawer #buffers{transform:none; visibility:visible;}
   .drawer #scrim{position:fixed; inset:0; z-index:9; background:rgb(20 10 14/.45);}
   #dock{padding:0 .75rem .75rem;}
-  /* a narrow header words its badge and Stopped as a number and a pause mark */
+  /* a narrow header words Stopped as a pause mark */
   .squad .label{position:absolute; width:1px; height:1px; overflow:hidden;
     clip-path:inset(50%);}
   .squad-stopped svg{display:block; width:.9rem; height:.9rem;}
-  /* with only its number shown, the badge is as wide as the number */
-  .squad-badge{min-width:0; text-align:center;}
 }
 @media (hover:none){
   .rowbtn{opacity:.75;}

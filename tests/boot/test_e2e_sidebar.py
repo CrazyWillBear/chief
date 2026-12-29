@@ -247,7 +247,7 @@ async def test_a_folded_squad_shows_news_and_that_it_is_stopped(
     await expect(_row(page, "beta")).to_have_class(UNREAD)
 
 
-async def test_a_folded_squad_shows_a_card_waiting_on_the_owner(
+async def test_a_folded_squad_shows_who_waits_on_the_owner(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
     app, base_url = live
@@ -257,25 +257,19 @@ async def test_a_folded_squad_shows_a_card_waiting_on_the_owner(
     provider.route("LEAD-WRITE", [write, text_turn("wrote")])
     page = await signed_in(browser, base_url)
     header = await _fold(page)
-    badge = header.locator(".squad-badge")
+    icons = header.locator(".icons .icon")
+    await expect(icons).to_have_count(0)
     await _reply_in(page, base_url, "web:beta", "LEAD-WRITE")
-    await expect(badge).to_have_text("1 waiting on you")
-    await expect(badge).to_be_visible()
-
-    # The fullest header, its buttons showing too, still fits its line.
-    assert (await page.request.post(f"{base_url}/squads/stop", data=CREW)).ok
-    await expect(header.locator(".squad-stopped")).to_be_visible()
-    await header.locator(".squad-name").hover()
-    await expect(header.locator(".kill")).to_have_css("opacity", "0.75")
-    assert await header.evaluate("(li) => li.scrollWidth <= li.clientWidth")
-    assert await badge.evaluate(
-        "(b) => b.clientWidth > 2.5 * parseFloat(getComputedStyle(b).fontSize)"
-    )  # its number is not cut
+    await expect(icons).to_have_count(1)
+    await expect(icons).to_have_attribute("data-status", "needs_you")
+    await expect(icons.locator(".face")).to_have_text("b")
 
     await header.locator(".fold").click()
     await _row(page, "beta").locator(".open").click()
     await page.get_by_role("button", name="Don\u2019t allow").click()
-    await expect(badge).to_be_hidden()
+    await expect(_row(page, "beta").locator(".icon")).to_have_attribute(
+        "data-status", "idle"
+    )
 
 
 async def test_folding_the_open_chat_marks_its_squad(
@@ -417,19 +411,7 @@ async def test_on_a_touch_screen_a_folded_header_keeps_its_name_and_lines_up_its
     await _reply_in(page, base_url, "web:beta", "LEAD-WRITE")
     await page.locator("#menu").tap()  # opening a chat closed the sidebar
     await expect(page.locator("#buffers")).to_be_visible()
-    badge = header.locator(".squad-badge")
-    await expect(badge).to_have_text("1 waiting on you")
-    label = await badge.locator(".label").bounding_box()
-    assert label and label["width"] <= 1, label  # the number alone shows
-    centred = await badge.evaluate(
-        """(b) => {
-            const text = document.createRange();
-            text.selectNodeContents(b.firstChild);
-            const t = text.getBoundingClientRect(), box = b.getBoundingClientRect();
-            return [box.width, Math.abs((t.left + t.right - box.left - box.right) / 2)];
-        }"""
-    )
-    assert centred[0] <= 28 and centred[1] <= 2, centred  # a pill that fits its number
+    await expect(header.locator(".icons .icon")).to_be_visible()
 
     assert (await page.request.post(f"{base_url}/squads/stop", data=CREW)).ok
     stopped = header.locator(".squad-stopped")

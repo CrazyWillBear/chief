@@ -795,7 +795,7 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
     )
 
 
-async def test_a_card_waiting_on_the_owner_badges_its_squad_until_answered(
+async def test_a_card_waiting_on_the_owner_marks_its_chat_until_answered(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
     app, base_url = live
@@ -813,12 +813,12 @@ async def test_a_card_waiting_on_the_owner_badges_its_squad_until_answered(
     await page.fill("#input", "LEAD-WRITE")
     await page.press("#input", "Enter")
 
-    badge = _squad(page, "crew").locator(".squad-badge")
-    await expect(badge).to_have_text("1 waiting on you")
+    icon = _row(page, "beta").locator(".icon")
+    await expect(icon).to_have_attribute("data-status", "needs_you")
     await (
         page.locator(".approval").get_by_role("button", name="Don\u2019t allow").click()
     )
-    await expect(badge).to_be_hidden()
+    await expect(icon).to_have_attribute("data-status", "idle")
 
 
 async def test_the_page_stops_and_resumes_its_squad(

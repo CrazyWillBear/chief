@@ -53,9 +53,10 @@ function toggleFold(name){
   renderBuffers();
 }
 
-/* a squad's header: a button folds its chats away, its name opens the squad's page, a
-   badge counts the cards waiting on the owner, then what a fold hides, and its new-session
-   and delete-squad controls, which a touch screen has in a menu instead */
+/* a squad's header: a button folds its chats away, its name opens the squad's page,
+   then its new-session and delete-squad controls, which a touch screen has in a menu
+   instead, then what a fold hides. The controls sit by the name, whose room they take
+   when they show: an icon must not move from under the mouse */
 function squadRow(name){
   const li = make("li", "squad"), acts = make("div", "acts");
   const open = make("button", "squad-name", name); open.type = "button";
@@ -72,15 +73,15 @@ function squadRow(name){
   const stopped = span("squad-stopped"); stopped.innerHTML = PAUSE_ICON;
   stopped.append(span("label", "Stopped"));
   li.dataset.squad = name;
-  li.append(fold, open, span("squad-badge"), stopped,
-    span("dot"), span("sr"), acts);
+  li.append(fold, open, acts, span("icons"), span("rest"), stopped,
+    span("dot"), span("sr"));
   return li;
 }
 
-/* the header's badge and stopped mark, as the squad's latest state says, and what a fold
-   hides: news in its chats, and the chat on screen */
+/* the header's stopped mark, as the squad's latest state says, and what a fold hides:
+   its chats' statuses, news in them, and the chat on screen */
 function squadHead(li, squad){
-  const [fold, , badge, stopped, dot, sr] = li.children, away = isFolded(squad);
+  const [fold, , , icons, rest, stopped, dot, sr] = li.children, away = isFolded(squad);
   const chats = [squad.leader, ...squad.members];
   const news = away && chats.some((tk) => unread.has(tk));
   const here = away && !state.page && chats.includes(state.current);
@@ -88,8 +89,7 @@ function squadHead(li, squad){
   dot.hidden = !news; li.classList.toggle("here", here);
   sr.textContent = [news ? "New messages" : "", here ? "Has the open chat" : ""]
     .filter(Boolean).join(". ");
-  badge.hidden = !squad.waiting;
-  badge.replaceChildren(String(squad.waiting), span("label", " waiting on you"));
+  paintStack(icons, rest, away ? notIdle(chats, statusOf) : []);
   stopped.hidden = !squad.stopped;
 }
 
