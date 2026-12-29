@@ -191,7 +191,21 @@ async def test_a_forgotten_chat_is_pushed_again_when_it_changes() -> None:
     assert len(recorder.frames) == 2
 
 
-async def test_a_squad_change_rechecks_each_member_and_pushes_what_changed() -> None:
-    statuses, recorder = _statuses(_board(squads=[_squad(stopped=True)]))
-    await statuses.refresh_members()
-    assert [(f["thread"], f["status"]) for f in recorder.frames] == [(MEMBER, STOPPED)]
+async def test_a_squad_change_rechecks_members_and_chats_already_pushed() -> None:
+    boards = [_board(squads=[_squad(stopped=True)]), _board()]
+
+    async def read() -> Board:
+        return boards[0]
+
+    async def error_of(_thread: str) -> None:
+        return None
+
+    recorder = _Recorder()
+    statuses = SessionStatuses(read, error_of, recorder)
+    await statuses.refresh(MEMBER)
+    boards.reverse()
+    await statuses.refresh_squads()
+    assert [(f["thread"], f["status"]) for f in recorder.frames] == [
+        (MEMBER, STOPPED),
+        (MEMBER, IDLE),
+    ]

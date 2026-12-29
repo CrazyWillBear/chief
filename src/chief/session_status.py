@@ -112,19 +112,24 @@ class SessionStatuses:
         self._spawn(self.refresh(thread))
 
     def squads_changed(self) -> None:
-        """Re-check every squad member from a sync callback; runs as a task."""
-        self._spawn(self.refresh_members())
+        """Re-check the chats a squad change can move, from a sync callback."""
+        self._spawn(self.refresh_squads())
 
     def _spawn(self, update: Coroutine[Any, Any, None]) -> None:
         task = asyncio.get_running_loop().create_task(update)
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
 
-    async def refresh_members(self) -> None:
-        """Re-check each squad member, pushing the ones whose status changed."""
-        for squad in (await self._read_board()).squads:
-            for member in squad.members:
-                await self.refresh(member)
+    async def refresh_squads(self) -> None:
+        """Re-check every chat a squad change can move, pushing what changed.
+
+        That is each member now, and each chat already pushed: one that left its
+        squad is no longer a member, but its Stopped status must still be cleared.
+        """
+        board = await self._read_board()
+        members = {m for squad in board.squads for m in squad.members}
+        for thread in {*self._last, *members}:
+            await self.refresh(thread)
 
     async def refresh(self, thread: str) -> None:
         """Compute a chat's status now, and push it if it differs from the last."""
