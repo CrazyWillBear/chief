@@ -21,6 +21,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Protocol
 
 from chief.approval_answers import (
     DENY_ANSWERS,
@@ -98,23 +99,62 @@ class Card:
 SendCard = Callable[[Card], Awaitable[None]]
 
 
+class CardLedger(Protocol):
+    """Where open cards are recorded, so their numbers outlast the process."""
+
+    async def open(
+        self, thread_key: str, question: Callable[[int], str]
+    ) -> tuple[int, str]:
+        """Record a card and take its number; returns the number and text."""
+
+    async def mark(self, card_id: int, held: bool) -> None:
+        """Record whether a card is held."""
+
+    async def close(self, card_id: int) -> None:
+        """Forget a card that closed."""
+
+
+class MemoryLedger:
+    """Numbers cards from 1 for the life of the process, and records nothing."""
+
+    def __init__(self) -> None:
+        """Start numbering at 1."""
+        self._ids = itertools.count(1)
+
+    async def open(
+        self, thread_key: str, question: Callable[[int], str]
+    ) -> tuple[int, str]:
+        """Take the next number and build the card's text from it."""
+        card_id = next(self._ids)
+        return card_id, question(card_id)
+
+    async def mark(self, card_id: int, held: bool) -> None:
+        """Nothing to record."""
+
+    async def close(self, card_id: int) -> None:
+        """Nothing to forget."""
+
+
 class ApprovalBroker:
-    """The open cards, numbered from 1 for the life of the process."""
+    """The open cards, numbered by the ledger (from 1 in memory by default)."""
 
     def __init__(
         self,
         timeout: float = APPROVAL_TIMEOUT_SECONDS,
         expiry: float = PENDING_EXPIRY_SECONDS,
+        ledger: CardLedger | None = None,
     ) -> None:
         """Create a broker with no open cards.
 
         Args:
             timeout: Seconds an asked card waits before it denies.
             expiry: Seconds any card stays open before it expires.
+            ledger: Records open cards; None keeps them in memory only.
         """
         self._timeout = timeout
         self._expiry = expiry
-        self._ids = itertools.count(1)
+        self._ledger: CardLedger = ledger if ledger is not None else MemoryLedger()
+        self._closing: set[asyncio.Task[None]] = set()
         self._cards: dict[int, Card] = {}
 
     async def park(
@@ -135,8 +175,8 @@ class ApprovalBroker:
             Exception: Whatever ``send`` raised; the card is dropped.
         """
         loop = asyncio.get_running_loop()
-        card_id = next(self._ids)
-        card = Card(card_id, thread_key, question(card_id), loop.create_future())
+        card_id, text = await self._ledger.open(thread_key, question)
+        card = Card(card_id, thread_key, text, loop.create_future())
         self._cards[card_id] = card
         self._start_expiry(card)
 
@@ -144,6 +184,9 @@ class ApprovalBroker:
             if card.timer is not None:
                 card.timer.cancel()
             self._cards.pop(card_id, None)
+            task = asyncio.create_task(self._ledger.close(card_id))
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
 
         card.future.add_done_callback(closed)
         try:
@@ -238,7 +281,7 @@ class ApprovalBroker:
             reason = ""
         return self._settle(card.id, Answer(verdict, reason))
 
-    def release(self, card: Card) -> None:
+    async def release(self, card: Card) -> None:
         """Let the owner answer a held card, with the whole expiry ahead of it.
 
         Args:
@@ -246,6 +289,15 @@ class ApprovalBroker:
         """
         card.notice = ""
         self._start_expiry(card)
+        await self.record(card)
+
+    async def record(self, card: Card) -> None:
+        """Record in the ledger whether the card is held now.
+
+        Args:
+            card: The open card.
+        """
+        await self._ledger.mark(card.id, card.held)
 
     def withdraw(self, card_id: int, thread_key: str) -> bool:
         """Close a card its own thread no longer wants.

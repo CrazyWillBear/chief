@@ -4,6 +4,7 @@ import asyncio
 import random
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.approval_answers import parse_answer
 from chief.approvals import (
@@ -14,6 +15,8 @@ from chief.approvals import (
     Card,
     Settled,
 )
+from chief.persistence.db import make_session_factory
+from chief.persistence.open_cards import OpenCardStore
 
 
 async def send(card: Card) -> None:
@@ -265,10 +268,46 @@ async def test_a_released_card_is_answerable_for_the_whole_time_again() -> None:
     card = await broker.park("web:a", lambda n: "ok?", holding)
     old = card.timer
     assert old is not None
-    broker.release(card)
+    await broker.release(card)
     assert old.cancelled()
     assert card.timer is not None and card.timer.when() >= old.when()
     assert not card.timer.cancelled()
     assert broker.pending("web:a") == [card] and not card.held
     assert broker.answer(card.id, "yes") is True
     assert await card.future == Answer(Approval.ONCE)
+
+
+async def test_card_numbers_go_on_after_a_restart(engine: AsyncEngine) -> None:
+    first = await ApprovalBroker(
+        ledger=OpenCardStore(make_session_factory(engine))
+    ).park("web:a", lambda n: "ok?", send)
+    second = await ApprovalBroker(
+        ledger=OpenCardStore(make_session_factory(engine))
+    ).park("web:a", lambda n: "ok?", send)
+    assert second.id > first.id
+
+
+async def test_a_held_card_is_recorded_as_held_until_released(
+    engine: AsyncEngine,
+) -> None:
+    store = OpenCardStore(make_session_factory(engine))
+    broker = ApprovalBroker(ledger=store)
+    card = await broker.park("web:a", lambda n: "ok?", send)
+    card.notice = "tripped"
+    await broker.record(card)
+    assert [c.held for c in await store.left_open()] == [True]
+    await broker.release(card)
+    assert [c.held for c in await store.left_open()] == [False]
+
+
+async def test_an_answered_card_leaves_the_ledger(engine: AsyncEngine) -> None:
+    store = OpenCardStore(make_session_factory(engine))
+    broker = ApprovalBroker(ledger=store)
+    card = await broker.park("web:a", lambda n: "ok?", send)
+    assert broker.answer(card.id, "yes")
+    await card.future
+    for _ in range(100):  # the close is written as a task after the answer
+        if not await store.left_open():
+            break
+        await asyncio.sleep(0.01)
+    assert await store.left_open() == []

@@ -23,7 +23,7 @@ from chief.agent.idle_compact import IdleCompactService
 from chief.agent.manager import SessionManager
 from chief.agent.windows import WindowResolver
 from chief.approval_tools import CardOutcomes
-from chief.approvals import ApprovalBroker
+from chief.approvals import ApprovalBroker, CardLedger
 from chief.audit import AUDIT_NAME, AuditLog
 from chief.budget import Budget
 from chief.bus import EventBus
@@ -152,6 +152,7 @@ def build_gate(
     config: Config,
     rules: CoreRules | None = None,
     config_path: Path = Path("config.yaml"),
+    ledger: CardLedger | None = None,
 ) -> Gate:
     """Build the audit log, gate policy, always-allow persister, and broker.
 
@@ -159,6 +160,8 @@ def build_gate(
         config: Supplies the gate lists, tool scopes and the data directory.
         rules: Core's own rules for this box; None allows and floors nothing.
         config_path: Where an "always" rule is written, into ``gate.approved``.
+        ledger: Where open cards are recorded across a restart; None keeps them in
+            memory.
 
     Returns:
         The gate layer.
@@ -185,7 +188,7 @@ def build_gate(
                 exc_info=True,
             )
 
-    return Gate(audit, policy, allow_always, ApprovalBroker())
+    return Gate(audit, policy, allow_always, ApprovalBroker(ledger=ledger))
 
 
 def _save_rule(rule: str, path: Path) -> None:

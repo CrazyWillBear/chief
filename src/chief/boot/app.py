@@ -78,6 +78,7 @@ from chief.monitors.build import build_monitors
 from chief.owner import primary_target
 from chief.peers.trust import between_owner_threads
 from chief.persistence.db import SessionFactory
+from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.session_files import sweep_orphans
 from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
@@ -314,7 +315,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_offline=offline,
         mcp_servers=mcp_servers,
     )
-    gate = build_gate(config, rules)
+    open_cards = OpenCardStore(factory)
+    gate = build_gate(config, rules, ledger=open_cards)
     # Echo-loop seatbelt on BOTH shell paths: the tool and cron's runner.
     shell_guards = (owner_send_guard(config.echo_guarded_handles),)
     # chief_home, not the cwd: history must never land in a code checkout.
@@ -449,6 +451,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service=shell_service,
         worktrees=squads.worktrees,
         cleanup=squads.cleanup,
+        cards=core.cards,
+        open_cards=open_cards,
         peers=peers,
         history=history,
         inflight=core.inflight,

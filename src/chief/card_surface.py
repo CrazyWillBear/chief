@@ -20,7 +20,7 @@ from typing import NamedTuple
 from chief.approvals import ApprovalBroker, Card, SendCard
 from chief.card_frame import card_frame, noted, tagged
 from chief.dispatch import WEB_CHANNEL, Dispatcher
-from chief.gate_held import leader_expired, leader_notice
+from chief.gate_held import leader_dropped, leader_expired, leader_notice
 from chief.policy import Audience
 from chief.tools import ToolContext
 
@@ -151,6 +151,8 @@ class CardSurface:
 
         async def send(card: Card) -> None:
             card.channel, card.notice = ctx.channel, notice
+            if notice:
+                await self.approvals.record(card)
             await self._show(card, first=True)
 
         return send
@@ -192,7 +194,7 @@ class CardSurface:
                 return False
             held = card.notice, card.question, card.shown_in
             card.question = noted(card.question, note)
-            self.approvals.release(card)
+            await self.approvals.release(card)
             try:
                 await self._place(card, first=True)
             except BaseException:
@@ -200,6 +202,7 @@ class CardSurface:
                 if not card.future.done():
                     self.closed(card, "moved")
                     card.notice, card.question, card.shown_in = held
+                    await self.approvals.record(card)
                 raise
             return True
 
@@ -209,13 +212,29 @@ class CardSurface:
         Args:
             card: The expired card.
         """
+        await self._tell_leader(
+            card.thread_key, card.id, leader_expired(card.thread_key, card.id)
+        )
+
+    async def dropped(self, thread_key: str, card_id: int, question: str) -> None:
+        """Tell the leader that a held call was cut short by a restart (best effort).
+
+        Args:
+            thread_key: The member whose call it was.
+            card_id: The call's number.
+            question: The card's text, which names the call.
+        """
+        text = leader_dropped(thread_key, card_id, question)
+        await self._tell_leader(thread_key, card_id, text)
+
+    async def _tell_leader(self, thread_key: str, card_id: int, text: str) -> None:
+        """Send ``text`` to the leader a held call of ``thread_key`` reaches."""
         try:
-            place = await self._placer(card.thread_key)
+            place = await self._placer(thread_key)
             if place is not None and place.leader is not None:
-                text = leader_expired(card.thread_key, card.id)
                 await self._tell(*place.leader, text)
         except Exception:
-            logger.exception("failed to report the expired held call #%d", card.id)
+            logger.exception("failed to tell the leader about held call #%d", card_id)
 
     async def refresh(self) -> None:
         """Move every open card whose place changed.
@@ -246,7 +265,7 @@ class CardSurface:
             if place is not None and place.leader is not None:
                 await self._hold(card, *place.leader)
                 return
-            self.approvals.release(card)
+            await self.approvals.release(card)
             first = True
         if thread == card.shown_in and not first:
             return

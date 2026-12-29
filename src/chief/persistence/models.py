@@ -143,6 +143,19 @@ class FinishedSessionRow(Base):
     finished_at: Mapped[float] = mapped_column(Float)
 
 
+class OpenCardRow(Base):
+    """An approval card the owner has not answered, kept across a restart."""
+
+    __tablename__ = "open_cards"
+    # A number is never reused, even after its row is deleted.
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    thread_key: Mapped[str] = mapped_column(String)
+    question: Mapped[str] = mapped_column(String)
+    held: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class SquadPostRow(Base):
     """One post on a squad's message board."""
 

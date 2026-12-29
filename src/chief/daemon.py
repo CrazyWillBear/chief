@@ -10,6 +10,7 @@ from chief.adapters.imessage import IMessageAdapter
 from chief.adapters.socket import SocketAdapter
 from chief.agent.idle_compact import IdleCompactService
 from chief.bus import EventBus
+from chief.card_surface import CardSurface
 from chief.config import Config
 from chief.cron.service import CronService
 from chief.decision_records import DecisionRecords
@@ -19,6 +20,7 @@ from chief.instance_git import InstanceHistory
 from chief.mcpclient.manager import McpManager, ServerConfig
 from chief.monitors.service import MonitorService
 from chief.peers.router import PeerRouter
+from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.store import MessageStore
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
@@ -77,6 +79,8 @@ class App:
     sessions: SessionCommand
     worktrees: Worktrees
     cleanup: FinishedCleanup
+    cards: CardSurface
+    open_cards: OpenCardStore
     peers: Peers | None = None
     history: InstanceHistory | None = None
     inflight: InflightLog | None = None

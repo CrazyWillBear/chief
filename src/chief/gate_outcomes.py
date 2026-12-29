@@ -16,7 +16,8 @@ class Outcome:
     """How a card closed.
 
     Attributes:
-        verdict: One of approved, denied, expired, withdrawn, scope changed.
+        verdict: One of approved, denied, expired, restarted, withdrawn, scope
+            changed.
         text: What the model is told.
     """
 
@@ -63,6 +64,23 @@ def pending_denied(card_id: int, call: ToolCall, reason: str) -> Outcome:
         "not reach the same effect another way (a shell equivalent, a different "
         "tool). Stop and tell the owner what you were about to do and why; if "
         "they then tell you to go ahead, you may.",
+    )
+
+
+def restarted(card_id: int, question: str) -> Outcome:
+    """Build the outcome of a card a restart cut short, before anyone answered it.
+
+    Args:
+        card_id: The card's number.
+        question: The card's text, which names the call.
+
+    Returns:
+        The outcome.
+    """
+    return Outcome(
+        "restarted",
+        f"restarted #{card_id}: {question} did not run: chief restarted before the "
+        "owner answered. It may be asked again if it is still wanted.",
     )
 
 

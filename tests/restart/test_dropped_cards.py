@@ -1,0 +1,110 @@
+"""Cards a restart left open: their session and any leader are told they did not run."""
+
+import json
+
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from chief.approvals import ApprovalBroker
+from chief.card_surface import CardSurface, Elsewhere
+from chief.hub import ObserverHub
+from chief.persistence.db import make_session_factory
+from chief.persistence.open_cards import OpenCard, OpenCardStore
+from chief.persistence.store import MessageStore
+from chief.restart.dropped_cards import tell_dropped
+from tests.test_gate import _dispatcher
+
+LEADER = Elsewhere("web", "web:lead", "member a", leader=("web", "web:lead"))
+
+
+def surface(
+    store: MessageStore, place: Elsewhere | None, told: list[str]
+) -> CardSurface:
+    approvals = ApprovalBroker()
+    cards = CardSurface(_dispatcher(ObserverHub(), approvals, store), approvals)
+
+    async def placer(thread_key: str) -> Elsewhere | None:
+        return place
+
+    async def tell(channel: str, thread_key: str, text: str) -> None:
+        told.append(text)
+
+    cards.set_placer(placer, tell, lambda thread_key: None)
+    return cards
+
+
+async def leftover(ledger: OpenCardStore, thread: str, held: bool) -> list[OpenCard]:
+    card_id, _ = await ledger.open(thread, lambda n: "approve rm?")
+    await ledger.mark(card_id, held)
+    return await ledger.left_open()
+
+
+async def run(
+    dropped: list[OpenCard],
+    ledger: OpenCardStore,
+    cards: CardSurface,
+    resumed: frozenset[str] = frozenset(),
+) -> list[tuple[str, str, str]]:
+    delivered: list[tuple[str, str, str]] = []
+
+    async def channel(thread_key: str) -> str | None:
+        return "web"
+
+    async def deliver(
+        channel: str, thread_key: str, pair: list[dict[str, object]]
+    ) -> None:
+        delivered.append((channel, thread_key, json.dumps(pair)))
+
+    await tell_dropped(
+        dropped,
+        resumed=resumed,
+        ledger=ledger,
+        cards=cards,
+        channel=channel,
+        deliver=deliver,
+    )
+    return delivered
+
+
+async def test_a_dropped_card_tells_its_session_it_did_not_run(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:a", held=False)
+    delivered = await run(dropped, ledger, surface(store, None, []))
+    assert [(channel, thread) for channel, thread, _ in delivered] == [("web", "web:a")]
+    assert "did not run" in delivered[0][2] and "approve rm?" in delivered[0][2]
+    assert await ledger.left_open() == []
+
+
+async def test_a_thread_resumed_at_boot_is_not_told_twice(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:a", held=False)
+    delivered = await run(
+        dropped, ledger, surface(store, None, []), frozenset({"web:a"})
+    )
+    assert delivered == []
+    assert await ledger.left_open() == []
+
+
+async def test_a_held_dropped_card_tells_its_leader_too(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:a", held=True)
+    told: list[str] = []
+    await run(dropped, ledger, surface(store, LEADER, told), frozenset({"web:a"}))
+    assert len(told) == 1
+    assert "did not run" in told[0] and "approve rm?" in told[0]
+    assert await ledger.left_open() == []
+
+
+async def test_an_unheld_dropped_card_tells_no_leader(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:a", held=False)
+    told: list[str] = []
+    await run(dropped, ledger, surface(store, LEADER, told))
+    assert told == []
