@@ -5,12 +5,14 @@ outbound frames, with committed DB state. Only the LLM provider is faked
 import asyncio
 import contextlib
 import json
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from chief.adapters.base import Message
 from chief.adapters.socket import SocketAdapter
 from chief.agent.manager import SessionManager
 from chief.cli import _repl
@@ -296,3 +298,52 @@ async def test_the_terminal_client_prints_a_reply_over_64_kb(
             await _repl(str(sock_path), "main")
 
     assert long in capsys.readouterr().out
+
+
+async def test_a_line_typed_after_the_daemon_went_away_says_so(
+    sock_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The client sat at the prompt while the daemon stopped; the next line typed
+    ends with the same message as a reply cut off, not a traceback."""
+    gone = threading.Event()
+
+    def type_once_the_daemon_is_gone(prompt: str) -> str:
+        gone.wait(10)
+        return "hi"
+
+    async def handle(message: Message) -> None:
+        raise AssertionError("no line reaches a stopped daemon")
+
+    adapter = SocketAdapter(sock_path, handle)
+    await adapter.start()
+    monkeypatch.setattr("builtins.input", type_once_the_daemon_is_gone)
+
+    async def stop_once_the_client_is_at_the_prompt() -> None:
+        async with asyncio.timeout(10):
+            while not adapter._connections:
+                await asyncio.sleep(0.01)
+        await adapter.stop()
+        gone.set()
+
+    stopping = asyncio.create_task(stop_once_the_client_is_at_the_prompt())
+    # Awaited directly: a SystemExit raised in a task would escape the loop.
+    with pytest.raises(SystemExit) as exit_info:
+        await _repl(str(sock_path), "main")
+    await asyncio.wait_for(stopping, 10)
+    assert exit_info.value.code == 1
+    assert "connection closed by daemon" in capsys.readouterr().out
+
+
+async def test_a_daemon_that_drops_the_connection_mid_reply_says_the_same(
+    sock_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def drop(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readline()
+        writer.close()  # no reply: the client reads the end of the connection
+
+    monkeypatch.setattr("builtins.input", lambda prompt: "hi")
+    async with unix_server(drop, sock_path):
+        with pytest.raises(SystemExit) as exit_info:
+            await _repl(str(sock_path), "main")
+    assert exit_info.value.code == 1
+    assert "connection closed by daemon" in capsys.readouterr().out
