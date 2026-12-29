@@ -37,6 +37,10 @@ class SquadLink(Protocol):
         """Describe a thread's squad and proxy for its system prompt."""
         ...
 
+    async def open_tasks(self, thread_key: str) -> str:
+        """Name a squad session's open tasks, for a message just before its turn."""
+        ...
+
     async def grouped(self) -> set[str]:
         """List every thread that leads or belongs to a squad."""
         ...
@@ -126,6 +130,10 @@ class NoSquads:
         yield
 
     async def block(self, thread_key: str) -> str:
+        """Return no text."""
+        return ""
+
+    async def open_tasks(self, thread_key: str) -> str:
         """Return no text."""
         return ""
 

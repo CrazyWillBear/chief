@@ -1,4 +1,4 @@
-"""The system-prompt section that tells a session about its squad."""
+"""What a session is told about its squad: a prompt section, and its open tasks."""
 
 from pathlib import Path
 
@@ -11,6 +11,11 @@ from chief.tools.nofollow import real_path
 
 _INTRO = "This session is in a squad, a team of sessions with one leader:"
 
+_TASKS_INTRO = (
+    "Written by chief as this turn starts, not a message from anyone: your squad's "
+    "task board as it is now."
+)
+
 _BOARD = (
     "post with squad_post. Every post wakes the leader, and @name wakes that "
     "member; anyone else reads it when their next turn starts."
@@ -21,17 +26,16 @@ _LEADER_WAKES = (
 )
 
 
-def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
+def prompt_block(squad: Squad, thread_key: str) -> str:
     """Write the system-prompt section for one of a squad's sessions.
 
     Args:
         squad: The squad as it is now.
         thread_key: The leader or member the prompt is for.
-        tasks: The open-tasks section to end with, or empty when there is none.
 
     Returns:
         The section: the squad, the session's role, its leader and members, its
-        shared folder, how its message board works and its open tasks.
+        shared folder and how its message board works.
     """
     leads = thread_key == squad.leader
     if leads:
@@ -65,7 +69,19 @@ def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
         "write files there without approval; use it for anything too long to post.\n"
         f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}"
     )
-    return render_section("squad", _INTRO, f"{body}\n{tasks}" if tasks else body)
+    return render_section("squad", _INTRO, body)
+
+
+def tasks_block(tasks: str) -> str:
+    """Write the block that names a session's open tasks as its turn starts.
+
+    It changes too often for the system prompt: each change there would resend the
+    session's whole history uncached.
+
+    Args:
+        tasks: The open-tasks section, or empty when there is none.
+    """
+    return render_section("squad_tasks", _TASKS_INTRO, tasks) if tasks else ""
 
 
 def worktree_folder(made: Worktree) -> Path | None:

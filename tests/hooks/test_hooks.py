@@ -21,6 +21,7 @@ from chief.hooks import (
     PackageHookRegistrar,
     TurnContext,
     Veto,
+    assemble_hook_messages,
     assemble_system,
     render_block,
     run_post_tool,
@@ -39,6 +40,7 @@ from chief.persistence.store import MessageStore
 from chief.pkg import PackageLibrary, validate
 from chief.provider.anthropic_wire import to_anthropic_request
 from chief.provider.base import SECTION_TAGS, ToolCall, for_model
+from chief.provider.images import HOOK_KEY
 from chief.screen import SCREEN_WITHHELD
 from chief.tools import ToolRegistry
 from tests.agent.test_loop import echo_registry
@@ -300,6 +302,33 @@ async def test_an_outcome_turns_pre_turn_block_follows_the_tool_result(
     assert [block["type"] for block in blocks] == ["tool_result", "text"]
     assert blocks[0]["tool_use_id"] == "approval_1_x"
     assert blocks[1]["text"].startswith('<hook source="pkg">')
+
+
+@pytest.mark.parametrize("with_hook", [False, True])
+async def test_chiefs_own_block_opens_the_message_the_unsaved_hook_blocks_ride_in(
+    with_hook: bool,
+) -> None:
+    hooks = HookRegistry()
+
+    async def context(_turn: TurnContext) -> str:
+        return "remember the roof"
+
+    hooks.register_pre_turn("pkg", context)
+    built = await assemble_hook_messages(
+        hooks=hooks if with_hook else None,
+        turn=_turn(),
+        first_turn=True,
+        timeout=5.0,
+        logger=logging.getLogger("test"),
+        own="<squad_tasks>\n#1\n</squad_tasks>",
+    )
+    assert built.saved is None and built.ephemeral is not None
+    blocks = built.ephemeral["content"].split("\n\n")
+    assert blocks[0] == "<squad_tasks>\n#1\n</squad_tasks>"
+    assert [b.startswith('<hook source="pkg">') for b in blocks[1:]] == [
+        True
+    ] * with_hook
+    assert built.ephemeral["role"] == "user" and built.ephemeral[HOOK_KEY]
 
 
 async def test_pre_turn_block_is_never_saved_and_never_builds_up(

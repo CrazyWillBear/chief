@@ -119,33 +119,6 @@ async def test_a_task_saved_before_a_crash_is_read_once_after_it(
         assert len(await bodies(app, B)) == 1
 
 
-async def test_a_compacted_member_is_told_its_open_task_in_its_next_prompt(
-    tmp_path: Path, sock_path: Path
-) -> None:
-    provider = provider_for(
-        {
-            LEAD: [
-                tool("create", name="draft", assignees=[A]),
-                *[text_turn("ok") for _ in range(4)],
-            ],
-            A: [
-                text_turn("working"),
-                text_turn("still"),
-                text_turn("the note"),  # the compaction's summary
-                text_turn("next"),
-            ],
-        }
-    )
-    overrides = {"compaction_keep_chat": 1, "compaction_keep_recent": 1}
-    async with squad_of_three(tmp_path, sock_path, provider, **overrides) as app:
-        await turn(app, LEAD)
-        await turn(app, A, "more")
-        assert "compacted" in await on_web(app, "/compact", A)
-        await turn(app, A, "next")
-        last_for_a = [c for c in provider.calls if IS[A] in json.dumps(c, default=str)]
-        assert "draft (a)" in str(last_for_a[-1][0]["content"])
-
-
 async def test_a_stalled_squad_is_reminded_once_and_again_only_after_a_change(
     tmp_path: Path, sock_path: Path
 ) -> None:

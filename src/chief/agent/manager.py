@@ -173,6 +173,7 @@ class SessionManager:
                 ),
                 standing_reader=partial(self._standing, thread_key, origin or channel),
                 # Through self: the squad service is attached later.
+                tasks_reader=lambda: self._squads.open_tasks(thread_key),
                 stop_text=lambda: self._squads.stop_text(thread_key),
                 # Through self: the page's callback is attached after boot.
                 on_activity=lambda: self._on_activity(thread_key),

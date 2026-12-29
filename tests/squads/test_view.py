@@ -4,7 +4,6 @@ import pytest
 
 from chief.agent.squad_link import FINISHED_TEXT
 from chief.persistence.tasks import SquadTask, TaskStore
-from chief.squads.prompt import prompt_block
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
 from tests.squads.test_service import manager, remove, squads, told, woken
@@ -143,22 +142,22 @@ async def test_a_block_names_the_open_tasks_each_session_is_to_see(
         ],
     )
     assert [task.name for task in await two.tasks(site)] == ["draft", "review", "old"]
-    leader = await two.block("web:lead")
+    leader = await two.open_tasks("web:lead")
     assert "#1 [todo] draft (a)\n#2 [todo] review (b)" in leader
-    member = await two.block("web:a")
+    member = await two.open_tasks("web:a")
     assert "a first pass" in member and "#2" not in member and "#3" not in member
-    other = await two.block("web:b")
+    other = await two.open_tasks("web:b")
     assert "#2 [todo] review" in other and "#1" not in other
+    assert "Written by chief" in leader and leader.endswith("\n</squad_tasks>")
 
 
-async def test_a_block_without_open_tasks_is_the_same_as_before(
+async def test_a_board_with_nothing_open_and_a_thread_in_no_squad_get_no_block(
     two: SquadService, task_store: TaskStore
 ) -> None:
     [site, _] = await two.all()
-    expected = prompt_block(site, "web:a")
-    assert await two.block("web:a") == expected
     await task_store.save(site.id, [SquadTask(1, "old", status="done")])
-    assert await two.block("web:a") == expected
+    assert await two.open_tasks("web:lead") == ""
+    assert await two.open_tasks("web:other") == ""
 
 
 async def test_a_member_is_charged_to_its_squad_whoever_woke_it(

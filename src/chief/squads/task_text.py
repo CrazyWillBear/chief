@@ -106,7 +106,7 @@ def _branch_note(dep: SquadTask) -> str:
 
 
 def open_section(squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]) -> str:
-    """Name a session's open tasks for its prompt block.
+    """Name a session's open tasks, as its turn starts or as it takes the lead.
 
     The leader gets every open task as a line. A member gets only its own,
     with their descriptions.

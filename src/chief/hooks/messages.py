@@ -2,7 +2,8 @@
 
 Each ``pre_turn`` / ``session_start`` block goes into one of two messages by
 its hook's ``preserve_message`` flag; the session stores the saved one and
-sends the ephemeral one this turn only. Neither is ever in the system message.
+sends the ephemeral one, which chief's own block opens, this turn only. Neither is
+ever in the system message.
 """
 
 import logging
@@ -39,6 +40,7 @@ async def assemble_hook_messages(
     first_turn: bool,
     timeout: float,
     logger: logging.Logger,
+    own: str = "",
 ) -> HookMessages:
     """Run the turn's context hooks into a saved and an ephemeral message.
 
@@ -57,18 +59,19 @@ async def assemble_hook_messages(
         first_turn: Whether to also run the session_start hooks.
         timeout: Seconds each hook may take.
         logger: Where failed hooks are logged.
+        own: Chief's own block, which opens the ephemeral message; empty for none.
 
     Returns:
-        The two messages, each None when no hook of its kind contributed.
+        The two messages, each None when nothing of its kind was contributed.
     """
-    if hooks is None:
-        return HookMessages(None, None)
-    entries = [*(hooks.session_start() if first_turn else []), *hooks.pre_turn()]
+    entries: list[ContextHook] = []
+    if hooks is not None:
+        entries = [*(hooks.session_start() if first_turn else []), *hooks.pre_turn()]
     saved = [entry for entry in entries if entry.preserve_message]
     ephemeral = [entry for entry in entries if not entry.preserve_message]
     return HookMessages(
         await _hook_message(saved, turn, timeout, logger),
-        await _hook_message(ephemeral, turn, timeout, logger),
+        await _hook_message(ephemeral, turn, timeout, logger, own),
     )
 
 
@@ -77,14 +80,17 @@ async def _hook_message(
     turn: TurnContext,
     timeout: float,
     logger: logging.Logger,
+    own: str = "",
 ) -> dict[str, Any] | None:
-    """Run ``entries`` into one message of name-sorted blocks, or None."""
+    """Run ``entries`` into one message: ``own``, then name-sorted blocks; or None."""
     pairs = [(entry.package, entry.fn) for entry in entries]
-    blocks = await run_context_hooks(pairs, turn, timeout, logger)
+    found = await run_context_hooks(pairs, turn, timeout, logger)
+    blocks = [own] if own else []
+    blocks += [
+        render_block(package, text, header=HOOK_HEADER)
+        for package, text in sorted(found, key=lambda block: block[0])
+    ]
     if not blocks:
         return None
-    content = "\n\n".join(
-        render_block(package, text, header=HOOK_HEADER)
-        for package, text in sorted(blocks, key=lambda block: block[0])
-    )
+    content = "\n\n".join(blocks)
     return {"role": "user", "content": content, INJECTED_KEY: True, HOOK_KEY: True}

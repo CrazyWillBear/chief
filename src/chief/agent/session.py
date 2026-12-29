@@ -119,6 +119,7 @@ class Session:
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
         standing_reader: Callable[[], Awaitable[str]] | None = None,
+        tasks_reader: Callable[[], Awaitable[str]] | None = None,
         member_slot: Callable[[], Awaitable[asyncio.Semaphore | None]] | None = None,
         stop_text: Callable[[], Awaitable[str | None]] | None = None,
         charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
@@ -169,6 +170,8 @@ class Session:
             clear_effort: Removes the thread's stored effort (a refused level).
             standing_reader: Returns what the prompt says of how the thread
                 reaches the owner and of its squad, read once as a turn starts.
+            tasks_reader: Returns the thread's open squad tasks, sent just before
+                the turn and never saved, so the system prompt stays the same.
             member_slot: Returns the cap a squad member's turns run under, in
                 place of ``turn_semaphore``; None for every other thread.
             stop_text: Returns why the thread takes no model call, or None when
@@ -190,6 +193,7 @@ class Session:
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
         self._read_standing = standing_reader
+        self._read_tasks = tasks_reader
         self._stop_text = stop_text or _never_stopped
         self._charged_to = charged_to or _never_charged
         self.effort = effort
@@ -594,6 +598,7 @@ class Session:
             first_turn=first_turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
+            own=await self._read_tasks() if self._read_tasks else "",
         )
         # Preserved hook output is a real transcript message, saved just before
         # the user turn on the same turn; the ephemeral block is never saved.
