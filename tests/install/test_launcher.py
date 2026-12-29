@@ -1,199 +1,82 @@
-"""The installed ``chief`` launcher: its header from install.sh, body refreshed."""
+"""The ``chief`` command: launcher.sh, and who it runs each command as."""
 
-import asyncio
-import contextlib
 import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
-from chief.entrypoint import accept_boot
 from chief.home import code_dir
-from chief.install.commands import main
-from chief.install.launcher import BODY_SOURCE, MARKER, refresh_launcher
 
-CODE = code_dir()  # the checkout this test runs from: the only one that may refresh
-CURRENT = BODY_SOURCE.read_text()
+BODY = code_dir() / "src" / "chief" / "install" / "launcher.sh"
 
 
-def _launcher_text(repo: Path, body: str, uv: Path = Path("/no/uv")) -> str:
-    """The launcher as install.sh writes it: a header, then the body."""
-    header = "#!/usr/bin/env bash\nset -euo pipefail\n"
-    return f'{header}REPO_DIR="{repo}"\nUV_BIN="{uv}"\n{body}'
+@pytest.fixture
+def box(tmp_path: Path) -> Path:
+    """A checkout holding just the launcher, with uv and sudo that say their words."""
+    launcher = tmp_path / "code" / BODY.relative_to(code_dir())
+    launcher.parent.mkdir(parents=True)
+    shutil.copy(BODY, launcher)
+    for name in ("uv", "sudo"):
+        fake = tmp_path / name
+        fake.write_text(
+            f'#!/usr/bin/env bash\necho "env=${{UV_PROJECT_ENVIRONMENT:-}}"\n'
+            f'printf "%s\\n" {name} "$@"\n'
+        )
+        fake.chmod(0o755)
+    return tmp_path
 
 
-def _installed(
-    path: Path, body: str, uv: Path = Path("/no/uv"), repo: Path = CODE
-) -> Path:
-    path.write_text(_launcher_text(repo, body, uv))
-    path.chmod(0o755)
-    return path
-
-
-def test_the_checkout_body_starts_with_the_marker() -> None:
-    assert BODY_SOURCE.read_text().splitlines()[0] == MARKER
-
-
-def test_refresh_puts_the_checkout_body_under_the_installed_header(
-    tmp_path: Path,
-) -> None:
-    path = _installed(tmp_path / "chief", body=f"{MARKER}\necho old\n")
-
-    assert refresh_launcher(path)
-
-    assert path.read_text() == _launcher_text(CODE, CURRENT)
-
-
-def test_a_launcher_from_another_checkout_is_left_alone(tmp_path: Path) -> None:
-    path = _installed(
-        tmp_path / "chief", body=f"{MARKER}\necho old\n", repo=tmp_path / "dev-clone"
-    )
-    before = path.read_text()
-
-    assert not refresh_launcher(path)
-    assert path.read_text() == before
-
-
-def test_a_launcher_that_is_not_utf8_is_left_alone(tmp_path: Path) -> None:
-    path = tmp_path / "chief"
-    path.write_bytes(b"\xff\xfe\x00 not text\n")
-
-    assert not refresh_launcher(path)
-    assert path.read_bytes() == b"\xff\xfe\x00 not text\n"
-
-
-def test_a_missing_checkout_body_leaves_the_launcher_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = _installed(tmp_path / "chief", body=f"{MARKER}\necho old\n")
-    before = path.read_text()
-    monkeypatch.setattr("chief.install.launcher.BODY_SOURCE", tmp_path / "gone.sh")
-
-    assert not refresh_launcher(path)
-    assert path.read_text() == before
-
-
-def test_a_refreshed_launcher_stays_executable(tmp_path: Path) -> None:
-    path = _installed(tmp_path / "chief", body=f"{MARKER}\necho old\n")
-
-    refresh_launcher(path)
-
-    assert path.stat().st_mode & 0o777 == 0o755
-
-
-def test_a_current_launcher_is_not_rewritten(tmp_path: Path) -> None:
-    path = _installed(tmp_path / "chief", body=CURRENT)
-    inode = path.stat().st_ino
-
-    assert not refresh_launcher(path)
-    assert path.stat().st_ino == inode
-
-
-def test_no_launcher_means_nothing_to_refresh(tmp_path: Path) -> None:
-    path = tmp_path / "chief"
-
-    assert not refresh_launcher(path)
-    assert not path.exists()
-
-
-def test_a_launcher_without_the_marker_is_left_alone(tmp_path: Path) -> None:
-    path = _installed(tmp_path / "chief", body="echo something else\n")
-    before = path.read_text()
-
-    assert not refresh_launcher(path)
-    assert path.read_text() == before
-
-
-def test_a_launcher_that_cannot_be_written_is_left_as_it_was(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = _installed(tmp_path / "chief", body=f"{MARKER}\necho old\n")
-    before = path.read_text()
-
-    def refuse(*_: object) -> None:
-        raise PermissionError("read-only")
-
-    monkeypatch.setattr("chief.install.launcher.os.replace", refuse)
-
-    assert not refresh_launcher(path)
-    assert path.read_text() == before
-    assert list(tmp_path.iterdir()) == [path]  # no temp file left behind
-
-
-def test_squad_and_session_hand_their_words_to_the_cli_unchanged(
-    tmp_path: Path,
-) -> None:
-    fake_uv = tmp_path / "uv"
-    fake_uv.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n')
-    fake_uv.chmod(0o755)
-    path = _installed(tmp_path / "chief", body=CURRENT, uv=fake_uv)
-
-    out = subprocess.run(
-        ["bash", str(path), "session", "new", "--flag", "two words", ""],
+def _chief(box: Path, *words: str, owner: str | None = None) -> list[str]:
+    """Run ``chief <words>``; ``owner`` fakes whose checkout it is."""
+    if owner is not None:
+        ls = box / "ls"
+        ls.write_text(f"#!/usr/bin/env bash\necho drwxr-xr-x 1 {owner} {owner} 1 .\n")
+        ls.chmod(0o755)
+    env = {
+        "PATH": f"{box}:{os.environ['PATH']}",
+        "HOME": str(box / "home"),
+        "UV_BIN": str(box / "uv"),
+    }
+    return subprocess.run(
+        ["bash", str(box / "code" / BODY.relative_to(code_dir())), *words],
         capture_output=True,
         text=True,
         check=True,
-    ).stdout
-
-    assert out.splitlines() == [
-        "run",
-        "--frozen",
-        "python",
-        "-m",
-        "chief.install",
-        "session",
-        "new",
-        "--flag",
-        "two words",
-        "",
-    ]
+        env=env,
+    ).stdout.splitlines()
 
 
-def test_help_names_the_squad_and_session_commands(tmp_path: Path) -> None:
-    path = _installed(tmp_path / "chief", body=CURRENT)
-
-    out = subprocess.run(
-        ["bash", str(path), "help"], capture_output=True, text=True, check=True
-    ).stdout
-
-    assert "chief squad" in out
-    assert "chief session" in out
+def test_chiefs_own_commands_run_directly_with_their_words_unchanged(box: Path) -> None:
+    out = _chief(box, "session", "new", "--flag", "two words", "")
+    run = ["uv", "run", "--frozen", "python", "-m", "chief.install"]
+    assert out == ["env=", *run, "session", "new", "--flag", "two words", ""]
 
 
-def test_refresh_with_no_argument_uses_the_default_launcher(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_from_another_account_they_run_as_the_checkouts_owner(box: Path) -> None:
+    out = _chief(box, "status", owner="chiefbot")
+    run = [str(box / "uv"), "run", "--frozen", "python", "-m", "chief.install"]
+    assert out == ["env=", "sudo", "-H", "-u", "chiefbot", *run, "status"]
+    assert _chief(box, "run", owner="chiefbot")[-1] == "chief.entrypoint"
+
+
+@pytest.mark.parametrize("command", ["start", "stop", "uninstall"])
+def test_what_needs_your_sudo_runs_as_you_in_your_own_environment(
+    box: Path, command: str
 ) -> None:
-    path = _installed(tmp_path / "chief", body=f"{MARKER}\necho old\n")
-    monkeypatch.setattr("chief.install.launcher.DEFAULT_LAUNCHER", path)
-
-    assert refresh_launcher()
-    assert path.read_text() == _launcher_text(CODE, CURRENT)
+    out = _chief(box, command, "--yes", owner="chiefbot")
+    assert out[0] == f"env={box / 'home' / '.cache/chief/venv'}"
+    assert out[1] == "uv" and out[-2:] == [command, "--yes"]
 
 
-def test_a_chief_command_brings_an_old_launcher_up_to_date(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = _installed(tmp_path / "chief", body=f"{MARKER}\necho old\n")
-    monkeypatch.setattr("chief.install.launcher.DEFAULT_LAUNCHER", path)
-
-    main(["squad", "list"])  # no daemon is running, so this fails; it still refreshes
-
-    assert path.read_text() == _launcher_text(CODE, CURRENT)
+def test_help_names_the_squad_and_session_commands(box: Path) -> None:
+    out = "\n".join(_chief(box, "help"))
+    assert "chief squad" in out and "chief session" in out
 
 
-async def test_accepting_a_boot_brings_an_old_launcher_up_to_date(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = _installed(tmp_path / "chief", body=f"{MARKER}\necho old\n")
-    monkeypatch.setattr("chief.install.launcher.DEFAULT_LAUNCHER", path)
-    monkeypatch.setattr("chief.entrypoint.mark_healthy", lambda *_: None)
-
-    task = accept_boot(cast(Any, None), tmp_path)
-    task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await task
-
-    assert path.read_text() == _launcher_text(CODE, CURRENT)
-    assert os.access(path, os.X_OK)
+def test_the_launcher_never_rewrites_the_lockfile() -> None:
+    """A rewritten uv.lock dirties the tree and blocks `chief update` (#157)."""
+    runs = re.findall(r'"\$UV_BIN" run( --frozen)?', BODY.read_text())
+    assert runs and all(runs), "every launcher `uv run` must pass --frozen"

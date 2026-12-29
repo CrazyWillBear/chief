@@ -254,9 +254,7 @@ class ServiceManager:
             if self._bootstrap():
                 return
             self.sleep(0.5)
-        self._checked(
-            "launchctl", "bootstrap", self._domain, str(self.definition_path)
-        )
+        self._checked("launchctl", "bootstrap", self._domain, str(self.definition_path))
 
     def _root(self, *argv: str) -> subprocess.CompletedProcess[str]:
         """Run a command with the rights the service needs."""

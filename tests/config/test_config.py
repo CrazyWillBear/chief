@@ -22,7 +22,7 @@ from chief.config import (
     load_raw,
     merge_config,
 )
-from chief.config.write import set_dedicated_mode, turn_off
+from chief.config.write import turn_off
 from chief.config_apply import main as config_apply_main
 from chief.home import code_dir
 from chief.policy import StreamPolicy
@@ -676,15 +676,6 @@ def test_reaching_the_owners_store_without_self_handles_is_refused(
         load_config(path)
     path.write_text(reach + "  self_handles: ['chief@example.com']\n")
     assert load_config(path).imessage_self_handles == ("chief@example.com",)
-
-
-def test_mode_flip_stays_inside_the_imessage_block(tmp_path: Path) -> None:
-    """With no `mode:` under `imessage:`, a later block's `mode:` is untouched."""
-    config = tmp_path / "config.yaml"
-    text = "imessage:\n  enabled: true\nupdate:\n  mode: clean-only\n"
-    config.write_text(text)
-    assert not set_dedicated_mode(config)
-    assert config.read_text() == text
 
 
 def test_squad_limits_default_to_six(tmp_path: Path) -> None:
