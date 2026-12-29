@@ -44,7 +44,7 @@ file-length cap):
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
 | `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
-| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, repo, landing, limit, `spent`, proxy, members, tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
+| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
@@ -192,9 +192,8 @@ Opening a squad's name in the sidebar (`openPage`, `static/squad_page.js`) shows
 page in place of the chat; `switchTo` returns to the chat, which stays under the page.
 The page reads `GET /squads/page` and re-reads on the `squads` frame, on a member's
 `activity` and `tick`. Its sections: the state line (Stopped, with Stop or Resume);
-Members (idle, working with the tool it runs, its call held, waiting for approval, or
-stopped; each links to its thread; finished temporary sessions are folded below,
-read-only); Tasks
+Members (each with the status and reason its sidebar row has; each links to its thread;
+finished temporary sessions are folded below, read-only); Tasks
 (columns by status, Waiting shown once there are tasks, Cancelled only when one exists;
 a task opens to its result and notes, newest last, and its form adds a note);
 Group chat (posts, the owner's post form, older posts 50 at a time); Settings (repo,
@@ -206,8 +205,12 @@ wipes a draft; a settings form resets only after its save succeeds. Opening anot
 squad blanks the page and disables its controls until that squad has been read
 (`clearPage`), so one squad's settings can't be saved onto the next. Posts and task text
 go through `setMarkdown`, which builds nodes and never uses `innerHTML`, so HTML shows
-as text. A `#N` in a post or task links to task N (`taskRefs`,
-`static/squad_page_pure.js`).
+as text.
+
+The sidebar and the page can't disagree about a status: both routes take it from
+`SessionStatuses.listing()`, and the page draws both from its one copy (`statusOf`).
+
+A `#N` in a post or task links to task N (`taskRefs`, `static/squad_page_pure.js`).
 
 In the group chat's message box, typing `@` offers the squad's sessions and `everyone`
 (`static/squad_mentions.js`), but not `owner`, which wakes nobody. The popup is the

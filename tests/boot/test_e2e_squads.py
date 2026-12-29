@@ -774,7 +774,7 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
     await page.locator("#sp-posts .task-ref", has_text="#1").first.click()
     await expect(dialog).to_contain_text("shipped")
     await expect(page.locator("#sp-members li", has_text="alpha")).to_contain_text(
-        "idle"
+        "Idle"
     )
 
 
@@ -904,7 +904,8 @@ async def test_a_member_reads_working_while_its_turn_runs_then_idle_with_no_relo
     await _crew(app)
     provider.route("Your role: leader", [text_turn("noted")] * 2)
     release = asyncio.Event()
-    provider.route("PING-HOLD", [text_turn("ok")], hold=release)
+    # It is reminded once that it has not answered.
+    provider.route("PING-HOLD", [text_turn("ok")] * 2, hold=release)
     page = await signed_in(browser, base_url)
     await _squad(page, "crew").locator(".squad-name").click()
     await expect(page.locator("#squadpage")).to_be_visible()
@@ -912,9 +913,9 @@ async def test_a_member_reads_working_while_its_turn_runs_then_idle_with_no_relo
     await page.locator("#sp-post").fill("@alpha PING-HOLD")
     await page.locator("#sp-post-form button").click()
     alpha = page.locator("#sp-members li", has_text="alpha")
-    await expect(alpha).to_contain_text("working")
+    await expect(alpha).to_contain_text("Working")
     release.set()
-    await expect(alpha).to_contain_text("idle")
+    await expect(alpha).to_contain_text("Idle")
 
 
 async def test_the_owner_sets_the_squads_repo_and_how_work_lands_on_its_page(

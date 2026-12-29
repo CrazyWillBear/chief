@@ -140,7 +140,7 @@ function renderBuffers(){
     if (li.classList.contains("squad")) delete headOf[li.dataset.squad];
     else delete rowOf[li.dataset.thread];
   });
-  placeRows(list, rows); renderFinished(); showTip();
+  placeRows(list, rows); renderFinished(); showTip(); paintMembers();
 }
 
 /* puts the rows in a list, touching it only when they changed */

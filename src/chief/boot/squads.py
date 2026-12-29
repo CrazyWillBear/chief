@@ -264,7 +264,7 @@ def build_squads(
     routes = [
         *build_squad_routes(service, model_aliases, approvals, carded_less),
         *build_squad_page_routes(
-            service, board, tasks, stops, core.manager, approvals, router
+            service, board, tasks, stops, core.manager, statuses, router
         ),
     ]
 

@@ -53,9 +53,10 @@ async def test_the_page_gives_one_squad_its_members_and_settings(
         }
         assert page["landing"] is None and page["limit"] is None
         assert (page["spent"], page["uncosted"], page["proxy"]) == (0, False, None)
+        idle = {"status": "idle", "reason": ""}
         assert page["members"] == [
-            {"thread": "web:lead", "name": "lead", "role": "leader", "state": "idle"},
-            {"thread": "web:a", "name": "a", "role": "member", "state": "idle"},
+            {"thread": "web:lead", "name": "lead", "role": "leader", **idle},
+            {"thread": "web:a", "name": "a", "role": "member", **idle},
         ]
         assert (page["tasks"], page["posts"], page["older"], page["finished"]) == (
             [],
@@ -63,6 +64,35 @@ async def test_the_page_gives_one_squad_its_members_and_settings(
             False,
             [],
         )
+
+
+async def test_the_page_gives_each_session_the_status_the_sidebar_shows(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    write = tool_turn("write_file", {"path": "x", "content": "hi"})
+    provider.route("PING", [write, text_turn("asked")])
+    provider.route("Your role:", [text_turn("ok")] * 10)
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        await made_squad(client)
+        seated = {"squad": "squad-1", "session": "b"}
+        assert (await client.post("/squads/add", json=seated)).status_code == 200
+        # a's card shows in its leader's chat, and b's last turn failed.
+        await app.dispatcher.handle(Message("web", SYSTEM, "web:a", "PING"))
+        await wakes_done(app)
+        await app.store.set_error("web:b", "error: proxy down")
+
+        said = {
+            member["thread"]: (member["status"], member["reason"])
+            for member in (await page_of(client))["members"]
+        }
+        errors = {"web:lead": None, "web:a": None, "web:b": "error: proxy down"}
+        assert said == await app.statuses.listing(errors)
+        assert said["web:lead"][0] == "needs_you"
+        assert said["web:b"] == ("error", "error: proxy down")
+        rows = (await client.get("/sessions")).json()
+        listed = {row["thread"]: (row["status"], row["reason"]) for row in rows}
+        assert {thread: listed[thread] for thread in said} == said
 
 
 async def test_the_page_reads_the_newest_posts_and_clamps_how_many(
@@ -163,7 +193,7 @@ async def test_a_post_left_unanswered_names_no_one_once_that_turn_ends(
         ]
         await at_call(provider, 4)
         members = (await page_of(client))["members"]
-        assert [member["state"] for member in members] == ["working"] * 2
+        assert [member["status"] for member in members] == ["working"] * 2
         assert await answering(client) == [[]]
         provider.gate.set()
         await asyncio.gather(*other)

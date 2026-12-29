@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
-from playwright.async_api import Browser, Locator, Page, expect
+from playwright.async_api import Browser, Locator, Page, Route, expect
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
@@ -184,6 +184,71 @@ async def test_a_stopped_squads_members_say_so_until_it_resumes(
         assert done.ok
         await _agrees_on(page, base_url, status)
         await _agrees_on(page, base_url, "idle", thread=BETA)  # its leader runs on
+
+
+async def test_the_squad_page_says_of_a_session_what_the_sidebar_says(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, ALPHA, BETA)
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await page.locator("#buflist li.squad .squad-name").click()
+    states = page.locator("#sp-members .sp-state")
+    sidebar = _chat(page, ALPHA).locator(".icon .sr")
+    session = await app.cleanup._manager.get_or_create(ALPHA, "web")
+
+    async def both_say(words: str) -> None:
+        await expect(sidebar).to_have_text(words)
+        # Read at once: the page may not trail the sidebar.
+        assert await states.all_text_contents() == ["Idle", words]
+
+    await expect(states).to_have_count(2)
+    await both_say("Idle")
+    # Each of these reaches the page as a status frame and nothing else.
+    await app.statuses.turn_stopped(ALPHA, "error: proxy down", True)
+    await both_say("Error: proxy down")
+    await app.statuses.turn_started(ALPHA)
+    await both_say("Idle")
+    await session.lock.acquire()
+    await both_say("Working")
+    session.lock.release()
+    await both_say("Idle")
+
+
+async def test_a_squad_read_held_across_a_status_push_does_not_undo_it(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, ALPHA, BETA)
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await page.locator("#buflist li.squad .squad-name").click()
+    state = page.locator("#sp-members .sp-state").nth(1)
+    await expect(state).to_have_text("Idle")
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await page.evaluate("sessionsLoad")
+    fetched, release = asyncio.Event(), asyncio.Event()
+    reads = 0
+
+    async def hold_the_first(route: Route) -> None:
+        nonlocal reads
+        reads += 1
+        answer = await route.fetch()
+        if reads == 1:  # this answer predates the error pushed below
+            fetched.set()
+            await release.wait()
+        await route.fulfill(response=answer)
+
+    await page.route("**/squads/page?*", hold_the_first)
+    await page.evaluate("void (window.read = refreshPage())")
+    await fetched.wait()
+    await app.statuses.turn_stopped(ALPHA, "error: proxy down", True)
+    await expect(state).to_have_text("Error: proxy down")
+    release.set()
+    await page.evaluate("window.read")
+    assert reads == 2
+    await expect(state).to_have_text("Error: proxy down")
 
 
 async def test_a_chat_waits_while_its_helper_runs(

@@ -14,14 +14,14 @@ from starlette.routing import Route
 
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
-from chief.approvals import ApprovalBroker
 from chief.peers.envelope import body_of
 from chief.peers.router import PeerRouter
 from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
+from chief.session_status import SessionStatuses
 from chief.squads.board import Board
-from chief.squads.report import roles, state_of
+from chief.squads.report import roles
 from chief.squads.roster import find
 from chief.squads.service import SquadService
 from chief.squads.spend_command import limit_command
@@ -43,7 +43,7 @@ def build_squad_page_routes(
     tasks: TaskBoard,
     stops: SquadStops,
     manager: SessionManager,
-    approvals: ApprovalBroker,
+    statuses: SessionStatuses,
     router: PeerRouter,
 ) -> list[Route]:
     """Build the squad page's read and the changes it makes.
@@ -53,8 +53,8 @@ def build_squad_page_routes(
         board: Reads each squad's group chat and posts the owner's words to it.
         tasks: Creates and changes each squad's tasks.
         stops: Stops, resumes and limits each squad's spend.
-        manager: Supplies each member's busy state, for its state on the page.
-        approvals: Supplies the cards each member has open, for its state.
+        manager: Supplies each session's last error, and the posts it has read.
+        statuses: Gives each session's status, as the sidebar shows it.
         router: Lists the paused pairs and resumes one.
 
     Returns:
@@ -68,6 +68,8 @@ def build_squad_page_routes(
         by_number = {task.number: task for task in found}
         inside = {squad.leader, *squad.members}
         working = await _answering(squad, rows, squads, manager)
+        errors = {row["thread"]: row["error"] for row in await manager.list_sessions()}
+        now = await statuses.listing({key: errors.get(key) for key in inside})
         return {
             "name": squad.name,
             "leader": squad.leader,
@@ -83,7 +85,8 @@ def build_squad_page_routes(
                     "thread": thread,
                     "name": short_name(thread),
                     "role": role,
-                    "state": state_of(squad, thread, manager, approvals),
+                    "status": now[thread][0],
+                    "reason": now[thread][1],
                 }
                 for thread, role in roles(squad)
             ],
