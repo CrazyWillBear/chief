@@ -17,11 +17,12 @@ function paintAnswering(li, names){
     names.length ? `${nameList(names)} ${are} working on an answer` : ""));
 }
 
-/* a post, or a note on a task: who wrote it, how long ago, and its text */
+/* a post, or a note on a task: who wrote it, how long ago, and its text. The owner is
+   told by the flag, as a session may be called "the owner" too */
 function postItem(p, numbers){
   const li = make("li", "post"), body = make("div", "md");
-  const age = agoAt(p.at, Date.now());
-  li.append(make("p", "meta", `${p.author}, ${age === "now" ? "just now" : age + " ago"}`), body);
+  const age = agoAt(p.at, Date.now()), author = p.owner ? "You" : p.author;
+  li.append(make("p", "meta", `${author}, ${age === "now" ? "just now" : age + " ago"}`), body);
   setMarkdown(body, p.text); linkTasks(body, numbers);  /* markdown renders no raw HTML */
   return li;
 }

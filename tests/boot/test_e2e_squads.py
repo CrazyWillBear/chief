@@ -762,7 +762,7 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
     )
     await expect(
         page.locator("#sp-posts li", has_text="PING-ALPHA").locator(".meta")
-    ).to_have_text("the owner, just now")
+    ).to_have_text("You, just now")
     await expect(page.locator('#sp-columns [data-status="done"]')).to_contain_text(
         "shipped"
     )

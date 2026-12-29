@@ -219,6 +219,33 @@ async def test_names_in_posts_stand_out_and_the_rest_is_plain_text(
     )
 
 
+async def test_the_owners_posts_say_you_and_a_sessions_say_its_name(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    # Made before chief kept these names for itself: its posts are not the owner's.
+    await _seed(app, "web:the owner", ALPHA, BETA)
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    await _squads(app).add_member(crew.id, "web:the owner", made=False)
+    said = [tool_turn("group_chat", {"text": "here"}), text_turn("done")]
+    provider.route("PING", said * 2)
+    provider.route("Your role:", [text_turn("ok")] * 6)
+    page = await signed_in(browser, base_url)
+    await _open_page(page)
+    writers = page.locator("#sp-posts .meta")
+
+    await page.locator("#sp-post").fill("hello all")
+    await page.locator("#sp-post-form button").click()
+    await expect(writers).to_have_text(["You, just now"])
+    for count, thread in enumerate((ALPHA, "web:the owner"), start=2):
+        await app.dispatcher.handle(Message("web", SYSTEM, thread, "PING"))
+        await expect(writers).to_have_count(count)
+    await expect(writers).to_have_text(
+        ["You, just now", "alpha, just now", "the owner, just now"]
+    )
+
+
 async def test_a_woken_session_shows_as_working_on_an_answer_until_it_posts(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:

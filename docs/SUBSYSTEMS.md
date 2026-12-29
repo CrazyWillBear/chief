@@ -214,7 +214,8 @@ message will wake (`wakeHint`), and names stand out in the posts. The page reads
 by its own copy of the rules in `squads/mentions.py` (`mentionRefs`,
 `static/squad_page_pure.js`); a test holds the two to the same answers.
 
-New posts show as they are made. A post says which of the sessions it woke are working
+New posts show as they are made. The owner's own say "You", by the post's `owner` flag;
+what the sessions read still says "the owner". A post says which of the sessions it woke are working
 on an answer (`paintAnswering`). The server decides that: a post's `answering` in
 `GET /squads/page` names the sessions it woke whose running turn has read it and that have
 not posted since, so a reload shows the same. An `activity` frame makes the page re-read
