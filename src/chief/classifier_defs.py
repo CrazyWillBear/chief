@@ -80,10 +80,10 @@ class ClassifierRegistry:
         """Parse every definition file in the directory.
 
         Returns:
-            The definitions, sorted by file name; files without frontmatter are
-            skipped.
+            The definitions, sorted by file name. A file that cannot be read or
+            parsed is skipped with a warning naming it; ``README.md`` is not read.
         """
-        return [d for f in sorted(self._root.glob("*.md")) if (d := _parse(f))]
+        return [d for f in _definition_files(self._root) if (d := _parse(f))]
 
     def get(self, name: str) -> ClassifierDef | None:
         """Look up a definition by name.
@@ -97,10 +97,22 @@ class ClassifierRegistry:
         return next((d for d in self.scan() if d.name == name), None)
 
 
+def _definition_files(root: Path) -> list[Path]:
+    """List the definition files in a directory, sorted, ``README.md`` left out."""
+    return [f for f in sorted(root.glob("*.md")) if f.name != "README.md"]
+
+
 def _parse(path: Path) -> ClassifierDef | None:
     try:
         meta, body = frontmatter.parse(path.read_text(), _LabelSafeLoader)
-    except frontmatter.FrontmatterError:
+        raw_labels = meta.get("labels")
+        # A bare string would load as one label per character, so refuse it.
+        if raw_labels is not None and not isinstance(raw_labels, list):
+            raise frontmatter.FrontmatterError("'labels' is not a list")
+    except (OSError, UnicodeDecodeError, frontmatter.FrontmatterError) as exc:
+        # One bad file must not take the rest with it; whoever needs this one
+        # finds no definition and fails closed.
+        logger.warning("classifier %s: skipped: %s", path, exc)
         return None
     labels = tuple(str(label) for label in (meta.get("labels") or ()))
     return ClassifierDef(
@@ -163,9 +175,7 @@ def validate(root: Path) -> list[str]:
     """
     # The done-check calls this, so a bogus definition fails it.
     problems: list[str] = []
-    for path in sorted(root.glob("*.md")):
-        if path.name == "README.md":
-            continue
+    for path in _definition_files(root):
         problems.extend(_validate_classifier(path))
     return problems
 

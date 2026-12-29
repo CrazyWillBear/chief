@@ -2,7 +2,7 @@
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -14,10 +14,13 @@ from chief.agent.compaction import Compactor
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import read_owner_file
+from chief.agent.session import Session
 from chief.agent.squad_link import STOPPED_TEXT, NoSquads, SquadLink
 from chief.agent.text_owner import TEXT_OWNER_RULE
+from chief.agent.turn_budget import BUDGET_STOP_TEXT
 from chief.budget import Budget
 from chief.home import code_dir
+from chief.hooks import HookRegistry, TurnContext
 from chief.hooks.pretool import CURRENT_TURN
 from chief.hooks.runner import (
     INSTRUCTIONS_INTRO,
@@ -31,6 +34,7 @@ from chief.persistence.models import PeerMessageRow
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     SESSION_INSTRUCTIONS_MAX_CHARS,
+    SETTINGS_FILE,
     session_dir,
 )
 from chief.persistence.store import MessageStore
@@ -39,6 +43,7 @@ from chief.provider.base import (
     DEFAULT_SAMPLING,
     Completion,
     Provider,
+    ProviderError,
     ProviderEvent,
     Sampling,
     ToolCall,
@@ -114,6 +119,7 @@ def make_manager(
     budget: Budget | None = None,
     squads: SquadLink | None = None,
     audience: Audience | None = None,
+    hooks: HookRegistry | None = None,
 ) -> SessionManager:
     manager = SessionManager(
         provider=provider,
@@ -131,6 +137,7 @@ def make_manager(
         compactor=compactor,
         budget=budget,
         audience=audience,
+        hooks=hooks,
     )
     if squads is not None:
         manager.set_squads(squads)
@@ -775,6 +782,155 @@ async def test_delete_and_clear_wipe_an_idle_thread(store: MessageStore) -> None
     assert await store.channel("cli:b") == "cli"
 
 
+@pytest.mark.parametrize("live", [True, False])
+@pytest.mark.parametrize("wipe", ["clear", "delete"])
+async def test_a_message_landing_mid_wipe_never_sees_the_wiped_history(
+    store: MessageStore, monkeypatch: pytest.MonkeyPatch, wipe: str, live: bool
+) -> None:
+    provider = FakeProvider([text_turn("two")])
+    manager = make_manager(provider, store)
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", [{"role": "user", "content": "my secret"}])
+    if live:
+        await manager.get_or_create("cli:t", "cli")
+    op = "clear" if wipe == "clear" else "delete_session"
+    real, entered, go = getattr(store, op), asyncio.Event(), asyncio.Event()
+
+    async def slow(thread_key: str) -> None:
+        entered.set()
+        await go.wait()
+        await real(thread_key)
+
+    async def land() -> None:
+        session = await manager.get_or_create("cli:t", "cli")
+        await session.run_turn("hello again", noop_delta, sender="owner")
+
+    monkeypatch.setattr(store, op, slow)
+    wiping = asyncio.create_task(getattr(manager, wipe)("cli:t"))
+    await entered.wait()
+    landing = asyncio.create_task(land())
+    # Time for a turn that does not wait for the wipe to run whole.
+    await asyncio.wait({landing}, timeout=0.2)
+    go.set()
+    assert await wiping
+    await landing
+    assert "my secret" not in str(provider.calls)
+
+
+async def test_a_session_fetched_before_a_clear_carries_on_as_a_new_one(
+    store: MessageStore,
+) -> None:
+    hooks = HookRegistry()
+
+    async def welcome(_turn: TurnContext) -> str:
+        return "WELCOME"
+
+    hooks.register_session_start("pkg", welcome)
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    manager = make_manager(provider, store, hooks=hooks)
+    session = await manager.get_or_create("cli:t", "cli")
+    await session.run_turn("my secret", noop_delta, sender="owner")
+    assert await manager.clear("cli:t")
+    await session.run_turn("hello again", noop_delta, sender="owner")
+    assert "my secret" not in str(provider.calls[-1])
+    assert "WELCOME" in str(provider.calls[-1])
+    # One session per thread: a second would load this one's turn half-written.
+    assert await manager.get_or_create("cli:t", "cli") is session
+
+
+async def queue_a_turn_behind_a_running_one(
+    session: Session, queued_body: Callable[[], Awaitable[None]]
+) -> tuple[asyncio.Event, list[asyncio.Task[None]]]:
+    """Hold a session's lock, then queue a turn behind it running ``queued_body``.
+
+    Returns:
+        The event that ends the running turn, and both turn tasks.
+    """
+    held, queued_now, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def running() -> None:
+        async with session.lock:
+            held.set()
+            await finish.wait()
+
+    async def queued() -> None:
+        queued_now.set()
+        async with session.lock:
+            await queued_body()
+
+    running_task = asyncio.create_task(running())
+    await held.wait()
+    queued_task = asyncio.create_task(queued())
+    await queued_now.wait()
+    return finish, [running_task, queued_task]
+
+
+async def test_a_clear_queued_behind_a_turn_is_refused_and_loads_others(
+    store: MessageStore,
+) -> None:
+    # A wipe that waited would hold _create_lock while the queued turn needs it.
+    manager = make_manager(FakeProvider([]), store)
+    session = await manager.get_or_create("cli:a", "cli")
+
+    async def load_another_thread() -> None:
+        await manager.get_or_create("cli:b", "cli")
+
+    finish, turns = await queue_a_turn_behind_a_running_one(
+        session, load_another_thread
+    )
+    finish.set()
+    clearing = asyncio.create_task(manager.clear("cli:a"))
+    async with asyncio.timeout(5):
+        assert not await clearing
+    await asyncio.gather(*turns)
+
+
+class SquadLock(NoSquads):
+    """A squad link whose delete holds one lock, as a squad tool's turn would need."""
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+
+    @contextlib.asynccontextmanager
+    async def deleting(self, thread_key: str) -> AsyncIterator[None]:
+        async with self.lock:
+            yield
+
+
+async def test_a_delete_queued_behind_a_squad_turn_is_refused_not_deadlocked(
+    store: MessageStore,
+) -> None:
+    # delete holds the squad lock; a wait for the queued turn would never end.
+    squads = SquadLock()
+    manager = make_manager(FakeProvider([]), store, squads=squads)
+    session = await manager.get_or_create("cli:a", "cli")
+
+    async def squad_tool() -> None:
+        async with squads.lock:
+            pass
+
+    finish, turns = await queue_a_turn_behind_a_running_one(session, squad_tool)
+    finish.set()
+    deleting = asyncio.create_task(manager.delete("cli:a"))
+    async with asyncio.timeout(5):
+        assert not await deleting
+    await asyncio.gather(*turns)
+
+
+async def test_a_clear_applies_hand_edited_model_effort_and_mcp_globs(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    await manager.set_model("cli:t", "cli", "opus")
+    (session_dir("cli:t") / SETTINGS_FILE).write_text(
+        "model: haiku\neffort: low\nmcp: {shown: [x]}\n"
+    )
+    assert await manager.clear("cli:t")
+    session = await manager.get_or_create("cli:t", "cli")
+    assert (session.model, session.effort) == ("haiku", "low")
+    assert manager.mcp.shown("cli:t") == ("x",)
+
+
 async def test_inject_refuses_a_lock_held_by_compact_or_wipe(
     store: MessageStore,
 ) -> None:
@@ -970,7 +1126,7 @@ async def test_deleting_a_session_removes_its_settings_directory(
 async def test_clear_keeps_the_session_directory_and_its_files(
     store: MessageStore,
 ) -> None:
-    from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+    from chief.persistence.session_files import SessionFiles
 
     manager = make_manager(FakeProvider([]), store)
     await manager.set_model("cli:t", "cli", "opus")
@@ -1410,6 +1566,101 @@ async def test_a_turns_calls_are_counted_once_each_in_the_monthly_budget(
     session = await manager.get_or_create("cli:t", "cli")
     await session.run_turn("hi", noop_delta, sender="owner")
     assert (await budget.status()).spent == 0.5
+
+
+async def test_a_failed_turns_spend_counts(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=10)
+    call = ToolCall(id="c1", name="look", arguments={})
+    provider = FakeProvider(
+        [
+            [Completion(text="", tool_calls=(call,), usage=Usage(cost=3.0))],
+            ProviderError("down"),
+        ]
+    )
+    manager = make_manager(provider, store, budget=budget)
+    session = await manager.get_or_create("cli:t", "cli")
+    with pytest.raises(ProviderError):
+        await session.run_turn("hi", noop_delta, sender="owner")
+    assert (await budget.status()).spent == 3.0
+
+
+async def compacting_manager(
+    provider: FakeProvider,
+    store: MessageStore,
+    budget: Budget,
+    squads: SquadLink | None = None,
+) -> SessionManager:
+    """A manager whose ``cli:t`` has a history already past the threshold."""
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", chat(10))
+    compactor = Compactor(provider, "m", FixedWindow(100), keep_recent=2)
+    return make_manager(
+        provider, store, compactor=compactor, budget=budget, squads=squads
+    )
+
+
+async def test_a_compactions_spend_counts(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=10)
+    provider = FakeProvider([costed("note", 2.0), text_turn("reply")])
+    manager = await compacting_manager(provider, store, budget)
+    session = await manager.get_or_create("cli:t", "cli")
+    await session.run_turn("hi", noop_delta, sender="owner")
+    assert len(provider.calls) == 2
+    assert (await budget.status()).spent == 2.0
+
+
+async def test_every_call_of_a_failed_compaction_counts(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=10)
+    over_cap = "x" * 40_000
+    provider = FakeProvider([costed(over_cap, 0.5), costed("", 0.25)])
+    manager = await compacting_manager(provider, store, budget)
+    assert (await manager.compact("cli:t")).status == "failed"
+    assert (await budget.status()).spent == 0.75
+
+
+async def test_a_compaction_that_spends_the_budget_ends_its_turn(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    budget = Budget(make_session_factory(engine), cap_usd=1)
+    provider = FakeProvider([costed("note", 1.5), text_turn("never reached")])
+    manager = await compacting_manager(provider, store, budget)
+    session = await manager.get_or_create("cli:t", "cli")
+    result = await session.run_turn("hi", noop_delta, sender="owner")
+    assert result.text == BUDGET_STOP_TEXT
+    assert result.notice is not None and "budget exhausted" in result.notice
+    assert len(provider.calls) == 1
+
+
+async def test_a_turns_compaction_is_charged_like_the_turns_other_calls(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    link = Charging()
+    budget = Budget(make_session_factory(engine), cap_usd=0.0)
+    provider = FakeProvider([costed("note", 0.5), costed("ok", 0.25)])
+    manager = await compacting_manager(provider, store, budget, link)
+    session = await manager.get_or_create("cli:t", "cli")
+    await _save_mail(store, "one")  # from cli:a
+    await session.run_outcome_turn(noop_delta, "system")
+    assert link.asked == [("cli:t", frozenset({"cli:a"}))] * 2
+    assert (await budget.squad_spend("1@site")).spent == 0.75
+
+
+async def test_a_forced_compaction_is_charged_like_a_typed_turn(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    link = Charging()
+    budget = Budget(make_session_factory(engine), cap_usd=0.0)
+    provider = FakeProvider([costed("note", 0.5)])
+    manager = await compacting_manager(provider, store, budget, link)
+    assert (await manager.compact("cli:t")).status == "compacted"
+    assert link.asked == [("cli:t", frozenset())]
+    assert (await budget.squad_spend("1@site")).spent == 0.5
 
 
 async def test_activity_fires_as_a_turn_starts_and_around_each_tool(

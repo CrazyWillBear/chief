@@ -17,9 +17,10 @@ from chief.adapters.base import Message
 from chief.approvals import Approval
 from chief.config import Config
 from chief.cron.service import CronService
-from chief.cron.timing import QuietHours, next_fire, parse_quiet_hours
+from chief.cron.timing import QuietHours, next_fire, parse_quiet_hours, utcnow
 from chief.cron.tools import register_cron_tools
 from chief.cron.updates import UPDATE_DESCRIPTION, ensure_update_schedule
+from chief.dispatch import Dispatcher
 from chief.owner import primary_target
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import ScheduleRow
@@ -27,6 +28,8 @@ from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
 from chief.tools.shell.service import ShellService
+from tests.fakes import FakeProvider, text_turn
+from tests.test_dispatch import FailingSend, make_manager
 
 
 def at(day: int, clock: str) -> datetime:
@@ -72,6 +75,9 @@ class Rig:
         self.cards: list[str] = []
         self.answer = Approval.ONCE
         self.failing: set[str] = set()  # threads whose wake raises
+        self.slow: dict[str, asyncio.Event] = {}  # threads whose wake waits
+        self.held: list[asyncio.Event] = []  # what the waiting wakes wait for
+        self.stopped: list[str] = []  # threads whose waiting wake was cancelled
         self.factory = make_session_factory(engine)
         self.store = MessageStore(self.factory)
         monkeypatch.setattr("chief.cron.service.utcnow", lambda: self.now)
@@ -88,6 +94,15 @@ class Rig:
         self.wakes.append(message)
         if message.thread_key in self.failing:
             raise RuntimeError("the turn failed")
+        if (finish := self.slow.get(message.thread_key)) is not None:
+            self.held.append(finish)
+            try:
+                await finish.wait()
+            except asyncio.CancelledError:
+                self.stopped.append(message.thread_key)
+                raise
+            finally:
+                self.held.remove(finish)
 
     async def _ask(
         self, context: ToolContext, question: Callable[[int], str]
@@ -96,11 +111,25 @@ class Rig:
         return self.answer
 
     async def tick(self, **later: float) -> list[str]:
-        """Move the clock on, run one tick, and return the threads it woke."""
+        """Move the clock on, run one tick, and return the threads it woke, sorted.
+
+        Returns once its runs have ended, except those that ``slow`` holds up.
+        """
         self.now += timedelta(**later)
         before = len(self.wakes)
         await self.service._tick()
-        return [message.thread_key for message in self.wakes[before:]]
+        async with asyncio.timeout(5):
+            while len(self.service._runs) > self._held_up():
+                await asyncio.sleep(0.001)
+        return sorted(message.thread_key for message in self.wakes[before:])
+
+    def _held_up(self) -> int:
+        """Count the runs in a held wake or queued for a thread behind one."""
+        locks = self.service._firing._threads.values()
+        queued = [turn for lock in locks for turn in lock._waiters or ()]
+        return sum(not finish.is_set() for finish in self.held) + sum(
+            not turn.done() for turn in queued
+        )
 
     async def add(self, thread: str = "cli:home", **fields: Any) -> int:
         row = {"description": "d", "spec": "@every 60", "wake_channel": "cli"}
@@ -158,6 +187,17 @@ async def test_fires_missed_while_asleep_or_down_are_not_made_up(rig: Rig) -> No
     # The daemon is down over one: the next boot starts counting from now.
     rig.now += timedelta(days=1)
     rig.boot()
+    assert await rig.tick() == []
+    assert await rig.tick(days=1) == ["cli:home"]
+
+
+async def test_a_new_schedule_never_inherits_a_deleted_ones_clock(rig: Rig) -> None:
+    rig.now = at(15, "08:00")
+    old = await rig.add(spec="0 0 1 1 *")
+    await rig.tick()
+    await rig.service.delete(old)
+    rig.now = at(15, "10:00")  # past today's 09:00
+    assert await rig.add(spec="0 9 * * *") == old  # sqlite reuses the id
     assert await rig.tick() == []
     assert await rig.tick(days=1) == ["cli:home"]
 
@@ -227,6 +267,140 @@ async def test_a_failing_schedule_costs_no_other_schedule(rig: Rig) -> None:
     assert "cli:good" in await rig.tick(minutes=1)
 
 
+async def test_a_reply_that_cannot_be_sent_does_not_rerun_the_turn(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = FakeProvider([text_turn("paid")] * 5)
+    dispatcher = Dispatcher(make_manager(provider, rig.store))
+    dispatcher.register(FailingSend())
+    rig.service = CronService(rig.factory, dispatcher.handle)
+    await rig.add(description="rent", spec="0 13 * * *")
+    await rig.tick(hours=1)
+    for _ in range(3):
+        await rig.tick(seconds=30)
+    assert len(provider.calls) == 1
+    [failure] = [r for r in caplog.records if r.name.startswith("chief.cron")]
+    assert failure.getMessage() == "schedule 1 run failed: rent"
+    assert failure.exc_info is not None and "send failed" in str(failure.exc_info[1])
+    await rig.tick(days=1)
+    assert len(provider.calls) == 2
+
+
+async def test_a_slow_schedule_delays_no_other_and_never_overlaps_itself(
+    rig: Rig,
+) -> None:
+    finish = rig.slow["cli:slow"] = asyncio.Event()
+    await rig.add("cli:slow")
+    await rig.add("cli:quick")
+    assert await rig.tick(minutes=1) == ["cli:quick", "cli:slow"]
+    assert await rig.tick(minutes=1) == ["cli:quick"]
+    assert await rig.tick(minutes=1) == ["cli:quick"]
+    finish.set()
+    await asyncio.gather(*rig.service._runs)
+    # One wake for the two it slept through.
+    assert await rig.tick() == ["cli:slow"]
+    assert await rig.tick() == []
+
+
+async def test_a_schedule_with_a_running_ones_reused_id_still_fires(rig: Rig) -> None:
+    rig.slow["cli:slow"] = asyncio.Event()
+    old = await rig.add("cli:slow")
+    await rig.tick(minutes=1)
+    await rig.service.delete(old)
+    assert await rig.add("cli:quick") == old
+    assert await rig.tick(minutes=1) == ["cli:quick"]
+    await rig.service.stop()
+    assert rig.stopped == ["cli:slow"]
+
+
+async def test_the_live_loop_notices_a_run_end_and_stops_running_turns(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("chief.cron.service.utcnow", utcnow)
+    finish = rig.slow["cli:slow"] = asyncio.Event()
+    rig.boot(poll_seconds=30.0)
+    await rig.add("cli:slow", spec="@every 0.01")
+    rig.service.start()
+
+    async def woken(times: int) -> None:
+        async with asyncio.timeout(5):
+            while len(rig.wakes) < times:
+                await asyncio.sleep(0.01)
+
+    await woken(1)
+    await asyncio.sleep(0.05)  # it is due again, and the loop has seen it run
+    rig.slow["cli:slow"] = asyncio.Event()  # the second run waits too
+    finish.set()
+    await woken(2)  # long before the next poll
+    await rig.service.stop()
+    assert rig.stopped == ["cli:slow"]
+    assert len(rig.wakes) == 2
+
+
+async def test_schedules_of_one_thread_take_turns(rig: Rig) -> None:
+    # A clear is refused mid-turn, so a fresh one must wait for the turn before.
+    finish = rig.slow["briefs"] = asyncio.Event()
+    clears: list[int] = []
+
+    async def clear(thread: str) -> bool:
+        clears.append(len(rig.wakes))
+        return True
+
+    rig.boot(clear_session=clear)
+    await rig.add("briefs")
+    await rig.add("briefs", fresh=True)
+    assert await rig.tick(minutes=1) == ["briefs"]
+    assert clears == []
+    finish.set()
+    await asyncio.gather(*rig.service._runs)
+    assert clears == [1]
+    assert len(rig.wakes) == 2
+
+
+@pytest.mark.parametrize("reused", [False, True], ids=["gone", "id-reused"])
+async def test_a_schedule_deleted_while_it_waits_its_turn_never_fires(
+    rig: Rig, reused: bool
+) -> None:
+    finish = rig.slow["briefs"] = asyncio.Event()
+    await rig.add("briefs", prompt="first")
+    waiting = await rig.add("briefs", prompt="deleted")
+    assert await rig.tick(minutes=1) == ["briefs"]
+    await rig.service.delete(waiting)
+    if reused:  # sqlite hands the id out again, to a schedule not due yet
+        assert await rig.add("briefs", prompt="new") == waiting
+    finish.set()
+    await asyncio.gather(*rig.service._runs)
+    assert [wake.text.splitlines()[1] for wake in rig.wakes] == ["first"]
+
+
+async def test_a_schedule_moved_while_it_waits_takes_its_turn_on_the_new_thread(
+    rig: Rig,
+) -> None:
+    await rig.store.ensure_session("web:errands", "web")
+    briefs = rig.slow["briefs"] = asyncio.Event()
+    errands = rig.slow["web:errands"] = asyncio.Event()
+    clears: list[str] = []
+
+    async def clear(thread: str) -> bool:
+        clears.append(thread)
+        return True
+
+    rig.boot(clear_session=clear)
+    await rig.add("briefs")
+    await rig.add("web:errands")
+    waiting = await rig.add("briefs", fresh=True)
+    assert await rig.tick(minutes=1) == ["briefs", "web:errands"]
+    await rig.service.retarget(waiting, "web:errands", "cli", "cli:home")
+    briefs.set()
+    assert await rig.tick() == []  # the new thread is mid-turn too
+    errands.set()
+    await asyncio.gather(*rig.service._runs)
+    assert clears == ["web:errands"]
+    assert [(w.thread_key, w.channel) for w in rig.wakes[2:]] == [
+        ("web:errands", "web")
+    ]
+
+
 async def test_the_loop_survives_a_failing_tick(rig: Rig) -> None:
     # A deployed db predating the `command` column raises on list_enabled; an
     # unguarded loop would die on the first tick and stop every schedule.
@@ -249,16 +423,24 @@ async def test_the_loop_survives_a_failing_tick(rig: Rig) -> None:
     await service.stop()
 
 
-@pytest.mark.parametrize("clears", [True, False], ids=["idle", "mid-turn"])
+@pytest.mark.parametrize(
+    "clears",
+    [True, False, RuntimeError("database is locked")],
+    ids=["idle", "mid-turn", "raising"],
+)
 async def test_a_fresh_schedule_clears_its_thread_before_waking_it(
-    rig: Rig, clears: bool
+    rig: Rig, caplog: pytest.LogCaptureFixture, clears: bool | Exception
 ) -> None:
-    # A refused clear still wakes: a brief on stale context beats none.
-    woken_before_clear: list[int] = []
+    # A refused or failed clear still wakes: a brief on stale context beats none.
+    cleared: list[str] = []
+    woken_before_clear: list[Message] = []
 
     async def clear(thread: str) -> bool:
         assert thread == "briefs"
-        woken_before_clear.append(len(rig.wakes))
+        woken_before_clear.extend(w for w in rig.wakes if w.thread_key == thread)
+        cleared.append(thread)
+        if isinstance(clears, Exception):
+            raise clears
         return clears
 
     rig.boot(clear_session=clear)
@@ -266,7 +448,11 @@ async def test_a_fresh_schedule_clears_its_thread_before_waking_it(
     await rig.add("plain")
     await rig.tick()
     assert await rig.tick(minutes=1) == ["briefs", "plain"]
-    assert woken_before_clear == [0]
+    assert (cleared, woken_before_clear) == (["briefs"], [])
+    if isinstance(clears, Exception):
+        [failure] = [r for r in caplog.records if r.levelname == "ERROR"]
+        assert failure.getMessage().startswith("schedule 1: clearing briefs failed")
+        assert failure.exc_info is not None and failure.exc_info[1] is clears
 
 
 async def test_the_tool_creates_lists_and_deletes(rig: Rig) -> None:
@@ -306,6 +492,10 @@ COMMAND = {"description": "d", "spec": "@every 60", "command": "ls"}
         ({**COMMAND, "spec": "@every 60\nyes / no\nnot a spec"}, "bad schedule spec"),
         ({**PROMPT, "spec": "@every soon"}, "bad schedule spec"),
         ({**PROMPT, "spec": "@every inf"}, "bad schedule spec"),
+        ({**PROMPT, "spec": "@every 0"}, "bad schedule spec"),
+        ({**PROMPT, "spec": "@every -5"}, "bad schedule spec"),
+        # Rounds to no time at all.
+        ({**PROMPT, "spec": "@every 0.0000001"}, "bad schedule spec"),
         ({**PROMPT, "spec": "61 9 * * *"}, "bad schedule spec"),
     ],
 )
@@ -321,9 +511,10 @@ async def test_the_tool_refuses_a_bad_create_before_any_card(
     assert await rig.store.channel("web:ghost") is None  # nor any orphan session
 
 
-async def test_the_service_itself_refuses_a_bad_spec(rig: Rig) -> None:
+@pytest.mark.parametrize("spec", ["not a spec", "@every 0", "@every -5"])
+async def test_the_service_itself_refuses_a_bad_spec(rig: Rig, spec: str) -> None:
     with pytest.raises(ValueError):
-        await rig.add(spec="not a spec")
+        await rig.add(spec=spec)
     assert await rig.service.list_enabled() == []
 
 

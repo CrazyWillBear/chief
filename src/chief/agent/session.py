@@ -199,7 +199,6 @@ class Session:
         self._tools = tools
         self._store = store
         self._system_prompt = system_prompt
-        self._messages = history
         self._lock = asyncio.Lock()
         self._semaphore = turn_semaphore
         self._member_slot = member_slot
@@ -221,22 +220,33 @@ class Session:
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
         self._on_activity = on_activity or (lambda: None)
+        # Set while a forced compaction holds the lock, so a message that queues
+        # behind it can be told why it waits.
+        self._compacting = False
+        self._inbox = Inbox(partial(store.unread_mail, thread_key))
+        # Closed approval cards' messages, appended when the lock next frees.
+        self._outcomes: list[dict[str, Any]] = []
+        self.restart(history)
+
+    def restart(self, history: list[dict[str, Any]]) -> None:
+        """Start the conversation over, forgetting what its turns so far taught.
+
+        The caller holds ``lock``, unless the session is new.
+
+        Args:
+            history: The transcript to go on from; extended in place.
+        """
+        self._messages = history
         self._session_started = False
         # The prompt the last turn ran under; a compaction request reuses it so
         # it shares the thread's cached prefix.
         self._last_system: str | None = None
-        # Set while a forced compaction holds the lock, so a message that queues
-        # behind it can be told why it waits.
-        self._compacting = False
         # Threshold compactions to skip after one failed (see _maybe_compact).
         self._compact_backoff = 0
         # Tokens sent besides the transcript (system prompt, tool specs, hook
         # context). Seeded from static text, then calibrated after each turn
         # against the provider's exact reported prompt size.
         self._overhead = self._static_overhead()
-        self._inbox = Inbox(partial(store.unread_mail, thread_key))
-        # Closed approval cards' messages, appended when the lock next frees.
-        self._outcomes: list[dict[str, Any]] = []
 
     @property
     def model(self) -> str:
@@ -571,7 +581,9 @@ class Session:
             if self._downgrade_model is None:
                 return await refuse_over_budget(self._commit, opening, status)
             model = self._downgrade_model
-        await self._maybe_compact(on_compact)
+        spend = SpendStop(status)
+        on_usage = self._on_usage(spend, woken_by)
+        await self._maybe_compact(on_usage, on_compact)
         turn = self._turn_context(user_text, sender, is_group)
         system = await self._assemble_system(turn)
         self._last_system = system
@@ -615,7 +627,6 @@ class Session:
         start = baseline - len(opening)
         if not opening or opening[0].get(INJECTED_KEY):
             start -= 1
-        spend = SpendStop(status)
 
         async def stop() -> bool:
             return spend.stop() or await self._stop_text() is not None
@@ -638,7 +649,7 @@ class Session:
                 on_interim=on_interim,
                 on_reasoning=on_reasoning,
                 stop=stop,
-                on_usage=self._on_usage(spend, woken_by),
+                on_usage=on_usage,
                 effort=self.effort,
                 undelivered=unstreamed(self._origin_channel),
                 text_owner=self._text_owner,
@@ -773,7 +784,7 @@ class Session:
         return prompt
 
     async def _maybe_compact(
-        self, on_compact: Callable[[], Awaitable[None]] | None = None
+        self, on_usage: OnUsage, on_compact: Callable[[], Awaitable[None]] | None
     ) -> None:
         """Fold old history into a note once the transcript outgrows the window."""
         if self._compactor is None:
@@ -791,6 +802,7 @@ class Session:
                 overhead=self._overhead,
                 thread=thread,
                 tools=self._tools.specs(),
+                on_usage=on_usage,
             )
         except CompactionError as error:
             # The history is untouched, so the turn runs on all of it. Retrying
@@ -876,6 +888,8 @@ class Session:
                 force=True,
                 focus=focus,
                 tools=self._tools.specs(),
+                # Outside a turn, so no mail woke it and no turn is there to stop.
+                on_usage=self._on_usage(SpendStop(None), frozenset()),
             )
         except CompactionError as error:
             logger.warning("compaction of %s failed: %s", self.thread_key, error)

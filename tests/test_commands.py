@@ -318,8 +318,25 @@ async def test_clear_wipes_transcript_and_resets_live_session(
     assert isinstance(reply, str) and "clear" in reply.lower()
     assert await store.load("cli:t") == []  # transcript gone, row kept
     assert await store.list_sessions()  # session row survives
-    # the live session is dropped so the next turn reloads empty history
-    assert await manager.get_or_create("cli:t", "cli") is not session
+    # the live session is emptied too, so the next turn starts on no history
+    assert await manager.get_or_create("cli:t", "cli") is session
+    assert session._messages == []
+
+
+async def test_clear_refused_mid_turn_says_so_and_keeps_history(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    factory = make_session_factory(engine)
+    commands, manager, *_ = make_commands(FakeProvider([]), store, factory)
+    await store.ensure_session("cli:t", "cli")
+    await store.append("cli:t", [{"role": "user", "content": "hi"}])
+    session = await manager.get_or_create("cli:t", "cli")
+
+    async with session.lock:  # a turn holds the session
+        reply = await commands.run(msg("/clear"))
+
+    assert isinstance(reply, str) and "cleared" not in reply
+    assert await store.load("cli:t") != []
 
 
 async def test_prune_deletes_web_scratch_buffers_only(

@@ -181,7 +181,8 @@ class CommandSet:
 
     async def _clear(self, args: str, message: Message) -> str:
         """Wipe THIS thread's transcript and reset its live session."""
-        await self._manager.clear(message.thread_key)
+        if not await self._manager.clear(message.thread_key):
+            return "a turn is still running here; /clear again once it finishes"
         return "cleared this thread's history"
 
     async def _prune(self, args: str, message: Message) -> str:

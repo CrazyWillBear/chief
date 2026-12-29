@@ -42,9 +42,10 @@ Non-owner output rule (PRD #308): a turn in a thread whose surface reaches a
 non-owner (``audience`` says no) is *quiet* — no deltas, final text, notice,
 error or command reply reaches that adapter, whoever triggered the turn (a
 peer, monitor, cron, or the owner typing from the web); its notice goes to the
-owner's surfaces instead (``set_owner_notice``). The hub frames still
-fire, so the cockpit (always the owner) sees the turn. And only an owner's
-message ever answers an approval card.
+owner's surfaces instead (``set_owner_notice``), except a compaction notice,
+which only the cockpit tap gets. The hub frames still fire, so the cockpit
+(always the owner) sees the turn. And only an owner's message ever answers an
+approval card.
 
 On the owner's own iMessage threads the model's words are not sent either: only
 its ``text_owner`` calls reach the phone. Their frames say ``unsent``. What chief
@@ -60,7 +61,12 @@ from typing import Any, Protocol
 from chief.adapters.base import OWNER, SYSTEM, TURN_SENDERS, Adapter, Message, Requeue
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
-from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
+from chief.agent.restart_gate import (
+    NullTicket,
+    RestartAfter,
+    RestartBoundary,
+    TurnTicket,
+)
 from chief.agent.session import Session
 from chief.agent.text_owner import only_text_owner
 from chief.approvals import ApprovalBroker
@@ -452,8 +458,9 @@ class Dispatcher:
         """Run one turn for an inbound message and send the reply back.
 
         A ``restart`` call asks for the exec mid-turn; the execv fires here,
-        after the reply is sent, so it's never lost. Every outcome but a cancel
-        (the daemon going down) ends the message's in-flight record.
+        after the reply is sent, so it's never lost, or once the turn or its send
+        has failed. Every outcome but a cancel (the daemon going down) ends the
+        message's in-flight record.
 
         Args:
             message: The inbound message.
@@ -464,13 +471,12 @@ class Dispatcher:
                 iMessage FIFO, at enqueue); otherwise it is recorded here.
         """
         ticket = ticket or self.track(message)
-        try:
-            await self._route(message, ticket)
-        except Exception:
-            ticket.done()
-            raise
-        if fire_restart and self._restart is not None:
-            await self._restart.fire_if_requested()
+        async with RestartAfter(self._restart if fire_restart else None):
+            try:
+                await self._route(message, ticket)
+            except Exception:
+                ticket.done()
+                raise
 
     async def deliver_outcome(
         self, channel: str, thread_key: str, pair: list[dict[str, Any]]
@@ -599,13 +605,14 @@ class Dispatcher:
         resume: bool = False,
     ) -> None:
         """Run the turn an outcome or mail is owed, then any restart it left due."""
-        ran = await self._ended(
-            _Queued(message, ticket), outcome=True, resume=resume, session=session
-        )
-        # With nothing left to run, another turn took it and may still be sending
-        # its reply; that turn fires the restart once the reply is out.
-        if ran and self._restart is not None:
-            await self._restart.fire_if_requested()
+        async with RestartAfter(self._restart) as restart:
+            ran = await self._ended(
+                _Queued(message, ticket), outcome=True, resume=resume, session=session
+            )
+            # With nothing left to run, another turn took it and may still be sending
+            # its reply; that turn fires the restart once the reply is out.
+            if not ran:
+                restart.skip()
 
     async def replay(self, message: Message, ticket: TurnTicket) -> None:
         """Run a message a death killed (see ``chief.restart.resume``).
@@ -625,15 +632,14 @@ class Dispatcher:
             )
             ticket.done()
             return
-        if message.sender != OWNER and not message.text:
-            # A recorded outcome or mail wake: what it is about is stored (or
-            # never was) and the turn it owes never ran; nothing else is ever
-            # recorded with no text.
-            await self._ended(_Queued(message, ticket), outcome=True, resume=True)
-        elif (queued := await self._command(message, ticket)) is not None:
-            await self._ended(queued)
-        if self._restart is not None:
-            await self._restart.fire_if_requested()
+        async with RestartAfter(self._restart):
+            if message.sender != OWNER and not message.text:
+                # A recorded outcome or mail wake: what it is about is stored (or
+                # never was) and the turn it owes never ran; nothing else is ever
+                # recorded with no text.
+                await self._ended(_Queued(message, ticket), outcome=True, resume=True)
+            elif (queued := await self._command(message, ticket)) is not None:
+                await self._ended(queued)
 
     async def _route(self, message: Message, ticket: TurnTicket) -> None:
         if self.resolve_approval(message):
@@ -822,7 +828,12 @@ class Dispatcher:
                 self.tapped(tk, frame)
 
         async def on_compact() -> None:
-            await adapter.send(tk, COMPACT_NOTICE)
+            # The owner is typing in the cockpit when this fires, so a quiet
+            # thread's notice goes there alone, never to the owner's phone.
+            if quiet:
+                self._tap_notice(tk, COMPACT_NOTICE)
+            else:
+                await adapter.send(tk, COMPACT_NOTICE)
 
         async def on_reasoning(text: str) -> None:
             # Web turns too: the WebAdapter only carries reply text.
@@ -885,15 +896,16 @@ class Dispatcher:
         if result is None:  # an earlier turn already took the outcomes or mail
             return False
         await self._stopped(tk, result.text, False)
-        if not quiet:
-            if speaks or result.from_host:
-                await adapter.send(tk, result.text)
-            if result.notice:
-                await adapter.send(tk, result.notice)
-        elif result.notice and self._owner_notice is not None:
-            # Every notice is the owner's, and a quiet thread can't carry it.
-            await self._owner_notice(f"thread {tk}: {result.notice}")
+        if not quiet and (speaks or result.from_host):
+            await adapter.send(tk, result.text)
         self._turn_end(message, result.text, unsent and not result.from_host)
+        if result.notice and not quiet:
+            await adapter.send(tk, result.notice)
+        elif result.notice:
+            # Every notice is the owner's, and a quiet thread can't carry it.
+            if self._owner_notice is not None:
+                await self._owner_notice(f"thread {tk}: {result.notice}")
+            self._tap_notice(tk, result.notice)
         return True
 
     async def _stopped(self, thread_key: str, text: str, failed: bool) -> None:
@@ -911,6 +923,10 @@ class Dispatcher:
         if not quiet:
             await adapter.send(message.thread_key, text)
         self._turn_end(message, text)
+
+    def _tap_notice(self, thread_key: str, text: str) -> None:
+        """Show a notice to the cockpit when its owner has the thread open."""
+        self.tapped(thread_key, {"type": "final", "thread": thread_key, "text": text})
 
     def _inbound(self, message: Message) -> None:
         tk = message.thread_key

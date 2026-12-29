@@ -124,9 +124,11 @@ cockpit can watch a thread it isn't tapped into. The `WebAdapter` is now only th
 
 ### System wakes
 
-`MonitorService._fire` and `CronService._fire` construct
+`MonitorService._fire` and `Firing.run` (`cron/firing.py`) construct
 `Message(sender="system", ...)` and call `dispatcher.handle` directly. No channel
-ingress, no bus publish (§3).
+ingress, no bus publish (§3). Each due schedule runs as its own task, so a slow one
+delays only itself and others that wake the same thread. A failed run, or a reply
+that cannot be sent, is logged and never retried.
 
 ## 3. The bus — `bus.py`
 
@@ -154,7 +156,8 @@ additionally early-returns on `sender == "owner"` to avoid double-waking.
    a command.
 4. Owner → `_publish`.
 5. `_run_turn`.
-6. `fire_restart and restart` → `fire_if_requested()`, after the reply is sent.
+6. `fire_restart and restart` → `fire_if_requested()`, after the reply is sent,
+   or once the turn or its send has failed (a cancel never fires it).
    iMessage passes `fire_restart=False` and fires in its own worker instead.
 
 `Dispatcher.deliver_outcome` is how a parked approval's outcome reaches its

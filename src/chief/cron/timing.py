@@ -36,9 +36,15 @@ def next_fire(spec: str, after: datetime, quiet: QuietHours | None) -> datetime:
 
     Returns:
         The next fire time.
+
+    Raises:
+        ValueError: If an ``@every`` interval is not positive.
     """
     if spec.startswith("@every "):
-        fire = after + timedelta(seconds=float(spec.removeprefix("@every ")))
+        interval = timedelta(seconds=float(spec.removeprefix("@every ")))
+        if interval <= timedelta():
+            raise ValueError("an @every interval must be positive")
+        fire = after + interval
     else:
         fire = croniter(spec, after).get_next(datetime)
     return defer_quiet(fire, quiet)
@@ -51,7 +57,7 @@ def validate_spec(spec: str) -> None:
         spec: A 5-field cron spec or ``@every <seconds>``.
 
     Raises:
-        ValueError: If the spec cannot be parsed.
+        ValueError: If the spec cannot be parsed or its interval is not positive.
     """
     # Creation is the only place a spec is checked before it reaches the loop,
     # so an unparsable one persisted here would raise on every tick forever.

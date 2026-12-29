@@ -195,6 +195,26 @@ async def test_an_old_allow_deny_judge_file_cards_every_call(tmp_path: Path) -> 
     assert provider.calls == []
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        b"\xff\xfe\x80",
+        b"---\nname: tool-approval\ndescription: 2026-13-01\n---\nb\n",
+    ],
+    ids=["not-utf8", "bad-date"],
+)
+async def test_an_unreadable_judge_file_cards_the_call(
+    tmp_path: Path, bad: bytes
+) -> None:
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "tool-approval.md").write_bytes(bad)
+    registry, provider = wire(tmp_path, [], classifiers=broken)
+    await command(registry, "auto-mode", "on", "web:z")
+    assert await decide(registry, "web:a", []) == FAILED
+    assert provider.calls == []
+
+
 async def test_judge_uses_the_approval_model_role(tmp_path: Path) -> None:
     registry, provider = wire(tmp_path, ["NONE"])
     await command(registry, "auto-mode", "on", "web:z")

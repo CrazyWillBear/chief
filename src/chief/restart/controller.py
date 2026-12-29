@@ -24,11 +24,12 @@ class RestartController:
     for it would be lost (the daemon reboots amnesiac and re-asks in a loop),
     and any *other* turn running concurrently would be killed uncommitted too.
     Instead the ``restart`` tool calls ``request`` mid-turn; the session brackets
-    every turn with ``enter_turn`` / ``leave_turn`` and calls
-    ``fire_if_requested`` after it commits. On a pending restart, new turns are
-    held at ``enter_turn`` and the restart waits for the active turns to drain
-    (bounded by a timeout) before exec'ing, so their transcripts reach disk
-    first.
+    every turn with ``enter_turn`` / ``leave_turn``, and whoever ran the turn
+    calls ``fire_if_requested`` once it is over (see
+    :class:`~chief.agent.restart_gate.RestartAfter`). On a pending restart, new
+    turns are held at ``enter_turn`` and the restart waits for the active turns
+    to drain (bounded by a timeout) before exec'ing, so their transcripts reach
+    disk first.
     """
 
     def __init__(
@@ -101,10 +102,15 @@ class RestartController:
 
         Never returns when it restarts (``os.execv``). The drain is bounded: a
         turn that outlasts the timeout is left behind rather than blocking
-        forever.
+        forever. A request fires once; if the exec fails, its error is raised
+        and new turns are admitted again.
         """
         if not self._requested:
             return
+        if sys.exception() is not None:
+            # Logged before the drain: another turn's exec, or a cancel, can end
+            # this one there, before whoever catches the error can log it.
+            logger.exception("the turn failed; restarting anyway")
         try:
             await asyncio.wait_for(self._idle.wait(), self._drain_timeout)
         except TimeoutError:
@@ -113,6 +119,16 @@ class RestartController:
                 self._drain_timeout,
                 self._active,
             )
+        if not self._requested:
+            return  # another turn fired it while this one waited
+        self._requested = False
+        try:
+            self._exec()
+        finally:
+            self._admitting.set()  # only reached when the exec did not happen
+
+    def _exec(self) -> None:
+        """Run the hooks, write the notice, then restart."""
         for hook in self._pre_restart:
             try:
                 hook()

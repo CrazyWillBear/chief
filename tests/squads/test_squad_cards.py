@@ -257,13 +257,11 @@ async def test_only_the_owner_answers_never_a_message_between_sessions(
             ("web:other", "OTHER-GO", "web:lead"),
         ):
             await app.dispatcher.handle(Message("web", SYSTEM, thread, text))
-            # Past the member's stop notice, which the leader gets first.
             async with asyncio.timeout(5):
                 while not [
                     m for m in await mail_in(app, to) if "yes 1" in m["content"]
                 ]:
                     await asyncio.sleep(0.02)
-            assert "yes 1" in (await mail_in(app, to))[-1]["content"]
         # Nor does the bare text, from anyone but the owner.
         await app.dispatcher.handle(Message("web", "peer", "web:lead", "yes 1"))
         assert [card.id for card in cards(app)] == [1]

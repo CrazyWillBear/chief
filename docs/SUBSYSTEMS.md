@@ -117,7 +117,9 @@ whose surface reaches a non-owner asks first (`send_guard`).
 Deletion is guarded twice: the route rejects anything not prefixed `web:` and
 rejects `web:main` outright (400), then `manager.delete()` returns `False` if the
 thread is mid-turn, surfacing as **409**. `_wipe` holds the session lock across
-the store write to close a delete/clear TOCTOU, and is the single guard shared by
+the store write to close a delete/clear TOCTOU, creates no session meanwhile, and
+empties the live one in place, so a message that lands mid-wipe starts on an empty
+history. It is the single guard shared by
 the `session` tool, `/prune`, and the web console. A squad's leader is refused with
 **409** too, while the squad has members (see [Squads](#squads--srcchiefsquads)).
 
@@ -458,7 +460,9 @@ there is no agent-facing tool.** Core services call one by name.
 Monitors are the canonical consumer.
 
 `ClassifierDef` is a frozen dataclass: `name`, `description`, `labels`, `prompt`,
-`model | None`, `scores`, `checks`.
+`model | None`, `scores`, `checks`. A file that cannot be read or parsed (a non-list
+`labels` included) is skipped with a warning naming it; asking for it by name then
+finds nothing, so the screen and auto mode fail closed.
 
 ### The YES/NO YAML trap
 
@@ -881,8 +885,10 @@ member, from `chief` or from the owner opened, so its ordinary chat is not charg
 stop notice and a finished member's result carry their squad's key
 (`peer_messages.squad_key`), so the turn they open is charged too, unless that squad is
 gone. A subagent of a member is charged to its squad, but a leader's subagents are not.
-Spend is keyed by the squad's id and creation time, so a squad deleted and made again
-starts from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call
+A compaction's calls are charged like the turn's it runs in; `/compact` and idle
+compaction like a typed turn's, so a member's count and a leader's do not. Spend is
+keyed by the squad's id and creation time, so a squad deleted and made again starts
+from zero. `Budget.squad_spend` totals it and flags `uncosted` when a call
 reported no cost (an OAuth-proxy backend, say). `/squad list` shows `spent $X.XX`
 against its limit or `no limit`. `/squad limit <squad> <usd|off>` is owner-only: the
 leader agent cannot set or clear it. A limit the spend already reaches holds the squad

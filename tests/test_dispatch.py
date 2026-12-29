@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -12,9 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import Adapter, Message
 from chief.agent.compaction import Compactor
 from chief.agent.manager import SessionManager
+from chief.agent.restart_gate import NullTicket
 from chief.agent.squad_link import NoSquads
 from chief.approval_tools import outcome_pair
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
+from chief.budget import Budget
 from chief.bus import Event, EventBus
 from chief.dispatch import COMPACT_NOTICE, Dispatcher
 from chief.gate_outcomes import Outcome
@@ -28,13 +32,14 @@ from chief.provider.base import (
     ReasoningDelta,
     ToolCall,
     ToolSpec,
+    Usage,
 )
 from chief.restart.controller import RestartController
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
-from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
+from tests.fakes import CapturingAdapter, FakeProvider, Turn, text_turn, tool_turn
 from tests.restart.test_inflight import boot
 
 
@@ -54,7 +59,9 @@ class RecordingAdapter(Adapter):
         self.sent.append((thread_key, text))
 
 
-def make_manager(provider: FakeProvider, store: MessageStore) -> SessionManager:
+def make_manager(
+    provider: FakeProvider, store: MessageStore, budget: Budget | None = None
+) -> SessionManager:
     return SessionManager(
         provider=provider,
         tools_factory=lambda thread, channel: ToolRegistry(),
@@ -62,6 +69,31 @@ def make_manager(provider: FakeProvider, store: MessageStore) -> SessionManager:
         default_model="m",
         system_prompt="s",
         max_concurrent=4,
+        budget=budget,
+    )
+
+
+def make_restarting_manager(
+    controller: RestartController, store: MessageStore, *turns: Turn
+) -> SessionManager:
+    """A manager whose first turn calls ``restart``; ``turns`` script the rest."""
+    registry = ToolRegistry()
+
+    async def fake_restart() -> str:
+        controller.request()
+        return "restarting"
+
+    registry.register(
+        Tool(ToolSpec(name="restart", description="", parameters={}), fake_restart)
+    )
+    return SessionManager(
+        provider=FakeProvider([tool_turn("restart", {}), *turns]),
+        tools_factory=lambda thread, channel: registry,
+        store=store,
+        default_model="m",
+        system_prompt="s",
+        max_concurrent=4,
+        restart_gate=controller,
     )
 
 
@@ -144,26 +176,10 @@ async def test_restart_turn_fires_restart_after_reply_sent(
     fired: list[list[tuple[str, str]]] = []
     controller = RestartController(lambda: fired.append(list(adapter.sent)))
 
-    registry = ToolRegistry()
-
-    async def fake_restart() -> str:
-        controller.request()
-        return "restarting"
-
-    registry.register(
-        Tool(ToolSpec(name="restart", description="", parameters={}), fake_restart)
+    dispatcher = Dispatcher(
+        make_restarting_manager(controller, store, text_turn("done")),
+        restart=controller,
     )
-    provider = FakeProvider([tool_turn("restart", {}), text_turn("done")])
-    manager = SessionManager(
-        provider=provider,
-        tools_factory=lambda thread, channel: registry,
-        store=store,
-        default_model="m",
-        system_prompt="s",
-        max_concurrent=4,
-        restart_gate=controller,
-    )
-    dispatcher = Dispatcher(manager, restart=controller)
     dispatcher.register(adapter)
 
     await dispatcher.handle(owner_message("restart please"))
@@ -403,6 +419,15 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
     class Phone(RecordingAdapter):
         name = "imessage"
 
+    adapters = {"cli": RecordingAdapter, "imessage": Phone, "web": _WebAdapter}
+    owner_notes: list[str] = []
+    hub = ObserverHub()
+    cockpit = hub.listen("+1999")
+    web_cockpit = hub.listen("web:a")
+
+    async def notify_owner(text: str) -> None:
+        owner_notes.append(text)
+
     async def run(sender: str, thread: str, channel: str = "cli") -> list[str]:
         script = [text_turn("note"), text_turn("reply"), text_turn("dropped")]
         provider = FakeProvider(script)
@@ -417,8 +442,11 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
         )
         await store.ensure_session(thread, channel)
         await store.append(thread, chat(10))
-        dispatcher = Dispatcher(manager)
-        adapter = Phone() if channel == "imessage" else RecordingAdapter()
+        dispatcher = Dispatcher(
+            manager, hub=hub, audience=lambda _channel, key: key != "+1999"
+        )
+        dispatcher.set_owner_notice(notify_owner)
+        adapter = adapters[channel]()
         dispatcher.register(adapter)
         await dispatcher.handle(
             Message(channel=channel, sender=sender, thread_key=thread, text="hi")
@@ -429,6 +457,42 @@ async def test_only_the_owner_is_told_a_compaction_is_running(
     assert COMPACT_NOTICE not in await run("system", "cli:b")
     # Chief's own notice, so it goes out where only text_owner texts the owner.
     assert await run("owner", "+1555", "imessage") == [COMPACT_NOTICE]
+    # A stranger's thread reaches someone else: the owner's phone is not told.
+    assert await run("owner", "+1999", "imessage") == []
+    assert owner_notes == []
+    # Only the open cockpit thread shows the notice, once, where its owner sees it.
+    notices = [f for f in _drain(cockpit) if f.get("text") == COMPACT_NOTICE]
+    assert notices == [{"type": "final", "thread": "+1999", "text": COMPACT_NOTICE}]
+    # The web thread reaches only the owner, so its own adapter carries the notice
+    # once, and the cockpit gets no copy of it.
+    assert (await run("owner", "web:a", "web")).count(COMPACT_NOTICE) == 1
+    assert owner_notes == []
+    assert not any(f.get("text") == COMPACT_NOTICE for f in _drain(web_cockpit))
+
+
+async def test_a_quiet_threads_budget_notice_follows_its_reply_in_the_cockpit(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    hub = ObserverHub()
+    cockpit = hub.listen("+1999")
+    budget = Budget(make_session_factory(engine), cap_usd=1.0)
+    provider = FakeProvider([[Completion(text="pricey", usage=Usage(cost=0.9))]])
+    notify_owner = AsyncMock()
+    dispatcher = Dispatcher(
+        make_manager(provider, store, budget),
+        hub=hub,
+        audience=lambda _channel, key: key != "+1999",
+    )
+    dispatcher.set_owner_notice(notify_owner)
+    dispatcher.register(RecordingAdapter())
+    await dispatcher.handle(
+        Message(channel="cli", sender="owner", thread_key="+1999", text="hi")
+    )
+    finals = [f["text"] for f in _drain(cockpit) if f["type"] == "final"]
+    assert len(finals) == 2
+    assert finals[0] == "pricey"
+    assert finals[1].startswith("[budget warn")
+    notify_owner.assert_awaited_once_with(f"thread +1999: {finals[1]}")
 
 
 class _Exec(BaseException):
@@ -499,25 +563,10 @@ async def test_a_restart_requested_during_an_outcome_turn_fires(
 ) -> None:
     fired: list[bool] = []
     controller = RestartController(lambda: fired.append(True))
-    registry = ToolRegistry()
-
-    async def fake_restart() -> str:
-        controller.request()
-        return "restarting"
-
-    registry.register(
-        Tool(ToolSpec(name="restart", description="", parameters={}), fake_restart)
+    dispatcher = Dispatcher(
+        make_restarting_manager(controller, store, text_turn("done")),
+        restart=controller,
     )
-    manager = SessionManager(
-        provider=FakeProvider([tool_turn("restart", {}), text_turn("done")]),
-        tools_factory=lambda thread, channel: registry,
-        store=store,
-        default_model="m",
-        system_prompt="s",
-        max_concurrent=4,
-        restart_gate=controller,
-    )
-    dispatcher = Dispatcher(manager, restart=controller)
     dispatcher.register(RecordingAdapter())
 
     await dispatcher.deliver_outcome("cli", "cli:t", _outcome())
@@ -560,9 +609,99 @@ async def test_a_finished_outcome_leaves_no_record(
     assert InflightLog(tmp_path).take_interrupted() == []
 
 
-class _FailingSend(RecordingAdapter):
+class FailingSend(RecordingAdapter):
     async def send(self, thread_key: str, text: str) -> None:
         raise RuntimeError("send failed")
+
+
+class HangingSend(RecordingAdapter):
+    def __init__(self) -> None:
+        super().__init__()
+        self.sending = asyncio.Event()
+
+    async def send(self, thread_key: str, text: str) -> None:
+        self.sending.set()
+        await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        lambda d: d.handle(owner_message("update", sender="system")),
+        lambda d: d.deliver_outcome("cli", "cli:t", _outcome()),
+        lambda d: d.replay(owner_message("update"), NullTicket()),
+    ],
+    ids=["handle", "owed", "replay"],
+)
+async def test_a_failed_send_still_fires_the_pending_restart_once(
+    store: MessageStore,
+    caplog: pytest.LogCaptureFixture,
+    run: Callable[[Dispatcher], Awaitable[None]],
+) -> None:
+    logged_at_exec: list[bool] = []
+    controller = RestartController(
+        lambda: logged_at_exec.append("send failed" in caplog.text)
+    )
+    dispatcher = Dispatcher(
+        make_restarting_manager(
+            controller, store, text_turn("restarting"), text_turn("hello")
+        ),
+        restart=controller,
+    )
+    dispatcher.register(FailingSend())
+    other = CapturingAdapter("other")
+    dispatcher.register(other)
+
+    with pytest.raises(RuntimeError, match="send failed"):
+        await run(dispatcher)
+    # The exec ends the process, so no caller could log the error after it.
+    assert logged_at_exec == [True]
+
+    await asyncio.wait_for(
+        dispatcher.handle(Message("other", "owner", "other:x", "hi")), 3
+    )
+    assert other.sent == [("other:x", "hello")]
+    assert len(logged_at_exec) == 1
+
+
+async def test_a_cancelled_turn_leaves_its_restart_unfired(
+    store: MessageStore,
+) -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    dispatcher = Dispatcher(
+        make_restarting_manager(controller, store, text_turn("restarting")),
+        restart=controller,
+    )
+    adapter = HangingSend()
+    dispatcher.register(adapter)
+    turn = asyncio.create_task(dispatcher.handle(owner_message("update")))
+    await asyncio.wait_for(adapter.sending.wait(), 3)
+
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+
+    assert fired == []
+
+
+async def test_a_failed_turn_leaves_the_restart_to_a_caller_that_fires_it(
+    store: MessageStore,
+) -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    dispatcher = Dispatcher(
+        make_restarting_manager(controller, store, text_turn("restarting")),
+        restart=controller,
+    )
+    dispatcher.register(FailingSend())
+
+    with pytest.raises(RuntimeError, match="send failed"):
+        await dispatcher.handle(owner_message("update"), fire_restart=False)
+    assert fired == []
+
+    await controller.fire_if_requested()  # still pending
+    assert fired == [True]
 
 
 async def test_a_failed_outcome_turn_ends_its_record(
@@ -571,7 +710,7 @@ async def test_a_failed_outcome_turn_ends_its_record(
     dispatcher, _ = make_inflight_dispatcher(
         FakeProvider([text_turn("noted")]), store, InflightLog(tmp_path)
     )
-    dispatcher.register(_FailingSend())
+    dispatcher.register(FailingSend())
 
     with pytest.raises(RuntimeError, match="send failed"):
         await dispatcher.deliver_outcome("cli", "cli:t", _outcome())
@@ -592,7 +731,7 @@ async def test_a_failed_replayed_outcome_ends_its_record(
     dispatcher, _ = make_inflight_dispatcher(
         FakeProvider([text_turn("noted")]), store, reboot
     )
-    dispatcher.register(_FailingSend())
+    dispatcher.register(FailingSend())
     await asyncio.gather(*await boot(dispatcher, reboot))  # resume logs the error
 
     assert json.loads((tmp_path / INFLIGHT_FILE).read_text()) == {}

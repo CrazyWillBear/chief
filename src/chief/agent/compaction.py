@@ -38,6 +38,7 @@ from chief.agent.compaction_keep import (
     trim_messages,
 )
 from chief.agent.compaction_note import instruction, write_note
+from chief.agent.loop import OnUsage
 from chief.home import code_dir
 from chief.provider.base import Provider, ToolSpec, for_model
 from chief.provider.images import IMAGE_TOKENS, image_count
@@ -178,6 +179,7 @@ class Compactor:
         thread: tuple[str, str] | None = None,
         focus: str | None = None,
         tools: Sequence[ToolSpec] = (),
+        on_usage: OnUsage | None = None,
     ) -> list[dict[str, Any]] | None:
         """Compact ``messages`` into a model-written note plus the kept tail.
 
@@ -197,6 +199,8 @@ class Compactor:
             tools: The thread's tool specs, sent as a turn sends them: a
                 transcript with tool calls needs them, and they keep the
                 request's cached prefix the thread's own.
+            on_usage: Sees the usage of each model call the note takes as it
+                lands, those of a failed compaction too.
 
         Returns:
             The compacted transcript, or None when nothing needs compacting.
@@ -223,6 +227,7 @@ class Compactor:
             cap=self._note_max_tokens,
             trim_tokens=self._trim_tool_tokens,
             tools=tools,
+            on_usage=on_usage,
         )
         kept = trim_messages(split.kept, self._trim_tool_tokens)
         logger.info(
