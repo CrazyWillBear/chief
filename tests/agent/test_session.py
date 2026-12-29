@@ -500,8 +500,9 @@ async def test_semaphore_caps_concurrent_turns_across_threads(
     second = await manager.get_or_create("cli:two", "cli")
     task_one = asyncio.create_task(first.run_turn("x", noop_delta, sender="owner"))
     task_two = asyncio.create_task(second.run_turn("y", noop_delta, sender="owner"))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(provider.entered.wait(), timeout=5)
     # Only one turn may reach the provider while the cap is 1 and it's blocked.
+    await asyncio.sleep(0.05)  # a second turn past the cap would arrive here
     assert len(provider.calls) == 1
     provider.gate.set()
     await asyncio.gather(task_one, task_two)
@@ -516,8 +517,10 @@ async def test_tool_call_message_persists_before_its_result(
     the assistant's tool_calls message committed while the tool is still
     running, with only that call's result missing."""
     gate = asyncio.Event()
+    started = asyncio.Event()
 
     async def slow_tool() -> str:
+        started.set()
         await gate.wait()
         return "the slow result"
 
@@ -536,7 +539,8 @@ async def test_tool_call_message_persists_before_its_result(
     )
     session = await manager.get_or_create("cli:t", "cli")
     task = asyncio.create_task(session.run_turn("go slow", noop_delta, sender="owner"))
-    await asyncio.sleep(0.05)  # let the loop commit the call and start dispatch
+    # The tool runs only after its call is committed, so this is the moment.
+    await asyncio.wait_for(started.wait(), timeout=5)
 
     mid_turn = await store.load("cli:t")
     assert mid_turn[-1]["role"] == "assistant"
