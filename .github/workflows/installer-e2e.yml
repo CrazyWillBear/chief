@@ -82,9 +82,10 @@ jobs:
           chief uninstall --yes --remove-account
           if id chief; then exit 1; fi
           test ! -e /etc/systemd/system/chief.service
-          # The secrets given to the installer never reach a log.
-          if sudo journalctl --no-pager | grep -q e2e-owner-pass1; then exit 1; fi
-          if sudo grep -rq e2e-owner-pass1 /var/log; then exit 1; fi
+          # The secrets given to the installer never reach a log. The password goes
+          # to grep on stdin: sudo logs its arguments, so it would find itself.
+          if sudo journalctl --no-pager | grep -F "$CHIEF_OWNER_PASSWORD"; then exit 1; fi
+          if sudo grep -raFf - /var/log <<< "$CHIEF_OWNER_PASSWORD"; then exit 1; fi
 
       - name: Install again over what the removed account left
         run: |

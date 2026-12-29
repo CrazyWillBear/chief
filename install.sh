@@ -169,7 +169,8 @@ first_login() {
 }
 
 open_url() {
-  if command -v open >/dev/null 2>&1; then
+  # By system, not by name: some Linux machines have an `open` for the terminal.
+  if [ "$(uname -s)" = Darwin ]; then
     open "$1" && return
   elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
     xdg-open "$1" >/dev/null 2>&1 && return
