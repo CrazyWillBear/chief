@@ -196,10 +196,6 @@ def register_cron_tools(
         squads: The squad rules on who may wake whom.
     """
 
-    async def _is_fresh(schedule_id: Any) -> bool:
-        rows = await service.list_enabled()
-        return any(row.id == schedule_id and row.fresh for row in rows)
-
     async def schedule(
         action: str,
         context: ToolContext | None = None,
@@ -224,7 +220,7 @@ def register_cron_tools(
                 target_session,
                 service.retarget,
                 squads,
-                wipes=await _is_fresh(schedule_id),
+                wipes=await service.is_fresh(schedule_id),
             )
         if action == "list":
             rows = await service.list_enabled()

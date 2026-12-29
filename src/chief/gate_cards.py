@@ -62,7 +62,7 @@ class Carded:
         rule: Why the call is owner-only, if it is; "always" then saves nothing.
         network: The directory of a call carded for a network grant.
         scope: What the tool's scope hook read for this card.
-        reason: Why that hook asked for the card, if it said.
+        reason: Why the card was asked, if its hook or rule said.
     """
 
     call: ToolCall
@@ -149,7 +149,7 @@ class CardFlow:
                 reason=carded.reason,
             )
         if carded.rule is not None:
-            return partial(card_question, call, once_only=True)
+            return partial(card_question, call, once_only=True, reason=carded.reason)
         saved = self.policy.rule_for(call, carded.scope)
         return partial(
             card_question,

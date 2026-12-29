@@ -258,8 +258,15 @@ async def test_a_member_cannot_wipe_a_squadmate_with_a_fresh_schedule(
         for target in ("web:b", LEADER):
             refused = await schedule("web:a", **fresh, target_session=target)
             assert "error" in refused and LEADER in refused
-        # The leader may, and a member may not then turn it on a squadmate.
-        assert "created" in await schedule(LEADER, **fresh, target_session="web:a")
+        # The leader may, and a member may not then turn it on a squadmate. The
+        # owner approves the leader's fresh schedule on its card: it clears web:a.
+        assert "waiting for owner approval" in await schedule(
+            LEADER, **fresh, target_session="web:a"
+        )
+        answer(app, LEADER, f"yes {await next_card(app, LEADER)}")
+        async with asyncio.timeout(5):
+            while not await app.cron_service.list_enabled():
+                await asyncio.sleep(0.01)
         stored = (await app.cron_service.list_enabled())[-1]
         assert stored.fresh and stored.wake_thread == "web:a"
         refused = await schedule(

@@ -4,6 +4,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy import select
 
@@ -174,6 +175,18 @@ class CronService:
                 select(ScheduleRow).where(ScheduleRow.enabled).order_by(ScheduleRow.id)
             )
             return list(rows)
+
+    async def is_fresh(self, schedule_id: Any) -> bool:
+        """Say whether an enabled schedule wipes its target before each fire.
+
+        Args:
+            schedule_id: The id the model passed, unchecked.
+
+        Returns:
+            True for an enabled fresh schedule with that id.
+        """
+        rows = await self.list_enabled()
+        return any(row.id == schedule_id and row.fresh for row in rows)
 
     async def delete(self, schedule_id: int) -> bool:
         """Delete a schedule.

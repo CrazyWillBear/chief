@@ -123,9 +123,13 @@ async def _build_agent_core(
     hub = ObserverHub()
     registry = ToolRegistry()
 
-    # ``manager`` is assigned below in this scope; these read it per call.
+    # ``manager`` and ``cron`` are assigned below in this scope; these read them
+    # per call.
     async def seat(thread_key: str) -> SquadSeat | None:
         return await manager.squads.seat(thread_key)
+
+    async def fresh_schedule(schedule_id: Any) -> bool:
+        return await cron.is_fresh(schedule_id)
 
     async def instructions(thread_key: str, limit: int) -> list[dict[str, Any]]:
         rows = await store.read_mail(thread_key, LEAD, limit)
@@ -182,7 +186,7 @@ async def _build_agent_core(
             post_tool=post_tool,
             scope=scope,
             outright=outright,
-            wipe_rule=session_wipe_rule(manager),
+            wipe_rule=session_wipe_rule(manager, fresh_schedule),
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp

@@ -18,7 +18,14 @@ from chief.card_frame import CallQuestion
 from chief.card_surface import CardSurface
 from chief.config import AlwaysScope
 from chief.dispatch import Dispatcher
-from chief.gate import AskApproval, GatedTools, ParkApproval, Settle, WipeRule
+from chief.gate import (
+    AskApproval,
+    GatedTools,
+    ParkApproval,
+    Settle,
+    WipeCard,
+    WipeRule,
+)
 from chief.gate_cards import Parked
 from chief.gate_held import held_notice, held_text
 from chief.gate_outcomes import (
@@ -197,8 +204,8 @@ def make_gated(
 async def test_a_call_the_wipe_rule_names_is_carded_though_it_is_approved(
     tmp_path: Path,
 ) -> None:
-    async def names_echo(call: ToolCall, context: ToolContext) -> str | None:
-        return "test_wipe" if call.name == "echo" else None
+    async def names_echo(call: ToolCall, context: ToolContext) -> WipeCard | None:
+        return WipeCard("test_wipe") if call.name == "echo" else None
 
     gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_echo)
     result = await gated.dispatch(
@@ -211,7 +218,7 @@ async def test_a_call_the_wipe_rule_names_is_carded_though_it_is_approved(
 async def test_a_call_the_wipe_rule_passes_is_not_carded_when_approved(
     tmp_path: Path,
 ) -> None:
-    async def names_nothing(call: ToolCall, context: ToolContext) -> str | None:
+    async def names_nothing(call: ToolCall, context: ToolContext) -> WipeCard | None:
         return None
 
     gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_nothing)

@@ -1,13 +1,36 @@
-"""When an agent's delete or clear of an unguarded session needs the owner's card."""
+"""When an agent's wipe of a session, or a fresh schedule's, needs the owner's card."""
 
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from chief.adapters.base import Message
 from chief.agent.manager import SessionManager
-from chief.agent.wipe_card import WIPE_RULE, session_wipe_rule
+from chief.agent.wipe_card import (
+    EVERY_RUN_REASON,
+    EVERY_RUN_RULE,
+    WIPE_RULE,
+    session_wipe_rule,
+)
+from chief.approvals import Answer, Approval
+from chief.audit import AuditLog
+from chief.cron.service import CronService
+from chief.cron.tools import register_cron_tools
+from chief.gate import GatedTools, Settle, WipeCard
+from chief.gate_cards import Parked
+from chief.gate_policy import GatePolicy
+from chief.gate_rules import CoreRules
+from chief.gate_text import pending_text
+from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore
 from chief.provider.base import SENDER_KEY, ToolCall
 from chief.tools import ToolContext, ToolRegistry
 from tests.fakes import FakeProvider
 
 AGENT = ToolContext(thread_key="web:agent", channel="web")
+EVERY_RUN = WipeCard(EVERY_RUN_RULE, EVERY_RUN_REASON)
 
 
 def make_manager(store: MessageStore) -> SessionManager:
@@ -21,9 +44,25 @@ def make_manager(store: MessageStore) -> SessionManager:
     )
 
 
+async def no_fresh_schedules(schedule_id: object) -> bool:
+    return False
+
+
+async def schedule_one_is_fresh(schedule_id: object) -> bool:
+    return schedule_id == 1
+
+
+async def nothing_fires(message: Message) -> None:
+    """Stands in for the dispatcher; no schedule fires in these tests."""
+
+
 def session_call(action: str, thread: str) -> ToolCall:
     args = {"action": action, "thread_key": thread}
     return ToolCall(id="1", name="session", arguments=args)
+
+
+def schedule_call(action: str, **arguments: Any) -> ToolCall:
+    return ToolCall(id="1", name="schedule", arguments={"action": action, **arguments})
 
 
 async def test_an_agent_may_wipe_a_session_it_made_the_owner_never_typed_in(
@@ -32,7 +71,7 @@ async def test_an_agent_may_wipe_a_session_it_made_the_owner_never_typed_in(
     manager = make_manager(store)
     await store.ensure_session("web:mine", "web")
     await manager.set_made_by("web:mine", "web:agent")
-    rule = session_wipe_rule(manager)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
     assert await rule(session_call("delete", "web:mine"), AGENT) is None
     assert await rule(session_call("clear", "web:mine"), AGENT) is None
 
@@ -45,8 +84,9 @@ async def test_the_owner_typing_in_a_session_makes_its_wipe_a_card(
     await manager.set_made_by("web:mine", "web:agent")
     owner_says = {"role": "user", "content": "hi", SENDER_KEY: "owner"}
     await store.append("web:mine", [owner_says])
-    rule = session_wipe_rule(manager)
-    assert await rule(session_call("delete", "web:mine"), AGENT) == WIPE_RULE
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    wipe = session_call("delete", "web:mine")
+    assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE)
 
 
 async def test_a_session_nobody_recorded_as_made_is_carded(
@@ -54,16 +94,16 @@ async def test_a_session_nobody_recorded_as_made_is_carded(
 ) -> None:
     manager = make_manager(store)
     await store.ensure_session("web:old", "web")
-    rule = session_wipe_rule(manager)
-    assert await rule(session_call("delete", "web:old"), AGENT) == WIPE_RULE
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:old"), AGENT) == WipeCard(WIPE_RULE)
 
 
 async def test_a_session_another_agent_made_is_carded(store: MessageStore) -> None:
     manager = make_manager(store)
     await store.ensure_session("web:mine", "web")
     await manager.set_made_by("web:mine", "web:someone-else")
-    rule = session_wipe_rule(manager)
-    assert await rule(session_call("clear", "web:mine"), AGENT) == WIPE_RULE
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("clear", "web:mine"), AGENT) == WipeCard(WIPE_RULE)
 
 
 async def test_a_guarded_session_gets_no_card_because_the_wipe_is_refused(
@@ -73,7 +113,7 @@ async def test_a_guarded_session_gets_no_card_because_the_wipe_is_refused(
     await store.ensure_session("web:mine", "web")
     await manager.set_made_by("web:mine", "web:agent")
     await manager.set_shielded("web:mine", True)
-    rule = session_wipe_rule(manager)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
     assert await rule(session_call("delete", "web:mine"), AGENT) is None
 
 
@@ -81,7 +121,7 @@ async def test_only_a_wipe_of_an_existing_session_is_considered(
     store: MessageStore,
 ) -> None:
     manager = make_manager(store)
-    rule = session_wipe_rule(manager)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
     assert await rule(session_call("delete", "web:missing"), AGENT) is None
     assert await rule(session_call("list", "web:missing"), AGENT) is None
     other = ToolCall(id="1", name="shell", arguments={"action": "delete"})
@@ -97,5 +137,122 @@ async def test_a_recycled_name_does_not_inherit_the_right_to_wipe(
     await manager.set_made_by("web:mine", "web:agent")
     await manager.delete("web:agent", actor="owner")
     await store.ensure_session("web:agent", "web")
-    rule = session_wipe_rule(manager)
-    assert await rule(session_call("delete", "web:mine"), AGENT) == WIPE_RULE
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:mine"), AGENT) == WipeCard(WIPE_RULE)
+
+
+async def test_a_fresh_schedule_at_an_owner_chat_needs_the_owners_card(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await store.ensure_session("web:owner", "web")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    aimed = schedule_call("create", prompt="p", target_session="web:owner", fresh=True)
+    assert await rule(aimed, AGENT) == EVERY_RUN
+
+
+async def test_a_fresh_schedule_at_a_chat_the_agent_made_unasked_needs_no_card(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await store.ensure_session("web:mine", "web")
+    await manager.set_made_by("web:mine", "web:agent")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    aimed = schedule_call("create", prompt="p", target_session="web:mine", fresh=True)
+    assert await rule(aimed, AGENT) is None
+
+
+async def test_a_fresh_schedule_at_a_guarded_chat_needs_no_card(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await store.ensure_session("web:safe", "web")
+    await manager.set_shielded("web:safe", True)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    aimed = schedule_call("create", prompt="p", target_session="web:safe", fresh=True)
+    assert await rule(aimed, AGENT) is None
+
+
+async def test_a_fresh_schedule_that_clears_its_own_chat_needs_no_card(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await store.ensure_session("web:agent", "web")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    own = schedule_call("create", prompt="p", fresh=True)
+    assert await rule(own, AGENT) is None
+
+
+async def test_a_schedule_that_does_not_clear_needs_no_card(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await store.ensure_session("web:owner", "web")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    plain = schedule_call("create", prompt="p", target_session="web:owner")
+    assert await rule(plain, AGENT) is None
+
+
+async def test_retargeting_a_fresh_schedule_to_an_owner_chat_needs_the_card(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await store.ensure_session("web:owner", "web")
+    rule = session_wipe_rule(manager, schedule_one_is_fresh)
+    fresh = schedule_call("retarget", schedule_id=1, target_session="web:owner")
+    assert await rule(fresh, AGENT) == EVERY_RUN
+    plain = schedule_call("retarget", schedule_id=2, target_session="web:owner")
+    assert await rule(plain, AGENT) is None
+
+
+async def test_the_gate_holds_a_fresh_schedule_until_the_owner_says_yes(
+    store: MessageStore, engine: AsyncEngine, tmp_path: Path
+) -> None:
+    manager = make_manager(store)
+    await store.ensure_session("web:owner", "web")
+    owner_says = {"role": "user", "content": "hi", SENDER_KEY: "owner"}
+    await store.append("web:owner", [owner_says])
+    cron = CronService(make_session_factory(engine), nothing_fires, None)
+    registry = ToolRegistry()
+    register_cron_tools(registry, cron)
+    settles: list[Settle] = []
+
+    async def park(
+        context: ToolContext,
+        question: Callable[[int], str],
+        settle: Settle,
+        notice: str,
+    ) -> Parked:
+        settles.append(settle)
+        return Parked(1, held=False)
+
+    async def ask(context: ToolContext, question: Callable[[int], str]) -> Approval:
+        raise AssertionError("a parking gate never blocks on a card")
+
+    gated = GatedTools(
+        registry=registry,
+        policy=GatePolicy(never=frozenset(), approved=set(), rules=CoreRules()),
+        audit=AuditLog(tmp_path / "audit.jsonl"),
+        context=AGENT,
+        ask=ask,
+        park=park,
+        wipe_rule=session_wipe_rule(manager, cron.is_fresh),
+    )
+    call = schedule_call(
+        "create",
+        description="d",
+        spec="@every 60",
+        prompt="p",
+        target_session="web:owner",
+        fresh=True,
+    )
+
+    assert await gated.dispatch(call) == pending_text(1, EVERY_RUN_REASON)
+    assert await cron.list_enabled() == []
+    await settles[0](1, Answer(Approval.DENY))
+    assert await cron.list_enabled() == []
+
+    await gated.dispatch(call)
+    await settles[1](1, Answer(Approval.ONCE))
+    [row] = await cron.list_enabled()
+    assert (row.wake_thread, row.fresh) == ("web:owner", True)

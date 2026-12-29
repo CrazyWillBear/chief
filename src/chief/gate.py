@@ -23,7 +23,7 @@ Everything behavioral lives in prompts — this file only enforces.
 
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 
 from chief.audit import AuditLog
@@ -49,8 +49,23 @@ logger = logging.getLogger(__name__)
 Announce = Callable[[ToolContext, str], Awaitable[None]]
 # Says core allows a call no hook need see, where that takes more than the call.
 Outright = Callable[[ToolCall, ToolContext], Awaitable[bool]]
-# Names the rule a call needs the owner's card for, or None; the card is never skipped.
-WipeRule = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
+
+
+@dataclass(frozen=True)
+class WipeCard:
+    """The owner's card a wipe-like call needs: its rule and what it tells the owner.
+
+    Attributes:
+        rule: The rule the card is recorded under.
+        reason: Why the owner is asked, shown on the card; empty for none.
+    """
+
+    rule: str
+    reason: str = ""
+
+
+# The card a call needs, or None; the card is never skipped.
+WipeRule = Callable[[ToolCall, ToolContext], Awaitable[WipeCard | None]]
 
 __all__ = [
     "Announce",
@@ -58,6 +73,7 @@ __all__ = [
     "GatedTools",
     "ParkApproval",
     "Settle",
+    "WipeCard",
 ]
 
 
@@ -160,9 +176,11 @@ class GatedTools:
         if rule := rules.owner_only(call):
             return await self._cards.raise_card(Carded(call, rule=rule))
         if self._wipe_rule is not None and (
-            rule := await self._wipe_rule(call, self._context)
+            wipe := await self._wipe_rule(call, self._context)
         ):
-            return await self._cards.raise_card(Carded(call, rule=rule))
+            return await self._cards.raise_card(
+                Carded(call, rule=wipe.rule, reason=wipe.reason)
+            )
         if rules.allowed_outright(call) or (
             self._outright is not None and await self._outright(call, self._context)
         ):
