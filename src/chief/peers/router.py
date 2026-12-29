@@ -21,7 +21,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
-from chief.adapters.base import SYSTEM
+from chief.adapters.base import OWNER, SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
 from chief.peers.envelope import (
@@ -64,6 +64,10 @@ class Subagents(Protocol):
     ) -> None:
         """Send a subagent's message to its parent, with any loop warning."""
         ...
+
+
+# Told to a session whose message a pause kept: no answer will come meanwhile.
+_CARRY_ON = "Carry on without waiting for an answer."
 
 
 class PeerRouter:
@@ -139,15 +143,15 @@ class PeerRouter:
         label = await self.label(sender, to)
         message = PeerMessage(new_id(), sender, to, text, reply_to)
         self._record(message)
-        self._pauses.note(sender, to)
+        paused = self._pauses.paused(sender, to)
+        self._pauses.sent(sender, to)
         rendered = self._envelope(message, untrusted=label == SYSTEM)
-        await self.deliver(
-            message,
-            channel,
-            rendered,
-            label,
-            wake=not self._pauses.paused(sender, to),
-        )
+        await self.deliver(message, channel, rendered, label, wake=not paused)
+        if paused:
+            return (
+                f"kept {message.id} for {to}, not delivered: you and it are paused "
+                f"until the owner resumes you. {_CARRY_ON}"
+            )
         return self._sent(message)
 
     async def label(self, sender: str, to: str) -> str:
@@ -164,22 +168,39 @@ class PeerRouter:
             self._store, self._audience, self._manager.squads, sender, to
         )
 
-    async def announce(self, sender: str, post_id: str, to: Sequence[str]) -> None:
+    async def announce(
+        self, sender: str, post_id: str, to: Sequence[str]
+    ) -> str | None:
         """Tell or wake each session a stored post or message is meant to wake.
 
         Args:
-            sender: Who posted, for the audit log.
+            sender: Who posted, for the audit log; the owner for an owner post.
             post_id: The post's id.
             to: The sessions' thread keys.
+
+        Returns:
+            A note naming the sessions a paused pair kept from the post, or None.
         """
+        kept: list[str] = []
         for thread_key in to:
             # No text: a post is stored already.
             self._record(PeerMessage(post_id, sender, thread_key, ""))
-            if self._pauses.paused(sender, thread_key):
-                continue
+            if sender == OWNER:
+                self._pauses.owner_spoke(thread_key)
+            else:
+                self._pauses.sent(sender, thread_key)
+                if self._pauses.paused(sender, thread_key):
+                    kept.append(thread_key)
+                    continue
             channel = await self._store.channel(thread_key)
             if channel is not None:
                 self._tell(channel, thread_key, post_id)
+        if not kept:
+            return None
+        return (
+            f"kept for {', '.join(kept)}, not woken: each is paused with you "
+            f"until the owner resumes them. {_CARRY_ON}"
+        )
 
     async def send_from_subagent(
         self, run_id: str, to: str | None, text: str, reply_to: str | None = None

@@ -165,6 +165,14 @@ class ApprovalBroker:
         """
         self._stopping = True
 
+    async def aclose(self) -> None:
+        """Wait for the ledger closes still running, before the database goes."""
+        while self._closing:
+            outcomes = await asyncio.gather(*self._closing, return_exceptions=True)
+            for outcome in outcomes:
+                if isinstance(outcome, BaseException):
+                    logger.error("could not forget a closed card", exc_info=outcome)
+
     async def park(
         self,
         thread_key: str,

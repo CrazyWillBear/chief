@@ -332,6 +332,54 @@ async def test_ten_empty_rounds_pause_the_pair_until_the_owner_resumes(
         assert router.paused_pairs() == []
 
 
+async def test_a_third_session_working_does_not_keep_a_chatting_pair_going(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(sender_script("kick"))
+    provider.route("from session cli:b", ping_pong("cli:b", 12))
+    provider.route("from session cli:a", ping_pong("cli:a", 12))
+    provider.route(
+        "work now",
+        [tool_turn("read_file", {"path": "nope.txt"}), text_turn("worked")],
+    )
+
+    def pair_calls() -> list[Any]:
+        return [call for call in provider.calls if "ping" in json.dumps(call)]
+
+    async with running(tmp_path, sock_path, provider) as (app, _device, web):
+        await app.store.ensure_session("cli:c", "cli")
+        assert app.peers is not None
+        router = app.peers.router
+        await app.dispatcher.handle(owner("cli", "cli:a", "go"))
+
+        async def paused() -> None:
+            while router.paused_pairs() != [("cli:a", "cli:b")]:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(paused(), timeout=10)
+        await asyncio.sleep(0.2)  # the pair's last turns settle
+        at_pause = len(pair_calls())
+
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:c", "work now"))
+        await ticks.wait("cli:c")
+        assert (await app.store.load("cli:c"))[-1]["content"] == "worked"
+
+        assert len(pair_calls()) == at_pause
+        assert await mail_in(app, "cli:b")
+        assert len([text for _, text in said(web) if "Paused" in text]) == 1
+
+        await app.dispatcher.handle(
+            owner("cli", "cli:a", "/session resume cli:a cli:b")
+        )
+        assert router.paused_pairs() == []
+        for _ in range(500):
+            if len(pair_calls()) > at_pause:
+                break
+            await asyncio.sleep(0.01)
+        assert len(pair_calls()) > at_pause
+
+
 async def test_peer_turn_in_a_stranger_thread_is_quiet(
     tmp_path: Path, sock_path: Path
 ) -> None:

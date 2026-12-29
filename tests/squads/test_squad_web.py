@@ -27,8 +27,11 @@ from tests.squads.test_squad_cards import cards
 from tests.squads.test_squad_daemon import (
     assert_owners_mail,
     on_web,
+    pings,
+    post_to,
     squad_of_two,
     state,
+    wakes_done,
 )
 from tests.squads.test_squad_tool import answer, next_card, wake
 from tests.squads.test_temporary_daemon import finish, provider_for, reported
@@ -489,14 +492,20 @@ async def test_a_members_turn_and_post_send_the_page_frames_but_others_do_not(
 async def test_a_paused_pair_of_the_squad_shows_on_its_page_and_resumes(
     tmp_path: Path, sock_path: Path
 ) -> None:
-    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+    provider = FakeProvider([post_to("@a ping 0"), text_turn("posted")])
+    provider.route("from session web:a on the squad board", pings("a", 15))
+    provider.route("from session web:lead on the squad board", pings("lead", 15))
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
         await client.post("/squads/create", json={"leader": "lead", "member": "a"})
         assert app.peers is not None
-        pauses = app.peers.router._pauses  # ten idle rounds pause the pair
-        pauses.note("web:lead", "web:a")
-        for _ in range(10):
-            await pauses.record_turn("web:lead", (), owner=False)
-            await pauses.record_turn("web:a", (), owner=False)
+        router = app.peers.router
+        await app.dispatcher.handle(owner("web", "web:lead", "go"))
+
+        async def paused() -> None:
+            while not router.paused_pairs():
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(paused(), timeout=10)
         page = await client.get("/squads/page", params={"squad": "squad-1"})
         assert page.json()["paused"] == [["web:a", "web:lead"]]
 
@@ -506,3 +515,4 @@ async def test_a_paused_pair_of_the_squad_shows_on_its_page_and_resumes(
         assert reply.status_code == 200 and reply.text.startswith("resumed")
         page = await client.get("/squads/page", params={"squad": "squad-1"})
         assert page.json()["paused"] == []
+        await wakes_done(app)

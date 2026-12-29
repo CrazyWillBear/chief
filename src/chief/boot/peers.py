@@ -60,14 +60,16 @@ def build_peers(
 
     async def paused(a: str, b: str) -> None:
         await notify(
-            f"Paused {short_name(a)} and {short_name(b)}: they messaged each other "
-            "for ten turns with no other tool use. Their messages are kept, not "
-            f"delivered. Resume with `/session resume {short_name(a)} "
-            f"{short_name(b)}`."
+            f"Paused {short_name(a)} and {short_name(b)}: they kept messaging each "
+            "other for 10 rounds without doing anything else. Their messages are "
+            f"kept. To let them go on: /session resume {short_name(a)} "
+            f"{short_name(b)}"
         )
 
     pauses = Pauses(paused)
     core.dispatcher.set_on_turn(pauses.record_turn)
+    core.dispatcher.set_on_owner(pauses.owner_spoke)
+    core.manager.set_on_wipe(pauses.forget)
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     router = PeerRouter(
         core.manager,
