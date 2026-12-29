@@ -87,3 +87,11 @@ def test_context_joining_leaves_a_sent_answer_sent() -> None:
 
 def test_a_reminder_joins_the_turn_instead_of_opening_one() -> None:
     assert reminder("x") == {"role": "user", "content": "x", "injected": True}
+
+
+def test_the_group_chat_reminder_asks_for_the_call() -> None:
+    assert GROUP_REPLY.reminder["content"] == (
+        "Your answer to the owner's group chat message was not sent. Call the "
+        "group_chat tool now with your answer. Writing [group_chat] as text sends "
+        "nothing."
+    )

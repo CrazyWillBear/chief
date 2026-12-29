@@ -46,9 +46,9 @@ GROUP_REPLY = Reply(
     tool=GROUP_CHAT,
     sent=POSTED,
     reminder=reminder(
-        "The owner's message in the group chat got no answer there, because no "
-        f"{GROUP_CHAT} call has gone through since it arrived. If that was intended, "
-        "end your turn again."
+        "Your answer to the owner's group chat message was not sent. Call the "
+        f"{GROUP_CHAT} tool now with your answer. Writing [{GROUP_CHAT}] as text sends "
+        "nothing."
     ),
 )
 
