@@ -10,7 +10,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from chief.adapters.base import OWNER
 from chief.provider.base import SENDER_KEY
 from chief.provider.images import GROUP_EARLIER, GROUP_KEY, HOOK_KEY, INJECTED_KEY
 
@@ -81,7 +80,7 @@ class Owed:
         if message.get(HOOK_KEY) or kind == GROUP_EARLIER:
             return None
         # A session's post is owed no answer there, but its news may be the owner's.
-        from_owner = message.get(SENDER_KEY) == OWNER
+        from_owner = message.get(SENDER_KEY) == "owner"  # adapters.base.OWNER
         return GROUP_REPLY if kind and from_owner else self._own
 
     def ran(self, tool: str, result: str) -> None:
