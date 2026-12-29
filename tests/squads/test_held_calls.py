@@ -15,10 +15,18 @@ import pytest
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.provider.base import SENDER_KEY, ProviderEvent, ToolCall
+from chief.restart.dropped_cards import tell_dropped
 from tests.boot.test_auto_mode_checks import LEAK, write
 from tests.fakes import text_turn, tool_turn
 from tests.peers.test_peers import mail_in, owner
-from tests.squads.test_lead_daemon import LEADER, LEADER_CHAT, MEMBER, Squad, squad
+from tests.squads.test_lead_daemon import (
+    ASK,
+    LEADER,
+    LEADER_CHAT,
+    MEMBER,
+    Squad,
+    squad,
+)
 from tests.squads.test_squad_cards import cards, results
 from tests.squads.test_squad_daemon import on_web
 from tests.subagents.test_subagents_async import AGENT_MD, SUB_PROMPT, spawn
@@ -295,5 +303,63 @@ async def test_a_members_subagents_call_is_held_for_the_leader_too(
         [card] = cards(box.app)
         assert card.held and card.thread_key == MEMBER
         assert "error" not in await escalate(box.app, LEADER, id=1)
+        await yes(box)
+        assert box.target.read_text() == "x"
+
+
+async def test_a_held_call_open_at_a_restart_is_told_once_to_both_sides(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with tripping(tmp_path, sock_path, monkeypatch) as box:
+        await hold(box)
+        app = box.app
+        # The boot's steps for a card the last process left open (see amain).
+        dropped = await app.open_cards.left_open()
+        assert [card.id for card in dropped] == [1]
+        await tell_dropped(
+            dropped,
+            ledger=app.open_cards,
+            cards=app.cards,
+            channel=app.store.channel,
+            deliver=app.dispatcher.deliver_outcome,
+        )
+
+        member = await app.store.load(MEMBER)
+        assert sum("restarted #1" in str(m["content"]) for m in member) == 1
+        leader_mail = [str(m["content"]) for m in await mail_in(app, LEADER)]
+        assert any("did not run" in text and "#1" in text for text in leader_mail)
+        assert await app.open_cards.left_open() == []
+        assert not box.target.exists()
+
+
+async def test_a_compacted_leader_still_leads_and_can_answer_its_held_call(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The leader's route for the notice is the first match, so its later turns
+    # come from it too: a send before the compaction, the summary, a send after.
+    send = tool_turn("send_msg", {"to": MEMBER, "text": ASK})
+    leader = [
+        text_turn("noted"),
+        send,
+        text_turn("sent"),
+        text_turn("the note"),
+        send,
+        text_turn("sent"),
+    ]
+    async with tripping(tmp_path, sock_path, monkeypatch, leader) as box:
+        await hold(box)
+        await box.app.dispatcher.handle(owner("web", LEADER, "status?"))
+        assert "compacted" in await on_web(box.app, "/compact", LEADER)
+
+        # Still the lead: its message to a member is stored as from the lead.
+        before = await mail_in(box.app, MEMBER)
+        await box.app.dispatcher.handle(owner("web", LEADER, "send it"))
+        after = await mail_in(box.app, MEMBER)
+        assert len(after) == len(before) + 1 and after[-1][SENDER_KEY] == "lead"
+
+        # The held call it heard of before the compaction is still its to decide.
+        assert "asked the owner to approve #1" in await escalate(
+            box.app, LEADER, **ASKED
+        )
         await yes(box)
         assert box.target.read_text() == "x"
