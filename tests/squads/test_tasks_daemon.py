@@ -88,6 +88,80 @@ async def test_a_finish_releases_the_dependent_task_once_and_tells_the_leader(
         assert note.sender == A
 
 
+async def test_a_completion_note_wakes_the_leader_once(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = stops_with_an_open_task(
+        text_turn("noted"),
+        text_turn("spare"),
+        member=[
+            tool("update", number=1, note="halfway"),
+            tool("update", number=1, status="done", note="drafted"),
+            text_turn("all done"),
+        ],
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await assign(app)
+        await settled(app)
+        [(sender, report)] = await bodies(app, LEAD)
+        assert sender == "peer" and "Result: drafted" in report
+        assert runs(provider, LEAD) == 3  # its own turn's two calls, then the report
+
+
+async def test_a_member_that_only_left_a_note_still_gets_one_stop_notice(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = stops_with_an_open_task(
+        text_turn("noted"),
+        text_turn("reminded"),
+        text_turn("spare"),
+        member=[tool("update", number=1, note="halfway"), text_turn("pausing")],
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await assign(app)
+        await settled(app)
+        assert kinds(await bodies(app, LEAD)) == [
+            "Member web:a stopped: finished",
+            "reminder",
+        ]
+        assert runs(provider, LEAD) == 4  # one turn on the stop, one on the reminder
+
+
+async def test_a_temporary_members_finish_is_the_only_wake_for_its_task(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    job = "web:job"
+    provider = FakeProvider([])
+    provider.route(
+        "You are temporary",
+        [
+            tool("update", number=1, status="done", note="42 files"),
+            tool_turn("finish", {"result": "42 files"}),
+        ],
+    )
+    add = {"action": "add", "session": "job", "message": "count", "temporary": True}
+    provider.route(
+        IS[LEAD],
+        [
+            tool_turn("squad", add),
+            tool("create", name="count", assignees=["job"]),
+            *[text_turn("ok") for _ in range(3)],
+        ],
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        app.dispatcher.hold([job])  # until the leader has made its task
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, "go"))
+        app.dispatcher.release(job)
+        await settled(app)
+        [go] = [body for _, body in await bodies(app, job) if "Task #1" in body]
+        assert "call finish with the result" in go and "status=done" not in go
+        assert "call finish with the result" in (await results(app, job))[0]
+        [(sender, report)] = await bodies(app, LEAD)
+        assert sender == "peer"
+        assert "#1 is now done." in report and "42 files" in report
+        assert runs(provider, LEAD) == 4  # its own turn's three calls, then the report
+
+
 async def test_a_task_saved_before_a_crash_is_read_once_after_it(
     tmp_path: Path, sock_path: Path
 ) -> None:
