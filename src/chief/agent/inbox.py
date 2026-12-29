@@ -130,6 +130,7 @@ class Inbox:
         # first; and the mail this turn already read, by id.
         self._mail: dict[str, Callable[[], None]] = {}
         self._mail_read: dict[str, PeerMessageRow] = {}
+        self._context = False  # whether a post that wakes no one here is unread
         self._open = False
         self._items: list[Injected] = []
         self._taken: list[Injected] = []  # by the loop, not yet stored
@@ -169,6 +170,13 @@ class Inbox:
             self._mail[mail_id] = on_leftover
         return True
 
+    def note_context(self) -> None:
+        """Note an unread group chat post that is not to wake this session.
+
+        A running turn reads it after its next tool batch, and is not kept going for it.
+        """
+        self._context = self._open
+
     def pending(self) -> bool:
         """Report whether any message is waiting."""
         return bool(self._items or self._mail)
@@ -197,7 +205,7 @@ class Inbox:
             taken.append(
                 user_message(item.text, item.at, sender=item.sender, injected=True)
             )
-        if self._mail:
+        if self._mail or self._context:
             taken += await self.take_mail()
         return taken
 
@@ -207,7 +215,7 @@ class Inbox:
         Returns:
             The injected user messages it is read as, oldest first.
         """
-        noted = list(self._mail)
+        noted, self._context = list(self._mail), False
         rows = await self._load_mail()
         self._mail_read.update({row.id: row for row in rows})
         for mail_id in (*noted, *(row.id for row in rows)):
@@ -222,7 +230,7 @@ class Inbox:
 
     def close(self) -> None:
         """Stop accepting and hand every untaken message back for requeueing."""
-        self._open = False
+        self._open = self._context = False
         items, self._items = self._items, []
         mail, self._mail = self._mail, {}
         self._mail_read.clear()

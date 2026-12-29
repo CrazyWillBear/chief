@@ -169,7 +169,11 @@ class PeerRouter:
         )
 
     async def announce(
-        self, sender: str, post_id: str, to: Sequence[str]
+        self,
+        sender: str,
+        post_id: str,
+        to: Sequence[str],
+        readers: Sequence[str] = (),
     ) -> str | None:
         """Tell or wake each session a stored post or message is meant to wake.
 
@@ -177,10 +181,14 @@ class PeerRouter:
             sender: Who posted, for the audit log; the owner for an owner post.
             post_id: The post's id.
             to: The sessions' thread keys.
+            readers: Others who may read it: told only while working, never woken.
 
         Returns:
             A note naming the sessions a paused pair kept from the post, or None.
         """
+        for thread_key in readers:
+            if (session := self._manager.peek(thread_key)) is not None:
+                session.note_context()
         kept: list[str] = []
         for thread_key in to:
             # No text: a post is stored already.

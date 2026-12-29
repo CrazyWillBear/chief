@@ -6,6 +6,8 @@ Only the model and the device transports are fakes.
 import asyncio
 from pathlib import Path
 
+import pytest
+
 from chief.agent.reply_reminder import GROUP_REPLY
 from chief.agent.text_owner import TEXT_OWNER, TEXT_REPLY
 from chief.boot.app import App
@@ -117,6 +119,27 @@ async def test_a_message_that_joins_a_working_turn_is_owed_an_answer_too(
         assert "typed answer" in replies
         assert reminders(provider) == ["group_chat"]
         assert len(provider.calls) == 4
+
+
+@pytest.mark.parametrize("steps", [[READ], []])
+async def test_a_post_for_someone_else_is_read_at_a_working_turns_next_step(
+    tmp_path: Path, sock_path: Path, steps: list[list[ProviderEvent]]
+) -> None:
+    hold = asyncio.Event()
+    provider = provider_for({B: [post("on it"), text_turn("ok")]})
+    provider.route(IS[LEAD], [*steps, text_turn("typed answer")], hold=hold)
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        busy = asyncio.create_task(app.dispatcher.handle(owner("web", LEAD, "typed")))
+        await called(provider, IS[LEAD])
+        await on_web(app, "/squad post site @b take this", "web:main")
+        await settled(app)
+        hold.set()
+        await busy
+        calls = [c for c in provider.calls if IS[LEAD] in str(c[0]["content"])]
+        # With no step left it waits: a post that wakes nobody costs no model call.
+        assert len(calls) == len(steps) + 1
+        assert ("@b take this" in str(calls[-1])) is bool(steps)
+        assert (await app.store.load(LEAD))[-1]["content"] == "typed answer"
 
 
 def texts(text: str) -> list[ProviderEvent]:

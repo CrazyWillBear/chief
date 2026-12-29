@@ -68,7 +68,11 @@ class FakeRouter:
         return "lead" if await self.squads.instructs(sender, to) else "peer"
 
     async def announce(
-        self, sender: str, post_id: str, to: Sequence[str]
+        self,
+        sender: str,
+        post_id: str,
+        to: Sequence[str],
+        readers: Sequence[str] = (),
     ) -> str | None:
         self.woken.append((sender, list(to)))
         return None

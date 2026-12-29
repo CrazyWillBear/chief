@@ -317,6 +317,10 @@ class Session:
         """
         return self._inbox.offer_mail(mail_id, on_leftover)
 
+    def note_context(self) -> None:
+        """Have the in-flight turn, if any, read a post not meant to wake it."""
+        self._inbox.note_context()
+
     async def run_turn(
         self,
         user_text: str,

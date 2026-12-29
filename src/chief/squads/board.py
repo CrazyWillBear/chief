@@ -28,9 +28,16 @@ class Messenger(Protocol):
         ...
 
     async def announce(
-        self, sender: str, post_id: str, to: Sequence[str]
+        self,
+        sender: str,
+        post_id: str,
+        to: Sequence[str],
+        readers: Sequence[str] = (),
     ) -> str | None:
-        """Wake sessions for a stored post; return a note on any it kept back."""
+        """Wake sessions for a stored post; return a note on any it kept back.
+
+        ``readers`` are not woken, and read it at their next step if working.
+        """
         ...
 
 
@@ -163,7 +170,10 @@ class Board:
             await self._store.insert(
                 row, {key: await self._label(author, key) for key in wakes}
             )
-        kept = await self._messenger.announce(author or OWNER, post_id, wakes)
+        others = {squad.leader, *squad.members}.difference(wakes, [author])
+        kept = await self._messenger.announce(
+            author or OWNER, post_id, wakes, sorted(others)
+        )
         woke = short_names(wakes) if wakes else "no one"
         done = f"{POSTED}{post_id} in squad {squad.name}'s group chat; woke {woke}"
         return f"{done}\n{kept}" if kept else done

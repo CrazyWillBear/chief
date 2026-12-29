@@ -989,8 +989,8 @@ Each squad has one group chat, which every one of its sessions reads.
   wakes nobody. An unknown name or a post over `POST_CHARS` (8,000) is refused with the
   reason, and nothing is stored. The reply names who was woken.
 - **Everyone else** gets no turn, and reads the post at the start of its next one. A
-  session in the middle of a turn that the post wakes reads it after its next tool
-  batch, like mail.
+  session in the middle of a turn reads it after its next tool batch, like mail; only a
+  post that names it keeps a turn going that would have ended.
 - **Labels** are fixed when the post is stored: the owner's is `owner` for everyone; a
   leader's is `lead` for those it mentions and `peer` for the rest; a member's is
   `peer`.
