@@ -20,7 +20,9 @@ _SPEC = ToolSpec(
         "receiver keeps its own authority — it acts as it "
         "would on any turn, on its own channel. `to` is "
         "a thread_key exactly as `session action=list` shows it, or the id of "
-        "a subagent you spawned. Set `reply_to` to the id of the message you "
+        "a subagent you spawned. `cc` lists more threads to send the same "
+        "message to: each gets its own copy, headed with who it went to. Set "
+        "`reply_to` to the id of the message you "
         "are answering. A subagent may only message its parent (the default "
         "`to`). Send only what the receiver needs: no pleasantries, no "
         "acknowledgements, no 'thanks' or 'got it' replies."
@@ -29,6 +31,11 @@ _SPEC = ToolSpec(
         "type": "object",
         "properties": {
             "to": {"type": "string", "description": "target thread_key or subagent id"},
+            "cc": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "more thread_keys to send the same message to",
+            },
             "text": {"type": "string"},
             "reply_to": {
                 "type": "string",
@@ -53,13 +60,19 @@ def register_send_msg_tool(registry: ToolRegistry, router: PeerRouter) -> None:
         text: str,
         to: str | None = None,
         reply_to: str | None = None,
+        cc: list[str] | None = None,
     ) -> str:
         if context is None:
             return "error: send_msg needs a session context"
+        cc = cc or []
+        if not isinstance(cc, list) or not all(isinstance(t, str) for t in cc):
+            return "error: cc is a list of thread_keys"
         if context.subagent is not None:
+            if cc:
+                return "error: a subagent's message goes to its parent alone"
             return await router.send_from_subagent(context.subagent, to, text, reply_to)
         if not to:
             return "error: send_msg needs `to` (a thread_key from session list)"
-        return await router.send(context.thread_key, to, text, reply_to)
+        return await router.send(context.thread_key, to, text, reply_to, cc)
 
     registry.register(Tool(_SPEC, send_msg, wants_context=True))

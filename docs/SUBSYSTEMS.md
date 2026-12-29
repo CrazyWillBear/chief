@@ -714,8 +714,9 @@ returns an error string.
 
 ## Peers — `src/chief/peers/`
 
-`send_msg(to, text, reply_to?)` (`peers/tools.py`) → `PeerRouter`
-(`peers/router.py`). The router checks scope (no self-sends, a known
+`send_msg(to, text, reply_to?, cc?)` (`peers/tools.py`) → `PeerRouter`
+(`peers/router.py`). A `cc` makes one copy per session, each headed with the
+`to` and `cc` names (`peers/envelope.py`). The router checks scope (no self-sends, a known
 `thread_key`, only your own `sub:` runs, a subagent only to its parent). A
 session's messages to its own subagent are counted in `PairCounter`
 (`peers/loopguard.py`; past `peers.loop_warn_count` in `peers.loop_window_s`,

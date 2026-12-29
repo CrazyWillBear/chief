@@ -210,9 +210,16 @@ async def test_message_to_an_idle_session_starts_a_turn(
 
 
 async def test_send_scope_errors(tmp_path: Path, sock_path: Path) -> None:
-    calls = tuple(
-        ToolCall(id=f"c{i}", name="send_msg", arguments={"to": to, "text": "x"})
-        for i, to in enumerate(["cli:a", "cli:nowhere", "sub:cli:b:abc123"])
+    calls = (
+        *(
+            ToolCall(id=f"c{i}", name="send_msg", arguments={"to": to, "text": "x"})
+            for i, to in enumerate(["cli:a", "cli:nowhere", "sub:cli:b:abc123"])
+        ),
+        ToolCall(
+            id="c3",
+            name="send_msg",
+            arguments={"to": "sub:cli:b:abc123", "cc": ["cli:b"], "text": "x"},
+        ),
     )
     provider = FakeProvider([[Completion(text="", tool_calls=calls)], text_turn("ok")])
     async with running(tmp_path, sock_path, provider) as (app, _device, _web):
@@ -221,6 +228,7 @@ async def test_send_scope_errors(tmp_path: Path, sock_path: Path) -> None:
         assert results[0].startswith("error: you can't send a message to yourself")
         assert results[1].startswith("error: no such session 'cli:nowhere'")
         assert results[2].startswith("error: no live subagent of yours")
+        assert results[3] == "error: a subagent's message goes to its parent alone"
 
 
 async def test_a_member_answers_a_session_that_messaged_it_and_nothing_else(
@@ -761,3 +769,64 @@ async def test_a_spare_wake_never_restarts_over_a_reply_still_being_sent(
         sent.set()
         await asyncio.gather(*wakes)
         assert fired == [True]
+
+
+async def test_a_send_with_a_cc_gives_each_session_a_copy_naming_both(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn("send_msg", {"to": "cli:b", "cc": ["cli:c"], "text": "both"}),
+            text_turn("sent"),
+        ]
+    )
+    provider.route("from session cli:a", [text_turn("b heard"), text_turn("c heard")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "tell b and c"))
+        await ticks.wait("cli:b")
+        await ticks.wait("cli:c")
+        header = "from session cli:a, to cli:b, cc cli:c]"
+        for thread in ("cli:b", "cli:c"):
+            received = "\n".join(await user_texts(app, thread))
+            assert header in received and "\nboth\n" in received
+
+
+async def test_a_session_named_twice_gets_one_copy(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn(
+                "send_msg", {"to": "cli:b", "cc": ["cli:b", "cli:c"], "text": "once"}
+            ),
+            text_turn("sent"),
+        ]
+    )
+    provider.route("from session cli:a", [text_turn("b heard"), text_turn("c heard")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "tell b and c"))
+        await ticks.wait("cli:c")
+        await ticks.wait("cli:b")
+        assert len(await mail_in(app, "cli:b")) == 1
+
+
+async def test_a_send_to_several_sends_nothing_if_one_is_out_of_reach(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    calls = (
+        ToolCall(
+            id="c0",
+            name="send_msg",
+            arguments={"to": "cli:b", "cc": ["cli:nowhere"], "text": "x"},
+        ),
+    )
+    provider = FakeProvider([[Completion(text="", tool_calls=calls)], text_turn("ok")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.dispatcher.handle(owner("cli", "cli:a", "try"))
+        results = [m["content"] for m in provider.calls[1] if m["role"] == "tool"]
+        assert results[0].startswith("error: no such session 'cli:nowhere'")
+        assert await mail_in(app, "cli:b") == []

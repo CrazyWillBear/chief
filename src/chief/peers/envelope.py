@@ -9,6 +9,7 @@ which id to answer with ``reply_to``. Keep the header shape stable: core skills
 
 import secrets
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from chief.persistence.models import PeerMessageRow
@@ -34,6 +35,36 @@ class PeerMessage:
 def new_id() -> str:
     """Mint a fresh message id of the form ``m-<8 hex>``."""
     return f"m-{secrets.token_hex(4)}"
+
+
+def copies_of(to: object, cc: object = ()) -> list[str]:
+    """Name the distinct sessions a send copies to: ``to`` first, then each ``cc``.
+
+    Anything that is not a thread key is dropped, so a malformed call names none.
+
+    Args:
+        to: The ``to`` argument.
+        cc: The ``cc`` argument; ignored unless it is a list.
+
+    Returns:
+        Each thread key once, in order.
+    """
+    extra = cc if isinstance(cc, list) else []
+    return list(dict.fromkeys(t for t in [to, *extra] if isinstance(t, str)))
+
+
+def addressing_of(targets: Sequence[str]) -> str:
+    """Say who a copy went to, for its header; nothing for a lone recipient.
+
+    Args:
+        targets: What :func:`copies_of` named: the ``to`` first, then the ``cc``.
+
+    Returns:
+        ``, to <to>, cc <a>, <b>`` or the empty string.
+    """
+    if len(targets) < 2:
+        return ""
+    return f", to {targets[0]}, cc {', '.join(targets[1:])}"
 
 
 def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
@@ -107,6 +138,7 @@ def render(
     warning: str | None = None,
     untrusted: bool = False,
     answer: str | None = None,
+    addressing: str = "",
 ) -> str:
     """Render the text a receiver gets as its turn input or injected message.
 
@@ -118,6 +150,7 @@ def render(
             may carry injected text; wraps it in the nonce frame a monitor
             wake gets.
         answer: A plain line saying how to answer, placed after the frame.
+        addressing: Who else the message went to, from :func:`addressing_of`.
 
     Returns:
         ``[message m-… from <label> re m-…]``, the body, ``[end message m-…]``,
@@ -128,7 +161,7 @@ def render(
     # so a body can't fake its end and forge a second header.
     body = frame_untrusted(message.text) if untrusted else message.text
     text = (
-        f"[message {message.id} from {label}{regarding}]\n{body}\n"
+        f"[message {message.id} from {label}{addressing}{regarding}]\n{body}\n"
         f"[end message {message.id}]"
     )
     for extra in (answer, warning):

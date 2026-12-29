@@ -3,6 +3,7 @@
 from chief.adapters.base import LEAD, PEER, SYSTEM
 from chief.agent.reply_reminder import GROUP_CHAT
 from chief.agent.squad_link import SquadLink
+from chief.peers.envelope import copies_of
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.provider.base import ToolCall
@@ -46,9 +47,15 @@ async def between_owner_threads(
     # was. Told by prefix, as ``send`` routes: a session row can bear any name.
     if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
         return False
-    return await _reaches_only_owner(
-        store, audience, context.thread_key
-    ) and await _reaches_only_owner(store, audience, to)
+    threads = copies_of(to, call.arguments.get("cc"))
+    if any(t.startswith(SUBAGENT_PREFIX) for t in threads):
+        return False
+    if not await _reaches_only_owner(store, audience, context.thread_key):
+        return False
+    for thread in threads:
+        if not await _reaches_only_owner(store, audience, thread):
+            return False
+    return True
 
 
 async def label_for(
@@ -130,7 +137,10 @@ async def stores_as_lead(
         to = args.get("to")
         if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
             return False
-        return await label_for(store, audience, squads, sender, to) == LEAD
+        for thread in copies_of(to, args.get("cc")):
+            if await label_for(store, audience, squads, sender, thread) == LEAD:
+                return True
+        return False
     if call.name == "squad":
         return args.get("action") in ("create", "add") and bool(args.get("message"))
     if call.name == "squad_task":
