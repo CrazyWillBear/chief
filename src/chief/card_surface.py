@@ -151,6 +151,8 @@ class CardSurface:
 
         async def send(card: Card) -> None:
             card.channel, card.notice = ctx.channel, notice
+            # However a card ends, its thread's page must redraw.
+            card.future.add_done_callback(lambda _f: self._changed(card.thread_key))
             if notice:
                 await self.approvals.record(card)
             await self._show(card, first=True)
@@ -173,7 +175,6 @@ class CardSurface:
                 "verdict": verdict,
             },
         )
-        self._changed(card.thread_key)
 
     async def escalate(self, card: Card, note: str) -> bool:
         """Ask the owner about a held call.
