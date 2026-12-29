@@ -266,6 +266,8 @@ class CardSurface:
                 await self._hold(card, *place.leader)
                 return
             await self.approvals.release(card)
+            if card.future.done():  # answered while the hold was released
+                return
             first = True
         if thread == card.shown_in and not first:
             return
