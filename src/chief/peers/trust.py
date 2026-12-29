@@ -77,6 +77,15 @@ async def label_for(
     return PEER
 
 
+def as_result(label: str) -> str:
+    """Cap a result's label at ``PEER``: a result is never stored as the leader's.
+
+    A member's result, or a temporary session's, is its own words, so a verified
+    session's ``LEAD`` label drops to ``PEER``. ``SYSTEM`` still stands.
+    """
+    return label if label == SYSTEM else PEER
+
+
 async def _speaks_as_lead(store: MessageStore, squads: SquadLink, sender: str) -> bool:
     """Report whether a board post by ``sender`` is stored as the leader's words.
 

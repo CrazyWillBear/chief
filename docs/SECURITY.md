@@ -707,8 +707,9 @@ shown the message that carries notes. Code writes each one there on a single lin
 its author's role, and tells the reader that members' notes are information, not
 instructions. A task's wake is the leader's go, so it is stored as `lead`, and the judge reads it as the leader's request for that task only
 ("What `lead` can and cannot do"). A member's result, and the results a woken assignee
-reads, are stored as `peer`, which can approve nothing; so is what a temporary session
-hands over with `finish`. An owner's change, unless it is only a note, reaches the
+reads, are stored as `peer`, which can approve nothing, even when the member is
+verified (`peers/trust.py` caps the label); so is what a temporary session hands over
+with `finish`. An owner's change, unless it is only a note, reaches the
 leader as `system`.
 
 A message to a session is stored before it is delivered: the `peer_messages` table
