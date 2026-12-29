@@ -14,10 +14,10 @@ import tempfile
 from pathlib import Path
 
 from chief.home import code_dir
-from chief.install.lifecycle import DEFAULT_LAUNCHER
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_LAUNCHER = Path.home() / ".local" / "bin" / "chief"
 BODY_SOURCE = Path(__file__).with_name("launcher.sh")
 MARKER = 'cd "$REPO_DIR"'  # the body's first line; the header is everything above it
 _REPO_LINE = re.compile(r'^REPO_DIR="(.+)"$', re.MULTILINE)
