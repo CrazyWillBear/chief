@@ -8,7 +8,9 @@ import logging
 import os
 import shutil
 import subprocess
+from fnmatch import fnmatchcase
 from pathlib import Path
+from textwrap import shorten
 
 from chief.gitrun import GitClosedError, GitOutputError, GitRuns, run_git
 from chief.persistence.worktrees import Worktree
@@ -22,7 +24,8 @@ logger = logging.getLogger(__name__)
 _TIMEOUT_SECONDS = 300.0
 #: Room for the branches or changed files of a very big repo.
 _OUTPUT_BYTES = 4 << 20
-#: How much of what git said an error repeats: the end, where git's own verdict is.
+#: How much of what git said is repeated. Of an error, that is the end, where git's
+#: own verdict is.
 _SAID_CHARS = 500
 #: A filter's stderr is git's, so whoever can edit the repo's config may write here.
 _SAID_OPEN = (
@@ -35,6 +38,21 @@ _SETTINGS = (
     "core.fsmonitor=false",
     # A repo that hides new files must not make a worktree holding one look clean.
     "status.showUntrackedFiles=all",
+)
+#: No optional locks: a look must not rewrite the owner's index.
+_STATUS = ("--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+#: Ignored files and folders that tools make again, wherever they are in a checkout.
+_REBUILDABLE = (
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    "*.pyc",
+    ".cache",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
+    ".DS_Store",
 )
 #: Twice, as git keeps a worktree locked until it is complete.
 _FORCE = ("--force", "--force")
@@ -85,10 +103,7 @@ class RepoGit:
         Raises:
             SquadError: If git can't say.
         """
-        # No optional locks: a look must not rewrite the owner's index.
-        status = ("--no-optional-locks", "status", "--porcelain")
-        flags = ("--untracked-files=all", "--ignore-submodules=none")
-        return bool(self._out(folder, *status, *flags))
+        return bool(self._out(folder, *_STATUS, "--ignore-submodules=none"))
 
     def add(
         self, repo: Path, folder: Path, branch: str, *, force: bool = False
@@ -152,8 +167,9 @@ class RepoGit:
         """Say why a worktree can't be removed without losing work.
 
         Returns:
-            The reason, or None when it is clean and another branch has all
-            its commits. Whatever git can't answer is a reason too.
+            The reason, or None when it is clean, another branch has all its
+            commits and git ignores nothing in it but what tools make again.
+            Whatever git can't answer is a reason too.
         """
         folder, repo = Path(worktree.path), Path(worktree.repo)
         try:
@@ -162,9 +178,15 @@ class RepoGit:
             tips = ["HEAD"]
             if self.has_branch(repo, worktree.branch):
                 tips.append(f"refs/heads/{worktree.branch}")
-            if all(self._elsewhere(folder, tip, worktree.branch) for tip in tips):
-                return None
-            return "it has commits that are on no other branch"
+            if not all(self._elsewhere(folder, tip, worktree.branch) for tip in tips):
+                return "it has commits that are on no other branch"
+            # Git removes these without a word, even unforced.
+            if ignored := self._ignored(folder):
+                names = shorten(", ".join(ignored), _SAID_CHARS, placeholder=" ...")
+                return (
+                    f"it has files git ignores:\n{frame_untrusted(names, _SAID_OPEN)}"
+                )
+            return None
         except SquadError as error:
             return str(error)
 
@@ -215,6 +237,14 @@ class RepoGit:
             # Checked out somewhere else, say. A branch left over loses nothing.
             logger.warning("could not delete %s", branch, exc_info=True)
 
+    def _ignored(self, folder: Path) -> list[str]:
+        """Name the top-level entries with ignored files that no tool makes again."""
+        # NULs, as git quotes an unusual name otherwise.
+        listed = self._out(folder, *_STATUS, "-z", "--ignored=matching").split("\0")
+        paths = [entry[3:] for entry in listed if entry.startswith("!! ")]
+        kept = [path for path in paths if not _rebuildable(path)]
+        return sorted({"".join(path.partition("/")[:2]) for path in kept})
+
     def _elsewhere(self, folder: Path, tip: str, own: str = "") -> bool:
         """Whether a branch other than ``own``, local or remote, holds a commit."""
         holding = ("for-each-ref", f"--contains={tip}", "--format=%(refname)")
@@ -260,3 +290,10 @@ class RepoGit:
                 raise _GitKilledError(failed)
             raise GitExitError(failed, done.returncode)
         return done.stdout.strip()
+
+
+def _rebuildable(path: str) -> bool:
+    """Whether a path is, or is inside, something tools make again."""
+    return any(
+        fnmatchcase(part, name) for part in path.split("/") for name in _REBUILDABLE
+    )
