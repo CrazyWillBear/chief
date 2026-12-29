@@ -63,7 +63,8 @@ INPUT_CHARS = 80_000
 # Stands where blocks were left out to fit. Bodies are escaped, so only code
 # can write it.
 OMITTED = "<messages-left-out/>"
-# A call longer than this is never judged: the owner gets a card. Clipping it
+# A call whose escaped text is longer than this is never judged: the owner gets
+# a card. Clipping it
 # would let the judge pass arguments it never saw (the model picks key order).
 CALL_CHARS = 20_000
 KNOWN_SENDERS = ("owner", "lead", "peer", "system", "agent")
@@ -201,7 +202,7 @@ def _fit(blocks: list[Block], room: int) -> list[str]:
     """A text per block, the oldest blanked to fit, ``KEPT_SENDERS``' last."""
     texts = [text for _, text in blocks]
     size = sum(len(text) + 2 for text in texts)
-    if size <= room:
+    if size <= room or not blocks:
         return texts
     size += len(OMITTED) + 2
     dropped = []
@@ -261,7 +262,8 @@ def _restore(turn: Turn, instructions: list[dict[str, Any]]) -> Turn:
 
 def judgeable(call: ToolCall) -> bool:
     """Report whether a call is short enough for the judge to see whole."""
-    return len(_render_call(call)) <= CALL_CHARS
+    # Escaping only grows the text, so the escaped size bounds the raw one.
+    return len(html.escape(_render_call(call))) <= CALL_CHARS
 
 
 def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
