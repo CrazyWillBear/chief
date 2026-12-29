@@ -57,7 +57,7 @@ provider_base_url: https://openrouter.ai/api/v1
 # secrets/typesafe_api_key (or env TYPESAFE_API_KEY); without one the screen
 # runs on models.screen_fallback. docs/SECURITY.md "Injection screen".
 # typesafe:
-#   screen_threshold: 0.5   # Noul score at or above this flags
+#   screen_threshold: 0.85  # Noul score at or above this flags
 #   timeout_s: 10
 #   screen_tools: [shell, spawn_agent, "mcp_*"]   # tool-name globs screened
 #   model: jev-latest

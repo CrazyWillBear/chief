@@ -9,8 +9,8 @@ uv run pytest && uv run ruff format --check . && uv run ruff check . && uv run m
 
 Two repo-wide constraints that shape every recipe:
 
-- **Production files stay at or under 300 lines — CI-enforced** by
-  `tests/test_styleguide.py`. Exceed it only with a
+- **One job per production file, and at most 600 lines — CI-enforced** by
+  `tests/test_styleguide.py`. Don't split for length alone; exceed it with a
   `# styleguide: file-length — <justification>` comment in the first 5 lines.
 - **Tool handlers return error strings; they never raise.**
 
