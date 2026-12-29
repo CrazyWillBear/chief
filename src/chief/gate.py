@@ -66,6 +66,8 @@ class WipeCard:
 
 # The card a call needs, or None; the card is never skipped.
 WipeRule = Callable[[ToolCall, ToolContext], Awaitable[WipeCard | None]]
+# Names why a call's card, if a pre_tool hook asks for one, is once-only; None for none.
+OnceRule = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
 
 __all__ = [
     "Announce",
@@ -96,6 +98,7 @@ class GatedTools:
         scope: ScopeReader | None = None,
         outright: Outright | None = None,
         wipe_rule: WipeRule | None = None,
+        once_rule: OnceRule | None = None,
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -118,6 +121,8 @@ class GatedTools:
                 only the call; None allows no more.
             wipe_rule: Names a call that always needs the owner's card, as an
                 owner-only call does; None names none.
+            once_rule: Names a call whose hook-asked card counts "always" as
+                once and saves nothing; None names none.
         """
         self._registry = registry
         self._policy = policy
@@ -128,6 +133,7 @@ class GatedTools:
         self._scope = scope
         self._outright = outright
         self._wipe_rule = wipe_rule
+        self._once_rule = once_rule
         self._cards = CardFlow(
             policy=policy,
             context=context,
@@ -199,7 +205,12 @@ class GatedTools:
         package, ruling = hooked
         verdict = ruling.verdict
         if verdict is Verdict.ASK:
-            carded = Carded(call, via=package, scope=scope, reason=ruling.reason)
+            once = (
+                await self._once_rule(call, self._context) if self._once_rule else None
+            )
+            carded = Carded(
+                call, via=package, scope=scope, reason=ruling.reason, rule=once
+            )
             return await self._cards.raise_card(carded)
         self._record(call, f"hook:{package}:{verdict.value}")
         denied = verdict is Verdict.DENY

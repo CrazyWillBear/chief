@@ -199,6 +199,35 @@ async def test_a_lead_message_to_the_owners_phone_is_cleared_when_judge_passes(
     assert outcomes(tmp_path) == ["hook:auto-tool-approval:allow"]
 
 
+async def test_always_on_a_judged_lead_message_saves_no_rule(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([])
+    provider.route("<call>", [text_turn("leak"), text_turn("leak")])
+    provider.route("from session", [text_turn("noted")])
+    send = tool_turn("send_msg", {"to": OWNER_HANDLE, "text": "check the logs"})
+    provider.route("SEND-GO", [send, text_turn("ok"), send, text_turn("ok")])
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "on") as app:
+        await app.store.set_verified("cli:a", True)
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        )
+        await carded(app, "cli:a")
+        [card] = app.dispatcher._approvals.pending("cli:a")  # type: ignore[union-attr]
+        assert app.dispatcher.resolve_approval(
+            owner("cli", "cli:a", f"always {card.id}")
+        )
+        await turn
+        assert len(await mail_in(app, OWNER_HANDLE)) == 1
+        # Nothing was saved, so the same send is judged and carded again.
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        )
+        await carded(app, "cli:a")
+        assert provider.models.count(JUDGE) == 2
+        await _cancel(turn)
+
+
 async def test_always_ask_still_cards_a_message_between_owner_sessions(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

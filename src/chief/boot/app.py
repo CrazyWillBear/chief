@@ -152,6 +152,12 @@ async def _build_agent_core(
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)
     primary = primary_target(config)
 
+    async def judged_once(call: ToolCall, context: ToolContext) -> str | None:
+        # A card for a lead's message the judge stopped saves no rule: "always" is once.
+        if await stores_as_lead(store, audience, manager.squads, call, context):
+            return "lead message"
+        return None
+
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         if in_shared_folder(await seat(context.thread_key), call):
             return True
@@ -206,6 +212,7 @@ async def _build_agent_core(
             scope=scope,
             outright=outright,
             wipe_rule=session_wipe_rule(manager, fresh_schedule),
+            once_rule=judged_once,
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.
         globs = manager.mcp

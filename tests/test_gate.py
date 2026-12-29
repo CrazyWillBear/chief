@@ -21,6 +21,7 @@ from chief.dispatch import Dispatcher
 from chief.gate import (
     AskApproval,
     GatedTools,
+    OnceRule,
     ParkApproval,
     Settle,
     WipeCard,
@@ -134,6 +135,7 @@ def make_gated(
     rules: CoreRules | None = None,
     approved: set[str] | None = None,
     wipe_rule: WipeRule | None = None,
+    once_rule: OnceRule | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -198,6 +200,7 @@ def make_gated(
         pre_tool=pre_tool,
         post_tool=post_tool,
         wipe_rule=wipe_rule,
+        once_rule=once_rule,
     )
     return gated, questions
 
@@ -225,6 +228,47 @@ async def test_a_call_the_wipe_rule_passes_is_not_carded_when_approved(
     gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_nothing)
     await gated.dispatch(ToolCall(id="1", name="echo", arguments={"text": "x"}))
     assert questions == []
+
+
+async def test_a_card_its_once_rule_names_counts_always_once(tmp_path: Path) -> None:
+    seen: list[str] = []
+    promoted: list[str] = []
+
+    async def judged_once(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message" if call.name == "gray" else None
+
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ALWAYS,
+        on_always=promoted.append,
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+        once_rule=judged_once,
+    )
+    call = ToolCall(id="1", name="gray", arguments={})
+    await gated.dispatch(call)
+    await gated.dispatch(call)
+    assert len(questions) == 2 and ONCE_ONLY_NOTE in questions[0]
+    assert promoted == [] and len(seen) == 2
+
+
+async def test_an_approved_call_runs_without_a_card_whatever_its_once_rule(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+
+    async def judged_once(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message"
+
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved={"gray"},
+        pre_tool=fixed_decider(Verdict.ASK, seen),
+        once_rule=judged_once,
+    )
+    result = await gated.dispatch(ToolCall(id="1", name="gray", arguments={}))
+    assert result == "ran:"
+    assert questions == [] and seen == []
 
 
 async def test_never_tool_is_denied_without_asking(tmp_path: Path) -> None:

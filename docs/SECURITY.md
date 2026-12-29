@@ -56,8 +56,10 @@ mentions all); the rest read the same post as `peer`.
   verified session, a leader or a proxy. Not judged: a board read, a task's `finish` or
   `note` (its result is `peer`), `schedule` and `monitor` (their wakes are `system`), and a
   brief to a `sub:` subagent. A tripped call of a leader or verified session cards the
-  owner; a member's goes to its leader. If a package's `covers` hook fails or times out,
-  a call that stores a `lead` message is never allowed outright.
+  owner; a member's goes to its leader. That card is once-only (`gate.once_rule`):
+  "always" saves no rule, so the next such message is judged again. An approved entry,
+  a saved rule or `"*"` still clears the call before the judge. If a package's `covers`
+  hook fails or times out, a call that stores a `lead` message is never allowed outright.
 - **It cannot** answer an approval card, run a slash command, reach the bus as the owner,
   or cover anything it did not ask for. `never`, the floor and `gate.always_ask` apply to
   the session as before, and with auto mode off every undecided call still raises a card.
@@ -324,7 +326,8 @@ Accepted by the owner, not defended: in auto
 mode the judge alone decides what is left, restart and sends to other people
 included, and it leans to running: only a score at or over a check's threshold
 raises a card. "Always" on such a card saves the usual rule, and calls that
-rule covers skip the judge from then on. **The floor covers `write_file` / `edit_file` and the sandboxed
+rule covers skip the judge from then on (not a `lead` message: see "What `lead` can
+and cannot do"). **The floor covers `write_file` / `edit_file` and the sandboxed
 shell, not every route**: an MCP or package tool that writes files is not
 path-checked, and the rest of `data/` stays writable by the shell (see "What
 the walls leave open"). An unsandboxed shell is carded or judged by command,
@@ -376,7 +379,8 @@ security boundary.
   names (`export`, `for`, `read`, `source`, `eval`, `hash`, …).
 - **Accepted gap:** a wrapper is its own program. A `shell: sh` or `shell: env`
   rule permits whatever the wrapper is given.
-- **Owner-only calls save nothing** (floor, `gate.always_ask`).
+- **Owner-only calls save nothing** (floor, `gate.always_ask`, and a card the judge
+  raises on a `lead` message).
 - **Scoped tools** (`gate.always_scope`) save the named arguments' values, or
   what a package's `scope` hook answers. A hook that fails, times out or gives
   no value matches nothing and saves nothing. The hook is read again after the
