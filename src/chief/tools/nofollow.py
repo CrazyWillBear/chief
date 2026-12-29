@@ -7,6 +7,7 @@ swapped into any part of it since fails the open instead of redirecting it.
 
 import errno
 import os
+import stat
 from pathlib import Path
 
 
@@ -61,10 +62,10 @@ def open_resolved(path: Path, flags: int, *, make_parents: bool = False) -> int:
 
 
 def read_no_link(path: Path) -> bytes:
-    """Read a file's bytes, refusing a symlink as its last component.
+    """Read a regular file's bytes, refusing a symlink as its last component.
 
     Used for files the agent's shell can plant a link at, so a link to a secret
-    never puts the secret into the prompt.
+    never puts the secret into the prompt. A pipe is refused without waiting on it.
 
     Args:
         path: The file to read.
@@ -73,11 +74,18 @@ def read_no_link(path: Path) -> bytes:
         Its bytes.
 
     Raises:
-        OSError: The file is a symlink (``errno.ELOOP``) or could not be read.
+        OSError: The file is a symlink (``errno.ELOOP``), is not a regular file, or
+            could not be read.
     """
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as handle:
-        return handle.read()
+    # Without O_NONBLOCK, opening a pipe waits for a writer.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            return handle.read()
+    finally:
+        os.close(fd)
 
 
 def is_link_refusal(error: OSError) -> bool:

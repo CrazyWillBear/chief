@@ -540,6 +540,21 @@ def test_a_remake_names_a_forged_records_folder_on_one_line(
     assert len(said.splitlines()) == 1
 
 
+@pytest.mark.timeout(10)
+def test_a_remake_never_waits_on_a_pipe_in_gits_records(
+    tmp_path: Path, repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    git(repo, "branch", "other")
+    other = make_worktree(repo, tmp_path / "other", "other")
+    rebase = Path(git(other, "rev-parse", "--absolute-git-dir")) / "rebase-merge"
+    rebase.mkdir()
+    os.mkfifo(rebase / "head-name")
+    shutil.rmtree(tree.path)
+    with pytest.raises(SquadError, match="could not read git's records"):
+        boxed.remake(tree)
+    assert not Path(tree.path).exists()
+
+
 def test_a_remake_that_cannot_read_gits_records_is_refused(
     repo: Path, boxed: RepoGit, tree: Worktree
 ) -> None:
