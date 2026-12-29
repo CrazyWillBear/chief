@@ -434,13 +434,16 @@ class SessionManager:
     async def _standing(self, thread_key: str, channel: str) -> str:
         """Say how a thread reaches the owner now, then what its squad is."""
         proxies = await self._squads.proxies()
+        phone = self._phone
+        if phone is not None and await self._store.channel(phone) is None:
+            phone = None  # deleted since boot made it, so send_msg would refuse it
         reach = reach_text(
             channel,
             owner_only=self._audience(channel, thread_key),
             member=await self.is_member(thread_key),
             proxied=thread_key in proxies,
             is_proxy=thread_key in proxies.values(),
-            phone=self._phone,
+            phone=phone,
         )
         squad = await self._squads.block(thread_key)
         return "\n\n".join(filter(None, (reach, squad)))

@@ -369,9 +369,11 @@ async def test_the_tool_errors_in_every_other_thread(
     assert len(provider.calls) == 2  # and no reminder
 
 
-@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize(
+    ("enabled", "deleted"), [(True, False), (True, True), (False, False)]
+)
 async def test_no_phone_line_without_an_imessage_thread(
-    tmp_path: Path, sock_path: Path, enabled: bool
+    tmp_path: Path, sock_path: Path, enabled: bool, deleted: bool
 ) -> None:
     provider = FakeProvider([text_turn("hi")])
     async with running(tmp_path, sock_path, provider, imessage_enabled=enabled) as (
@@ -379,10 +381,12 @@ async def test_no_phone_line_without_an_imessage_thread(
         _device,
         _web,
     ):
+        if deleted:  # as the session tool can; boot made its row
+            assert await app.dispatcher._manager.delete(OWNER_HANDLE)
         await app.dispatcher.handle(Message("web", "owner", "web:main", "go"))
     prompt = provider.calls[0][0]["content"]
     assert "You are talking with the owner" in prompt
-    assert (f"send_msg {OWNER_HANDLE}" in prompt) is enabled
+    assert (f"send_msg {OWNER_HANDLE}" in prompt) is (enabled and not deleted)
 
 
 async def test_only_the_owners_imessage_thread_is_offered_text_owner(
