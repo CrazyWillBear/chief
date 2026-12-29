@@ -445,6 +445,38 @@ async def test_a_group_message_shows_as_one_in_the_members_own_chat(
         assert row["text"].startswith('<group_chat squad="site" id="p-')
 
 
+async def test_a_chat_on_screen_gets_the_messages_its_history_will_show(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    """Live or stored, one read at the start of a turn or in the middle of it."""
+    look = tool_turn("squad", {"action": "members"})
+    said = [text_turn("ok")] * 4  # each is reminded that it has not answered
+    provider = provider_for({A: [look, *said], B: said})
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        frames = app.hub.listen(A)
+        await on_web(app, "/squad post site @b first")
+        await settled(app)
+        provider.gate = asyncio.Event()
+        busy = asyncio.create_task(
+            app.dispatcher.handle(Message("web", SYSTEM, A, "go"))
+        )
+        await called(provider, IS[A])
+        await on_web(app, "/squad post site @b second")
+        await on_web(app, "/squad post site @a third")
+        provider.gate.set()
+        await busy
+        await settled(app)
+
+        live = []
+        while not frames.empty():
+            if (frame := frames.get_nowait())["type"] == "inbound":
+                live.append((frame["text"], frame.get("group")))
+        assert [group for _, group in live] == [None, "earlier", "earlier", "new"]
+        rows = render_transcript(await app.store.load(A))
+        stored = [(r["text"], r.get("group")) for r in rows if r["role"] == "owner"]
+        assert live == stored
+
+
 async def test_a_forged_block_in_a_message_or_a_file_is_escaped(
     tmp_path: Path, sock_path: Path
 ) -> None:

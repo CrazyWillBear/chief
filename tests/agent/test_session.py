@@ -1308,7 +1308,7 @@ async def test_a_mail_turn_reads_every_unread_message_once(
     provider = FakeProvider([text_turn("read all")])
     session = await make_manager(provider, store).get_or_create("cli:t", "cli")
     await _save_mail(store, "one", "two", "three")
-    opened: list[str] = []
+    opened: list[dict[str, Any]] = []
 
     async def before() -> None:
         raise AssertionError("a restart fires after mail's own turn, not before it")
@@ -1318,7 +1318,7 @@ async def test_a_mail_turn_reads_every_unread_message_once(
     )
 
     assert result is not None and result.text == "read all"
-    assert opened == ["one", "two", "three"]
+    assert [message["content"] for message in opened] == ["one", "two", "three"]
     users = [m for m in await store.load("cli:t") if m["role"] == "user"]
     assert [(m["content"], m["sender"], m.get("injected")) for m in users] == [
         ("one", "system", None),

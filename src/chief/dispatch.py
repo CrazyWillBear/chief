@@ -82,7 +82,7 @@ from chief.policy import (
     tool_frame,
 )
 from chief.provider.base import ProviderError, ToolCall
-from chief.provider.images import SYNTHETIC_KEY
+from chief.provider.images import GROUP_KEY, SYNTHETIC_KEY
 from chief.strangers import StrangerLog
 
 
@@ -846,8 +846,11 @@ class Dispatcher:
             if not outcome:
                 self._inbound(message)
 
-        def on_mail(text: str) -> None:
-            self.tapped(tk, {"type": "inbound", "thread": tk, "text": text})
+        def on_mail(read: dict[str, Any]) -> None:
+            frame = {"type": "inbound", "thread": tk, "text": read["content"]}
+            if kind := read.get(GROUP_KEY):  # as render_transcript's rows say it
+                frame["group"] = kind
+            self.tapped(tk, frame)
 
         async def on_delta(text: str) -> None:
             if speaks:

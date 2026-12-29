@@ -19,7 +19,14 @@ from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
-from chief.agent.inbox import AsMessages, Inbox, Injected, OnInterim, one_each
+from chief.agent.inbox import (
+    AsMessages,
+    Inbox,
+    Injected,
+    OnInterim,
+    OnMail,
+    one_each,
+)
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
@@ -345,7 +352,7 @@ class Session:
         at: float | None = None,
         images: tuple[str, ...] = (),
         is_group: bool | None = None,
-        on_mail: Callable[[str], None] | None = None,
+        on_mail: OnMail | None = None,
     ) -> TurnResult:
         """Queue one user turn and run it once it holds the thread.
 
@@ -378,7 +385,7 @@ class Session:
             images: Photo paths the turn carries (``provider.images``).
             is_group: Whether the channel knows this is a group chat (None when
                 unknown), carried to the context hooks.
-            on_mail: Given the text of each message of mail the turn starts with.
+            on_mail: Given each user message the turn reads its mail as.
 
         Returns:
             The turn's result, once the model finishes its reply.
@@ -433,7 +440,7 @@ class Session:
         is_group: bool | None = None,
         ticket: TurnTicket | None = None,
         resume: bool = False,
-        on_mail: Callable[[str], None] | None = None,
+        on_mail: OnMail | None = None,
     ) -> TurnResult | None:
         """Run the turn a thread's queued outcomes or unread mail are owed.
 
@@ -455,7 +462,7 @@ class Session:
             resume: A boot's replay or a squad's resume: with nothing queued,
                 run the turn a transcript still owes because its last message
                 was never answered.
-            on_mail: Given the text of each message of mail the turn starts with.
+            on_mail: Given each user message the turn reads its mail as.
 
         Returns:
             The turn's result, or None when an earlier turn already took the
@@ -514,7 +521,7 @@ class Session:
         on_reasoning: OnDelta | None,
         ticket: TurnTicket | None,
         is_group: bool | None,
-        on_mail: Callable[[str], None] | None,
+        on_mail: OnMail | None,
         mail_opens: bool = False,
     ) -> TurnResult:
         """Run one turn that holds the thread's lock, once the cap admits it."""
@@ -530,7 +537,7 @@ class Session:
             # imessage poll) once the reply — and the inbound cursor — are
             # durable too, never here where the reply is still un-sent.
             await self._gate.enter_turn()
-            self._inbox.open()
+            self._inbox.open(on_mail)
             try:
                 self._on_activity()
                 if on_begin is not None:
@@ -540,9 +547,6 @@ class Session:
                 woken_by = (
                     self._inbox.mail_from() if mail and mail_opens else frozenset()
                 )
-                if on_mail is not None:
-                    for message in mail:
-                        on_mail(message["content"])
                 if mail and mail_opens:
                     del mail[0][INJECTED_KEY]
                     user_text = "\n\n".join(m["content"] for m in mail)

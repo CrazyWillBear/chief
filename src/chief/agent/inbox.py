@@ -45,6 +45,10 @@ LoadMail = Callable[[], Awaitable[list[PeerMessageRow]]]
 AsMessages = Callable[[list[PeerMessageRow]], Awaitable[list[dict[str, Any]]]]
 
 
+# Given a user message that mail is read as, for whoever has the thread on screen.
+OnMail = Callable[[dict[str, Any]], None]
+
+
 async def _no_mail() -> list[PeerMessageRow]:
     return []
 
@@ -135,13 +139,19 @@ class Inbox:
         # first; and the mail this turn already read, by id.
         self._mail: dict[str, Callable[[], None]] = {}
         self._mail_read: dict[str, PeerMessageRow] = {}
+        self._on_mail: OnMail | None = None  # the running turn's
         self._context = False  # whether a post that wakes no one here is unread
         self._open = False
         self._items: list[Injected] = []
         self._taken: list[Injected] = []  # by the loop, not yet stored
 
-    def open(self) -> None:
-        """Start accepting offers."""
+    def open(self, on_mail: OnMail | None = None) -> None:
+        """Start accepting offers.
+
+        Args:
+            on_mail: Given each user message the turn reads its mail as.
+        """
+        self._on_mail = on_mail
         self._open = True
 
     def offer(self, item: Injected) -> bool:
@@ -231,7 +241,11 @@ class Inbox:
             self._mail.pop(mail_id, None)
         if rows:
             self._on_read()
-        return await self._as_messages(rows)
+        messages = await self._as_messages(rows)
+        if self._on_mail is not None:
+            for message in messages:
+                self._on_mail(message)
+        return messages
 
     def committed(self) -> None:
         """Fire the stored hook of every message taken so far."""
