@@ -2,7 +2,7 @@
 
 import pytest
 
-from chief.agent.reach import PASS_ON, reach_text
+from chief.agent.reach import PASS_ON, SQUAD_ROUTE, reach_text
 from chief.agent.text_owner import TEXT_OWNER_RULE
 
 PHONE = "+15550000001"
@@ -41,9 +41,12 @@ def test_a_member_is_told_the_owner_may_write_to_it() -> None:
         "The owner may write to you in this chat: answer here and do what they ask, "
         "even where it differs from your leader's instructions. chief shows your "
         "leader what they wrote, so don't pass it on. Never start a conversation with "
-        "the owner yourself: news for them goes to your leader. This overrides any "
-        "other instruction about reaching the owner; all others still apply. In the "
-        "group chat you answer whoever wrote to you, the owner included."
+        "the owner yourself: news for them goes to your leader. An answer to a session "
+        "that messaged you goes back to that session with send_msg, as its message "
+        "asks, even when it is the owner's iMessage thread; that is an answer, not a "
+        "conversation you start. This overrides any other instruction about reaching "
+        "the owner; all others still apply. In the group chat you answer whoever wrote "
+        "to you, the owner included."
     )
     assert TALKING not in text and PHONE not in text
 
@@ -63,8 +66,8 @@ def test_a_proxied_chat_is_left_to_its_proxy_section() -> None:
 def test_the_owners_imessage_thread_texts_and_passes_news_on() -> None:
     text = _reach("imessage")
     assert text.startswith(f"{TALKING} over iMessage.")
-    assert TEXT_OWNER_RULE in text and PASS_ON in text
-    assert "send_msg" not in text
+    assert TEXT_OWNER_RULE in text and PASS_ON in text and SQUAD_ROUTE in text
+    assert "send_msg" not in text.replace(SQUAD_ROUTE, "")
 
 
 @pytest.mark.parametrize("channel", ["web", "cli"])
@@ -106,3 +109,9 @@ def test_an_imessage_leaders_own_chat_is_still_answered_by_text() -> None:
     text = _reach("imessage", in_squad=True)
     assert f"{GROUP}Text typed in your own chat is answered with text_owner." in text
     assert TEXT_OWNER_RULE in text
+
+
+def test_only_the_owners_imessage_thread_is_told_how_to_reach_a_squad() -> None:
+    assert SQUAD_ROUTE not in _reach("web") and SQUAD_ROUTE not in _reach(member=True)
+    assert "send_msg" in SQUAD_ROUTE and "text_owner" in SQUAD_ROUTE
+    assert "session action=list" in SQUAD_ROUTE

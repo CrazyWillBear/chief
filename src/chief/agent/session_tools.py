@@ -65,7 +65,18 @@ def register_session_tools(
         rows = await manager.list_sessions()
         if not rows:
             return "no sessions"
-        return "\n".join(session_line(r, _tag(r["channel"], r["thread"])) for r in rows)
+        leaders = await manager.squads.leaders()
+        led = set(leaders.values())
+
+        def squad(thread: str) -> str:
+            if thread in leaders:
+                return f" (in a squad led by {leaders[thread]})"
+            return " (leads a squad)" if thread in led else ""
+
+        return "\n".join(
+            session_line(r, _tag(r["channel"], r["thread"]) + squad(r["thread"]))
+            for r in rows
+        )
 
     async def _create(
         context: ToolContext,

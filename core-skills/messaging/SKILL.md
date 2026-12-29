@@ -14,7 +14,7 @@ you can spawn subagents that work in the background while you carry on.
 `thread_key` is `to` — copy it exactly from `session action=list`. `to` may be a
 list of thread keys, and `cc` and `bcc` are lists of more. Each session gets its
 own copy, headed with who it went to and the one message id every copy shares:
-`[message m-<id> from session <your thread>, to <a>, b, cc <c>]`. A `bcc` copy's
+`[message m-<id> from session <your thread>, to <a>, <b>, cc <c>]`. A `bcc` copy's
 header says `you were bcc'd` and names only `to` and `cc`, so no one else learns
 of it. It returns a message id at once; it never waits for an answer. If any
 recipient is out of reach, nothing is sent and the error names it. A message to a
