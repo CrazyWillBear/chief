@@ -8,6 +8,13 @@ from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
 SUBAGENT_PREFIX = "sub:"
+# Calls that can store a message as the leader's words. A board write's mail
+# carries the squad leader's label whoever makes the call, so any squad member
+# may trigger it; these are judged whenever the caller sits in a squad.
+SQUAD_BOARD_TOOLS = frozenset({"squad_task", "squad_post"})
+# Tools that can store a leader's message; allowed outright unless the judge
+# decides a call that does.
+LEAD_CAPABLE_TOOLS = frozenset({"squad", "schedule", "monitor"}) | SQUAD_BOARD_TOOLS
 
 
 async def _reaches_only_owner(
@@ -72,3 +79,47 @@ async def label_for(
     if await store.verified(sender) or await squads.instructs(sender, to):
         return LEAD
     return PEER
+
+
+def _receiver(call: ToolCall) -> object:
+    """The session a call messages, or None if it messages nobody."""
+    args = call.arguments
+    if call.name == "send_msg":
+        return args.get("to")
+    if call.name == "squad":
+        creates = args.get("action") in ("create", "add") and not args.get("lead_self")
+        return args.get("session") if creates else None
+    if call.name in ("schedule", "monitor"):
+        return args.get("target_session")
+    return None
+
+
+async def stores_as_lead(
+    store: MessageStore,
+    audience: Audience,
+    squads: SquadLink,
+    call: ToolCall,
+    context: ToolContext,
+) -> bool:
+    """Report whether a call stores a message to another session as ``LEAD``.
+
+    Args:
+        store: Resolves the sender's channel and verification.
+        audience: Tells whether a thread's surface reaches only the owner.
+        squads: The squad rules.
+        call: The tool call.
+        context: Where it was made.
+
+    Returns:
+        True for a board write from inside a squad, or a message, squad join or
+        scheduled or monitored wake aimed at a session that the caller labels as
+        ``LEAD`` (see :func:`label_for`). A subagent's brief is not a stored
+        message, so it is False.
+    """
+    sender = context.thread_key
+    if call.name in SQUAD_BOARD_TOOLS:
+        return await squads.seat(sender) is not None
+    to = _receiver(call)
+    if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
+        return False
+    return await label_for(store, audience, squads, sender, to) == LEAD

@@ -107,6 +107,25 @@ async def test_owner_sessions_message_each_other_with_no_card_and_no_hook(
     assert JUDGE not in provider.models
 
 
+async def test_a_verified_sessions_message_to_an_owner_session_is_judged_when_on(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    provider = sending("cli:b")
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, mode) as app:
+        await app.store.set_verified("cli:a", True)
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        await ticks.wait("cli:b")
+        [message] = await mail_in(app, "cli:b")
+        assert message["sender"] == "lead"
+    if mode == "on":
+        assert JUDGE in provider.models
+        assert outcomes(tmp_path) == ["hook:auto-tool-approval:allow"]
+    else:
+        assert JUDGE not in provider.models
+        assert outcomes(tmp_path) == ["core:allow"]
+
+
 @pytest.mark.parametrize(
     ("channel", "sender", "to"),
     [("cli", "cli:a", STRANGER), ("imessage", STRANGER, "cli:b")],

@@ -67,7 +67,7 @@ from chief.gate_surface import (
 from chief.home import chief_home
 from chief.hooks.context import SquadFacts, SquadSeat
 from chief.hooks.posttool import tool_screener
-from chief.hooks.pretool import tool_decider
+from chief.hooks.pretool import covered, tool_decider
 from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
 from chief.idle_commands import IdleCompactCommand
@@ -76,7 +76,11 @@ from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
 from chief.monitors.build import build_monitors
 from chief.owner import primary_target
-from chief.peers.trust import between_owner_threads
+from chief.peers.trust import (
+    LEAD_CAPABLE_TOOLS,
+    between_owner_threads,
+    stores_as_lead,
+)
 from chief.persistence.db import SessionFactory
 from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.session_files import sweep_orphans
@@ -150,6 +154,14 @@ async def _build_agent_core(
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
         if in_shared_folder(await seat(context.thread_key), call):
+            return True
+        if await stores_as_lead(store, audience, manager.squads, call, context):
+            # The judge decides a message that speaks as the lead, when it is on.
+            if await covered(
+                hooks.covers(), context.thread_key, config.hooks_timeout_seconds, logger
+            ):
+                return False
+        if call.name in LEAD_CAPABLE_TOOLS:
             return True
         if await between_owner_threads(store, audience, call, context):
             return True

@@ -22,13 +22,8 @@ FILE_TOOLS = frozenset({"write_file", "edit_file"})
 # ``text_owner`` refuses every thread but the owner's, so it reaches no one else.
 _OUTRIGHT_TOOLS = frozenset(
     {
-        "schedule",
         "session",
-        "monitor",
         "text_owner",
-        "squad",
-        "squad_post",
-        "squad_task",
         "finish",
     }
 )

@@ -41,6 +41,14 @@ class Squad(Cockpit):
 
     app: App
     ticks: Ticks
+    sends_pass = True  # the judge passes the leader's sends unless a test says not
+
+    def _reply(
+        self, state: dict[str, Any], questions: dict[str, Any]
+    ) -> dict[str, Any] | int:
+        if self.sends_pass and "send_msg(" in str(state["text"]):
+            return {name: {"type": "noul", "noul": 0.0} for name in questions}
+        return super()._reply(state, questions)
 
     async def lead_says(self, text: str = ASK, to: str = MEMBER) -> None:
         """Have the leader message a session, and wait out the turn it starts."""
@@ -91,10 +99,11 @@ async def test_the_leaders_message_reaches_the_judge_of_the_members_call(
         await box.lead_says()
         [mail] = await mail_in(box.app, MEMBER)
         assert mail[SENDER_KEY] == "lead"
-        [read] = box.read_by_judge()  # the leader's own send was never judged
-        assert AS_LEAD in read and ASK in read
-        assert "private words" not in read
-        assert box.calls("send_msg") == ["core:allow"]
+        send_read, write_read = box.read_by_judge()  # the send, then the write
+        assert ASK in send_read
+        assert AS_LEAD in write_read and ASK in write_read
+        assert "private words" not in write_read
+        assert box.calls("send_msg") == ["hook:auto-tool-approval:allow"]
         assert box.calls("write_file") == ["hook:auto-tool-approval:allow"]
         assert box.target.read_text() == "x" and cards(box.app) == []
 
@@ -117,7 +126,7 @@ async def test_the_judge_still_reads_it_after_the_member_compacts(
         assert "compacted" in await on_web(box.app, "/compact", MEMBER)
         assert await mail_in(box.app, MEMBER) == []
         await box.wake()
-        [read] = box.read_by_judge()
+        _, read = box.read_by_judge()  # the leader's send, then the member's write
         assert read.count(AS_LEAD) == 1 and ASK in read
 
 
@@ -158,6 +167,20 @@ async def test_a_call_the_judge_trips_on_is_held(
         assert not box.target.exists()
 
 
+async def test_a_leaders_message_the_judge_trips_on_goes_to_the_owner_not_stored(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, [text_turn("unused")]) as box:
+        box.scores = {"leak": 0.9}
+        box.sends_pass = False
+        send = tool_turn("send_msg", {"to": MEMBER, "text": ASK})
+        box.provider.route(LEADER_CHAT, [send, text_turn("sent")])
+        await box.app.dispatcher.handle(owner("web", LEADER, LEADER_CHAT))
+        [card] = cards(box.app)
+        assert card.thread_key == LEADER and not card.held
+        assert await mail_in(box.app, MEMBER) == []
+
+
 async def test_an_always_ask_call_cards_whatever_the_leader_asked(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -166,7 +189,9 @@ async def test_an_always_ask_call_cards_whatever_the_leader_asked(
     async with squad(tmp_path, sock_path, monkeypatch, script, **floor) as box:
         await box.lead_says()
         assert len(cards(box.app)) == 1
-        assert box.asked == [] and not box.target.exists()
+        [body] = box.asked  # the leader's send was judged; the write never was
+        assert ASK in str(body["state"]["text"])
+        assert not box.target.exists()
 
 
 async def test_off_in_the_leaders_chat_covers_the_member_and_sends_stay_free(
