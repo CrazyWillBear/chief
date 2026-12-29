@@ -263,9 +263,15 @@ def _released_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MetaD
     """The tables as the newest release behind this commit declares them."""
 
     def git(*args: str) -> str:
-        return subprocess.run(
-            ("git", *args), cwd=code_dir(), check=True, capture_output=True, text=True
-        ).stdout
+        done = subprocess.run(
+            ("git", *args), cwd=code_dir(), capture_output=True, text=True
+        )
+        if done.returncode:
+            pytest.fail(
+                "needs a full clone with the release tags (git fetch --tags "
+                f"--unshallow): {done.stderr.strip()}"
+            )
+        return done.stdout
 
     tag = git("describe", "--tags", "--abbrev=0", "--match", "v*").strip()
     source = tmp_path / "released_models.py"
