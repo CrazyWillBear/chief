@@ -628,10 +628,12 @@ class Session:
         ]
         baseline = len(transcript)
         # Where this turn starts, for the pre_tool hooks: its first opening
-        # message, or the outcome just before it.
+        # message, or the outcome or resumed message before it and its hook blocks.
         start = baseline - len(opening)
         if not opening or opening[0].get(INJECTED_KEY):
             start -= 1
+            while transcript[start].get(HOOK_KEY):
+                start -= 1
 
         async def stop() -> bool:
             return spend.stop() or await self._stop_text() is not None

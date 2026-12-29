@@ -93,6 +93,13 @@ class HeldSquad(NoSquads):
         return STOPPED_TEXT if thread_key in self.held else None
 
 
+class Tasked(NoSquads):
+    """A squad link with one open task for every thread."""
+
+    async def open_tasks(self, thread_key: str) -> str:
+        return "<squad_tasks>#1</squad_tasks>"
+
+
 class Charging(NoSquads):
     """A squad link that charges every call to one squad, and records who asked."""
 
@@ -1319,9 +1326,8 @@ async def test_a_mail_turn_reads_every_unread_message_once(
     assert len(provider.calls) == 1
 
 
-async def test_an_owner_turn_reads_waiting_mail_after_the_owners_message(
-    store: MessageStore,
-) -> None:
+def _looking() -> tuple[ToolRegistry, list[str]]:
+    """A ``look`` tool, and the message each call found its turn started at."""
     starts: list[str] = []
 
     async def look(**_: Any) -> str:
@@ -1332,6 +1338,13 @@ async def test_an_owner_turn_reads_waiting_mail_after_the_owners_message(
 
     registry = ToolRegistry()
     registry.register(Tool(ToolSpec("look", "", {"type": "object"}), look))
+    return registry, starts
+
+
+async def test_an_owner_turn_reads_waiting_mail_after_the_owners_message(
+    store: MessageStore,
+) -> None:
+    registry, starts = _looking()
     provider = FakeProvider([tool_turn("look", {}), text_turn("both")])
     session = await make_manager(provider, store, registry=registry).get_or_create(
         "cli:t", "cli"
@@ -1347,6 +1360,31 @@ async def test_an_owner_turn_reads_waiting_mail_after_the_owners_message(
         ("one", "system"),
     ]
     assert "injected" not in stored[0] and stored[1]["injected"] is True
+
+
+@pytest.mark.parametrize("preserve", [False, True])
+async def test_a_resumed_turn_starts_at_the_owners_message_not_a_hook_block(
+    store: MessageStore, preserve: bool
+) -> None:
+    await store.append(
+        "cli:t", [{"role": "user", "content": "do it", "sender": "owner"}]
+    )
+    hooks = HookRegistry()
+
+    async def recall(_turn: TurnContext) -> str:
+        return "the roof leaks"
+
+    hooks.register_pre_turn("memory", recall, preserve_message=preserve)
+    registry, starts = _looking()
+    provider = FakeProvider([tool_turn("look", {}), text_turn("done")])
+    session = await make_manager(
+        provider, store, registry=registry, squads=Tasked(), hooks=hooks
+    ).get_or_create("cli:t", "cli")
+
+    await session.run_outcome_turn(noop_delta, "system", resume=True)
+
+    assert "the roof leaks" in str(provider.calls[0])
+    assert starts == ["do it"]
 
 
 async def test_an_outcome_turn_takes_waiting_mail_along(store: MessageStore) -> None:
