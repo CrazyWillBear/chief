@@ -1251,8 +1251,9 @@ own reply for input.
     token or URL. Two things sit outside that: a pasted address's single-use code
     can reach the transcript, and the file tools can read the token file itself —
     see "MCP OAuth", "Tokens at rest".
-15. **A squad's edge is code.** A member takes no typing from the owner, only a first
-    message and group chat posts, and reaches only its squad. `lead` is set from who leads
+15. **A squad's edge is code.** A member takes the owner's text like any session, and
+    its schedules and monitors wake only its squad; it messages outside only to answer
+    one that messaged it. `lead` is set from who leads
     when the message is sent, never from its text. A leader can escalate a held call
     but never approve one.
 

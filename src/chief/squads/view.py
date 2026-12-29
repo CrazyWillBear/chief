@@ -225,22 +225,18 @@ class SquadView(HeldSquads):
         made = squad.worktrees.get(thread_key)
         return worktree_folder(made) if made else None
 
-    async def view_only(self, thread_key: str) -> str | None:
-        """Say why the owner can't type to a thread.
+    async def typing_refusal(self, thread_key: str) -> str | None:
+        """Say why the owner can't type to a thread: only a finished one refuses.
 
         Args:
             thread_key: The thread.
 
         Returns:
-            The refusal, naming a member's leader to write to; None when it is
-            neither a member nor finished, so the owner can.
+            The refusal; None when the owner may type to it.
         """
-        squad = squad_of(await self._store.all(), thread_key)
-        if squad is None and await self._store.finished.get(thread_key):
+        if thread_key in await self.finished():
             return finished_only(thread_key)
-        if squad is None or thread_key == squad.leader:
-            return None
-        return leader_only(squad, thread_key)
+        return None
 
     async def instructs(self, caller: str, target: str) -> bool:
         """Report whether one session directs another.

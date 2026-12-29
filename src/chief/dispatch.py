@@ -412,7 +412,7 @@ class Dispatcher:
         # is already past it), so a shutdown during it must not lose the message.
         ticket = self.track(message)
         try:
-            refusal = await self._manager.squads.view_only(message.thread_key)
+            refusal = await self._manager.squads.typing_refusal(message.thread_key)
         except Exception:
             logger.exception("squad lookup failed for %s", message.thread_key)
             requeue(message, ticket)
@@ -729,11 +729,11 @@ class Dispatcher:
         if outcome is None:
             # Before the lookup's await: ``send_now`` can follow at once.
             self._join(queued)
-        # After the commands, which still work in a squad member's thread; a
-        # skill is a turn, so it is refused with the rest of the owner's text.
+        # After the commands, which a finished session still takes; a skill is a
+        # turn, so it is refused there with the rest of the owner's text.
         if message.sender == OWNER:
             try:
-                queued.refusal = await self._manager.squads.view_only(
+                queued.refusal = await self._manager.squads.typing_refusal(
                     message.thread_key
                 )
             except BaseException as exc:

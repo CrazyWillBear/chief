@@ -266,7 +266,7 @@ class SquadService(SquadCreation):
         """Start a member on the owner's own words; never call it with anyone else's.
 
         Args:
-            thread_key: The member, which takes no typing, so they go as mail.
+            thread_key: The member, which takes the owner's words as mail.
             text: The owner's words.
         """
         await self._tell_as_owner(thread_key, text)

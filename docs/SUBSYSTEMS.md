@@ -858,16 +858,15 @@ check held (no card yet), `waiting for approval #N` for a card the owner has not
 answered, `subagents still running`. It is not the final report, which is `finished` or
 `error` and comes when that work clears.
 
-**Members are view-only, and a squad's edge is closed.** `SquadView` (`view.py`)
-answers both questions from the stored rows, and everything outside `squads/` asks it
-through `SessionManager.squads` (read it per call: the service is attached after the
-tools are registered).
+**The owner can type to members, and a squad's edge is closed.** `SquadView`
+(`view.py`) answers both questions from the stored rows, and everything outside
+`squads/` asks it through `SessionManager.squads` (read it per call: the service is
+attached after the tools are registered).
 
-- `view_only(thread)`: the owner's text to a member is refused with a pointer to its
-  leader. `Dispatcher._command` enforces it after the slash commands, so those still
-  work and a skill does not, on every channel and on a boot replay; `try_inject`
-  refuses an interrupt, and `/send` answers 409. Monitor, schedule and mail wakes
-  still run a member's turns. A finished session is refused the same way.
+- `typing_refusal(thread)`: the owner's text is refused only to a finished session
+  (`finished_only`), on every channel and on a boot replay; `try_inject` refuses an
+  interrupt, and `/send` answers 409. A member takes the owner's text like any
+  session. Monitor, schedule and mail wakes run a member's turns as before.
 - `message_problem(caller, target, answering=False)`: any session may message a member;
   a member messages outside its squad only when `answering` (the target has messaged
   it). `PeerRouter.send` applies it. A finished session reaches nobody and nobody
@@ -959,8 +958,8 @@ reply. The words travel as JSON, so a name or message arrives as typed. `/sessio
 `new <name> [--squad] [--model] [--effort] [--message]` (`--squad` joins it to that
 squad; a `--message` is recorded and its first turn starts in the background, so
 the command replies at once; a turn still running at shutdown is cancelled and
-runs again at the next boot. A member takes no typing, so with `--squad` the message
-is saved as mail from the owner instead) and `delete <name>`. It refuses
+runs again at the next boot. With `--squad` the message is saved as mail from the
+owner instead) and `delete <name>`. It refuses
 Main and a leader with members, through the same rules as the web route.
 Both commands parse their words with the shared `verbs.py`.
 

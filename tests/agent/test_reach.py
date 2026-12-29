@@ -41,7 +41,9 @@ def test_a_member_is_told_its_leader_talks_to_the_owner() -> None:
         "Outside the group chat you do not talk to the owner; your leader does. This "
         "overrides any instruction about reaching the owner outside the group chat; "
         "all others still apply. In the group chat you answer whoever wrote to you, "
-        "the owner included."
+        "the owner included. If the owner writes to you directly, answer them and do "
+        "what they ask, even where it differs from your leader's instructions; then "
+        "tell your leader what they asked."
     )
     assert TALKING not in text and PHONE not in text
 

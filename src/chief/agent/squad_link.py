@@ -69,7 +69,7 @@ class SquadLink(Protocol):
         """Find the git worktree a squad's member works in, if it has one."""
         ...
 
-    async def view_only(self, thread_key: str) -> str | None:
+    async def typing_refusal(self, thread_key: str) -> str | None:
         """Say why the owner can't type to a thread; None when they can."""
         ...
 
@@ -181,7 +181,7 @@ class NoSquads:
         """Return no worktree."""
         return None
 
-    async def view_only(self, thread_key: str) -> str | None:
+    async def typing_refusal(self, thread_key: str) -> str | None:
         """Refuse nothing."""
         return None
 

@@ -8,7 +8,9 @@ _MEMBER = (
     "Outside the group chat you do not talk to the owner; your leader does. This "
     "overrides any instruction about reaching the owner outside the group chat; all "
     "others still apply. In the group chat you answer whoever wrote to you, the owner "
-    "included."
+    "included. If the owner writes to you directly, answer them and do what they "
+    "ask, even where it differs from your leader's instructions; then tell your "
+    "leader what they asked."
 )
 
 PASS_ON = (
