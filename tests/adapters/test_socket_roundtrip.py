@@ -13,6 +13,7 @@ import pytest
 
 from chief.adapters.socket import SocketAdapter
 from chief.agent.manager import SessionManager
+from chief.cli import _repl
 from chief.dispatch import Dispatcher
 from chief.persistence.store import MessageStore
 from chief.provider.base import Completion, ToolCall, ToolSpec
@@ -268,3 +269,30 @@ async def test_an_os_error_on_connect_is_a_connection_error(
     with pytest.raises(ConnectionError, match="is chief running") as caught:
         await send_once(str(sock_path), "t", "hi")
     assert "Permission denied" in str(caught.value)
+
+
+async def test_the_terminal_client_prints_a_reply_over_64_kb(
+    sock_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """asyncio's own limit for one line is 64 KB, and a whole reply is one line."""
+    long = "x" * 100_000
+
+    async def reply(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readline()
+        writer.write(json.dumps({"type": "final", "text": long}).encode() + b"\n")
+        await writer.drain()
+
+    typed = iter(["hi"])
+
+    def type_once(prompt: str) -> str:
+        try:
+            return next(typed)
+        except StopIteration:
+            raise EOFError from None
+
+    monkeypatch.setattr("builtins.input", type_once)
+    async with unix_server(reply, sock_path):
+        with pytest.raises(EOFError):
+            await _repl(str(sock_path), "main")
+
+    assert long in capsys.readouterr().out
