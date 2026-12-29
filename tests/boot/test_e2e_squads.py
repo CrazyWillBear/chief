@@ -440,6 +440,31 @@ async def test_a_squad_change_from_another_client_shows_without_a_reload(
     assert list(crew.members) == ["web:alpha", "web:gamma"]
 
 
+async def test_session_new_and_delete_show_without_a_reload(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    _, base_url = live
+    watcher = await signed_in(browser, base_url)
+    await expect(watcher.locator("#conn-label")).to_have_text("Connected")
+    await watcher.locator("#newbuf").click()  # unsent: the server has no row for it
+    sender = await signed_in(browser, base_url)
+
+    async def send(command: str) -> None:
+        await sender.locator("#input").fill(command)
+        await sender.locator("#sendbtn").click()
+
+    await send("/session new job")
+    job = watcher.locator('#buflist li[data-thread="web:job"]')
+    await expect(job).to_have_count(1)
+    await expect(watcher.locator("#title")).to_have_text("New chat")
+
+    await job.locator(".open").click()
+    await expect(watcher.locator("#title")).to_have_text("job")
+    await send("/session delete job")
+    await expect(job).to_have_count(0)
+    await expect(watcher.locator("#title")).to_have_text("Main")
+
+
 @pytest.mark.parametrize("width", [1280, 390])
 async def test_the_row_menu_stays_inside_the_window_on_a_low_row(
     live: tuple[App, str], browser: Browser, width: int

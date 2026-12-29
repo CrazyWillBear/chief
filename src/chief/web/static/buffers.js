@@ -198,10 +198,10 @@ async function fetchSessions(){
   const rows = fetched || [...state.sessions];
   if (!rows.some((s) => s.thread === "web:main"))
     rows.push({thread: "web:main", channel: "web", model: null, count: 0});
-  /* a new chat lives client-side until its first turn stores it */
+  /* a new chat lives client-side until its first turn stores it. Only the server's
+     rows carry a count, so one of those missing here was deleted or finished */
   const here = sessionOf(state.current);
-  if (here && deletable(here) && !finishedOf(here.thread)
-    && !rows.some((x) => x.thread === here.thread))
+  if (here && here.count == null && !rows.some((x) => x.thread === here.thread))
     rows.unshift(here);
   state.sessions = rows;
   if (sessionOf(state.current) || finishedOf(state.current)){ renderHeader(); renderBuffers(); }
