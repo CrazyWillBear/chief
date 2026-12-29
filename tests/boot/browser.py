@@ -1,12 +1,18 @@
 """Helpers for the browser e2e tests: a live daemon on localhost, driven through
-Chromium. Shared by the cockpit and squad tests."""
+Chromium."""
 
 import asyncio
 import socket
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 from playwright.async_api import Page, expect
+
+from chief.boot.app import App, build_app
+from chief.config import Config
+from tests.fakes import FakeProvider
 
 PASSWORD = "e2e-owner-pass"
 
@@ -39,6 +45,33 @@ async def wait_served(base_url: str) -> None:
             except httpx.TransportError:
                 await asyncio.sleep(0.05)
     raise AssertionError("web server never came up")
+
+
+def live_config(tmp_path: Path, sock_path: Path) -> Config:
+    """A daemon's config: its web UI on a free localhost port, its data in tmp_path."""
+    return Config(
+        models={"default": "test-model"},
+        db_path=tmp_path / "chief.db",
+        socket_path=sock_path,
+        web_password=PASSWORD,
+        web_host="127.0.0.1",
+        web_port=free_port(),
+    )
+
+
+@asynccontextmanager
+async def serving(
+    config: Config, provider: FakeProvider
+) -> AsyncIterator[tuple[App, str]]:
+    """Run a daemon until the block ends. Yields (app, base_url)."""
+    app = await build_app(config, provider=provider)
+    await app.start()
+    base_url = f"http://127.0.0.1:{config.web_port}"
+    await wait_served(base_url)
+    try:
+        yield app, base_url
+    finally:
+        await app.stop()
 
 
 async def login(page: Page, base_url: str) -> None:

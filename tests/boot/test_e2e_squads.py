@@ -20,11 +20,10 @@ from playwright.async_api import (
     expect,
 )
 
-from chief.boot.app import App, build_app
-from chief.config import Config
+from chief.boot.app import App
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import SquadTask, TaskNote
-from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
+from tests.boot.browser import live_config, login, serving, wait_for
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
 
@@ -42,23 +41,8 @@ async def live(
     tmp_path: Path, sock_path: Path, provider: FakeProvider
 ) -> AsyncIterator[tuple[App, str]]:
     """A live daemon serving the web UI on localhost. Yields (app, base_url)."""
-    port = free_port()
-    config = Config(
-        models={"default": "test-model"},
-        db_path=tmp_path / "chief.db",
-        socket_path=sock_path,
-        web_password=PASSWORD,
-        web_host="127.0.0.1",
-        web_port=port,
-    )
-    app = await build_app(config, provider=provider)
-    await app.start()
-    base_url = f"http://127.0.0.1:{port}"
-    await wait_served(base_url)
-    try:
-        yield app, base_url
-    finally:
-        await app.stop()
+    async with serving(live_config(tmp_path, sock_path), provider) as served:
+        yield served
 
 
 @pytest.fixture
