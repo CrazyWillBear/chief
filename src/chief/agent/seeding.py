@@ -45,4 +45,5 @@ async def create_seeded(
         await manager.set_model(thread_key, channel, name)
     if effort and effort != DEFAULT:
         await manager.set_effort(thread_key, channel, effort)
+    manager.announce_created()
     return True

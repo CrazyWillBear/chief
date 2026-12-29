@@ -102,9 +102,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   the global `<instructions>` section, then its definition prompt, and never Soul or session instructions
   (`SubagentPool.spawn`). The *per-turn* message is assembled fresh each turn by
   `Session._assemble_system` and `assemble_system` (`hooks/runner.py`): the
-  base plus origin note (and, for a session in a squad, its `<squad>` section, and for
-  one with or acting as a proxy, its `<proxy>` section),
-  then `<soul>` (`data/memory/Soul.md`), `<instructions>`
+  base, how the session reaches the owner (`agent/reach.py`), and, for a session in a
+  squad, its `<squad>` section, and for one with or acting as a proxy, its `<proxy>`
+  section, then `<soul>` (`data/memory/Soul.md`), `<instructions>`
   (`data/memory/Instructions.md`), `<session_instructions>` (the thread's own
   `data/sessions/<thread>/Instructions.md`) and `<skills>` (the skills index, read
   from the shared `SkillLibrary` cache), in that order, so a session's text wins a
@@ -181,8 +181,9 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   `worktrees.py` and `repo_git.py` for each session's git worktree; `board.py` is the
   message board, `board_tool.py` its `squad_post` tool, `shared.py` the shared folder),
   rows in `src/chief/persistence/squads.py`, `board.py`, `worktrees.py` and `tasks.py`.
-  The task board is `tasks.py` (`TaskBoard`), `task_rules.py`, `task_text.py`,
-  `task_tool.py` (the `squad_task` tool), `task_command.py` (`/squad tasks`) and
+  The task board is `tasks.py` (`TaskBoard`), `task_rules.py`, `task_notes.py`,
+  `task_text.py`, `task_tool.py` (the `squad_task` tool), `task_command.py`
+  (`/squad tasks`) and
   `stall.py` (the leader's reminder). Temporary sessions: `temporary.py` adds one,
   `finishing.py` and `finish_tool.py` end it, `cleanup.py` deletes its chat a week
   later; rows in `persistence/finished.py`. Wired by `src/chief/boot/squads.py`; sidebar

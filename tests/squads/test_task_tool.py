@@ -59,9 +59,21 @@ async def test_a_member_reports_its_progress_through_the_tool(
 ) -> None:
     await call(registry, LEAD, action="create", name="draft", assignees=["a"])
     reply = await call(
-        registry, A, action="update", number=1, status="done", result="sketch"
+        registry, A, action="update", number=1, status="done", note="sketch"
     )
     assert reply == "#1 is now done."
+
+
+@pytest.mark.parametrize("status", ["done", None])
+async def test_the_old_result_field_is_refused_and_the_error_names_note(
+    site: None, registry: ToolRegistry, status: str | None
+) -> None:
+    await call(registry, LEAD, action="create", name="draft", assignees=["a"])
+    reply = await call(
+        registry, A, action="update", number=1, status=status, result="sketch"
+    )
+    assert reply == "error: `result` is now `note`: nothing was changed; send it again"
+    assert await call(registry, A, action="list") == "#1 [todo] draft (a)"
 
 
 @pytest.mark.parametrize(

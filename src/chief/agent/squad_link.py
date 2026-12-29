@@ -37,12 +37,20 @@ class SquadLink(Protocol):
         """Describe a thread's squad and proxy for its system prompt."""
         ...
 
+    async def open_tasks(self, thread_key: str) -> str:
+        """Name a squad session's open tasks, for a message just before its turn."""
+        ...
+
     async def grouped(self) -> set[str]:
         """List every thread that leads or belongs to a squad."""
         ...
 
     async def leaders(self) -> dict[str, str]:
         """Map each member's thread to its leader's."""
+        ...
+
+    async def proxies(self) -> dict[str, str]:
+        """Map each session that reaches the owner through a proxy to that proxy."""
         ...
 
     async def seat(self, thread_key: str) -> SquadSeat | None:
@@ -96,6 +104,10 @@ class SquadLink(Protocol):
         """Tell whether a thread was a temporary member when squads were last read."""
         ...
 
+    def in_squad(self, thread_key: str) -> bool:
+        """Tell whether a thread led or was in a squad when squads were last read."""
+        ...
+
     async def charged_to(
         self, thread_key: str, woken_by: frozenset[str] = frozenset()
     ) -> str | None:
@@ -121,12 +133,20 @@ class NoSquads:
         """Return no text."""
         return ""
 
+    async def open_tasks(self, thread_key: str) -> str:
+        """Return no text."""
+        return ""
+
     async def grouped(self) -> set[str]:
         """Return no threads."""
         return set()
 
     async def leaders(self) -> dict[str, str]:
         """Return no members."""
+        return {}
+
+    async def proxies(self) -> dict[str, str]:
+        """Return no proxies."""
         return {}
 
     async def seat(self, thread_key: str) -> SquadSeat | None:
@@ -171,6 +191,10 @@ class NoSquads:
 
     def temporary(self, thread_key: str) -> bool:
         """Return False: no thread is a member."""
+        return False
+
+    def in_squad(self, thread_key: str) -> bool:
+        """Return False: no thread is in a squad."""
         return False
 
     async def charged_to(

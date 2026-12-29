@@ -8,6 +8,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ from tests.subagents.test_subagents_async import (
 CHOICES = ("/squad leader site a", "<new name>", "/squad delete site")
 LEADER = "Your role: leader"
 MEMBER = "Your role: member"
+TALKING = "You are talking with the owner"
 
 
 async def state(app: App) -> dict[str, tuple[str, list[str]]]:
@@ -114,6 +116,12 @@ async def wakes_done(app: App) -> None:
 def from_chief(thread: str, text: str) -> Message:
     """A turn's input to a member, which takes no owner text."""
     return Message("web", SYSTEM, thread, text)
+
+
+async def next_prompt(provider: FakeProvider, app: App, thread: str) -> str:
+    """Run a turn on a web thread; the system prompt it ran under."""
+    await app.dispatcher.handle(from_chief(thread, "hi"))
+    return str(provider.calls[-1][0]["content"])
 
 
 def leader_turns() -> list[list[Any]]:
@@ -333,11 +341,7 @@ async def test_the_prompt_follows_roles_and_members_without_a_wake(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([text_turn(str(n)) for n in range(6)])
-
-    async def prompt(app: App, thread: str) -> str:
-        await app.dispatcher.handle(Message("web", "system", thread, "hi"))
-        return str(provider.calls[-1][0]["content"])
-
+    prompt = partial(next_prompt, provider)
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         leader = await prompt(app, "web:lead")
         assert "Your role: leader" in leader and "Members: web:a\n" in leader
@@ -354,6 +358,60 @@ async def test_the_prompt_follows_roles_and_members_without_a_wake(
         demoted = await prompt(app, "web:lead")
         assert "Your role: member" in demoted and "Leader: web:b\n" in demoted
         assert "Your role: leader" in await prompt(app, "web:b")
+
+
+async def test_joining_and_leaving_a_squad_changes_the_next_prompt(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn(str(n)) for n in range(4)])
+    prompt = partial(next_prompt, provider)
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        member = await prompt(app, "web:a")
+        assert "your leader does" in member and TALKING not in member
+        leader = await prompt(app, "web:lead")
+        assert TALKING in leader and "speak to the owner for the squad" in leader
+        await on_web(app, "/squad add site b")  # so the squad outlives web:a's leave
+        await on_web(app, "/squad remove site a")
+        left = await prompt(app, "web:a")
+        assert TALKING in left and "your leader does" not in left
+        await on_web(app, "/squad add site a")
+        assert TALKING not in await prompt(app, "web:a")
+
+
+async def test_the_task_board_is_offered_only_in_a_squad_and_posting_to_all(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([text_turn(str(n)) for n in range(4)])
+
+    async def offered(app: App, thread: str) -> set[str]:
+        await next_prompt(provider, app, thread)
+        names = {spec.name for spec in provider.tool_specs[-1]}
+        return names & {"squad", "squad_post", "squad_task"}
+
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        for thread in ("web:lead", "web:a"):
+            tools = await offered(app, thread)
+            assert tools == {"squad", "squad_post", "squad_task"}
+        assert await offered(app, "web:main") == {"squad", "squad_post"}
+        await on_web(app, "/squad delete site")
+        assert await offered(app, "web:lead") == {"squad", "squad_post"}
+
+
+async def test_a_chat_that_creates_a_squad_gets_its_tasks_in_the_same_turn(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    create = {"action": "create", "name": "site", "lead_self": True}
+    provider = FakeProvider(
+        [tool_turn("squad_task", {"action": "list"}), tool_turn("squad", create)]
+        + [tool_turn("squad_task", {"action": "list"}, "t2"), text_turn("done")]
+    )
+    async with running(
+        tmp_path, sock_path, provider, gate_approved=("squad", "squad_task")
+    ) as (app, _, _web):
+        await app.dispatcher.handle(owner("web", "web:main", "go"))
+        results = [m["content"] for m in provider.calls[3] if m["role"] == "tool"]
+        assert "not available here" in results[0]
+        assert "not available" not in results[2] and "error" not in results[2]
 
 
 async def test_squads_survive_a_restart(tmp_path: Path, sock_path: Path) -> None:

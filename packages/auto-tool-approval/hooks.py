@@ -372,7 +372,7 @@ def global_command(modes: Modes, args: str) -> str:
     chosen = any(on is not None for on in modes.squads.values())
     if chosen or modes.squads_on != modes.global_on:
         default = _label(modes.squads_on)
-        lines.append(f"squads are on {default} unless set in their leader's chat")
+        lines.append(f"squads are on {default} unless a squad has its own setting")
     return "\n".join(lines)
 
 

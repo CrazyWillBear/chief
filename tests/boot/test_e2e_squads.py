@@ -23,6 +23,7 @@ from playwright.async_api import (
 from chief.boot.app import App, build_app
 from chief.config import Config
 from chief.persistence.squads import SquadStore
+from chief.persistence.tasks import SquadTask, TaskNote
 from tests.boot.browser import PASSWORD, free_port, login, wait_for, wait_served
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
@@ -440,6 +441,48 @@ async def test_a_squad_change_from_another_client_shows_without_a_reload(
     assert list(crew.members) == ["web:alpha", "web:gamma"]
 
 
+async def test_session_new_and_delete_show_without_a_reload(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    _, base_url = live
+    watcher = await signed_in(browser, base_url)
+    await expect(watcher.locator("#conn-label")).to_have_text("Connected")
+    await watcher.locator("#newbuf").click()  # unsent: the server has no row for it
+    sender = await signed_in(browser, base_url)
+
+    async def send(command: str) -> None:
+        await sender.locator("#input").fill(command)
+        await sender.locator("#sendbtn").click()
+
+    await send("/session new job")
+    job = watcher.locator('#buflist li[data-thread="web:job"]')
+    await expect(job).to_have_count(1)
+    await expect(watcher.locator("#title")).to_have_text("New chat")
+
+    await job.locator(".open").click()
+    await expect(watcher.locator("#title")).to_have_text("job")
+    await send("/session delete job")
+    await expect(job).to_have_count(0)
+    await expect(watcher.locator("#title")).to_have_text("Main")
+
+
+async def test_a_squad_page_stays_when_the_chat_behind_it_is_deleted(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await _row(page, "gamma").locator(".open").click()
+    await _squad(page, "crew").locator(".squad-name").click()
+
+    await app.cleanup._manager.delete("web:gamma")
+    await expect(page.locator('#buflist li[data-thread="web:gamma"]')).to_have_count(0)
+    await expect(page.locator("#title")).to_have_text("Squad crew")
+    await expect(page.locator("#squadpage")).to_be_visible()
+
+
 @pytest.mark.parametrize("width", [1280, 390])
 async def test_the_row_menu_stays_inside_the_window_on_a_low_row(
     live: tuple[App, str], browser: Browser, width: int
@@ -527,6 +570,95 @@ async def test_a_chats_settings_choose_who_the_owner_hears_it_from(
     await expect(through).not_to_be_visible()
 
 
+async def test_a_proxy_chosen_while_another_is_saving_is_kept(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    """A chat's settings save each choice at once; an earlier save's end shows nothing
+    of its own, and a refused one goes back to what the server holds."""
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    page = await signed_in(browser, base_url)
+    saves = {to: asyncio.Event() for to in ("web:main", "web:alpha")}
+
+    async def hold(route: Route) -> None:
+        if route.request.method != "POST":
+            return await route.continue_()
+        chosen = json.loads(route.request.post_data or "{}")["proxy"]
+        if (save := saves.get(chosen)) is None:
+            return await route.fulfill(status=409, body="not now")
+        await save.wait()
+        await route.continue_()
+
+    await page.route(lambda url: "/proxy" in url, hold)
+    await _row(page, "beta").locator(".open").click()
+    await page.locator("#policy-btn").click()
+    through = page.locator("#proxy")
+    await through.select_option("web:main")
+    await through.select_option("web:alpha")
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        saves["web:main"].set()
+    # A round trip of the page's own, so what the first save started has ended.
+    await page.evaluate("() => getJSON('/proxy?thread=web:beta')")
+    await expect(through).to_have_value("web:alpha")
+    async with page.expect_response(lambda r: "/proxy?" in r.url):
+        saves["web:alpha"].set()
+    await expect(through).to_have_value("web:alpha")
+    assert await _squads(app).proxies() == {"web:beta": "web:alpha"}
+
+    await through.select_option("")
+    await expect(page.locator("#toast")).to_contain_text("Settings not saved: not now")
+    await expect(through).to_have_value("web:alpha")
+
+
+async def test_a_chats_settings_show_the_servers_proxy_when_an_older_save_ends_last(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    page = await signed_in(browser, base_url)
+    older = asyncio.Event()
+
+    async def hold_older(route: Route) -> None:
+        if json.loads(route.request.post_data or "{}").get("proxy") == "web:main":
+            await older.wait()
+        await route.continue_()
+
+    await page.route(lambda url: "/proxy" in url, hold_older)
+    await _row(page, "beta").locator(".open").click()
+    await page.locator("#policy-btn").click()
+    through = page.locator("#proxy")
+    await through.select_option("web:main")
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        await through.select_option("web:alpha")
+    # A round trip of the page's own, so what the newer save started has ended.
+    await page.evaluate("() => getJSON('/proxy?thread=web:beta')")
+    await expect(through).to_have_value("web:alpha")
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        older.set()
+    assert await _squads(app).proxies() == {"web:beta": "web:main"}
+    await expect(through).to_have_value("web:main")
+
+
+async def test_a_stored_proxy_that_is_no_longer_a_choice_is_not_shown_as_none(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:beta")
+    # As after the owner's iMessage handle has changed.
+    await app.store.ensure_session("imessage:+15550001111", "imessage")
+    await _squads(app).set_proxy("web:beta", "imessage:+15550001111")
+    page = await signed_in(browser, base_url)
+    await _row(page, "beta").locator(".open").click()
+    await page.locator("#policy-btn").click()
+    through = page.locator("#proxy")
+    await expect(through).to_be_visible()
+    await expect(through).to_have_js_property("selectedIndex", -1)
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        await through.select_option(label="This chat")
+    await expect(through).to_have_js_property("selectedIndex", 0)
+    assert await _squads(app).proxies() == {}
+
+
 async def test_a_temporary_session_needs_a_job_and_then_shows_as_finished(
     live: tuple[App, str], browser: Browser
 ) -> None:
@@ -610,7 +742,7 @@ async def test_a_members_post_and_task_reach_the_squad_page_as_they_happen(
                     "action": "update",
                     "number": 1,
                     "status": "done",
-                    "result": "shipped",
+                    "note": "shipped",
                 },
                 "task-1",
             ),
@@ -847,6 +979,74 @@ async def test_a_task_made_to_wait_on_another_says_so_on_its_card(
     await expect(page.locator("#sp-columns")).to_contain_text("Waits on #1")
 
 
+async def test_the_owner_adds_a_note_on_the_page(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A note is kept beside a done task's result, wakes nobody, and is all that is
+    sent; finishing the task again does not send the old result back."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    done = SquadTask(
+        1,
+        "Write the docs",
+        status="done",
+        result="shipped",
+        notes=(TaskNote("web:alpha", time.time(), "shipped"),),
+    )
+    await _squads(app).tasks.save(crew.id, [done])
+    provider.route("Your role: leader", [text_turn("noted")] * 2)
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    card = page.locator("#sp-columns .task")
+    dialog = page.locator("#task-dialog")
+    note, notes = dialog.get_by_label("Note"), dialog.locator("#task-notes li")
+
+    await card.get_by_role("button").click()
+    await expect(dialog.locator("#task-result")).to_have_text("shipped")
+    await expect(notes).to_have_text(["member alpha, just nowshipped"])
+    await dialog.get_by_role("button", name="Edit").click()
+    await expect(note).to_have_value("")
+    await expect(note).to_have_accessible_description(
+        "A note on its own wakes nobody. To redirect work, write to the leader."
+    )
+    await note.fill("Tell sales <b>too</b>")
+    async with page.expect_request("**/squads/tasks") as sent:
+        await dialog.get_by_role("button", name="Save").click()
+    assert (await sent.value).post_data_json == {
+        "squad": "crew",
+        "number": 1,
+        "note": "Tell sales <b>too</b>",
+    }
+    await expect(dialog).to_be_hidden()
+    assert provider.calls == []
+
+    await page.evaluate("() => refreshPage()")
+    await expect(card).to_contain_text("shipped")
+    await card.get_by_role("button").click()
+    await expect(notes).to_have_text(
+        ["member alpha, just nowshipped", "the owner, just nowTell sales <b>too</b>"]
+    )
+    await expect(dialog.locator("#task-result")).to_have_text("shipped")
+
+    await dialog.get_by_role("button", name="Edit").click()
+    await dialog.get_by_label("Status").select_option("in_progress")
+    await dialog.get_by_role("button", name="Save").click()
+    await expect(page.locator('[data-status="in_progress"] .task')).to_have_count(1)
+    await card.get_by_role("button").click()
+    await dialog.get_by_role("button", name="Edit").click()
+    await expect(note).to_have_value("")
+    await dialog.get_by_label("Status").select_option("done")
+    async with page.expect_request("**/squads/tasks") as sent:
+        await dialog.get_by_role("button", name="Save").click()
+    assert (await sent.value).post_data_json == {
+        "squad": "crew",
+        "number": 1,
+        "status": "done",
+    }
+
+
 async def test_the_page_shows_the_leaders_proxy_and_retries_a_failed_read(
     live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
@@ -1043,6 +1243,38 @@ async def test_a_proxy_saved_late_leaves_the_next_squads_page_alone(
     await expect(proxy).to_have_value("")
 
 
+async def test_a_proxy_picked_on_the_page_is_kept_until_the_squads_leader_changes(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    provider.route("Your role: leader", [text_turn("noted")] * 3)
+    page = await signed_in(browser, base_url)
+    saving, save = await _hold_posts(page, "/proxy")
+    proxy = page.locator("#sp-proxy")
+    await _squad(page, "crew").locator(".squad-name").click()
+    await proxy.select_option("web:main")
+    await page.locator("#sp-proxy-form button").click()
+    await asyncio.wait_for(saving.wait(), 5)
+
+    await proxy.select_option("web:gamma")
+    async with page.expect_response(lambda r: "/proxy?" in r.url):
+        save.set()
+    await page.evaluate("() => getJSON('/proxy?thread=web:beta')")
+    await expect(proxy).to_be_visible()
+    await expect(proxy).to_have_value("web:gamma")
+    assert await _squads(app).proxies() == {"web:beta": "web:main"}
+
+    reply = await page.request.post(
+        f"{base_url}/squads/leader", data={"squad": "crew", "session": "alpha"}
+    )
+    assert reply.ok
+    await expect(page.locator("#model")).to_have_text("Led by alpha")
+    await expect(proxy).to_be_visible()
+    await expect(proxy).to_have_value("")
+
+
 @pytest.mark.parametrize("reopened", ["crew", "docs"])
 async def test_a_task_saved_late_leaves_the_dialog_opened_since_alone(
     live: tuple[App, str], browser: Browser, provider: FakeProvider, reopened: str
@@ -1175,24 +1407,48 @@ async def test_a_squad_change_made_while_a_chats_stream_opens_still_shows(
     await expect(page.locator("#finishedonly")).to_be_visible()
 
 
+async def _hold_sessions(page: Page) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold the answers to the page's reads of its chats. The first event is set once
+    one is made, and setting the second lets them go."""
+    made, release = asyncio.Event(), asyncio.Event()
+
+    async def hold(route: Route) -> None:
+        response = await route.fetch()
+        made.set()
+        await release.wait()
+        await route.fulfill(response=response)
+
+    await page.route(lambda url: url.endswith("/sessions"), hold)
+    return made, release
+
+
 async def test_the_page_loading_leaves_a_drawer_the_owner_opened(
     live: tuple[App, str], browser: Browser
 ) -> None:
     _, base_url = live
     page = await browser.new_page(viewport={"width": 390, "height": 500})
-    loading = asyncio.Event()
-
-    async def hold(route: Route) -> None:
-        await loading.wait()
-        await route.continue_()
-
-    await page.route(lambda url: url.endswith("/sessions"), hold)
+    _, load = await _hold_sessions(page)
     await login(page, base_url)
     await page.locator("#menu").click()
     await expect(page.locator("#buffers")).to_be_visible()
-    loading.set()
+    load.set()
     await expect(page.locator("#conn-label")).to_have_text("Connected")
     await expect(page.locator("body")).to_have_class("drawer")
+
+
+async def test_a_new_chat_begun_while_the_page_loads_closes_the_drawer(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    _, base_url = live
+    page = await browser.new_page(viewport={"width": 390, "height": 500})
+    _, load = await _hold_sessions(page)
+    await login(page, base_url)
+    await page.locator("#menu").click()
+    await page.locator("#newbuf").click()
+    await expect(page.locator("body")).not_to_have_class("drawer")
+    load.set()
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await expect(page.locator("#title")).to_have_text("New chat")
 
 
 async def test_a_save_on_the_squad_page_shows_the_reply(
@@ -1339,20 +1595,38 @@ async def test_a_pin_made_while_the_sidebar_reloads_is_kept(
     await _seed(app, "web:alpha")
     page = await signed_in(browser, base_url)
     await expect(page.locator("#conn-label")).to_have_text("Connected")
-    read, release = asyncio.Event(), asyncio.Event()
-
-    async def answer_late(route: Route) -> None:
-        response = await route.fetch()
-        read.set()
-        await release.wait()
-        await route.fulfill(response=response)
-
-    await page.route(lambda url: url.endswith("/sessions"), answer_late)
+    made, release = await _hold_sessions(page)
     await page.evaluate("() => { window.reloaded = loadSessions(); }")
-    await asyncio.wait_for(read.wait(), 5)
+    await asyncio.wait_for(made.wait(), 5)
     await page.get_by_role("button", name="Pin alpha", exact=True).click()
     unpin = page.get_by_role("button", name="Unpin alpha", exact=True)
     await expect(unpin).to_have_count(1)
     release.set()
     await page.evaluate("() => window.reloaded")
     await expect(unpin).to_have_count(1)
+
+
+async def test_a_reply_that_arrives_while_the_sidebar_reloads_is_kept(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """The reload's answer was made before the reply, so its order is the old one."""
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    provider.route("PING", [text_turn("the answer")])
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    first = page.locator("#buflist li").first
+    await expect(first).not_to_contain_text("alpha")
+    made, release = await _hold_sessions(page)
+    await page.evaluate("() => { window.reloaded = loadSessions(); }")
+    await asyncio.wait_for(made.wait(), 5)
+    reply = await page.request.post(
+        f"{base_url}/send", data={"thread": "web:alpha", "text": "PING"}
+    )
+    assert reply.ok
+    await expect(first).to_contain_text("the answer")
+    release.set()
+    await page.evaluate("() => window.reloaded")
+    await expect(first).to_contain_text("alpha")
+    await expect(first).to_contain_text("the answer")
+    await expect(first).to_have_class(re.compile("unread"))

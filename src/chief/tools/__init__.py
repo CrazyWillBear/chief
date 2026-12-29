@@ -8,6 +8,7 @@ The registry interface (`Tool`, `ToolRegistry`, `ToolContext`, `ToolDispatcher`,
 from chief.tools.registry import (
     FilteredDispatcher,
     NeedsNetwork,
+    OfferScope,
     Tool,
     ToolContext,
     ToolDispatcher,
@@ -19,6 +20,7 @@ from chief.tools.registry import (
 __all__ = [
     "FilteredDispatcher",
     "NeedsNetwork",
+    "OfferScope",
     "Tool",
     "ToolContext",
     "ToolDispatcher",

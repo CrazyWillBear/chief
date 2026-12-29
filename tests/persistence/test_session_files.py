@@ -489,6 +489,21 @@ def test_a_symlinked_settings_file_is_not_read(tmp_path: Path) -> None:
     assert problem is not None and "symlink" in problem
 
 
+@pytest.mark.timeout(10)
+@pytest.mark.parametrize("name", [SETTINGS_FILE, INSTRUCTIONS_FILE])
+def test_a_pipe_for_a_session_file_is_reported_not_waited_on(
+    tmp_path: Path, name: str
+) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    os.mkfifo(path / name)
+    files = SessionFiles(tmp_path)
+    assert files.model("cli:t") is None
+    assert files.instructions("cli:t") == ""
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "could not be read" in problem
+
+
 def test_a_symlinked_settings_file_is_not_written(tmp_path: Path) -> None:
     target = tmp_path / "daemon-writable.txt"
     target.write_text("precious\n")

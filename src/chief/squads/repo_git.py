@@ -13,6 +13,7 @@ from pathlib import Path
 from chief.gitrun import GitClosedError, GitOutputError, GitRuns, run_git
 from chief.persistence.worktrees import Worktree
 from chief.policy import frame_untrusted
+from chief.squads.repo_records import GitExitError, RepoRecords
 from chief.squads.text import SquadError
 
 logger = logging.getLogger(__name__)
@@ -122,16 +123,15 @@ class RepoGit:
             GitClosedError: If this is closed. A half-made folder is removed, but
                 may stay if this is closed while git is removing it.
             GitTimeoutError: If git takes too long.
-            SquadError: If git refuses, the branch is checked out somewhere else,
-                or only git's record of the lost folder still names some commits.
-                A branch that was there still is.
+            SquadError: If git refuses, the branch is in use in another checkout,
+                only git's record of the lost folder still names some commits, or
+                git's records can't be read. A branch that was there still is.
         """
         repo, folder = Path(worktree.repo), Path(worktree.path)
         # The caller looked minutes ago, maybe, and a session can restore its own.
         if os.path.lexists(folder):
             return
-        self._check_records(repo, folder, worktree.branch)
-        self._check_autostash(repo, folder)
+        RepoRecords(self._out, self._elsewhere).check(repo, folder, worktree.branch)
         make = self._check_out if self.has_branch(repo, worktree.branch) else self.add
         make(repo, folder, worktree.branch, force=True)
 
@@ -197,44 +197,6 @@ class RepoGit:
             self._drop_partial(repo, folder)
             raise
 
-    def _check_records(self, repo: Path, folder: Path, branch: str) -> None:
-        """Refuse a branch in use elsewhere, or commits only a lost HEAD holds."""
-        for record in self._out(repo, "worktree", "list", "--porcelain").split("\n\n"):
-            where, *about = record.splitlines()
-            lost = where == f"worktree {folder}"
-            if not lost and f"branch refs/heads/{branch}" in about:
-                # A forced add would check it out a second time.
-                raise SquadError(
-                    f"{branch} is checked out in {where.removeprefix('worktree ')}; "
-                    "switch to another branch there first"
-                )
-            if lost and "detached" in about:
-                tip = about[0].removeprefix("HEAD ")
-                # All zeros: git was killed before it wrote the new worktree's HEAD.
-                if tip.strip("0") and not self._elsewhere(repo, tip):
-                    raise SquadError(
-                        f"{folder} had commits on no branch, up to {tip}; "
-                        "put a branch on that commit first"
-                    )
-
-    def _check_autostash(self, repo: Path, folder: Path) -> None:
-        """Refuse when a rebase in a lost folder still holds uncommitted changes."""
-        where = ("--path-format=absolute", "--git-path", "worktrees")
-        records = Path(self._out(repo, "rev-parse", *where))
-        for gitdir in records.glob("*/gitdir"):
-            # Its path may be relative to the record.
-            made_for = gitdir.parent / os.fsdecode(gitdir.read_bytes().strip())
-            if os.path.normpath(made_for) != f"{folder}/.git":
-                continue
-            for stash in gitdir.parent.glob("rebase-*/autostash"):
-                # Left to the walled-off git to read: it may link to a secret.
-                name = stash.relative_to(records.parent)
-                if not self._elsewhere(repo, str(name)):
-                    raise SquadError(
-                        f"{folder} was in the middle of a rebase, with uncommitted "
-                        f"changes stashed as {name}; put a branch on that commit first"
-                    )
-
     def _drop_partial(self, repo: Path, folder: Path) -> None:
         """Remove what a killed checkout left; git refuses a folder not its own."""
         if not folder.exists():
@@ -296,5 +258,5 @@ class RepoGit:
                 failed += f". It said:\n{frame_untrusted(said, _SAID_OPEN)}"
             if done.returncode in (-9, 137):  # SIGKILL, bare and through the sandbox
                 raise _GitKilledError(failed)
-            raise SquadError(failed)
+            raise GitExitError(failed, done.returncode)
         return done.stdout.strip()

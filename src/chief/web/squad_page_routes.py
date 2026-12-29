@@ -24,6 +24,7 @@ from chief.squads.roster import find
 from chief.squads.service import SquadService
 from chief.squads.spend_command import limit_command
 from chief.squads.stopping import SquadStops
+from chief.squads.task_notes import author_label
 from chief.squads.task_rules import TaskChange, unfinished
 from chief.squads.task_tool import names, numbers, task_number
 from chief.squads.tasks import TaskBoard
@@ -80,7 +81,7 @@ def build_squad_page_routes(
                 }
                 for thread, role in roles(squad)
             ],
-            "tasks": [_task(task, by_number) for task in found],
+            "tasks": [_task(squad, task, by_number) for task in found],
             "posts": [_post(row) for row in rows],
             # At the cap the page can ask for no more, whatever is left.
             "older": older and limit < _POSTS_MAX,
@@ -104,7 +105,7 @@ def build_squad_page_routes(
             name=_field(body, "name"),
             description=_field(body, "description"),
             status=_field(body, "status"),
-            result=_field(body, "result"),
+            note=_field(body, "note"),
             depends_on=numbers(body.get("depends_on")),
             assignees=names(body.get("assignees")),
         )
@@ -156,13 +157,23 @@ def _field(body: Body, key: str) -> str | None:
     return None if value is None else str(value)
 
 
-def _task(task: SquadTask, by_number: Mapping[int, SquadTask]) -> dict[str, Any]:
+def _task(
+    squad: Squad, task: SquadTask, by_number: Mapping[int, SquadTask]
+) -> dict[str, Any]:
     return {
         "number": task.number,
         "name": task.name,
         "description": task.description,
         "status": task.status,
         "result": task.result,
+        "notes": [
+            {
+                "author": author_label(squad, None, note.author),
+                "at": note.at,
+                "text": note.text,
+            }
+            for note in task.notes
+        ],
         "assignees": [short_name(key) for key in task.assignees],
         "depends_on": list(task.depends_on),
         "waits_on": unfinished(by_number, task.depends_on) if task.open else [],

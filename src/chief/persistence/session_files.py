@@ -107,6 +107,20 @@ def deletable(thread_key: str) -> bool:
     return thread_key.startswith("web:") and thread_key != "web:main"
 
 
+def tidy_key(thread_key: str) -> str:
+    """Trim a new thread's key and collapse its runs of whitespace.
+
+    A key already stored is used as it is, spaces and all.
+
+    Args:
+        thread_key: The key as asked for.
+
+    Returns:
+        The key to store; empty when it was blank.
+    """
+    return " ".join(thread_key.split())
+
+
 def nameable(thread_key: str) -> bool:
     """Tell whether a thread's folder name fits on disk, so its turns can run.
 

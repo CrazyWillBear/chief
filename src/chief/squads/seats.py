@@ -7,6 +7,7 @@ from chief.agent.manager import SessionManager
 from chief.agent.seeding import create_seeded
 from chief.agent.squad_link import DeleteRefusedError
 from chief.agent.text_owner import IMESSAGE_CHANNEL
+from chief.persistence.session_files import tidy_key
 from chief.persistence.squads import Squad
 from chief.policy import Audience
 from chief.provider.model_names import UnknownModelError, validate_model_name
@@ -17,6 +18,7 @@ from chief.squads.text import (
     SquadError,
     clean_name,
     finished_only,
+    reserved_problem,
     short_name,
     short_names,
 )
@@ -96,7 +98,7 @@ class Seats:
             SquadError: If an existing session is given a model or effort, or
                 a new one can't have that name or model, or it has finished.
         """
-        who = " ".join(who.split())  # as clean_name stores a new session's name
+        who = tidy_key(who)  # as clean_name stores a new session's name
         for key in (who, WEB_PREFIX + who):
             if (known := await self._manager.channel(key) or channel) is None:
                 continue
@@ -223,8 +225,11 @@ class Seats:
             seat: The session.
 
         Raises:
-            SquadError: If it is not an owner-only web or iMessage thread.
+            SquadError: If it is not an owner-only web or iMessage thread, or is
+                keyed as chief itself.
         """
+        if problem := reserved_problem(seat.thread_key):
+            raise SquadError(problem)
         if not self.owner_only(seat):
             raise SquadError(
                 f"{seat.thread_key} can't lead a squad: a leader is a web chat or "
@@ -271,6 +276,8 @@ class Seats:
             thread_key: The thread.
             channel: Its channel.
         """
+        if problem := reserved_problem(thread_key):
+            return problem
         if thread_key == self._primary:
             return (
                 f"{short_name(thread_key)} is your main chat: it can lead a squad "

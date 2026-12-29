@@ -1,14 +1,17 @@
 """Task rows: the board's tasks round-trip, and their mail is saved with them."""
 
+from pathlib import Path
+
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from chief.persistence.db import make_session_factory
+from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
-from chief.persistence.tasks import SquadTask, TaskStore
+from chief.persistence.tasks import SquadTask, TaskNote, TaskStore
 
 LEAD, A, B = "web:lead", "web:a", "web:b"
 
@@ -40,6 +43,44 @@ async def test_tasks_round_trip_by_number(tasks: TaskStore) -> None:
     await tasks.save(1, [first, second])
     assert await tasks.all(1) == [second, first]
     assert await tasks.all(2) == []
+
+
+async def test_notes_round_trip(tasks: TaskStore) -> None:
+    notes = (TaskNote(A, 1.5, "halfway"), TaskNote(None, 2.5, "use the new schema"))
+    await tasks.save(1, [SquadTask(1, "db", notes=notes)])
+    [task] = await tasks.all(1)
+    assert task.notes == notes
+
+
+async def test_a_v0_26_0_task_keeps_its_result_and_gains_notes(
+    tmp_path: Path,
+) -> None:
+    engine = make_engine(tmp_path / "v0_26_0.db")
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE TABLE squad_tasks (squad_id INTEGER NOT NULL, "
+                "number INTEGER NOT NULL, name VARCHAR NOT NULL, "
+                "description VARCHAR NOT NULL, status VARCHAR NOT NULL, "
+                "result VARCHAR NOT NULL, depends_on JSON NOT NULL, "
+                "assignees JSON NOT NULL, reminded BOOLEAN NOT NULL, "
+                "branches JSON, PRIMARY KEY (squad_id, number))"
+            )
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO squad_tasks VALUES "
+                "(1, 1, 'db', '', 'done', 'schema in', '[]', '[]', 0, NULL)"
+            )
+        )
+    await init_schema(engine)
+    tasks = TaskStore(make_session_factory(engine))
+    old = SquadTask(1, "db", status="done", result="schema in")
+    assert await tasks.all(1) == [old]
+    noted = SquadTask(1, "db", "", "done", "schema in", notes=(TaskNote(A, 1.0, "x"),))
+    await tasks.save(1, [noted])
+    assert await tasks.all(1) == [noted]
+    await engine.dispose()
 
 
 async def test_saving_a_task_again_replaces_its_row(tasks: TaskStore) -> None:

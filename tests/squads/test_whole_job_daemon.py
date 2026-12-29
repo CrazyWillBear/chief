@@ -272,7 +272,7 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
                 },
             ),
             tool_turn("squad_post", {"text": "draft is committed"}),
-            tool("update", number=1, status="done", result="wrote a.txt"),
+            tool("update", number=1, status="done", note="wrote a.txt"),
             text_turn("draft done"),
         ],
         hold=go_a,
@@ -341,7 +341,7 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
                     "merge -q squad/site/a"
                 },
             ),
-            tool("update", number=2, status="done", result="merged the draft"),
+            tool("update", number=2, status="done", note="merged the draft"),
             text_turn("merged"),
         ],
     )
@@ -429,7 +429,7 @@ async def test_a_departed_members_branch_still_reaches_the_task_that_waited_on_i
     provider.route(
         "Task #2 is ready",
         [
-            tool("update", number=2, status="done", result="built b.txt"),
+            tool("update", number=2, status="done", note="built b.txt"),
         ],
         hold=go_b,
     )

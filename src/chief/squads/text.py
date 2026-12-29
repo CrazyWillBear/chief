@@ -37,6 +37,26 @@ class KeepsCardsError(SquadError):
         self.thread_key = thread_key
 
 
+def limited(raw: str, limit: int, what: str) -> str:
+    """Check the length of a text someone wrote.
+
+    Args:
+        raw: The text as given.
+        limit: The most characters it may have.
+        what: What it is, for the refusal.
+
+    Returns:
+        It without the space around it.
+
+    Raises:
+        SquadError: If it is too long.
+    """
+    text = raw.strip()
+    if len(text) > limit:
+        raise SquadError(f"the {what} is over {limit} characters")
+    return text
+
+
 def clean_name(name: str) -> str:
     """Check a new squad's or session's name.
 
@@ -69,6 +89,21 @@ def short_name(thread_key: str) -> str:
         thread_key: The session's thread key.
     """
     return thread_key.removeprefix(WEB_PREFIX)
+
+
+def reserved_problem(thread_key: str) -> str | None:
+    """Say why a session can't lead, join or be a proxy if it is keyed as chief itself.
+
+    Args:
+        thread_key: The session's thread key.
+
+    Returns:
+        The refusal, or None for any other key.
+    """
+    # What it wrote, on a task say, would read as chief's own words.
+    if thread_key != CHIEF:
+        return None
+    return f"the session keyed {thread_key!r} can't be used: that name is chief's own"
 
 
 def spend_text(spend: SquadSpend, limit: float | None) -> str:

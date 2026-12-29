@@ -13,6 +13,7 @@ from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult
 from chief.agent.mcp_globs import McpGlobs
+from chief.agent.reach import reach_text
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import Session, unanswered_calls
 from chief.agent.squad_link import NoSquads, SquadLink
@@ -61,6 +62,7 @@ class SessionManager:
         on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
         files: SessionFiles | None = None,
         audience: Audience | None = None,
+        phone: str | None = None,
     ) -> None:
         """Wire the shared dependencies every session is built from.
 
@@ -90,6 +92,8 @@ class SessionManager:
             files: Per-thread ``Settings.yaml`` store; default is the standard one.
             audience: Tells whether a thread's surface is the owner's; None
                 treats every thread as the owner's.
+            phone: The owner's iMessage thread, which other sessions are told
+                to reach the phone through, if there is one.
         """
         self._provider = provider
         self._tools_factory = tools_factory
@@ -114,6 +118,7 @@ class SessionManager:
         self._on_turn_end = on_turn_end
         self._files = files or SessionFiles()
         self._audience: Audience = audience or (lambda _channel, _thread: True)
+        self._phone = phone
         self._sessions: dict[str, Session] = {}
         # Per-thread MCP visibility; McpManager fills its name sets.
         self.mcp = McpGlobs(self._files)
@@ -121,6 +126,7 @@ class SessionManager:
         self._on_wipe: list[Callable[[str], None]] = []
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
+        self._on_create: Callable[[], None] = lambda: None
 
     async def get_or_create(self, thread_key: str, channel: str) -> Session:
         """Return the live session for a thread, resuming history from disk."""
@@ -165,8 +171,9 @@ class SessionManager:
                 session_instructions_path=str(
                     self._files.instructions_path(thread_key)
                 ),
+                standing_reader=partial(self._standing, thread_key, origin or channel),
                 # Through self: the squad service is attached later.
-                squad_reader=lambda: self._squads.block(thread_key),
+                tasks_reader=lambda: self._squads.open_tasks(thread_key),
                 stop_text=lambda: self._squads.stop_text(thread_key),
                 # Through self: the page's callback is attached after boot.
                 on_activity=lambda: self._on_activity(thread_key),
@@ -395,6 +402,14 @@ class SessionManager:
         """
         self._on_activity = callback
 
+    def set_on_create(self, callback: Callable[[], None]) -> None:
+        """Set the callback :meth:`announce_created` runs, late-bound like the rest."""
+        self._on_create = callback
+
+    def announce_created(self) -> None:
+        """Say a new thread is set up; ``create`` cannot, its model is not set yet."""
+        self._on_create()
+
     def set_squads(self, squads: SquadLink) -> None:
         """Attach the squad service, which is built after the manager.
 
@@ -415,6 +430,23 @@ class SessionManager:
     async def is_member(self, thread_key: str) -> bool:
         """Tell whether a thread is a squad's member; its leader is not."""
         return await self._squads.is_member(thread_key)
+
+    async def _standing(self, thread_key: str, channel: str) -> str:
+        """Say how a thread reaches the owner now, then what its squad is."""
+        proxies = await self._squads.proxies()
+        phone = self._phone
+        if phone is not None and await self._store.channel(phone) is None:
+            phone = None  # deleted since boot made it, so send_msg would refuse it
+        reach = reach_text(
+            channel,
+            owner_only=self._audience(channel, thread_key),
+            member=await self.is_member(thread_key),
+            proxied=thread_key in proxies,
+            is_proxy=thread_key in proxies.values(),
+            phone=phone,
+        )
+        squad = await self._squads.block(thread_key)
+        return "\n\n".join(filter(None, (reach, squad)))
 
     async def _member_slot(self, thread_key: str) -> asyncio.Semaphore | None:
         """The cap a member's turns run under; None for any other thread."""

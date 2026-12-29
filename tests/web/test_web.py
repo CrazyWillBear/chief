@@ -183,6 +183,26 @@ async def test_a_chat_name_too_long_to_store_is_refused(web: WebParts) -> None:
     assert HANDLED == []
 
 
+async def test_a_new_chats_name_is_stored_without_extra_spaces(
+    web: WebParts,
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await store.ensure_session("cli:my job", "cli")
+    await store.ensure_session("web:old  name ", "web")
+    await login(client)
+    # A new one, one that is there once tidied, one stored with its spaces, a blank.
+    for thread in (" web:my  chat ", "cli:my  job", "web:old  name ", "  "):
+        response = await client.post("/send", json={"thread": thread, "text": "hi"})
+        assert response.status_code == 202
+    await asyncio.sleep(0)
+    assert [(m.thread_key, m.channel) for m in HANDLED] == [
+        ("web:my chat", "web"),
+        ("cli:my job", "cli"),
+        ("web:old  name ", "web"),
+        ("web:main", "web"),
+    ]
+
+
 async def test_plain_send_queues_and_never_injects(web: WebParts) -> None:
     client, *_ = web
     await login(client)

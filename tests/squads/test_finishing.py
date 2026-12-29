@@ -8,16 +8,18 @@ import pytest
 from chief.approvals import Card
 from chief.hooks.pretool import CURRENT_TURN, Turn
 from chief.persistence.store import MessageStore
+from chief.persistence.tasks import TaskNote
 from chief.provider.base import ToolCall
-from chief.squads.finish_tool import FinishScope, register_finish_tool
+from chief.squads.finish_tool import FINISH, register_finish_tool
 from chief.squads.finishing import Finishing
 from chief.squads.service import SquadService
-from chief.squads.task_rules import RESULT_CHARS, TaskChange
+from chief.squads.task_notes import RESULT_CHARS
+from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
 from chief.squads.text import SquadError
-from chief.tools import ToolContext, ToolRegistry
+from chief.tools import OfferScope, ToolContext, ToolRegistry
 from tests.squads.test_board import LEAD, B, FakeRouter, router
-from tests.squads.test_service import manager, remove, squads, told, woken
+from tests.squads.test_service import manager, squads, told, woken
 from tests.squads.test_tasks import task_store, tasks
 
 __all__ = ["manager", "router", "squads", "task_store", "tasks", "told", "woken"]
@@ -75,6 +77,7 @@ async def test_the_result_is_the_leaders_one_message(
     [site] = await world.squads.all()
     board = await world.squads.tasks(site)
     assert [(t.status, t.result) for t in board] == [("done", long[:RESULT_CHARS])] * 2
+    assert [t.notes for t in board] == [(TaskNote(JOB, 7.0, long[:RESULT_CHARS]),)] * 2
     [done] = await world.squads._store.finished.all()
     assert (done.thread_key, done.at) == (JOB, 7.0)
     assert world.tidied == [JOB]
@@ -131,7 +134,7 @@ async def test_a_failed_tidy_does_not_undo_or_hide_the_finish(world: World) -> N
 async def test_the_last_member_finishing_deletes_the_squad(
     world: World, store: MessageStore
 ) -> None:
-    await remove(world.squads, "site", "b")
+    await world.squads.remove("site", "b")
     await world.finishing.finish(JOB, "done")
     assert await world.squads.all() == []
     [report] = await store.unread_mail(LEAD)
@@ -143,8 +146,9 @@ async def test_only_a_temporary_member_is_offered_the_tool(world: World) -> None
     register_finish_tool(registry, world.finishing)
     await world.squads.all()
 
-    def scope(thread: str) -> FinishScope:
-        return FinishScope(registry, lambda: world.squads.temporary(thread))
+    def scope(thread: str) -> OfferScope:
+        offers = {FINISH: lambda: world.squads.temporary(thread)}
+        return OfferScope(registry, offers)
 
     offered = {t: bool(scope(t).specs()) for t in (JOB, B, LEAD, "web:other")}
     assert offered == {JOB: True, B: False, LEAD: False, "web:other": False}

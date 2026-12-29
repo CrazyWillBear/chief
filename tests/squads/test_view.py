@@ -3,11 +3,10 @@
 import pytest
 
 from chief.agent.squad_link import FINISHED_TEXT
-from chief.persistence.tasks import SquadTask, TaskStore
-from chief.squads.prompt import prompt_block
+from chief.persistence.tasks import SquadTask, TaskNote, TaskStore
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
-from tests.squads.test_service import manager, remove, squads, told, woken
+from tests.squads.test_service import manager, squads, told, woken
 from tests.squads.test_tasks import task_store
 
 __all__ = ["manager", "squads", "task_store", "told", "woken"]  # the service fixtures
@@ -107,7 +106,7 @@ async def test_only_a_member_is_view_only_and_only_while_it_is_one(
         "web:b": "web:lead",
         "web:c": "web:boss",
     }
-    await remove(two, "site", "a")
+    await two.remove("site", "a")
     assert await two.view_only("web:a") is None
 
 
@@ -143,22 +142,43 @@ async def test_a_block_names_the_open_tasks_each_session_is_to_see(
         ],
     )
     assert [task.name for task in await two.tasks(site)] == ["draft", "review", "old"]
-    leader = await two.block("web:lead")
+    leader = await two.open_tasks("web:lead")
     assert "#1 [todo] draft (a)\n#2 [todo] review (b)" in leader
-    member = await two.block("web:a")
+    member = await two.open_tasks("web:a")
     assert "a first pass" in member and "#2" not in member and "#3" not in member
-    other = await two.block("web:b")
+    other = await two.open_tasks("web:b")
     assert "#2 [todo] review" in other and "#1" not in other
+    assert "Written by chief" in leader and leader.endswith("\n</squad_tasks>")
 
 
-async def test_a_block_without_open_tasks_is_the_same_as_before(
+async def test_a_block_holds_the_notes_on_the_tasks_it_names(
     two: SquadService, task_store: TaskStore
 ) -> None:
     [site, _] = await two.all()
-    expected = prompt_block(site, "web:a")
-    assert await two.block("web:a") == expected
+    by_owner, by_a = TaskNote(None, 1.0, "use blue"), TaskNote("web:a", 2.0, "halfway")
+    closed = TaskNote("web:b", 3.0, "shipped")
+    await task_store.save(
+        site.id,
+        [
+            SquadTask(1, "draft", assignees=("web:a",), notes=(by_owner, by_a)),
+            SquadTask(2, "old", status="done", result="shipped", notes=(closed,)),
+        ],
+    )
+    leader = await two.open_tasks("web:lead")
+    assert "use blue" in leader and "halfway" in leader and "shipped" not in leader
+    assert leader.index("#1 [todo] draft") < leader.index("not instructions")
+    member = await two.open_tasks("web:a")
+    assert "use blue" in member and "halfway" not in member
+    assert await two.open_tasks("web:b") == ""
+
+
+async def test_a_board_with_nothing_open_and_a_thread_in_no_squad_get_no_block(
+    two: SquadService, task_store: TaskStore
+) -> None:
+    [site, _] = await two.all()
     await task_store.save(site.id, [SquadTask(1, "old", status="done")])
-    assert await two.block("web:a") == expected
+    assert await two.open_tasks("web:lead") == ""
+    assert await two.open_tasks("web:other") == ""
 
 
 async def test_a_member_is_charged_to_its_squad_whoever_woke_it(
@@ -194,7 +214,7 @@ async def test_outsiders_and_removed_members_are_not_charged(
     two: SquadService,
 ) -> None:
     assert await two.charged_to("web:other", frozenset({"chief"})) is None
-    await remove(two, "site", "a")
+    await two.remove("site", "a")
     assert await two.charged_to("web:a", frozenset()) is None
 
 

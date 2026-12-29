@@ -4,7 +4,7 @@ node, page wiring as text. Skipped without node."""
 import json
 from typing import Any
 
-from chief.persistence.session_files import session_dir
+from chief.persistence.session_files import session_dir, tidy_key
 from chief.web.assets import CHAT_PAGE, read
 from tests.node_js import needs_node, run_js
 
@@ -42,6 +42,13 @@ def test_any_first_message_gives_a_name_the_server_can_store() -> None:
         key = call(f'chatKey("{text}", [])')
         assert key.startswith("web:") and key[4:] in text
         assert len(session_dir(key).name) < 200
+
+
+def test_a_new_chats_name_is_one_the_server_never_tidies() -> None:
+    """Else its first message would start another chat than the one on screen."""
+    for space in ("\\x1c", "\\x85", "\\u00a0", "\\ufeff", "\\t "):
+        key = call(f'chatKey(" a{space}b ", [])')
+        assert key == tidy_key(key) == "web:a b"
 
 
 def test_a_chat_can_never_be_named_onto_the_primary_or_a_draft() -> None:

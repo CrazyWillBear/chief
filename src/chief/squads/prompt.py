@@ -1,4 +1,4 @@
-"""The system-prompt section that tells a session about its squad."""
+"""What a session is told about its squad: a prompt section, and its open tasks."""
 
 from pathlib import Path
 
@@ -11,6 +11,11 @@ from chief.tools.nofollow import real_path
 
 _INTRO = "This session is in a squad, a team of sessions with one leader:"
 
+_TASKS_INTRO = (
+    "Written by chief as this turn starts, not a message from anyone: your squad's "
+    "task board as it is now."
+)
+
 _BOARD = (
     "post with squad_post. Every post wakes the leader, and @name wakes that "
     "member; anyone else reads it when their next turn starts."
@@ -20,20 +25,33 @@ _LEADER_WAKES = (
     "member now, mention them in a post (@all for everyone)."
 )
 
+_REPORTING = (
+    "Message the leader only if it would do something different after reading: you "
+    "are done or blocked, you have a question, you found something that changes the "
+    "plan or another member's work, or you reached a checkpoint it named. Progress "
+    "goes in a note on your task, which wakes nobody. The board is for what other "
+    "members need to know. Report each result once: "
+)
+_MEMBER_REPORT = (
+    "for a task, its completion note is the report; for other work, send one send_msg."
+)
+_TEMPORARY_REPORT = "your finish is the report, so do not also send it as a message."
 
-def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
+
+def prompt_block(squad: Squad, thread_key: str) -> str:
     """Write the system-prompt section for one of a squad's sessions.
 
     Args:
         squad: The squad as it is now.
         thread_key: The leader or member the prompt is for.
-        tasks: The open-tasks section to end with, or empty when there is none.
 
     Returns:
         The section: the squad, the session's role, its leader and members, its
-        shared folder, how its message board works and its open tasks.
+        shared folder, when a member is to message the leader, and how the message
+        board works.
     """
     leads = thread_key == squad.leader
+    reporting = ""
     if leads:
         role = "leader. You direct the members and speak to the owner for the squad"
         members = list(squad.members)
@@ -42,11 +60,14 @@ def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
             "member. You work for the leader, and can message only the sessions "
             "in this squad"
         )
+        report = _MEMBER_REPORT
         if thread_key in squad.temporary:
+            report = _TEMPORARY_REPORT
             role += (
                 ". You are temporary, here for one job: when it is done, call finish "
                 "with your result, and you leave the squad"
             )
+        reporting = f"Reporting: {_REPORTING}{report}\n"
         members = [member for member in squad.members if member != thread_key]
     label = "Members" if leads else "Other members"
     state = (
@@ -63,9 +84,22 @@ def prompt_block(squad: Squad, thread_key: str, tasks: str = "") -> str:
         f"{label}: {listed(members)}{state}{repo}\n"
         f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
         "write files there without approval; use it for anything too long to post.\n"
+        f"{reporting}"
         f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}"
     )
-    return render_section("squad", _INTRO, f"{body}\n{tasks}" if tasks else body)
+    return render_section("squad", _INTRO, body)
+
+
+def tasks_block(tasks: str) -> str:
+    """Write the block that names a session's open tasks as its turn starts.
+
+    It changes too often for the system prompt: each change there would resend the
+    session's whole history uncached.
+
+    Args:
+        tasks: The open-tasks section, or empty when there is none.
+    """
+    return render_section("squad_tasks", _TASKS_INTRO, tasks) if tasks else ""
 
 
 def worktree_folder(made: Worktree) -> Path | None:
@@ -90,11 +124,14 @@ def _work_lines(squad: Squad, thread_key: str) -> list[str]:
         lines.append("Your git worktree: none; do not work in the repo itself.")
     elif worktree_folder(made) is None:
         fix = (
-            "set the squad's repo again with squad action=repo path=..."
+            "Set the squad's repo again with squad action=repo path=..."
             if leads
-            else "ask your leader to set the squad's repo again."
+            else "Ask your leader to set the squad's repo again."
         )
-        lines.append(f"Your worktree {made.path} is gone from disk; {fix}")
+        lines.append(
+            f"Your worktree {made.path} is gone from disk; do not work in the repo "
+            f"itself. {fix}"
+        )
     elif leads:
         lines.append(
             f"Your git worktree: {made.path} (branch {made.branch}). Your shell does "

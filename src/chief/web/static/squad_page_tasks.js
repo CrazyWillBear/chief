@@ -42,7 +42,8 @@ function taskCard(t){
 const numbersOf = () => pageView.tasks.map((t) => t.number);
 const taskNamed = (number) => pageView?.tasks.find((t) => t.number === number);
 
-/* the task on the dialog, read: its text, who has it, what it waits on, its result */
+/* the task on the dialog, read: its text, who has it, what it waits on, its result
+   and its notes, newest last */
 function openTaskRead(number){
   const t = taskNamed(number); if (!t) return;
   taskOpen++; taskNumber = number; taskSnap = null;
@@ -52,6 +53,7 @@ function openTaskRead(number){
   el("task-for").textContent = t.assignees.join(", ") || "Nobody yet";
   el("task-waits").textContent = t.waits_on.map((n) => "#" + n).join(", ") || "Nothing";
   setMarkdown(el("task-result"), t.result);
+  el("task-notes").replaceChildren(...t.notes.map((n) => postItem(n, numbersOf())));
   el("task-read").hidden = false; el("task-edit").hidden = true;
   el("task-edit-btn").hidden = false; el("task-save").hidden = true;
   taskDialog.showModal();
@@ -62,14 +64,14 @@ function openTaskRead(number){
 function openTaskForm(number){
   if (!pageView) return;  /* the squad's first read hasn't landed: nothing to offer yet */
   const t = number == null
-    ? {name: "", description: "", status: "todo", result: "", assignees: [], depends_on: []}
+    ? {name: "", description: "", status: "todo", assignees: [], depends_on: []}
     : taskNamed(number);
   if (!t) return;
   taskOpen++; taskNumber = number;
   taskSnap = number == null ? null : {name: t.name, description: t.description,
-    status: t.status, result: t.result, depends_on: t.depends_on, assignees: t.assignees};
+    status: t.status, note: "", depends_on: t.depends_on, assignees: t.assignees};
   taskField("name").value = t.name; taskField("description").value = t.description;
-  taskField("result").value = t.result; taskField("status").value = t.status;
+  taskField("note").value = ""; taskField("status").value = t.status;
   const members = pageView.members.filter((m) => m.role === "member").map((m) => m.name);
   const names = [...new Set([...members, ...t.assignees])];
   checks(el("task-assignees"), "assignee", names.map((n) => [n, n]), t.assignees);
@@ -101,7 +103,7 @@ async function saveTask(e){
   e.preventDefault();
   const name = state.page, number = taskNumber, open = taskOpen;
   const form = {name: taskField("name").value.trim(), description: taskField("description").value,
-    status: taskField("status").value, result: taskField("result").value,
+    status: taskField("status").value, note: taskField("note").value.trim(),
     depends_on: checkedValues("dep").map(Number), assignees: checkedValues("assignee")};
   /* a new task left at To do is not sent as one: with unfinished dependencies the
      server holds it as waiting, which this form has no option for */

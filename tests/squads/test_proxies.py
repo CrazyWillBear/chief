@@ -4,8 +4,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
+from chief.persistence.db import make_session_factory
+from chief.persistence.squads import SquadStore
 from chief.squads.service import SquadService
-from chief.squads.text import SquadError
+from chief.squads.text import CHIEF, SquadError
 from tests.squads.test_service import (
     GROUP,
     HANDLE,
@@ -136,6 +138,26 @@ async def test_a_new_squads_leader_can_start_with_a_proxy(
     assert await squads.proxy_of(nested.leader) is None
 
 
+async def test_a_session_keyed_as_chief_itself_can_have_its_proxy_cleared(
+    squads: SquadService, manager: SessionManager, engine: AsyncEngine
+) -> None:
+    await manager.create(CHIEF, "web")
+    await SquadStore(make_session_factory(engine)).set_proxy(CHIEF, "web:main")
+    assert await squads.set_proxy(CHIEF, "off") == (CHIEF, None)
+    assert await squads.proxy_of(CHIEF) is None
+
+
+async def test_a_session_keyed_as_chief_itself_is_never_a_proxy(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await manager.create(CHIEF, "web")
+    assert CHIEF not in await squads.proxy_choices("web:lead")
+    with pytest.raises(SquadError, match="chief's own"):
+        await squads.set_proxy("lead", CHIEF)
+    squad = await squads.create("site", None, proxy=(CHIEF, "web"))
+    assert await squads.proxy_of(squad.leader) is None
+
+
 async def test_deleting_a_proxy_tells_the_owner_who_lost_it(
     squads: SquadService, manager: SessionManager, told: Told
 ) -> None:
@@ -200,6 +222,8 @@ async def test_both_sides_of_a_proxy_are_told_what_they_are(
     assert "<squad>" not in proxy
     assert "Sessions: web:b, web:lead" in proxy
     assert "text_owner" in proxy
+    # How to pass news on is said once, beside how the session reaches the owner.
+    assert "own words" not in proxy and "Say which session" not in proxy
     assert "only what the owner said or asked for" in proxy
 
 

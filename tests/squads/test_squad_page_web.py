@@ -1,5 +1,6 @@
 """The squad page's routes through the real daemon: its read and its changes."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ from chief.budget import Budget
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import SquadStore
+from chief.persistence.tasks import TaskNote
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn
 from tests.squads.test_repo_git import make_repo
@@ -132,9 +134,13 @@ async def test_the_owner_creates_and_changes_tasks_from_the_page(
         await made_squad(client)
         made = {"squad": "squad-1", "name": "write docs", "description": "the readme"}
         assert (await client.post("/squads/tasks", json=made)).status_code == 200
-        done = {"squad": "squad-1", "number": 1, "status": "done", "result": "shipped"}
+        done = {"squad": "squad-1", "number": 1, "status": "done", "note": "shipped"}
         assert (await client.post("/squads/tasks", json=done)).status_code == 200
-        assert (await page_of(client))["tasks"] == [
+        [task] = (await page_of(client))["tasks"]
+        assert [(n["author"], n["text"]) for n in task.pop("notes")] == [
+            ("the owner", "shipped")
+        ]
+        assert [task] == [
             {
                 "number": 1,
                 "name": "write docs",
@@ -157,6 +163,31 @@ async def test_the_owner_creates_and_changes_tasks_from_the_page(
         typed = {"squad": "squad-1", "number": "one", "status": "done"}
         resp = await client.post("/squads/tasks", json=typed)
         assert resp.status_code == 409 and "number must be a task number" in resp.text
+
+
+async def test_a_note_leaves_a_done_tasks_result_and_names_authors_by_role(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        await client.post("/squads/tasks", json={"squad": "squad-1", "name": "docs"})
+        store = SquadStore(make_session_factory(app.engine))
+        [squad] = await store.all()
+        [task] = await store.tasks.all(squad.id)
+        notes = (TaskNote("web:a", 1.0, "shipped"), TaskNote("web:lead", 2.0, "nice"))
+        done = replace(task, status="done", result="shipped", notes=notes)
+        await store.tasks.save(squad.id, [done])
+
+        noted = {"squad": "squad-1", "number": 1, "note": "tell sales"}
+        reply = await client.post("/squads/tasks", json=noted)
+        assert "nobody is woken" in reply.text
+        [shown] = (await page_of(client))["tasks"]
+        assert shown["result"] == "shipped"
+        assert shown["notes"][0] == {"author": "member a", "at": 1.0, "text": "shipped"}
+        assert [(note["author"], note["text"]) for note in shown["notes"][1:]] == [
+            ("the leader lead", "nice"),
+            ("the owner", "tell sales"),
+        ]
 
 
 async def test_a_task_shows_its_assignee_and_what_it_waits_on(

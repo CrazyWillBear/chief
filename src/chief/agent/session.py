@@ -24,7 +24,6 @@ from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
-from chief.agent.text_owner import TEXT_OWNER_RULE
 from chief.agent.timestamps import user_message
 from chief.agent.turn_budget import (
     BUDGET_STOP_TEXT,
@@ -44,7 +43,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ToolCall, Usage, for_model
-from chief.provider.images import HOOK_KEY, INJECTED_KEY
+from chief.provider.images import HOOK_KEY, INJECTED_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
 from chief.tools import ToolDispatcher
 
@@ -88,6 +87,17 @@ def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
     return [call for call in calls if call.get("id") not in seen]
 
 
+def _tasks_message(tasks: str) -> dict[str, Any]:
+    """The unsaved message naming a squad session's open tasks before its turn."""
+    return {
+        "role": "user",
+        "content": tasks,
+        INJECTED_KEY: True,
+        HOOK_KEY: True,
+        TASKS_KEY: True,
+    }
+
+
 class Session:
     """One conversation thread, whose turns run strictly one at a time."""
 
@@ -119,7 +129,8 @@ class Session:
         default_model: Callable[[], str] | None = None,
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
-        squad_reader: Callable[[], Awaitable[str]] | None = None,
+        standing_reader: Callable[[], Awaitable[str]] | None = None,
+        tasks_reader: Callable[[], Awaitable[str]] | None = None,
         member_slot: Callable[[], Awaitable[asyncio.Semaphore | None]] | None = None,
         stop_text: Callable[[], Awaitable[str | None]] | None = None,
         charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
@@ -146,7 +157,7 @@ class Session:
                 it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
             restart_gate: Brackets turns for restarts.
-            origin_channel: Channel the thread came from, noted in the prompt.
+            origin_channel: Channel the thread came from.
             soul_reader: Returns the soul text, read fresh each turn. Defaults
                 to ``data/memory/Soul.md``.
             instructions_reader: Returns the instructions text, read fresh each
@@ -168,8 +179,10 @@ class Session:
             settings_problem: Returns a pending settings-file problem to tell
                 the owner about (once), or None.
             clear_effort: Removes the thread's stored effort (a refused level).
-            squad_reader: Returns the text on the thread's squad for the prompt,
-                read fresh each turn; empty when it is in none.
+            standing_reader: Returns what the prompt says of how the thread
+                reaches the owner and of its squad, read once as a turn starts.
+            tasks_reader: Returns the thread's open squad tasks, sent just before
+                the turn and never saved, so the system prompt stays the same.
             member_slot: Returns the cap a squad member's turns run under, in
                 place of ``turn_semaphore``; None for every other thread.
             stop_text: Returns why the thread takes no model call, or None when
@@ -183,14 +196,15 @@ class Session:
             on_activity: Called whenever the session starts a turn, or starts or
                 ends a tool call, so a page showing it can be refreshed.
             text_owner: Only the ``text_owner`` tool reaches the owner on this
-                thread; the prompt says so and the loop reminds a silent turn.
+                thread, so the loop reminds a silent turn.
         """
         self.thread_key = thread_key
         self.model_override = model
         self._default_model = default_model
         self._settings_problem = settings_problem
         self._clear_effort = clear_effort
-        self._read_squad = squad_reader
+        self._read_standing = standing_reader
+        self._read_tasks = tasks_reader
         self._stop_text = stop_text or _never_stopped
         self._charged_to = charged_to or _never_charged
         self.effort = effort
@@ -587,6 +601,7 @@ class Session:
         turn = self._turn_context(user_text, sender, is_group)
         system = await self._assemble_system(turn)
         self._last_system = system
+        tasks = await self._read_tasks() if self._read_tasks else ""
         first_turn = not self._session_started
         self._session_started = True
         hooks = await assemble_hook_messages(
@@ -597,7 +612,7 @@ class Session:
             logger=logger,
         )
         # Preserved hook output is a real transcript message, saved just before
-        # the user turn on the same turn; the ephemeral block is never saved.
+        # the user turn on the same turn; the unsaved blocks never are.
         saved = [hooks.saved] if hooks.saved is not None else []
         persisted = [*saved, *opening]
         # The opening messages (the user turn) are persisted up front — before
@@ -610,23 +625,28 @@ class Session:
             await self._store.append(self.thread_key, persisted)
         if ticket is not None:
             ticket.started()  # a cut-off turn is now woken, not replayed
-        # The ephemeral block sits just before the user turn and is never saved:
-        # the baseline is taken after the opening, so neither path below that
-        # slices new messages off it can capture the block, and run_turn only
-        # appends, so it keeps its index for every model call of the turn.
+        # The unsaved blocks sit just before the user turn: the baseline is
+        # taken after the opening, so neither path below that slices new
+        # messages off it can capture one, and run_turn only appends, so each
+        # keeps its index for every model call of the turn.
+        unsaved = [_tasks_message(tasks)] if tasks else []
+        if hooks.ephemeral is not None:
+            unsaved.append(hooks.ephemeral)
         transcript = [
             {"role": "system", "content": system},
             *self._messages,
             *saved,
-            *([hooks.ephemeral] if hooks.ephemeral is not None else []),
+            *unsaved,
             *opening,
         ]
         baseline = len(transcript)
         # Where this turn starts, for the pre_tool hooks: its first opening
-        # message, or the outcome just before it.
+        # message, or the outcome or resumed message before it and its hook blocks.
         start = baseline - len(opening)
         if not opening or opening[0].get(INJECTED_KEY):
             start -= 1
+            while transcript[start].get(HOOK_KEY):
+                start -= 1
 
         async def stop() -> bool:
             return spend.stop() or await self._stop_text() is not None
@@ -752,8 +772,8 @@ class Session:
     async def _assemble_system(self, turn: TurnContext) -> str:
         """Compose the system prompt fresh each turn, never persisting it."""
         base = self._base_system()
-        if self._read_squad is not None and (squad := await self._read_squad()):
-            base = f"{base}\n\n{squad}"
+        if self._read_standing and (standing := await self._read_standing()):
+            base = f"{base}\n\n{standing}"
         return await assemble_system(
             base=base,
             soul_reader=self._read_soul,
@@ -768,13 +788,6 @@ class Session:
     def _base_system(self) -> str:
         """Add what is true of this thread alone to the base prompt."""
         prompt = self._system_prompt
-        if self._origin_channel:
-            prompt = (
-                f"{prompt}\n\nYou are talking with the owner over "
-                f"the '{self._origin_channel}' channel."
-            )
-        if self._text_owner:
-            prompt = f"{prompt} {TEXT_OWNER_RULE}"
         # Named even before the file exists, so the agent knows where to write.
         if self._session_instructions_path:
             prompt = (

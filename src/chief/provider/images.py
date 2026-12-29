@@ -25,6 +25,9 @@ MAIL_ID_KEY = "mail_id"
 # Set on a context-hook message: host-written automated context, never shown as
 # the owner's words; the key itself is never sent to a model.
 HOOK_KEY = "hook"
+# Set beside ``HOOK_KEY`` on the message naming a squad session's open tasks and
+# their notes. Any member can write a note, so no pre_tool hook is shown it.
+TASKS_KEY = "tasks"
 # Set on an assistant message chief wrote, not the model (an approval outcome's
 # tool call): its value is the cockpit label. It starts a turn like a user
 # message does, and a model is never shown it.
@@ -37,6 +40,7 @@ STORED_ONLY_KEYS = (
     IMAGES_KEY,
     INJECTED_KEY,
     HOOK_KEY,
+    TASKS_KEY,
     SYNTHETIC_KEY,
     MAIL_ID_KEY,
     UNSENT_KEY,

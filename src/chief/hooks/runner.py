@@ -113,7 +113,7 @@ def neutralize_hook_tags(text: str) -> str:
 
 
 def render_section(tag: str, intro: str, text: str) -> str:
-    """Render one system-message section: an intro line, then a tagged body.
+    """Render one section: an intro line, then a tagged body.
 
     The body has every section tag and ``hook`` escaped, so a file can neither
     close its own section early nor forge another section.

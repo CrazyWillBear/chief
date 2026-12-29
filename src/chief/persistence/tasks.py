@@ -5,7 +5,7 @@ this module only stores the board as the rules leave it.
 """
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,21 @@ from chief.persistence.db import SessionFactory
 from chief.persistence.models import PeerMessageRow, SquadTaskRow
 
 _CLOSED = ("done", "cancelled")
+
+
+@dataclass(frozen=True)
+class TaskNote:
+    """One note on a task.
+
+    Attributes:
+        author: The thread key of the session that wrote it, or None for the owner.
+        at: When it was written, in epoch seconds.
+        text: What it says, as written.
+    """
+
+    author: str | None
+    at: float
+    text: str
 
 
 @dataclass(frozen=True)
@@ -31,6 +46,7 @@ class SquadTask:
         reminded: Whether the owner or leader was reminded it is stalled.
         branches: The branches its assignees worked on, recorded as it became
             done, so they still name the work once the assignees have left.
+        notes: What was noted on it, oldest first; finishing it adds the result.
     """
 
     number: int
@@ -42,6 +58,7 @@ class SquadTask:
     assignees: tuple[str, ...] = ()
     reminded: bool = False
     branches: tuple[str, ...] = ()
+    notes: tuple[TaskNote, ...] = ()
 
     @property
     def open(self) -> bool:
@@ -60,6 +77,7 @@ def _task(row: SquadTaskRow) -> SquadTask:
         assignees=tuple(row.assignees),
         reminded=row.reminded,
         branches=tuple(row.branches or []),
+        notes=tuple(TaskNote(**note) for note in row.notes or []),
     )
 
 
@@ -75,6 +93,7 @@ def _row(squad_id: int, task: SquadTask) -> SquadTaskRow:
         assignees=list(task.assignees),
         reminded=task.reminded,
         branches=list(task.branches),
+        notes=[asdict(note) for note in task.notes],
     )
 
 

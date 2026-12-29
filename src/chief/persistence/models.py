@@ -1,6 +1,7 @@
 """SQLAlchemy schema. Fresh v2 schema — created with ``create_all``, no Alembic."""
 
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -167,6 +168,8 @@ class SquadTaskRow(Base):
     # The branches its assignees worked on, kept once it is done. Nullable so an
     # older database gains the column in place (db._reconcile_columns).
     branches: Mapped[list[str] | None] = mapped_column(JSON, default=None)
+    # Each note's author, time and text, oldest first; nullable like ``branches``.
+    notes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, default=None)
 
 
 class SquadWakeRow(Base):

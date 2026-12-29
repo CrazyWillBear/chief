@@ -222,7 +222,7 @@ async def remove_member(squads: SquadService, squad: Squad, key: str) -> str:
     Raises:
         SquadError: If the squad has changed since; nothing is changed then.
     """
-    if await squads.remove(squad, key):
+    if await squads.remove(squad.name, key, squad):
         return (
             f"removed {short_name(key)}; squad {squad.name} had no members "
             "left, so it is deleted"

@@ -16,10 +16,9 @@ from chief.persistence.store import MessageStore
 from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
 from chief.squads.repo_git import RepoGit
-from chief.squads.roster import find
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
-from chief.squads.text import KeepsCardsError, SquadError, SquadFullError
+from chief.squads.text import CHIEF, KeepsCardsError, SquadError, SquadFullError
 from chief.squads.worktrees import Worktrees
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
@@ -249,19 +248,14 @@ async def test_an_existing_sessions_model_is_never_changed(
     assert await state(squads) == {"site": ("web:lead", [])}
 
 
-async def remove(squads: SquadService, squad: str, who: str) -> bool:
-    """Take a session out of the squad as it stands now."""
-    return await squads.remove(find(await squads.all(), squad), who)
-
-
 async def test_removing_the_last_member_deletes_the_squad(
     squads: SquadService, manager: SessionManager
 ) -> None:
     await squads.create("site", "lead")
     await squads.add("site", "a")
     await squads.add("site", "b")
-    assert await remove(squads, "site", "a") is False
-    assert await remove(squads, "site", "web:b") is True
+    assert await squads.remove("site", "a") is False
+    assert await squads.remove("site", "web:b") is True
     assert await state(squads) == {}
     assert await manager.channel("web:b") == "web"
 
@@ -269,7 +263,7 @@ async def test_removing_the_last_member_deletes_the_squad(
 async def test_removing_a_session_the_squad_does_not_have(squads: SquadService) -> None:
     await squads.create("site", "lead")
     with pytest.raises(SquadError, match="not in squad site"):
-        await remove(squads, "site", "a")
+        await squads.remove("site", "a")
 
 
 async def test_a_leader_with_members_can_be_neither_removed_nor_deleted(
@@ -278,7 +272,7 @@ async def test_a_leader_with_members_can_be_neither_removed_nor_deleted(
     await squads.create("my site", "lead")
     await squads.add("my site", "a")
     with pytest.raises(SquadError) as removed:
-        await remove(squads, "my site", "lead")
+        await squads.remove("my site", "lead")
     with pytest.raises(DeleteRefusedError) as deleted:
         await manager.delete("web:lead")
     for refusal in (str(removed.value), str(deleted.value)):
@@ -296,7 +290,7 @@ async def test_an_empty_squad_goes_with_its_leader(
     squads: SquadService, manager: SessionManager
 ) -> None:
     await squads.create("site", "lead")
-    assert await remove(squads, "site", "lead") is True
+    assert await squads.remove("site", "lead") is True
     await squads.create("site", "lead")
     assert await manager.delete("web:lead")
     assert await state(squads) == {}
@@ -429,6 +423,25 @@ async def test_the_block_names_the_squad_role_leader_and_members(
     assert await squads.grouped() == {"web:lead", "web:a", "web:b"}
 
 
+async def test_only_a_member_is_told_when_and_how_to_report(
+    squads: SquadService,
+) -> None:
+    await squads.create("site", "lead")
+    await squads.add("site", "a")
+    await squads.add("site", "job", temporary=True)
+    blocks = {name: await squads.block(f"web:{name}") for name in ("lead", "a", "job")}
+    for name, block in blocks.items():
+        member = name != "lead"
+        assert ("only if it would do something different" in block) == member
+        assert ("Progress goes in a note on your task" in block) == member
+        assert ("Report each result once" in block) == member
+    assert "its completion note is the report" in blocks["a"]
+    assert "one send_msg" in blocks["a"] and "finish" not in blocks["a"]
+    # A temporary one that also sent its result would wake the leader twice.
+    assert "your finish is the report" in blocks["job"]
+    assert "one send_msg" not in blocks["job"]
+
+
 async def test_is_member_is_true_for_a_member_only(squads: SquadService) -> None:
     await squads.create("site", "lead")
     await squads.add("site", "a")
@@ -463,7 +476,7 @@ async def test_every_change_is_announced_once_it_is_stored_and_unlocked(
     await service.add("site", "a")
     await service.add("site", "b")
     await service.set_leader("site", "a")
-    await remove(service, "site", "b")
+    await service.remove("site", "b")
     assert await manager.delete("web:lead")
     # A squad just made has nothing to follow up; each other change names its own.
     assert touched == [set(), *[{site.key}] * 5]
@@ -613,6 +626,29 @@ async def test_check_leader_allows_the_owners_web_and_imessage_threads(
     squads.check_leader(HANDLE, "imessage")
 
 
+async def test_a_session_keyed_as_chief_itself_is_never_seated(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead", member="a")
+    before = await state(squads)
+    # As the calling thread, it may have no session row yet.
+    with pytest.raises(SquadError, match="chief's own"):
+        await squads.create("docs", CHIEF, channel="web")
+    await manager.create(CHIEF, "web")
+    for seating in (
+        squads.create("docs", CHIEF),
+        squads.create("docs", "b", member=CHIEF),
+        squads.add("site", CHIEF),
+        squads.set_leader("site", CHIEF),
+    ):
+        with pytest.raises(SquadError, match="chief's own"):
+            await seating
+    assert await state(squads) == before
+
+    # A web chat someone named chief has its own key, so it can be.
+    await squads.add("site", "web:chief")
+
+
 async def test_a_member_given_at_create_joins_the_new_squad(
     squads: SquadService,
 ) -> None:
@@ -677,5 +713,5 @@ async def test_only_the_members_of_a_stopped_squad_are_held(
     assert await squads.stop_text("web:a")
     assert not await squads.stop_text("web:lead")
     assert not await squads.stop_text("web:other")
-    await remove(squads, "site", "a")
+    await squads.remove("site", "a")
     assert not await squads.stop_text("web:a")

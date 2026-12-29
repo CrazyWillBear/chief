@@ -26,7 +26,16 @@ class ToolFilterError(ValueError):
 
 
 SUBAGENT_NEVER = frozenset(
-    {"spawn_agent", "restart", "update", "squad", "squad_post", "squad_task", "finish"}
+    {
+        "spawn_agent",
+        "restart",
+        "update",
+        "squad",
+        "squad_post",
+        "squad_task",
+        "finish",
+        "text_owner",
+    }
 )
 
 
@@ -37,7 +46,7 @@ class FilteredTools(FilteredDispatcher):
     a later layer can only narrow. For a detached subagent, ``send_msg`` is
     always allowed (else a filtered agent could never reach its parent) and
     ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec,
-    and a squad belongs to its sessions.
+    a squad belongs to its sessions, and only a session's own turn texts the owner.
     """
 
     refusal = "error: tool '{name}' not allowed for this agent"

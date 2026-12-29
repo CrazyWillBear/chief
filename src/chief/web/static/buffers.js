@@ -198,14 +198,18 @@ async function fetchSessions(){
   const rows = fetched || [...state.sessions];
   if (!rows.some((s) => s.thread === "web:main"))
     rows.push({thread: "web:main", channel: "web", model: null, count: 0});
-  /* a new chat lives client-side until its first turn stores it */
+  /* a new chat lives client-side until its first turn stores it. Only the server's
+     rows carry a count, so one of those missing here was deleted or finished */
   const here = sessionOf(state.current);
-  if (here && deletable(here) && !finishedOf(here.thread)
-    && !rows.some((x) => x.thread === here.thread))
+  if (here && here.count == null && !rows.some((x) => x.thread === here.thread))
     rows.unshift(here);
   state.sessions = rows;
-  if (sessionOf(state.current) || finishedOf(state.current)){ renderHeader(); renderBuffers(); }
-  else switchTo((rows.find((s) => s.channel === "web") || rows[0]).thread);
+  /* a chat gone from behind a squad page waits there: a switch would close the page */
+  if (state.page || sessionOf(state.current) || finishedOf(state.current)){
+    renderHeader(); renderBuffers();
+  }  /* Main for a chat that is gone; the newest web chat on first load */
+  else switchTo(state.current ? "web:main"
+    : (rows.find((s) => s.channel === "web") || rows[0]).thread);
 }
 
 /* the keys no new chat may have; a finished one's stays taken until it is deleted */
@@ -215,7 +219,7 @@ const threadTaken = (tk) => takenThreads().includes(tk);
 el("newbuf").onclick = () => {
   if (!sessionOf(DRAFT))
     state.sessions.unshift({thread: DRAFT, channel: "web", model: null, draft: true});
-  switchTo(DRAFT);
+  switchTo(DRAFT); closeDrawer();  /* which a switch leaves open while the page loads */
 };
 
 /* the first message names a new chat; returns the thread it is sent to */

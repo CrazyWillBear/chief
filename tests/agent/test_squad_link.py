@@ -95,6 +95,27 @@ async def test_the_squad_block_is_read_again_every_turn(store: MessageStore) -> 
     assert "BLOCK-TWO" in second and "BLOCK-ONE" not in second
 
 
+async def test_a_change_mid_turn_reaches_the_prompt_only_from_the_next_turn(
+    store: MessageStore,
+) -> None:
+    link, tools = Link(), ToolRegistry()
+
+    async def change() -> str:
+        link.text = "BLOCK-TWO"
+        return "changed"
+
+    tools.register(Tool(ToolSpec("change", "", {}), change))
+    provider = FakeProvider([tool_turn("change", {}), text_turn("a"), text_turn("b")])
+    manager = make_manager(store, provider, tools=tools)
+    manager.set_squads(link)
+    session = await manager.get_or_create("web:a", "web")
+    await session.run_turn("one", ignore, "owner")
+    await session.run_turn("two", ignore, "owner")
+    before, same_turn, after = (call[0]["content"] for call in provider.calls)
+    assert "BLOCK-ONE" in before and same_turn == before
+    assert "BLOCK-TWO" in after
+
+
 async def test_members_have_their_own_turn_cap_apart_from_the_global_one(
     store: MessageStore,
 ) -> None:

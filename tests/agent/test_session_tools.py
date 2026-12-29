@@ -119,6 +119,23 @@ async def test_create_registers_a_thread(
     assert await store.channel("cli:new") == "cli"
 
 
+async def test_create_stores_a_key_without_extra_spaces(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await store.ensure_session("cli:old  job", "cli")
+    registry, _ = make_registry(store)
+
+    async def create(key: str) -> str:
+        return await registry.dispatch(call("create", thread_key=key), context=CTX)
+
+    assert await create(" cli:my  job ") == "session 'cli:my job' registered"
+    assert await create("cli:my  job") == "session 'cli:my job' already exists"
+    assert await create("cli:old  job") == "session 'cli:old  job' already exists"
+    assert await create("  ") == "error: create needs thread_key"
+    threads = {row["thread"] for row in await store.list_sessions()}
+    assert threads == {"cli:my job", "cli:old  job"}
+
+
 async def test_create_defaults_channel_to_context(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

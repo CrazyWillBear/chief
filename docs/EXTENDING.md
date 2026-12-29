@@ -248,10 +248,9 @@ have not touched is replaced when core ships a newer one. Delete it to get
 core's back on the next boot (until then a no-name spawn fails with the
 known-agents error).
 
-No profile and no lists grants every tool **minus `spawn_agent`, `squad`, `restart` and
-`update`** — hardcoded ahead of the filters, so a subagent can never spawn another one, and
-never restart the daemon (a detached run has no turn boundary for the restart to
-fire at).
+No profile and no lists grants every tool **minus `SUBAGENT_NEVER`** — hardcoded
+ahead of the filters, so no definition can grant those. SUBSYSTEMS.md, "Subagents",
+lists them and says why.
 
 A spawn is async by default: the run works detached and its result arrives at the
 parent as a message (`wait=true` keeps the blocking form). The core `PREAMBLE` is
@@ -434,8 +433,9 @@ Rules that matter:
   owner sees the reason on the card (`why: …`) and the agent in its result, so
   write fixed text, never text from the call. The strictest verdict across
   packages wins, and packages that tie have their reasons joined; a raise,
-  timeout, or any other return counts as `ASK`. `turn.messages` is the live transcript
-  and `turn.start` the index of the message that began the turn (messages
+  timeout, or any other return counts as `ASK`. `turn.messages` is a copy of the
+  transcript so far, without the message naming a squad session's open tasks, and
+  `turn.start` the index in it of the message that began the turn (messages
   injected mid-turn come after it); a user message's
   `sender` key (`owner`, `system`, `peer`, `lead`, `agent`; absent on old rows) is set by code
   and is the only trustworthy authorship signal. `auto-tool-approval` is the

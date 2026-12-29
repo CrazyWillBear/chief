@@ -13,10 +13,11 @@ from chief.persistence.finished import Finished
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.squads.changes import HeldSquads
-from chief.squads.prompt import prompt_block, worktree_folder
+from chief.squads.prompt import prompt_block, tasks_block, worktree_folder
 from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
-from chief.squads.task_text import open_section
+from chief.squads.task_notes import prompt_notes
+from chief.squads.task_text import open_section, shown_tasks
 from chief.squads.text import (
     CHIEF,
     finished_only,
@@ -67,6 +68,14 @@ class SquadView(HeldSquads):
         """
         return thread_key in self._store.temporary
 
+    def in_squad(self, thread_key: str) -> bool:
+        """Tell whether a thread led or was in a squad when squads were last read.
+
+        Args:
+            thread_key: The thread.
+        """
+        return thread_key in self._store.inside
+
     async def stop_text(self, thread_key: str) -> str | None:
         """Say why a thread takes no model call; None when it may.
 
@@ -116,13 +125,27 @@ class SquadView(HeldSquads):
             The prompt sections, or an empty string when it has neither.
         """
         squad = squad_of(await self._store.all(), thread_key)
-        block = ""
-        if squad is not None:
-            by_number = {task.number: task for task in await self.tasks(squad)}
-            section = open_section(squad, thread_key, by_number)
-            block = prompt_block(squad, thread_key, section)
+        block = prompt_block(squad, thread_key) if squad is not None else ""
         sections = (block, proxy_section(await self._store.proxies(), thread_key))
         return "\n\n".join(filter(None, sections))
+
+    async def open_tasks(self, thread_key: str) -> str:
+        """Name the open tasks a squad's session is to see, and the notes on them.
+
+        Args:
+            thread_key: The thread whose turn is starting.
+
+        Returns:
+            The block, or an empty string when there is nothing to name.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        if squad is None:
+            return ""
+        by_number = {task.number: task for task in await self.tasks(squad)}
+        section = open_section(squad, thread_key, by_number)
+        shown = shown_tasks(squad, thread_key, by_number)
+        notes = prompt_notes(squad, thread_key, shown)
+        return tasks_block("\n".join(filter(None, (section, notes))))
 
     async def tasks(self, squad: Squad) -> list[SquadTask]:
         """List a squad's task board, by number, closed tasks included.

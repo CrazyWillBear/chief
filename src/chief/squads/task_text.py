@@ -41,11 +41,13 @@ def task_detail(task: SquadTask, tasks: Mapping[int, SquadTask]) -> str:
     return f"{line}\n  {task.description}" if task.description else line
 
 
-def go_text(task: SquadTask) -> str:
+def go_text(task: SquadTask, *, temporary: bool) -> str:
     """Write the mail that wakes a task's assignees: the task and how to report it.
 
     Args:
         task: The task that is ready to start.
+        temporary: Whether the reader is a temporary member, which reports its last
+            open task by finishing.
     """
     lines = [f"Task #{task.number} is ready for you: {task.name}."]
     if task.description:
@@ -54,9 +56,17 @@ def go_text(task: SquadTask) -> str:
         lines.append(
             f"Assigned to {short_names(task.assignees)}; any one of you can finish it."
         )
+    mark_done = (
+        f"squad_task: action=update, number={task.number}, status=done, and a note "
+        "saying what it ended with"
+    )
+    # Both ways, not the one that fits now: it may be given more tasks after this.
     lines.append(
-        "When it's finished, report it with squad_task: action=update, "
-        f"number={task.number}, status=done, and a result saying what it ended with."
+        "Once all your work is finished, call finish with the result: it marks this "
+        "task done and reports it. If you have other open tasks, mark only this one "
+        f"done instead, with {mark_done}; finish closes all your open tasks."
+        if temporary
+        else f"When it's finished, report it with {mark_done}."
     )
     return "\n".join(lines)
 
@@ -88,7 +98,7 @@ def results_text(task: SquadTask, tasks: Mapping[int, SquadTask]) -> str:
         return ""
     lines = [
         f"#{number} {tasks[number].name}{_branch_note(tasks[number])}: "
-        f"{tasks[number].result or 'no result'}"
+        f"{tasks[number].result or 'no completion note'}"
         for number in task.depends_on
     ]
     return f"Results of what #{task.number} waited on:\n" + "\n".join(lines)
@@ -105,8 +115,25 @@ def _branch_note(dep: SquadTask) -> str:
     )
 
 
+def shown_tasks(
+    squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]
+) -> list[SquadTask]:
+    """The open tasks a session is told of: all of them, or a member's own.
+
+    Args:
+        squad: The squad.
+        thread_key: The session.
+        tasks: The board, by number.
+    """
+    return [
+        task
+        for task in tasks.values()
+        if task.open and (thread_key == squad.leader or thread_key in task.assignees)
+    ]
+
+
 def open_section(squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]) -> str:
-    """Name a session's open tasks for its prompt block.
+    """Name a session's open tasks, as its turn starts or as it takes the lead.
 
     The leader gets every open task as a line. A member gets only its own,
     with their descriptions.
@@ -119,12 +146,8 @@ def open_section(squad: Squad, thread_key: str, tasks: Mapping[int, SquadTask]) 
     Returns:
         The section, or an empty string when there are no open tasks to name.
     """
-    open_tasks = [task for task in tasks.values() if task.open]
-    if thread_key == squad.leader:
-        lines = [task_line(task, tasks) for task in open_tasks]
-    else:
-        mine = [task for task in open_tasks if thread_key in task.assignees]
-        lines = [task_detail(task, tasks) for task in mine]
+    describe = task_line if thread_key == squad.leader else task_detail
+    lines = [describe(task, tasks) for task in shown_tasks(squad, thread_key, tasks)]
     if not lines:
         return ""
     return "Open tasks on this squad's board:\n" + "\n".join(lines)

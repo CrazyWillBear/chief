@@ -2,8 +2,8 @@
 
 The rules that decide a change live in ``chief.squads.task_rules`` and its wording
 in ``chief.squads.task_text``. A change is saved in one commit with the mail it
-causes, and only then are the sessions it wakes told. The sweep drops assignees
-who have left their squad.
+causes, and only then are the sessions it wakes told; a note alone causes none. The
+sweep drops assignees who have left their squad.
 """
 
 import logging
@@ -17,6 +17,7 @@ from chief.persistence.tasks import SquadTask, TaskStore
 from chief.squads.board import Messenger
 from chief.squads.roster import find, squad_for
 from chief.squads.task_mail import board_row, go_mail
+from chief.squads.task_notes import notes_text
 from chief.squads.task_rules import TaskChange, changed, listed, members_only
 from chief.squads.task_text import branches_of, outcome, task_detail, task_line
 from chief.squads.text import CHIEF, SquadError, short_name
@@ -94,7 +95,7 @@ class TaskBoard:
             squad_name: The squad, for the owner; a session's own is used otherwise.
 
         Returns:
-            One line per task, or the one task with its description.
+            One line per task, or the one task with its description and notes.
 
         Raises:
             SquadError: If the squad or the task is not there.
@@ -106,7 +107,9 @@ class TaskBoard:
             return "\n".join(lines) or "no tasks"
         if number not in tasks:
             raise SquadError(f"there is no task #{number}")
-        return task_detail(tasks[number], tasks)
+        task = tasks[number]
+        parts = (task_detail(task, tasks), notes_text(squad, actor, task))
+        return "\n".join(filter(None, parts))
 
     async def sweep(self) -> None:
         """Drop assignees who have left their squad, and tell each leader who.
@@ -142,8 +145,12 @@ class TaskBoard:
             after = changed(squad, before, number, change, actor)
             if after == before:
                 return "nothing changed."
-            after = _recording_branches(squad, before, after)
             target = max(after) if number is None else number
+            if _without_notes(after) == _without_notes(before):
+                # ``reminded`` stays: a note moves nothing, so the squad is as stalled.
+                await self._store.save(squad.id, [after[target]])
+                return f"note added to #{target}; nobody is woken."
+            after = _recording_branches(squad, before, after)
             # Judged as the members see the board: an assignee who has left is
             # neither woken nor named here, and the sweep below drops them.
             seen_before = members_only(squad, before)
@@ -197,13 +204,16 @@ class TaskBoard:
                 "The owner changed the task board:",
                 outcome(before, after, target),
             ]
-            if change.result:
-                lines.append(f"Result: {change.result}")
+            if change.note_text:
+                kind = "Result" if change.status == "done" else "Note"
+                lines.append(f"{kind}: {change.note_text}")
             return board_row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
         if after[target].status != "done":
             return None
         label = await self._messenger.label(actor, squad.leader)
-        text = "\n".join([outcome(before, after, target), f"Result: {change.result}"])
+        text = "\n".join(
+            [outcome(before, after, target), f"Result: {change.note_text}"]
+        )
         return board_row(actor, squad.leader, text, label)
 
     async def _any_gone(self) -> bool:
@@ -236,8 +246,12 @@ class TaskBoard:
         if not dropped:
             return None
         lines = [
-            f"{short_name(key)} left the squad, so they're unassigned from "
-            f"{listed(numbers)}."
+            (
+                "You lead the squad now, so you're"
+                if key == squad.leader
+                else f"{short_name(key)} left the squad, so they're"
+            )
+            + f" unassigned from {listed(numbers)}."
             for key, numbers in left.items()
         ]
         notice = board_row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
@@ -251,10 +265,14 @@ def _squad(squads: Sequence[Squad], actor: str | None, squad_name: str) -> Squad
 
 
 def _gone(squad: Squad, task: SquadTask) -> list[str]:
-    """The assignees of an open task who are no longer in its squad."""
+    """The assignees of an open task who are no longer members of its squad."""
     if not task.open:
         return []
     return [key for key in task.assignees if key not in squad.members]
+
+
+def _without_notes(tasks: Mapping[int, SquadTask]) -> list[SquadTask]:
+    return [replace(task, notes=()) for task in tasks.values()]
 
 
 def _recording_branches(

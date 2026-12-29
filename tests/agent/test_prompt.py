@@ -1,5 +1,6 @@
 """Base prompt loading and the per-turn owner-file readers."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -121,6 +122,12 @@ async def test_an_unreadable_or_linked_system_md_never_stops_boot(
     (tmp_path / "data" / "system.md").mkdir()  # a directory: OSError on read
 
     assert (await boot_prompt(store, "")).startswith(DEFAULT_SYSTEM_PROMPT)
+
+
+@pytest.mark.timeout(10)
+def test_read_owner_file_never_waits_on_a_pipe(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "Soul.md")
+    assert read_owner_file(tmp_path / "Soul.md") == ""
 
 
 def test_read_owner_file_does_not_follow_a_symlink(tmp_path: Path) -> None:

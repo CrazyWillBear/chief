@@ -12,7 +12,7 @@ from chief.squads.text import SquadError
 
 USAGE = (
     'tasks <squad> [<n> | add "<name>" | edit <n>] '
-    "[--name --desc --assign --after --status --result]"
+    "[--name --desc --assign --after --status --note]"
 )
 
 
@@ -50,7 +50,7 @@ def _change(values: Mapping[str, str], name: str | None = None) -> TaskChange:
         name=name or values.get("name"),
         description=values.get("desc"),
         status=values.get("status"),
-        result=values.get("result"),
+        note=values.get("note"),
         depends_on=_numbers(values["after"]) if "after" in values else None,
         assignees=_names(values["assign"]) if "assign" in values else None,
     )

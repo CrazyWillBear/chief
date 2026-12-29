@@ -388,6 +388,26 @@ async def test_a_turn_puts_only_one_tick_on_an_untapped_listener(
     ]
 
 
+async def test_a_bad_stream_policy_still_runs_the_turn(
+    store: MessageStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The channel's default stands in, so the message still gets its answer."""
+    await store.ensure_session("cli:t", "cli", {"results": "nonsense"})
+    hub = ObserverHub()
+    dispatcher = Dispatcher(
+        make_manager(FakeProvider([text_turn("hello back")]), store),
+        hub=hub,
+        channel_defaults={"cli": RICH},
+    )
+    adapter = RecordingAdapter()
+    dispatcher.register(adapter)
+    queue = hub.listen("cli:t")
+    await dispatcher.handle(owner_message("hi"))
+    assert adapter.sent == [("cli:t", "hello back")]
+    assert any(frame["type"] == "delta" for frame in _drain(queue))
+    assert "could not read the stream policy of cli:t" in caplog.text
+
+
 async def test_web_origin_turn_omits_the_rich_final(store: MessageStore) -> None:
     """The client tapped into a web thread gets the coarse tick but not a
     dispatcher `final` — the WebAdapter already streamed the rich final, so a

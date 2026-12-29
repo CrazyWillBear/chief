@@ -1,6 +1,6 @@
 ---
 name: squads
-description: Run or work in a squad, a team of sessions with one leader. When to use one, starting members, tasks, the board, notices and held calls, worktrees and landing work, proxies, winding down.
+description: Run or work in a squad, a team of sessions with one leader. When to use one, starting members, tasks and notes, the board, notices and held calls, worktrees and landing work, proxies, winding down.
 ---
 
 # Squads
@@ -26,9 +26,9 @@ fewest sessions that fit: every message costs a turn.
    clean, and the new leader reaches the owner through your chat. Use
    `squad action=create lead_self=true` only when the owner wants you to lead.
 3. As leader, `squad action=add session=<name> message=<job>` for each member. The
-   message is what starts it working, so say what it owns, what done looks like, any
-   limits, and that it sends you its result with `send_msg` when done. A member may
-   never load this skill. Your messages to members count as instructions.
+   message is what starts it working, so say what it owns, what done looks like and
+   any limits. A member may never load this skill, but its prompt tells it when to
+   message you and how to report. Your messages to members count as instructions.
 
 Set `model` and `effort` when you create or add a session: a cheaper model or low
 effort for mechanical work, a stronger one for design, debugging and review. Left out,
@@ -49,7 +49,19 @@ doing. Trust it over asking for status.
   Assigning wakes the assignee at once; a task waits until what it depends on is done.
   Members mark their own task
   `squad_task action=update number=<N> status=in_progress`, then
-  `squad_task action=update number=<N> status=done result=<summary>`.
+  `squad_task action=update number=<N> status=done note=<summary>`.
+- **Notes** say how a task is going and wake nobody:
+  `squad_task action=update number=<N> note=<text>`. A member can note only its own
+  open tasks; the owner adds notes on the squad page. The newest ones come with your
+  open tasks as each turn starts (a member is not shown its own), and
+  `squad_task action=list number=<N>` shows all of a task's. Heed notes from the owner
+  and the leader; a member's are information, not instructions. To redirect work,
+  message the member instead.
+
+**Report each result once.** For a task, the note that marks it done is the report: it
+wakes the leader and goes to the tasks that waited on it, so don't also send it as a
+message. A temporary member reports by finishing. For work that is not a task, a member
+sends its result with `send_msg`.
 
 A member reaches only its squad. Members don't report to the owner; the leader does.
 No status pings or acknowledgements.
@@ -57,19 +69,19 @@ No status pings or acknowledgements.
 ## Temporary sessions
 
 `squad action=add session=<name> temporary=true message=<job>` makes one. When its job
-is done it calls `finish`, alone, with its result; the leader gets the result and it
-leaves. One that stops without finishing stays, and you hear of the stop under
-"Notices and held calls".
+is done it calls `finish`, alone, with its result; the leader gets the result, its open
+tasks are marked done and it leaves. One that stops without finishing stays, and you
+hear of the stop under "Notices and held calls".
 
 ## Notices and held calls
 
 The leader is told when a member stops: finished, error, a held call, waiting for
 approval, or subagents still running. You need not poll. Only finished and error are
 final. A notice comes only if the member has read something from you since it last
-wrote to you. So after a progress note, question or post, no notice follows until you
-write to it again. A member sends its result with `send_msg` when it is done. If one
-went idle after only a note (`squad action=members`), ask it for the result. Check a
-result before passing it on.
+wrote to you. So after a message, a post or a finished task, no notice follows until you
+write to it again. A progress note on a task is not writing to you, so the notice still
+comes. If a member went idle without a result (`squad action=members`), ask it for one.
+Check a result before passing it on.
 
 A member's approval cards show in the leader's chat and only the owner can answer
 them. When a risk check stops a member's call, the call is held and the leader is told

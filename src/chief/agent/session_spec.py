@@ -1,0 +1,95 @@
+"""The ``session`` tool's schema, the part the model reads to choose its arguments."""
+
+from chief.policy import RESULT_MODES
+from chief.provider.base import ToolSpec
+
+SESSION_SPEC = ToolSpec(
+    name="session",
+    description=(
+        "Manage the threads (sessions) this daemon knows about. "
+        "action=list takes nothing and reports every thread; `(owner)` marks "
+        "a thread whose surface reaches only the owner, `(owner, primary)` "
+        "the one to forward to the owner through. "
+        "action=create needs `thread_key` (plus optional `channel`, defaulting "
+        "to this thread's channel); it pre-registers the thread row so it shows "
+        "up in list and the web cockpit. Optional overrides seed the thread: "
+        "`policy` its live stream policy (deltas/tools booleans, results one "
+        "of lazy|inline|off, send_guard), `model` its model (a configured alias "
+        "or backend model id), `effort` its reasoning effort (e.g. "
+        "low|medium|high; off sends none). model/effort only seed a NEW "
+        "thread; on an existing one they error (use switch_model there). On an "
+        "existing thread a `policy` updates its override (without one, create "
+        "just reports the thread already exists). "
+        "action=delete needs `thread_key` and removes the thread entirely. "
+        "action=clear needs `thread_key` and wipes its transcript, keeping the "
+        "row. delete/clear refuse your own thread and any thread mid-turn; "
+        "delete refuses a squad's leader while the squad has members, and only "
+        "a squad's leader may delete or clear its sessions. "
+        "action=mcp sets which tools of `opt_in` MCP servers (hidden from "
+        "every thread by default) a thread sees: `mcp` is a list of globs over "
+        "full tool names (e.g. mcp_big_*), [] hides them again, omitted reports "
+        "the current list; `thread_key` defaults to this thread. Applies from "
+        "that thread's next model call. "
+        "action=mcp_hide is its opt-out mirror: `mcp` globs over full MCP tool "
+        "names (any server) that thread never sees, winning over action=mcp; "
+        "same [] / omitted / `thread_key` rules. Changing the list asks the "
+        "owner on an approval card first; reporting it does not. "
+        "action=proxy sets which session speaks to the owner for a web chat: "
+        "`proxy` is on (the owner's primary thread), off (the chat itself) or a "
+        "thread_key; omitted reports it; `thread_key` defaults to this thread. "
+        "A change asks the owner on an approval card first."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": [
+                    "list",
+                    "create",
+                    "delete",
+                    "clear",
+                    "mcp",
+                    "mcp_hide",
+                    "proxy",
+                ],
+            },
+            "thread_key": {"type": "string"},
+            "channel": {
+                "type": "string",
+                "description": "channel for create; defaults to this thread's",
+            },
+            "policy": {
+                "type": "object",
+                "description": "create-only: seed the thread's stream policy",
+                "properties": {
+                    "deltas": {"type": "boolean"},
+                    "tools": {"type": "boolean"},
+                    "results": {"type": "string", "enum": list(RESULT_MODES)},
+                    "send_guard": {"type": "boolean"},
+                },
+            },
+            "model": {
+                "type": "string",
+                "description": "create-only: alias or model id the thread runs on",
+            },
+            "effort": {
+                "type": "string",
+                "description": "create-only: reasoning effort, or off",
+            },
+            "mcp": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "mcp: globs of opt-in MCP tools to show; "
+                    "mcp_hide: globs of MCP tools to hide"
+                ),
+            },
+            "proxy": {
+                "type": "string",
+                "description": "proxy-only: on, off or a session's thread_key",
+            },
+        },
+        "required": ["action"],
+    },
+)

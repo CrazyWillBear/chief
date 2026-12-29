@@ -132,7 +132,8 @@ The page reads `GET /squads/page` and re-reads on the `squads` frame, on a membe
 Members (idle, working with the tool it runs, its call held, waiting for approval, or
 stopped; each links to its thread; finished temporary sessions are folded below,
 read-only); Tasks
-(columns by status, Waiting shown once there are tasks, Cancelled only when one exists);
+(columns by status, Waiting shown once there are tasks, Cancelled only when one exists;
+a task opens to its result and notes, newest last, and its form adds a note);
 Board (posts, the owner's post form, older posts 50 at a time); Settings (repo,
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
 "N waiting on you" badge on a squad while a card waits on the owner, and a "Stopped"
@@ -530,8 +531,8 @@ wakes withheld, tool results bannered) — loud, not silent.
 Definitions are structurally near-identical to classifiers — same registry and
 frontmatter shape — but with a tool and a real tool loop. `AgentDef`: `name`,
 `description`, `system_prompt`, `tools` (allow globs; empty = every tool minus
-spawn), `model | None`, `effort | None`, `tool_profile | None`, `deny_tools`,
-and `invalid | None` (why a bad tool list makes the file unrunnable).
+`SUBAGENT_NEVER`, below), `model | None`, `effort | None`, `tool_profile | None`,
+`deny_tools`, and `invalid | None` (why a bad tool list makes the file unrunnable).
 
 `spawn_agent` (PRD #308) folds `action=spawn|list|cancel`:
 
@@ -615,9 +616,10 @@ pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
 refuses a bad `tool_profiles` at boot).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
-`squad_post`, `squad_task`, `finish`) before consulting the filters**, so a subagent can
-never spawn further subagents, restart the daemon, act for its parent in a squad, post,
-change its task board or finish its job, even if its frontmatter names them. A restart
+`squad_post`, `squad_task`, `finish`, `text_owner`) before consulting the filters**, so a
+subagent can never spawn further subagents, restart the daemon, act for its parent in a
+squad, post, change its task board, finish its job or text the owner, even if its
+frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
 For a subagent `send_msg` is always allowed, or a filtered agent could never
@@ -949,10 +951,10 @@ The first message the owner gives any member, with `/squad add --message`,
 and label `owner`, header `from the owner`, no untrusted frame (`SquadService.brief`).
 
 - **`finish(result)`** (`finish_tool.py`) is offered only to it, never to another
-  member, a chat outside squads or a subagent (`FinishScope`), and must be called alone
-  in its message. `Finishing` (`finishing.py`) refuses while one of its cards is open or
-  a call is held, and names which, and while it has unread mail, which it then reads
-  first.
+  member, a chat outside squads or a subagent (`OfferScope` in `tools/registry.py` for
+  sessions, `SUBAGENT_NEVER` for subagents), and must be called alone in its message.
+  `Finishing` (`finishing.py`) refuses while one of its cards is open or a call is held,
+  and names which, and while it has unread mail, which it then reads first.
 - **One commit** stores the `finished_sessions` row, takes it out of the squad, marks
   its open tasks done with the result, and saves the leader's mail and the mail to
   whoever waited on them. So a death leaves either a member still at work, which boot
@@ -1005,15 +1007,24 @@ there.
 
 A squad may keep a task board; a squad that never creates a task behaves as before.
 `TaskBoard` (`squads/tasks.py`) runs it, `task_rules.py` holds the rules as pure
-functions, `task_text.py` writes every reply and mail, `task_tool.py` is the
-`squad_task` tool (`list`, `create`, `update`) and `task_command.py` is `/squad tasks`
-for the owner. A task is a row in `squad_tasks` (`persistence/tasks.py`), saved in the
-same commit as the mail its change causes.
+functions, `task_notes.py` the notes, `task_text.py` writes every reply and mail,
+`task_tool.py` is the `squad_task` tool (`list`, `create`, `update`), offered only to a
+squad's sessions (`OfferScope`), and `task_command.py` is `/squad tasks` for the owner. A
+task is a row in `squad_tasks` (`persistence/tasks.py`), saved in the same commit as the
+mail its change causes.
 
 - **Who changes what.** The leader and the owner create, edit, assign and cancel, and
-  may set any status but `waiting`, which only code sets. A member may change only the
-  `status` (`in_progress` or `done`) and `result` of a task assigned to it, and `done`
-  needs a result. Nobody claims a task, and the leader cannot be assigned.
+  may set any status but `waiting`, which only code sets. A member may only set the
+  `status` (`in_progress` or `done`) of an open task assigned to it, or add a note to it.
+  Nobody claims a task, and the leader cannot be assigned.
+- **Notes.** A note has an author, a time and up to 300 characters; a task keeps its
+  newest 100. A note alone wakes nobody and sends no mail, the owner's included.
+- **Finishing.** The note sent with `done` is the completion note, of up to 2,000
+  characters, and is also stored as the task's `result`, which nothing else sets. Members
+  and the leader must give one; the owner need not, and dependent tasks are then told
+  there is none. A temporary member's last open task is closed by `finish`, not by
+  `done`, so its result is reported once; the completion note is then that result, cut
+  to the same length.
 - **Assigning means go.** Each assignee of a live task (`todo` or `in_progress`) is
   woken once, when the task becomes live.
 - **Dependencies delay the go.** A task with an unfinished dependency is `waiting` and
@@ -1024,7 +1035,8 @@ same commit as the mail its change causes.
   refused.
 - **Mail.** A wake is `lead`, since it is the leader's go. A member's finished result is
   `peer` to the leader, and wakes the leader. The results a woken assignee reads are
-  `peer` from the board. An owner's change reaches the leader as a `system` message.
+  `peer` from the board. An owner's change, unless it is only a note, reaches the leader
+  as a `system` message.
 - **Departures.** After every squad change, and at boot, `TaskBoard.sweep` drops an
   assignee who has left the squad and sends the leader a `system` notice. An in-progress
   task left with no assignee goes back to `todo`. A failure is logged, not raised,
@@ -1038,8 +1050,11 @@ same commit as the mail its change causes.
   outcome, waits on a session of the squad. The check follows the stop notice,
   and a session whose notice is still being sent counts as running, so the leader reads
   every notice first and is reminded only if it left the board as it was. A change to
-  the board clears the flag, so the next reminder waits for one.
-- **The prompt.** Each turn a session's `<squad>` section names its open tasks, so a
-  compacted member still sees its task.
+  the board, other than a note alone, clears the flag, so the next reminder waits for one.
+- **The prompt.** A session with open tasks is told of them each turn in an unsaved
+  message, not in the system prompt ([LIFECYCLE.md](./LIFECYCLE.md)), so a compacted
+  member still sees its task. The leader gets a line for every open task, a member its
+  own with their descriptions. Under them come the newest 10 notes on those tasks, one
+  line each; a member is not shown its own.
 - **Restart.** A task's row and its mail are one commit. A crash after it leaves the
   wake unread, and boot delivers it once.

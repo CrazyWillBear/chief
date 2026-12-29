@@ -9,17 +9,18 @@ becomes live. Storing and waking are the service's job (``squads/tasks.py``).
 """
 
 import graphlib
+import time
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from chief.persistence.squads import Squad
-from chief.persistence.tasks import SquadTask
+from chief.persistence.tasks import SquadTask, TaskNote
 from chief.squads.roster import key_in
-from chief.squads.text import POST_CHARS, SquadError, short_name
+from chief.squads.task_notes import with_note
+from chief.squads.text import POST_CHARS, SquadError, limited, short_name
 
 _NAME_CHARS = 200
-RESULT_CHARS = 2_000
 _SETTABLE = ("todo", "in_progress", "done", "cancelled")
 READY = ("todo", "in_progress")
 _MEMBER_STATUSES = ("in_progress", "done")
@@ -30,15 +31,22 @@ _LEADER_ONLY = ("name", "description", "depends_on", "assignees")
 class TaskChange:
     """What a caller asks a task to become. ``None`` leaves a field unchanged.
 
-    An empty tuple clears ``depends_on`` or ``assignees``.
+    An empty tuple clears ``depends_on`` or ``assignees``. ``note`` is a note to add,
+    written ``at``; with the move to done it is the completion note.
     """
 
     name: str | None = None
     description: str | None = None
     status: str | None = None
-    result: str | None = None
+    note: str | None = None
     depends_on: tuple[int, ...] | None = None
     assignees: tuple[str, ...] | None = None
+    at: float = field(default_factory=time.time)
+
+    @property
+    def note_text(self) -> str:
+        """The note without the space around it; empty when there is none."""
+        return (self.note or "").strip()
 
 
 def settle(tasks: Mapping[int, SquadTask]) -> dict[int, SquadTask]:
@@ -132,8 +140,9 @@ def changed(
             _member_may(actor, current, change)
             if current.status == "done" and change.status == "done":
                 return dict(tasks)
-            _member_finishes(current, change)
-    candidate = _apply(squad, tasks, current, change)
+            _member_finishes(squad, tasks, current, change, actor)
+    note = TaskNote(actor, change.at, change.note_text)
+    candidate = with_note(current, _apply(squad, tasks, current, change), note)
     after = {**tasks, number: candidate}
     _check_cycles(after)
     if change.status in READY and (waiting := unfinished(tasks, candidate.depends_on)):
@@ -161,19 +170,34 @@ def _member_may(actor: str | None, task: SquadTask, change: TaskChange) -> None:
     if actor not in task.assignees:
         raise SquadError(f"#{task.number} isn't assigned to you")
     if any(getattr(change, field) is not None for field in _LEADER_ONLY):
-        raise SquadError("members can only change a task's status and result")
+        raise SquadError("members can only change a task's status or add a note")
     if change.status is not None and change.status not in _MEMBER_STATUSES:
         raise SquadError("members can only set a task to in_progress or done")
 
 
-def _member_finishes(task: SquadTask, change: TaskChange) -> None:
-    """Refuse a member's move on a closed task, or a finish without a result."""
+def _member_finishes(
+    squad: Squad,
+    tasks: Mapping[int, SquadTask],
+    task: SquadTask,
+    change: TaskChange,
+    actor: str | None,
+) -> None:
+    """Refuse a member's move on a closed task, or one ``finish`` should make."""
     if not task.open:
         raise SquadError(
             f"#{task.number} is {task.status}; only the leader can reopen it"
         )
-    if change.status == "done" and not (change.result or "").strip():
-        raise SquadError("finish the task with a result saying what it ended with")
+    if change.status != "done" or actor not in squad.temporary:
+        return
+    if not any(
+        other.open and actor in other.assignees
+        for number, other in tasks.items()
+        if number != task.number
+    ):
+        raise SquadError(
+            "it is your last open task; call finish with the result, which marks it "
+            "done and reports it"
+        )
 
 
 def _apply(
@@ -187,11 +211,9 @@ def _apply(
     if change.name is not None:
         updates["name"] = _name(change.name)
     if change.description is not None:
-        updates["description"] = _limited(change.description, POST_CHARS, "description")
+        updates["description"] = limited(change.description, POST_CHARS, "description")
     if change.status is not None:
         updates["status"] = _status(change.status)
-    if change.result is not None:
-        updates["result"] = _limited(change.result, RESULT_CHARS, "result")
     if change.depends_on is not None:
         updates["depends_on"] = _depends(tasks, change.depends_on)
     if change.assignees is not None:
@@ -206,13 +228,6 @@ def _name(raw: str) -> str:
     if len(name) > _NAME_CHARS:
         raise SquadError(f"a task name is over {_NAME_CHARS} characters")
     return name
-
-
-def _limited(raw: str, limit: int, what: str) -> str:
-    text = raw.strip()
-    if len(text) > limit:
-        raise SquadError(f"the {what} is over {limit} characters")
-    return text
 
 
 def _status(status: str) -> str:

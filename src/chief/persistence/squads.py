@@ -91,7 +91,7 @@ class SquadStore(SquadSettings):
         self.finished = FinishedStore(session_factory, changed)
         # As of the last ``all()``: a turn's tool list can't wait for a query.
         self.temporary: frozenset[str] = frozenset()
-        # Likewise: which sessions a card or a member's activity may reach the page for.
+        # Likewise: every squad's sessions, for the page's updates as well.
         self.inside: frozenset[str] = frozenset()
 
     async def all(self) -> list[Squad]:

@@ -25,7 +25,7 @@ function taskChange(before, after) {
   const sameItems = (a, b) =>
     JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
   const changed = {};
-  for (const key of ["name", "description", "status", "result", "depends_on", "assignees"]) {
+  for (const key of ["name", "description", "status", "note", "depends_on", "assignees"]) {
     const same = Array.isArray(before[key])
       ? sameItems(before[key], after[key])
       : before[key] === after[key];

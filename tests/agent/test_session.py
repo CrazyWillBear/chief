@@ -93,6 +93,13 @@ class HeldSquad(NoSquads):
         return STOPPED_TEXT if thread_key in self.held else None
 
 
+class Tasked(NoSquads):
+    """A squad link with one open task for every thread."""
+
+    async def open_tasks(self, thread_key: str) -> str:
+        return "<squad_tasks>#1</squad_tasks>"
+
+
 class Charging(NoSquads):
     """A squad link that charges every call to one squad, and records who asked."""
 
@@ -154,10 +161,9 @@ async def test_turn_persists_transcript_and_injects_system_prompt(
     assert result.text == "hi there"
     system = provider.calls[0][0]
     assert system["role"] == "system"
-    # The prompt is injected, and names the thread's origin channel so the
-    # agent knows which device it's speaking through.
+    # The prompt is injected, and says how the thread reaches the owner.
     assert system["content"].startswith("test system prompt")
-    assert "over the 'cli' channel" in system["content"]
+    assert "You are talking with the owner" in system["content"]
     saved = await store.load("cli:t")
     assert saved == [
         {"role": "user", "content": "hello", "sender": "owner"},
@@ -208,8 +214,8 @@ async def test_system_sections_in_fixed_order(store: MessageStore) -> None:
     content = provider.calls[0][0]["content"]
     assert content.startswith("test system prompt")
     anchors = [
-        "over the 'cli' channel",
         "This session's instructions file:",
+        "You are talking with the owner",
         SOUL_INTRO,
         "<soul>\nS\n</soul>",
         INSTRUCTIONS_INTRO,
@@ -1272,7 +1278,9 @@ async def test_only_an_owner_imessage_thread_is_told_to_use_text_owner(
         )
         session = await manager.get_or_create(thread, channel)
         await session.run_turn("go", noop_delta, sender="owner")
-        assert (TEXT_OWNER_RULE in provider.calls[0][0]["content"]) is told
+        prompt = provider.calls[0][0]["content"]
+        assert (TEXT_OWNER_RULE in prompt) is told
+        assert ("talking with the owner" in prompt) is (thread != "+1999")
         assert len(provider.calls) == (2 if told else 1)
 
 
@@ -1318,9 +1326,8 @@ async def test_a_mail_turn_reads_every_unread_message_once(
     assert len(provider.calls) == 1
 
 
-async def test_an_owner_turn_reads_waiting_mail_after_the_owners_message(
-    store: MessageStore,
-) -> None:
+def _looking() -> tuple[ToolRegistry, list[str]]:
+    """A ``look`` tool, and the message each call found its turn started at."""
     starts: list[str] = []
 
     async def look(**_: Any) -> str:
@@ -1331,6 +1338,13 @@ async def test_an_owner_turn_reads_waiting_mail_after_the_owners_message(
 
     registry = ToolRegistry()
     registry.register(Tool(ToolSpec("look", "", {"type": "object"}), look))
+    return registry, starts
+
+
+async def test_an_owner_turn_reads_waiting_mail_after_the_owners_message(
+    store: MessageStore,
+) -> None:
+    registry, starts = _looking()
     provider = FakeProvider([tool_turn("look", {}), text_turn("both")])
     session = await make_manager(provider, store, registry=registry).get_or_create(
         "cli:t", "cli"
@@ -1346,6 +1360,31 @@ async def test_an_owner_turn_reads_waiting_mail_after_the_owners_message(
         ("one", "system"),
     ]
     assert "injected" not in stored[0] and stored[1]["injected"] is True
+
+
+@pytest.mark.parametrize("preserve", [False, True])
+async def test_a_resumed_turn_starts_at_the_owners_message_not_a_hook_block(
+    store: MessageStore, preserve: bool
+) -> None:
+    await store.append(
+        "cli:t", [{"role": "user", "content": "do it", "sender": "owner"}]
+    )
+    hooks = HookRegistry()
+
+    async def recall(_turn: TurnContext) -> str:
+        return "the roof leaks"
+
+    hooks.register_pre_turn("memory", recall, preserve_message=preserve)
+    registry, starts = _looking()
+    provider = FakeProvider([tool_turn("look", {}), text_turn("done")])
+    session = await make_manager(
+        provider, store, registry=registry, squads=Tasked(), hooks=hooks
+    ).get_or_create("cli:t", "cli")
+
+    await session.run_outcome_turn(noop_delta, "system", resume=True)
+
+    assert "the roof leaks" in str(provider.calls[0])
+    assert starts == ["do it"]
 
 
 async def test_an_outcome_turn_takes_waiting_mail_along(store: MessageStore) -> None:
