@@ -42,13 +42,28 @@ logger = logging.getLogger("chief.tools.shell.sandbox")
 #: Set to ``1`` in every sandboxed shell, so tools can tell a hidden file from a
 #: missing one (bwrap hides even the names under ``secrets/``).
 SANDBOXED_ENV = "CHIEF_SANDBOXED"
+#: Where common tools keep logins and keys, hidden on every box. ``gh`` and
+#: ``claude`` are left out: agents work through them.
+LOGIN_DIRS = (
+    "~/.ssh",
+    "~/.gnupg",
+    "~/.password-store",
+    "~/.config/op",
+    "~/.aws",
+    "~/.azure",
+    "~/.config/gcloud",
+    "~/.kube",
+    "~/.docker",
+)
 _PROBE_TIMEOUT_SECONDS = 5.0
 #: The one directory under ``.git`` a restore may write: its throwaway index.
 RESTORE_DIR = "chief-restore"
 
 
-def blocked_dirs(raw_paths: Sequence[str]) -> tuple[Path, ...]:
-    """Expand ``shell.blocked_paths`` into the directories to hide.
+def blocked_dirs(
+    raw_paths: Sequence[str], unblocked: Sequence[str] = ()
+) -> tuple[Path, ...]:
+    """List the directories to hide: ``LOGIN_DIRS`` and ``shell.blocked_paths``.
 
     Folders only: bwrap can mask a single file only by pinning ``/dev/null``
     over it, and that pin stays on the *old* file when a program saves by
@@ -57,12 +72,15 @@ def blocked_dirs(raw_paths: Sequence[str]) -> tuple[Path, ...]:
 
     Args:
         raw_paths: The configured paths (``~`` expands).
+        unblocked: Those of ``LOGIN_DIRS`` to leave readable.
 
     Returns:
         The existing directories among them.
     """
+    allowed = {Path(raw).expanduser() for raw in unblocked}
+    built_in = [raw for raw in LOGIN_DIRS if Path(raw).expanduser() not in allowed]
     dirs = []
-    for raw in raw_paths:
+    for raw in dict.fromkeys((*built_in, *raw_paths)):
         path = Path(raw).expanduser()
         if path.is_dir():
             dirs.append(path)

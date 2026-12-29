@@ -850,8 +850,10 @@ notice flag file (`data/mcp-oauth-notified.json`) holds server names only.
 does not keep the model out, so two mechanisms do:
 
 - `read_file` and `edit_file` refuse any path that is the same file as, or sits
-  inside, the instance's `secrets/` or a `shell.blocked_paths` folder (default
-  `~/.ssh`) (`tools/files.py`; compared by device + inode, so symlinks, `..`,
+  inside, the instance's `secrets/` or a blocked folder: `shell.blocked_paths`
+  and the built-in login folders (`LOGIN_DIRS` in `tools/shell/sandbox.py`: ssh,
+  gnupg, password managers, cloud, kube and docker logins), less any in
+  `shell.unblocked_paths` (`tools/files.py`; compared by device + inode, so symlinks, `..`,
   macOS case and firmlinks, and hardlinks all fail). There is no grep tool.
 - Every agent shell runs in an OS sandbox that cannot read those folders
   (`tools/shell/sandbox.py`, `walls.py`), covering every child process and cron
@@ -1023,9 +1025,12 @@ Limits:
   and the owner is messaged once each time that status changes
   (`data/shell-sandbox-status`). On a web-only install that message is dropped
   if no browser is connected at boot; the sidebar still shows it.
-- Credentials outside `secrets/` and `blocked_paths` (other tools' login
-  files, e.g. `~/.config/gh`), and secret env vars other than the three above
-  (a backend's `api_key_env`), are readable.
+- Credentials outside `secrets/` and the blocked folders, and secret env vars
+  other than the three above (a backend's `api_key_env`), are readable. That
+  includes browser profiles and the `~/.config/gh` and `~/.claude` logins, left
+  open because agents work through `gh` and `claude`. Log chief into GitHub with
+  a fine-grained token for only the repos it works on.
+- A login folder created after boot is readable until the next restart.
 - On Linux, `sudo` does not work inside the sandbox. Ubuntu 23.10+ restricts
   the user namespaces bwrap needs, so expect it to report unsandboxed there.
 

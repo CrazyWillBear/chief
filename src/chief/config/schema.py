@@ -156,7 +156,10 @@ class Config:
     shell_timeout_seconds: float = 20.0
     shell_output_limit: int = 30_000
     shell_sandbox: bool = True
-    shell_blocked_paths: tuple[str, ...] = ("~/.ssh",)
+    # On top of the built-in login folders (LOGIN_DIRS in tools/shell/sandbox.py),
+    # which shell_unblocked_paths opens one by one.
+    shell_blocked_paths: tuple[str, ...] = ()
+    shell_unblocked_paths: tuple[str, ...] = ()
     shell_network_commands: tuple[str, ...] = ()
     shell_network_errors: tuple[str, ...] = ()
     hooks_timeout_seconds: float = 10.0

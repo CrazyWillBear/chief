@@ -283,8 +283,9 @@ def test_no_sandbox_tool_means_no_prefix(tmp_path: Path) -> None:
 
 
 def test_blocked_dirs_keeps_existing_folders_only(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     caplog.set_level(logging.INFO)
     (tmp_path / "keys").mkdir()
     (tmp_path / "token").write_text("t")
@@ -293,6 +294,20 @@ def test_blocked_dirs_keeps_existing_folders_only(
     )
     assert dirs == (tmp_path / "keys",)
     assert "not a folder" in caplog.text and "does not exist" in caplog.text
+
+
+def test_blocked_dirs_always_has_the_login_folders_not_unblocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in (".ssh", ".aws", ".config/gcloud", ".config/gh", "mine"):
+        (tmp_path / name).mkdir(parents=True)
+    ssh, aws = tmp_path / ".ssh", tmp_path / ".aws"
+    gcloud, mine = tmp_path / ".config/gcloud", tmp_path / "mine"
+
+    # An older config still lists ~/.ssh itself; gh stays readable on purpose.
+    assert set(blocked_dirs(("~/.ssh", "~/mine"))) == {ssh, aws, gcloud, mine}
+    assert set(blocked_dirs((), unblocked=("~/.aws/",))) == {ssh, gcloud}
 
 
 def test_build_sandbox_creates_secrets(tmp_path: Path) -> None:

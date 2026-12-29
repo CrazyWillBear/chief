@@ -142,17 +142,19 @@ shell:
   timeout_seconds: 20
   output_limit: 30000  # characters, per stream (stdout and stderr each)
   # The shell runs in an OS sandbox (sandbox-exec on macOS, bwrap on Linux)
-  # that cannot read secrets/ (always) or blocked_paths, has no network, and
+  # that cannot read secrets/ (always) or blocked folders, has no network, and
   # cannot change the code, installed packages, classifiers, this file or the
   # "always allow" list. false runs it bare; so does a missing/broken sandbox
   # tool. Either way the owner is messaged once
   # when that status changes, and the web statusbar shows it.
   sandbox: true
-  # Folders the shell AND read_file/edit_file can't read, on top of secrets/.
-  # Use keys here through an agent (ssh-agent), not by reading them. Folders
-  # only (a single file can't be hidden reliably); a missing path is skipped.
-  # An empty list [] blocks nothing extra.
-  blocked_paths: [~/.ssh]
+  # Folders the shell AND read_file/edit_file can't read, on top of secrets/ and
+  # the built-in login folders: ~/.ssh, ~/.gnupg, ~/.password-store, ~/.config/op,
+  # ~/.aws, ~/.azure, ~/.config/gcloud, ~/.kube, ~/.docker. Use keys there through
+  # an agent (ssh-agent), not by reading them. Folders only (a single file can't
+  # be hidden reliably); one created after boot is hidden from the next restart.
+  blocked_paths: []
+  unblocked_paths: []  # built-in folders to open, e.g. ~/.aws to use the aws CLI
   # Known network commands go to the gate first (the core list is in
   # chief/tools/shell/network.py; entries here add to it). Any other command runs
   # offline, and is gated and rerun if it fails with a network error.
