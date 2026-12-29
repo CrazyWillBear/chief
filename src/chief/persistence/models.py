@@ -30,7 +30,11 @@ class SessionRow(_Stamped, Base):
     channel: Mapped[str] = mapped_column(String)
     # Per-thread stream policy (StreamPolicy.to_dict); None = fall back to the
     # channel default. Nullable so _reconcile_columns adds it to legacy DBs.
-    stream_policy: Mapped[dict[str, object] | None] = mapped_column(JSON, default=None)
+    # Deferred: text that isn't JSON fails only its own read, not every load of
+    # the row.
+    stream_policy: Mapped[dict[str, object] | None] = mapped_column(
+        JSON, default=None, deferred=True
+    )
     # Idle compaction, all nullable so _reconcile_columns adds them: seconds the
     # thread may sit idle before it compacts (None = follow the global setting,
     # 0 = off), when its last turn ended, and whether that idle stretch has

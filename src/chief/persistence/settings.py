@@ -60,6 +60,9 @@ class SessionSettings:
 
         Returns:
             The override, or None if there is none.
+
+        Raises:
+            ValueError: If what is stored is not JSON.
         """
         return await self._row_value(thread_key, SessionRow.stream_policy)
 
@@ -79,8 +82,9 @@ class SessionSettings:
     ) -> T | None:
         """One column of a thread's session row; None when it has no row."""
         async with self._factory() as db:
-            row = await db.get(SessionRow, thread_key)
-            value: T | None = getattr(row, column.key) if row else None
+            value: T | None = await db.scalar(
+                select(column).where(SessionRow.thread_key == thread_key)
+            )
             return value
 
     async def _set_row_value[T](

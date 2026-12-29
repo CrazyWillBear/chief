@@ -39,7 +39,15 @@ from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.strangers import StrangerLog
 from chief.tools import Tool, ToolRegistry
 from tests.agent.test_compaction import FixedWindow, chat
-from tests.fakes import CapturingAdapter, FakeProvider, Turn, text_turn, tool_turn
+from tests.fakes import (
+    CapturingAdapter,
+    FakeProvider,
+    Turn,
+    bad_stream_policies,
+    store_stream_policy,
+    text_turn,
+    tool_turn,
+)
 from tests.restart.test_inflight import boot
 
 
@@ -388,11 +396,16 @@ async def test_a_turn_puts_only_one_tick_on_an_untapped_listener(
     ]
 
 
+@bad_stream_policies
 async def test_a_bad_stream_policy_still_runs_the_turn(
-    store: MessageStore, caplog: pytest.LogCaptureFixture
+    engine: AsyncEngine,
+    store: MessageStore,
+    caplog: pytest.LogCaptureFixture,
+    stored: str,
 ) -> None:
     """The channel's default stands in, so the message still gets its answer."""
-    await store.ensure_session("cli:t", "cli", {"results": "nonsense"})
+    await store.ensure_session("cli:t", "cli")
+    await store_stream_policy(engine, "cli:t", stored)
     hub = ObserverHub()
     dispatcher = Dispatcher(
         make_manager(FakeProvider([text_turn("hello back")]), store),
