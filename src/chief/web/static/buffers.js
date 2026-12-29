@@ -89,7 +89,7 @@ function squadHead(li, squad){
   dot.hidden = !news; li.classList.toggle("here", here);
   sr.textContent = [news ? "New messages" : "", here ? "Has the open chat" : ""]
     .filter(Boolean).join(". ");
-  paintStack(icons, rest, away ? notIdle(chats, statusOf) : []);
+  paintStack(icons, rest, away ? byUrgency(chats, statusOf) : []);
   stopped.hidden = !squad.stopped;
 }
 

@@ -41,6 +41,7 @@ function squadMove(squads, from, to){
   return {path: "add", body: {squad: into, session: from}};
 }
 
+/* most urgent first */
 const STATUS_LABELS = {needs_you: "Needs you", error: "Error", working: "Working",
   stopped: "Stopped", waiting: "Waiting", idle: "Idle"};
 /* the words for a status; "" for a chat the server has given none, such as a draft */
@@ -48,9 +49,14 @@ const statusWords = (st) => st ? STATUS_LABELS[st.status] : "";
 /* the same with the reason why; an error's own text already starts by saying so */
 const statusLine = (st) => [statusWords(st), st?.reason.replace(/^error: /i, "")]
   .filter(Boolean).join(": ");
-/* the chats with a status to show: a folded squad counts only these */
-const notIdle = (threads, statuses) =>
-  threads.filter((tk) => (statuses[tk]?.status ?? "idle") !== "idle");
+/* the chats that are not idle, most urgent first, and in the order given within a
+   status: a folded squad has room for a few of these, and counts the rest */
+const byUrgency = (threads, statuses) => {
+  const ranks = Object.keys(STATUS_LABELS);
+  const rank = (tk) => ranks.indexOf(statuses[tk]?.status ?? "idle");
+  return threads.filter((tk) => rank(tk) !== ranks.indexOf("idle"))
+    .sort((a, b) => rank(a) - rank(b));
+};
 /* the letter an icon shows: the name's first character, whole even for an emoji */
 const initialOf = (name) => [...(name || "")][0] ?? "?";
 

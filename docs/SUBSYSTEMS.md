@@ -115,8 +115,9 @@ grouped, and applies again once it leaves.
 
 A squad folds to its header, and stays folded in that browser (`folded` in
 `localStorage`, by squad key). The folded header shows the icons of up to three of its
-chats that are not idle, in squad order, then "+N" for the rest; an icon says its chat's
-name and status, and opens it. The header keeps the stopped mark, shows a dot when a
+chats that are not idle, ranked Needs you, Error, Working, Stopped, Waiting and in squad
+order within each (`byUrgency()`), then "+N" for the rest; an icon says its chat's name
+and status, and opens it. The header keeps the stopped mark, shows a dot when a
 chat in it has something unread, and is filled like the open chat's row while that chat
 is one of its own. Beside the icons, and on a narrow screen, Stopped shows only its pause
 mark and keeps its word for screen readers.

@@ -176,9 +176,13 @@ async def test_on_a_touch_screen_the_row_menu_says_the_status_first(
 
 
 async def _folded_team(
-    app: App, browser: Browser, base_url: str, width: int
+    app: App,
+    browser: Browser,
+    base_url: str,
+    width: int = 1280,
+    statuses: tuple[str, ...] = ("needs_you", "idle", *["error"] * 4),
 ) -> tuple[Page, Locator]:
-    """A folded squad of six, all but one with a status, and its header."""
+    """A folded squad of six, led by lead, with these statuses; and its header."""
     members = ("web:ann", "web:ben", "web:cat", "web:dan", "web:eve")
     await _seed(app, "web:lead", *members, "web:main")
     squad = await _squads(app).insert("crew", "web:lead", made=False)
@@ -189,9 +193,7 @@ async def _folded_team(
     else:
         page = await signed_in(browser, base_url, width)
     await _scripted(page)
-    for member, status in zip(
-        ("web:lead", *members), ("needs_you", "idle", *["error"] * 4), strict=True
-    ):
+    for member, status in zip(("web:lead", *members), statuses, strict=True):
         await _say(page, member, status, "x")
     return page, await _fold(page)
 
@@ -232,11 +234,23 @@ async def test_a_folded_squad_shows_three_icons_and_counts_the_rest(
     await expect(icons).to_have_count(0)  # each row shows its own now
 
 
+async def test_a_folded_squad_never_hides_who_needs_you_behind_its_count(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    statuses = ("idle", "working", "working", "working", "needs_you", "idle")
+    _, header = await _folded_team(app, browser, base_url, statuses=statuses)
+    icons = header.locator(".icons .icon")
+    await expect(icons.locator(".face")).to_have_text(["d", "a", "b"])
+    await expect(icons.first).to_have_attribute("data-status", "needs_you")
+    await expect(header.locator(".rest")).to_contain_text("+1")
+
+
 async def test_a_folded_squads_icon_names_its_chat_and_opens_it(
     live: tuple[App, str], browser: Browser
 ) -> None:
     app, base_url = live
-    page, header = await _folded_team(app, browser, base_url, 1280)
+    page, header = await _folded_team(app, browser, base_url)
     tip, ben = page.locator("#tip"), header.locator(".icon").nth(1)
     await ben.hover()
     await expect(tip).to_have_text("ben: Error: x")

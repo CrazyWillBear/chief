@@ -189,9 +189,27 @@ def test_a_status_line_gives_the_reason_and_says_error_once() -> None:
     assert call("statusLine(undefined)") == ""
 
 
-def test_a_folded_squad_counts_only_the_chats_with_a_status() -> None:
-    statuses = '{"web:a": {status: "working"}, "web:b": {status: "idle"}}'
-    assert call(f'notIdle(["web:a", "web:b", "web:c"], {statuses})') == ["web:a"]
+def ranked(*statuses: str | None) -> list[str]:
+    """The order of chats a, b, c... with these statuses; None is one never read."""
+    threads = [chr(ord("a") + i) for i in range(len(statuses))]
+    known = {t: {"status": s} for t, s in zip(threads, statuses, strict=True) if s}
+    shown: list[str] = call(f"byUrgency({json.dumps(threads)}, {json.dumps(known)})")
+    return shown
+
+
+def test_a_folded_squad_leads_with_the_most_urgent_chats() -> None:
+    assert ranked("waiting", "stopped", "working", "error", "needs_you") == [
+        *("e", "d", "c", "b", "a")
+    ]
+    assert ranked("working", "working", "working", "needs_you")[0] == "d"
+
+
+def test_chats_of_the_same_status_keep_their_squads_order() -> None:
+    assert ranked("working", "error", "working", "error") == ["b", "d", "a", "c"]
+
+
+def test_a_folded_squad_leaves_out_idle_chats() -> None:
+    assert ranked("idle", "working", None) == ["b"]
 
 
 def test_an_icon_letter_is_the_first_character_even_of_an_emoji_name() -> None:

@@ -56,7 +56,7 @@ function paintIcon(icon, {thread, channel}){
   icon.dataset.words = sr.textContent = statusLine(st);
 }
 
-/* a folded squad's chats with a status: an icon for the first few, which says its
+/* a folded squad's chats that are not idle: an icon for the first few, which says its
    chat's name and opens it, and a count of the rest */
 const STACK_MAX = 3;
 function stackIcon(thread){
@@ -74,7 +74,7 @@ function paintStack(icons, rest, threads){
   }));
   const more = threads.length - icons.children.length;
   icons.hidden = !threads.length; rest.hidden = !more;
-  rest.replaceChildren(`+${more}`, span("sr", " more with a status"));
+  rest.replaceChildren(`+${more}`, span("sr", " more not idle"));
 }
 
 /* the words of the icon under the mouse, or that the keyboard is on: shown at once,
