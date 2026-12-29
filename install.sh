@@ -103,9 +103,11 @@ sudo -u "$CHIEF_USER" test -r "$REPO_DIR/pyproject.toml" \
 
 # ---- chief's side ------------------------------------------------------------
 say "setting up chief's home"
+# chmod, not a umask: a default ACL on the home directory overrides a umask.
 # shellcheck disable=SC2016  # chief's shell expands $HOME, not this one
-sudo -H -u "$CHIEF_USER" sh -c \
-  'umask 077 && mkdir -p "$HOME/.chief/data" "$HOME/.chief/secrets"'
+sudo -H -u "$CHIEF_USER" sh -c 'mkdir -p "$HOME/.chief" && chmod 700 "$HOME/.chief" \
+  && mkdir -p "$HOME/.chief/data" "$HOME/.chief/secrets" \
+  && chmod 700 "$HOME/.chief/data" "$HOME/.chief/secrets"'
 ok "~$CHIEF_USER/.chief"
 
 say "installing python dependencies (uv sync)"
