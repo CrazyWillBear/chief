@@ -246,8 +246,12 @@ class TaskBoard:
         if not dropped:
             return None
         lines = [
-            f"{short_name(key)} left the squad, so they're unassigned from "
-            f"{listed(numbers)}."
+            (
+                "You lead the squad now, so you're"
+                if key == squad.leader
+                else f"{short_name(key)} left the squad, so they're"
+            )
+            + f" unassigned from {listed(numbers)}."
             for key, numbers in left.items()
         ]
         notice = board_row(CHIEF, squad.leader, "\n".join(lines), SYSTEM)
@@ -261,7 +265,7 @@ def _squad(squads: Sequence[Squad], actor: str | None, squad_name: str) -> Squad
 
 
 def _gone(squad: Squad, task: SquadTask) -> list[str]:
-    """The assignees of an open task who are no longer in its squad."""
+    """The assignees of an open task who are no longer members of its squad."""
     if not task.open:
         return []
     return [key for key in task.assignees if key not in squad.members]

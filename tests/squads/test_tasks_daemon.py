@@ -491,6 +491,28 @@ async def test_removing_a_member_unassigns_it_and_tells_the_leader(
         assert "(a)" not in (await results(app, LEAD))[-1]
 
 
+async def test_promoting_a_member_unassigns_its_task(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = provider_for(
+        {
+            LEAD: [
+                tool("create", name="draft", assignees=[A]),
+                *[text_turn("ok") for _ in range(8)],
+            ],
+            A: [text_turn("working"), text_turn("spare")],
+        }
+    )
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        await turn(app, LEAD)
+        assert "draft (a)" in await on_web(app, "/squad tasks site")
+        assert "a now leads" in await on_web(app, "/squad leader site a")
+        await settled(app)
+        assert await on_web(app, "/squad tasks site") == "#1 [todo] draft"
+        notices = [body for label, body in await bodies(app, A) if label == SYSTEM]
+        assert "You lead the squad now, so you're unassigned from #1." in notices
+
+
 async def test_deleting_a_member_session_unassigns_it_and_tells_the_leader(
     tmp_path: Path, sock_path: Path
 ) -> None:
