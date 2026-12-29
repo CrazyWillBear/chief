@@ -203,6 +203,7 @@ class Dispatcher:
         self._bus = bus
         self._hub = hub
         self._approvals = approvals
+        self._refusal_notices: set[asyncio.Task[bool]] = set()
         self._strangers = strangers
         self._restart = restart
         self._channel_defaults = channel_defaults or {}
@@ -348,11 +349,23 @@ class Dispatcher:
         if self._approvals is None or message.sender != OWNER or message.from_cockpit:
             return False
         # Numbered first: "yes 2" replied to a card must not read as a reason.
-        if self._approvals.resolve(message.thread_key, message.text):
-            return True
-        return bool(message.replying_to) and self._approvals.answer_card(
-            message.thread_key, message.replying_to, message.text
+        answered = self._approvals.resolve(message.thread_key, message.text) or (
+            bool(message.replying_to)
+            and self._approvals.answer_card(
+                message.thread_key, message.replying_to, message.text
+            )
         )
+        for card_id in self._approvals.take_refused():
+            text = (
+                f"chief is restarting, so your answer to #{card_id} was not taken "
+                "and the call did not run. The chat will be told and can ask again."
+            )
+            notice = asyncio.create_task(
+                self.post_notice(message.channel, message.thread_key, text)
+            )
+            self._refusal_notices.add(notice)
+            notice.add_done_callback(self._refusal_notices.discard)
+        return answered
 
     async def try_inject(self, message: Message, requeue: Requeue) -> bool:
         """Offer an owner message to its thread's in-flight turn.

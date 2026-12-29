@@ -406,3 +406,17 @@ async def test_a_held_card_still_releases_when_its_ledger_mark_fails() -> None:
     await broker.release(card)
     assert not card.held
     assert broker.pending("web:a") == [card]
+
+
+async def test_an_answer_after_a_stop_begins_is_refused_and_the_call_does_not_run(
+    engine: AsyncEngine,
+) -> None:
+    store = OpenCardStore(make_session_factory(engine))
+    broker = ApprovalBroker(ledger=store)
+    card = await broker.park("web:a", lambda _id: "ok?", send, call="shell ls")
+    broker.begin_stop()
+    assert broker.resolve("web:a", "yes 1") is True  # consumed: no turn starts
+    assert not card.future.done()  # so the call never runs
+    assert broker.take_refused() == [card.id]
+    assert broker.take_refused() == []
+    assert [c.id for c in await store.left_open()] == [card.id]

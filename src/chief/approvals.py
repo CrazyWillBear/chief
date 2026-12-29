@@ -156,6 +156,12 @@ class ApprovalBroker:
         self._closing: set[asyncio.Task[None]] = set()
         self._cards: dict[int, Card] = {}
         self._stopping = False
+        self._refused: list[int] = []
+
+    def take_refused(self) -> list[int]:
+        """The numbers of the answers a stop refused since the last call."""
+        refused, self._refused = self._refused, []
+        return refused
 
     def begin_stop(self) -> None:
         """Keep every open card's row from here on: the daemon is shutting down.
@@ -276,7 +282,7 @@ class ApprovalBroker:
         card = self._cards.get(card_id)
         if card is not None and card.held:
             return False
-        return self._settle(card_id, Answer(parse_answer(text), reason))
+        return self._answer(card_id, Answer(parse_answer(text), reason))
 
     def resolve(self, thread_key: str, text: str) -> bool:
         """Consume an inbound message that answers a card by its number.
@@ -294,7 +300,7 @@ class ApprovalBroker:
         verdict, card_id = numbered
         if all(card.id != card_id for card in self.pending(thread_key)):
             return False
-        return self._settle(card_id, Answer(verdict))
+        return self._answer(card_id, Answer(verdict))
 
     def answer_card(self, thread_key: str, question: str, text: str) -> bool:
         """Answer the card a message reacted or replied to, found by its text.
@@ -316,7 +322,7 @@ class ApprovalBroker:
         reason = text.strip()
         if verdict is not Approval.DENY or reason.lower() in DENY_ANSWERS:
             reason = ""
-        return self._settle(card.id, Answer(verdict, reason))
+        return self._answer(card.id, Answer(verdict, reason))
 
     async def release(self, card: Card) -> None:
         """Let the owner answer a held card, with the whole expiry ahead of it.
@@ -378,6 +384,18 @@ class ApprovalBroker:
         card.timer = asyncio.get_running_loop().call_later(
             self._expiry, self._settle, card.id, Settled.EXPIRED
         )
+
+    def _answer(self, card_id: int, resolution: Resolution) -> bool:
+        """Close a card with an owner's answer, or refuse it while chief stops.
+
+        A refused answer leaves the card open and its call unrun; the next boot
+        tells the chat the call did not run.
+        """
+        if not self._stopping:
+            return self._settle(card_id, resolution)
+        if card_id in self._cards:
+            self._refused.append(card_id)
+        return True
 
     def _settle(self, card_id: int, resolution: Resolution) -> bool:
         """Close a card with ``resolution``; False when it was already closed."""
