@@ -218,6 +218,15 @@ class SessionStatuses:
         board = await self._read_board()
         return {t: status_of(t, board, e) for t, e in errors.items()}
 
+    def cleared(self, thread: str) -> None:
+        """Re-check a chat its transcript was cleared of, from a sync callback.
+
+        Forgotten first: a clear wipes the error, so the page must be told the chat is
+        idle even if its last push said otherwise.
+        """
+        self.forget(thread)
+        self.changed(thread)
+
     def forget(self, thread: str) -> None:
         """Drop a deleted chat's status and lock; it is pushed again if it returns."""
         self._forgets[thread] += 1

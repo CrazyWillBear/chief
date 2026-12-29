@@ -124,6 +124,7 @@ class SessionManager:
         self.mcp = McpGlobs(self._files)
         self._create_lock = asyncio.Lock()
         self._on_wipe: list[Callable[[str], None]] = []
+        self._on_clear: list[Callable[[str], None]] = []
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
         self._on_busy: Callable[[str], None] = lambda thread_key: None
@@ -423,6 +424,16 @@ class SessionManager:
         """
         self._on_wipe.append(callback)
 
+    def set_on_clear(self, callback: Callable[[str], None]) -> None:
+        """Add a callback run after each successful clear, not a delete.
+
+        A cleared chat keeps its row, so its users re-check it rather than forget it.
+
+        Args:
+            callback: Called with the cleared thread key.
+        """
+        self._on_clear.append(callback)
+
     def set_on_activity(self, callback: Callable[[str], None]) -> None:
         """Set the callback run when a session starts a turn or a tool call.
 
@@ -552,6 +563,9 @@ class SessionManager:
         cleared = await self._wipe(
             thread_key, self._store.clear, despite_guard=actor == "owner"
         )
+        if cleared:
+            for callback in self._on_clear:
+                callback(thread_key)
         if cleared and (session := self._sessions.get(thread_key)):
             # A hand edit to the settings file applies from a clear on.
             session.model_override = self._files.model(thread_key)

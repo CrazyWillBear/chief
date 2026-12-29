@@ -46,4 +46,5 @@ def build_statuses(
     manager.set_on_busy(statuses.changed)
     pool.set_on_change(statuses.changed)
     manager.set_on_wipe(statuses.forget)
+    manager.set_on_clear(statuses.cleared)
     return statuses

@@ -37,3 +37,50 @@ async def test_a_chat_taking_its_turn_lock_is_pushed_as_working(
     session.lock.release()
     await until(lambda: len(frames) == 2)
     assert frames[1]["status"] == "idle"
+
+
+async def test_clearing_a_chat_pushes_away_its_error(
+    store: MessageStore, engine: AsyncEngine, tmp_path: Path
+) -> None:
+    provider = FakeProvider([])
+    manager = make_manager(provider, store)
+    pool = make_pool(tmp_path, provider, lambda: "")
+    frames: list[dict[str, str]] = []
+    statuses = build_statuses(
+        manager,
+        pool,
+        ApprovalBroker(),
+        SquadStore(make_session_factory(engine)),
+        store,
+        frames.append,
+    )
+    await store.ensure_session("cli:t", "cli")
+    await store.set_error("cli:t", "error: boom")
+    await statuses.refresh("cli:t")
+    assert frames[-1]["status"] == "error"
+    assert await manager.clear("cli:t")
+    await until(lambda: len(frames) == 2)
+    assert frames[-1]["status"] == "idle"
+
+
+async def test_deleting_a_chat_pushes_nothing_for_it(
+    store: MessageStore, engine: AsyncEngine, tmp_path: Path
+) -> None:
+    provider = FakeProvider([])
+    manager = make_manager(provider, store)
+    pool = make_pool(tmp_path, provider, lambda: "")
+    frames: list[dict[str, str]] = []
+    statuses = build_statuses(
+        manager,
+        pool,
+        ApprovalBroker(),
+        SquadStore(make_session_factory(engine)),
+        store,
+        frames.append,
+    )
+    await store.ensure_session("cli:t", "cli")
+    await store.set_error("cli:t", "error: boom")
+    await statuses.refresh("cli:t")
+    assert await manager.delete("cli:t")
+    await statuses.aclose()
+    assert [f["thread"] for f in frames] == ["cli:t"]
