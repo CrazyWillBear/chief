@@ -29,6 +29,7 @@ from tests.squads.test_board_daemon import (
     turn,
 )
 from tests.squads.test_squad_daemon import on_web
+from tests.squads.test_squad_tool import until
 
 READ = tool_turn("squad", {"action": "members"})
 
@@ -119,6 +120,30 @@ async def test_a_message_that_joins_a_working_turn_is_owed_an_answer_too(
         assert "typed answer" in replies
         assert reminders(provider) == ["group_chat"]
         assert len(provider.calls) == 4
+
+
+async def test_a_turn_with_a_typed_and_a_group_message_answers_each_in_its_place(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    script = [post("in the group"), text_turn("typed answer")]
+    provider = provider_for({LEAD: script})
+    async with squad_of_three(tmp_path, sock_path, provider) as app:
+        session = await app.dispatcher._manager.get_or_create(LEAD, "web")
+        async with session.lock:  # both arrive while the leader is busy
+            typed = asyncio.create_task(
+                app.dispatcher.handle(owner("web", LEAD, "typed"))
+            )
+            await until(lambda: bool(session.lock._waiters))
+            await on_web(app, "/squad post site hello", "web:main")
+        await typed
+        await settled(app)
+        first, _second = provider.calls
+        asked, block = [str(m["content"]) for m in first[1:]]
+        assert asked.endswith("typed") and "<group_chat " not in asked
+        assert block.startswith("<group_chat ") and "  hello\n" in block
+        assert (LEAD, "in the group") in await posts(app)
+        assert (await app.store.load(LEAD))[-1]["content"] == "typed answer"
+        assert reminders(provider) == []
 
 
 @pytest.mark.parametrize("steps", [[READ], []])
