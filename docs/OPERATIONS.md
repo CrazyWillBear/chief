@@ -132,6 +132,10 @@ system-level service and starts at once, with no login. Otherwise:
   From another computer, Screen Sharing can't reach that first screen: `ssh` to the
   Mac and type your password to unlock it (macOS 26 or later, with Remote Login on;
   see `man apple_ssh_and_filevault`), then log in as chief over Screen Sharing.
+  Coming back from a reboot on an encrypted Mac has not been tested. Before you
+  reboot one, have your own password and chief's at hand, and either somebody at the
+  Mac or an SSH unlock you know works there: until the disk is unlocked, nothing on
+  it runs.
 - **After a reboot, disk not encrypted:** macOS logs chief in by itself
   (`sysadminctl -autologin`). It refuses when the account's password matches its
   Apple ID password, so the installer checks and asks again.
