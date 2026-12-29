@@ -3,12 +3,14 @@
 #
 # Central mechanism, never simulated: the actual `curl | bash` bootstrap, pointed
 # at THIS checkout via CHIEF_REPO_URL so the run tests the commit under review, not
-# old main. It makes chief's real account each time. Two machines:
+# old main. It makes chief's real account each time. Three machines:
 #
 # - a bare Debian container, as root: the "clean machine" constraint. No systemd
 #   there, so chief is started without the service;
 # - the runner itself, a throwaway VM with systemd, as an ordinary sudo user: the
-#   service, and the owner's `chief` commands.
+#   service, and the owner's `chief` commands;
+# - a Mac, answering the questions in a terminal: no browser or iMessage, since a
+#   first desktop login can't be scripted.
 #
 # Never run the second one in a privileged container on your own machine: its
 # systemd takes over your terminal. The first-chat round-trip needs live model
@@ -96,3 +98,46 @@ jobs:
       - name: Show chief's log
         if: failure()
         run: sudo journalctl -u chief --no-pager | tail -100
+
+  mac:
+    name: Mac, answering the questions → the service runs chief
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pin a branch for the clone
+        run: git checkout -B e2e-under-test
+
+      - name: Run the real one-liner
+        run: |
+          sudo git config --system --add safe.directory '*'
+          chmod o+x "$HOME"
+          mkdir "$HOME/notes" && echo hello > "$HOME/notes/a.txt"
+          export CHIEF_REPO_URL="file://$PWD"
+          expect tests/install/answer.exp "$HOME/notes" \
+            bash -c 'curl -fsSL "$CHIEF_REPO_URL/bootstrap.sh" | bash'
+
+      - name: Check it, stop it, start it, run the installer again, remove it
+        run: |
+          export CHIEF_REPO_URL="file://$PWD" PATH="/usr/local/bin:$PATH"
+          job=system/com.chief.daemon
+          bash tests/install/e2e_check.sh
+          test "$(sudo -u chief cat "$HOME/notes/a.txt")" = hello
+          if sudo -u chief touch "$HOME/notes/b.txt"; then exit 1; fi
+          sudo launchctl print "$job" | grep -E 'state|username'
+          chief stop
+          if sudo launchctl print "$job" >/dev/null 2>&1; then exit 1; fi
+          chief start
+          expect tests/install/answer.exp "" \
+            bash -c 'curl -fsSL "$CHIEF_REPO_URL/bootstrap.sh" | bash'
+          bash tests/install/e2e_check.sh
+          chief uninstall --yes --remove-account
+          if id chief; then exit 1; fi
+          test ! -e /Library/LaunchDaemons/com.chief.daemon.plist
+          test ! -e "/Library/Application Support/chief/account"
+
+      - name: Show chief's log
+        if: failure()
+        run: sudo tail -100 /Users/chief/.chief/data/chief.log

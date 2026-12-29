@@ -16,13 +16,19 @@ there() { if sudo test -e "$1"; then echo there; else echo absent; fi; }
 status_of() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
 chief status
-pgrep -u chief -af chief.entrypoint
-expect "every daemon process is chief's" \
-  "$(pgrep -cf chief.entrypoint)" "$(pgrep -u chief -cf chief.entrypoint)"
-expect "the uv chief runs is root's" root \
-  "$(stat -c %U "$(pgrep -u chief -af chief.entrypoint | awk '$2 ~ /\/uv$/ { print $2 }')")"
-expect "the instance is in chief's home" there "$(there /home/chief/.chief/config.yaml)"
-expect "and closed to others" 700 "$(sudo stat -c %a /home/chief/.chief)"
+# "USER PROGRAM", one line for each daemon process.
+daemons=$(ps -axo user=,command= | awk '/python3? .*-m chief[.]entrypoint/ { print $1, $2 }')
+echo "$daemons"
+expect "every daemon process is chief's" chief "$(awk '{ print $1 }' <<< "$daemons" | sort -u)"
+if [ "$(uname -s)" = Darwin ]; then
+  mode() { sudo stat -f %Lp "$1"; }
+else
+  mode() { sudo stat -c %a "$1"; }
+  expect "the uv chief runs is root's" root \
+    "$(stat -c %U "$(awk '$2 ~ /\/uv$/ { print $2 }' <<< "$daemons")")"
+fi
+expect "the instance is in chief's home" there "$(there ~chief/.chief/config.yaml)"
+expect "and closed to others" 700 "$(mode ~chief/.chief)"
 expect "the owner has none" absent "$(there "$HOME/.chief")"
 expect "the checkout holds no config" absent "$(there /opt/chief/config.yaml)"
 

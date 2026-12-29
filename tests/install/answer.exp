@@ -1,0 +1,26 @@
+#!/usr/bin/expect -f
+# Run a command in a terminal and answer the installer's questions, for a Mac, where
+# it takes no scripted answers: a new account, no browser or iMessage, and one folder
+# to read (.github/workflows/installer-e2e.yml).
+#   answer.exp FOLDER_TO_READ COMMAND [ARG...]
+set timeout 900
+set folder [lindex $argv 0]
+set login_password "e2e-login-pass1"
+spawn -noecho {*}[lrange $argv 1 end]
+expect {
+  -ex {[C/e]: }                          { send "c\r"; exp_continue }
+  -ex {account name [chief]: }           { send "\r"; exp_continue }
+  -ex {Will chief use a web browser? [Y/n]: } { send "n\r"; exp_continue }
+  -ex {(it needs its own Apple ID) [Y/n]: } { send "n\r"; exp_continue }
+  -ex {chief may read, space-separated (empty = none): } { send "$folder\r"; exp_continue }
+  -ex {chief may read and write, space-separated (empty = none): } { send "\r"; exp_continue }
+  -re {login password \(min \d+ chars\): } { send "$login_password\r"; exp_continue }
+  -ex {confirm: }                        { send "$login_password\r"; exp_continue }
+  -ex {run them? [Y/n]: }                { send "y\r"; exp_continue }
+  -ex {(empty to skip): }                { send "\r"; exp_continue }
+  -ex {(empty = unlimited): }            { send "\r"; exp_continue }
+  -ex {09:00 UTC? [Y/n]: }               { send "n\r"; exp_continue }
+  timeout { puts stderr "\nFAILED: nothing happened for $timeout seconds"; exit 1 }
+  eof
+}
+exit [lindex [wait] 3]
