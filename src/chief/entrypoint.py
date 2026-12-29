@@ -278,14 +278,11 @@ async def amain() -> None:
     await stop.wait()
     # Before anything is cancelled: a card closed by a cancel must keep its row.
     app.cards.approvals.begin_stop()
-    # The notice goes first: a cancelled resume counts as finished, and the
-    # notice must not follow it. A resumed turn still running is cut off like
-    # any other; its record survives the cancel, and the next boot gives up on
-    # it (one retry).
+    # The notice goes first, so it cannot follow a resumed turn that stops early.
+    # A resumed turn still running is cut off by app.stop like any other; its
+    # record survives, and the next boot gives up on it (one retry).
     telling.cancel()
     dropping.cancel()
-    for task in resuming:
-        task.cancel()
     await asyncio.wait({telling, dropping})
     await app.stop()
     logger.info("chief stopped")

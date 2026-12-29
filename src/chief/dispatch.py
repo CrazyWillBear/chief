@@ -72,6 +72,7 @@ from chief.agent.text_owner import only_text_owner
 from chief.approvals import ApprovalBroker, refusal_text
 from chief.bus import Event, EventBus
 from chief.hub import ObserverHub
+from chief.persistence.db import in_database
 from chief.policy import (
     Audience,
     StreamPolicy,
@@ -132,6 +133,14 @@ class CommandRunner(Protocol):
 
 
 logger = logging.getLogger(__name__)
+
+# A stop cancels the running turns, re-cancelling every STOP_STEP for at most
+# STOP_LIMIT seconds: a turn that swallows a cancel gets the next one. A turn
+# inside a database call is not cancelled; it is looked at again every
+# STOP_DB_POLL, since that call ends in milliseconds.
+STOP_LIMIT = 10.0
+STOP_STEP = 1.0
+STOP_DB_POLL = 0.02
 
 WEB_CHANNEL = "web"
 PREVIEW_CHARS = 120
@@ -216,6 +225,10 @@ class Dispatcher:
         self._on_owner: Callable[[str], None] | None = None
         self._inflight = inflight
         self._queued: list[_Queued] = []
+        # Set by aclose: no new turn starts, and a turn's error is a cancel.
+        self._stopping = False
+        # The tasks running a turn, and the thread each one serves.
+        self._turns: dict[asyncio.Task[Any], str] = {}
         # Threads the boot is resuming: new messages wait behind the replay.
         self._held: dict[str, asyncio.Event] = {}
 
@@ -482,6 +495,31 @@ class Dispatcher:
         queued.waiting, queued.accepted = False, True
         return True
 
+    async def aclose(self) -> None:
+        """Stop taking turns and cut off the running ones, for at most STOP_LIMIT.
+
+        A turn still running after the limit is logged and left: its record
+        stays, so the next boot runs it.
+        """
+        self._stopping = True
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + STOP_LIMIT
+        while self._turns:
+            # Cancelling inside a database call strands the connection's close,
+            # which then hangs the loop at exit; that turn is cut off after it.
+            for task in list(self._turns):
+                if not in_database(task):
+                    task.cancel()
+            busy = any(in_database(task) for task in self._turns)
+            await asyncio.wait(
+                list(self._turns), timeout=STOP_DB_POLL if busy else STOP_STEP
+            )
+            if loop.time() >= deadline:
+                break
+        if self._turns:
+            threads = ", ".join(sorted(set(self._turns.values())))
+            logger.error("turns still running at stop, left for next boot: %s", threads)
+
     async def handle(
         self,
         message: Message,
@@ -511,7 +549,8 @@ class Dispatcher:
             try:
                 await self._route(message, ticket)
             except Exception:
-                ticket.done()
+                if not self._stopping:
+                    ticket.done()
                 raise
 
     async def deliver_outcome(
@@ -764,16 +803,23 @@ class Dispatcher:
         self, queued: _Queued, *, publish: bool = False, **turn: Any
     ) -> bool:
         """Run the turn, then end its record; False when there was none to run."""
+        if self._stopping:
+            return False  # not run: its record stays for the next boot
         self._join(queued)
+        task = asyncio.current_task()
+        assert task is not None  # a turn always runs inside a task
+        self._turns[task] = queued.message.thread_key
         # Ended after the reply is sent, so a death mid-send still wakes the thread.
         try:
             if publish:
                 await self._publish(queued.message)
             ran = await self._run_turn(queued, **turn)
         except Exception:
-            queued.ticket.done()
+            if not self._stopping:
+                queued.ticket.done()
             raise
         finally:
+            self._turns.pop(task, None)
             self._leave(queued)
         queued.ticket.done()
         return ran
@@ -939,12 +985,16 @@ class Dispatcher:
         except ProviderError as exc:
             # A backend failure is the owner's to see (e.g. proxy down, bad
             # key): surface its message so it's actionable, not a dead end.
+            if self._stopping:
+                raise
             logger.exception("turn failed for thread %s", tk)
             await self._stopped(tk, f"error: {exc}", True)
             await self._reply(adapter, message, f"error: {exc}", quiet)
             return True
         except Exception:
             # Any other failure may carry internals — keep the generic text.
+            if self._stopping:
+                raise
             logger.exception("turn failed for thread %s", tk)
             generic = "error: something went wrong running that turn"
             await self._stopped(tk, generic, True)
