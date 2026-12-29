@@ -223,6 +223,55 @@ async def test_send_scope_errors(tmp_path: Path, sock_path: Path) -> None:
         assert results[2].startswith("error: no live subagent of yours")
 
 
+async def test_a_member_answers_a_session_that_messaged_it_and_nothing_else(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "ask-member",
+        [tool_turn("send_msg", {"to": "web:a", "text": "hi"}), text_turn("asked")],
+    )
+    provider.route(
+        "from session cli:b",
+        [
+            [
+                Completion(
+                    text="",
+                    tool_calls=(
+                        ToolCall(
+                            id="r1",
+                            name="send_msg",
+                            arguments={"to": "cli:b", "text": "answer"},
+                        ),
+                        ToolCall(
+                            id="r2",
+                            name="send_msg",
+                            arguments={"to": "cli:a", "text": "unasked"},
+                        ),
+                    ),
+                )
+            ],
+            text_turn("answered"),
+        ],
+    )
+    provider.route("from session web:a", [text_turn("heard")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        for thread in ("web:lead", "web:a"):
+            await app.store.ensure_session(thread, "web")
+        await app.dispatcher.handle(owner("web", "web:lead", "/squad new site"))
+        await app.dispatcher.handle(owner("web", "web:lead", "/squad add site a"))
+        await app.dispatcher.handle(owner("cli", "cli:b", "ask-member"))
+        await called(provider, "can reach only")
+        results = {
+            m["content"] for call in provider.calls for m in call if m["role"] == "tool"
+        }
+        refusals = {r for r in results if r.startswith("error:")}
+        assert len(refusals) == 1
+        [refusal] = refusals
+        assert refusal.startswith("error: a member of squad site can reach only")
+        assert any(r.startswith("sent ") for r in results)
+
+
 async def test_session_messages_are_never_loop_warned_and_all_arrive(
     tmp_path: Path, sock_path: Path
 ) -> None:

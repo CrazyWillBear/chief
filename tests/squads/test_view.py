@@ -32,7 +32,8 @@ async def two(squads: SquadService) -> SquadService:
         ("web:a", "web:other", "web:lead"),
         ("web:a", "web:boss", "web:lead"),
         ("web:a", "web:c", "web:lead"),
-        ("web:other", "web:a", "web:lead"),
+        ("web:other", "web:a", None),
+        ("web:other", "web:c", None),
         ("web:other", "web:lead", None),
         ("web:other", "web:main", None),
         ("web:lead", "web:a", None),
@@ -44,6 +45,30 @@ async def test_who_may_reach_whom(
     two: SquadService, caller: str, target: str, names: str | None
 ) -> None:
     problem = await two.reach_problem(caller, target)
+    assert (problem is None) if names is None else (problem and names in problem)
+
+
+@pytest.mark.parametrize(
+    ("caller", "target", "wipes", "answering", "names"),
+    [
+        ("web:a", "web:other", False, True, None),
+        ("web:a", "web:other", False, False, "web:lead"),
+        ("web:a", "web:boss", False, True, None),
+        ("web:a", "web:c", False, True, None),
+        ("web:a", "web:c", False, False, "web:lead"),
+        ("web:a", "web:other", True, True, "web:lead"),
+        ("web:a", "web:c", True, True, "web:lead"),
+    ],
+)
+async def test_a_member_may_answer_a_session_that_messaged_it_but_never_wipe_it(
+    two: SquadService,
+    caller: str,
+    target: str,
+    wipes: bool,
+    answering: bool,
+    names: str | None,
+) -> None:
+    problem = await two.reach_problem(caller, target, wipes=wipes, answering=answering)
     assert (problem is None) if names is None else (problem and names in problem)
 
 

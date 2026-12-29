@@ -267,15 +267,24 @@ class SquadView(HeldSquads):
         return (await self.proxies()).get(thread_key)
 
     async def reach_problem(
-        self, caller: str, target: str, *, wipes: bool = False
+        self,
+        caller: str,
+        target: str,
+        *,
+        wipes: bool = False,
+        answering: bool = False,
     ) -> str | None:
         """Say why one session may not message, wake or wipe another.
+
+        Any session may reach any squad member; a member may reach outside its
+        squad only to answer a session that messaged it, and never to wipe.
 
         Args:
             caller: The session asking.
             target: The session it aims at.
             wipes: Whether it would erase the target's transcript, which only
                 its squad's leader may do.
+            answering: Whether the target has messaged the caller.
 
         Returns:
             The refusal, naming a leader or a finished session; None when it may.
@@ -289,12 +298,10 @@ class SquadView(HeldSquads):
         squads = await self._store.all()
         ours, theirs = squad_of(squads, caller), squad_of(squads, target)
         leads = ours is not None and caller == ours.leader
-        if ours and not leads and theirs != ours:
+        if ours and not leads and theirs != ours and (wipes or not answering):
             return inside_only(ours)
         if theirs is None or (leads and theirs == ours):
             return None
         if wipes:
             return wipe_refusal(theirs, target)
-        if ours or target == theirs.leader:
-            return None
-        return leader_only(theirs, target)
+        return None

@@ -11,10 +11,10 @@ boot (:meth:`PeerRouter.wake_unread`). A message to a subagent stays in memory,
 as the subagent does. The wake is a tracked background task, never awaited
 inline: inline would stall the sender's tool call for the receiver's whole
 turn, and deadlock outright on a message to a thread whose own lock the sender
-holds. A squad's member may message only its squad, and only its leader is
-reachable from outside (``chief.squads.view``). A receiver keeps its own
-authority — the header only says who sent the message — and its turn's output
-follows the non-owner rule like any other turn's.
+holds. Any session may reach a squad's member; the member may reach outside its
+squad only to answer a session that messaged it (``chief.squads.view``). A
+receiver keeps its own authority — the header only says who sent the message —
+and its turn's output follows the non-owner rule like any other turn's.
 """
 
 import asyncio
@@ -134,7 +134,11 @@ class PeerRouter:
                 f"error: no such session '{to}' — use the thread_key from "
                 "`session action=list`"
             )
-        if problem := await self._manager.squads.reach_problem(sender, to):
+        answering = await self._store.messaged(to, sender)
+        problem = await self._manager.squads.reach_problem(
+            sender, to, answering=answering
+        )
+        if problem:
             return f"error: {problem}"
         label = await self.label(sender, to)
         message = PeerMessage(new_id(), sender, to, text, reply_to)

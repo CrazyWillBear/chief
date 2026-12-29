@@ -161,10 +161,9 @@ async def test_messages_stay_inside_the_squad(tmp_path: Path, sock_path: Path) -
         async def send(sender: str, to: str) -> str:
             return await use(app, provider, sender, "send_msg", to=to, text="hi")
 
-        for sender, to in (("web:a", "web:other"), ("web:other", "web:a")):
-            refused = await send(sender, to)
-            assert "error" in refused and LEADER in refused
-            assert await mail_in(app, to) == []
+        refused = await send("web:a", "web:other")
+        assert "error" in refused and LEADER in refused
+        assert await mail_in(app, "web:other") == []
         assert await app.store.unread_threads() == []
 
         ticks = Ticks(app)
@@ -233,9 +232,8 @@ async def test_a_member_aims_wakes_only_inside_its_squad(
             "web:a", "create", **create, target_session="web:b"
         )
         mine = [*start, "web:a", "web:b"]
-        for caller, target in (("web:a", "web:other"), ("web:other", "web:a")):
-            refused = await aim(caller, "create", **create, target_session=target)
-            assert "error" in refused and LEADER in refused
+        refused = await aim("web:a", "create", **create, target_session="web:other")
+        assert "error" in refused and LEADER in refused
         assert await rows(app, tool) == mine
 
         row_id = {f"{tool}_id": len(mine)}
@@ -243,6 +241,10 @@ async def test_a_member_aims_wakes_only_inside_its_squad(
         assert "error" in refused and LEADER in refused
         assert await rows(app, tool) == mine
         assert "now wakes web:a" in await aim("web:a", "retarget", **row_id)
+        # Any session may wake a member; only the member's own reach is limited.
+        assert "created" in await aim(
+            "web:other", "create", **create, target_session="web:a"
+        )
 
 
 async def test_a_member_cannot_wipe_a_squadmate_with_a_fresh_schedule(

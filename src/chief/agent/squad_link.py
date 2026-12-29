@@ -87,7 +87,7 @@ class SquadLink(Protocol):
         ...
 
     async def reach_problem(
-        self, caller: str, target: str, *, wipes: bool = False
+        self, caller: str, target: str, *, wipes: bool = False, answering: bool = False
     ) -> str | None:
         """Say why one session may not message, wake or wipe another."""
         ...
@@ -190,7 +190,7 @@ class NoSquads:
         raise ValueError("no session can have a proxy here")
 
     async def reach_problem(
-        self, caller: str, target: str, *, wipes: bool = False
+        self, caller: str, target: str, *, wipes: bool = False, answering: bool = False
     ) -> str | None:
         """Refuse nothing."""
         return None

@@ -106,6 +106,20 @@ class MailStore(SessionSettings):
             # clock stepped back, as storing one marks all before it read.
             return list(merge(rows, posts, key=_ARRIVAL))
 
+    async def messaged(self, sender: str, recipient: str) -> bool:
+        """Tell whether a session has ever sent a message to another.
+
+        Args:
+            sender: The session that may have written.
+            recipient: The session it may have written to.
+        """
+        async with self._factory() as db:
+            sent = select(PeerMessageRow.id).where(
+                PeerMessageRow.sender == sender,
+                PeerMessageRow.recipient == recipient,
+            )
+            return await db.scalar(sent.limit(1)) is not None
+
     async def owes_wake(self, thread_key: str) -> bool:
         """Tell whether something unread is meant to start a turn on a thread.
 

@@ -191,8 +191,8 @@ def inside_only(squad: Squad) -> str:
         squad: The member's squad.
     """
     return (
-        f"a member of squad {squad.name} can reach only sessions in the squad; "
-        f"ask its leader, {listed([squad.leader])}"
+        f"a member of squad {squad.name} can reach only sessions in the squad or "
+        f"ones that messaged it; ask its leader, {listed([squad.leader])}"
     )
 
 
