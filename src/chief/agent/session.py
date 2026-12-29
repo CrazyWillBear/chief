@@ -23,6 +23,7 @@ from chief.agent.inbox import Inbox, Injected, OnInterim
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
+from chief.agent.reply_reminder import Reply
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
 from chief.agent.timestamps import user_message
 from chief.agent.turn_budget import (
@@ -137,7 +138,7 @@ class Session:
         charged_to: Callable[[frozenset[str]], Awaitable[str | None]] | None = None,
         on_activity: Callable[[], None] | None = None,
         on_busy: Callable[[], None] | None = None,
-        text_owner: bool = False,
+        reply: Reply | None = None,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -199,8 +200,8 @@ class Session:
                 ends a tool call, so a page showing it can be refreshed.
             on_busy: Called whenever the turn lock is taken or let go (turns,
                 compaction, clear), so a status page can show it is working.
-            text_owner: Only the ``text_owner`` tool reaches the owner on this
-                thread, so the loop reminds a silent turn.
+            reply: The tool that alone reaches the owner on this thread, so the
+                loop reminds a silent turn; None where the turn's text does.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -212,7 +213,7 @@ class Session:
         self._stop_text = stop_text or _never_stopped
         self._charged_to = charged_to or _never_charged
         self.effort = effort
-        self._text_owner = text_owner
+        self._reply = reply
         self._provider = provider
         self._tools = tools
         self._store = store
@@ -676,7 +677,7 @@ class Session:
                 on_usage=on_usage,
                 effort=self.effort,
                 undelivered=unstreamed(self._origin_channel),
-                text_owner=self._text_owner,
+                reply=self._reply,
             )
         except BaseException:
             # A provider/network raise mid-turn must not orphan the turn: the

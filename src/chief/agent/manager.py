@@ -17,7 +17,7 @@ from chief.agent.reach import reach_text
 from chief.agent.restart_gate import RestartGate
 from chief.agent.session import Session, unanswered_calls
 from chief.agent.squad_link import NoSquads, SquadLink
-from chief.agent.text_owner import IMESSAGE_CHANNEL, only_text_owner
+from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_REPLY, only_text_owner
 from chief.agent.timestamps import tool_message
 from chief.agent.wipe import Actor, ShieldedError, StoreWipe, wipe_thread
 from chief.budget import Budget
@@ -185,7 +185,11 @@ class SessionManager:
                 hooks_timeout_seconds=self._hooks_timeout_seconds,
                 effort=self._files.effort(thread_key),
                 on_turn_end=self._on_turn_end,
-                text_owner=only_text_owner(origin, thread_key, self._audience),
+                reply=(
+                    TEXT_REPLY
+                    if only_text_owner(origin, thread_key, self._audience)
+                    else None
+                ),
             )
             self._sessions[thread_key] = session
             return session

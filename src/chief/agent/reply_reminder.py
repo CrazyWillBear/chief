@@ -1,0 +1,80 @@
+"""Reminds a turn that is about to end without the answer its input is owed.
+
+Some input is answered only by a tool: the owner's texts by ``text_owner``. The
+tool loop (:mod:`chief.agent.loop`) tells an :class:`Owed` what the turn was given
+and which calls ran, and asks it what is still unanswered when the turn would end.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from chief.provider.images import HOOK_KEY, INJECTED_KEY
+
+
+def reminder(text: str) -> dict[str, Any]:
+    """Build the message a turn is reminded with.
+
+    Args:
+        text: What it says.
+    """
+    # Injected, so it joins the running turn instead of opening a new one.
+    return {"role": "user", "content": text, INJECTED_KEY: True}
+
+
+@dataclass(frozen=True, eq=False)
+class Reply:
+    """A tool that alone answers some input.
+
+    Attributes:
+        tool: The tool's name.
+        sent: How the tool's result starts when the answer went out.
+        reminder: The message for a turn that is about to end without one.
+    """
+
+    tool: str
+    sent: str
+    reminder: dict[str, Any]
+
+
+class Owed:
+    """The answers one turn still owes, each reminded of once."""
+
+    def __init__(self, own: Reply | None) -> None:
+        """Start owing nothing.
+
+        Args:
+            own: What answers the session's own chat; None when the turn's text does.
+        """
+        self._own = own
+        self._open: dict[Reply, bool] = {}  # to whether it was reminded of
+
+    def took(self, messages: Sequence[dict[str, Any]]) -> None:
+        """Owe an answer, and a reminder, for a batch of new input.
+
+        Args:
+            messages: What the turn starts with, or the messages that joined it.
+        """
+        if self._own is not None and any(HOOK_KEY not in m for m in messages):
+            self._open[self._own] = False
+
+    def ran(self, tool: str, result: str) -> None:
+        """Count a finished call, which may have been an owed answer.
+
+        Args:
+            tool: The tool's name.
+            result: What it returned.
+        """
+        for reply in list(self._open):
+            if tool == reply.tool and result.startswith(reply.sent):
+                del self._open[reply]
+
+    def due(self) -> list[Reply]:
+        """List the answers still owed that no reminder was sent for."""
+        return [reply for reply, reminded in self._open.items() if not reminded]
+
+    def remind(self) -> list[dict[str, Any]]:
+        """Take the reminders that are due; each comes once per batch of input."""
+        due = self.due()
+        self._open.update(dict.fromkeys(due, True))
+        return [reply.reminder for reply in due]
