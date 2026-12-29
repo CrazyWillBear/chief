@@ -79,21 +79,23 @@ class SquadService(SquadCreation):
         self._primary = primary
         self._worktrees = worktrees
 
-    async def remove(self, approved: Squad, who: str) -> bool:
+    async def remove(self, squad: str, who: str, approved: Squad | None = None) -> bool:
         """Take a session out of a squad; the session itself stays.
 
         Args:
-            approved: The squad as read before the removal was decided on.
+            squad: The squad's name.
             who: The session's name or thread key.
+            approved: The squad as read before the removal was decided on, if it
+                must not have changed since.
 
         Returns:
             Whether that deleted the squad, as it left no members.
 
         Raises:
-            SquadError: If it isn't in the squad, or leads one with members, or
-                the squad is not as approved.
+            SquadError: If there is no such squad, the session isn't in it or leads
+                it with members, or the squad is not as approved.
         """
-        async with self.changing(approved.name, approved) as (_, found):
+        async with self.changing(squad, approved) as (_, found):
             key = key_in(found, who)
             if key == found.leader and found.members:
                 raise SquadError(

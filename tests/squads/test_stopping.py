@@ -11,7 +11,7 @@ from chief.persistence.squads import SquadStore
 from chief.squads.service import SquadService
 from chief.squads.stopping import SquadStops
 from chief.squads.text import SquadError
-from tests.squads.test_service import Told, Woken, manager, remove, squads, told, woken
+from tests.squads.test_service import Told, Woken, manager, squads, told, woken
 
 __all__ = ["manager", "squads", "told", "woken"]  # fixtures
 
@@ -160,7 +160,7 @@ async def test_leaving_a_stopped_squad_wakes_only_who_was_held(
     await squads.add("site", "made-here")
     await stops.stop("site", "web:lead")
 
-    await remove(squads, "site", "a")
+    await squads.remove("site", "a")
     assert woken == [("web", "web:a")]
 
     woken.clear()
@@ -174,7 +174,7 @@ async def test_leaving_a_running_squad_wakes_nobody(
 ) -> None:
     await _site(squads)
 
-    await remove(squads, "site", "a")
+    await squads.remove("site", "a")
     await squads.delete("site")
 
     assert woken == []

@@ -17,7 +17,6 @@ from chief.approvals import ApprovalBroker, Card
 from chief.persistence.squads import Squad
 from chief.squads.proxies import OFF
 from chief.squads.proxy_text import direct_note
-from chief.squads.roster import find
 from chief.squads.service import SquadService
 from chief.squads.temporary import add_for_owner
 from chief.squads.text import CARD_WARNING, SquadError, kept_notice
@@ -104,8 +103,7 @@ def build_squad_routes(
         return _sentence(note)
 
     async def remove(body: Body) -> None:
-        squad = find(await squads.all(), text_of(body, "squad"))
-        await squads.remove(squad, text_of(body, "session"))
+        await squads.remove(text_of(body, "squad"), text_of(body, "session"))
 
     async def leader(body: Body) -> str:
         model, effort = _seat(body)

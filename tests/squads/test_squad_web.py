@@ -171,6 +171,27 @@ async def test_a_refused_move_is_a_409_with_the_reason_and_writes_nothing(
         assert await state(app) == {"site": ("web:lead", ["web:a"])}
 
 
+async def test_overlapping_removals_each_act_on_the_squad_as_the_last_left_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, FakeProvider([])) as (app, client, _):
+        await on_web(app, "/squad new site")
+        for member in ("a", "b", "c"):
+            await on_web(app, f"/squad add site {member}")
+        out = {"squad": "site", "session": "b"}
+        first, reply, second = await asyncio.gather(
+            client.post("/squads/remove", json=out),
+            on_web(app, "/squad remove site c"),
+            client.post("/squads/remove", json=out),
+        )
+        assert reply == "c left squad site"
+        assert {(r.status_code, r.text) for r in (first, second)} == {
+            (200, ""),
+            (409, "b is not in squad site"),
+        }
+        assert await state(app) == {"site": ("web:lead", ["web:a"])}
+
+
 async def test_every_squad_route_answers_401_without_the_owner_login(
     tmp_path: Path, sock_path: Path
 ) -> None:

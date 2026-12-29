@@ -6,7 +6,7 @@ from chief.agent.squad_link import FINISHED_TEXT
 from chief.persistence.tasks import SquadTask, TaskNote, TaskStore
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
-from tests.squads.test_service import manager, remove, squads, told, woken
+from tests.squads.test_service import manager, squads, told, woken
 from tests.squads.test_tasks import task_store
 
 __all__ = ["manager", "squads", "task_store", "told", "woken"]  # the service fixtures
@@ -106,7 +106,7 @@ async def test_only_a_member_is_view_only_and_only_while_it_is_one(
         "web:b": "web:lead",
         "web:c": "web:boss",
     }
-    await remove(two, "site", "a")
+    await two.remove("site", "a")
     assert await two.view_only("web:a") is None
 
 
@@ -214,7 +214,7 @@ async def test_outsiders_and_removed_members_are_not_charged(
     two: SquadService,
 ) -> None:
     assert await two.charged_to("web:other", frozenset({"chief"})) is None
-    await remove(two, "site", "a")
+    await two.remove("site", "a")
     assert await two.charged_to("web:a", frozenset()) is None
 
 

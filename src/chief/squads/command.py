@@ -181,8 +181,7 @@ class SquadCommand:
 
     async def _remove(self, parsed: Parsed, message: Message) -> str:
         squad, who = parsed.words
-        found = find(await self._squads.all(), squad)
-        deleted = await self._squads.remove(found, who)
+        deleted = await self._squads.remove(squad, who)
         reply = f"{short_name(who)} left squad {squad}"
         if deleted:
             reply += "; it had no members left, so it is deleted"
