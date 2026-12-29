@@ -77,8 +77,8 @@ function paintStack(icons, rest, threads){
   rest.replaceChildren(`+${more}`, span("sr", " more not idle"));
 }
 
-/* the words of the icon under the mouse, or that the keyboard is on: shown at once,
-   where a title waits. A touch screen has them in the row's menu */
+/* the words of the icon or check mark under the mouse, or of the icon the keyboard is
+   on: shown at once, where a title waits. A touch screen has them in the row's menu */
 let tipFor = null;
 function showTip(){
   const tip = el("tip"), words = tipFor?.isConnected ? tipFor.dataset.words : "";
@@ -89,11 +89,11 @@ function showTip(){
 }
 function tipOn(icon){ if (tipFor !== icon){ tipFor = icon; showTip(); } }
 document.addEventListener("pointerover", (e) => {
-  const icon = e.pointerType !== "touch" && e.target.closest?.(".icon");
+  const icon = e.pointerType !== "touch" && e.target.closest?.("[data-words]");
   if (icon) tipOn(icon);
 });
 document.addEventListener("pointerout", (e) => {
-  const icon = e.target.closest?.(".icon");
+  const icon = e.target.closest?.("[data-words]");
   if (icon && !icon.contains(e.relatedTarget)) tipOn(null);
 });
 document.addEventListener("focusin", (e) => {

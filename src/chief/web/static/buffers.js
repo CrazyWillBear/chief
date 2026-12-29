@@ -9,6 +9,7 @@ const MORE_ICON = svgIcon('<circle cx="4" cy="10" r="1.6"/>' +
 const PLUS_ICON = svgIcon('<path d="M10 4v12M4 10h12"/>');
 const CROSS_ICON = svgIcon('<path d="M5 5l10 10M15 5L5 15"/>');
 const PAUSE_ICON = svgIcon('<path d="M7 5v10M13 5v10"/>');
+const CHECK_ICON = svgIcon('<path d="M4 10.5l4 4 8-9"/>');
 const FOLD_ICON = svgIcon('<path d="M5 7.5l5 5 5-5"/>');
 
 /* a small icon button on a row; the CSS shows it on hover or focus */
@@ -28,7 +29,8 @@ function chatRow(thread){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
   /* a pinned chat's mark, which a touch screen shows in place of the pin button */
   const pinmark = span("pinmark"); pinmark.innerHTML = PIN_ICON;
-  open.append(makeIcon(), span("name"), pinmark, span("when"), span("sr"));
+  const check = span("check"); check.innerHTML = CHECK_ICON;
+  open.append(makeIcon(), check, span("name"), pinmark, span("when"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
   const acts = make("div", "acts");
   acts.append(rowButton("kill", CROSS_ICON, () => delBuf(li.dataset.thread)),
@@ -95,7 +97,7 @@ function squadHead(li, squad){
 
 function renderRow(s, squad){
   const li = rowOf[s.thread] ||= chatRow(s.thread), [open, acts] = li.children;
-  const [icon, name, , when, sr] = open.children;
+  const [icon, check, name, , when, sr] = open.children;
   const [x, pin, more] = acts.children;
   const title = threadTitle(s.thread), here = s.thread === state.current && !state.page;
   const isNew = unread.has(s.thread);
@@ -104,12 +106,13 @@ function renderRow(s, squad){
   const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
   li.classList.toggle("unread", isNew); markOpen(open, here);
   li.classList.toggle("shielded", !!s.shielded);
+  check.hidden = !s.verified; check.dataset.words = s.verified ? "Verified" : "";
   li.classList.toggle("member", member); li.draggable = !s.draft;
   paintIcon(icon, s);
   name.textContent = title; name.title = s.channel === "web" ? title : s.thread;
   when.textContent = s.draft ? "" : ago(s.last, Date.now());
   sr.textContent = [channel, isNew ? "New messages" : "", role,
-    s.shielded ? "Guarded" : ""].filter(Boolean).join(". ");
+    s.shielded ? "Guarded" : "", s.verified ? "Verified" : ""].filter(Boolean).join(". ");
   x.hidden = !deletable(s) || !!s.draft; nameButton(x, "Delete " + title);
   /* a squad's members are not pinned on their own: their own pin waits for them */
   li.classList.toggle("pinned", !!s.pinned && !member);

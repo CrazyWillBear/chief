@@ -424,6 +424,66 @@ async def test_on_a_touch_screen_the_open_chat_keeps_its_marks_in_its_row(
     assert spilled == []
 
 
+async def test_a_verified_chat_shows_a_check_mark_that_says_so(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await app.store.set_shielded("web:beta", True)  # guarded, not verified
+    page = await signed_in(browser, base_url)
+    await _settled(page)
+    alpha, beta, tip = _row(page, "alpha"), _row(page, "beta"), page.locator("#tip")
+    words = alpha.locator(".open > .sr")
+    await expect(beta).to_have_class(SHIELDED)
+    for row in (alpha, beta):
+        await expect(row.locator(".check")).to_be_hidden()
+        await expect(row.locator(".open > .sr")).not_to_contain_text("Verified")
+
+    menu = await _open_menu(page, "alpha")
+    await menu.get_by_role("button", name="Verify").click()
+    check = alpha.locator(".check")
+    await expect(check).to_be_visible()
+    await expect(words).to_contain_text("Guarded. Verified")
+    await expect(beta.locator(".check")).to_be_hidden()
+    await check.hover()
+    await expect(tip).to_have_text("Verified")
+    await alpha.locator(".name").hover()
+    await expect(tip).to_be_hidden()
+
+    menu = await _open_menu(page, "alpha")
+    await menu.get_by_role("button", name="Unverify").click()
+    await expect(check).to_be_hidden()
+    await expect(words).not_to_contain_text("Verified")
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_the_check_mark_and_the_shield_have_room_side_by_side(
+    live: tuple[App, str], browser: Browser, width: int
+) -> None:
+    app, base_url = live
+    long = "a chat whose name is far too long for its row"
+    await _seed(app, f"web:{long}")
+    await app.store.set_verified(f"web:{long}", True)
+    await app.store.set_shielded(f"web:{long}", True)
+    if width == 390:
+        page = await _phone(browser, base_url)
+    else:
+        page = await signed_in(browser, base_url, width)
+    row = _row(page, long)
+    await expect(row.locator(".check")).to_be_visible()
+    await expect(row).to_have_class(SHIELDED)
+    # The shield is drawn at the start of the name's own box.
+    edges = await row.evaluate(
+        """(row) => ["icon", "check", "name", "when"].flatMap((cls) => {
+          const b = row.querySelector("." + cls).getBoundingClientRect();
+          return [b.left, b.right]; })"""
+    )
+    assert edges == sorted(edges)
+    assert await row.locator(".name").evaluate(
+        "(n) => n.clientWidth > 4 * parseFloat(getComputedStyle(n).fontSize)"
+    )  # and the name keeps some room of its own
+
+
 async def test_on_a_touch_screen_a_pinned_chat_shows_a_pin_mark(
     live: tuple[App, str], browser: Browser
 ) -> None:

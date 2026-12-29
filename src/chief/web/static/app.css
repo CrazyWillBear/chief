@@ -134,6 +134,9 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .shielded .name::before{content:""; display:inline-block; width:.8em; height:.9em;
   margin-right:.35rem; vertical-align:-.08em; background:#fff; mix-blend-mode:difference;
   clip-path:polygon(50% 0,100% 16%,100% 52%,84% 80%,50% 100%,16% 80%,0 52%,0 16%);}
+/* a verified chat's check, as far from the shield as the shield is from the name */
+.check{flex:none; margin-right:-.15rem;}
+.check svg{width:.9rem; height:.9rem; stroke-width:2.6;}
 .unread .when::after{content:""; display:inline-block; width:8px; height:8px;
   margin-left:.4rem; border-radius:50%; background:var(--link);}
 /* a row's buttons share one box at its corner: the menu, then the x, then the pin,

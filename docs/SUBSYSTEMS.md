@@ -106,7 +106,9 @@ squads and the stored error. A `session_status` frame carries each change, and
 touch screen has them first in the row's `⋯` menu, and screen readers get them too.
 
 A guarded chat (`shielded`) shows a shield by its name, and its row's `⋯` menu guards
-or unguards it. See [Guarded sessions](#guarded-sessions).
+or unguards it. See [Guarded sessions](#guarded-sessions). A verified chat (`verified`)
+also has a check mark beside the shield: the shared tip says "Verified" on hover, and
+screen readers get the word.
 
 A squad is one unit in that list: a header (a fold button, its name, `+` for a new
 session, `×` to delete; on touch those last two are in a `⋯` menu) over its leader,
