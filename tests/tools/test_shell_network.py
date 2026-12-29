@@ -53,6 +53,8 @@ from chief.tools.shell.network import (
         ("open -a Calendar", True),
         ("/usr/bin/open x", True),
         ("ls; osascript -e 'beep'", True),
+        ("shortcuts run Backup", True),
+        ("/usr/bin/automator x.workflow", True),
         ("echo osascript", False),
         ("echo 'curl x'", False),
         ("echo 'a # b'", False),

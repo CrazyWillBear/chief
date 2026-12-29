@@ -38,6 +38,8 @@ CORE_NETWORK_COMMANDS = (
     "imsg send",
     "osascript",
     "open",
+    "shortcuts run",
+    "automator",
 )
 
 #: Lower-case output of a command that failed for want of a network, or that

@@ -78,6 +78,9 @@ def macos_args(
         "(version 1)(allow default)"
         f"(deny file-read-data file-write* file-link file-clone {subpaths})"
         "(deny signal (target others))"
+        # launchd runs a job outside the walls (launchctl submit/bootstrap), as
+        # systemd-run does on Linux; no grant reopens it.
+        "(deny job-creation)"
     )
     # file-link too: a hard link made outside the path would write the same file.
     for i in range(len(read_only)):
