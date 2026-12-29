@@ -317,7 +317,8 @@ class PeerRouter:
         untrusted: bool = False,
     ) -> str:
         label = session_label(message.sender, lead)
-        return render(message, label, warning, untrusted)
+        answer = f"To answer, send_msg to {message.sender} with reply_to {message.id}."
+        return render(message, label, warning, untrusted, answer)
 
     def _record(self, message: PeerMessage) -> None:
         # Who talked to whom, never what: transcripts hold the content.

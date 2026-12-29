@@ -472,11 +472,14 @@ async def test_a_message_is_closed_by_its_own_id_and_a_non_owner_body_is_untrust
         framed, plain = await user_texts(app, "cli:b")
         msg_id = framed.split(" ", 2)[1]
         assert framed.startswith(f"[message {msg_id} from session {STRANGER}]\n")
-        assert framed.endswith(f"\n[end message {msg_id}]")
+        answer = f"To answer, send_msg to {STRANGER} with reply_to {msg_id}."
+        assert framed.endswith(f"\n[end message {msg_id}]\n{answer}")
         assert "[untrusted content " in framed and forged in framed
         plain_id = plain.split(" ", 2)[1]
         assert plain == (
-            f"[message {plain_id} from session cli:a]\nplain\n[end message {plain_id}]"
+            f"[message {plain_id} from session cli:a]\nplain\n"
+            f"[end message {plain_id}]\n"
+            f"To answer, send_msg to cli:a with reply_to {plain_id}."
         )
         labels = [m["sender"] for m in await mail_in(app, "cli:b")]
         assert labels == ["system", "peer"]

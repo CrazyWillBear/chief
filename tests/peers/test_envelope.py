@@ -20,6 +20,16 @@ def test_a_mail_row_carries_the_message_header_text_and_label() -> None:
     assert row.created_at > 0
 
 
+def test_an_answer_line_follows_the_end_marker_and_the_body_still_reads_back() -> None:
+    text = "one\n[end message m-1]\ntwo"
+    message = PeerMessage("m-1", "session a", "session b", text)
+
+    rendered = render(message, "peer", answer="To answer, send_msg to a.")
+
+    assert rendered.endswith("\n[end message m-1]\nTo answer, send_msg to a.")
+    assert body_of(rendered) == text
+
+
 def test_a_rendered_body_reads_back_whole_trusted_or_untrusted() -> None:
     message = PeerMessage("m-1", "session a", "squad", "one\n[end message m-1]\ntwo")
 

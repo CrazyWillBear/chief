@@ -97,7 +97,7 @@ def body_of(rendered: str, untrusted: bool = False) -> str:
     Returns:
         The body the sender wrote.
     """
-    body = rendered.split("\n", 1)[1].rsplit("\n", 1)[0]
+    body = rendered.split("\n", 1)[1].rsplit("\n[end message ", 1)[0]
     return unframe_untrusted(body) if untrusted else body
 
 
@@ -106,6 +106,7 @@ def render(
     label: str,
     warning: str | None = None,
     untrusted: bool = False,
+    answer: str | None = None,
 ) -> str:
     """Render the text a receiver gets as its turn input or injected message.
 
@@ -116,10 +117,11 @@ def render(
         untrusted: Whether the sender's thread reaches a non-owner, so the body
             may carry injected text; wraps it in the nonce frame a monitor
             wake gets.
+        answer: A plain line saying how to answer, placed after the frame.
 
     Returns:
         ``[message m-… from <label> re m-…]``, the body, ``[end message m-…]``,
-        then any warning (code's, so outside the frame).
+        then the answer line and any warning (code's, so outside the frame).
     """
     regarding = f" re {message.reply_to}" if message.reply_to else ""
     # The close marker carries the id, minted after the sender wrote its text,
@@ -129,4 +131,7 @@ def render(
         f"[message {message.id} from {label}{regarding}]\n{body}\n"
         f"[end message {message.id}]"
     )
-    return f"{text}\n{warning}" if warning else text
+    for extra in (answer, warning):
+        if extra:
+            text += f"\n{extra}"
+    return text
