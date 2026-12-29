@@ -78,6 +78,12 @@ def tree(tmp_path: Path, repo: Path, boxed: RepoGit) -> Worktree:
     return Worktree("web:a", "1@x", "web:lead", str(repo), str(folder), BRANCH)
 
 
+def make_worktree(repo: Path, folder: Path, branch: str) -> Path:
+    """A checkout of an existing branch, made with the test's own git."""
+    git(repo, "worktree", "add", "-q", str(folder), branch)
+    return folder
+
+
 def commit(folder: Path, name: str = "new.txt") -> None:
     (folder / name).write_text("x\n")
     git(folder, "add", ".")
@@ -380,8 +386,8 @@ def test_a_remake_keeps_detached_commits_that_are_on_no_branch(
     assert git(folder, "branch", "--show-current") == BRANCH
 
 
-def stop_a_rebase(repo: Path, folder: Path, backend: str) -> str:
-    """Leave a rebase stopped on a conflict; name the commit with the edits in it."""
+def stop_midway(repo: Path, folder: Path, command: str) -> str:
+    """Leave a rebase or merge stopped on a conflict; name the commit with the edits."""
     (folder / "g.txt").write_text("one\n")
     commit(folder)
     (repo / "new.txt").write_text("other\n")
@@ -389,21 +395,29 @@ def stop_a_rebase(repo: Path, folder: Path, backend: str) -> str:
     git(repo, "commit", "-qm", "other")
     (folder / "g.txt").write_text("mine\n")
     with pytest.raises(subprocess.CalledProcessError):
-        git(folder, "rebase", backend, "--autostash", "main")
+        git(folder, *command.split(), "--autostash", "main")
     assert (folder / "g.txt").read_text() == "one\n"
-    kind = backend.removeprefix("--")
     record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
-    assert (record / f"rebase-{kind}" / "autostash").exists()
-    return f"worktrees/{record.name}/rebase-{kind}/autostash"
+    stash = STASHES[command]
+    assert (record / stash).exists()
+    return f"worktrees/{record.name}/{stash}"
 
 
-@pytest.mark.parametrize("backend", ["--merge", "--apply"])
+#: Where each command keeps the uncommitted changes it set aside.
+STASHES = {
+    "rebase --merge": "rebase-merge/autostash",
+    "rebase --apply": "rebase-apply/autostash",
+    "merge": "MERGE_AUTOSTASH",
+}
+
+
+@pytest.mark.parametrize("command", STASHES)
 @pytest.mark.parametrize("relative", [False, True])
-def test_a_remake_keeps_the_changes_a_stopped_rebase_stashed(
-    repo: Path, boxed: RepoGit, tree: Worktree, backend: str, relative: bool
+def test_a_remake_keeps_the_changes_a_stopped_rebase_or_merge_stashed(
+    repo: Path, boxed: RepoGit, tree: Worktree, command: str, relative: bool
 ) -> None:
     folder = Path(tree.path)
-    stash = stop_a_rebase(repo, folder, backend)
+    stash = stop_midway(repo, folder, command)
     if relative:  # as worktree.useRelativePaths has it
         record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
         path = os.path.relpath(folder / ".git", record)
@@ -414,8 +428,8 @@ def test_a_remake_keeps_the_changes_a_stopped_rebase_stashed(
     with pytest.raises(SquadError) as refused:
         boxed.remake(tree)
     assert str(refused.value) == (
-        f"{folder} was in the middle of a rebase, with uncommitted changes "
-        f"stashed as {stash}; put a branch on that commit first"
+        f"{folder} was in the middle of a {command.split()[0]}, with uncommitted "
+        f"changes stashed as {stash}; put a branch on that commit first"
     )
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert git(repo, "for-each-ref") == tips
@@ -433,11 +447,59 @@ def test_a_remake_ignores_a_stopped_rebase_in_another_worktree(
     folder = Path(tree.path)
     other = folder.with_name("b")
     boxed.add(repo, other, "squad/site/b")
-    stash = stop_a_rebase(repo, other, "--merge")
+    stash = stop_midway(repo, other, "rebase --merge")
     shutil.rmtree(folder)
     boxed.remake(tree)
     assert git(folder, "branch", "--show-current") == BRANCH
     assert git(repo, "rev-parse", "--verify", stash)
+
+
+@pytest.mark.parametrize("command", ["rebase --merge", "rebase --apply"])
+@pytest.mark.parametrize("in_main", [False, True])
+def test_a_remake_refuses_a_branch_being_rebased_elsewhere(
+    tmp_path: Path,
+    repo: Path,
+    boxed: RepoGit,
+    tree: Worktree,
+    command: str,
+    in_main: bool,
+) -> None:
+    folder = Path(tree.path)
+    git(repo, "switch", "-qc", "trunk")
+    git(repo, "worktree", "remove", str(folder))
+    if in_main:
+        other, upstream = repo, make_worktree(repo, tmp_path / "up", "main")
+        git(repo, "switch", "-q", BRANCH)
+    else:
+        other, upstream = make_worktree(repo, tmp_path / "other", BRANCH), repo
+        git(repo, "switch", "-q", "main")
+    stop_midway(upstream, other, command)
+    assert git(other, "branch", "--show-current") == ""  # git lists it as detached
+    with pytest.raises(SquadError) as refused:
+        boxed.remake(tree)
+    where = "the repo's main checkout" if in_main else other
+    assert str(refused.value) == (
+        f"{BRANCH} is being rebased in {where}; finish or abort that, then switch "
+        "to another branch there first"
+    )
+    assert not folder.exists()
+    git(other, "rebase", "--abort")
+    git(other, "switch", "-q", "--detach")
+    boxed.remake(tree)
+    assert git(folder, "branch", "--show-current") == BRANCH
+
+
+def test_a_remake_that_cannot_read_gits_records_is_refused(
+    repo: Path, boxed: RepoGit, tree: Worktree
+) -> None:
+    folder = Path(tree.path)
+    record = Path(git(folder, "rev-parse", "--absolute-git-dir"))
+    shutil.rmtree(folder)
+    (record / "gitdir").rename(record / "kept")
+    (record / "gitdir").symlink_to(record / "kept")  # readable, but never followed
+    with pytest.raises(SquadError, match="could not read git's records"):
+        boxed.remake(tree)
+    assert not folder.exists()
 
 
 @pytest.mark.parametrize("on_its_branch", [False, True])
