@@ -195,7 +195,7 @@ stopped; each links to its thread; finished temporary sessions are folded below,
 read-only); Tasks
 (columns by status, Waiting shown once there are tasks, Cancelled only when one exists;
 a task opens to its result and notes, newest last, and its form adds a note);
-Board (posts, the owner's post form, older posts 50 at a time); Settings (repo,
+Group chat (posts, the owner's post form, older posts 50 at a time); Settings (repo,
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
 "Stopped" tag on the squad.
 
@@ -1017,7 +1017,7 @@ stop notice reads); `squad_readers` holds how far each session has read.
 transcript, so a crash neither loses nor repeats one. At boot
 `wake_unread` wakes only sessions with an unread post that was to wake them. A session
 that joins starts `RECENT_POSTS` (10) back and is not woken for them. `clear` keeps the
-board and what is unread; deleting the squad deletes the posts.
+group chat and what is unread; deleting the squad deletes the posts.
 
 **The shared folder**, `data/squads/<squad key>/` (`squads/shared.py`), is for anything
 too long to post. Each squad session's `<squad>` section names it. It is named by the

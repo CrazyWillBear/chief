@@ -1,6 +1,6 @@
 
-/* The squad page: one squad's members, finished sessions, tasks, board and settings,
-   shown in place of the chat. Every squad frame and each member's activity re-reads
+/* The squad page: one squad's members, finished sessions, tasks, group chat and
+   settings, shown in place of the chat. Every squad frame and each member's activity re-reads
    it, and a section repaints only when its data changed, so a draft or the focus
    survives a refresh. Every change goes through the squad routes, which refuse what
    the /squad command refuses. */

@@ -1214,7 +1214,7 @@ own reply for input.
     can reach the transcript, and the file tools can read the token file itself —
     see "MCP OAuth", "Tokens at rest".
 15. **A squad's edge is code.** A member takes no typing from the owner, only a first
-    message and board posts, and reaches only its squad. `lead` is set from who leads
+    message and group chat posts, and reaches only its squad. `lead` is set from who leads
     when the message is sent, never from its text. A leader can escalate a held call
     but never approve one.
 

@@ -49,7 +49,7 @@ def build_squad_page_routes(
 
     Args:
         squads: Holds the squads, their tasks, repos and proxies.
-        board: Reads each squad's board and posts the owner's words to it.
+        board: Reads each squad's group chat and posts the owner's words to it.
         tasks: Creates and changes each squad's tasks.
         stops: Stops, resumes and limits each squad's spend.
         manager: Supplies each member's busy state, for its state on the page.

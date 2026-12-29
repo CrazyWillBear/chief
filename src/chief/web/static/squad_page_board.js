@@ -1,6 +1,6 @@
 
-/* The squad page's board: its posts, and the "#N" links to tasks, which task texts
-   use too. */
+/* The squad page's group chat: its posts, and the "#N" links to tasks, which task
+   texts use too. */
 
 function paintPosts(view, numbers){
   setItems(el("sp-posts"), view.posts.map((p) => postItem(p, numbers)));
