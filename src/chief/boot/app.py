@@ -240,13 +240,17 @@ async def _build_agent_core(
         config, factory, bus, dispatcher.handle, classifier, screen
     )
     manager.set_on_wipe(monitors.forget_wake)
+
+    async def record_owner_notice(text: str) -> bool:
+        return await dispatcher.post_notice(*primary, text)
+
     cron = CronService(
         factory,
         dispatcher.handle,
         parse_quiet_hours(config.quiet_hours),
         run_command=guarded_runner(shell_service, shell_guards),
         clear_session=manager.refresh,
-        notify=notify_owner,
+        notify=record_owner_notice,
     )
     idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
     skills_poller = SkillsPoller(skills)

@@ -485,8 +485,9 @@ async def test_a_schedule_whose_target_is_guarded_later_fires_without_the_wipe(
     manager = make_manager(FakeProvider([]), rig.store)
     notices: list[str] = []
 
-    async def notify(text: str) -> None:
+    async def notify(text: str) -> bool:
         notices.append(text)
+        return True
 
     rig.boot(clear_session=manager.refresh, notify=notify)
     said = [{"role": "user", "content": "keep me"}]
@@ -510,10 +511,29 @@ async def test_a_schedule_whose_target_is_guarded_later_fires_without_the_wipe(
     assert notices == [notice, notice]  # guarded anew
 
 
+async def test_a_guard_notice_that_is_not_recorded_is_tried_again(rig: Rig) -> None:
+    manager = make_manager(FakeProvider([]), rig.store)
+    recorded = [False, True]
+    notices: list[str] = []
+
+    async def notify(text: str) -> bool:
+        notices.append(text)
+        return recorded.pop(0)
+
+    rig.boot(clear_session=manager.refresh, notify=notify)
+    await rig.store.ensure_session("briefs", "cli")
+    await manager.set_shielded("briefs", True)
+    await rig.add("briefs", fresh=True)
+    await rig.tick()
+    for _ in range(3):
+        assert await rig.tick(minutes=1) == ["briefs"]
+    assert len(notices) == 2  # the first was not recorded; the second was, once
+
+
 async def test_a_failed_guard_notice_does_not_stop_the_fire(rig: Rig) -> None:
     manager = make_manager(FakeProvider([]), rig.store)
 
-    async def notify(text: str) -> None:
+    async def notify(text: str) -> bool:
         raise RuntimeError("no channel")
 
     rig.boot(clear_session=manager.refresh, notify=notify)

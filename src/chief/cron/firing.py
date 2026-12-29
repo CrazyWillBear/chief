@@ -21,8 +21,8 @@ RunCommand = Callable[[str, str], Awaitable[dict[str, Any]]]
 #: Wipes a thread's transcript (``SessionManager.refresh``); False if mid-turn.
 ClearSession = Callable[[str], Awaitable[bool]]
 
-#: Sends the owner one notice on their primary thread.
-NotifyOwner = Callable[[str], Awaitable[None]]
+#: Records one notice on the owner's primary thread; True once it is recorded.
+NotifyOwner = Callable[[str], Awaitable[bool]]
 
 
 def _told_key(schedule: ScheduleRow) -> tuple[int, datetime, str]:
@@ -156,11 +156,13 @@ class Firing:
         logger.warning(text)
         if self._notify is None or _told_key(schedule) in self._told:
             return
-        self._told.add(_told_key(schedule))
         try:
-            await self._notify(text)
+            recorded = await self._notify(text)
         except Exception:
             logger.exception("schedule %s: could not tell the owner", schedule.id)
+            return
+        if recorded:
+            self._told.add(_told_key(schedule))
 
     async def _run_scheduled_command(self, schedule_id: int, command: str) -> None:
         """Run a command row on its own shell thread, ``cron:<id>``."""
