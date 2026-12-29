@@ -590,6 +590,7 @@ class Session:
         turn = self._turn_context(user_text, sender, is_group)
         system = await self._assemble_system(turn)
         self._last_system = system
+        tasks = await self._read_tasks() if self._read_tasks else ""
         first_turn = not self._session_started
         self._session_started = True
         hooks = await assemble_hook_messages(
@@ -598,7 +599,7 @@ class Session:
             first_turn=first_turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
-            own=await self._read_tasks() if self._read_tasks else "",
+            own=tasks,
         )
         # Preserved hook output is a real transcript message, saved just before
         # the user turn on the same turn; the ephemeral block is never saved.
