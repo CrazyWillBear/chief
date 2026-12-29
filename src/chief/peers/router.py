@@ -317,7 +317,10 @@ class PeerRouter:
         untrusted: bool = False,
     ) -> str:
         label = session_label(message.sender, lead)
-        answer = f"To answer, send_msg to {message.sender} with reply_to {message.id}."
+        answer = (
+            f"If it needs an answer, use send_msg to {message.sender} with reply_to "
+            f"{message.id}; it can't see a normal reply."
+        )
         return render(message, label, warning, untrusted, answer)
 
     def _record(self, message: PeerMessage) -> None:
