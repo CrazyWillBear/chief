@@ -590,6 +590,17 @@ class Dispatcher:
         except Exception:
             logger.exception("could not send a notice on %s", channel)
 
+    async def keep_notice(self, channel: str, thread_key: str, text: str) -> None:
+        """Post a notice, or send it live alone when the thread refuses it.
+
+        Args:
+            channel: The thread's channel.
+            thread_key: The thread to post the notice in.
+            text: The notice's text.
+        """
+        if not await self.post_notice(channel, thread_key, text):
+            await self.send_notice(channel, thread_key, text)
+
     async def wake_mail(self, channel: str, thread_key: str) -> None:
         """Run a turn on a thread's unread mail; do nothing if it has none.
 
