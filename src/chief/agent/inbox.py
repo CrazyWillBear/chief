@@ -41,6 +41,10 @@ OnInterim = Callable[[str], Awaitable[None]]
 LoadMail = Callable[[], Awaitable[list[PeerMessageRow]]]
 
 
+# Builds the user messages that rows of mail are read as.
+AsMessages = Callable[[list[PeerMessageRow]], Awaitable[list[dict[str, Any]]]]
+
+
 async def _no_mail() -> list[PeerMessageRow]:
     return []
 
@@ -57,6 +61,15 @@ def mail_message(row: PeerMessageRow) -> dict[str, Any]:
         ),
         MAIL_ID_KEY: row.id,
     }
+
+
+async def one_each(rows: list[PeerMessageRow]) -> list[dict[str, Any]]:
+    """Build one user message per row of mail, in order.
+
+    Args:
+        rows: The mail.
+    """
+    return [mail_message(row) for row in rows]
 
 
 class Injections(Protocol):
@@ -101,13 +114,18 @@ class Injected:
 class Inbox:
     """Offers accepted only between ``open`` and ``close``."""
 
-    def __init__(self, load_mail: LoadMail = _no_mail) -> None:
+    def __init__(
+        self, load_mail: LoadMail = _no_mail, as_messages: AsMessages = one_each
+    ) -> None:
         """Create a closed, empty inbox.
 
         Args:
             load_mail: Loads the thread's unread mail.
+            as_messages: Builds the user messages it is read as; one per row by
+                default.
         """
         self._load_mail = load_mail
+        self._as_messages = as_messages
         # Mail waiting for the running turn, with its hook for a turn that ends
         # first; and the mail this turn already read, by id.
         self._mail: dict[str, Callable[[], None]] = {}
@@ -187,14 +205,14 @@ class Inbox:
         """Read all of the thread's unread mail, noted here or not.
 
         Returns:
-            One injected user message per row, oldest first.
+            The injected user messages it is read as, oldest first.
         """
         noted = list(self._mail)
         rows = await self._load_mail()
         self._mail_read.update({row.id: row for row in rows})
         for mail_id in (*noted, *(row.id for row in rows)):
             self._mail.pop(mail_id, None)
-        return [mail_message(row) for row in rows]
+        return await self._as_messages(rows)
 
     def committed(self) -> None:
         """Fire the stored hook of every message taken so far."""

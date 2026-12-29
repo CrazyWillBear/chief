@@ -163,7 +163,7 @@ async def test_turn_persists_transcript_and_injects_system_prompt(
     assert system["role"] == "system"
     # The prompt is injected, and says how the thread reaches the owner.
     assert system["content"].startswith("test system prompt")
-    assert "You are talking with the owner" in system["content"]
+    assert "The owner reads your replies here" in system["content"]
     saved = await store.load("cli:t")
     assert saved == [
         {"role": "user", "content": "hello", "sender": "owner"},
@@ -215,7 +215,7 @@ async def test_system_sections_in_fixed_order(store: MessageStore) -> None:
     assert content.startswith("test system prompt")
     anchors = [
         "This session's instructions file:",
-        "You are talking with the owner",
+        "The owner reads your replies here",
         SOUL_INTRO,
         "<soul>\nS\n</soul>",
         INSTRUCTIONS_INTRO,
@@ -1284,7 +1284,7 @@ async def test_only_an_owner_imessage_thread_is_told_to_use_text_owner(
         await session.run_turn("go", noop_delta, sender="owner")
         prompt = provider.calls[0][0]["content"]
         assert (TEXT_OWNER_RULE in prompt) is told
-        assert ("talking with the owner" in prompt) is (thread != "+1999")
+        assert ("Someone other than the owner" in prompt) is (thread == "+1999")
         assert len(provider.calls) == (2 if told else 1)
 
 

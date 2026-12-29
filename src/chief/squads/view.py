@@ -6,13 +6,17 @@ The dispatcher, the message router, the web page and the tools reach it through
 """
 
 from pathlib import Path
+from typing import Any
 
+from chief.agent.inbox import one_each
 from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT
 from chief.hooks.context import SquadSeat
 from chief.persistence.finished import Finished
+from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.squads.changes import HeldSquads
+from chief.squads.group_text import chat_messages
 from chief.squads.prompt import prompt_block, tasks_block, worktree_folder
 from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
@@ -128,6 +132,24 @@ class SquadView(HeldSquads):
         block = prompt_block(squad, thread_key) if squad is not None else ""
         sections = (block, proxy_section(await self._store.proxies(), thread_key))
         return "\n\n".join(filter(None, sections))
+
+    async def mail_messages(
+        self, thread_key: str, rows: list[PeerMessageRow]
+    ) -> list[dict[str, Any]]:
+        """Build the user messages a thread reads its unread mail and posts as.
+
+        Args:
+            thread_key: The reading thread.
+            rows: Its unread mail and posts, oldest first.
+
+        Returns:
+            The messages, with a squad session's posts as group chat blocks.
+        """
+        squad = squad_of(await self._store.all(), thread_key) if rows else None
+        if squad is None:
+            return await one_each(rows)
+        posts = await self._store.posts_among(thread_key, [row.id for row in rows])
+        return chat_messages(squad, thread_key, rows, posts)
 
     async def open_tasks(self, thread_key: str) -> str:
         """Name the open tasks a squad's session is to see, and the notes on them.

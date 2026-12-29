@@ -19,7 +19,7 @@ from typing import Any
 
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
-from chief.agent.inbox import Inbox, Injected, OnInterim
+from chief.agent.inbox import AsMessages, Inbox, Injected, OnInterim, one_each
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
@@ -139,6 +139,7 @@ class Session:
         on_activity: Callable[[], None] | None = None,
         on_busy: Callable[[], None] | None = None,
         reply: Reply | None = None,
+        mail_messages: AsMessages = one_each,
     ) -> None:
         """Build a session over an already-loaded history.
 
@@ -202,6 +203,8 @@ class Session:
                 compaction, clear), so a status page can show it is working.
             reply: The tool that alone reaches the owner on this thread, so the
                 loop reminds a silent turn; None where the turn's text does.
+            mail_messages: Builds the user messages the thread's unread mail is
+                read as; one per message by default.
         """
         self.thread_key = thread_key
         self.model_override = model
@@ -242,7 +245,7 @@ class Session:
         # Set while a forced compaction holds the lock, so a message that queues
         # behind it can be told why it waits.
         self._compacting = False
-        self._inbox = Inbox(partial(store.unread_mail, thread_key))
+        self._inbox = Inbox(partial(store.unread_mail, thread_key), mail_messages)
         # Closed approval cards' messages, appended when the lock next frees.
         self._outcomes: list[dict[str, Any]] = []
         self.restart(history)

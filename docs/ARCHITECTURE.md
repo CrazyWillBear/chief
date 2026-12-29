@@ -119,7 +119,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   and (on a thread's first turn of each process) `session_start` blocks ride as
   user-role messages just before the user's (`assemble_hook_messages`), saved
   into the transcript or recomputed each turn by each hook's `preserve_message`
-  flag. Section bodies have the section tags and `hook` entity-escaped
+  flag. Section bodies have the section and block tags entity-escaped
   (`neutralize_tags`), so a file cannot close or forge a section; `for_model`
   escapes the same tags in every non-owner user message. **It is never
   persisted**, so prompt, soul, instructions, session instructions and package
@@ -179,8 +179,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   and `/proxy`, `session_command.py` is `/session`, `tools.py` is the `squad` agent
   tool, schema in `tool_spec.py`, cards in `cards.py`, `report.py` for `members`,
   `worktrees.py` and `repo_git.py` for each session's git worktree; `board.py` is the
-  group chat, `mentions.py` whom a post names, `board_tool.py` its `group_chat` tool,
-  `shared.py` the shared folder),
+  group chat, `mentions.py` whom a post names, `group_text.py` how posts read in a
+  transcript, `board_tool.py` its `group_chat` tool, `shared.py` the shared folder),
   rows in `src/chief/persistence/squads.py`, `board.py`, `worktrees.py` and `tasks.py`.
   The task board is `tasks.py` (`TaskBoard`), `task_rules.py`, `task_notes.py`,
   `task_text.py`, `task_tool.py` (the `squad_task` tool), `task_command.py`

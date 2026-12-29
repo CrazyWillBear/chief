@@ -111,6 +111,28 @@ async def unread_posts(db: AsyncSession, thread_key: str) -> list[PeerMessageRow
     return [_as_mail(thread_key, post, label) for post, label in rows]
 
 
+async def posts_among(
+    db: AsyncSession, thread_key: str, ids: Sequence[str]
+) -> dict[str, bool]:
+    """Tell which of some mail ids are posts, and whether each woke a thread.
+
+    Args:
+        db: The open database session.
+        thread_key: The reading thread.
+        ids: The ids of the mail, as :func:`unread_posts` and mail rows give them.
+    """
+    rows = await db.execute(
+        select(SquadPostRow.key, SquadWakeRow.thread_key)
+        .outerjoin(
+            SquadWakeRow,
+            (SquadWakeRow.post_id == SquadPostRow.id)
+            & (SquadWakeRow.thread_key == thread_key),
+        )
+        .where(SquadPostRow.key.in_(ids))
+    )
+    return {key: woken is not None for key, woken in rows}
+
+
 async def read_wakes(
     db: AsyncSession, thread_key: str, label: str, limit: int
 ) -> list[PeerMessageRow]:

@@ -274,7 +274,8 @@ instructions file (`data/sessions/<thread>/Instructions.md`, present even before
 file exists); how the session reaches the owner (`reach_text`, `agent/reach.py`), by
 what it is now: a squad's member, a thread with someone else in it, proxied (nothing,
 as its `<proxy>` section says it), the owner's iMessage thread (`TEXT_OWNER_RULE`: only
-`text_owner` reaches them), or another of the owner's threads; its `<squad>` and
+`text_owner` reaches them), or another of the owner's threads, and for a squad's
+session how its own chat and the group chat are each answered; its `<squad>` and
 `<proxy>` sections, if any; then the sections `<soul>` (`data/memory/Soul.md`),
 `<instructions>` (`data/memory/Instructions.md`), `<session_instructions>` (the
 thread's own `Instructions.md`) and `<skills>` (the skills index, read from the
@@ -323,11 +324,13 @@ boot prompt's `HOOK_NOTE` tells the model what `<hook>` blocks are.
 Hook safety: every hook runs under `asyncio.wait_for`; failures are logged and
 dropped. `render_block` escapes `<hook>` tags in contributed text and slugs the
 source attribute — contributed text may be attacker-influenced. A section body
-has its section tags and `hook` entity-escaped (`neutralize_tags`), so a file
-cannot close its own section or forge another one. Since a real block shares a
+has its section tags and the block tags (`BLOCK_TAGS`: `hook`, `group_chat`)
+entity-escaped (`neutralize_tags`), so a file cannot close its own section or forge
+another one. Since a real block shares a
 user turn with the message after it, `for_model` escapes the same tags in every
 user message not from the owner (a stranger, a peer, a wake, a subagent's
-briefing); what is stored stays as said.
+briefing); what is stored stays as said. A real group chat block (`GROUP_KEY`) is
+exempt, as `squads/group_text.py` escaped the posts in it when it was built.
 
 ## 6. The tool loop — `agent/loop.py`
 

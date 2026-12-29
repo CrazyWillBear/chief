@@ -176,6 +176,7 @@ class SessionManager:
                 standing_reader=partial(self._standing, thread_key, origin or channel),
                 # Through self: the squad service is attached later.
                 tasks_reader=lambda: self._squads.open_tasks(thread_key),
+                mail_messages=lambda rows: self._squads.mail_messages(thread_key, rows),
                 stop_text=lambda: self._squads.stop_text(thread_key),
                 # Through self: the page's callback is attached after boot.
                 on_activity=lambda: self._on_activity(thread_key),
@@ -512,6 +513,7 @@ class SessionManager:
             proxied=thread_key in proxies,
             is_proxy=thread_key in proxies.values(),
             phone=phone,
+            in_squad=thread_key in await self.grouped(),
         )
         squad = await self._squads.block(thread_key)
         return "\n\n".join(filter(None, (reach, squad)))

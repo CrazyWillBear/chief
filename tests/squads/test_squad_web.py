@@ -493,8 +493,8 @@ async def test_a_paused_pair_of_the_squad_shows_on_its_page_and_resumes(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([post_to("@a ping 0"), text_turn("posted")])
-    provider.route("from session web:a in the squad's group chat", pings("a", 15))
-    provider.route("from session web:lead in the squad's group chat", pings("lead", 15))
+    provider.route("New, from a,", pings("a", 15))
+    provider.route("New, from lead,", pings("lead", 15))
     async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _):
         await client.post("/squads/create", json={"leader": "lead", "member": "a"})
         assert app.peers is not None

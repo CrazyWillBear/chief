@@ -672,8 +672,13 @@ session's message that copies the header is still a `peer`'s. An agent's
 
 **The squad's group chat** (`squads/board.py`) follows the same rules: code writes each post's
 header, close and label, so text that copies the owner's header is still a `peer`'s post.
+A session reads each post that woke it in its own `<group_chat>` block, under that
+post's label. Posts that did not wake it share one `<group_chat_earlier>` block, labelled
+`peer`, or `system` if any of them is: never `owner`, not even for the owner's own lines,
+so no member's words can read as the owner's (`squads/group_text.py`). The tags are
+escaped in every post, and in any other text as `<hook>` tags are.
 Only an owner's message may use `/squad post`, whose posts carry the owner's authority to
-every session in the squad; the same text in a schedule or a session's message posts nothing. A
+the sessions they wake; the same text in a schedule or a session's message posts nothing. A
 session posts only to its own squad's group chat. Any session's files in the shared folder
 may relay outside text, and reading one gives it no authority.
 

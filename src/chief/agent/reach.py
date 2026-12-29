@@ -1,6 +1,7 @@
 """What each session is told about reaching the owner, by the kind it is now."""
 
-from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_OWNER_RULE
+from chief.agent.reply_reminder import GROUP_CHAT
+from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_OWNER, TEXT_OWNER_RULE
 from chief.policy import INTERNAL_CHANNELS
 
 _MEMBER = (
@@ -18,6 +19,18 @@ PASS_ON = (
 )
 
 
+_IN_GROUP = "Messages from the group chat are answered in the group chat"
+
+
+def _two_channels(own_answer: str) -> str:
+    """Tell a squad's session its own chat and the group chat apart."""
+    return (
+        f"Text typed in your own chat is answered {own_answer}. A <{GROUP_CHAT}> block "
+        f"is answered with the {GROUP_CHAT} tool; nobody in the group sees a normal "
+        "reply."
+    )
+
+
 def reach_text(
     channel: str,
     *,
@@ -26,6 +39,7 @@ def reach_text(
     proxied: bool,
     is_proxy: bool,
     phone: str | None,
+    in_squad: bool = False,
 ) -> str:
     """Say how a session reaches the owner, for its system prompt.
 
@@ -36,10 +50,30 @@ def reach_text(
         proxied: Whether another session speaks to the owner for it.
         is_proxy: Whether it speaks to the owner for another session.
         phone: The owner's iMessage thread, or None when there is none.
+        in_squad: Whether it leads or belongs to a squad, which has a group chat.
 
     Returns:
-        The text; empty for a proxied session, whose ``<proxy>`` section says it.
+        The text; empty for a proxied session in no squad, whose ``<proxy>`` section
+        says it.
     """
+    own = _own_chat(channel, owner_only, member, proxied, is_proxy, phone)
+    if not in_squad:
+        return own
+    texts = channel == IMESSAGE_CHANNEL and owner_only and not member
+    answer = f"with {TEXT_OWNER}" if texts else "by replying there"
+    group = f"{_IN_GROUP}, the owner's included." if member else f"{_IN_GROUP}."
+    return "\n".join(filter(None, (own, f"{group} {_two_channels(answer)}")))
+
+
+def _own_chat(
+    channel: str,
+    owner_only: bool,
+    member: bool,
+    proxied: bool,
+    is_proxy: bool,
+    phone: str | None,
+) -> str:
+    """Say who reads a session's own chat."""
     if member:
         return _MEMBER
     if not owner_only:
@@ -53,7 +87,7 @@ def reach_text(
         )
     if channel not in INTERNAL_CHANNELS:
         return f"You are talking with the owner over the '{channel}' channel."
-    text = "You are talking with the owner; they read your replies here."
+    text = "The owner reads your replies here when they type in this chat."
     if phone is not None:
         text += (
             f" If something needs their phone, send_msg {phone}, their iMessage "

@@ -994,6 +994,12 @@ Each squad has one group chat, which every one of its sessions reads.
 - **Labels** are fixed when the post is stored: the owner's is `owner` for everyone; a
   leader's is `lead` for those it mentions and `peer` for the rest; a member's is
   `peer`.
+- **How it reads.** `SquadView.mail_messages` (`squads/group_text.py`) turns a reader's
+  unread posts into blocks. Each post that woke it is a `<group_chat>` block: who is in
+  the chat, who wrote it and whom it mentions, the post, and where to answer. The posts
+  that did not wake it come before, in one `<group_chat_earlier>` block under the lowest
+  label of any of them, never `owner`. Both are marked `GROUP_KEY`, so `/history` rows
+  say `group: new` or `group: earlier` and nobody takes one for typed text.
 - **Reading back.** `group_chat` with no text returns the newest 10 posts, and
   `before=<post id>` the 10 before that one.
 

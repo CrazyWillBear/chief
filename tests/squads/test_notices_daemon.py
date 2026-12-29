@@ -359,9 +359,7 @@ async def test_a_leaders_post_that_woke_the_member_owes_it_a_notice(
 ) -> None:
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")])
-    provider.route(
-        "from session web:lead in the squad's group chat]", [text_turn("done")]
-    )
+    provider.route("New, from lead,", [text_turn("done")])
     provider.route(
         GO, [tool_turn("group_chat", {"text": "@a task"}), text_turn("posted")]
     )
@@ -384,7 +382,7 @@ async def test_a_member_post_counts_as_heard_only_if_it_woke_the_leader(
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")])
     provider.route(
-        "from session web:a in the squad's group chat]",
+        "New, from a,",
         [text_turn("seen"), text_turn("seen")],
     )
     provider.route(

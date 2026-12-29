@@ -11,6 +11,8 @@ from typing import Any
 
 from chief.provider.images import HOOK_KEY, INJECTED_KEY
 
+GROUP_CHAT = "group_chat"
+
 
 def reminder(text: str) -> dict[str, Any]:
     """Build the message a turn is reminded with.

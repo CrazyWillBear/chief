@@ -44,7 +44,7 @@ from tests.subagents.test_subagents_async import (
 CHOICES = ("/squad leader site a", "<new name>", "/squad delete site")
 LEADER = "Your role: leader"
 MEMBER = "Your role: member"
-TALKING = "You are talking with the owner"
+TALKING = "The owner reads your replies here"
 
 
 async def state(app: App) -> dict[str, tuple[str, list[str]]]:
@@ -751,8 +751,8 @@ async def test_a_group_chat_pair_pauses_and_a_post_kept_meanwhile_is_read_on_res
         [post_to("@a the fix"), text_turn("posted")] + [text_turn("ok")] * 20,
     )
     # A session's messages name the other's posts, so each side routes on those.
-    provider.route("from session web:a in the squad's group chat", pings("a", 15))
-    provider.route("from session web:lead in the squad's group chat", pings("lead", 15))
+    provider.route("New, from a,", pings("a", 15))
+    provider.route("New, from lead,", pings("lead", 15))
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         assert app.peers is not None
         router = app.peers.router
