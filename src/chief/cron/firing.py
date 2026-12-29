@@ -138,8 +138,9 @@ class Firing:
                 schedule.wake_thread,
             )
             return
-        self._told.discard(_told_key(schedule))
-        if not cleared:
+        if cleared:
+            self._told.discard(_told_key(schedule))
+        else:
             logger.warning(
                 "schedule %s: %s is busy or stopped, firing without a refresh",
                 schedule.id,
