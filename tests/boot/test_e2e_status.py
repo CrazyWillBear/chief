@@ -10,8 +10,16 @@ from playwright.async_api import APIResponse, Browser, Locator, Page, Route, exp
 
 from chief.boot.app import App
 from tests.boot.browser import login
-from tests.boot.test_e2e_sidebar import _settled
-from tests.boot.test_e2e_squads import _row, _seed, browser, live, provider, signed_in
+from tests.boot.test_e2e_sidebar import _phone, _settled
+from tests.boot.test_e2e_squads import (
+    _open_menu,
+    _row,
+    _seed,
+    browser,
+    live,
+    provider,
+    signed_in,
+)
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
@@ -141,6 +149,29 @@ async def test_the_keyboard_shows_an_icons_words_and_escape_hides_them(
     await expect(tip).to_be_visible()
     await page.keyboard.press("Enter")  # the chat opens and takes the focus
     await expect(tip).to_be_hidden()
+
+
+async def test_on_a_touch_screen_the_row_menu_says_the_status_first(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    phone = await _phone(browser, base_url)
+    desk = await signed_in(browser, base_url)
+    for page in (phone, desk):
+        await _scripted(page)
+        await _say(page, "web:alpha", "error", "x")
+
+    menu = await _open_menu(phone, "alpha")
+    await expect(menu.locator("> :first-child")).to_have_class("words")
+    await expect(menu.locator(".words")).to_have_text("Error: x")
+    await expect(phone.locator("#tip")).to_be_hidden()
+    await phone.keyboard.press("Escape")
+    menu = await _open_menu(phone, "beta")  # idle: nothing to say
+    await expect(menu.locator(".words")).to_have_count(0)
+
+    menu = await _open_menu(desk, "alpha")  # a mouse has the tip for it
+    await expect(menu.locator(".words")).to_have_count(0)
 
 
 async def test_a_tip_goes_with_its_chat(

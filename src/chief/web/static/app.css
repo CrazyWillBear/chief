@@ -272,6 +272,7 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
   text-align:left; line-height:1.35; background:none; color:inherit;}
 #rowmenu :is(button:hover,button:focus-visible){background:var(--soft);}
 #rowmenu p{padding:.45rem .6rem; color:var(--muted);}
+#rowmenu .words{max-width:20rem; font-size:.85rem; overflow-wrap:anywhere;}
 
 #tip{margin:0; padding:.25rem .6rem; border:0; border-radius:8px; pointer-events:none;
   max-width:min(20rem,calc(100vw - 1rem)); font-size:.8rem; overflow-wrap:anywhere;

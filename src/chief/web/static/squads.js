@@ -98,7 +98,9 @@ function openRowMenu(tk, anchor){
     items.push([s.shielded ? "Unguard: you and agents can delete or clear it again"
       : "Guard: it can't be deleted, and only you can clear it", () => toggleShield(tk, s.shielded)]);
   if (!done && deletable(s) && !s.draft) items.push(["Delete chat", () => delBuf(tk)]);
-  showMenu(anchor, items);
+  /* a touch screen can't hover the row's icon for its words */
+  const touch = matchMedia("(hover: none)").matches;
+  showMenu(anchor, items, touch && !done ? statusLine(statusOf[tk]) : "");
 }
 
 /* a squad header's buttons, for a touch screen, which has no hover to show them */
@@ -106,8 +108,9 @@ const openSquadMenu = (name, anchor) => showMenu(anchor, [
   [`New session in ${name}`, () => newInSquad(name)],
   [`Delete squad ${name}`, () => deleteSquad(name)]]);
 
-/* shows the menu at a row's button, with an item for each [label, act] */
-function showMenu(anchor, entries){
+/* shows the menu at a row's button: the words, if any, then an item for each
+   [label, act] */
+function showMenu(anchor, entries, words = ""){
   const menu = el("rowmenu"), items = entries.map(([label, act]) => {
     const b = make("button", "", label); b.type = "button";
     b.onclick = () => { menu.hidePopover(); act(); };
@@ -115,6 +118,7 @@ function showMenu(anchor, entries){
   });
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
+  if (words) menu.prepend(make("p", "words", words));
   menu.showPopover();
   /* under the button with its right edge on the button's */
   const r = anchor.getBoundingClientRect();
