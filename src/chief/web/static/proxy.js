@@ -29,12 +29,13 @@ el("policy").addEventListener("beforetoggle", (e) => {
   if (e.newState === "open") loadProxy(state.current);
 });
 
-let proxySaves = 0;
+let proxySaves = 0;  /* under way */
 proxySelect.onchange = async () => {
-  const tk = state.current, save = ++proxySaves;
+  proxySaves++;
   proxySelect.selectedOptions[0].defaultSelected = true;  /* being saved */
-  const reason = await postJSON("/proxy", {thread: tk, proxy: proxySelect.value});
+  const reason = await postJSON("/proxy", {thread: state.current,
+    proxy: proxySelect.value});
   if (reason) notice(`Settings not saved: ${reason}.`, "bad");
-  /* a newer save reads for itself, and so does another chat's panel once opened */
-  if (save === proxySaves && tk === state.current) loadProxy(tk);
+  /* saves may end in any order, so only after the last is the server's choice final */
+  if (!--proxySaves) loadProxy(state.current);
 };

@@ -610,6 +610,35 @@ async def test_a_proxy_chosen_while_another_is_saving_is_kept(
     await expect(through).to_have_value("web:alpha")
 
 
+async def test_a_chats_settings_show_the_servers_proxy_when_an_older_save_ends_last(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    page = await signed_in(browser, base_url)
+    older = asyncio.Event()
+
+    async def hold_older(route: Route) -> None:
+        if json.loads(route.request.post_data or "{}").get("proxy") == "web:main":
+            await older.wait()
+        await route.continue_()
+
+    await page.route(lambda url: "/proxy" in url, hold_older)
+    await _row(page, "beta").locator(".open").click()
+    await page.locator("#policy-btn").click()
+    through = page.locator("#proxy")
+    await through.select_option("web:main")
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        await through.select_option("web:alpha")
+    # A round trip of the page's own, so what the newer save started has ended.
+    await page.evaluate("() => getJSON('/proxy?thread=web:beta')")
+    await expect(through).to_have_value("web:alpha")
+    async with page.expect_response(lambda r: r.request.method == "POST"):
+        older.set()
+    assert await _squads(app).proxies() == {"web:beta": "web:main"}
+    await expect(through).to_have_value("web:main")
+
+
 async def test_a_stored_proxy_that_is_no_longer_a_choice_is_not_shown_as_none(
     live: tuple[App, str], browser: Browser
 ) -> None:
