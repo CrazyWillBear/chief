@@ -96,7 +96,7 @@ in [docs/OPERATIONS.md](./docs/OPERATIONS.md).
 
 On Linux the prerequisites include `bubblewrap` (`bwrap`), which sandboxes
 chief's shell: no network unless you (or auto mode) approve it, no reading
-`~/.chief/secrets/` or `~/.ssh`, and no changing chief's code, packages or safety
+`~/.chief/secrets/`, `~/.ssh` or other common login folders, and no changing chief's code, packages or safety
 files (macOS has `sandbox-exec` built in). On a non-Debian distro install git, uv
 and bubblewrap yourself first
 (Arch: `pacman -S git uv bubblewrap`). Without it chief still runs, its shell

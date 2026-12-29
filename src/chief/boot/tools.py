@@ -66,7 +66,7 @@ async def build_shell(
         The blocked dirs (the file tools refuse them too), the sandbox, and
         the shell service spawning its argv.
     """
-    blocked = blocked_dirs(config.shell_blocked_paths)
+    blocked = blocked_dirs(config.shell_blocked_paths, config.shell_unblocked_paths)
     # bwrap masks only a socket that exists when the argv is built, and the
     # adapter binds it later (App.start), so leave a placeholder to mask now.
     # Absolute, because bwrap reads a relative destination from /.

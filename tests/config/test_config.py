@@ -64,6 +64,7 @@ shell:
   output_limit: 7
   sandbox: false
   blocked_paths: [~/x]
+  unblocked_paths: [~/.aws]
   network_commands: [rsync]
   network_errors: [boom]
 hooks: {timeout_seconds: 3, disabled: [foo]}
@@ -137,6 +138,7 @@ EVERY_FIELD = {
     "shell_output_limit": 7,
     "shell_sandbox": False,
     "shell_blocked_paths": ("~/x",),
+    "shell_unblocked_paths": ("~/.aws",),
     "shell_network_commands": ("rsync",),
     "shell_network_errors": ("boom",),
     "hooks_timeout_seconds": 3.0,

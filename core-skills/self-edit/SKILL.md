@@ -26,7 +26,8 @@ Never edit it. If something needs a change to core, tell the owner what and why.
 ## Making a change
 
 - `read_file` (read-only, no approval): look before you leap. It reaches the
-  whole filesystem except `secrets/` and the owner's `shell.blocked_paths`,
+  whole filesystem except `secrets/`, the built-in login folders (`~/.ssh`,
+  `~/.aws`, …) and the owner's `shell.blocked_paths`,
   which it refuses (as does `edit_file`). Search with `grep`/`rg` in the
   `shell`. **Always read a file before you change it.**
 - `write_file` (whole-file) and `edit_file` (targeted string replace): make the
