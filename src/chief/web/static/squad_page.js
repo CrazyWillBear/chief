@@ -30,7 +30,7 @@ function openPage(name){
 /* empties every section and locks the controls, so nothing of the last squad can show
    on, or be saved to, the next one */
 function clearPage(){
-  for (const id of ["sp-members", "sp-columns", "sp-posts"])
+  for (const id of ["sp-members", "sp-columns", "sp-posts", "sp-cards", "sp-paused"])
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
@@ -116,7 +116,7 @@ function paintPage(view){
   const numbers = view.tasks.map((t) => t.number);
   if (sectionChanged("head",
     [view.name, view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
-  if (sectionChanged("waiting", [view.paused, view.cards])) paintWaiting(view);
+  paintWaiting(view);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
   const names = view.members.map((m) => m.name);
@@ -160,23 +160,35 @@ function memberRow(m){
 }
 
 /* what waits on the owner, first on the page: the pairs the loop guard paused, and the
-   cards that wait on an answer, each answered in its own chat. Hidden when nothing waits */
+   cards that wait on an answer. Hidden when nothing waits */
 function paintWaiting({paused, cards}){
   el("sp-waiting").hidden = !paused.length && !cards.length;
-  paintPaused(paused);
-  paintCards(cards);
+  if (sectionChanged("paused", paused)) paintPaused(paused);
+  if (sectionChanged("cards", cards)) paintCards(cards);
 }
 
-/* each card is the chat's own card, answered here; "Open" goes to the chat it shows in */
+/* each card is the chat's own card, answered here; "Open" goes to the chat it shows in.
+   A card still listed keeps its element, so a note typed on it survives a new card */
 function paintCards(cards){
-  el("sp-cards").hidden = !cards.length;
-  setItems(el("sp-cards"), cards.map((frame) => {
-    const li = make("li"), open = make("button", "link", "Open " + threadTitle(frame.thread));
-    open.type = "button"; open.onclick = () => switchTo(frame.thread);
-    li.append(approvalCard(frame), open);
-    return li;
-  }));
-  el("sp-cards").querySelectorAll(".approval").forEach(fitCard);
+  const box = el("sp-cards");
+  box.hidden = !cards.length;
+  for (const li of [...box.children]){
+    const frame = cards.find((c) => String(c.id) === li.dataset.id);
+    if (!frame || JSON.stringify(frame) !== li.dataset.sig) li.remove();
+  }
+  for (const frame of cards){
+    if (box.querySelector(`[data-id="${frame.id}"]`)) continue;
+    const li = cardRow(frame); box.append(li);
+    fitCard(li.querySelector(".approval"));
+  }
+}
+
+function cardRow(frame){
+  const li = make("li"), open = make("button", "link", "Open " + threadTitle(frame.thread));
+  li.dataset.id = frame.id; li.dataset.sig = JSON.stringify(frame);
+  open.type = "button"; open.onclick = () => switchTo(frame.thread);
+  li.append(approvalCard(frame), open);
+  return li;
 }
 
 /* each pair of this squad's sessions that the loop guard paused, with its resume */

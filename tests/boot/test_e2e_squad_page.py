@@ -6,9 +6,11 @@ stubbed. Opt-in: marked ``browser`` like the other squad tests.
 from pathlib import Path
 
 import pytest
-from playwright.async_api import Browser, Page, expect
+from playwright.async_api import Browser, Page, Route, expect
 
+from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.persistence.tasks import SquadTask
 from tests.boot.test_e2e_squads import (
     _crew,
     _row,
@@ -218,5 +220,107 @@ async def test_nothing_on_the_page_runs_past_the_edge_at_320px(
     await _open_crew(page)
     await expect(page.locator("#sp-cards")).to_contain_text("probe.txt")
 
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert await page.evaluate(SPILLING) == []
+
+
+async def test_a_second_card_arriving_live_keeps_a_note_being_typed(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
+) -> None:
+    app, base_url = live
+    page = await _card_on_beta(
+        app, provider, browser, base_url, path=str(tmp_path / "first.txt")
+    )
+    await _open_crew(page)
+    note = page.locator("#sp-cards .approval").first.locator(".reason")
+    await note.fill("half a thought")
+    await note.focus()
+    provider.route(
+        "PING-SECOND",
+        [
+            tool_turn(
+                "write_file", {"path": str(tmp_path / "second.txt"), "content": "hi"}
+            ),
+            text_turn("asked"),
+            text_turn("done"),
+        ],
+    )
+    provider.route("Your role:", [text_turn("ok")] * 10)
+
+    # A member's chat takes no typed messages, so its turn is started directly.
+    await app.dispatcher.handle(Message("web", SYSTEM, "web:alpha", "PING-SECOND"))
+
+    await expect(page.locator("#sp-cards .approval")).to_have_count(2)
+    await expect(note).to_have_value("half a thought")
+    await expect(note).to_be_focused()
+
+
+async def test_a_card_already_answered_leaves_the_page_with_no_open_link(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider, tmp_path: Path
+) -> None:
+    app, base_url = live
+    page = await _card_on_beta(
+        app, provider, browser, base_url, path=str(tmp_path / "probe.txt")
+    )
+    await _open_crew(page)
+
+    async def answered_before(route: Route) -> None:
+        await route.fetch()  # the card settles on the server...
+        await route.fulfill(status=409, body="no pending card")  # ...then refuses
+
+    await page.route("**/approve", answered_before)
+    await (
+        page.locator("#sp-cards")
+        .get_by_role("button", name="Allow", exact=True)
+        .click()
+    )
+
+    await expect(page.locator("#sp-cards")).to_be_hidden()
+    await expect(page.locator("#sp-cards").get_by_role("button")).to_have_count(0)
+
+
+async def test_only_the_task_columns_that_hold_a_task_show_in_one_row(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    await _squads(app).tasks.save(
+        crew.id,
+        [SquadTask(1, "Draft", status="todo"), SquadTask(2, "Ship", status="done")],
+    )
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+
+    await expect(page.locator("#sp-columns .col h4")).to_have_text(["To do", "Done"])
+    tops = await page.locator("#sp-columns .col").evaluate_all(
+        "(cols) => cols.map((c) => c.getBoundingClientRect().top)"
+    )
+    assert tops[0] == tops[1]
+    bar = (
+        await page.locator("#squadpage .sp-bar").filter(has_text="Tasks").bounding_box()
+    )
+    columns = await page.locator("#sp-columns").bounding_box()
+    assert bar and columns
+    assert columns["y"] - (bar["y"] + bar["height"]) >= 8
+
+
+async def test_the_phone_shows_no_empty_task_column(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    await _squads(app).tasks.save(
+        crew.id,
+        [SquadTask(1, "Draft", status="todo"), SquadTask(2, "Ship", status="done")],
+    )
+    page = await signed_in(browser, base_url, width=390)
+    await page.locator("#menu").click()
+    await _open_crew(page)
+
+    await expect(page.locator("#sp-columns .col h4")).to_have_text(["To do", "Done"])
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert await page.evaluate(SPILLING) == []

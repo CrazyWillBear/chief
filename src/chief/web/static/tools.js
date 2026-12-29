@@ -1,7 +1,6 @@
 
-/* approval card: mirrors a tool call's card to this page — the buttons answer
-   it by number; typed text never does */
-/* one card, built the same wherever it shows (the chat or the squad page) */
+/* approval card, built the same wherever it shows (the chat or the squad page): its
+   buttons answer it by number; typed text never does */
 function approvalCard(frame){
   const id = frame.id, card = make("div", "approval"), parts = cardParts(frame);
   const detail = make("div", "detail"); detail.append(argList(parts.detail));
@@ -43,7 +42,9 @@ async function answerCard(card, body){
   const failed = await postJSON("/approve", body);
   if (!failed) return;                      /* approval_resolved removes the card */
   if (failed === "no pending card"){
-    card.remove(); notice("That request was already answered or has expired."); return;
+    card.remove(); notice("That request was already answered or has expired.");
+    if (state.page) refreshPage();  /* the page's own row goes with the card */
+    return;
   }
   btns.forEach((b) => { b.disabled = false; });
   notice(`Answer not sent: ${failed}.`, "bad");

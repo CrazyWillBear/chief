@@ -93,6 +93,13 @@ def test_once_only_card_says_always_counts_once() -> None:
     )
 
 
+def test_a_web_card_with_no_always_says_it_can_be_allowed_once_only() -> None:
+    call = ToolCall(id="1", name="gray", arguments={})
+    once = "This can only be allowed once at a time."
+    assert card_question(call, 2, once_only=True).parts["note"] == once
+    assert card_question(call, 2, no_scope=True).parts["note"] == once
+
+
 def test_core_approved_tools_need_no_list_entry() -> None:
     # The two login tools only ever hand the owner a link or take back what the
     # owner pasted, a withdrawal only cancels chief's own request, and rollback

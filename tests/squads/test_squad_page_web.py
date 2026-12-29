@@ -6,8 +6,11 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from chief.adapters.base import SYSTEM, Message
+from chief.approval_tools import CardOutcomes
+from chief.approvals import Card
 from chief.budget import Budget
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SquadPostRow
@@ -95,7 +98,7 @@ async def test_the_page_gives_each_session_the_status_the_sidebar_shows(
         assert {thread: listed[thread] for thread in said} == said
 
 
-async def test_a_card_waiting_on_the_owner_comes_as_its_chat_frame(
+async def test_a_card_the_owner_is_asked_comes_as_its_chat_frame(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([])
@@ -111,6 +114,44 @@ async def test_a_card_waiting_on_the_owner_comes_as_its_chat_frame(
         assert card["type"] == "approval"
         assert card["thread"] == "web:lead"
         assert card["tool"] == "write_file"
+
+
+async def test_a_held_call_is_not_on_the_page_until_its_leader_passes_it_on(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        broker = app.dispatcher._approvals
+        assert broker is not None
+
+        async def held(card: Card) -> None:
+            card.notice = "a risk check stopped the call"  # the leader hears of it
+
+        card = await broker.park("web:a", lambda n: f"approve #{n}", held)
+        assert card.held and (await page_of(client))["cards"] == []
+
+        await broker.release(card)  # what the leader's escalation does
+        assert [frame["id"] for frame in (await page_of(client))["cards"]] == [card.id]
+
+
+async def test_an_allowed_card_leaves_the_page_while_its_call_still_runs(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The call's outcome is not reported yet: its card is parked until it is.
+    monkeypatch.setattr(CardOutcomes, "settled", lambda self, card_id: None)
+    provider = FakeProvider([])
+    write = tool_turn("write_file", {"path": str(tmp_path / "x"), "content": "hi"})
+    provider.route("PING", [write, text_turn("asked"), text_turn("done")])
+    provider.route("Your role:", [text_turn("ok")] * 10)
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        await made_squad(client)
+        await app.dispatcher.handle(Message("web", SYSTEM, "web:a", "PING"))
+        await wakes_done(app)
+        assert len((await page_of(client))["cards"]) == 1
+
+        assert app.dispatcher._approvals is not None
+        app.dispatcher._approvals.answer(1, "yes")
+        assert (await page_of(client))["cards"] == []
 
 
 async def test_the_page_reads_the_newest_posts_and_clamps_how_many(

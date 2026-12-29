@@ -240,7 +240,7 @@ async def test_core_rules_win_over_every_score(
         assert "never list" in box.told()
         for text in ("floor", "always ask"):
             [card] = await box.say(text)
-            assert "owner-only" in card["note"]
+            assert card["note"] == "This can only be allowed once at a time."
         assert box.outcomes() == [
             "list:never",
             "floor+card:pending",

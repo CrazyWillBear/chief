@@ -30,6 +30,8 @@ DENIED_SUFFIX = " — denied by the gate"
 
 ONCE_ONLY_NOTE = 'owner-only: "always" (❤️) counts as once and saves no rule'
 NO_SCOPE_NOTE = '"always" counts as once: the scope hook gave no value'
+# The web card has no Always button for these, so it says only what it can do.
+ONCE_WEB_NOTE = "This can only be allowed once at a time."
 
 # How the result of a call starts when a card stopped it: it waits on the owner, is
 # held for a squad's leader, or was not approved. Made again, it raises another card.
@@ -133,7 +135,7 @@ def card_question(
     saves: str | None = None,
     no_scope: bool = False,
     reason: str = "",
-) -> str:
+) -> CallQuestion:
     """Build the text of the gate's approval card.
 
     Args:
@@ -151,8 +153,9 @@ def card_question(
     number = "" if card_id is None else f" (#{card_id})"
     note = ""
     if once_only or no_scope:
-        note = ONCE_ONLY_NOTE if once_only else NO_SCOPE_NOTE
-        answers = f"{numbered_answers(card_id, (YES, NO))} ({note})"
+        reason_text = ONCE_ONLY_NOTE if once_only else NO_SCOPE_NOTE
+        answers = f"{numbered_answers(card_id, (YES, NO))} ({reason_text})"
+        note = ONCE_WEB_NOTE
     else:
         narrower = saves is not None and saves != call.name
         always = ("always", f" (saves {saves!r})") if narrower else ALWAYS

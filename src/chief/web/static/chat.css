@@ -143,8 +143,8 @@ details[open]::details-content{height:auto; opacity:1;}
 .sp-role{color:var(--muted);}
 #sp-finished{margin-top:.6rem;}
 #sp-finished summary{cursor:pointer; color:var(--muted);}
-#sp-columns{display:grid; grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));
-  gap:1rem; align-items:start;}
+#sp-columns{margin-top:.75rem; display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(12rem,1fr)); gap:1rem; align-items:start;}
 .col h4{font-size:.8rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em;
   margin:0 0 .5rem;}
 .task{border:2px solid var(--soft); border-radius:12px; padding:.5rem .7rem;}

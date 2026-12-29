@@ -262,6 +262,13 @@ def build_squads(
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
 
+    routes = [
+        *build_squad_routes(service, model_aliases, approvals, carded_less),
+        *build_squad_page_routes(
+            service, board, tasks, stops, core.manager, statuses, router, approvals
+        ),
+    ]
+
     async def tidy(thread_key: str) -> None:
         pool.cancel_children(thread_key)
         await core.cron.delete_waking(thread_key)
@@ -274,12 +281,6 @@ def build_squads(
         return [cards[number] for number in sorted(cards)]
 
     unread = core.manager.has_unread_mail
-    routes = [
-        *build_squad_routes(service, model_aliases, approvals, carded_less),
-        *build_squad_page_routes(
-            service, board, tasks, stops, core.manager, statuses, router, open_cards
-        ),
-    ]
     finishing = Finishing(service, squads, router, open_cards, unread, tidy)
     register_finish_tool(core.registry, finishing)
     stall = StallReminder(
