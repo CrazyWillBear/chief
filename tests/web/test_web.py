@@ -1125,10 +1125,10 @@ async def test_policy_panel_and_route_wired_into_the_page(web: WebParts) -> None
     assert "/policy" in js and "loadPolicy" in js and "savePolicy" in js
 
 
-def test_sidebar_cannot_be_stretched_by_a_long_snippet() -> None:
-    # A flex item defaults to min-width:auto, so one long nowrap snippet (a
-    # tool call's args) widened the sidebar to thousands of px instead of
-    # ellipsizing. min-width:0 pins it to its flex-basis.
+def test_sidebar_cannot_be_stretched_by_a_long_name() -> None:
+    # A flex item defaults to min-width:auto, so one long nowrap name widened
+    # the sidebar to thousands of px instead of ellipsizing. min-width:0 pins it to
+    # its flex-basis.
     rule = STYLES.split("#buffers{", 1)[1].split("}", 1)[0]
     assert "min-width:0" in rule.replace(" ", "")
 

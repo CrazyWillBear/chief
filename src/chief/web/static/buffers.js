@@ -1,11 +1,14 @@
 
 const CHANNEL_NAMES = {imessage: "iMessage", cli: "Terminal"};
-const PIN_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
-  'd="M7 3h6l-.5 5 2.5 3v1.5H5V11l2.5-3zM10 12.5V18"/></svg>';
-const MORE_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" ' +
-  'r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>';
-const PLUS_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path ' +
-  'd="M10 4v12M4 10h12"/></svg>';
+const svgIcon = (shapes) =>
+  `<svg viewBox="0 0 20 20" aria-hidden="true">${shapes}</svg>`;
+const PIN_ICON =
+  svgIcon('<path d="M7 3h6l-.5 5 2.5 3v1.5H5V11l2.5-3zM10 12.5V18"/>');
+const MORE_ICON = svgIcon('<circle cx="4" cy="10" r="1.6"/>' +
+  '<circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/>');
+const PLUS_ICON = svgIcon('<path d="M10 4v12M4 10h12"/>');
+const BUBBLE_ICON = svgIcon('<path d="M4 4h12v9H9l-4 3.5V13H4z"/>');
+const TERMINAL_ICON = svgIcon('<path d="M4 6l4 4-4 4M10 14h6"/>');
 
 /* rows are kept and updated in place: a replaced or moved one would lose its
    focus and cut its ripple off */
@@ -13,9 +16,12 @@ const rowOf = {};   /* thread -> its <li> */
 const headOf = {};  /* squad name -> its header <li> */
 const doneOf = {};  /* finished thread -> its <li> */
 
-function chatRow(thread){
+function chatRow({thread, channel}){
   const li = make("li"), open = make("button", "box open"); open.type = "button";
-  open.append(span("name"), span("when"), span("snippet"), span("sr"));
+  const chan = span("chan");  /* .sr says it in words */
+  if (channel !== "web")
+    chan.innerHTML = channel === "cli" ? TERMINAL_ICON : BUBBLE_ICON;
+  open.append(chan, span("name"), span("when"), span("sr"));
   open.onclick = () => switchTo(li.dataset.thread);
   const x = make("button", "kill", "\u00d7"); x.type = "button";
   x.onclick = () => delBuf(li.dataset.thread);
@@ -54,21 +60,21 @@ function squadHead(li, squad){
 }
 
 function renderRow(s, squad){
-  const li = rowOf[s.thread] ||= chatRow(s.thread), [open, acts] = li.children;
+  const li = rowOf[s.thread] ||= chatRow(s), [open, acts] = li.children;
   const [x, pin, more] = acts.children;
   const title = threadTitle(s.thread), here = s.thread === state.current && !state.page;
-  const snip = snippets[s.thread], isNew = unread.has(s.thread);
+  const isNew = unread.has(s.thread);
   const member = !!squad && squad.leader !== s.thread;
   const role = squad ? (member ? "Squad member" : "Squad leader") : "";
   const channel = s.channel === "web" ? "" : CHANNEL_NAMES[s.channel] || s.channel;
-  const sub = [channel, snip && plainSnippet(snip)].filter(Boolean).join(": ");
   li.classList.toggle("unread", isNew); markOpen(open, here);
   li.classList.toggle("shielded", !!s.shielded);
   li.classList.toggle("member", member); li.draggable = !s.draft;
   open.title = s.channel === "web" ? title : s.thread;
-  [title, s.draft ? "" : ago(s.last, Date.now()), sub,
-    [isNew ? "New messages" : "", role, s.shielded ? "Guarded" : ""].filter(Boolean).join(". ")]
-    .forEach((text, i) => { open.children[i].textContent = text; });
+  [title, s.draft ? "" : ago(s.last, Date.now()),
+    [channel, isNew ? "New messages" : "", role, s.shielded ? "Guarded" : ""]
+      .filter(Boolean).join(". ")]
+    .forEach((text, i) => { open.children[i + 1].textContent = text; });
   x.hidden = !deletable(s) || !!s.draft; x.title = "Delete " + title;
   x.setAttribute("aria-label", x.title);
   /* a squad's members are not pinned on their own: their own pin waits for them */

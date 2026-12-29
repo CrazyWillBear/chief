@@ -6,7 +6,6 @@ const state = {current: null, sessions: [], squads: [], models: [], finished: []
   page: null, pageKey: null,  /* the squad whose page is open in place of the chat */
   matches: [], sel: -1};
 const unread = new Set();
-const snippets = {};  /* thread -> last reply preview, shown in the sidebar */
 
 /* a group has no core send path (imsg only) — the one view-only case */
 const isGroup = (s) => !!s && s.channel === "imessage" && GROUP_RE.test(s.thread);

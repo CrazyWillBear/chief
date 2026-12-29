@@ -75,7 +75,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #main{display:flex; height:100dvh;}
 /* ---- sidebar ---- */
 #buffers{flex:0 0 18rem; display:flex; flex-direction:column; min-height:0;
-  min-width:0; /* else a long nowrap snippet stretches it past 18rem */
+  min-width:0; /* else a long nowrap name stretches it past 18rem */
   background:var(--page); padding:1.1rem 0 1rem 1.1rem;
   transition:background-color .6s ease;}
 #buffers .wordmark{padding:0 .2rem .8rem;}
@@ -86,12 +86,16 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
   margin:-4px; padding:4px;}
 #buflist li{position:relative; margin-bottom:.15rem;}
 #buffers li .open::after{border-color:transparent;}
-.open{display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:.5rem;
+/* a chat's one line: the name gives way to whatever else is on it */
+.open{display:flex; flex-wrap:wrap; column-gap:.5rem;
   align-items:baseline; width:100%; text-align:left; padding:.55rem .9rem; line-height:1.4;}
 .name,.snippet{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .when,.snippet{font-size:.8rem; color:var(--muted);}
-.snippet{grid-column:1/-1;}
-.snippet:empty{display:none;}
+.name{flex:1 1 0; min-width:0;}
+.snippet{flex:0 0 100%;}  /* a finished chat's squad, on its own line */
+.chan{align-self:center;}
+.chan:empty{display:none;}
+.chan svg{width:1rem; height:1rem;}
 .unread .name{font-weight:700;}
 /* a guarded chat's shield, in the text's own colour */
 .shielded .name::before{content:""; display:inline-block; width:.8em; height:.9em;

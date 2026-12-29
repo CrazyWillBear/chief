@@ -24,11 +24,6 @@ def test_every_unguarded_chat_but_main_offers_delete_matching_the_server() -> No
     assert not call('deletable({thread: "web:a", channel: "web", shielded: true})')
 
 
-def test_a_sidebar_snippet_drops_markdown_marks_and_line_breaks() -> None:
-    text = "## Done\\n\\n**Disk** is `fine` \\u2014 [see](http://x)\\n- a"
-    assert call(f'plainSnippet("{text}")') == "Done Disk is fine — see a"
-
-
 def test_a_new_chat_is_named_by_its_first_message() -> None:
     assert call('chatKey("Plan the\\n trip?", [])') == "web:Plan the trip"
     assert call('chatKey("Plan the trip", ["web:plan the trip"])') == (

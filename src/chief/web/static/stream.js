@@ -65,9 +65,8 @@ function keepUnstored(tk, rows){
   finals = [];
 }
 
-function bumpThread(thread, preview){
+function bumpThread(thread){
   rowChanges++;
-  if (preview != null) snippets[thread] = preview;
   const i = state.sessions.findIndex((s) => s.thread === thread);
   if (i < 0){ loadSessions(); return; }            /* unknown thread: refetch */
   const [s] = state.sessions.splice(i, 1);
@@ -170,7 +169,7 @@ function onFrame(f){
   if (f.type === "squads"){ loadSessions(); refreshPage(); return; }
   /* a member's card or task changed, or it began a turn: the open squad page re-reads */
   if (f.type === "activity"){ refreshPage(f.thread); return; }
-  if (f.type === "tick"){ bumpThread(f.thread, f.preview); refreshPage(f.thread); }
+  if (f.type === "tick"){ bumpThread(f.thread); refreshPage(f.thread); }
   if (f.type === "pin"){ showPin(f.thread, f.pinned); return; }
   if (f.thread !== state.current) return;
   /* cards are never in history, so they don't wait for it */
