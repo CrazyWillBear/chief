@@ -45,6 +45,9 @@ description: Reads things and summarizes.
 # The subagent's call after its parent answered "2024" (as json.dumps shows the
 # header's newline), so a test can hold that call until the parent is idle.
 ANSWERED = r"from session cli:a]\n2024"
+# The subagent's call after it asked its parent, whose own calls never hold these
+# arguments.
+ASKED = json.dumps(json.dumps({"text": "which year?"}))[1:-1]
 
 
 @pytest.fixture(autouse=True)
@@ -314,13 +317,12 @@ async def test_an_idle_subagent_is_killed_and_the_parent_told(
 ) -> None:
     provider = FakeProvider([])
     go = asyncio.Event()
+    # Pins the idling to after the parent's turn on the question: a kill notice
+    # that arrives during it joins that turn, and no third one comes.
+    answered = asyncio.Event()
+    provider.route(ASKED, [text_turn("halfway there")], hold=answered)
     provider.route(
-        SUB_PROMPT,
-        [
-            tool_turn("send_msg", {"text": "which year?"}),
-            text_turn("halfway there"),
-        ],
-        hold=go,
+        SUB_PROMPT, [tool_turn("send_msg", {"text": "which year?"})], hold=go
     )
     provider.route("killed: idle", [text_turn("it timed out")])
     provider.route("which year?", [text_turn("not answering")])
@@ -329,6 +331,8 @@ async def test_an_idle_subagent_is_killed_and_the_parent_told(
         pool(app).idle_timeout = 0.05
         await app.dispatcher.handle(owner("cli", "cli:a", "IDLE-FLOW"))
         go.set()
+        await ticks.wait("cli:a", 2)
+        answered.set()
         await ticks.wait("cli:a", 3)
         notice = (await user_texts(app, "cli:a"))[-1]
         assert "killed: idle" in notice
