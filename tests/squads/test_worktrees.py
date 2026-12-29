@@ -180,9 +180,11 @@ async def test_the_prompt_says_a_deleted_worktree_is_gone(site: Box) -> None:
         folder = await site.folder(f"web:{name}")
         shutil.rmtree(folder)
         block = " ".join((await site.squads.block(f"web:{name}")).split())
-        assert f"Your worktree {folder} is gone from disk" in block
+        assert (
+            f"Your worktree {folder} is gone from disk; do not work in the repo "
+            "itself. " + ("Ask your leader to set" if name == "a" else "Set")
+        ) in block
         assert "start there" not in block and "Commit your work" not in block
-        assert ("ask your leader" in block) == (name == "a")
     assert "start there" in await site.squads.block("web:b")
 
 

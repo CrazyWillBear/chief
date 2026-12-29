@@ -124,11 +124,14 @@ def _work_lines(squad: Squad, thread_key: str) -> list[str]:
         lines.append("Your git worktree: none; do not work in the repo itself.")
     elif worktree_folder(made) is None:
         fix = (
-            "set the squad's repo again with squad action=repo path=..."
+            "Set the squad's repo again with squad action=repo path=..."
             if leads
-            else "ask your leader to set the squad's repo again."
+            else "Ask your leader to set the squad's repo again."
         )
-        lines.append(f"Your worktree {made.path} is gone from disk; {fix}")
+        lines.append(
+            f"Your worktree {made.path} is gone from disk; do not work in the repo "
+            f"itself. {fix}"
+        )
     elif leads:
         lines.append(
             f"Your git worktree: {made.path} (branch {made.branch}). Your shell does "
