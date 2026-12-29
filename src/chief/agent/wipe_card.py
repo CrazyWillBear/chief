@@ -30,6 +30,10 @@ def session_wipe_rule(manager: SessionManager) -> WipeRule:
             return None
         if await manager.shielded(thread_key):
             return None  # the wipe is refused outright; there is nothing to card
+        if await manager.squads.reach_problem(
+            context.thread_key, thread_key, wipes=True
+        ):
+            return None  # the squad rules refuse it; nothing to card
         if await manager.made_unasked(thread_key, context.thread_key):
             return None
         return WIPE_RULE
