@@ -999,11 +999,12 @@ Each squad has one group chat, which every one of its sessions reads.
 - **Who wakes.** Each `@name` in the text (`squads/mentions.py`), whoever wrote it.
   `@everyone` and `@all` both name the whole squad, for any author. `@owner` is a name
   too, offered to sessions only, and wakes nobody: the owner reads every post. All three
-  win over a session called that. A post of the owner's that names no session wakes the
-  leader, so someone always answers; a session's wakes nobody. An unknown name or a post
-  over `POST_CHARS` (8,000) is refused with the reason, and nothing is stored. The reply
-  says who will answer in a turn of their own, or, when nobody was woken, that the post
-  is the answer and the turn can end.
+  win over a session called that; a new session or squad can't take one of these names,
+  or `the owner` (`clean_name`, `squads/text.py`). A post of the owner's that names no
+  session wakes the leader, so someone always answers; a session's wakes nobody. An
+  unknown name or a post over `POST_CHARS` (8,000) is refused with the reason, and
+  nothing is stored. The reply says who will answer in a turn of their own, or, when
+  nobody was woken, that the post is the answer and the turn can end.
 - **How many.** One turn makes at most `TURN_POSTS` (3) posts, and never the same text
   twice; `group_chat` refuses the rest, counted from the turn's own transcript. Both
   start over at each message of the owner's that the turn reads as theirs (typed, or a

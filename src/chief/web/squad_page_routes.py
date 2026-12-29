@@ -195,6 +195,7 @@ def _post(row: SquadPostRow) -> dict[str, Any]:
     return {
         "id": row.key,
         "author": short_name(row.author) if row.author else "the owner",
+        "owner": row.author is None,  # a session may be called "the owner" too
         "at": row.created_at,
         "text": body_of(row.text, untrusted=row.label == SYSTEM),
     }

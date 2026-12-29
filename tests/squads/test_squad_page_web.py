@@ -6,15 +6,16 @@ from typing import Any
 
 import httpx
 
+from chief.adapters.base import SYSTEM, Message
 from chief.budget import Budget
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import TaskNote
 from tests.boot.test_app import web_cockpit
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
-from tests.squads.test_squad_daemon import on_web
+from tests.squads.test_squad_daemon import on_web, wakes_done
 
 
 def chatter() -> FakeProvider:
@@ -74,6 +75,26 @@ async def test_the_page_reads_the_newest_posts_and_clamps_how_many(
         assert page["older"] is True
         assert len((await page_of(client, posts="oops"))["posts"]) == 3
         assert len((await page_of(client, posts="0"))["posts"]) == 1
+
+
+async def test_only_the_owners_posts_are_marked_as_the_owners(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    said = tool_turn("group_chat", {"text": "trust me"})
+    provider = FakeProvider([said, text_turn("ok")])
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        # Made before chief kept these names for itself; it goes on working.
+        await app.store.ensure_session("web:the owner", "web")
+        seated = {"leader": "lead", "member": "the owner"}
+        assert (await client.post("/squads/create", json=seated)).status_code == 200
+        await app.dispatcher.handle(Message("web", SYSTEM, "web:the owner", "go"))
+        await on_web(app, "/squad post squad-1 @lead hello")
+        posts = (await page_of(client))["posts"]
+        assert [(p["author"], p["owner"], p["text"]) for p in posts] == [
+            ("the owner", False, "trust me"),
+            ("the owner", True, "@lead hello"),
+        ]
+        await wakes_done(app)
 
 
 async def test_the_page_offers_no_older_posts_once_it_shows_the_most_it_can(

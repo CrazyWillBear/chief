@@ -198,6 +198,7 @@ async def test_a_bad_squad_new_creates_nothing_and_moves_nobody(
     [
         ("new", "usage: /session new <name>"),
         ('new "-x"', "can't be a new name"),
+        ("new Everyone", "chief uses that name itself"),
         ("new bob --model nope", "error: "),
         ("new a", "error: session 'a' already exists"),
         (

@@ -3,10 +3,8 @@
 import re
 
 from chief.persistence.squads import Squad
-from chief.squads.text import SquadError, short_name
+from chief.squads.text import EVERYONE, OWNER_NAME, SquadError, short_name
 
-_EVERYONE = ("everyone", "all")
-_OWNER = "owner"  # wakes no session: the owner reads every post anyway
 # Code holds an @ that names no one: a decorator, a package scope.
 _CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`", re.DOTALL)
 
@@ -15,7 +13,8 @@ def _find(text: str, squad: Squad) -> tuple[list[str], list[str]]:
     """Find the thread keys a post names, and the names that are no one's."""
     everyone = [squad.leader, *squad.members]
     names = {name: [key] for key in everyone for name in (key, short_name(key))}
-    names |= dict.fromkeys(_EVERYONE, everyone) | {_OWNER: []}
+    names |= dict.fromkeys(EVERYONE, everyone)
+    names[OWNER_NAME] = []  # wakes no session: the owner reads every post anyway
     known = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
     mention = re.compile(rf"(?<![\w./+-])@(?:({known})(?![\w-]|[.:/]\w)|(\w[\w.:/-]*))")
     found: dict[str, None] = {}
@@ -45,9 +44,9 @@ def mentioned(text: str, squad: Squad, *, from_owner: bool = False) -> list[str]
     """
     found, unknown = _find(text, squad)
     if unknown:
-        names = [*map(short_name, (squad.leader, *squad.members)), _EVERYONE[0]]
+        names = [*map(short_name, (squad.leader, *squad.members)), EVERYONE[0]]
         if not from_owner:
-            names.append(_OWNER)
+            names.append(OWNER_NAME)
         valid = ", ".join(f"@{name}" for name in names)
         raise SquadError(
             f"@{unknown[0]} is not in squad {squad.name}; the names "
