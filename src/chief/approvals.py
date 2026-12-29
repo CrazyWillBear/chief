@@ -3,7 +3,8 @@
 A card is either parked (:meth:`ApprovalBroker.park`: the caller carries on and
 awaits ``card.future`` later; it expires after 48h and can be withdrawn) or
 asked (:meth:`ApprovalBroker.ask`: the caller blocks and a timeout denies).
-Cards live in memory only.
+Cards live in memory, and are also recorded in the :class:`CardLedger` given to
+the broker, so a restart numbers on and can tell what was left open.
 
 A held card (``Card.held``) is one the owner has not been asked yet: it takes no
 answer until :meth:`ApprovalBroker.release`, but expires and is withdrawn as usual.
