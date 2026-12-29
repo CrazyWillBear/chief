@@ -434,6 +434,10 @@ class SessionManager:
         """
         self._on_activity = callback
 
+    def busy_threads(self) -> frozenset[str]:
+        """Return the keys of the live sessions holding their turn lock now."""
+        return frozenset(key for key, s in self._sessions.items() if s.busy)
+
     def set_on_busy(self, callback: Callable[[str], None]) -> None:
         """Set the callback run when a session takes or lets go of its turn lock.
 

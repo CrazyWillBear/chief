@@ -30,3 +30,15 @@ async def test_a_compaction_announces_taking_and_leaving_the_lock(
     session = await manager.get_or_create("cli:t", "cli")
     await session.compact()
     assert seen == ["cli:t", "cli:t"]
+
+
+async def test_busy_threads_lists_the_chats_holding_their_lock(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    session = await manager.get_or_create("cli:t", "cli")
+    assert manager.busy_threads() == frozenset()
+    await session.lock.acquire()
+    assert manager.busy_threads() == frozenset({"cli:t"})
+    session.lock.release()
+    assert manager.busy_threads() == frozenset()
