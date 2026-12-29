@@ -6,9 +6,10 @@ daemon. Only the LLM is stubbed. Opt-in: marked ``browser`` like the cockpit tes
 import re
 
 import pytest
-from playwright.async_api import Browser, Page, expect
+from playwright.async_api import Browser, Locator, Page, expect
 
 from chief.boot.app import App
+from tests.boot.browser import login
 from tests.boot.test_e2e_squads import (
     _crew,
     _open_menu,
@@ -20,13 +21,14 @@ from tests.boot.test_e2e_squads import (
     provider,
     signed_in,
 )
-from tests.fakes import FakeProvider, text_turn
+from tests.fakes import FakeProvider, text_turn, tool_turn
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
 pytestmark = [pytest.mark.browser, pytest.mark.timeout(120)]
 
 PEER = "+15551234567"
+CREW = {"squad": "crew"}
 SHIELDED = re.compile(r"\bshielded\b")
 UNREAD = re.compile(r"\bunread\b")
 
@@ -176,3 +178,131 @@ async def test_a_squads_buttons_show_on_hover_or_focus_and_lean_to_the_cursor(
     assert await buttons.evaluate_all(
         "(all) => all.every((b) => b.classList.contains('magnet'))"
     )
+
+
+async def _fold(page: Page) -> Locator:
+    """Fold the squad crew; its header."""
+    header = _squad(page, "crew")
+    await header.locator(".fold").click()
+    await expect(header.locator(".fold")).to_have_attribute("aria-expanded", "false")
+    await expect(page.locator("#buflist li[data-thread]")).to_have_count(1)
+    return header
+
+
+async def test_a_folded_squad_stays_folded_after_a_reload(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    fold = _squad(page, "crew").get_by_role("button", name="Chats in crew")
+    rows = page.locator("#buflist li[data-thread]")
+    await expect(rows).to_have_count(3)
+    await expect(fold).to_have_attribute("aria-expanded", "true")
+    await _fold(page)
+
+    await page.reload()
+    await expect(fold).to_have_attribute("aria-expanded", "false")
+    await expect(rows).to_have_count(1)
+    await fold.click()
+    await expect(rows).to_have_count(3)
+    await page.reload()
+    await expect(fold).to_have_attribute("aria-expanded", "true")
+    await expect(rows).to_have_count(3)
+
+
+async def test_a_folded_squad_shows_news_and_that_it_is_stopped(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:main")
+    await _crew(app)
+    provider.route("PING", [text_turn("ok")])
+    page = await signed_in(browser, base_url)
+    await _row(page, "Main").locator(".open").click()
+    await _settled(page)
+    header = await _fold(page)
+    dot, stopped = header.locator(".dot"), header.locator(".squad-stopped")
+    await expect(dot).to_be_hidden()
+
+    await _reply_in(page, base_url, "web:beta", "PING")
+    await expect(dot).to_be_visible()
+    await expect(header.locator(".sr")).to_contain_text("New messages")
+    assert (await page.request.post(f"{base_url}/squads/stop", data=CREW)).ok
+    await expect(stopped).to_be_visible()
+
+    await header.locator(".fold").click()
+    await expect(dot).to_be_hidden()  # its row shows it now
+    await expect(_row(page, "beta")).to_have_class(UNREAD)
+
+
+async def test_a_folded_squad_shows_a_card_waiting_on_the_owner(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    await _crew(app)
+    write = tool_turn("write_file", {"path": "probe.txt", "content": "hi"})
+    provider.route("LEAD-WRITE", [write, text_turn("wrote")])
+    page = await signed_in(browser, base_url)
+    header = await _fold(page)
+    badge = header.locator(".squad-badge")
+    await _reply_in(page, base_url, "web:beta", "LEAD-WRITE")
+    await expect(badge).to_have_text("1 waiting on you")
+    await expect(badge).to_be_visible()
+
+    await header.locator(".fold").click()
+    await _row(page, "beta").locator(".open").click()
+    await page.get_by_role("button", name="Don\u2019t allow").click()
+    await expect(badge).to_be_hidden()
+
+
+async def test_folding_the_open_chat_marks_its_squad(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:main", "web:alpha", "web:beta")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await _row(page, "alpha").locator(".open").click()
+    header = _squad(page, "crew")
+    here = re.compile(r"\bhere\b")
+    await expect(header).not_to_have_class(here)  # its own row is marked
+    await _fold(page)
+    await expect(header).to_have_class(here)
+    await expect(header.locator(".sr")).to_contain_text("Has the open chat")
+
+    # Alt+digit counts the rows on screen, so it never opens a hidden one.
+    await page.keyboard.press("Alt+1")
+    await expect(page.locator("#title")).to_have_text("Main")
+    await expect(header).not_to_have_class(here)
+
+
+async def test_on_a_touch_screen_a_squads_buttons_are_in_its_menu(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta")
+    await _crew(app)
+    page = await browser.new_page(
+        viewport={"width": 390, "height": 700}, has_touch=True, is_mobile=True
+    )
+    await login(page, base_url)
+    assert await page.evaluate("matchMedia('(hover: none)').matches")
+    await page.locator("#menu").tap()
+    header = _squad(page, "crew")
+    await expect(header.locator(".more")).to_be_visible()
+    await expect(header.locator(".add")).to_be_hidden()
+    await expect(header.locator(".kill")).to_be_hidden()
+
+    menu, dialog = page.locator("#rowmenu"), page.locator("#squad-ask")
+    for label, title in (
+        ("New session in crew", "New session in crew"),
+        ("Delete squad crew", "Delete squad crew?"),
+    ):
+        await header.get_by_role("button", name="Squad actions for crew").tap()
+        await menu.get_by_role("button", name=label).tap()
+        await expect(dialog.locator("#sq-title")).to_have_text(title)
+        await dialog.locator("#sq-cancel").tap()
+        await expect(dialog).to_be_hidden()

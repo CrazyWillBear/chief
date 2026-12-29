@@ -75,7 +75,7 @@ navEl.addEventListener("dragend", () => {
 
 /* the row menu: the guard, and every move a drag makes, so a touch screen can too */
 function openRowMenu(tk, anchor){
-  const menu = el("rowmenu"), home = squadOf(state.squads, tk), moves = [];
+  const home = squadOf(state.squads, tk), moves = [];
   const done = finishedOf(tk), s = sessionOf(tk) || done;
   /* a finished chat is only read: it moves nowhere */
   if (!done) {
@@ -88,15 +88,25 @@ function openRowMenu(tk, anchor){
             {thread: x.thread}]);
     }
   }
-  const item = (label, act) => {
+  const items = moves.map(([label, to]) => [label, () => doMove(tk, to)]);
+  if (s?.last || done)  /* else nothing is stored for the server to guard */
+    items.push([s.shielded ? "Unguard: you and agents can delete or clear it again"
+      : "Guard: it can't be deleted, and only you can clear it", () => toggleShield(tk, s.shielded)]);
+  showMenu(anchor, items);
+}
+
+/* a squad header's buttons, for a touch screen, which has no hover to show them */
+const openSquadMenu = (name, anchor) => showMenu(anchor, [
+  [`New session in ${name}`, () => newInSquad(name)],
+  [`Delete squad ${name}`, () => deleteSquad(name)]]);
+
+/* shows the menu at a row's button, with an item for each [label, act] */
+function showMenu(anchor, entries){
+  const menu = el("rowmenu"), items = entries.map(([label, act]) => {
     const b = make("button", "", label); b.type = "button";
     b.onclick = () => { menu.hidePopover(); act(); };
     return b;
-  };
-  const items = moves.map(([label, to]) => item(label, () => doMove(tk, to)));
-  if (s?.last || done)  /* else nothing is stored for the server to guard */
-    items.push(item(s.shielded ? "Unguard: you and agents can delete or clear it again"
-      : "Guard: it can't be deleted, and only you can clear it", () => toggleShield(tk, s.shielded)));
+  });
   menu.replaceChildren(...(items.length ? items
     : [make("p", "", "Nothing to move it to yet.")]));
   menu.showPopover();

@@ -113,7 +113,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .more{order:-1; fill:currentColor;}
 .pinned .pin svg{fill:currentColor;}
 :is(#buflist,#finished) li:is(:hover,:has(:focus-visible)) .rowbtn,
-.rowbtn:focus-visible,.pinned .pin{opacity:.75;}
+.rowbtn:focus-visible,.pinned .pin,.fold{opacity:.75;}
 :is(#buflist,#finished) li .rowbtn:hover{opacity:1;}
 /* room for the corner box: a hovered or pinned row's time sits left of it */
 #buflist li.pinned .open{padding-right:2.4rem;}
@@ -124,16 +124,22 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
   border-left:2px solid var(--soft);}
 #buflist .squad{display:flex; align-items:center; gap:.4rem; margin:.6rem 0 .2rem;
   padding:0 .2rem 0 .3rem; font-size:.8rem; color:var(--muted);}
-.squad-name{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis;
+.squad-name{flex:1; min-width:3rem; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:inherit; font-weight:700; text-align:left; color:inherit;
   background:none; border:0; padding:0; cursor:pointer;}
-.squad-badge{padding:.02rem .45rem; border-radius:999px; background:var(--ink); color:var(--page);
+/* in a full header the badge is cut short before the name is */
+.squad-badge{min-width:0; overflow:hidden; text-overflow:ellipsis; padding:.02rem .45rem; border-radius:999px; background:var(--ink); color:var(--page);
   font-weight:700; white-space:nowrap;}
 .squad-stopped{padding:.02rem .45rem; border-radius:999px; border:1px solid currentColor;
   white-space:nowrap;}
 /* a header's buttons take room only while they show */
 #buflist .squad .acts{top:auto; right:.2rem;}
 #buflist .squad:is(:hover,:has(:focus-visible)) .acts{position:static;}
+.squad .more{display:none;}
+.fold[aria-expanded="false"] svg{rotate:-90deg;}
+.squad .dot{background:var(--link); margin:0; flex:none;}
+.squad.here .squad-name{padding:.1rem .45rem; border-radius:8px; background:var(--ink);
+  color:var(--page);}
 /* a drag's drop target: the row, header or take-out zone it is over */
 .over{outline:2px dashed var(--link); outline-offset:-2px;}
 #finished{margin-top:.5rem; font-size:.82rem; color:var(--muted);}
@@ -248,7 +254,10 @@ dialog .row{justify-content:flex-end; margin-top:1.2rem;}
 }
 @media (hover:none){
   .rowbtn{opacity:.75;}
-  #buflist li .open{padding-right:6rem;}
+  #buflist li:not(.squad) .open{padding-right:6rem;}
+  #buflist .squad .acts{position:static;}
+  .squad :is(.add,.kill){display:none;}
+  .squad .more{display:grid;}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;
   transition:none !important;}}

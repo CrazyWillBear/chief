@@ -8,6 +8,7 @@ const MORE_ICON = svgIcon('<circle cx="4" cy="10" r="1.6"/>' +
   '<circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/>');
 const PLUS_ICON = svgIcon('<path d="M10 4v12M4 10h12"/>');
 const CROSS_ICON = svgIcon('<path d="M5 5l10 10M15 5L5 15"/>');
+const FOLD_ICON = svgIcon('<path d="M5 7.5l5 5 5-5"/>');
 const BUBBLE_ICON = svgIcon('<path d="M4 4h12v9H9l-4 3.5V13H4z"/>');
 const TERMINAL_ICON = svgIcon('<path d="M4 6l4 4-4 4M10 14h6"/>');
 
@@ -39,8 +40,24 @@ function chatRow({thread, channel}){
   li.dataset.thread = thread; li.append(open, acts); return li;
 }
 
-/* a squad's header: its name opens the squad's page, a badge counts the cards waiting on
-   the owner, then its new-session and delete-squad controls */
+/* the squads folded down to their header, by key, as this browser left them */
+const folded = readFolded();
+function readFolded(){
+  try { return new Set(JSON.parse(localStorage.getItem("folded")) || []); }
+  catch { return new Set(); }  /* storage blocked, or not ours */
+}
+const isFolded = (squad) => !!squad && folded.has(squad.key);
+function toggleFold(name){
+  const {key} = state.squads.find((g) => g.name === name);
+  if (!folded.delete(key)) folded.add(key);
+  try { localStorage.setItem("folded", JSON.stringify([...folded])); }
+  catch { /* storage blocked: the fold just won't persist */ }
+  renderBuffers();
+}
+
+/* a squad's header: a button folds its chats away, its name opens the squad's page, a
+   badge counts the cards waiting on the owner, then what a fold hides, and its new-session
+   and delete-squad controls, which a touch screen has in a menu instead */
 function squadRow(name){
   const li = make("li", "squad"), acts = make("div", "acts");
   const open = make("button", "squad-name", name); open.type = "button";
@@ -48,15 +65,29 @@ function squadRow(name){
   const add = rowButton("add", PLUS_ICON, () => newInSquad(li.dataset.squad));
   const del = rowButton("kill", CROSS_ICON, () => deleteSquad(li.dataset.squad));
   nameButton(add, "New session in " + name); nameButton(del, "Delete squad " + name);
-  acts.append(add, del);
+  const more = rowButton("more", MORE_ICON,
+    () => openSquadMenu(li.dataset.squad, more));
+  nameButton(more, "Squad actions for " + name);
+  const fold = rowButton("fold", FOLD_ICON, () => toggleFold(li.dataset.squad));
+  nameButton(fold, "Chats in " + name);
+  acts.append(add, del, more);
   li.dataset.squad = name;
-  li.append(open, span("squad-badge"), span("squad-stopped", "Stopped"), acts);
+  li.append(fold, open, span("squad-badge"), span("squad-stopped", "Stopped"),
+    span("dot"), span("sr"), acts);
   return li;
 }
 
-/* the header's badge and stopped mark, as the squad's latest state says */
+/* the header's badge and stopped mark, as the squad's latest state says, and what a fold
+   hides: news in its chats, and the chat on screen */
 function squadHead(li, squad){
-  const [, badge, stopped] = li.children;
+  const [fold, , badge, stopped, dot, sr] = li.children, away = isFolded(squad);
+  const chats = [squad.leader, ...squad.members];
+  const news = away && chats.some((tk) => unread.has(tk));
+  const here = away && !state.page && chats.includes(state.current);
+  fold.setAttribute("aria-expanded", String(!away));
+  dot.hidden = !news; li.classList.toggle("here", here);
+  sr.textContent = [news ? "New messages" : "", here ? "Has the open chat" : ""]
+    .filter(Boolean).join(". ");
   badge.hidden = !squad.waiting;
   badge.textContent = `${squad.waiting} waiting on you`;
   stopped.hidden = !squad.stopped;
@@ -96,7 +127,8 @@ function renderBuffers(){
       const head = headOf[squad.name] ||= squadRow(squad.name);
       squadHead(head, squad); rows.push(head);
     }
-    home = squad; rows.push(renderRow(s, squad));
+    home = squad;
+    if (!isFolded(squad)) rows.push(renderRow(s, squad));
   }
   const list = el("buflist");
   [...list.children].filter((li) => !rows.includes(li)).forEach((li) => {

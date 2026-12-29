@@ -163,10 +163,11 @@ input.addEventListener("keydown", (e) => {
   else if (e.key === "Escape"){ e.preventDefault(); hidePop(); }
 });
 
-/* Alt+digit opens that chat, counting from the top of the list */
+/* Alt+digit opens that chat, counting the rows shown from the top of the list */
 document.addEventListener("keydown", (e) => {
   if (!document.querySelector("dialog[open]") && e.altKey && /^[1-9]$/.test(e.key)){
-    const s = sidebarOrder(state.sessions, state.squads)[e.key - 1];
+    const s = sidebarOrder(state.sessions, state.squads)
+      .filter((x) => !isFolded(squadOf(state.squads, x.thread)))[e.key - 1];
     if (s){ e.preventDefault(); switchTo(s.thread); }
   }
 });
