@@ -378,7 +378,7 @@ async def test_joining_and_leaving_a_squad_changes_the_next_prompt(
         assert TALKING not in await prompt(app, "web:a")
 
 
-async def test_only_a_session_in_a_squad_is_offered_its_board_and_tasks(
+async def test_the_task_board_is_offered_only_in_a_squad_and_posting_to_all(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([text_turn(str(n)) for n in range(4)])
@@ -392,21 +392,21 @@ async def test_only_a_session_in_a_squad_is_offered_its_board_and_tasks(
         for thread in ("web:lead", "web:a"):
             tools = await offered(app, thread)
             assert tools == {"squad", "squad_post", "squad_task"}
-        assert await offered(app, "web:main") == {"squad"}
+        assert await offered(app, "web:main") == {"squad", "squad_post"}
         await on_web(app, "/squad delete site")
-        assert await offered(app, "web:lead") == {"squad"}
+        assert await offered(app, "web:lead") == {"squad", "squad_post"}
 
 
-async def test_a_chat_that_creates_a_squad_can_post_in_the_same_turn(
+async def test_a_chat_that_creates_a_squad_gets_its_tasks_in_the_same_turn(
     tmp_path: Path, sock_path: Path
 ) -> None:
     create = {"action": "create", "name": "site", "lead_self": True}
     provider = FakeProvider(
-        [tool_turn("squad_post", {"text": "early"}), tool_turn("squad", create)]
-        + [tool_turn("squad_post", {"text": "hello"}, "t2"), text_turn("done")]
+        [tool_turn("squad_task", {"action": "list"}), tool_turn("squad", create)]
+        + [tool_turn("squad_task", {"action": "list"}, "t2"), text_turn("done")]
     )
     async with running(
-        tmp_path, sock_path, provider, gate_approved=("squad", "squad_post")
+        tmp_path, sock_path, provider, gate_approved=("squad", "squad_task")
     ) as (app, _, _web):
         await app.dispatcher.handle(owner("web", "web:main", "go"))
         results = [m["content"] for m in provider.calls[3] if m["role"] == "tool"]
