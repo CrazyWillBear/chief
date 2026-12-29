@@ -47,7 +47,11 @@ mentions all); the rest read the same post as `peer`.
 
 - **It can** say what the session was asked to do. The auto-mode judge reads the last 5
   that the session has read as it reads a subagent's brief: they stand in for the owner's
-  request, for that task only. Sending one raises no card and asks no judge.
+  request, for that task only. Sending one raises no card. With auto mode on for its
+  thread, a call that stores a `lead` message to another session is judged first
+  (`peers.trust.stores_as_lead`): a leader's send to a member, a squad join, a board write
+  from inside a squad, a wake aimed at a session it directs. A tripped call of a leader or
+  verified session cards the owner; a member's goes to its leader.
 - **It cannot** answer an approval card, run a slash command, reach the bus as the owner,
   or cover anything it did not ask for. `never`, the floor and `gate.always_ask` apply to
   the session as before, and with auto mode off every undecided call still raises a card.
@@ -62,6 +66,9 @@ mentions all); the rest read the same post as `peer`.
   tools, which core allows outright, so the tools raise the owner's card themselves
   (`SquadProxies.ask_proxy`): no approved list, `"*"` or hook skips it. The one exception
   is a squad an agent creates with a new leader, whose proxy is the chat that asked.
+  `squad create` with `lead_self=true` makes the caller its own leader and sends no
+  message, so no judge sees that step; its later messages are judged under the squad's
+  setting.
 - **Accepted by the owner:** if injected text gets past the screen and turns a leader, a
   proxy or a verified session, its messages carry that weight to every session it directs, where a `peer`'s
   would not. What
@@ -145,16 +152,19 @@ path the shell can write and then opens it must do the same, resolving with
    - **`gate.always_ask`** (`always_ask+card:<answer>`): tools listed in config,
      over `"*"` and saved rules. Editing the list is a floor call.
 4. **Allowed outright** (`core:allow`, no hook): `shell` while sandboxed (it then
-   has no network and cannot write the floor), `schedule` / `session` /
-   `monitor`, `squad` (whose `escalate` only raises an owner card), `squad_post`,
-   `squad_task` (its wakes are `lead`, its results `peer`: SUBSYSTEMS.md, the task board),
+   has no network and cannot write the floor), `session`, and `schedule` / `monitor` /
+   `squad` / `squad_post` / `squad_task` (`peers.trust.LEAD_CAPABLE_TOOLS`) unless the call
+   stores a `lead` message while auto mode is on for its thread (judged, as above).
+   `squad` (whose `escalate` only raises an owner card); `squad_task`'s wakes are `lead`
+   and its results `peer` (SUBSYSTEMS.md, the task board),
    `finish` (a temporary squad session's own end, whose result reaches only its leader
    and those waiting on its tasks),
    the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
    renaming a server is a floor change), `send_msg` to an owner handle or between two
    threads that both reach only the owner (`peers.trust.between_owner_threads`;
-   never to a `sub:` target, whose messages extend a judged brief), `text_owner`
+   never to a `sub:` target, whose messages extend a judged brief, nor a `lead` message
+   while auto mode is on for the sender), `text_owner`
    (it reaches only the owner, and refuses a non-owner thread or a subagent), and
    `write_file` / `edit_file` on housekeeping: `data/memory/`, `skills/`,
    `agents/` and `data/contacts.yaml`, never `secrets/`,
