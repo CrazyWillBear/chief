@@ -7,9 +7,9 @@ import pytest
 
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
-from chief.squads.task_notes import KEPT_NOTES, NOTE_CHARS, RESULT_CHARS
+from chief.squads.task_notes import KEPT_NOTES, NOTE_CHARS, RESULT_CHARS, notes_text
 from chief.squads.task_rules import TaskChange, changed, live, settle
-from chief.squads.text import SquadError
+from chief.squads.text import CHIEF, SquadError
 
 LEAD = "web:lead"
 A = "web:a"
@@ -214,14 +214,40 @@ def test_a_member_and_the_leader_cannot_finish_without_a_note(
             changed(squad, tasks, 1, TaskChange(status="done", note=note), actor)
 
 
-def test_the_owner_may_finish_without_a_note_and_an_old_result_does_not_stand_in(
-    squad: Squad,
-) -> None:
-    tasks = board(task(1, status="in_progress", result="from before it was reopened"))
+def test_the_owner_may_finish_without_a_note(squad: Squad) -> None:
+    tasks = board(task(1, status="in_progress"))
 
     after = changed(squad, tasks, 1, TaskChange(status="done"), None)
 
     assert (after[1].status, after[1].result, after[1].notes) == ("done", "", ())
+
+
+@pytest.mark.parametrize(
+    ("actor", "note"), [(None, ""), (LEAD, "redone"), (A, "redone")]
+)
+def test_finishing_a_reopened_v0_26_0_task_keeps_its_old_result_as_a_note(
+    squad: Squad, actor: str | None, note: str
+) -> None:
+    old = task(1, status="in_progress", assignees=(A,), result="first try")
+
+    after = changed(
+        squad, board(old), 1, TaskChange(status="done", note=note, at=9), actor
+    )
+
+    kept = TaskNote(CHIEF, 9, "earlier result: first try")
+    added = (TaskNote(actor, 9, note),) if note else ()
+    assert (after[1].result, after[1].notes) == (note, (kept, *added))
+    assert "first try" in notes_text(after[1])
+
+
+def test_a_result_that_is_already_a_note_is_not_kept_twice(squad: Squad) -> None:
+    first = TaskNote(A, 1, "first try")
+    old = task(1, status="in_progress", result="first try", notes=(first,))
+
+    change = TaskChange(status="done", note="new", at=2)
+    after = changed(squad, board(old), 1, change, LEAD)
+
+    assert after[1].notes == (first, TaskNote(LEAD, 2, "new"))
 
 
 def test_a_temporary_member_ends_its_last_open_task_with_finish(squad: Squad) -> None:

@@ -6,7 +6,7 @@ from dataclasses import replace
 from chief.agent.timestamps import stamp
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask, TaskNote
-from chief.squads.text import SquadError, limited, short_name
+from chief.squads.text import CHIEF, SquadError, limited, short_name
 
 NOTE_CHARS = 300
 RESULT_CHARS = 2_000  # a completion note, which dependent tasks receive
@@ -43,12 +43,23 @@ def with_note(before: SquadTask, after: SquadTask, note: TaskNote) -> SquadTask:
 def finished(task: SquadTask, note: TaskNote) -> SquadTask:
     """Mark a task done with its completion note, which is also its result.
 
+    An earlier result that no note holds is kept as a note.
+
     Args:
         task: The task.
         note: The completion note; a blank one leaves the task with no result.
     """
+    if _unnoted_result(task):
+        # Who wrote it was not stored, so it must not read as the finisher's words.
+        old = TaskNote(CHIEF, note.at, f"earlier result: {task.result}")
+        task = _noted(task, old)
     done = replace(task, status="done", result=note.text)
     return _noted(done, note) if note.text else done
+
+
+def _unnoted_result(task: SquadTask) -> bool:
+    """Whether its result is in no note: v0.26.0 stored results alone."""
+    return bool(task.result) and all(note.text != task.result for note in task.notes)
 
 
 def _noted(task: SquadTask, note: TaskNote) -> SquadTask:
@@ -86,8 +97,7 @@ def notes_text(task: SquadTask) -> str:
         A heading and a line per note, or an empty string when there are none.
     """
     lines = [_line(task.number, note) for note in task.notes]
-    # v0.26.0 stored a result and no note.
-    if task.result and all(note.text != task.result for note in task.notes):
+    if _unnoted_result(task):
         lines.insert(0, _one_line(f"#{task.number} result: {task.result}"))
     return _listing(lines)
 
