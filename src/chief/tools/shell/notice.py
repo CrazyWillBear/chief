@@ -54,7 +54,7 @@ class SandboxNotice:
         else:
             text = (
                 f"⚠ Shell is NOT sandboxed ({problem}). Commands can read "
-                "secrets/ and shell.blocked_paths, reach the network, and change "
+                "secrets/ and the blocked login folders, reach the network, and change "
                 "chief's code and safety files until this is fixed."
             )
         try:
