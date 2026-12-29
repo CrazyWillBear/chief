@@ -27,6 +27,7 @@ from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
+from chief.session_status import SessionStatuses
 from chief.squads.board import Board
 from chief.squads.board_tool import register_squad_post_tool
 from chief.squads.cleanup import FinishedCleanup
@@ -63,6 +64,7 @@ class Squads:
         worktrees: The squads' worktrees, to start and close with the daemon.
         cleanup: Deletes finished sessions; to start and stop with the daemon.
         sweep: Drops departed assignees, for the boot checks.
+        statuses: Each chat's status, for the sidebar.
     """
 
     service: SquadService
@@ -71,6 +73,7 @@ class Squads:
     worktrees: Worktrees
     cleanup: FinishedCleanup
     sweep: Callable[[], Awaitable[None]]
+    statuses: SessionStatuses
 
 
 def build_squads(
@@ -305,4 +308,4 @@ def build_squads(
     core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
-    return Squads(service, command, routes, worktrees, cleanup, tasks.sweep)
+    return Squads(service, command, routes, worktrees, cleanup, tasks.sweep, statuses)

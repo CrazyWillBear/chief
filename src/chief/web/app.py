@@ -24,6 +24,7 @@ from chief.monitors.service import MonitorService
 from chief.persistence.session_files import deletable
 from chief.persistence.store import MessageStore
 from chief.policy import StreamPolicy, guard_audience
+from chief.session_status import SessionStatuses
 from chief.web.adapter import WebAdapter
 from chief.web.assets import CHAT_PAGE, FONTS, LOGIN_PAGE, SCRIPT, STYLES, THEME_SCRIPT
 from chief.web.auth import COOKIE_NAME, Auth
@@ -51,6 +52,7 @@ def build_web_app(
     approvals: ApprovalBroker,
     channel_defaults: dict[str, StreamPolicy],
     owner_handles: tuple[str, ...],
+    statuses: SessionStatuses,
     oauth: OAuthBroker | None = None,
     shell_problem: str | None = None,
     squad_routes: Sequence[Route] = (),
@@ -60,6 +62,7 @@ def build_web_app(
     Args:
         auth: Owner-password check and session cookie.
         adapter: The web channel adapter; names the default channel.
+        statuses: Each chat's status and reason, for the sidebar's rows.
         hub: Fans frames out to watching browsers.
         handle: Runs a queued message as a turn.
         inject: Offers an interrupt-send to a thread's running turn
@@ -107,7 +110,9 @@ def build_web_app(
     async def sessions(request: Request) -> Response:
         rows = await manager.list_sessions()
         leaders = await manager.squads.leaders()
+        now = await statuses.listing({str(r["thread"]): r["error"] for r in rows})
         for row in rows:
+            row["status"], row["reason"] = now[str(row["thread"])]
             # Set for a squad's member, which the owner can only read.
             row["leader"] = leaders.get(str(row["thread"]))
             # ponytail: one stream_policy query per row; fine at LAN single-owner

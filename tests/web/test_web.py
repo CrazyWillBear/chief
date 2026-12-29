@@ -21,6 +21,7 @@ from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import session_dir
 from chief.persistence.store import MessageStore
 from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH
+from chief.session_status import Board, SessionStatuses
 from chief.tools import ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
@@ -42,6 +43,10 @@ HANDLED: list[Message] = []
 # Messages offered mid-turn; INJECT_TAKES decides whether the "turn" takes them.
 INJECTED: list[Message] = []
 INJECT_TAKES = [True]
+
+
+async def _idle() -> Board:
+    return Board([], [], frozenset(), frozenset())
 
 
 async def handle(message: Message) -> None:
@@ -103,6 +108,7 @@ def build_app(
         max_concurrent=4,
     )
     approvals = ApprovalBroker()
+    statuses = SessionStatuses(_idle, store.error_of, store.set_error, hub.broadcast)
     app = build_web_app(
         Auth("hunter2"),
         adapter,
@@ -117,6 +123,7 @@ def build_app(
         approvals,
         DEFAULT_CHANNEL_DEFAULTS,
         ("+15550009999",),
+        statuses,
         oauth,
     )
     client = httpx.AsyncClient(
@@ -619,6 +626,21 @@ async def test_monitor_list_route(web: WebParts) -> None:
 async def test_sessions_requires_auth(web: WebParts) -> None:
     client, *_ = web
     assert (await client.get("/sessions")).status_code == 401
+
+
+async def test_sessions_rows_carry_each_chats_status_and_reason(
+    web: WebParts,
+) -> None:
+    client, _, _, store, _, _, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.set_error("web:main", "error: proxy down")
+
+    rows = {r["thread"]: r for r in (await client.get("/sessions")).json()}
+    assert (rows["web:main"]["status"], rows["web:main"]["reason"]) == (
+        "error",
+        "error: proxy down",
+    )
 
 
 async def test_sessions_lists_threads_with_metadata(web: WebParts) -> None:

@@ -424,6 +424,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         gate.approvals,
         broker,
         squads.routes,
+        squads.statuses,
         sandbox.problem,
     )
 

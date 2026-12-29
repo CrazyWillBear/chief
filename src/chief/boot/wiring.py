@@ -48,6 +48,7 @@ from chief.provider.base import Provider
 from chief.provider.factory import build_provider as build_provider
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
+from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
 from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
@@ -206,6 +207,7 @@ def build_adapters(
     approvals: ApprovalBroker,
     broker: OAuthBroker,
     squad_routes: list[Route],
+    statuses: SessionStatuses,
     shell_problem: str | None = None,
 ) -> Adapters:
     """Register the socket, darwin-gated iMessage and web adapters, and the web server.
@@ -218,6 +220,7 @@ def build_adapters(
         approvals: Broker the web UI answers cards through.
         broker: OAuth broker for the web UI's MCP logins.
         squad_routes: The web sidebar's squad routes.
+        statuses: Each chat's status, for the sidebar.
         shell_problem: Why the shell is unsandboxed (None = sandboxed).
 
     Returns:
@@ -267,6 +270,7 @@ def build_adapters(
             approvals,
             config.stream_channel_defaults,
             config.imessage_owner_handles,
+            statuses,
             broker,
             shell_problem,
             squad_routes,
