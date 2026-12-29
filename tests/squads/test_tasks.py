@@ -250,10 +250,24 @@ async def test_a_note_with_another_change_is_reported_as_a_note(
     site: None, tasks: TaskBoard, store: MessageStore
 ) -> None:
     await tasks.create(LEAD, TaskChange(name="draft"))
-    change = TaskChange(description="v2", note="use the new logo")
+    change = TaskChange(description="v2", note=" use the new logo\n")
     await tasks.update(None, 1, change, "site")
     [mail] = await store.unread_mail(LEAD)
     assert "Note: use the new logo" in mail.text and "Result:" not in mail.text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [TaskChange(description="v2", note=" \n "), TaskChange(status="done", note="  ")],
+)
+async def test_a_blank_note_is_not_reported(
+    site: None, tasks: TaskBoard, store: MessageStore, change: TaskChange
+) -> None:
+    await tasks.create(LEAD, TaskChange(name="draft"))
+    await tasks.update(None, 1, change, "site")
+    [mail] = await store.unread_mail(LEAD)
+    assert "The owner changed the task board:" in mail.text
+    assert "Note:" not in mail.text and "Result:" not in mail.text
 
 
 async def test_two_notes_added_at_once_both_survive(

@@ -43,6 +43,11 @@ class TaskChange:
     assignees: tuple[str, ...] | None = None
     at: float = field(default_factory=time.time)
 
+    @property
+    def note_text(self) -> str:
+        """The note without the space around it; empty when there is none."""
+        return (self.note or "").strip()
+
 
 def settle(tasks: Mapping[int, SquadTask]) -> dict[int, SquadTask]:
     """Set each open task to ``waiting`` or ``todo`` from its dependencies.
@@ -136,7 +141,7 @@ def changed(
             if current.status == "done" and change.status == "done":
                 return dict(tasks)
             _member_finishes(squad, tasks, current, change, actor)
-    note = TaskNote(actor, change.at, (change.note or "").strip())
+    note = TaskNote(actor, change.at, change.note_text)
     candidate = with_note(current, _apply(squad, tasks, current, change), note)
     after = {**tasks, number: candidate}
     _check_cycles(after)
