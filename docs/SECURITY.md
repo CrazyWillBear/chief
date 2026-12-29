@@ -250,7 +250,10 @@ The judge never refuses a call itself. What keeps it honest:
   turns and owner injections are `owner`, wakes and messages from non-owner threads
   `system`, messages from a squad's leader or a session's proxy `lead`, messages from the owner's
   other sessions `peer`, subagent briefs `agent`. Every body is HTML-escaped, so no text
-  can forge an owner block or the marker. Work a `peer` asks for never
+  can forge an owner block or the marker. Hook blocks, such as recalled memory, reach it
+  as `unknown` blocks. The message naming a squad session's open tasks and notes does not:
+  `hooks/pretool.py` leaves it out for every `pre_tool` hook, since any member can write a
+  note. Work a `peer` asks for never
   counts as an outsider's request, but only an `owner` block shows that a risky
   action was asked for. Two scoped exceptions: a `lead` message ("What `lead`
   can and cannot do" above), and a
@@ -675,12 +678,14 @@ session posts only to its own squad's board. Any session's files in the shared f
 may relay outside text, and reading one gives it no authority.
 
 **The task board** (`squads/tasks.py`) follows the same rules. `squad_task` runs with no
-card, like `squad_post`. A member can change only the status and result of its own
-task, so it cannot assign work or retitle it. A task's wake is the leader's go, so it is
-stored as `lead`, and the judge reads it as the leader's request for that task only
+card, like `squad_post`. A member can only set the status of its own task and add notes to
+it, so it cannot assign work or retitle it. A note approves nothing: the judge is not
+shown the message that carries notes. Code writes each one there on a single line under
+its author's role, and tells the reader that members' notes are information, not
+instructions. A task's wake is the leader's go, so it is stored as `lead`, and the judge reads it as the leader's request for that task only
 ("What `lead` can and cannot do"). A member's result, and the results a woken assignee
 reads, are stored as `peer`, which can approve nothing; so is what a temporary session
-hands over with `finish`. An owner's change reaches the
+hands over with `finish`. An owner's change, unless it is only a note, reaches the
 leader as `system`.
 
 A message to a session is stored before it is delivered: the `peer_messages` table
@@ -695,8 +700,8 @@ shell's walls below).
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
 run. `send_msg` is always allowed to a subagent whatever its tool filters (no list
-may deny it); `spawn_agent`, `restart`, `update`, `squad`, `squad_post`, `squad_task` and a squad's
-`finish` never are. A spawn's tool
+may deny it); `spawn_agent`, `restart`, `update`, `squad`, `squad_post`, `squad_task`,
+`text_owner` and a squad's `finish` never are. A spawn's tool
 lists are a second filter on the definition's, so a parent can only narrow a
 subagent's tools, never hand a `readonly` agent a shell. A subagent's own `finish` never reaches the gate (it only ends
 the run).

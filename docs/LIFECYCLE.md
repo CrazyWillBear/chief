@@ -238,9 +238,9 @@ this same lock, so an owner message that arrives meanwhile is told so (`on_compa
    transcript (`agent/compaction_note.py`); a `CompactionError` is logged and
    the turn goes ahead on the full history — a compaction that fails changes
    nothing.
-3. `_assemble_system(user_text, sender)`, then commits the user message to the
-   store immediately (never lost to a mid-turn crash) and builds
-   `transcript = [system, *messages, user]`, recording a baseline index. The
+3. `_assemble_system(turn)`, then commits the user message to the
+   store immediately (never lost to a mid-turn crash) and builds the transcript
+   (its order is below), recording a baseline index. The
    user message is built up front (`timestamps.user_message`) with the
    `Message.at` the dispatcher passes — when the text *arrived*, not when the
    turn got the lock — as its `stamp`; one that waited more than
@@ -269,11 +269,13 @@ this same lock, so an owner message that arrives meanwhile is told so (`on_compa
 prompt, soul, instructions, session instructions and package edits take effect
 on existing threads immediately.
 
-`_assemble_system` composes, in order: the base prompt plus an origin note
-naming the channel (plus, on the owner's own iMessage threads, `TEXT_OWNER_RULE`:
-only `text_owner` reaches the owner), and a line naming the session's instructions file
-(`data/sessions/<thread>/Instructions.md`, present even before the file exists);
-then the sections `<soul>` (`data/memory/Soul.md`),
+`_assemble_system` composes, in order: the base prompt; a line naming the session's
+instructions file (`data/sessions/<thread>/Instructions.md`, present even before the
+file exists); how the session reaches the owner (`reach_text`, `agent/reach.py`), by
+what it is now: a squad's member, a thread with someone else in it, proxied (nothing,
+as its `<proxy>` section says it), the owner's iMessage thread (`TEXT_OWNER_RULE`: only
+`text_owner` reaches them), or another of the owner's threads; its `<squad>` and
+`<proxy>` sections, if any; then the sections `<soul>` (`data/memory/Soul.md`),
 `<instructions>` (`data/memory/Instructions.md`), `<session_instructions>` (the
 thread's own `Instructions.md`) and `<skills>` (the skills index, read from the
 cache that the skills poller keeps current; see ARCHITECTURE). Each section is a
@@ -296,17 +298,23 @@ restart per used thread). Each hook's name-sorted `<hook>` block (opening with
 the `HOOK_HEADER` "automated context, not the user" line) goes into one of two
 user-role messages by its `preserve_message` flag (default `False` for
 `pre_turn`, `True` for `session_start`). The transcript sent is
-`[system, *history, saved?, ephemeral?, user]`.
+`[system, *history, saved?, open tasks?, ephemeral?, user]`; unread mail follows the
+user message, or stands in its place when no one typed.
 
 - The **saved** message (marked `hook`, so the web view does not show it as the
   owner's words) is stored with the user message up front and joins
   `self._messages`: a normal transcript message from then on, sent on every
   later turn and folded by compaction like any other.
+- The **open tasks** message is chief's own, not a hook's: a squad session's open
+  tasks and the notes on them (`SquadView.open_tasks`), in a `<squad_tasks>` section.
+  It is unsaved like the ephemeral one, and is not in the system prompt because a
+  change there would resend the whole history uncached. `pre_tool` hooks, and so the
+  auto-mode judge, are not shown it (`_without_tasks`, `hooks/pretool.py`).
 - The **ephemeral** one is never stored or added to `self._messages`: the
   baseline is taken after the user message, so it is recomputed every turn,
   never builds up, and keeps its index across the turn's tool rounds.
 
-Both are marked `injected`, so neither counts as the message that starts a
+All three are marked `injected`, so none counts as the message that starts a
 turn. The Anthropic wire merges them and the user message into one user turn
 (`_turns` joins any user message onto a preceding user turn); the system message
 and history stay a stable, cacheable prefix. The
