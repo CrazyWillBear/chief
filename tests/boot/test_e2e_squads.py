@@ -1474,7 +1474,7 @@ async def test_a_squad_change_made_while_a_chats_stream_opens_still_shows(
     await expect(page.locator("#conn-label")).to_have_text("Connected")
     release = await _hold_streams(page)
     await _row(page, "alpha").locator(".open").click()
-    await expect(page.locator("#viewonly")).to_be_visible()
+    await expect(page.locator("#title")).to_have_text("alpha")
 
     [crew] = await _squads(app).all()
     await app.cleanup._finished.finish(crew, "web:alpha", time.time(), [], [])
