@@ -22,6 +22,7 @@ from tests.boot.test_e2e_squads import (
     signed_in,
 )
 from tests.fakes import FakeProvider, text_turn, tool_turn
+from tests.squads.test_board_daemon import at_call, let_through
 
 __all__ = ["browser", "live", "provider"]  # fixtures
 
@@ -37,8 +38,23 @@ async def _open_crew(app: App, page: Page) -> None:
     [crew] = await _squads(app).all()
     await _squads(app).add_member(crew.id, GAMMA, made=False)
     await page.evaluate("void loadSessions()")
+    await _open_page(page)
+
+
+async def _open_page(page: Page) -> None:
     await _squad(page, "crew").locator(".squad-name").click()
     await expect(page.locator("#sp-members li")).to_have_count(3)
+
+
+async def _shows_working(page: Page, thread: str) -> None:
+    icon = page.locator(f'#buflist li[data-thread="{thread}"] .icon')
+    await expect(icon).to_have_attribute("data-status", "working")
+
+
+async def _reload(page: Page) -> None:
+    """Load the whole page anew, and crew's page in it."""
+    await page.reload()
+    await _open_page(page)
 
 
 async def test_the_squad_page_calls_its_posts_the_group_chat(
@@ -205,9 +221,9 @@ async def test_a_woken_session_shows_as_working_on_an_answer_until_it_posts(
 ) -> None:
     """The mark is on the message that woke it, and its answer shows with no reload."""
     app, base_url = live
-    hold = asyncio.Event()
+    provider.gate = asyncio.Event()
     answer = tool_turn("group_chat", {"text": "here, on it"})
-    provider.route("PING", [answer, text_turn("done")], hold=hold)
+    provider.route("PING", [answer, text_turn("done")])
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
     await page.locator("#sp-post").fill("@alpha PING are you there?")
@@ -217,12 +233,49 @@ async def test_a_woken_session_shows_as_working_on_an_answer_until_it_posts(
     await expect(asked.locator(".answering")).to_have_text(
         "alpha is working on an answer"
     )
-    hold.set()
+    await _reload(page)
+    await expect(asked.locator(".answering")).to_have_text(
+        "alpha is working on an answer"
+    )
+    await let_through(provider, 1)
     await expect(page.locator("#sp-posts li")).to_have_count(2)
     said = page.locator("#sp-posts li").nth(1)
     await expect(said).to_contain_text("here, on it")
     await expect(said.locator(".meta")).to_have_text("alpha, just now")
     await expect(asked.locator(".answering")).to_be_empty()
+
+    await at_call(provider, 2)  # it has posted, and its turn goes on
+    await _reload(page)
+    marks = page.locator("#sp-posts li .answering")
+    await expect(marks).to_have_text(["", ""])
+    await let_through(provider, 2)
+
+
+async def test_a_session_at_work_is_marked_once_it_has_read_the_message(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    provider.gate = asyncio.Event()
+    look = tool_turn("squad", {"action": "members"})
+    provider.route("BUSY", [look, text_turn("no need to answer"), text_turn("ok")])
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    turn = asyncio.create_task(
+        app.dispatcher.handle(Message("web", SYSTEM, ALPHA, "BUSY"))
+    )
+    await at_call(provider, 1)
+    await page.locator("#sp-post").fill("@alpha are you there?")
+    await page.locator("#sp-post-form button").click()
+    mark = page.locator("#sp-posts li .answering")
+    await expect(mark).to_have_count(1)
+    await _shows_working(page, ALPHA)
+    await expect(mark).to_be_empty()
+
+    await let_through(provider, 1)
+    await expect(mark).to_have_text("alpha is working on an answer")
+    provider.gate.set()
+    await turn
+    await expect(mark).to_be_empty()
 
 
 async def test_a_turn_that_ends_with_no_post_is_not_marked_as_answering_later(
@@ -242,13 +295,13 @@ async def test_a_turn_that_ends_with_no_post_is_not_marked_as_answering_later(
     await expect(mark).to_have_text("alpha is working on an answer")
     first.set()
     await expect(mark).to_be_empty()
+    await _reload(page)
 
     # Returns once the turn it starts ends, so it runs beside the checks.
     turn = asyncio.create_task(
         app.dispatcher.handle(Message("web", SYSTEM, ALPHA, "LATER"))
     )
-    icon = page.locator(f'#buflist li[data-thread="{ALPHA}"] .icon')
-    await expect(icon).to_have_attribute("data-status", "working")
+    await _shows_working(page, ALPHA)
     await expect(mark).to_be_empty()
     later.set()
     await turn

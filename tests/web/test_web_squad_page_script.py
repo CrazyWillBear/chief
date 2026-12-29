@@ -123,19 +123,16 @@ def test_an_offer_says_where_the_name_being_typed_starts() -> None:
     assert (found["at"], found["typed"]) == (4, "al")
 
 
-def wakes(text: str, author: str = "the owner") -> tuple[list[str], str | None]:
-    """Who a post wakes, by name, and its first ``@`` that names no one."""
-    found = call(f"wakesOf({json.dumps(text)}, {json.dumps(author)}, {SQUAD})")
+def wakes(text: str) -> tuple[list[str], str | None]:
+    """Who the owner's message wakes, by name, and its first ``@`` that names no one."""
+    found = call(f"wakesOf({json.dumps(text)}, {SQUAD})")
     return [member["name"] for member in found["woken"]], found.get("stray")
 
 
-def test_a_post_wakes_whom_it_names_and_the_owners_own_wakes_the_leader() -> None:
+def test_a_message_wakes_whom_it_names_or_else_the_leader() -> None:
     assert wakes("hello") == (["beta"], None)
     assert wakes("@alpha go") == (["alpha"], None)
     assert wakes("@everyone go") == (["beta", "alpha", "alpha two", "owner"], None)
-    assert wakes("hello", "alpha") == ([], None)
-    assert wakes("@everyone go", "alpha") == (["beta", "alpha two", "owner"], None)
-    assert wakes("@alpha and me", "alpha") == ([], None)
 
 
 @pytest.mark.parametrize(
@@ -166,7 +163,7 @@ def test_the_page_reads_a_posts_names_as_the_server_does(text: str) -> None:
     members = json.loads(SQUAD)
     leader, *rest = [member["thread"] for member in members]
     squad = Squad(1, "crew", leader, False, "k", members=dict.fromkeys(rest, False))
-    found = call(f'wakesOf({json.dumps(text)}, "the owner", {SQUAD})')
+    found = call(f"wakesOf({json.dumps(text)}, {SQUAD})")
     try:
         named = mentioned(text, squad, from_owner=True) or [leader]
     except SquadError as refused:
@@ -195,29 +192,3 @@ def test_the_names_in_a_post_are_told_apart_from_its_text() -> None:
     assert "".join(p if isinstance(p, str) else p["text"] for p in pieces) == (
         "hi @alpha, not me@beta or @bob"
     )
-
-
-def owed(posts: list[tuple[str, str, str]], ended: dict[str, str]) -> Any:
-    """Which post each session still owes an answer to; a post is (id, author, text)."""
-    rows = [{"id": key, "author": who, "text": text} for key, who, text in posts]
-    return call(
-        "Object.fromEntries(owedAnswers("
-        f"{json.dumps(rows)}, {SQUAD}, {json.dumps(ended)}))"
-    )
-
-
-def test_a_woken_session_owes_an_answer_until_it_posts() -> None:
-    asked = ("p-1", "the owner", "@alpha there?")
-    assert owed([asked], {}) == {"web:alpha": "p-1"}
-    assert owed([asked, ("p-2", "beta", "hi")], {}) == {"web:alpha": "p-1"}
-    assert owed([asked, ("p-2", "alpha", "yes")], {}) == {}
-    again = ("p-3", "beta", "@alpha more")
-    assert owed([asked, ("p-2", "alpha", "yes"), again], {}) == {"web:alpha": "p-3"}
-
-
-def test_a_turn_that_ended_without_a_post_leaves_nothing_owed() -> None:
-    asked = ("p-1", "beta", "@alpha done, thanks")
-    assert owed([asked], {"web:alpha": "p-1"}) == {}
-    assert owed([asked, ("p-2", "beta", "@alpha one more")], {"web:alpha": "p-1"}) == {
-        "web:alpha": "p-2"
-    }

@@ -167,11 +167,11 @@ function openThread(tk){
 function onFrame(f){
   lastFrame = Date.now();
   if (f.type === "squads"){ loadSessions(); refreshPage(); return; }
-  /* a member's card or task changed, or it began a turn: the open squad page re-reads */
+  /* a member's card, task, turn or reading moved on: the open squad page re-reads */
   if (f.type === "activity"){ refreshPage(f.thread); return; }
   if (f.type === "tick"){ bumpThread(f.thread); refreshPage(f.thread); }
   if (f.type === "pin"){ showPin(f.thread, f.pinned); return; }
-  if (f.type === "session_status"){ noteTurnEnd(f); setStatus(f.thread, f); return; }
+  if (f.type === "session_status"){ setStatus(f.thread, f); return; }
   if (f.thread !== state.current) return;
   /* cards are never in history, so they don't wait for it */
   if (f.type === "approval"){

@@ -215,10 +215,11 @@ by its own copy of the rules in `squads/mentions.py` (`mentionRefs`,
 `static/squad_page_pure.js`); a test holds the two to the same answers.
 
 New posts show as they are made. A post says which of the sessions it woke are working
-on an answer (`paintAnswering`): those whose [status](#live-stream) is Working and that
-have neither posted since nor ended a turn since. The page works that out itself and
-only sees turns end while it is open, so after a reload a session that left a post
-unanswered can show there again when it next works.
+on an answer (`paintAnswering`). The server decides that: a post's `answering` in
+`GET /squads/page` names the sessions it woke whose running turn has read it and that have
+not posted since, so a reload shows the same. An `activity` frame makes the page re-read
+as a turn starts, reads posts and ends. A session that posts after a message came but
+before reading it is not named: the mark can be missing in that rare case, never wrong.
 
 ### Live stream
 
