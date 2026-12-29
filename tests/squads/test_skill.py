@@ -29,7 +29,7 @@ SPAN = re.compile(r"`([^`\n]+)`")
 NAMED = {
     "messaging",
     "@name",
-    "@all",
+    "@everyone",
     "<squad>",
     "squad/<squad>/<name>",
     "auto-tool-approval",

@@ -359,7 +359,9 @@ async def test_a_leaders_post_that_woke_the_member_owes_it_a_notice(
 ) -> None:
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")])
-    provider.route("from session web:lead on the squad board]", [text_turn("done")])
+    provider.route(
+        "from session web:lead in the squad's group chat]", [text_turn("done")]
+    )
     provider.route(
         GO, [tool_turn("group_chat", {"text": "@a task"}), text_turn("posted")]
     )
@@ -375,17 +377,19 @@ async def test_a_leaders_post_that_woke_the_member_owes_it_a_notice(
         assert "Member web:a stopped: finished." in notice
 
 
-async def test_a_member_post_counts_as_the_leader_hearing_from_it(
-    tmp_path: Path, sock_path: Path
+@pytest.mark.parametrize(("post", "owed"), [("@lead done", 0), ("done", 1)])
+async def test_a_member_post_counts_as_heard_only_if_it_woke_the_leader(
+    tmp_path: Path, sock_path: Path, post: str, owed: int
 ) -> None:
     provider = FakeProvider([])
     provider.route("from chief]", [text_turn("ok")])
     provider.route(
-        "from session web:a on the squad board]", [text_turn("seen"), text_turn("seen")]
+        "from session web:a in the squad's group chat]",
+        [text_turn("seen"), text_turn("seen")],
     )
     provider.route(
         "from session web:lead]",
-        [tool_turn("group_chat", {"text": "done"}), text_turn("posted")],
+        [tool_turn("group_chat", {"text": post}), text_turn("posted")],
     )
     provider.route(GO, leader_task())
     async with web_squad(tmp_path, sock_path, provider, gate_approved=APPROVED) as (
@@ -395,9 +399,9 @@ async def test_a_member_post_counts_as_the_leader_hearing_from_it(
         ticks = Ticks(app)
         await app.dispatcher.handle(lead_says(GO))
         await ticks.wait(MEMBER)
-        await ticks.wait(LEAD, 2)  # the leader's turn on GO, then on the post
+        await ticks.wait(LEAD, 2)  # the leader's turn on GO, then on the post or notice
 
-        assert await notices(app) == []
+        assert len(await notices(app)) == owed
 
 
 async def test_a_leaders_post_that_did_not_wake_the_member_owes_it_nothing(

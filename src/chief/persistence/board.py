@@ -1,4 +1,4 @@
-"""Squad board rows: the posts, whom each one wakes, and how far each reader is.
+"""Group chat rows: the posts, whom each one wakes, and how far each reader is.
 
 A post is stored once. Its readers get it through their mail
 (``chief.persistence.mail``), which reads and marks it with the helpers here.

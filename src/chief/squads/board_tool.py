@@ -1,4 +1,4 @@
-"""The ``group_chat`` native tool: a session's posts to its squad's board."""
+"""The ``group_chat`` native tool: a session's posts to its squad's group chat."""
 
 from chief.provider.base import ToolSpec
 from chief.squads.board import PAGE_POSTS, Board
@@ -8,10 +8,13 @@ from chief.tools import Tool, ToolContext, ToolRegistry
 _SPEC = ToolSpec(
     name="group_chat",
     description=(
-        "Post to your squad's message board, which every session in the squad "
-        "reads. The leader is woken by every post. `@name` wakes that member; "
-        "the others see the post when their next turn starts. `@all` wakes "
-        "everyone and is for the leader only. Put an @ that names no one in "
+        "Post to your squad's group chat, which every session in the squad and "
+        "the owner read. Post only what the whole squad needs: send_msg reaches "
+        "one session, and progress on a task goes in a note on it. No "
+        "acknowledgements, and no reply that adds nothing. `@name` wakes that "
+        "session and `@everyone` wakes all of them; a post that names no one "
+        "wakes no one, and is read when each next turn starts. Put an @ that is "
+        "no name in "
         f"`backticks`. At most {POST_CHARS:,} characters: put anything longer in "
         "a file in the squad's shared folder and post where it is. Without "
         f"`text` it reads the last {PAGE_POSTS} posts back; pass `before` for "

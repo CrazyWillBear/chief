@@ -271,7 +271,7 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
                     "git -c user.name=a -c user.email=a@x commit -qm draft"
                 },
             ),
-            tool_turn("group_chat", {"text": "draft is committed"}),
+            tool_turn("group_chat", {"text": "@lead draft is committed"}),
             tool("update", number=1, status="done", note="wrote a.txt"),
             text_turn("draft done"),
         ],

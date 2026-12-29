@@ -161,7 +161,7 @@ class OpenCardRow(Base):
 
 
 class SquadPostRow(Base):
-    """One post on a squad's message board."""
+    """One post in a squad's group chat."""
 
     __tablename__ = "squad_posts"
 

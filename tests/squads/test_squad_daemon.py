@@ -751,8 +751,8 @@ async def test_a_group_chat_pair_pauses_and_a_post_kept_meanwhile_is_read_on_res
         [post_to("@a the fix"), text_turn("posted")] + [text_turn("ok")] * 20,
     )
     # A session's messages name the other's posts, so each side routes on those.
-    provider.route("from session web:a on the squad board", pings("a", 15))
-    provider.route("from session web:lead on the squad board", pings("lead", 15))
+    provider.route("from session web:a in the squad's group chat", pings("a", 15))
+    provider.route("from session web:lead in the squad's group chat", pings("lead", 15))
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         assert app.peers is not None
         router = app.peers.router

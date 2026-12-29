@@ -16,21 +16,22 @@ _TASKS_INTRO = (
     "task board as it is now."
 )
 
-_BOARD = (
-    "post with group_chat. Every post wakes the leader, and @name wakes that "
-    "member; anyone else reads it when their next turn starts."
+_GROUP_CHAT = (
+    "you post with group_chat, and every session in the squad and the owner read it. "
+    "Post only what the whole squad needs: send_msg reaches one session, and progress "
+    "on a task goes in a note on it. No acknowledgements, and no reply that adds "
+    "nothing. @name wakes that session and @everyone wakes all of them; anyone else "
+    "reads the post when their next turn starts."
 )
-_LEADER_WAKES = (
-    " Waking members is your job: when a post, yours or another's, matters to a "
-    "member now, mention them in a post (@all for everyone)."
+_LEADER_ANSWERS = (
+    " A post from the owner that names no one wakes you, so you answer it there."
 )
 
 _REPORTING = (
     "Message the leader only if it would do something different after reading: you "
     "are done or blocked, you have a question, you found something that changes the "
     "plan or another member's work, or you reached a checkpoint it named. Progress "
-    "goes in a note on your task, which wakes nobody. The board is for what other "
-    "members need to know. Report each result once: "
+    "goes in a note on your task, which wakes nobody. Report each result once: "
 )
 _MEMBER_REPORT = (
     "for a task, its completion note is the report; for other work, send one send_msg."
@@ -47,8 +48,8 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
 
     Returns:
         The section: the squad, the session's role, its leader and members, its
-        shared folder, when a member is to message the leader, and how the message
-        board works.
+        shared folder, when a member is to message the leader, and how the group
+        chat works.
     """
     leads = thread_key == squad.leader
     reporting = ""
@@ -85,7 +86,7 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
         f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
         "write files there without approval; use it for anything too long to post.\n"
         f"{reporting}"
-        f"Message board: {_BOARD}{_LEADER_WAKES if leads else ''}"
+        f"Group chat: {_GROUP_CHAT}{_LEADER_ANSWERS if leads else ''}"
     )
     return render_section("squad", _INTRO, body)
 

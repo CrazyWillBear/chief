@@ -50,7 +50,7 @@ file-length cap):
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
 | `POST /squads/leader` | `{squad, session, model?, effort?, leaving?}`: hand the squad to `session`; `leaving` takes the old leader out |
 | `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it, except guarded ones, which the reply names |
-| `POST /squads/post` | `{squad, text}`: the owner's post to the board; it wakes the leader and the members it names |
+| `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
@@ -739,8 +739,8 @@ to another takes its label there too, then goes through `PeerRouter.deliver`;
 a wake's own turn runs as `system` either way, since one may read both. Core allows
 the call outright when both threads reach only the owner (`between_owner_threads`).
 
-A squad's board posts are read the same way: `MessageStore.unread_mail` merges them in
-(see [the board](#the-squad-board)). `MailStore` (`persistence/mail.py`), a base class
+A squad's group chat posts are read the same way: `MessageStore.unread_mail` merges them in
+(see [the group chat](#the-group-chat)). `MailStore` (`persistence/mail.py`), a base class
 of `MessageStore`, holds these reads.
 
 The envelope
@@ -825,9 +825,9 @@ in `boot/squads.py`, runs `StopNotices` (`notices.py`), then the stall reminder'
 (see "The stall reminder" below). `StopNotices` sends the leader one message from
 `chief`, saved as peer mail with the member's final text (cut at 2,000
 characters). It is owed only when the member has read something from the leader since
-the leader last heard from it: mail, or a board post of the leader's that woke the
-member. The leader hears from the member by a message or any post of the member's, or
-by a notice for the same open work. It is not sent while an outcome is queued or the
+the leader last heard from it: mail, or a group chat post of the leader's that woke
+the member. The leader hears from the member by a message or a post of the member's that
+woke it, or by a notice for the same open work. It is not sent while an outcome is queued or the
 member has unread mail, or while its squad is stopped.
 A stop with work still open says what it waits on: `held call #N` for a call the
 check held (no card yet), `waiting for approval #N` for a card the owner has not
@@ -938,7 +938,7 @@ Both commands parse their words with the shared `verbs.py`.
 **Stop and resume.** `/squad stop [name]` sets the squad's `stopped` flag
 (`SquadStops`, `stopping.py`). Each member's running turn ends at its next tool step,
 through the loop's stop hook, and a subagent of a stopped member ends as stopped too,
-so no further model call is made. Nothing is cancelled. A message, board post or
+so no further model call is made. Nothing is cancelled. A message, group chat post or
 schedule sent to a stopped member stays in its transcript, and its turn replies
 `STOPPED_TEXT` without a call. `SessionManager.refresh` leaves a stopped member's
 transcript alone. The leader is never held and is told of the stop. Resume clears the
@@ -976,17 +976,18 @@ notice follows that turn. Only when the thread still holds an unanswered tool ca
 sent live but not recorded (`Dispatcher.send_notice`); a failed send is logged, not
 retried. The monthly budget still counts every call once, member or not.
 
-### The squad board
+### The group chat
 
-Each squad has one message board, which every one of its sessions reads.
+Each squad has one group chat, which every one of its sessions reads.
 `group_chat(text)` (`squads/board_tool.py`) posts to it from any squad session, and
 `/squad post <squad> <text>` posts as the owner, from any thread. `Board`
 (`squads/board.py`) holds the rules for both.
 
-- **Who wakes.** The leader, unless it is the author, and each `@name` in the text.
-  `@all` wakes everyone and is for the leader and the owner only. An unknown name,
-  `@all` from a member, or a post over `POST_CHARS` (8,000) is refused with the reason,
-  and nothing is stored. The reply names who was woken.
+- **Who wakes.** Each `@name` in the text (`squads/mentions.py`), whoever wrote it.
+  `@everyone` and `@all` both name the whole squad, for any author. A post of the
+  owner's that names no one wakes the leader, so someone always answers; a session's
+  wakes nobody. An unknown name or a post over `POST_CHARS` (8,000) is refused with the
+  reason, and nothing is stored. The reply names who was woken.
 - **Everyone else** gets no turn, and reads the post at the start of its next one. A
   session in the middle of a turn that the post wakes reads it after its next tool
   batch, like mail.
@@ -1003,7 +1004,7 @@ stop notice reads); `squad_readers` holds how far each session has read.
 transcript, so a crash neither loses nor repeats one. At boot
 `wake_unread` wakes only sessions with an unread post that was to wake them. A session
 that joins starts `RECENT_POSTS` (10) back and is not woken for them. `clear` keeps the
-board and what is unread; deleting the squad deletes the board.
+board and what is unread; deleting the squad deletes the posts.
 
 **The shared folder**, `data/squads/<squad key>/` (`squads/shared.py`), is for anything
 too long to post. Each squad session's `<squad>` section names it. It is named by the

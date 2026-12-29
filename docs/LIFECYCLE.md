@@ -450,7 +450,7 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    that age counts from, so a restart right after such a backlog still replays
    it). Not covered: a message lost before chief records it (an iMessage row between
    cursor save and enqueue, a web request before `handle` runs), peer
-   messages and squad board posts (their own saved rows cover them: boot wakes every
+   messages and group chat posts (their own saved rows cover them: boot wakes every
    session with unread mail or an unread post that was to wake it), and a
    reply whose send the exec cuts short (the thread is woken instead).
 3. **Approval answers must be consumed before enqueue** on any channel with a

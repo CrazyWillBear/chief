@@ -11,7 +11,8 @@ from chief.persistence.board import BoardStore
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.store import MessageStore
-from chief.squads.board import PAGE_POSTS, Board, mentioned
+from chief.squads.board import PAGE_POSTS, Board
+from chief.squads.mentions import mentioned
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
 from chief.squads.text import POST_CHARS, SquadError
@@ -40,21 +41,20 @@ SITE = Squad(1, "site", LEAD, False, "1@x", {A: False, B: False, SPACED: False})
     ],
 )
 def test_mentions(text: str, woken: list[str]) -> None:
-    assert mentioned(text, SITE, may_all=False) == woken
+    assert mentioned(text, SITE) == woken
 
 
 @pytest.mark.parametrize("text", ["@nobody", "@ab", "@a-b", "@a.py", "@web:zed hi"])
 def test_an_unknown_name_is_refused_with_the_valid_ones(text: str) -> None:
     with pytest.raises(SquadError) as refused:
-        mentioned(f"hey {text}", SITE, may_all=False)
+        mentioned(f"hey {text}", SITE)
     for name in ("@lead", "@a", "@b", "@a team"):
         assert name in str(refused.value)
 
 
-def test_all_is_everyone_for_those_who_may() -> None:
-    assert mentioned("@all go", SITE, may_all=True) == [LEAD, A, B, SPACED]
-    with pytest.raises(SquadError, match="only the leader or the owner"):
-        mentioned("@all go", SITE, may_all=False)
+@pytest.mark.parametrize("word", ["@all", "@everyone"])
+def test_all_and_everyone_name_the_whole_squad(word: str) -> None:
+    assert mentioned(f"{word} go", SITE) == [LEAD, A, B, SPACED]
 
 
 @dataclass
@@ -95,37 +95,62 @@ async def labels(store: MessageStore) -> dict[str, list[str]]:
     }
 
 
-async def test_a_members_post_wakes_the_leader_and_is_always_a_peers(
-    board: Board, router: FakeRouter, store: MessageStore
+@pytest.mark.parametrize(
+    ("author", "text", "woken"),
+    [
+        (None, "anyone there?", [LEAD]),
+        (None, "@b look", [B]),
+        (None, "@lead and @b look", [LEAD, B]),
+        (None, "@everyone go", [LEAD, A, B]),
+        (LEAD, "for the record", []),
+        (LEAD, "@a start", [A]),
+        (LEAD, "@all go", [A, B]),
+        (A, "done", []),
+        (A, "@a to myself", []),
+        (A, "@b your turn", [B]),
+        (A, "@lead done", [LEAD]),
+        (A, "@all done", [LEAD, B]),
+        (A, "@everyone done", [LEAD, B]),
+    ],
+)
+async def test_who_a_post_wakes(
+    board: Board, router: FakeRouter, author: str | None, text: str, woken: list[str]
 ) -> None:
-    assert "woke lead, b" in await board.post(A, "done, @b your turn")
-    assert router.woken == [(A, [LEAD, B])]
+    posted = await (
+        board.post(author, text) if author else board.post_as_owner("site", text)
+    )
+    assert router.woken == [(author or "owner", woken)]
+    names = ", ".join(key.removeprefix("web:") for key in woken)
+    assert posted.endswith(f"woke {names or 'no one'}")
+
+
+async def test_a_members_post_is_always_a_peers(
+    board: Board, store: MessageStore
+) -> None:
+    await board.post(A, "@lead done, @b your turn")
     assert await labels(store) == {LEAD: ["peer"], A: [], B: ["peer"]}
 
 
 async def test_a_leaders_post_is_lead_only_to_whom_it_mentions(
-    board: Board, router: FakeRouter, store: MessageStore
+    board: Board, store: MessageStore
 ) -> None:
     await board.post(LEAD, "@a start")
-    assert router.woken == [(LEAD, [A])]
     assert await labels(store) == {LEAD: [], A: ["lead"], B: ["peer"]}
-    assert "woke no one" in await board.post(LEAD, "for the record")
 
 
-async def test_the_owners_post_is_the_owners_to_everyone(
-    board: Board, router: FakeRouter, store: MessageStore
+async def test_the_owners_post_is_stored_as_the_owners(
+    board: Board, store: MessageStore
 ) -> None:
     await board.post_as_owner("SITE", "@b look")
-    assert router.woken == [("owner", [LEAD, B])]
     assert await labels(store) == {LEAD: ["owner"], A: ["owner"], B: ["owner"]}
     [row] = await store.unread_mail(A)
-    assert "from the owner on the squad board]\n@b look\n[end message p-" in row.text
+    assert "from the owner in the squad's group chat]\n@b look\n[end" in row.text
 
 
 async def test_a_refused_post_stores_nothing(
     board: Board, router: FakeRouter, store: MessageStore
 ) -> None:
-    for text in ("@all go", "@nobody", " \n", "x" * (POST_CHARS + 1)):
+    for text in ("@nobody", " \n", "x" * (POST_CHARS + 1)):
         with pytest.raises(SquadError):
             await board.post(A, text)
     with pytest.raises(SquadError, match="not in a squad"):
