@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from chief.adapters.base import Message
-from chief.agent.text_owner import REMINDER, TEXT_OWNER_RULE, TEXTED
+from chief.agent.text_owner import REMINDER, TEXT_OWNER, TEXT_OWNER_RULE, TEXTED
 from chief.boot.app import App
 from chief.bus import Event
 from chief.home import code_dir
@@ -35,6 +35,13 @@ from tests.boot.test_owner_audience import (
 )
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks
+from tests.squads.test_squad_daemon import on_web
+from tests.subagents.test_subagents_async import (
+    AGENT_MD,
+    SPAWN_PASSES,
+    SUB_PROMPT,
+    spawn,
+)
 
 Start = Callable[[App], Awaitable[None]]
 
@@ -326,7 +333,7 @@ async def test_the_tool_errors_in_every_other_thread(
             Message(channel=channel, sender="system", thread_key=thread, text="go")
         )
         assert device.sent == []
-    assert "error: text_owner only works" in provider.calls[1][-1]["content"]
+    assert "not available here" in provider.calls[1][-1]["content"]
     assert TEXT_OWNER_RULE not in provider.calls[0][0]["content"]
     assert len(provider.calls) == 2  # and no reminder
 
@@ -345,6 +352,45 @@ async def test_no_phone_line_without_an_imessage_thread(
     prompt = provider.calls[0][0]["content"]
     assert "You are talking with the owner" in prompt
     assert (f"send_msg {OWNER_HANDLE}" in prompt) is enabled
+
+
+async def test_only_the_owners_imessage_thread_is_offered_text_owner(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "researcher.md").write_text(AGENT_MD)
+    sessions = {
+        "GO-PHONE": ("imessage", OWNER_HANDLE),
+        "GO-WEB": ("web", "web:main"),
+        "GO-CLI": ("cli", "cli:t"),
+        "GO-STRANGER": ("imessage", STRANGER),
+        "GO-MEMBER": ("web", "web:a"),
+    }
+    provider = FakeProvider([text_turn("ok") for _ in sessions])
+    provider.route(SUB_PROMPT, [text_turn("found it")])
+    provider.route("GO-PHONE", [spawn(wait=True), texts("hi"), text_turn("done")])
+    async with running(
+        tmp_path,
+        sock_path,
+        provider,
+        agents_dir=agents,
+        gate_approved=("spawn_agent",),
+        **SPAWN_PASSES,
+    ) as (app, _device, _web):
+        for thread in ("web:lead", "web:a"):
+            await app.store.ensure_session(thread, "web")
+        await on_web(app, "/squad new site")
+        await on_web(app, "/squad add site a")
+        for marker, (channel, thread) in sessions.items():
+            await app.dispatcher.handle(Message(channel, "system", thread, marker))
+    offered = {
+        marker: TEXT_OWNER in [spec.name for spec in specs]
+        for call, specs in zip(provider.calls, provider.tool_specs, strict=True)
+        for marker in (*sessions, SUB_PROMPT)
+        if marker in json.dumps(call)
+    }
+    assert offered == dict.fromkeys((*sessions, SUB_PROMPT), False) | {"GO-PHONE": True}
 
 
 async def test_what_chief_itself_writes_still_reaches_the_phone(

@@ -7,7 +7,7 @@ errors come back as model-visible result strings so the loop can self-correct.
 
 import fnmatch
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -145,6 +145,31 @@ class FilteredDispatcher:
         if not self.allowed(call.name):
             return self.refusal.format(name=call.name)
         return await self._inner.dispatch(call, context)
+
+
+class OfferScope(FilteredDispatcher):
+    """Shows and runs some tools only while the session may be offered them."""
+
+    def __init__(
+        self, inner: ToolDispatcher, offers: Mapping[str, Callable[[], bool]]
+    ) -> None:
+        """Wrap a session's tools.
+
+        Args:
+            inner: The tools being filtered.
+            offers: Maps a tool's name to whether the session is offered it now;
+                a tool not named always is.
+        """
+        super().__init__(inner)
+        self._offers = offers
+
+    def allowed(self, name: str) -> bool:
+        """Whether a tool is shown and runnable now.
+
+        Args:
+            name: The tool's name.
+        """
+        return name not in self._offers or self._offers[name]()
 
 
 class ToolRegistry:

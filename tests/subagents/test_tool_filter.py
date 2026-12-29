@@ -79,7 +79,7 @@ def test_conflicts_unknown_profiles_and_a_send_msg_deny_raise(
 
 
 class Inner:
-    """A dispatcher that offers the squad tools and records what runs."""
+    """A dispatcher that offers a session's own tools and records what runs."""
 
     def __init__(self) -> None:
         self.ran: list[str] = []
@@ -89,6 +89,7 @@ class Inner:
             spec("squad"),
             spec("squad_post"),
             spec("squad_task"),
+            spec("text_owner"),
             spec("read_file", read_only=True),
         ]
 
@@ -97,8 +98,10 @@ class Inner:
         return "ran"
 
 
-@pytest.mark.parametrize("name", ["squad", "squad_post", "squad_task"])
-async def test_a_subagent_is_never_offered_or_allowed_a_squad_tool(name: str) -> None:
+@pytest.mark.parametrize("name", ["squad", "squad_post", "squad_task", "text_owner"])
+async def test_a_subagent_is_never_offered_or_allowed_its_sessions_own_tools(
+    name: str,
+) -> None:
     inner = Inner()
     assert name in [s.name for s in FilteredTools(inner).specs()]
     subagent = FilteredTools(inner, subagent=True)

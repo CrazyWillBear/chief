@@ -22,7 +22,12 @@ from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
-from chief.agent.text_owner import IMESSAGE_CHANNEL, register_text_owner_tool
+from chief.agent.text_owner import (
+    IMESSAGE_CHANNEL,
+    TEXT_OWNER,
+    only_text_owner,
+    register_text_owner_tool,
+)
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
 from chief.boot.hooks import build_hooks
@@ -81,12 +86,12 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
-from chief.squads.finish_tool import FinishScope
+from chief.squads.finish_tool import FINISH
 from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
-from chief.tools import ToolContext, ToolDispatcher, ToolRegistry
+from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
 from chief.tools.shell.service import ShellGuard, ShellService, guarded_runner
@@ -154,11 +159,13 @@ async def _build_agent_core(
         # A subagent's calls are gated on its parent's thread, unannounced.
         context = ToolContext(thread_key, channel, subagent)
         announce = channel_announcer(dispatcher, audience)
+        offers = {
+            FINISH: lambda: manager.squads.temporary(thread_key),
+            TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
+        }
         gated = GatedTools(
             registry=(
-                SubagentScope(registry)
-                if subagent
-                else FinishScope(registry, lambda: manager.squads.temporary(thread_key))
+                SubagentScope(registry) if subagent else OfferScope(registry, offers)
             ),
             policy=gate.policy,
             audit=gate.audit,

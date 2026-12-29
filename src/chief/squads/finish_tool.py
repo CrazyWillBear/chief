@@ -1,21 +1,15 @@
 """The ``finish`` native tool, offered to temporary squad members only."""
 
-from collections.abc import Callable
-
 from chief.hooks.pretool import CURRENT_TURN
 from chief.provider.base import ToolSpec
 from chief.squads.finishing import Finishing
 from chief.squads.text import SquadError
-from chief.tools import (
-    FilteredDispatcher,
-    Tool,
-    ToolContext,
-    ToolDispatcher,
-    ToolRegistry,
-)
+from chief.tools import Tool, ToolContext, ToolRegistry
+
+FINISH = "finish"
 
 _SPEC = ToolSpec(
-    name="finish",
+    name=FINISH,
     description=(
         "End your job and hand `result` to your squad's leader. Your open tasks are "
         "marked done with it, and you leave the squad for good: you are not woken "
@@ -27,28 +21,6 @@ _SPEC = ToolSpec(
         "required": ["result"],
     },
 )
-
-
-class FinishScope(FilteredDispatcher):
-    """Shows and runs ``finish`` only while its session may be offered it."""
-
-    def __init__(self, inner: ToolDispatcher, offered: Callable[[], bool]) -> None:
-        """Wrap a session's tools.
-
-        Args:
-            inner: The tools being filtered.
-            offered: Whether the session is a temporary squad member now.
-        """
-        super().__init__(inner)
-        self._offered = offered
-
-    def allowed(self, name: str) -> bool:
-        """Whether a tool is shown and runnable.
-
-        Args:
-            name: The tool's name.
-        """
-        return name != _SPEC.name or self._offered()
 
 
 def register_finish_tool(registry: ToolRegistry, finishing: Finishing) -> None:
