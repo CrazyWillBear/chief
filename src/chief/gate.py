@@ -49,6 +49,8 @@ logger = logging.getLogger(__name__)
 Announce = Callable[[ToolContext, str], Awaitable[None]]
 # Says core allows a call no hook need see, where that takes more than the call.
 Outright = Callable[[ToolCall, ToolContext], Awaitable[bool]]
+# Names the rule a call needs the owner's card for, or None; the card is never skipped.
+WipeRule = Callable[[ToolCall, ToolContext], Awaitable[str | None]]
 
 __all__ = [
     "Announce",
@@ -77,6 +79,7 @@ class GatedTools:
         post_tool: PostTool | None = None,
         scope: ScopeReader | None = None,
         outright: Outright | None = None,
+        wipe_rule: WipeRule | None = None,
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -97,6 +100,8 @@ class GatedTools:
             scope: Reads a package's scope hook; None reads no value.
             outright: Allows more calls outright than the core rules, which see
                 only the call; None allows no more.
+            wipe_rule: Names a call that always needs the owner's card, as an
+                owner-only call does; None names none.
         """
         self._registry = registry
         self._policy = policy
@@ -106,6 +111,7 @@ class GatedTools:
         self._pre_tool = pre_tool
         self._scope = scope
         self._outright = outright
+        self._wipe_rule = wipe_rule
         self._cards = CardFlow(
             policy=policy,
             context=context,
@@ -152,6 +158,10 @@ class GatedTools:
         rules = self._policy.rules
         call = rules.pin(call)  # judged, carded and recorded as what gets written
         if rule := rules.owner_only(call):
+            return await self._cards.raise_card(Carded(call, rule=rule))
+        if self._wipe_rule is not None and (
+            rule := await self._wipe_rule(call, self._context)
+        ):
             return await self._cards.raise_card(Carded(call, rule=rule))
         if rules.allowed_outright(call) or (
             self._outright is not None and await self._outright(call, self._context)

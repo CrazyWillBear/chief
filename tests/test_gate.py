@@ -18,7 +18,7 @@ from chief.card_frame import CallQuestion
 from chief.card_surface import CardSurface
 from chief.config import AlwaysScope
 from chief.dispatch import Dispatcher
-from chief.gate import AskApproval, GatedTools, ParkApproval, Settle
+from chief.gate import AskApproval, GatedTools, ParkApproval, Settle, WipeRule
 from chief.gate_cards import Parked
 from chief.gate_held import held_notice, held_text
 from chief.gate_outcomes import (
@@ -126,6 +126,7 @@ def make_gated(
     parks: bool = True,
     rules: CoreRules | None = None,
     approved: set[str] | None = None,
+    wipe_rule: WipeRule | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -188,8 +189,34 @@ def make_gated(
         announce=announce if announced is not None else None,
         pre_tool=pre_tool,
         post_tool=post_tool,
+        wipe_rule=wipe_rule,
     )
     return gated, questions
+
+
+async def test_a_call_the_wipe_rule_names_is_carded_though_it_is_approved(
+    tmp_path: Path,
+) -> None:
+    async def names_echo(call: ToolCall, context: ToolContext) -> str | None:
+        return "test_wipe" if call.name == "echo" else None
+
+    gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_echo)
+    result = await gated.dispatch(
+        ToolCall(id="1", name="echo", arguments={"text": "x"})
+    )
+    assert len(questions) == 1
+    assert result == pending_text(1)
+
+
+async def test_a_call_the_wipe_rule_passes_is_not_carded_when_approved(
+    tmp_path: Path,
+) -> None:
+    async def names_nothing(call: ToolCall, context: ToolContext) -> str | None:
+        return None
+
+    gated, questions = make_gated(tmp_path, Approval.ONCE, wipe_rule=names_nothing)
+    await gated.dispatch(ToolCall(id="1", name="echo", arguments={"text": "x"}))
+    assert questions == []
 
 
 async def test_never_tool_is_denied_without_asking(tmp_path: Path) -> None:
