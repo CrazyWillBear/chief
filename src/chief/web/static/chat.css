@@ -146,6 +146,7 @@ details[open]::details-content{height:auto; opacity:1;}
 .sp-form :is(input,select,textarea){font:inherit; color:var(--ink); background:var(--page);
   border:2px solid var(--line); border-radius:8px; padding:.35rem .5rem; max-width:100%;}
 .sp-form textarea{resize:vertical;}
+.sp-say{position:relative;}
 .sp-form .box{justify-self:start;}
 #task-dialog{width:min(34rem,calc(100vw - 2rem));}
 #task-read dl{display:grid; grid-template-columns:auto 1fr; gap:.4rem 1rem; margin:.9rem 0;}

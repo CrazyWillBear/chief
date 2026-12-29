@@ -207,6 +207,10 @@ go through `setMarkdown`, which builds nodes and never uses `innerHTML`, so HTML
 as text. A `#N` in a post or task links to task N (`taskRefs`,
 `static/squad_page_pure.js`).
 
+In the group chat's message box, typing `@` offers the squad's sessions and `everyone`
+(`static/squad_mentions.js`), but not `owner`, which wakes nobody. The popup is the
+composer's own (`completion`, `static/main.js`).
+
 ### Live stream
 
 The fan-out is `ObserverHub` (`hub.py`), a core seam decoupled from origin

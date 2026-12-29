@@ -2,6 +2,7 @@
 ``#N`` in a post links to a task, and which fields a task edit changes. Skipped
 without node."""
 
+import json
 from typing import Any
 
 from chief.web.assets import read
@@ -76,3 +77,42 @@ def test_a_typed_note_is_sent_and_a_result_never_is() -> None:
     for part in ("chat.html", "squad_page_tasks.js"):
         assert 'name="result"' not in read(part)
         assert 'taskField("result")' not in read(part)
+
+
+SQUAD = json.dumps(
+    [
+        {"thread": "web:beta", "name": "beta", "role": "leader"},
+        {"thread": "web:alpha", "name": "alpha", "role": "member"},
+        {"thread": "web:alpha two", "name": "alpha two", "role": "member"},
+        {"thread": "web:owner", "name": "owner", "role": "member"},
+    ]
+)
+
+
+def offers(before_caret: str) -> Any:
+    found = call(f"mentionOffers({json.dumps(before_caret)}, {SQUAD})")
+    return found and found["names"]
+
+
+def test_an_at_sign_offers_the_squad_and_everyone_but_never_the_owner() -> None:
+    assert offers("@") == ["beta", "alpha", "alpha two", "everyone"]
+    assert offers("hi\n(@") == ["beta", "alpha", "alpha two", "everyone"]
+
+
+def test_typing_a_name_narrows_what_is_offered() -> None:
+    assert offers("ask @AL") == ["alpha", "alpha two"]
+    assert offers("ask @alpha t") == ["alpha two"]  # a name may have a space
+    assert offers("@beta and @ev") == ["everyone"]
+    assert offers("@nobody") == []
+    assert offers("@beta hello") == []
+
+
+def test_nothing_is_offered_outside_a_name() -> None:
+    assert offers("no names") is None
+    assert offers("mail me@") is None
+    assert offers("") is None
+
+
+def test_an_offer_says_where_the_name_being_typed_starts() -> None:
+    found = call(f'mentionOffers("ask @al", {SQUAD})')
+    assert (found["at"], found["typed"]) == (4, "al")

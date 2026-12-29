@@ -1,5 +1,6 @@
 /* The squad page's DOM-free helpers: which "#N" in a text is a task reference,
-   and which fields a task edit changes. Tests run them under node. */
+   which fields a task edit changes, and which names an "@" offers. Tests run them
+   under node. */
 
 /* Splits a post or task text into plain strings and {number, text} task
    references. "#N" links only when task N exists, and not when it is glued to
@@ -32,4 +33,22 @@ function taskChange(before, after) {
     if (!same) changed[key] = after[key];
   }
   return changed;
+}
+
+/* An "@" that can start a name, by the server's rule (squads/mentions.py): not one
+   glued to a word, as in an address. */
+const MENTION_START = "(?<![\\p{L}\\p{N}_./+-])@";
+
+/* The names to offer for the "@" word that ends `text`, which is the message up to
+   the caret: {at, typed, names}, `at` being where its "@" is. Null when it ends in
+   none. A name may hold spaces. The server wakes nobody for "@owner", and "@all" is
+   "@everyone", so a session called either can't be named that way. */
+function mentionOffers(text, members) {
+  const at = [...text.matchAll(new RegExp(MENTION_START, "gu"))].at(-1)?.index;
+  if (at === undefined) return null;
+  const typed = text.slice(at + 1);
+  const own = members.map((m) => m.name).filter((n) => !["owner", "all"].includes(n));
+  const names = [...new Set([...own, "everyone"])];
+  const start = typed.toLowerCase();
+  return { at, typed, names: names.filter((n) => n.toLowerCase().startsWith(start)) };
 }

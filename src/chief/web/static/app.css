@@ -255,12 +255,12 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #toast.bad{color:var(--bad); border-color:currentColor;}
 #jump{position:absolute; left:50%; bottom:calc(100% + .5rem); transform:translateX(-50%);
   background:var(--page); padding:.4rem 1.1rem;}
-#complete{position:absolute; left:-2px; bottom:calc(100% + .6rem); min-width:15rem;
-  max-height:17rem; overflow-y:auto; list-style:none; padding:.35rem;
+.complete{position:absolute; left:-2px; bottom:calc(100% + .6rem); min-width:15rem;
+  max-width:calc(100% + 4px); max-height:17rem; overflow-y:auto; list-style:none; padding:.35rem;
   background:var(--page); border:2px solid var(--line); border-radius:12px; z-index:5;}
-#complete li{padding:.35rem .7rem; border-radius:7px; cursor:pointer;}
-#complete .hit{font-weight:700;}
-#complete .sel{background:var(--ink); color:var(--page);}
+.complete li{padding:.35rem .7rem; border-radius:7px; cursor:pointer; overflow-wrap:anywhere;}
+.complete .hit{font-weight:700;}
+.complete .sel{background:var(--ink); color:var(--page);}
 
 dialog{padding:1.4rem; width:min(27rem,calc(100vw - 2rem));}
 dialog::backdrop{background:rgb(0 0 0/.45);}

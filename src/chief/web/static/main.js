@@ -1,10 +1,8 @@
 const el = (id) => document.getElementById(id);
-const log = el("log"), scroller = el("scroll"), input = el("input"),
-  pop = el("complete");
+const log = el("log"), scroller = el("scroll"), input = el("input");
 const state = {current: null, sessions: [], squads: [], models: [], finished: [],
   commands: [],
-  page: null, pageKey: null,  /* the squad whose page is open in place of the chat */
-  matches: [], sel: -1};
+  page: null, pageKey: null};  /* the squad whose page is open in place of the chat */
 const unread = new Set();
 
 /* a group has no core send path (imsg only) — the one view-only case */
@@ -122,45 +120,59 @@ function addMsg(role, text, unsent){
   setBody(row, text); log.appendChild(row); follow(); return row;
 }
 
-/* ---- slash-command completion ---- */
-function showPop(){
-  const q = input.value;
-  state.matches = (q.startsWith("/") && !/\s/.test(q))
-    ? state.commands.filter((c) => c.startsWith(q)) : [];
-  if (!state.matches.length){ hidePop(); return; }
-  state.sel = 0; pop.hidden = false; pop.replaceChildren();
-  state.matches.forEach((c, i) => {
-    const li = make("li", i === 0 ? "sel" : "");
-    li.append(span("hit", c.slice(0, q.length)), span(null, c.slice(q.length)));
-    li.onmousedown = (ev) => {
-      ev.preventDefault(); state.sel = i; acceptCompletion();
-    };
-    pop.appendChild(li);
+/* ---- completion ---- */
+/* a list of completions over a text box, its first item lit. `find` reads the box:
+   {matches, typed}, where `typed` leading characters of each match are written already.
+   `pick` writes a match, and says whether that changed the box. The arrows move, Tab
+   or a click picks and Escape hides; take() picks, and is false with nothing shown */
+function completion(box, list, find, pick){
+  let matches = [], sel = 0;
+  const hide = () => {
+    list.hidden = true; box.removeAttribute("aria-activedescendant");
+  };
+  const light = (at) => {
+    sel = (at + matches.length) % matches.length;
+    [...list.children].forEach((li, i) => {
+      li.classList.toggle("sel", i === sel);
+      li.setAttribute("aria-selected", String(i === sel));
+    });
+    box.setAttribute("aria-activedescendant", list.children[sel].id);
+    list.children[sel].scrollIntoView({block: "nearest"});
+  };
+  const take = () => {
+    if (list.hidden) return false;
+    hide(); return pick(matches[sel]);
+  };
+  box.addEventListener("input", () => {
+    const found = find(); matches = found.matches;
+    if (!matches.length){ hide(); return; }
+    list.replaceChildren(...matches.map((text, i) => {
+      const li = make("li"); li.id = `${list.id}-${i}`; li.setAttribute("role", "option");
+      li.append(span("hit", text.slice(0, found.typed)),
+        span(null, text.slice(found.typed)));
+      li.onmousedown = (e) => { e.preventDefault(); sel = i; take(); };
+      return li;
+    }));
+    list.hidden = false; light(0);
   });
-}
-function hidePop(){ pop.hidden = true; state.matches = []; state.sel = -1; }
-function moveSel(step){
-  const items = pop.children; if (!items.length) return;
-  items[state.sel]?.classList.remove("sel");
-  state.sel = (state.sel + step + items.length) % items.length;
-  items[state.sel].classList.add("sel");
-  items[state.sel].scrollIntoView({block: "nearest"});
-}
-function acceptCompletion(){
-  if (pop.hidden || state.sel < 0) return false;
-  if (!completes(input.value, state.matches[state.sel])){ hidePop(); return false; }
-  input.value = state.matches[state.sel] + " "; hidePop(); fitInput(); input.focus();
-  return true;
+  box.addEventListener("blur", hide);
+  box.addEventListener("keydown", (e) => {
+    const act = {ArrowDown: () => light(sel + 1), ArrowUp: () => light(sel - 1),
+      Tab: take, Escape: hide}[e.key];
+    if (list.hidden || !act) return;
+    e.preventDefault(); act();
+  });
+  return {take, hide};
 }
 
-input.addEventListener("input", showPop);
-input.addEventListener("blur", hidePop);
-input.addEventListener("keydown", (e) => {
-  if (pop.hidden) return;
-  if (e.key === "ArrowDown"){ e.preventDefault(); moveSel(1); }
-  else if (e.key === "ArrowUp"){ e.preventDefault(); moveSel(-1); }
-  else if (e.key === "Tab"){ e.preventDefault(); acceptCompletion(); }
-  else if (e.key === "Escape"){ e.preventDefault(); hidePop(); }
+const commandPop = completion(input, el("complete"), () => {
+  const q = input.value, command = q.startsWith("/") && !/\s/.test(q);
+  return {matches: command ? state.commands.filter((c) => c.startsWith(q)) : [],
+    typed: q.length};
+}, (command) => {
+  if (!completes(input.value, command)) return false;
+  input.value = command + " "; fitInput(); input.focus();
+  return true;
 });
 
 /* Alt+digit opens that chat, counting the rows shown from the top of the list */

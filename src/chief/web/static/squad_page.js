@@ -190,6 +190,7 @@ el("sp-stop").onclick = () => {
   const v = pageView;
   if (v) sendSquad(v.stopped ? "/squads/resume" : "/squads/stop", {squad: v.name});
 };
+offerNames(el("sp-post"));
 el("sp-older").onclick = () => { pagePosts += POST_STEP; refreshPage(); };
 spForm.post.onsubmit = (e) => {
   e.preventDefault();

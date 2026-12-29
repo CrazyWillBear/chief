@@ -81,7 +81,11 @@
         <ol id="sp-posts" class="sp-list"></ol>
         <button id="sp-older" class="link" type="button" hidden>Show older posts</button>
         <form id="sp-post-form" class="sp-form">
-          <label>Post to the squad <textarea id="sp-post" rows="2"></textarea></label>
+          <div class="sp-say">
+            <label>Post to the squad <textarea id="sp-post" rows="2" placeholder="Type @ to name a session"
+              aria-autocomplete="list" aria-controls="sp-names"></textarea></label>
+            <ul id="sp-names" class="complete" role="listbox" aria-label="Names" hidden></ul>
+          </div>
           <button class="box on" type="submit">Post</button>
         </form>
       </section>
@@ -113,9 +117,9 @@
         it. Write to its leader instead:
         <button id="to-leader" class="link" type="button"></button></div>
       <form id="f" autocomplete="off">
-        <ul id="complete" hidden></ul>
+        <ul id="complete" class="complete" role="listbox" aria-label="Commands" hidden></ul>
         <textarea id="input" name="text" rows="1" aria-label="Message"
-          placeholder="Message chief" autofocus></textarea>
+          aria-autocomplete="list" aria-controls="complete" placeholder="Message chief" autofocus></textarea>
         <button id="sendbtn" class="magnet" type="submit" aria-label="Send" title="Send">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path
             d="M10 16V4M5 9l5-5 5 5"/></svg></button>

@@ -7,6 +7,7 @@ import pytest
 from playwright.async_api import Browser, Page, expect
 
 from chief.boot.app import App
+from tests.boot.browser import login
 from tests.boot.test_e2e_squads import (
     _crew,
     _seed,
@@ -44,3 +45,110 @@ async def test_the_squad_page_calls_its_posts_the_group_chat(
     await _open_crew(app, page)
     part = page.locator(".sp-part", has=page.locator("#sp-posts"))
     await expect(part.locator("h3")).to_have_text("Group chat")
+
+
+async def test_typing_an_at_sign_offers_the_squads_names_by_keyboard(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    box, names = page.locator("#sp-post"), page.locator("#sp-names")
+    lit = names.locator(".sel")
+
+    await box.press_sequentially("ask @")
+    await expect(names.locator("li")).to_have_text(
+        ["beta", "alpha", "gamma ray", "everyone"]
+    )
+    await expect(lit).to_have_text("beta")
+    await box.press("ArrowDown")
+    await expect(lit).to_have_text("alpha")
+    await box.press("ArrowUp")
+    await box.press("ArrowUp")
+    await expect(lit).to_have_text("everyone")
+
+    await box.press_sequentially("ga")
+    await expect(names.locator("li")).to_have_text(["gamma ray"])
+    await box.press("Enter")
+    await expect(box).to_have_value("ask @gamma ray ")
+    await expect(names).to_be_hidden()
+
+    await box.press_sequentially("and @al")
+    await expect(lit).to_have_text("alpha")
+    await box.press("Tab")
+    await expect(box).to_have_value("ask @gamma ray and @alpha ")
+    await expect(box).to_be_focused()
+
+    await box.press_sequentially("@b")
+    await expect(names).to_be_visible()
+    await box.press("Escape")
+    await expect(names).to_be_hidden()
+    await box.press("Enter")  # with nothing offered, a new line as ever
+    await expect(box).to_have_value("ask @gamma ray and @alpha @b\n")
+
+
+async def test_a_name_is_completed_in_the_middle_of_a_message(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    box = page.locator("#sp-post")
+    await box.fill("ask  first")
+    await box.press("Home")
+    for _ in "ask ":
+        await box.press("ArrowRight")
+    await box.press_sequentially("@al")
+    await box.press("Enter")
+    await expect(box).to_have_value("ask @alpha  first")
+    await box.press_sequentially("now")
+    await expect(box).to_have_value("ask @alpha now first")
+
+
+async def test_on_a_phone_a_tap_picks_a_name(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    phone = await browser.new_context(
+        viewport={"width": 390, "height": 700}, has_touch=True, is_mobile=True
+    )
+    page = await phone.new_page()
+    await login(page, base_url)
+    await page.locator("#menu").tap()
+    await _open_crew(app, page)
+    box = page.locator("#sp-post")
+    await box.tap()
+    await box.press_sequentially("@")
+    await page.locator("#sp-names li", has_text="gamma ray").tap()
+    await expect(box).to_have_value("@gamma ray ")
+    await expect(box).to_be_focused()
+    await expect(page.locator("#sp-names")).to_be_hidden()
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+async def test_the_composer_still_completes_a_slash_command(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    """It shares its popup with the group chat's box."""
+    _, base_url = live
+    page = await signed_in(browser, base_url)
+    box, commands = page.locator("#input"), page.locator("#complete")
+    await box.press_sequentially("/mod")
+    await expect(commands.locator("li")).to_have_text(["/model", "/model-global"])
+    await box.press("ArrowDown")
+    await expect(commands.locator(".sel")).to_have_text("/model-global")
+    await box.press("Tab")
+    await expect(box).to_have_value("/model-global ")
+    await box.fill("/mod")
+    await box.press("Enter")  # completes, and sends nothing yet
+    await expect(box).to_have_value("/model ")
+    await expect(commands).to_be_hidden()
+    await box.fill("/mod")
+    await commands.locator("li", has_text="/model-global").click()
+    await expect(box).to_have_value("/model-global ")
+    await box.fill("/mod")
+    await box.press("Escape")
+    await expect(commands).to_be_hidden()
+    await box.fill("/model")
+    await box.press("Enter")  # typed in full: sent
+    await expect(page.locator("#log .msg.owner")).to_have_text(["You: /model"])
