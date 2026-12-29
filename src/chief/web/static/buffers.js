@@ -267,7 +267,7 @@ async function fetchSessions(){
   const before = rowChanges;
   const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
   if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
-  for (const r of fetched) statusOf[r.thread] = {status: r.status, reason: r.reason};
+  for (const r of fetched || []) statusOf[r.thread] = {status: r.status, reason: r.reason};
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;

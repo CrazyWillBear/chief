@@ -83,3 +83,19 @@ async def test_a_list_held_across_a_status_push_ends_on_the_newest_status(
     await page.evaluate("sessionsLoad")
     assert requests == 2
     await expect(alpha.locator(".status")).to_have_text("Needs you")
+
+
+async def test_a_failed_read_keeps_the_sidebar(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha")
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await page.evaluate("sessionsLoad")
+    await page.evaluate("setStatus('web:alpha', {status: 'error', reason: 'x'})")
+    await page.route("**/sessions", lambda route: route.fulfill(status=500))
+    await page.evaluate("loadSessions()")  # rejects if the read's null is not handled
+    alpha = _row(page, "alpha")
+    await expect(alpha.locator(".status")).to_have_text("Error")
+    await expect(_row(page, "Main")).to_be_visible()
