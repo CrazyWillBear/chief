@@ -410,6 +410,31 @@ async def test_a_network_failure_is_held_with_the_directory_before_it(
     await service.aclose()
 
 
+async def test_an_app_command_is_held_unrun(tmp_path: Path) -> None:
+    registry, service = _networked(tmp_path, network_argv=resolve_shell())
+    held = await registry.dispatch(
+        _call("imsg send --to +14155551212 --text hi; touch ran"),
+        ToolContext("t", "cli"),
+    )
+    assert isinstance(held, NeedsNetwork) and held.cwd == str(tmp_path)
+    assert not (tmp_path / "ran").exists()
+    await service.aclose()
+
+
+async def test_an_apple_event_the_wall_stops_is_held_for_the_network(
+    tmp_path: Path,
+) -> None:
+    # A script the list does not catch: the wall's refusal is the only signal.
+    denied = (
+        "(echo 'execution error: Not authorized to send Apple events to "
+        "Messages. (-1743)' >&2; exit 1)"
+    )
+    registry, service = _networked(tmp_path, network_argv=resolve_shell())
+    held = await registry.dispatch(_call(denied), ToolContext("t", "cli"))
+    assert isinstance(held, NeedsNetwork) and held.cwd == str(tmp_path)
+    await service.aclose()
+
+
 async def test_an_unsandboxed_failure_is_just_a_result(tmp_path: Path) -> None:
     registry, service = _networked(tmp_path, network_argv=None)
     result = await registry.dispatch(_call(_UNRESOLVED), ToolContext("t", "cli"))

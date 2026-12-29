@@ -215,8 +215,15 @@ path the shell can write and then opens it must do the same, resolving with
    (`if`, `do`, `!`, …), with a known network command (never run offline), or
    it fails offline with a network-error signature
    (`tools/shell/network.py`; `shell.network_commands` / `network_errors` add to
-   both lists). That holds for a shell allowed outright (step 4) too. Saved
-   `shell:` rules for **every** part of the command grant it (`network:rule`).
+   both lists). The known commands that make another app act are `imsg send`,
+   `osascript` and `open`; `imsg chats`, `history` and `search` are not listed.
+   Whether those reads need an Apple event is not yet checked on a Mac. If they
+   do, the offline wall refuses them, and the error signature (Apple event error
+   `-1743`) holds them for the gate. A known command is matched by its program's
+   name, so `/usr/bin/osascript` is recognised, but a path-form program never
+   matches a `shell:` rule, so it gets a hook or card only. That holds for a
+   shell allowed outright (step 4) too. Saved `shell:` rules for **every** part
+   of the command grant it (`network:rule`).
    Otherwise the gate asks the `pre_tool` hooks
    (`network:hook:<pkg>:<verdict>`), else raises a network card
    (`network:card:<answer>`). **Tool names in `approved`, `"*"` included, never
@@ -1032,8 +1039,15 @@ never by reading `secrets/` from the shell.
 Limits:
 - **What the walls leave open.** The rest of `data/` is writable. Another local
   socket that reaches the network (`docker.sock`, say) is an exit
-  unless its folder is in `blocked_paths`. On macOS, XPC services other than
-  DNS are not covered. A git worktree's config lives outside the code dir, so
+  unless its folder is in `blocked_paths`. On macOS the offline wall denies
+  sockets, DNS, Apple events (`appleevent-send`) and LaunchServices opens
+  (`lsopen`, which `open` uses). Other Mach/XPC services are not denied, and
+  neither is running an app's binary directly (`process-exec`), so a command
+  that makes an app act without an Apple event or an open is not caught by
+  the wall; the gate's command list and error signature are the rest of the
+  defence. Those operation names come from a public list of macOS sandbox
+  operations, not Apple's documentation, and are not yet checked on a Mac. A
+  git worktree's config lives outside the code dir, so
   only a plain clone's `.git/config` is protected (the daemon's isolated git
   follows such a worktree's `.git` file to its common dir).
 - **Code outside the walls that runs unsandboxed.** The shell can edit what

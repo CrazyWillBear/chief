@@ -179,6 +179,22 @@ def test_linux_network_prefix_keeps_every_other_wall(
     assert str(sock) in _pairs(prefix, "--ro-bind")
 
 
+def test_macos_offline_denies_apple_events_and_launching_apps(tmp_path: Path) -> None:
+    prefix = sandbox_prefix((), platform="darwin", which=_which)
+    profile = prefix[prefix.index("-p") + 1]
+    assert "(deny appleevent-send)" in profile
+    assert "(deny lsopen)" in profile
+
+
+def test_macos_network_prefix_leaves_apple_events_and_apps_open(
+    tmp_path: Path,
+) -> None:
+    prefix = sandbox_prefix((), platform="darwin", which=_which, network=True)
+    profile = prefix[prefix.index("-p") + 1]
+    assert "(deny appleevent-send)" not in profile
+    assert "(deny lsopen)" not in profile
+
+
 def test_macos_network_prefix_keeps_the_socket_deny(tmp_path: Path) -> None:
     prefix = sandbox_prefix(
         (tmp_path / "secrets",),

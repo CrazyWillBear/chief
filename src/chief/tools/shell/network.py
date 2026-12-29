@@ -33,9 +33,15 @@ CORE_NETWORK_COMMANDS = (
     "uv pip install",
     "pip install",
     "pip3 install",
+    # Make another app act (a text, a script, a window): the offline wall
+    # refuses Apple events and app launches, so these run only when granted.
+    "imsg send",
+    "osascript",
+    "open",
 )
 
-#: Lower-case output of a command that failed for want of a network.
+#: Lower-case output of a command that failed for want of a network, or that
+#: the offline wall stopped from making another app act (Apple event error -1743).
 CORE_NETWORK_ERRORS = (
     "could not resolve host",
     "name or service not known",
@@ -46,6 +52,8 @@ CORE_NETWORK_ERRORS = (
     "unable to resolve host",
     "enotfound",
     "eai_again",
+    "(-1743)",
+    "not authorized to send apple events",
 )
 
 # Lines are joined with ";" to lex them, so a comment would swallow the rest of

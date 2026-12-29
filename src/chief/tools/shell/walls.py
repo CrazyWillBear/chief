@@ -90,10 +90,14 @@ def macos_args(
     for i in range(len(ancestors)):
         profile += f'(deny file-write* (literal (param "A{i}")))'
     # DNS is answered by a system service, so denying sockets isn't enough.
+    # Apple events and LaunchServices opens make another app act (send a text,
+    # run a script, open a window) outside the wall, so they are denied too.
     if not network:
         profile += (
             "(deny network-outbound)"
             '(deny mach-lookup (global-name "com.apple.dnssd.service"))'
+            "(deny appleevent-send)"
+            "(deny lsopen)"
         )
     for i in range(len(sockets)):
         profile += (
