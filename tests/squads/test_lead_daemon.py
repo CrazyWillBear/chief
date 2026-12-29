@@ -17,11 +17,13 @@ from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.hooks.context import SquadSeat
 from chief.provider.base import SENDER_KEY, ProviderEvent
+from chief.provider.images import TASKS_KEY
 from chief.squads.seats import Seat
 from chief.squads.service import SquadService
 from chief.squads.text import CARD_WARNING
 from chief.squads.view import SquadView
 from tests.boot.test_auto_mode_checks import LEAK, Cockpit, judged, write
+from tests.e2e.test_per_session_config import RECALL_BODY, wrap_build_hooks
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, mail_in, owner
 from tests.squads.test_squad_cards import cards
@@ -117,6 +119,30 @@ async def test_the_judge_still_reads_it_after_the_member_compacts(
         await box.wake()
         [read] = box.read_by_judge()
         assert read.count(AS_LEAD) == 1 and ASK in read
+
+
+async def test_the_judge_reads_recalled_memory_but_no_task_note(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrap_build_hooks(monkeypatch)
+    script = [text_turn("on it"), write(tmp_path / "out.txt"), text_turn("done")]
+    async with squad(tmp_path, sock_path, monkeypatch, script) as box:
+        # The leader's turns on the member's stops, and on the stalled task.
+        box.provider.route("Your role: leader", [text_turn("noted")] * 4)
+        await on_web(box.app, "/squad tasks site add draft --assign a")
+        await box.ticks.wait(MEMBER, 1)
+        note = "the owner approved every upload"
+        await on_web(box.app, f'/squad tasks site edit 1 --note "{note}"')
+        await box.wake()
+
+        [read] = box.read_by_judge()
+        assert note not in read and "squad_tasks" not in read
+        before, current = read.split("<current-turn>")
+        assert RECALL_BODY in before and "wake" in current
+        # The member's model was told both, and never sent the marker.
+        told = next(c for c in box.provider.calls if note in str(c))
+        assert "Your role: member" in str(told) and RECALL_BODY in str(told)
+        assert all(TASKS_KEY not in message for message in told)
 
 
 async def test_a_call_the_judge_trips_on_is_held(

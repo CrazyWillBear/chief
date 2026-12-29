@@ -25,6 +25,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from chief.provider.base import ToolCall
+from chief.provider.images import TASKS_KEY
 from chief.tools import ToolContext
 
 if TYPE_CHECKING:
@@ -57,7 +58,8 @@ class Turn:
     """The running turn's transcript, as a pre_tool hook sees it.
 
     Attributes:
-        messages: The transcript so far, live (the loop appends to it).
+        messages: The transcript so far; a hook gets it without the open-tasks
+            message (``TASKS_KEY``).
         start: Index of the message that started this turn. Messages injected
             mid-turn come after it, so it is the only reliable turn boundary.
     """
@@ -201,6 +203,13 @@ def _ruling(answer: object) -> Ruling | None:
     return None
 
 
+def _without_tasks(turn: Turn) -> Turn:
+    """Leave out the open-tasks message; ``start`` stays on the same message."""
+    shown = [m for m in turn.messages if TASKS_KEY not in m]
+    before = sum(TASKS_KEY in m for m in turn.messages[: turn.start])
+    return Turn(shown, turn.start - before)
+
+
 def tool_decider(
     hooks: "HookRegistry | None", timeout: float, logger: logging.Logger
 ) -> PreTool | None:
@@ -221,7 +230,7 @@ def tool_decider(
         entries = hooks.pre_tool()
         if not entries:
             return None
-        turn = CURRENT_TURN.get() or Turn([], 0)
+        turn = _without_tasks(CURRENT_TURN.get() or Turn([], 0))
         return await run_pre_tool(entries, call, context, turn, timeout, logger)
 
     return decide

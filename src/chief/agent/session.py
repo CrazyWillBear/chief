@@ -43,7 +43,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ToolCall, Usage, for_model
-from chief.provider.images import HOOK_KEY, INJECTED_KEY
+from chief.provider.images import HOOK_KEY, INJECTED_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
 from chief.tools import ToolDispatcher
 
@@ -85,6 +85,17 @@ def unanswered_calls(history: list[dict[str, Any]]) -> list[Any]:
     calls = last_call.get("tool_calls") or []
     seen = {m.get("tool_call_id") for m in history if m.get("role") == "tool"}
     return [call for call in calls if call.get("id") not in seen]
+
+
+def _tasks_message(tasks: str) -> dict[str, Any]:
+    """The unsaved message naming a squad session's open tasks before its turn."""
+    return {
+        "role": "user",
+        "content": tasks,
+        INJECTED_KEY: True,
+        HOOK_KEY: True,
+        TASKS_KEY: True,
+    }
 
 
 class Session:
@@ -599,10 +610,9 @@ class Session:
             first_turn=first_turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
-            own=tasks,
         )
         # Preserved hook output is a real transcript message, saved just before
-        # the user turn on the same turn; the ephemeral block is never saved.
+        # the user turn on the same turn; the unsaved blocks never are.
         saved = [hooks.saved] if hooks.saved is not None else []
         persisted = [*saved, *opening]
         # The opening messages (the user turn) are persisted up front — before
@@ -615,15 +625,18 @@ class Session:
             await self._store.append(self.thread_key, persisted)
         if ticket is not None:
             ticket.started()  # a cut-off turn is now woken, not replayed
-        # The ephemeral block sits just before the user turn and is never saved:
-        # the baseline is taken after the opening, so neither path below that
-        # slices new messages off it can capture the block, and run_turn only
-        # appends, so it keeps its index for every model call of the turn.
+        # The unsaved blocks sit just before the user turn: the baseline is
+        # taken after the opening, so neither path below that slices new
+        # messages off it can capture one, and run_turn only appends, so each
+        # keeps its index for every model call of the turn.
+        unsaved = [_tasks_message(tasks)] if tasks else []
+        if hooks.ephemeral is not None:
+            unsaved.append(hooks.ephemeral)
         transcript = [
             {"role": "system", "content": system},
             *self._messages,
             *saved,
-            *([hooks.ephemeral] if hooks.ephemeral is not None else []),
+            *unsaved,
             *opening,
         ]
         baseline = len(transcript)
