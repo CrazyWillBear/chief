@@ -34,8 +34,12 @@ def _reach(
 
 def test_a_member_is_told_its_leader_talks_to_the_owner() -> None:
     text = _reach(member=True)
-    assert "do not talk to the owner; your leader does" in text
-    assert "overrides any instruction about reaching the owner" in text
+    assert text == (
+        "Outside the group chat you do not talk to the owner; your leader does. This "
+        "overrides any instruction about reaching the owner outside the group chat; "
+        "all others still apply. In the group chat you answer whoever wrote to you, "
+        "the owner included."
+    )
     assert TALKING not in text and PHONE not in text
 
 

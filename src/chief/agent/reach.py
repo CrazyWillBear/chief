@@ -5,8 +5,10 @@ from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_OWNER, TEXT_OWNER_RULE
 from chief.policy import INTERNAL_CHANNELS
 
 _MEMBER = (
-    "You do not talk to the owner; your leader does. This overrides any instruction "
-    "about reaching the owner; all others still apply."
+    "Outside the group chat you do not talk to the owner; your leader does. This "
+    "overrides any instruction about reaching the owner outside the group chat; all "
+    "others still apply. In the group chat you answer whoever wrote to you, the owner "
+    "included."
 )
 
 PASS_ON = (
