@@ -15,6 +15,7 @@ import pytest
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.home import chief_home
 from chief.hooks.context import SquadSeat
 from chief.hooks.registry import HookRegistry
 from chief.provider.base import SENDER_KEY, ProviderEvent
@@ -35,6 +36,7 @@ LEADER, MEMBER = "web:lead", "web:a"
 ASK = "write the release notes"
 LEADER_CHAT = "LEAD-GO: the owner's private words"
 AS_LEAD = '<message from="lead">'
+MODES = "data/hooks/auto-tool-approval/modes.json"
 
 
 class Squad(Cockpit):
@@ -479,3 +481,29 @@ async def test_a_judge_that_breaks_cards_a_leaders_squad_join_and_stores_nothing
         assert card.thread_key == LEADER
         assert await mail_in(box.app, MEMBER) == []
         assert box.calls("squad") == ["hook:broken:ask+card:pending"]
+
+
+async def test_a_squad_saved_before_its_setting_settled_starts_off_and_judges_nothing(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The crash window: the squad is saved with its origin, its mode not yet settled.
+    send = tool_turn("send_msg", {"to": "web:b", "text": ASK})
+    async with squad(tmp_path, sock_path, monkeypatch, [text_turn("received")]) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        await box.app.store.ensure_session("web:boss", "web")
+        await on_web(box.app, "/auto-mode-this-session on", "web:boss")
+        for thread in ("web:shop", "web:b"):
+            await box.app.store.ensure_session(thread, "web")
+        squads = box.app.sessions._squads
+        await squads.create("shop", "web:shop", member="web:b", origin="web:boss")
+        box.provider.route("SHOP-GO", [send, text_turn("sent")])
+        await box.app.dispatcher.handle(owner("web", "web:shop", "SHOP-GO"))
+        await box.ticks.wait("web:b")
+        assert box.read_by_judge() == []
+        [mail] = await mail_in(box.app, "web:b")
+        assert mail[SENDER_KEY] == "lead"
+        seat = await squads.seat("web:b")
+        assert seat is not None
+        modes = json.loads((chief_home() / MODES).read_text())
+        assert modes["squads"][seat.key] is False
