@@ -204,8 +204,12 @@ async function fetchSessions(){
   if (here && here.count == null && !rows.some((x) => x.thread === here.thread))
     rows.unshift(here);
   state.sessions = rows;
-  if (sessionOf(state.current) || finishedOf(state.current)){ renderHeader(); renderBuffers(); }
-  else switchTo((rows.find((s) => s.channel === "web") || rows[0]).thread);
+  /* a chat gone from behind a squad page waits there: a switch would close the page */
+  if (state.page || sessionOf(state.current) || finishedOf(state.current)){
+    renderHeader(); renderBuffers();
+  }  /* Main for a chat that is gone; the newest web chat on first load */
+  else switchTo(state.current ? "web:main"
+    : (rows.find((s) => s.channel === "web") || rows[0]).thread);
 }
 
 /* the keys no new chat may have; a finished one's stays taken until it is deleted */

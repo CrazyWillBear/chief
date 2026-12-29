@@ -465,6 +465,23 @@ async def test_session_new_and_delete_show_without_a_reload(
     await expect(watcher.locator("#title")).to_have_text("Main")
 
 
+async def test_a_squad_page_stays_when_the_chat_behind_it_is_deleted(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma")
+    await _crew(app)
+    page = await signed_in(browser, base_url)
+    await expect(page.locator("#conn-label")).to_have_text("Connected")
+    await _row(page, "gamma").locator(".open").click()
+    await _squad(page, "crew").locator(".squad-name").click()
+
+    await app.cleanup._manager.delete("web:gamma")
+    await expect(page.locator('#buflist li[data-thread="web:gamma"]')).to_have_count(0)
+    await expect(page.locator("#title")).to_have_text("Squad crew")
+    await expect(page.locator("#squadpage")).to_be_visible()
+
+
 @pytest.mark.parametrize("width", [1280, 390])
 async def test_the_row_menu_stays_inside_the_window_on_a_low_row(
     live: tuple[App, str], browser: Browser, width: int
