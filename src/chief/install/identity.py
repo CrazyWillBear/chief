@@ -59,10 +59,13 @@ def tree_owner(tree: Path) -> tuple[str, int]:
         tree: The chief checkout.
 
     Returns:
-        The owner's name and uid.
+        The owner's name, or the uid as text when that account is gone, and uid.
     """
     uid = tree.stat().st_uid
-    return pwd.getpwuid(uid).pw_name, uid
+    try:
+        return pwd.getpwuid(uid).pw_name, uid
+    except KeyError:
+        return str(uid), uid
 
 
 def account_home(user: str) -> Path:

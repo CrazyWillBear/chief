@@ -11,6 +11,7 @@ import os
 import subprocess
 import tempfile
 import time
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,15 @@ def test_the_wizard_command_writes_to_the_instance(
     template = code_dir() / "config.default.yaml"
     assert (instance / "config.yaml").read_text() == template.read_text()
     assert not (tmp_path / "config.yaml").exists()
+
+
+def test_the_wizard_takes_answers_on_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """sudo logs the variables it is asked to keep, so secrets can't go that way."""
+    given = StringIO("CHIEF_OWNER_PASSWORD=a=b secret\n\nnoise\n")
+    monkeypatch.setattr("sys.stdin", given)
+    assert main(["wizard", "--non-interactive", "--env-stdin"]) == 0
+    saved = chief_home() / "secrets" / "web_password"
+    assert saved.read_text() == "a=b secret\n"
 
 
 def test_relative_path_arguments_resolve_where_they_were_typed(

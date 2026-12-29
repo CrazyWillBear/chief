@@ -152,7 +152,7 @@ class ServiceManager:
             self._root("launchctl", "bootout", self._job)
         else:
             self._root("systemctl", "disable", "--now", SYSTEMD_UNIT_NAME)
-        self._root("rm", "-f", str(self.definition_path))
+        self._checked("rm", "-f", str(self.definition_path), as_chief=self.desktop)
         if self.platform == "linux":
             self._root("systemctl", "daemon-reload")
 
@@ -215,10 +215,13 @@ class ServiceManager:
                 path_env=path_env,
                 user=None if self.desktop else self.user,
             )
-        with tempfile.TemporaryDirectory(prefix="chief-service.") as scratch:
-            source = Path(scratch) / self.definition_path.name
+        # In /tmp: a Mac's own temp dir is closed to every account but yours, and
+        # chief has to read this. It holds no secret.
+        with tempfile.TemporaryDirectory(prefix="chief-service.", dir="/tmp") as made:
+            source = Path(made) / self.definition_path.name
             source.write_text(text)
-            Path(scratch).chmod(0o755)
+            source.chmod(0o644)
+            source.parent.chmod(0o755)
             place = ("install", "-m", "0644", str(source), str(self.definition_path))
             if self.desktop:
                 # As chief, never root: chief owns that directory, and could have

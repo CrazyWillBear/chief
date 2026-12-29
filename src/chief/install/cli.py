@@ -45,6 +45,11 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_parser(name, help=text)
     wizard = sub.add_parser("wizard", help="run the first-run wizard")
     wizard.add_argument("--non-interactive", action="store_true")
+    wizard.add_argument(
+        "--env-stdin",
+        action="store_true",
+        help="also read NAME=value lines, the CHIEF_* answers, from stdin",
+    )
     account = sub.add_parser("account", help="give chief its own account (install.sh)")
     account.add_argument("--non-interactive", action="store_true")
     account.add_argument("--tree", type=_path, default=code_dir())

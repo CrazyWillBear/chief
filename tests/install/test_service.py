@@ -47,7 +47,13 @@ class CopyingRunner(FakeRunner):
 
     def __call__(self, argv: Sequence[str]) -> "subprocess.CompletedProcess[str]":
         if "install" in argv:
-            self.placed[argv[-1]] = Path(argv[-2]).read_text()
+            source = Path(argv[-2])
+            self.placed[argv[-1]] = source.read_text()
+            # Chief reads it, so it can't be somewhere closed to other accounts.
+            assert source.is_relative_to("/tmp")
+            assert (
+                source.stat().st_mode & 0o004 and source.parent.stat().st_mode & 0o001
+            )
         return super().__call__(argv)
 
 
@@ -163,7 +169,8 @@ def test_chief_needs_no_sudo_for_its_own_login() -> None:
             "darwin",
             [
                 f"sudo launchctl bootout gui/{UID}/com.chief.daemon",
-                "sudo rm -f /h/chief/Library/LaunchAgents/com.chief.daemon.plist",
+                "sudo -u chief rm -f "
+                "/h/chief/Library/LaunchAgents/com.chief.daemon.plist",
             ],
         ),
     ],

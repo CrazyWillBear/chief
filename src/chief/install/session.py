@@ -15,19 +15,12 @@ from dataclasses import dataclass
 from chief.install.account import Step
 from chief.install.units import Runner, default_runner
 
-AUTO_LOGIN = "auto-login"
-DISK_UNLOCK = "disk-unlock"
-NO_SESSION = "none"
-
 LOGIN_WINDOW = "/Library/Preferences/com.apple.loginwindow"
 #: Exists when only some accounts may use Screen Sharing: its members.
 _SHARING_GROUP = "com.apple.access_screensharing"
 
 __all__ = [
-    "AUTO_LOGIN",
-    "DISK_UNLOCK",
     "LOGIN_WINDOW",
-    "NO_SESSION",
     "Desktop",
     "SessionPlan",
     "disk_encrypted",
@@ -42,12 +35,10 @@ class SessionPlan:
     """How chief gets a desktop session, and what stays on the human.
 
     Attributes:
-        mechanism: ``auto-login``, ``disk-unlock`` or ``none``.
         steps: Commands the installer runs.
         manual: Notes on what the human must still do.
     """
 
-    mechanism: str
     steps: tuple[Step, ...]
     manual: tuple[str, ...]
 
@@ -152,17 +143,16 @@ def session_plan(
         password: Chief's login password; required to set up automatic login.
 
     Returns:
-        The mechanism with its steps and human notes.
+        The steps, and notes for the human.
 
     Raises:
         ValueError: Automatic login is to be set up without a password.
     """
     if desktop is None:
-        return SessionPlan(NO_SESSION, (), ())
+        return SessionPlan((), ())
     sharing = _sharing_steps(desktop, user)
     if desktop.encrypted is False:
         return SessionPlan(
-            AUTO_LOGIN,
             (*sharing, *_auto_login_steps(desktop, user, password)),
             (
                 f"after a reboot macOS logs {user} in by itself; switch to your own "
@@ -171,7 +161,6 @@ def session_plan(
             ),
         )
     return SessionPlan(
-        DISK_UNLOCK,
         (*sharing, *_disk_unlock_steps(desktop, user, owner)),
         (
             f"after a reboot, pick {user} on the screen that unlocks the disk. Its "

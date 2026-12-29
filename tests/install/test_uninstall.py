@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from chief.home import code_dir
 from chief.install.lifecycle import uninstall
 from chief.install.service import ServiceManager
 from tests.install.fakes import (
@@ -87,6 +88,7 @@ def test_the_account_is_removed_when_asked(tmp_path: Path, record: Path) -> None
         LAUNCHER_GONE,
         "sudo userdel --remove chief",
         "sudo groupdel --force chief",
+        f"sudo chown -R 0:0 {code_dir()}",
         f"sudo rm -f {record}",
     ]
 

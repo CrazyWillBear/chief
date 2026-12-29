@@ -101,12 +101,14 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
     command: str = args.command
     if command == "wizard":
         ensure_config()
+        given = sys.stdin.read().splitlines() if args.env_stdin else []
+        answers = dict(line.split("=", 1) for line in given if "=" in line)
         result = run_wizard(
             secrets_dir=Path("secrets"),
             config_path=DEFAULT_CONFIG,
             io=WizardIO(),
             interactive=not args.non_interactive,
-            env=os.environ,
+            env={**os.environ, **answers},
         )
         print(
             f"wizard done: password {result.password}, model auth "

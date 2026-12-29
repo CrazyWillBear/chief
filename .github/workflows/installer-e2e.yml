@@ -80,8 +80,17 @@ jobs:
             | CHIEF_REPO_URL="file://$PWD" bash -s -- --non-interactive
           bash tests/install/e2e_check.sh
           chief uninstall --yes --remove-account
-          ! id chief
+          if id chief; then exit 1; fi
           test ! -e /etc/systemd/system/chief.service
+          # The secrets given to the installer never reach a log.
+          if sudo journalctl --no-pager | grep -q e2e-owner-pass1; then exit 1; fi
+          if sudo grep -rq e2e-owner-pass1 /var/log; then exit 1; fi
+
+      - name: Install again over what the removed account left
+        run: |
+          curl -fsSL "file://$PWD/bootstrap.sh" \
+            | CHIEF_REPO_URL="file://$PWD" bash -s -- --non-interactive
+          bash tests/install/e2e_check.sh
 
       - name: Show chief's log
         if: failure()

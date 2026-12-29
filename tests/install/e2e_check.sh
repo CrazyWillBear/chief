@@ -19,6 +19,8 @@ chief status
 pgrep -u chief -af chief.entrypoint
 expect "every daemon process is chief's" \
   "$(pgrep -cf chief.entrypoint)" "$(pgrep -u chief -cf chief.entrypoint)"
+expect "the uv chief runs is root's" root \
+  "$(stat -c %U "$(pgrep -u chief -af chief.entrypoint | awk '$2 ~ /\/uv$/ { print $2 }')")"
 expect "the instance is in chief's home" there "$(there /home/chief/.chief/config.yaml)"
 expect "and closed to others" 700 "$(sudo stat -c %a /home/chief/.chief)"
 expect "the owner has none" absent "$(there "$HOME/.chief")"

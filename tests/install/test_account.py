@@ -26,6 +26,11 @@ from tests.install.fakes import (
 )
 
 ME = getpass.getuser()
+_IF_UNSET = 'git config --global "$0" >/dev/null || git config --global "$0" "$1"'
+GIT_IDENTITY = [
+    f"sudo -H -u chief sh -c {_IF_UNSET} user.name chief",
+    f"sudo -H -u chief sh -c {_IF_UNSET} user.email c@l",
+]
 
 
 def test_the_mac_plan_is_pinned() -> None:
@@ -38,10 +43,9 @@ def test_the_mac_plan_is_pinned() -> None:
         "sudo dseditgroup -o create chief",
         "sudo dseditgroup -o edit -a chief -t user chief",
         "sudo dseditgroup -o edit -a owner -t user chief",
-        "sudo chown -R chief:chief /opt/chief",
         "sudo chmod -R u+rwX,go+rX,go-w /opt/chief",
-        "sudo -H -u chief git config --global user.name chief",
-        "sudo -H -u chief git config --global user.email c@l",
+        "sudo chown -R chief:chief /opt/chief",
+        *GIT_IDENTITY,
     ]
 
 
@@ -52,10 +56,9 @@ def test_the_linux_plan_is_pinned() -> None:
         "sudo groupadd --force chief",
         "sudo usermod -aG chief chief",
         "sudo usermod -aG chief owner",
-        "sudo chown -R chief:chief /opt/chief",
         "sudo chmod -R u+rwX,go+rX,go-w /opt/chief",
-        "sudo -H -u chief git config --global user.name chief",
-        "sudo -H -u chief git config --global user.email c@l",
+        "sudo chown -R chief:chief /opt/chief",
+        *GIT_IDENTITY,
     ]
 
 
@@ -68,8 +71,7 @@ def test_the_account_password_never_reaches_an_argv() -> None:
 
 def test_an_existing_account_skips_creation_but_keeps_the_rest() -> None:
     plan = account_plan(platform="linux", owner="owner", create=False)
-    assert "useradd" not in " ".join(plan.account[0].argv)
-    assert plan.rest
+    assert plan.account == () and plan.rest
 
 
 def test_a_group_that_exists_is_not_made_again() -> None:
@@ -77,7 +79,7 @@ def test_a_group_that_exists_is_not_made_again() -> None:
     plan = account_plan(
         platform="darwin", owner="o", password="hunter2", create_group=False
     )
-    assert not any("create" in step.argv for step in plan.account)
+    assert not any("create" in step.argv for step in plan.rest)
 
 
 def test_a_tree_chief_already_owns_gets_no_recursive_root_pass() -> None:
@@ -241,6 +243,8 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _groups(monkeypatch, "staff")
     monkeypatch.setattr(account_setup, "_group_exists", lambda group: False)
     monkeypatch.setattr(account_setup, "browser_steps", lambda *_: ((), None))
+    # pytest's own temp dir is closed to other accounts.
+    monkeypatch.setattr(account_setup, "_closed_parent", lambda path: None)
     tree = tmp_path / "tree"
     tree.mkdir()
     return tree
@@ -286,11 +290,11 @@ def test_a_scripted_linux_install_makes_the_account(
     io, _ = _io()
     report = tmp_path / "report"
     setup = _setup(machine, io, runner, interactive=False, report=report)
-    assert (setup.mode, setup.user, setup.desktop) == ("create", "chief", False)
+    assert (setup.user, setup.desktop) == ("chief", False)
     assert report.read_text() == "user=chief\ndesktop=no\nimessage=no\n"
     # Sealed as root outside the tree, straight after the account exists.
     seal = f"sudo install -d -o root -m 0755 {record.parent}"
-    assert runner.ran.index(seal) == 4
+    assert runner.ran.index(seal) == 1
     assert runner.sealed == [f"mode=create\nuser=chief\nuid={FAKE_CHIEF_UID}\n"]
 
 
@@ -332,9 +336,8 @@ def test_a_rerun_keeps_the_account_and_the_tree(
     runner = Machine(monkeypatch, tmp_path)
     io, _ = _io("n", "", "", "")
     setup = _setup(tmp_path, io, runner, interactive=interactive)
-    assert (setup.mode, setup.user) == ("existing", "chief")
+    assert setup.user == "chief"
     assert not any("useradd" in c or " -R " in c for c in runner.ran)
-    assert setup.home == tmp_path / "chief"
 
 
 def test_a_recorded_account_that_became_an_admin_is_refused(
@@ -357,6 +360,60 @@ def test_a_failed_step_stops_the_run_rather_than_half_building(
         _setup(machine, io, runner, interactive=False)
     assert "chown" in runner.ran[-1]
     assert runner.sealed  # a second run, or an uninstall, knows the account
+
+
+def test_code_chief_could_not_reach_is_refused_before_it_changes_hands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clone in a private home would be given away, and then not work."""
+    fake_passwd(monkeypatch, tmp_path)
+    tree = tmp_path / "private" / "clone"
+    tree.mkdir(parents=True)
+    tree.parent.chmod(0o700)
+    monkeypatch.setattr(account_setup, "tree_owner", lambda tree: ("somebody", 1))
+    runner = RecordingRunner()
+    io, _ = _io()
+    with pytest.raises(RuntimeError, match="closed to other accounts"):
+        _setup(tree, io, runner, interactive=False)
+    assert runner.steps == []
+
+
+def test_a_granted_folder_chief_cannot_get_to_says_how_to_open_it(
+    machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ubuntu's homes are 0750: group rights on a folder inside aren't enough."""
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    monkeypatch.setattr("chief.install.account_ask.grant_reason", lambda *_: None)
+    monkeypatch.setattr(
+        account_setup, "_closed_parent", lambda p: tmp_path if p == notes else None
+    )
+    runner = Machine(monkeypatch, tmp_path, fail=f"test -r {notes}")
+    io, said = _io("c", "", "n", str(notes), "", "")
+    _setup(machine, io, runner)
+    assert f"sudo -H -u chief test -r {notes}" in runner.ran
+    assert any(f"chmod o+x {tmp_path}" in line for line in said)
+
+
+def test_the_git_identity_chief_has_is_kept(tmp_path: Path) -> None:
+    plan = account_plan(platform="linux", owner="o", create=False, take_tree=False)
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}
+    (tmp_path / ".gitconfig").write_text("[user]\n\tname = Mine\n")
+    for step in plan.rest:
+        if step.argv[0] == "sh":
+            subprocess.run(step.argv, env=env, check=True, capture_output=True)
+    config = (tmp_path / ".gitconfig").read_text()
+    assert "name = Mine" in config and "email = chief@localhost" in config
+
+
+def test_a_checkout_whose_account_was_deleted_has_an_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def nobody(uid: int) -> Any:
+        raise KeyError(uid)
+
+    monkeypatch.setattr("pwd.getpwuid", nobody)
+    assert identity.tree_owner(tmp_path) == (str(os.getuid()), os.getuid())
 
 
 def test_an_account_that_was_not_made_is_never_recorded(machine: Path) -> None:

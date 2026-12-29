@@ -38,8 +38,8 @@ class AccountPlan:
     """The account chief will run as, and every step to get there.
 
     Attributes:
-        account: The commands that make the account and its group. The account
-            record is sealed right after them, once the uid is known.
+        account: The commands that make the account; none for an existing one. The
+            account record is sealed right after them, once the uid is known.
         rest: Every other command, in order.
     """
 
@@ -64,32 +64,33 @@ def default_home(platform: str, user: str) -> Path:
 
 
 def _tree_steps(tree: Path, user: str, group: str) -> tuple[Step, ...]:
+    # The owner changes hands last: from then on chief could swap what root's
+    # recursive pass is about to touch.
     return (
         Step(
-            f"give {tree} to chief",
-            ("chown", "-R", f"{user}:{group}", str(tree)),
+            f"let everyone read {tree}, and only its owner change it",
+            ("chmod", "-R", "u+rwX,go+rX,go-w", str(tree)),
             run_as="root",
         ),
         Step(
-            f"let everyone read {tree}, and only chief change it",
-            ("chmod", "-R", "u+rwX,go+rX,go-w", str(tree)),
+            f"give {tree} to chief",
+            ("chown", "-R", f"{user}:{group}", str(tree)),
             run_as="root",
         ),
     )
 
 
 def _git_steps(user: str, email: str) -> tuple[Step, ...]:
-    return (
+    set_if_unset = (
+        'git config --global "$0" >/dev/null || git config --global "$0" "$1"'
+    )
+    return tuple(
         Step(
-            "give chief a git identity (git commits fail without one)",
-            ("git", "config", "--global", "user.name", user),
+            f"give chief a git {key}, if it has none (git commits fail without one)",
+            ("sh", "-c", set_if_unset, f"user.{key}", value),
             run_as=user,
-        ),
-        Step(
-            "give chief a git email",
-            ("git", "config", "--global", "user.email", email),
-            run_as=user,
-        ),
+        )
+        for key, value in (("name", user), ("email", email))
     )
 
 
@@ -216,14 +217,12 @@ def account_plan(
         group=group,
         home=resolved_home,
         account=(
-            *(
-                create_steps(platform, user, resolved_home, password or "")
-                if create
-                else ()
-            ),
-            *group_steps(platform, user, group, owner, create=create_group),
+            create_steps(platform, user, resolved_home, password or "")
+            if create
+            else ()
         ),
         rest=(
+            *group_steps(platform, user, group, owner, create=create_group),
             *(_tree_steps(tree, user, group) if take_tree else ()),
             *_git_steps(user, email),
         ),

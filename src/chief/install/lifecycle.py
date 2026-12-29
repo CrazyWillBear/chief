@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 
 from chief.config import load_config
+from chief.home import code_dir
 from chief.install.account import DEFAULT_GROUP, DEFAULT_USER
 from chief.install.account_setup import StepRunner, default_step_runner, run_steps
 from chief.install.account_steps import Step, remove_steps
@@ -133,6 +134,12 @@ def uninstall(
     user = account[0]
     steps = (
         *remove_steps(service.platform, user, group),
+        Step(
+            # Or the next account made with this uid would own chief's code.
+            f"give {code_dir()} to root",
+            ("chown", "-R", "0:0", str(code_dir())),
+            run_as="root",
+        ),
         # Last, once the account it names is gone; the run stops before it if not.
         Step(
             "forget the sealed account record",

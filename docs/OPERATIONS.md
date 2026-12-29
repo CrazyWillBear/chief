@@ -31,6 +31,9 @@ account has to be able to read the clone, so not one in a private home directory
 defaults, and needs root or a sudo that wants no password; otherwise it stops and
 says so. On a Mac it always stops: chief's account needs your answers there.
 
+Answers given as `CHIEF_*` variables reach the wizard on its stdin, never through
+sudo's environment: sudo writes the variables it keeps into the system log.
+
 The Python version is pinned in `.python-version`, so a new machine doesn't pick one
 the dependencies have no builds for yet.
 
@@ -86,7 +89,8 @@ pure data in `install/account.py` + `install/account_steps.py`, pinned in
 What the plan covers: the account; a group with both of you in it, for the
 directories you share; the sealed account record; the checkout, chief's to change
 and everyone's to read; chief's git identity (git commits fail without one);
-the directories you granted. On Linux the account has no password, so nobody can log
+the directories you granted, with a check that chief can get to each (many homes are
+closed to other accounts; it then says what to open). On Linux the account has no password, so nobody can log
 in to it. A rerun keeps the account and skips what is done.
 
 **A directory is refused**, naming the path at fault and the next step, when one
@@ -171,7 +175,8 @@ instance's `data/` and `secrets/`; without `--purge-data` it says both were kept
 then asks about **chief's account** separately — `--remove-account` /
 `--keep-account` are the non-interactive answers, and keeping is the default,
 because its home holds the instance, its message store and its Apple ID's whole
-conversation. The checkout in `/opt/chief` stays either way.
+conversation. The checkout in `/opt/chief` stays either way; without the account it is
+root's, until the installer gives it to a new one.
 
 The question is only asked when the **sealed account record** names the account this
 install set chief up with, created *or* existing, and that account still has the uid

@@ -64,17 +64,13 @@ class Setup:
     """The account chief ended up with, and what is left for the human.
 
     Attributes:
-        mode: Whether the account was created or existed.
         user: The account chief runs as.
-        home: Its home directory.
         desktop: Whether chief needs its desktop open to run.
         imessage: Whether chief will use iMessage.
         manual: Notes on what the human must still do or know.
     """
 
-    mode: str
     user: str
-    home: Path
     desktop: bool
     imessage: bool
     manual: tuple[str, ...]
@@ -162,6 +158,13 @@ def setup_account(
     needs_desktop = platform == "darwin" and (answers.browser or answers.imessage)
     desktop = read_desktop(answers.user, probe) if needs_desktop else None
     password = ask_password(io, answers, platform=platform, desktop=desktop)
+    take_tree = tree_owner(tree)[0] != answers.user
+    if take_tree and (closed := _closed_parent(tree)):
+        # Before the tree changes hands, not after.
+        raise RuntimeError(
+            f"chief's account could not read {tree}: {closed} is closed to other "
+            "accounts. Put chief's code somewhere open (the one-liner uses /opt/chief)"
+        )
     plan = account_plan(
         platform=platform,
         owner=owner,
@@ -171,7 +174,7 @@ def setup_account(
         user=answers.user,
         tree=tree,
         home=account_home(answers.user) if answers.choice == EXISTING else None,
-        take_tree=tree_owner(tree)[0] != answers.user,
+        take_tree=take_tree,
     )
     with tempfile.TemporaryDirectory(prefix="chief-account.") as made:
         scratch = Path(made)
@@ -234,6 +237,7 @@ def _build(
     rest = (
         *plan.rest,
         *grant_steps(group=plan.group, read=answers.read, write=answers.write),
+        *_reach_checks(plan.user, (*answers.read, *answers.write)),
         *browser,
         *session.steps,
     )
@@ -252,9 +256,7 @@ def _build(
     run_steps(seal, io, execute)
     run_steps(rest, io, execute)
     setup = Setup(
-        mode=answers.choice,
         user=plan.user,
-        home=plan.home,
         desktop=desktop is not None,
         imessage=answers.imessage,
         manual=(
@@ -275,6 +277,27 @@ def _build(
         # carrying the prompts.
         report.write_text(setup.report())
     return setup
+
+
+def _closed_parent(path: Path) -> Path | None:
+    """Find the folder that keeps other accounts from reaching ``path``."""
+    return next((p for p in path.parents if not p.stat().st_mode & 0o001), None)
+
+
+def _reach_checks(user: str, granted: tuple[Path, ...]) -> tuple[Step, ...]:
+    """Check that chief can get to what it was given: a home is often closed."""
+    return tuple(
+        Step(
+            f"check that {user} can get to {path}",
+            ("test", "-r", str(path)),
+            run_as=user,
+            fallback=f"let other accounts pass through {closed}, without listing it: "
+            + shlex.join(("chmod", "o+x", str(closed)))
+            if (closed := _closed_parent(path))
+            else f"look at the permissions of the folders above {path}",
+        )
+        for path in granted
+    )
 
 
 def _show(steps: tuple[Step, ...], io: WizardIO) -> None:

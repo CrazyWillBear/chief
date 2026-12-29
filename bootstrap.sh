@@ -161,6 +161,9 @@ repo_git() {
   owner="$(ls -ld "$dir" | awk '{print $3}')"
   if [ "$owner" = "$(id -un)" ]; then
     git -C "$dir" "$@"
+  elif ! id "$owner" >/dev/null 2>&1; then
+    # Its account was deleted; install.sh gives the clone to the next one.
+    sudo git -c safe.directory="$dir" -C "$dir" "$@"
   else
     sudo -H -u "$owner" git -C "$dir" "$@"
   fi

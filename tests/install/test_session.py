@@ -8,9 +8,6 @@ from chief.install import posture
 from chief.install.account_ask import Answers, ask_password
 from chief.install.posture import ON, UNKNOWN, Posture, read_posture
 from chief.install.session import (
-    AUTO_LOGIN,
-    DISK_UNLOCK,
-    NO_SESSION,
     Desktop,
     SessionPlan,
     disk_encrypted,
@@ -41,12 +38,11 @@ def test_filevault_state_is_read_with_one_probe() -> None:
 
 
 def test_no_desktop_needs_no_steps() -> None:
-    assert _plan(None) == SessionPlan(NO_SESSION, (), ())
+    assert _plan(None) == SessionPlan((), ())
 
 
 def test_an_unencrypted_mac_logs_chief_in_by_itself() -> None:
     plan = _plan(Desktop(encrypted=False, sharing=True), password="hunter2")
-    assert plan.mechanism == AUTO_LOGIN
     assert _commands(plan) == [
         "sudo sysadminctl -autologin set -userName chief -password -"
     ]
@@ -59,7 +55,6 @@ def test_an_unencrypted_mac_logs_chief_in_by_itself() -> None:
 def test_an_encrypted_mac_lets_chief_unlock_the_disk(encrypted: bool | None) -> None:
     """Unknown counts as encrypted: automatic login there silently does nothing."""
     plan = _plan(Desktop(encrypted=encrypted, sharing_restricted=True))
-    assert plan.mechanism == DISK_UNLOCK
     assert _commands(plan) == [
         "sudo launchctl enable system/com.apple.screensharing",
         "sudo launchctl bootstrap system "

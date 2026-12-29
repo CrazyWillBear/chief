@@ -92,8 +92,10 @@ DESKTOP=$(fact desktop)
 IMESSAGE=$(fact imessage)
 ok "chief runs as $CHIEF_USER"
 
-# Your uv may be in a home directory chief can't look into.
-if ! sudo -u "$CHIEF_USER" test -x "$UV_BIN"; then
+# Your uv may be in a home directory chief can't look into. On Linux it also has to
+# be root's: chief won't update itself with a uv another account could change.
+if case "$(uname -s):$UV_BIN" in Linux:/usr/*) false ;; Linux:*) true ;; *) false ;; esac \
+  || ! sudo -u "$CHIEF_USER" test -x "$UV_BIN"; then
   sudo mkdir -p /usr/local/bin
   sudo install -m 0755 "$UV_BIN" /usr/local/bin/uv
   UV_BIN=/usr/local/bin/uv
@@ -113,19 +115,15 @@ ok "~$CHIEF_USER/.chief"
 say "installing python dependencies (uv sync)"
 sudo -H -u "$CHIEF_USER" "$UV_BIN" sync --frozen
 
-# Named one by one: sudo drops the rest, and the wizard's answers must not show
-# up in a process list.
-WIZARD_ENV=CHIEF_OWNER_PASSWORD,CHIEF_OPENROUTER_KEY,CHIEF_TYPESAFE_KEY,CHIEF_BUDGET_CAP,CHIEF_UPDATE_SCHEDULE
-as_chief() {
-  sudo -H -u "$CHIEF_USER" --preserve-env="$WIZARD_ENV" \
-    "$UV_BIN" run --frozen python -m chief.install "$@"
-}
+as_chief() { sudo -H -u "$CHIEF_USER" "$UV_BIN" run --frozen python -m chief.install "$@"; }
 say "first-run wizard"
-if [ "$NON_INTERACTIVE" = 1 ]; then
-  as_chief wizard --non-interactive
-else
-  as_chief wizard < /dev/tty
+# Answers given in the environment go in on stdin: sudo writes the variables it is
+# asked to keep into the system log, passwords and all.
+given=$(env | grep -E '^CHIEF_(OWNER_PASSWORD|OPENROUTER_KEY|TYPESAFE_KEY|BUDGET_CAP|UPDATE_SCHEDULE)=' || true)
+if [ -n "$given" ] || [ "$NON_INTERACTIVE" = 1 ]; then
+  printf '%s\n' "$given" | as_chief wizard --non-interactive --env-stdin
 fi
+[ "$NON_INTERACTIVE" = 1 ] || as_chief wizard < /dev/tty
 
 # ---- the chief command -------------------------------------------------------
 say "installing the 'chief' command"
