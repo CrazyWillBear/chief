@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
 from chief.approvals import ApprovalBroker, Card
+from chief.peers.envelope import CHIEF
 from chief.persistence.db import make_session_factory
 from chief.persistence.mail import mark_read
 from chief.persistence.squads import SquadStore
@@ -17,7 +18,6 @@ from chief.squads.service import SquadService
 from chief.squads.stall import StallReminder
 from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
-from chief.squads.text import CHIEF
 from tests.squads.test_board import LEAD, A, B, FakeRouter, router
 from tests.squads.test_service import manager, squads, told, woken
 from tests.squads.test_tasks import site, task_store, tasks

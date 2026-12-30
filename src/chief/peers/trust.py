@@ -6,6 +6,7 @@ from chief.agent.squad_link import SquadLink
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.provider.base import ToolCall
+from chief.recipients import recipients_of
 from chief.tools import ToolContext
 
 SUBAGENT_PREFIX = "sub:"
@@ -39,16 +40,21 @@ async def between_owner_threads(
     """
     if call.name != "send_msg":
         return False
-    to = call.arguments.get("to")
-    if not to and context.subagent is not None:
-        to = context.thread_key  # the parent, a subagent's default target
+    # A subagent's missing ``to`` is its parent, its default target.
+    parent = context.thread_key if context.subagent is not None else None
+    recipients = recipients_of(call.arguments, parent)
     # A message to a subagent extends its brief, so it is judged as the spawn
     # was. Told by prefix, as ``send`` routes: a session row can bear any name.
-    if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
+    if recipients is None or any(
+        t.startswith(SUBAGENT_PREFIX) for t in recipients.threads
+    ):
         return False
-    return await _reaches_only_owner(
-        store, audience, context.thread_key
-    ) and await _reaches_only_owner(store, audience, to)
+    if not await _reaches_only_owner(store, audience, context.thread_key):
+        return False
+    for thread in recipients.threads:
+        if not await _reaches_only_owner(store, audience, thread):
+            return False
+    return True
 
 
 async def label_for(
@@ -127,10 +133,15 @@ async def stores_as_lead(
     sender = context.thread_key
     args = call.arguments
     if call.name == "send_msg":
-        to = args.get("to")
-        if not isinstance(to, str) or to.startswith(SUBAGENT_PREFIX):
+        recipients = recipients_of(args)
+        if recipients is None or any(
+            t.startswith(SUBAGENT_PREFIX) for t in recipients.threads
+        ):
             return False
-        return await label_for(store, audience, squads, sender, to) == LEAD
+        for thread in recipients.threads:
+            if await label_for(store, audience, squads, sender, thread) == LEAD:
+                return True
+        return False
     if call.name == "squad":
         return args.get("action") in ("create", "add") and bool(args.get("message"))
     if call.name == "squad_task":

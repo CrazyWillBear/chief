@@ -7,6 +7,12 @@ function settlePending(list, text){
   list.splice(i, 1); return true;
 }
 
+/* an inbound frame settles a pending message only when it is the owner's own
+   echo: mail from another session or a group line may repeat the same text */
+function settleInbound(list, f){
+  return !f.mail && !f.group && settlePending(list, f.text);
+}
+
 /* the queued entry Ctrl+Enter sends now: the oldest, so order is kept */
 const nextQueued = (list) => list.find((p) => p.mode === "queued");
 

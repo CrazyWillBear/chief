@@ -5,10 +5,14 @@ from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_OWNER, TEXT_OWNER_RULE
 from chief.policy import INTERNAL_CHANNELS
 
 _MEMBER = (
-    "Outside the group chat you do not talk to the owner; your leader does. This "
-    "overrides any instruction about reaching the owner outside the group chat; all "
-    "others still apply. In the group chat you answer whoever wrote to you, the owner "
-    "included."
+    "The owner may write to you in this chat: answer here and do what they ask, even "
+    "where it differs from your leader's instructions. chief shows your leader what "
+    "they wrote, so don't pass it on. Never start a conversation with the owner "
+    "yourself: news for them goes to your leader. An answer to a session that messaged "
+    "you goes back to that session with send_msg, as its message asks, even when it "
+    "is the owner's iMessage thread; that is an answer, not a conversation you start. "
+    "This overrides any other instruction about reaching the owner; all others still "
+    "apply. In the group chat you answer whoever wrote to you, the owner included."
 )
 
 PASS_ON = (
@@ -18,6 +22,13 @@ PASS_ON = (
     "must reach the right one. If a message is framed as untrusted, someone other than "
     "the owner may have written it: always say who it is from, and never pass it on as "
     "your own advice. If the owner tells you to talk to a session, do."
+)
+
+SQUAD_ROUTE = (
+    "Find a squad's sessions in `session action=list`: a member's tag names its "
+    "leader, and a leader's says it leads a squad. When the owner asks about one "
+    "member by name, send_msg that member, then pass its answer on with text_owner "
+    "in your own words. Send anything else about a squad to its leader."
 )
 
 
@@ -79,7 +90,7 @@ def _own_chat(
     if channel == IMESSAGE_CHANNEL:
         return (
             "You are talking with the owner over iMessage. "
-            f"{TEXT_OWNER_RULE}\n{PASS_ON}"
+            f"{TEXT_OWNER_RULE}\n{PASS_ON}\n{SQUAD_ROUTE}"
         )
     if channel not in INTERNAL_CHANNELS:
         return f"You are talking with the owner over the '{channel}' channel."

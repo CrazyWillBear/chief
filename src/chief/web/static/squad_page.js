@@ -12,6 +12,7 @@ let pageView = null;     /* the open squad as the server last read it */
 let pageSig = {};        /* section -> the JSON it last painted */
 let pagePosts = POST_STEP;
 let pageOpens = 0;       /* opens and closes: a late save leaves a later page alone */
+let pageTab = "posts";   /* the open tab: a live refresh leaves it as it is */
 let pageFlight = false, pageDirty = false;  /* one read at a time; a change mid-read reads again */
 
 /* shows one squad in place of the chat, blank and locked until that squad is read */
@@ -20,7 +21,7 @@ function openPage(name){
   closeDrawer();
   state.page = name; state.pageKey = state.squads.find((g) => g.name === name)?.key;
   pageOpens++; pageView = null; pageSig = {}; pagePosts = POST_STEP;
-  clearPage(); taskDialog.close();
+  clearPage(); taskDialog.close(); showTab(pageTab);
   el("pane").classList.add("on-page"); el("squadpage").hidden = false;
   el("squadpage").scrollTop = 0;
   renderHeader(); renderBuffers(); refreshPage();
@@ -29,10 +30,12 @@ function openPage(name){
 /* empties every section and locks the controls, so nothing of the last squad can show
    on, or be saved to, the next one */
 function clearPage(){
-  for (const id of ["sp-spend", "sp-members", "sp-columns", "sp-posts"])
+  for (const id of ["sp-members", "sp-columns", "sp-posts", "sp-direct", "sp-cards",
+    "sp-paused"])
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
-  for (const box of [el("sp-finished"), el("sp-paused"), el("sp-older"), spForm.proxy])
+  for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
+    el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), spForm.proxy])
     box.hidden = true;
   setSettings("", "", "");  /* before the reset, which goes back to these */
   Object.values(spForm).forEach((f) => f.reset());
@@ -55,6 +58,7 @@ function setSettings(repo, landing, limit){
 function closePage(){
   if (!state.page) return;
   state.page = null; pageOpens++; pageView = null; taskDialog.close();
+  el("sp-stop").hidden = true;
   el("pane").classList.remove("on-page"); el("squadpage").hidden = true;
 }
 
@@ -63,8 +67,19 @@ function pageHeader(){
   const squad = state.squads.find((g) => g.name === state.page);
   el("title").textContent = "Squad " + state.page;
   document.title = "Squad " + state.page + " \u2013 Chief";
-  el("model").textContent = squad ? "Led by " + threadTitle(squad.leader) : "";
+  el("model").textContent = squad
+    ? ["Led by " + threadTitle(squad.leader), pageView && spendLine(pageView)]
+      .filter(Boolean).join(" \u00b7 ") : "";
   el("policy-btn").hidden = true;
+  el("sp-stop").hidden = false;
+}
+
+/* "Stopped · Spent $1.00 of $5.00 limit": the header's words about the spend */
+function spendLine(view){
+  const money = (n) => `$${n.toFixed(2)}`;
+  return [view.stopped && "Stopped", `Spent ${money(view.spent)}`
+    + (view.limit == null ? "" : ` of ${money(view.limit)} limit`)
+    + (view.uncosted ? ", with some runs not costed" : "")].filter(Boolean).join(" \u00b7 ");
 }
 
 /* re-reads the open squad. A call while a read runs makes the read go once more, so
@@ -102,9 +117,10 @@ function paintPage(view){
   const numbers = view.tasks.map((t) => t.number);
   if (sectionChanged("head",
     [view.name, view.stopped, view.spent, view.limit, view.uncosted])) paintHead(view);
-  if (sectionChanged("paused", view.paused)) paintPaused(view.paused);
+  paintWaiting(view);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
+  if (sectionChanged("direct", [view.direct, view.direct_older])) paintDirect(view);
   const names = view.members.map((m) => m.name);
   if (sectionChanged("posts", [view.posts, numbers, view.older, names]))
     paintPosts(view, numbers);
@@ -124,10 +140,7 @@ function paintMembers(){
 }
 
 function paintHead(view){
-  const money = (n) => `$${n.toFixed(2)}`;
-  el("sp-spend").textContent = (view.stopped ? "Stopped. " : "") + `Spent ${money(view.spent)}`
-    + (view.limit == null ? "" : ` of ${money(view.limit)} limit`)
-    + (view.uncosted ? ", with some runs not costed" : "");
+  renderHeader();
   el("sp-stop").textContent = view.stopped ? "Resume" : "Stop";
   el("sp-stop").setAttribute("aria-label", (view.stopped ? "Resume " : "Stop ") + view.name);
 }
@@ -148,6 +161,38 @@ function memberRow(m){
   return li;
 }
 
+/* what waits on the owner, first on the page: the pairs the loop guard paused, and the
+   cards that wait on an answer. Hidden when nothing waits */
+function paintWaiting({paused, cards}){
+  el("sp-waiting").hidden = !paused.length && !cards.length;
+  if (sectionChanged("paused", paused)) paintPaused(paused);
+  if (sectionChanged("cards", cards)) paintCards(cards);
+}
+
+/* each card is the chat's own card, answered here; "Open" goes to the chat it shows in.
+   A card still listed keeps its element, so a note typed on it survives a new card */
+function paintCards(cards){
+  const box = el("sp-cards");
+  box.hidden = !cards.length;
+  for (const li of [...box.children]){
+    const frame = cards.find((c) => String(c.id) === li.dataset.id);
+    if (!frame || JSON.stringify(frame) !== li.dataset.sig) li.remove();
+  }
+  for (const frame of cards){
+    if (box.querySelector(`[data-id="${frame.id}"]`)) continue;
+    const li = cardRow(frame); box.append(li);
+    fitCard(li.querySelector(".approval"));
+  }
+}
+
+function cardRow(frame){
+  const li = make("li"), open = make("button", "link", "Open " + threadTitle(frame.thread));
+  li.dataset.id = frame.id; li.dataset.sig = JSON.stringify(frame);
+  open.type = "button"; open.onclick = () => switchTo(frame.thread);
+  li.append(approvalCard(frame), open);
+  return li;
+}
+
 /* each pair of this squad's sessions that the loop guard paused, with its resume */
 function paintPaused(pairs){
   el("sp-paused").hidden = !pairs.length;
@@ -158,6 +203,49 @@ function paintPaused(pairs){
     li.append(span("sp-state", `${threadTitle(a)} and ${threadTitle(b)} are paused`), go);
     return li;
   }));
+}
+
+/* shows one tab's panel and marks its tab. The open tab is kept across a live refresh */
+function showTab(name){
+  pageTab = name;
+  for (const tab of el("sp-tabs").children){
+    const on = tab.dataset.tab === name;
+    tab.setAttribute("aria-selected", on); tab.tabIndex = on ? 0 : -1;
+    el("sp-panel-" + tab.dataset.tab).hidden = !on;
+  }
+}
+
+el("sp-tabs").onclick = (e) => {
+  const tab = e.target.closest("[data-tab]");
+  if (tab) showTab(tab.dataset.tab);
+};
+/* arrow keys and Home/End move between the tabs, as the ARIA tabs pattern expects */
+el("sp-tabs").onkeydown = (e) => {
+  const tabs = [...el("sp-tabs").children], at = tabs.findIndex((t) => t.dataset.tab === pageTab);
+  const to = {ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1}[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  const tab = tabs[(to + tabs.length) % tabs.length];
+  showTab(tab.dataset.tab); tab.focus();
+};
+
+/* the owner's direct log, oldest first; an empty log says so */
+function paintDirect(view){
+  setItems(el("sp-direct"), view.direct.map(directItem));
+  el("sp-direct-empty").hidden = view.direct.length > 0;
+  el("sp-direct-older").hidden = !view.direct_older;
+}
+
+/* one send the owner's log keeps: who sent it, when, who got each copy, and its text */
+function directItem(d){
+  const li = make("li", "post"), body = make("div", "md");
+  const addressed = [["to", d.to], ["cc", d.cc], ["bcc", d.bcc]]
+    .filter(([, threads]) => threads.length)
+    .map(([label, threads]) => `${label} ${threads.map(threadTitle).join(", ")}`);
+  li.append(make("p", "meta",
+    `${threadTitle(d.from)}, ${agoText(d.at)}, ${addressed.join("; ")}`), body);
+  setMarkdown(body, d.text);
+  return li;
 }
 
 function paintFinished(threads){
@@ -202,7 +290,10 @@ el("sp-stop").onclick = () => {
   if (v) sendSquad(v.stopped ? "/squads/resume" : "/squads/stop", {squad: v.name});
 };
 offerNames(el("sp-post"));
-el("sp-older").onclick = () => { pagePosts += POST_STEP; refreshPage(); };
+/* reads POST_STEP more of the newest rows, for the posts and the direct log alike */
+function showOlder(){ pagePosts += POST_STEP; refreshPage(); }
+el("sp-older").onclick = showOlder;
+el("sp-direct-older").onclick = showOlder;
 spForm.post.onsubmit = (e) => {
   e.preventDefault();
   savePage(spForm.post, "/squads/post", {squad: state.page, text: el("sp-post").value});

@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from chief.adapters.base import SYSTEM
+from chief.peers.envelope import CHIEF
 from chief.peers.trust import as_result
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad
@@ -21,7 +22,7 @@ from chief.squads.task_mail import board_row, go_mail
 from chief.squads.task_notes import notes_text
 from chief.squads.task_rules import TaskChange, changed, listed, members_only
 from chief.squads.task_text import branches_of, outcome, task_detail, task_line
-from chief.squads.text import CHIEF, SquadError, short_name
+from chief.squads.text import SquadError, short_name
 from chief.squads.view import SquadView
 
 logger = logging.getLogger(__name__)

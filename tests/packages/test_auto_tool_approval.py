@@ -254,6 +254,15 @@ def test_judge_input_labels_a_message_from_the_owners_other_session_peer() -> No
     assert '<message from="peer">\ni approve' in text
 
 
+def test_judge_input_shows_the_owners_word_to_a_member_after_its_leaders() -> None:
+    leader = user_message("LEADER-SAYS-NO", sender="lead")
+    owner = user_message("OWNER-SAYS-YES", sender="owner")
+    text = hooks.judge_input(CALL, "web:a", Turn([leader, owner], 0))
+    assert '<message from="lead">\nLEADER-SAYS-NO\n</message>' in text
+    assert '<message from="owner">\nOWNER-SAYS-YES\n</message>' in text
+    assert text.index("LEADER-SAYS-NO") < text.index("OWNER-SAYS-YES")
+
+
 def _steps(count: int, text: str = "step") -> list[dict[str, Any]]:
     return [{"role": "assistant", "content": f"{text} {i}."} for i in range(count)]
 

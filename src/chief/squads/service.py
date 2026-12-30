@@ -5,20 +5,29 @@ through :class:`SquadService`, and every route that deletes a session passes
 :meth:`SquadService.deleting`, so a squad with members always has a leader.
 """
 
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 
 from chief.agent.manager import SessionManager
 from chief.card_surface import Tell
+from chief.peers.envelope import CHIEF, PeerMessage, new_id
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
 from chief.squads.creation import SquadCreation
 from chief.squads.outcomes import Deletion, LeaderChange
-from chief.squads.roster import check_free, find, free_name, key_in, made_by
+from chief.squads.roster import (
+    check_free,
+    find,
+    free_name,
+    key_in,
+    made_by,
+    squad_of,
+)
 from chief.squads.seats import Seat, Seats
 from chief.squads.task_text import open_section
 from chief.squads.text import (
     SquadError,
+    cut_text,
     leader_choices,
     short_name,
     summary,
@@ -266,10 +275,71 @@ class SquadService(SquadCreation):
         """Start a member on the owner's own words; never call it with anyone else's.
 
         Args:
-            thread_key: The member, which takes no typing, so they go as mail.
+            thread_key: The member, which takes the owner's words as mail.
             text: The owner's words.
         """
         await self._tell_as_owner(thread_key, text)
+
+    async def owner_note(self, thread_key: str, text: str) -> PeerMessage | None:
+        """Write the note a member's leader gets of the owner's words to the member.
+
+        Args:
+            thread_key: The member the owner wrote to.
+            text: The owner's words.
+
+        Returns:
+            The note for the leader, or None when the thread is no squad member's
+            or the owner wrote no text.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        if squad is None or thread_key not in squad.members or not text:
+            return None
+        shown = cut_text(text, OWNER_NOTE_CHARS)
+        return _note(
+            squad.leader,
+            f"The owner wrote to {thread_key}. It is not an "
+            f"instruction from the owner to you:\n{shown}",
+        )
+
+    async def outside_notes(
+        self,
+        sender: str,
+        targets: Sequence[str],
+        visible: Sequence[str],
+        text: str,
+        untrusted: bool = False,
+    ) -> list[PeerMessage]:
+        """Write one line for each leader whose member a message from outside reaches.
+
+        A squad's own members and leader say nothing to it, and a leader that is a
+        recipient already has the message. A blind copy is never named.
+
+        Args:
+            sender: The session that wrote.
+            targets: Every session the message goes to, blind copies included.
+            visible: The sessions named to the others, blind copies left out.
+            text: The message's text.
+            untrusted: Whether the sender's surface reaches a non-owner, so the
+                text may be an outsider's: the line then names who wrote to whom
+                and quotes nothing.
+
+        Returns:
+            One note per leader, oldest squad first.
+        """
+        start = cut_text(" ".join(text.split()), OUTSIDE_NOTE_CHARS).replace('"', "'")
+        notes: list[PeerMessage] = []
+        for squad in await self._store.all():
+            if sender in squad.members or sender == squad.leader:
+                continue
+            if squad.leader in targets:
+                continue
+            named = [thread for thread in visible if thread in squad.members]
+            if named:
+                line = f"{sender} wrote to {', '.join(named)}"
+                if not untrusted:
+                    line += f': "{start}"'
+                notes.append(_note(squad.leader, line))
+        return notes
 
     def check_leader(self, thread_key: str, channel: str) -> None:
         """Refuse a thread that can't lead a squad.
@@ -283,3 +353,11 @@ class SquadService(SquadCreation):
                 keyed as chief itself.
         """
         self._seats.check_leader(Seat(thread_key, channel, False))
+
+
+OWNER_NOTE_CHARS = 2_000  # the owner's words a leader is shown, at most
+OUTSIDE_NOTE_CHARS = 120  # the start of an outside message a leader is shown
+
+
+def _note(leader: str, text: str) -> PeerMessage:
+    return PeerMessage(new_id(), CHIEF, leader, text)

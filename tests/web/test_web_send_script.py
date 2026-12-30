@@ -94,3 +94,18 @@ def test_a_command_typed_in_full_sends_instead_of_completing() -> None:
     expr = '[completes("/model", "/model"), completes("/mo", "/model")]'
     out = run(read("send_keys.js") + f"process.stdout.write(JSON.stringify({expr}));")
     assert out == [False, True]
+
+
+def test_only_the_owners_own_echo_settles_a_pending_message() -> None:
+    """Another session's mail or group frame may repeat the owner's text."""
+    out = run(
+        read("send_pending.js")
+        + """
+const list = [{text: "hi"}];
+const mail = settleInbound(list, {text: "hi", mail: {from: "web:b"}});
+const group = settleInbound(list, {text: "hi", group: "squad"});
+const own = settleInbound(list, {text: "hi"});
+process.stdout.write(JSON.stringify({mail, group, own, left: list.length}));
+"""
+    )
+    assert out == {"mail": False, "group": False, "own": True, "left": 0}

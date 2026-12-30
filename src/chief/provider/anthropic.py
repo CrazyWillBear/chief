@@ -16,6 +16,7 @@ from chief.provider.anthropic_wire import cost_usd, to_anthropic_request
 from chief.provider.base import (
     DEFAULT_SAMPLING,
     Completion,
+    Progress,
     ProviderError,
     ProviderEvent,
     Sampling,
@@ -108,10 +109,20 @@ class AnthropicProvider:
                 if not line.startswith("data: "):
                     continue
                 progressed[0] = True
-                delta_text = acc.feed(json.loads(line[len("data: ") :]))
+                event = json.loads(line[len("data: ") :])
+                delta_text = acc.feed(event)
                 if delta_text:
                     yield TextDelta(delta_text)
+                elif _writes_tool_input(event):
+                    yield Progress()
         yield acc.completion()
+
+
+def _writes_tool_input(event: dict[str, Any]) -> bool:
+    delta = event.get("delta") or {}
+    return event.get("type") == "content_block_delta" and (
+        delta.get("type") == "input_json_delta"
+    )
 
 
 class _Accumulator:

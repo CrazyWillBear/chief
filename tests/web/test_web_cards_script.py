@@ -61,7 +61,8 @@ def test_a_card_shows_the_call_as_it_is_and_what_always_saves() -> None:
 
 def test_a_once_only_card_offers_no_always() -> None:
     parts = gate("update", {}, once_only=True)
-    assert not parts["always"] and "owner-only" in parts["note"]
+    assert not parts["always"]
+    assert parts["note"] == "This can only be allowed once at a time."
 
 
 def test_nothing_in_a_scheduled_command_is_taken_out_of_the_card() -> None:

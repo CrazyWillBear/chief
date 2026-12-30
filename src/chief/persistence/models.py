@@ -73,6 +73,24 @@ class MessageRow(_Stamped, Base):
     message: Mapped[dict[str, object]] = mapped_column(JSON)
 
 
+class DirectRow(Base):
+    """The owner's log of one send: every copy's recipients, kept past a clear."""
+
+    __tablename__ = "squad_direct_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # The send's shared id, which every copy's id starts with.
+    message_id: Mapped[str] = mapped_column(String)
+    sender: Mapped[str] = mapped_column(String, index=True)
+    # {"to": [...], "cc": [...], "bcc": [...]}, as the send named them.
+    recipients: Mapped[dict[str, list[str]]] = mapped_column(JSON)
+    text: Mapped[str] = mapped_column(String)
+    created_at: Mapped[float] = mapped_column(Float)
+    # One row per squad a sender or recipient belongs to; a squad's delete drops its
+    # rows.
+    squad_key: Mapped[str] = mapped_column(String, index=True)
+
+
 class PeerMessageRow(Base):
     """A message to a session from another session or one of its subagents."""
 
@@ -95,6 +113,13 @@ class PeerMessageRow(Base):
     # The key of the squad whose member's stop or finish this tells of, else None.
     # Nullable so _reconcile_columns adds it.
     squad_key: Mapped[str | None] = mapped_column(String, default=None)
+    # Set on a message asking to be told once when its recipient next stops; the
+    # notice clears it. Nullable so _reconcile_columns adds it.
+    tell_on_stop: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # False on a note for a squad leader: read at its next turn, but it starts no
+    # turn and is no unread mail for a wake. None (the default) means wake, as
+    # ever. Nullable so _reconcile_columns adds it.
+    wake: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
 
 class SquadRow(_Stamped, Base):

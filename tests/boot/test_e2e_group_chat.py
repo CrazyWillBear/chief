@@ -11,6 +11,7 @@ from playwright.async_api import Browser, Page, expect
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.recipients import Recipients
 from tests.boot.browser import login
 from tests.boot.test_e2e_squads import (
     _crew,
@@ -66,8 +67,7 @@ async def test_the_squad_page_calls_its_posts_the_group_chat(
     app, base_url = live
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
-    part = page.locator(".sp-part", has=page.locator("#sp-posts"))
-    await expect(part.locator("h3")).to_have_text("Group chat")
+    await expect(page.get_by_role("tabpanel", name="Group chat")).to_be_visible()
 
 
 async def test_typing_an_at_sign_offers_the_squads_names_by_keyboard(
@@ -322,6 +322,50 @@ async def _expect_quiet_line(page: Page, line: str, text: str) -> None:
     await summary.click()
     await expect(body).to_be_hidden()
     await expect(page.locator("#log")).not_to_contain_text("You:")
+
+
+async def test_a_quiet_line_names_chief_or_the_whole_session(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """chief's notice reads as a notice; a session keeps its whole name."""
+    app, base_url = live
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await expect(page.locator("#conn")).to_have_class("live")
+
+    await page.evaluate(
+        """() => {
+            addOwner({text: "stopped", mail: "chief", notice: true});
+            addOwner({text: "hi", mail: "web:Paris, France"});
+        }"""
+    )
+    await expect(page.locator("#log .msg.group summary")).to_have_text(
+        ["Notice from chief", "Message from Paris, France"]
+    )
+
+
+async def test_a_direct_message_is_a_quiet_line_in_the_receivers_chat(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    """A session's message shows as its quiet line, live and after a reload."""
+    app, base_url = live
+    provider.route("DM-PING", [text_turn("heard you")])
+    page = await signed_in(browser, base_url)
+    await _open_crew(app, page)
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await expect(page.locator("#conn")).to_have_class("live")
+
+    line, text = "Message from alpha", "DM-PING are you there?"
+    assert app.peers is not None
+    await app.peers.router.send(ALPHA, Recipients((BETA,)), text)
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: heard you")
+    await _expect_quiet_line(page, line, text)
+
+    await page.reload()
+    await page.locator('#buflist li[data-thread="web:beta"] .open').click()
+    await expect(page.locator("#log .msg.chief")).to_have_text("Chief: heard you")
+    await _expect_quiet_line(page, line, text)
 
 
 async def test_a_group_message_is_a_quiet_line_in_the_sessions_own_chat(

@@ -119,14 +119,24 @@ details[open]::details-content{height:auto; opacity:1;}
 /* the squad page takes the chat's place: the log and composer step aside, a notice stays */
 #pane.on-page #scroll, #pane.on-page #dock > :not(#toast){display:none !important;}
 #squadpage{flex:1; min-height:0; overflow-y:auto; padding:1.75rem 1.5rem 1.6rem;
-  scrollbar-gutter:stable both-edges;}
+  scrollbar-gutter:stable both-edges; overflow-wrap:anywhere;}
 #squadpage > *{max-width:var(--column); margin:0 auto 1.8rem;}
 #squadpage :is(.meta,.answering){color:var(--muted); font-size:.85rem; margin:0;}
 #squadpage .quiet{color:var(--muted);}
 #squadpage .link{background:none; border:0; font:inherit; text-align:left; cursor:pointer;}
-.sp-stop{display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap;}
-.sp-stop p{margin:0;}
 .sp-part > h3{font-size:1rem; margin-bottom:.5rem;}
+#sp-waiting{border-left:4px solid var(--ink); padding-left:.9rem;}
+#sp-waiting .sp-list li{display:flex; flex-wrap:wrap; align-items:baseline; gap:.2rem .7rem;}
+/* each card fills the row; its Open link sits on the line below */
+#sp-waiting #sp-cards li{display:block;}
+.sp-tabs{display:flex; gap:.25rem; overflow-x:auto; border-bottom:2px solid var(--soft);
+  margin-bottom:0;}
+#squadpage > [role=tabpanel]{margin-top:.9rem;}
+.sp-tabs [role=tab]{background:none; border:0; border-radius:0;
+  border-bottom:3px solid transparent; margin-bottom:-2px; padding:.5rem .8rem;
+  font:inherit; color:var(--muted); white-space:nowrap; cursor:pointer;}
+.sp-tabs [aria-selected=true]{color:var(--ink); border-bottom-color:var(--ink);}
+.sp-tabs [role=tab]:focus-visible{outline:2px solid var(--ink); outline-offset:2px;}
 .sp-bar{display:flex; align-items:center; justify-content:space-between; gap:.75rem;}
 .sp-bar h3{margin:0;}
 .sp-list{list-style:none; margin:0; padding:0; display:grid; gap:.6rem;}
@@ -135,8 +145,8 @@ details[open]::details-content{height:auto; opacity:1;}
 .sp-role{color:var(--muted);}
 #sp-finished{margin-top:.6rem;}
 #sp-finished summary{cursor:pointer; color:var(--muted);}
-#sp-columns{display:grid; grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));
-  gap:1rem; align-items:start;}
+#sp-columns{margin-top:.75rem; display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(12rem,1fr)); gap:1rem; align-items:start;}
 .col h4{font-size:.8rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em;
   margin:0 0 .5rem;}
 .task{border:2px solid var(--soft); border-radius:12px; padding:.5rem .7rem;}

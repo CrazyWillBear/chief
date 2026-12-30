@@ -3,7 +3,14 @@
 import json
 from typing import Any
 
-from chief.provider.images import GROUP_KEY, HOOK_KEY, SYNTHETIC_KEY, UNSENT_KEY
+from chief.peers.envelope import mail_view
+from chief.provider.images import (
+    GROUP_KEY,
+    HOOK_KEY,
+    MAIL_ID_KEY,
+    SYNTHETIC_KEY,
+    UNSENT_KEY,
+)
 
 
 def _content_text(content: Any) -> str:
@@ -47,11 +54,18 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if thinking:
             rows.append({"role": "thinking", "text": thinking})
         text = _content_text(message.get("content")).strip()
+        mail = mail_view(text) if MAIL_ID_KEY in message else None
+        if mail:
+            text = mail.body
         if text:
             row: dict[str, Any] = {
                 "role": "owner" if role == "user" else "chief",
                 "text": text,
             }
+            if mail:
+                row["mail"] = mail.sender
+                if mail.notice:
+                    row["notice"] = True
             if message.get(UNSENT_KEY):
                 row["unsent"] = True
             if kind := message.get(GROUP_KEY):

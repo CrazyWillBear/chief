@@ -73,6 +73,7 @@ class Card:
     The call and its outcome are ``thread_key``'s, on ``channel``. The owner sees and
     answers it in ``shown_in``, worded ``shown_as``; ``placing`` guards showing it.
     While ``notice``, what the squad leader is told of the call, is set, it is held.
+    ``told_leader`` names the leader last told of the card, if any.
     """
 
     id: int
@@ -87,6 +88,7 @@ class Card:
     shown_as: str = field(init=False)
     placing: asyncio.Lock = field(default_factory=asyncio.Lock)
     notice: str = ""
+    told_leader: str | None = None
     timer: asyncio.TimerHandle | None = None
 
     def __post_init__(self) -> None:

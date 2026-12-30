@@ -39,6 +39,7 @@
           d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle
           cx="8" cy="14" r="2"/></svg>
       </button>
+        <button id="sp-stop" class="box" type="button" hidden></button>
     </header>
     <div id="policy" popover>
       <h2>Chat settings</h2>
@@ -66,18 +67,23 @@
       <div id="queued"></div>
     </div>
     <section id="squadpage" hidden aria-label="Squad page">
-      <div class="sp-stop"><p id="sp-spend"></p>
-        <button id="sp-stop" class="box" type="button"></button></div>
-      <section class="sp-part"><h3>Members</h3><ul id="sp-members" class="sp-list"></ul>
+      <section id="sp-waiting" class="sp-part" aria-label="Waiting on you" hidden>
+        <h3>Waiting on you</h3>
         <ul id="sp-paused" class="sp-list" hidden></ul>
-        <details id="sp-finished" hidden><summary></summary><ul class="sp-list"></ul></details>
+        <ul id="sp-cards" class="sp-list" hidden></ul>
       </section>
       <section class="sp-part">
         <div class="sp-bar"><h3>Tasks</h3>
           <button id="sp-newtask" class="box" type="button">New task</button></div>
         <div id="sp-columns"></div>
       </section>
-      <section class="sp-part"><h3>Group chat</h3>
+      <div id="sp-tabs" class="sp-tabs" role="tablist" aria-label="Squad sections">
+        <button id="sp-tab-posts" type="button" role="tab" data-tab="posts" aria-controls="sp-panel-posts" aria-selected="true">Group chat</button>
+        <button id="sp-tab-direct" type="button" role="tab" data-tab="direct" aria-controls="sp-panel-direct" aria-selected="false" tabindex="-1">Direct messages</button>
+        <button id="sp-tab-members" type="button" role="tab" data-tab="members" aria-controls="sp-panel-members" aria-selected="false" tabindex="-1">Members</button>
+        <button id="sp-tab-settings" type="button" role="tab" data-tab="settings" aria-controls="sp-panel-settings" aria-selected="false" tabindex="-1">Settings</button>
+      </div>
+      <section id="sp-panel-posts" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-posts">
         <ol id="sp-posts" class="sp-list"></ol>
         <button id="sp-older" class="link" type="button" hidden>Show older posts</button>
         <form id="sp-post-form" class="sp-form">
@@ -91,7 +97,16 @@
           <button class="box on" type="submit">Post</button>
         </form>
       </section>
-      <section class="sp-part"><h3>Settings</h3>
+      <section id="sp-panel-direct" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-direct" hidden>
+        <p id="sp-direct-empty" class="meta" hidden>No direct messages yet.</p>
+        <ol id="sp-direct" class="sp-list"></ol>
+        <button id="sp-direct-older" class="link" type="button" hidden>Show older messages</button>
+      </section>
+      <section id="sp-panel-members" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-members" hidden>
+        <ul id="sp-members" class="sp-list"></ul>
+        <details id="sp-finished" hidden><summary></summary><ul class="sp-list"></ul></details>
+      </section>
+      <section id="sp-panel-settings" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-settings" hidden>
         <form id="sp-repo-form" class="sp-form">
           <label>Repo folder <input id="sp-repo" autocomplete="off"></label>
           <label>How work lands <input id="sp-landing" autocomplete="off"></label>
@@ -115,9 +130,6 @@
         Ask chief to message it for you.</div>
       <div id="finishedonly" hidden>This session finished its job. You can read it here
         until it is deleted, a week after it finished.</div>
-      <div id="viewonly" hidden>This chat is in a squad and takes messages only from
-        it. Write to its leader instead:
-        <button id="to-leader" class="link" type="button"></button></div>
       <form id="f" autocomplete="off">
         <ul id="complete" class="complete" role="listbox" aria-label="Commands" hidden></ul>
         <textarea id="input" name="text" rows="1" aria-label="Message"

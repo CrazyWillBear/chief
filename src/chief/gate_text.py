@@ -17,6 +17,7 @@ config itself, which the self-edit skill otherwise teaches it to do.
 
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 
 from chief.card_frame import CallQuestion
 from chief.provider.base import ToolCall
@@ -30,6 +31,8 @@ DENIED_SUFFIX = " — denied by the gate"
 
 ONCE_ONLY_NOTE = 'owner-only: "always" (❤️) counts as once and saves no rule'
 NO_SCOPE_NOTE = '"always" counts as once: the scope hook gave no value'
+# The web card has no Always button for these, so it says only what it can do.
+ONCE_WEB_NOTE = "This can only be allowed once at a time."
 
 # How the result of a call starts when a card stopped it: it waits on the owner, is
 # held for a squad's leader, or was not approved. Made again, it raises another card.
@@ -95,6 +98,23 @@ def call_text(call: ToolCall, limit: int = ANNOUNCE_ARG_LIMIT) -> str:
     return f"{call.name} {arguments}"
 
 
+def leader_call_text(call: ToolCall, limit: int = ANNOUNCE_ARG_LIMIT) -> str:
+    """Name a call for a member's leader: its blind copies are counted, not named.
+
+    Args:
+        call: The tool call.
+        limit: How many characters of arguments to show.
+
+    Returns:
+        :func:`call_text`, with the ``bcc`` names left out and "and blind copies"
+        after them when there are any.
+    """
+    if not call.arguments.get("bcc"):
+        return call_text(call, limit)
+    shown = {name: value for name, value in call.arguments.items() if name != "bcc"}
+    return f"{call_text(replace(call, arguments=shown), limit)} and blind copies"
+
+
 def pending_text(card_id: int, reason: str = "") -> str:
     """Build the immediate result of a carded call.
 
@@ -133,7 +153,7 @@ def card_question(
     saves: str | None = None,
     no_scope: bool = False,
     reason: str = "",
-) -> str:
+) -> CallQuestion:
     """Build the text of the gate's approval card.
 
     Args:
@@ -151,8 +171,9 @@ def card_question(
     number = "" if card_id is None else f" (#{card_id})"
     note = ""
     if once_only or no_scope:
-        note = ONCE_ONLY_NOTE if once_only else NO_SCOPE_NOTE
-        answers = f"{numbered_answers(card_id, (YES, NO))} ({note})"
+        reason_text = ONCE_ONLY_NOTE if once_only else NO_SCOPE_NOTE
+        answers = f"{numbered_answers(card_id, (YES, NO))} ({reason_text})"
+        note = ONCE_WEB_NOTE
     else:
         narrower = saves is not None and saves != call.name
         always = ("always", f" (saves {saves!r})") if narrower else ALWAYS

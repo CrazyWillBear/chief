@@ -12,7 +12,12 @@ from chief.persistence.board import drop_orphans, give_up_seat, posts_among, tak
 from chief.persistence.db import SessionFactory
 from chief.persistence.finished import FinishedStore
 from chief.persistence.membership import join, leave
-from chief.persistence.models import SquadMemberRow, SquadRow, SquadWorktreeRow
+from chief.persistence.models import (
+    DirectRow,
+    SquadMemberRow,
+    SquadRow,
+    SquadWorktreeRow,
+)
 from chief.persistence.squad_settings import SquadSettings
 from chief.persistence.tasks import TaskStore
 from chief.persistence.worktrees import Worktree, worktree_of
@@ -241,6 +246,11 @@ class SquadStore(SquadSettings):
             await db.execute(
                 delete(SquadMemberRow).where(SquadMemberRow.squad_id == squad_id)
             )
+            row = await db.get(SquadRow, squad_id)
+            if row is not None:
+                await db.execute(
+                    delete(DirectRow).where(DirectRow.squad_key == _squad(row).key)
+                )
             await db.execute(delete(SquadRow).where(SquadRow.id == squad_id))
             await drop_orphans(db)
             await db.commit()

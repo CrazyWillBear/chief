@@ -221,6 +221,15 @@ class SessionManager:
         """
         return self._sessions.get(thread_key)
 
+    def in_turn(self, thread_key: str) -> bool:
+        """Whether a live session holds its turn, or has an outcome queued to run one.
+
+        Args:
+            thread_key: Thread to look up.
+        """
+        session = self.peek(thread_key)
+        return session is not None and (session.busy or session.outcome_queued)
+
     async def has_unread_mail(self, thread_key: str) -> bool:
         """Report whether a thread has unread mail, or a post that is to wake it.
 

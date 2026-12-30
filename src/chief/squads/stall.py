@@ -13,14 +13,40 @@ from dataclasses import replace
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
 from chief.approvals import Card
+from chief.peers.envelope import CHIEF
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.tasks import TaskStore
 from chief.squads.board import Messenger
 from chief.squads.roster import squad_of
 from chief.squads.task_mail import board_row
 from chief.squads.task_text import stall_text
-from chief.squads.text import CHIEF
 from chief.squads.view import SquadView
+
+
+def busy(
+    manager: SessionManager,
+    has_subagents: Callable[[str], bool],
+    cards: Callable[[str], Sequence[Card]],
+    thread_key: str,
+    *,
+    held: bool,
+) -> bool:
+    """Whether a thread is in a turn, or waits on its subagents or on a card.
+
+    Args:
+        manager: Says whether the thread's turn is running or ending.
+        has_subagents: Says whether the thread has subagents running.
+        cards: Lists the thread's open cards.
+        thread_key: The thread asked about.
+        held: Whether a held card counts too. A held card is one the leader was
+            told of and must act on, so the stall reminder leaves it out, but a
+            member waiting on one is not finished.
+    """
+    return (
+        manager.in_turn(thread_key)
+        or has_subagents(thread_key)
+        or any(held or not card.held for card in cards(thread_key))
+    )
 
 
 class StallReminder:
@@ -93,7 +119,7 @@ class StallReminder:
             open_tasks = [task for task in tasks.values() if task.open]
             if not open_tasks or any(task.reminded for task in tasks.values()):
                 return None
-            if not await self._idle([squad.leader, *squad.members]):
+            if not await self.idle([squad.leader, *squad.members]):
                 return None
             text = stall_text(open_tasks, tasks)
             notice = board_row(CHIEF, squad.leader, text, SYSTEM)
@@ -101,7 +127,7 @@ class StallReminder:
             await self._store.save(squad.id, marked, [notice])
             return notice
 
-    async def _idle(self, keys: Sequence[str]) -> bool:
+    async def idle(self, keys: Sequence[str]) -> bool:
         """Whether nothing in the squad is running, waiting or parked on the owner."""
         # Looked at on both sides of the mail reads: a stop that ends during them has
         # just sent mail, and a turn that starts during them has just taken some.
@@ -116,13 +142,6 @@ class StallReminder:
         """Whether a thread is running, stopping, or waits on subagents or a card."""
         return any(
             key in self._stopping
-            or self._running(key)
-            or self._has_subagents(key)
-            or any(not card.held for card in self._cards(key))
+            or busy(self._manager, self._has_subagents, self._cards, key, held=False)
             for key in keys
         )
-
-    def _running(self, key: str) -> bool:
-        """Whether a thread's session has a turn in flight, or an outcome to run one."""
-        session = self._manager.peek(key)
-        return session is not None and (session.busy or session.outcome_queued)

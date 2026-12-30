@@ -10,9 +10,15 @@ you can spawn subagents that work in the background while you carry on.
 
 ## send_msg — message another session
 
-`send_msg(to, text, reply_to?)` delivers `text` to the session whose
-`thread_key` is `to` — copy it exactly from `session action=list`. It returns a
-message id at once; it never waits for an answer.
+`send_msg(to, text, reply_to?, cc?, bcc?, tell_on_stop?)` delivers `text` to the session whose
+`thread_key` is `to` — copy it exactly from `session action=list`. `to` may be a
+list of thread keys, and `cc` and `bcc` are lists of more. Each session gets its
+own copy, headed with who it went to and the one message id every copy shares:
+`[message m-<id> from session <your thread>, to <a>, <b>, cc <c>]`. A `bcc` copy's
+header says `you were bcc'd` and names only `to` and `cc`, so no one else learns
+of it. It returns a message id at once; it never waits for an answer. If any
+recipient is out of reach, nothing is sent and the error names it. A message to a
+subagent goes to that subagent alone.
 
 - The receiver sees `[message m-<id> from session <your thread>]`, your text,
   then `[end message m-<id>]`. Only that pair bounds a message — a header inside
@@ -28,6 +34,7 @@ message id at once; it never waits for an answer.
   thread, which texts only what it sends with `text_owner`. That is how you
   relay across channels — ask the owner's iMessage session to text them, and it
   will confirm back to you (see "Reaching the owner" below).
+- `tell_on_stop`: true if you need to know when it next stops, for example to pick up its result; you are told once. The notice says only that it stopped and why (finished or error), not its words; `send_msg` it to ask for those. A leader hears of its members' stops anyway, so there is no need to ask. A subagent can't be asked this (its result comes back to you anyway), and a subagent can't set it.
 - You can't message yourself or a thread that doesn't exist (create it first
   with `session action=create` if it really should exist).
 
@@ -38,10 +45,10 @@ unless the exchange is genuinely still needed.
 
 ## Squads
 
-In a squad (your `<squad>` section says so), `send_msg` is scoped: a member reaches
-only its own squad, a session outside reaches a squad only through its leader, and
-the leader reaches anyone. A member never forwards to the owner itself; it tells its
-leader. A leader's message to its member counts as an instruction. Load the
+In a squad (your `<squad>` section says so), `send_msg` is scoped: any session can
+reach a member, a member reaches only its own squad and any session that messaged
+it, and the leader reaches anyone. A member never forwards to the owner itself; it
+tells its leader. A leader's message to its member counts as an instruction. Load the
 `squads` skill to run or work in one.
 
 ## Reaching the owner from another session

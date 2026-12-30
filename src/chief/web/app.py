@@ -109,13 +109,10 @@ def build_web_app(
 
     async def sessions(request: Request) -> Response:
         rows = await manager.list_sessions()
-        leaders = await manager.squads.leaders()
         errors = {str(r["thread"]): r.pop("error") for r in rows}
         now = await statuses.listing(errors)
         for row in rows:
             row["status"], row["reason"] = now[str(row["thread"])]
-            # Set for a squad's member, which the owner can only read.
-            row["leader"] = leaders.get(str(row["thread"]))
             # ponytail: one stream_policy query per row; fine at LAN single-owner
             # scale (a handful of threads). Fold into list_sessions if it grows.
             thread, channel = str(row["thread"]), str(row["channel"])
@@ -132,8 +129,8 @@ def build_web_app(
             return JSONResponse([])
         return JSONResponse(render_transcript(await store.load(thread)))
 
-    async def view_only(thread: str) -> str | None:
-        return await manager.squads.view_only(thread)
+    async def typing_refusal(thread: str) -> str | None:
+        return await manager.squads.typing_refusal(thread)
 
     def busy(thread: str) -> bool:
         session = manager.peek(thread)
@@ -224,7 +221,7 @@ def build_web_app(
             *auth.guard(
                 [
                     *build_send_routes(
-                        store, adapter.name, handle, inject, send_now, view_only
+                        store, adapter.name, handle, inject, send_now, typing_refusal
                     ),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),

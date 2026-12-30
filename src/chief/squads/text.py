@@ -3,11 +3,11 @@
 from collections.abc import Iterable
 
 from chief.budget import SquadSpend
+from chief.peers.envelope import CHIEF
 from chief.persistence.session_files import nameable
 from chief.persistence.squads import Squad
 
 WEB_PREFIX = "web:"
-CHIEF = "chief"  # the sender of chief's own mail
 EVERYONE = ("everyone", "all")  # an "@" and either of these names the whole squad
 OWNER_NAME = "owner"
 # A session or squad called one of these would read as someone else.
@@ -18,6 +18,11 @@ CARD_WARNING = (
     "the auto-tool-approval package, or send /auto-mode-this-session on in its "
     "leader's chat"
 )
+
+
+def cut_text(text: str, limit: int) -> str:
+    """Shorten text to its first ``limit`` characters, marked with an ellipsis."""
+    return text if len(text) <= limit else text[:limit] + "…"
 
 
 class SquadError(ValueError):
@@ -163,15 +168,16 @@ def listed(threads: list[str]) -> str:
 
 
 def leader_only(squad: Squad, member: str) -> str:
-    """Send someone who tried to write to a member to its leader instead.
+    """Refuse an outsider that would wake or act on a member, and point it onward.
 
     Args:
         squad: The member's squad.
         member: The member.
     """
     return (
-        f"{listed([member])} is a member of squad {squad.name} and takes messages "
-        f"only from its squad; write to its leader, {listed([squad.leader])}"
+        f"{listed([member])} is a member of squad {squad.name}; only its squad can "
+        "wake it on a schedule or act on it. send_msg still reaches it, or write to "
+        f"its leader, {listed([squad.leader])}"
     )
 
 

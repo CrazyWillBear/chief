@@ -57,7 +57,7 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
     else:
         role = (
             "member. You work for the leader, and can message only the sessions "
-            "in this squad"
+            "in this squad or ones that messaged you"
         )
         report = _MEMBER_REPORT
         if thread_key in squad.temporary:

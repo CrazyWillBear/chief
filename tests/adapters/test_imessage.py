@@ -697,7 +697,7 @@ async def test_a_text_survives_a_lost_squad_lookup_mid_turn(
     looking = asyncio.Event()
 
     class LostLookup(NoSquads):
-        async def view_only(self, thread_key: str) -> str | None:
+        async def typing_refusal(self, thread_key: str) -> str | None:
             looking.set()
             if dies:
                 await asyncio.Event().wait()

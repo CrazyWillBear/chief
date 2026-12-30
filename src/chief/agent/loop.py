@@ -78,6 +78,7 @@ async def run_turn(
     max_iterations: int = MAX_ITERATIONS,
     effort: str | None = None,
     undelivered: bool = False,
+    on_progress: Callable[[], None] | None = None,
     start: int | None = None,
     reply: Reply | None = None,
 ) -> TurnResult:
@@ -114,6 +115,8 @@ async def run_turn(
         undelivered: Text beside tool calls never reaches the user on this
             channel (iMessage, a subagent's parent), so each call shows the
             model that text tagged ``not-delivered``.
+        on_progress: Told when the model writes output that is not text, such
+            as a long tool call, so the quiet check does not call it stuck.
         start: Index in ``messages`` of the message that started this turn;
             the last one by default.
         reply: The tool that alone reaches the owner here, None where the turn's
@@ -168,6 +171,7 @@ async def run_turn(
             None if reminder else on_reasoning,
             effort,
             undelivered,
+            on_progress,
         )
         notes.extend(completion.notes)
         if completion.rejected_effort is not None:
