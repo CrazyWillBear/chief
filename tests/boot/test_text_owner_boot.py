@@ -25,6 +25,7 @@ from chief.restart.inflight import InflightLog
 from chief.restart.resume import resume_interrupted, resume_plan
 from chief.subagents import tool_filter
 from chief.tools import OfferScope
+from chief.web.view import render_transcript
 from tests.adapters.test_imessage import OWNER
 from tests.boot.test_app import DAILY_CHECKIN, boot, make_config, shutdown
 from tests.boot.test_imessage_approvals_boot import fake_messages
@@ -56,6 +57,46 @@ def test_the_messaging_skill_passes_a_forward_on_with_text_owner() -> None:
     skill = (code_dir() / "core-skills/messaging/SKILL.md").read_text(encoding="utf-8")
     forward = skill.split("**Receiving a forward.**", 1)[1].split("\n## ", 1)[0]
     assert "text_owner" in forward
+
+
+def live_rows(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows the cockpit draws from these live frames, in the shape history gives."""
+    rows: list[dict[str, Any]] = []
+    for f in frames:
+        if f["type"] == "inbound":
+            rows.append({"role": "owner", "text": f["text"]})
+        elif f["type"] == "tool":
+            rows.append({"role": "tool", "call_id": f["call_id"], "name": f["name"]})
+        elif f["type"] == "text":  # the cockpit turns that call's tool row into it
+            rows = [r for r in rows if r.get("call_id") != f["call_id"]]
+            rows.append({"role": "chief", "text": f["text"], "call_id": f["call_id"]})
+        elif f["type"] == "final":
+            rows.append({"role": "chief", "text": f["text"], "unsent": True})
+    return rows
+
+
+async def test_the_cockpit_shows_each_text_where_a_reload_puts_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            texts("first"),
+            tool_turn("read_file", {"path": "README.md"}, "r1"),
+            texts("second", "t2"),
+            text_turn("told them"),
+        ]
+    )
+    async with running(tmp_path, sock_path, provider) as (app, device, _web):
+        watcher = app.hub.listen(OWNER_HANDLE)
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        frames = [watcher.get_nowait() for _ in range(watcher.qsize())]
+        stored = await app.store.load(OWNER_HANDLE)
+    assert device.sent == [(OWNER_HANDLE, "first"), (OWNER_HANDLE, "second")]
+    assert [f for f in frames if f["type"] == "text"] == [
+        {"type": "text", "thread": OWNER_HANDLE, "call_id": "t1", "text": "first"},
+        {"type": "text", "thread": OWNER_HANDLE, "call_id": "t2", "text": "second"},
+    ]
+    assert live_rows(frames) == render_transcript(stored)
 
 
 async def test_a_web_sessions_forward_reaches_the_phone(

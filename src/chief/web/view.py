@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+from chief.agent.text_owner import TEXT_OWNER, TEXTED
 from chief.peers.envelope import mail_view
 from chief.provider.images import (
     GROUP_KEY,
@@ -34,7 +35,9 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     when it came from the squad's group chat, not typed here. Each tool call becomes
     its own ``{role: tool, call_id, name}`` row with no args or result (see
     :func:`find_tool_call`), so the payload tracks message count, not
-    tool-output size. System prompts, bare tool-result messages and
+    tool-output size. A ``text_owner`` call that reached the owner is the
+    chief row of its text, with its ``call_id``, instead (what the cockpit shows
+    live too). System prompts, bare tool-result messages and
     saved hook context (marked ``HOOK_KEY``, host-written, not the owner's)
     drop out.
 
@@ -45,6 +48,11 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         The display rows.
     """
     rows: list[dict[str, Any]] = []
+    results = {
+        m.get("tool_call_id"): m.get("content")
+        for m in messages
+        if m.get("role") == "tool"
+    }
     for message in messages:
         role = message.get("role")
         if role not in ("user", "assistant") or message.get(HOOK_KEY):
@@ -73,10 +81,15 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             rows.append(row)
         for call in message.get("tool_calls") or []:
             function = call.get("function", {})
+            call_id = call.get("id", "")
+            if function.get("name") == TEXT_OWNER and results.get(call_id) == TEXTED:
+                text = _parse_args(function.get("arguments")).get("text", "")
+                rows.append({"role": "chief", "text": str(text), "call_id": call_id})
+                continue
             rows.append(
                 {
                     "role": "tool",
-                    "call_id": call.get("id", ""),
+                    "call_id": call_id,
                     # A chief-written call shows its own label (the approval's
                     # verdict), not the tool name the model sees.
                     "name": message.get(SYNTHETIC_KEY) or function.get("name", ""),
