@@ -17,6 +17,7 @@ from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.config.schema import ToolProfile
+from chief.contacts import Roster
 from chief.home import chief_home, instance_id
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
@@ -31,8 +32,10 @@ from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.assets import STYLES, read
 from chief.web.auth import Auth
+from chief.web.chat_names import ChatNames
 from chief.web.settings_routes import build_settings_routes
 from chief.web.view import render_transcript
+from tests.adapters.test_imessage import FakeStore
 from tests.agent.test_loop import echo_registry
 from tests.agent.test_session import noop_delta
 from tests.fakes import (
@@ -103,6 +106,7 @@ def build_app(
     files: SessionFiles | None = None,
     audience: Audience = lambda _channel, _thread: True,
     profiles: Mapping[str, ToolProfile] | None = None,
+    chat_names: ChatNames | None = None,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it."""
     hub = ObserverHub()
@@ -150,6 +154,7 @@ def build_app(
             _tool_servers(),
             audience,
         ),
+        chat_names=chat_names,
     )
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://web"
@@ -689,6 +694,48 @@ async def test_sessions_lists_threads_with_metadata(web: WebParts) -> None:
     assert by_thread["web:main"]["channel"] == "web"
     assert by_thread["web:main"]["count"] == 1
     assert by_thread["imessage:+1"]["channel"] == "imessage"
+
+
+async def test_sessions_names_imessage_chats_and_leaves_web_chats_alone(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    db = FakeStore(tmp_path / "chat.db")
+    db.add_group("chat123456789", "Family", ["+15551234567"])
+    contacts = tmp_path / "contacts.yaml"
+    contacts.write_text('"+15551234567": Ana\n')
+    _, (client, _, _, store, *_) = build_app(
+        engine, chat_names=ChatNames([db.path], Roster(contacts))
+    )
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.ensure_session("chat123456789", "imessage")
+    await store.ensure_session("+15551234567", "imessage")
+    await store.ensure_session("+15559999999", "imessage")
+
+    rows = {r["thread"]: r for r in (await client.get("/sessions")).json()}
+    assert rows["chat123456789"]["name"] == "Family (group)"
+    assert rows["+15551234567"]["name"] == "Ana"
+    assert "name" not in rows["+15559999999"]
+    assert "name" not in rows["web:main"]
+
+
+async def test_sessions_still_answers_when_messages_is_unreadable(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    contacts = tmp_path / "contacts.yaml"
+    contacts.write_text('"+15551234567": Ana\n')
+    _, (client, _, _, store, *_) = build_app(
+        engine, chat_names=ChatNames([tmp_path / "missing.db"], Roster(contacts))
+    )
+    await login(client)
+    await store.ensure_session("chat123456789", "imessage")
+    await store.ensure_session("+15551234567", "imessage")
+
+    response = await client.get("/sessions")
+    assert response.status_code == 200
+    rows = {r["thread"]: r for r in response.json()}
+    assert rows["+15551234567"]["name"] == "Ana"
+    assert "name" not in rows["chat123456789"]
 
 
 async def test_history_renders_owner_and_chief_rows(web: WebParts) -> None:
