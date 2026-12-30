@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 # unlisted model (a dated snapshot, a future release) is a per-token key
 # spending real money, so it is priced at the table's top rate, never 0.
 PRICES: dict[str, tuple[float, float]] = {
+    "claude-fable-5-2": (8.0, 40.0),
+    "claude-opus-5-6": (4.0, 20.0),
+    "claude-sonnet-5-6": (2.0, 10.0),
     "claude-fable-5-1": (10.0, 50.0),
     "claude-opus-5-5": (4.0, 20.0),
     "claude-sonnet-5-5": (2.0, 10.0),
