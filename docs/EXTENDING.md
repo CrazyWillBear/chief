@@ -216,10 +216,12 @@ Security properties are in [SECURITY.md](./SECURITY.md).
 
 Drop a `<name>.md` in `classifiers/` with frontmatter `name`, `description`,
 `labels` (a YAML list), optional `model`, optional `scores` (label -> 0-1, used
-by `Classifier.score`'s LLM fallback; default first label 1.0, others 0.0); the
-body is the classification prompt. For several independent yes/no risks, declare
-`checks` instead of `labels` and call `Classifier.check`; the body is then the
-guide the questions share (format: docs/SUBSYSTEMS.md, "Scored checks").
+by `Classifier.score` when the model isn't `jev`; default first label 1.0, others 0.0);
+the body is the classification prompt. For several independent yes/no risks, declare
+`checks` instead of `labels` and call `Classifier.check`; the body is then the guide the
+questions share (format: docs/SUBSYSTEMS.md, "Scored checks"). Ship it without `model:`,
+which would beat the owner's `models.classifier`; a model for one classifier goes in
+`config.yaml` (docs/CONFIG.md, "Who answers a classifier").
 
 **Quote `YES`/`NO` labels or rely on the label-safe loader** — plain YAML 1.1
 coerces them to booleans. The loader handles it, but don't swap it for a stock
