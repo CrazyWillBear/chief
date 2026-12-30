@@ -22,6 +22,11 @@ from chief.tools.shell.network import (
 ASK_HERE = "here:ask"
 # The start of a shell rule: one per part of a command that wants the network.
 SHELL_PREFIX = "shell: "
+# Scopes core gives its own tools; ``gate.always_scope`` for the same tool wins.
+# A send's "always" covers exactly the recipients it names, copies included.
+BUILTIN_ALWAYS_SCOPE: Mapping[str, AlwaysScope] = {
+    "send_msg": AlwaysScope(args=("to", "cc", "bcc")),
+}
 
 
 class Decision(Enum):
@@ -66,6 +71,27 @@ def _names_every_recipient(call: ToolCall, entry: AlwaysScope) -> bool:
     if recipients.bcc:
         named.add("bcc")
     return named <= set(entry.args)
+
+
+def send_words(call: ToolCall) -> str | None:
+    """Say in words which sessions a send copies, for a card's "always" note.
+
+    Args:
+        call: The call.
+
+    Returns:
+        ``web:a, cc web:b``; None for another tool or a malformed send.
+    """
+    recipients = recipients_of(call.arguments) if call.name == "send_msg" else None
+    if recipients is None:
+        return None
+    return ", ".join(
+        [
+            *recipients.to,
+            *(f"cc {key}" for key in recipients.cc),
+            *(f"bcc {key}" for key in recipients.bcc),
+        ]
+    )
 
 
 def recipient_rules(call: ToolCall) -> list[str]:
@@ -174,8 +200,10 @@ class GatePolicy:
     <subcommand>`` for one part of a networked command, or ``<tool>(<scope>)``
     for a tool in ``always_scope``; a call matches by equality, so nothing is
     parsed back. A ``"*"`` entry matches every tool name (the config-driven
-    "all tools" switch). Neither it nor a bare name covers a scoped tool, and
-    ``never`` takes precedence over all of them.
+    "all tools" switch). Neither it nor a bare name covers a tool the config
+    scopes, but a tool only core scopes (``send_msg``) keeps its bare name, so a
+    plain rule saved before still approves it. ``never`` takes precedence over
+    all of them.
     """
 
     never: frozenset[str] = frozenset()
@@ -201,6 +229,17 @@ class GatePolicy:
             return Decision.APPROVED
         return Decision.ASK
 
+    def scope_for(self, tool_name: str) -> AlwaysScope | None:
+        """The scope an "always" rule records for a tool: config first, then core's.
+
+        Args:
+            tool_name: Name of the tool.
+
+        Returns:
+            Its scope; None for a tool whose "always" is its name alone.
+        """
+        return self.always_scope.get(tool_name) or BUILTIN_ALWAYS_SCOPE.get(tool_name)
+
     def rule_for(self, call: ToolCall, scope: str | None) -> str | None:
         """Render the rule an "always" answer to a call records.
 
@@ -212,7 +251,7 @@ class GatePolicy:
             The rule; None for a hook-scoped tool with no value, and for a send
             with a recipient the rule does not name. Either saves nothing.
         """
-        entry = self.always_scope.get(call.name)
+        entry = self.scope_for(call.name)
         if entry is None:
             return call.name
         if entry.hook:
@@ -235,7 +274,7 @@ class GatePolicy:
             True for a send under an argument scope that does not name every
             recipient it goes to; such a rule saves nothing.
         """
-        entry = self.always_scope.get(call.name)
+        entry = self.scope_for(call.name)
         return (
             entry is not None
             and not entry.hook
@@ -252,7 +291,7 @@ class GatePolicy:
         Returns:
             The matching rule; None for an unscoped tool or no match.
         """
-        if call.name not in self.always_scope:
+        if self.scope_for(call.name) is None:
             return None
         rule = self.rule_for(call, scope)
         return rule if rule in self.approved else None

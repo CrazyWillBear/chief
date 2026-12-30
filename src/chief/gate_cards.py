@@ -20,7 +20,7 @@ from chief.gate_outcomes import (
     pending_withdrawn,
     scope_changed,
 )
-from chief.gate_policy import GatePolicy
+from chief.gate_policy import GatePolicy, send_words
 from chief.gate_text import (
     RULE_UNSAVED,
     card_denied,
@@ -189,6 +189,7 @@ class CardFlow:
             card_question,
             call,
             saves=saved,
+            covers=send_words(call) if saved is not None else None,
             no_scope=saved is None,
             unnamed_copy=saved is None and self.policy.copy_unnamed(call),
             reason=carded.reason,
