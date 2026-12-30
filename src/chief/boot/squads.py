@@ -139,7 +139,9 @@ def build_squads(
     async def tell_as_owner(thread_key: str, text: str) -> None:
         message = PeerMessage(new_id(), OWNER, thread_key, text)
         rendered = render(message, "the owner")
-        await router.deliver(message, WEB_CHANNEL, rendered, OWNER)
+        # The member's own channel: a chat with others runs its first turn there.
+        channel = await core.manager.channel(thread_key) or WEB_CHANNEL
+        await router.deliver(message, channel, rendered, OWNER)
 
     def alert(text: str) -> None:
         channel, thread = primary_target(config)
