@@ -7,8 +7,11 @@ saves to this chat; "always everywhere" saves to the config.
 
 from pathlib import Path
 
+import pytest
+
 from chief.approval_answers import Approval
 from chief.gate_cards import RuleNotSaved
+from chief.gate_outcomes import Outcome
 from chief.hooks.pretool import Verdict
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolCall
@@ -18,7 +21,9 @@ from tests.test_gate import CONTEXT, _Net, fixed_decider, make_gated
 OTHER = ToolContext("cli:other", "cli")
 
 
-def _here(tmp_path: Path, *, allow: tuple[str, ...] = (), ask: tuple[str, ...] = ()):
+def _here(
+    tmp_path: Path, *, allow: tuple[str, ...] = (), ask: tuple[str, ...] = ()
+) -> SessionFiles:
     sessions = SessionFiles(tmp_path / "sessions")
     for rule in allow:
         sessions.add_rule(CONTEXT.thread_key, "allow", rule)
@@ -145,7 +150,7 @@ async def test_always_everywhere_saves_to_the_config_not_the_chat(
 async def test_a_rule_the_config_cannot_save_still_runs_once_and_says_so(
     tmp_path: Path,
 ) -> None:
-    settled: list = []
+    settled: list[Outcome] = []
 
     def refuse(rule: str) -> None:
         raise RuleNotSaved("disk full")
@@ -163,15 +168,15 @@ async def test_a_rule_the_config_cannot_save_still_runs_once_and_says_so(
 
 
 async def test_a_rule_this_chat_cannot_save_still_runs_once_and_says_so(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settled: list = []
+    settled: list[Outcome] = []
     here = _here(tmp_path)
 
     def refuse(thread: str, which: str, rule: str) -> None:
         raise OSError("read-only")
 
-    here.add_rule = refuse  # type: ignore[method-assign]
+    monkeypatch.setattr(here, "add_rule", refuse)
     gated, _ = make_gated(tmp_path, Approval.HERE, here=here, settled=settled)
     await gated.dispatch(_gray())
     assert "ran:x" in settled[0].text
