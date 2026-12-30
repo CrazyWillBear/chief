@@ -189,6 +189,7 @@ class SessionManager:
                     self._files.instructions_path(thread_key)
                 ),
                 standing_reader=partial(self._standing, thread_key, origin or channel),
+                squad_instructions_reader=partial(self._squad_instructions, thread_key),
                 # Through self: the squad service is attached later.
                 tasks_reader=lambda: self._squads.open_tasks(thread_key),
                 mail_messages=lambda rows: self._squads.mail_messages(thread_key, rows),
@@ -638,6 +639,11 @@ class SessionManager:
         )
         squad = await self._squads.block(thread_key)
         return "\n\n".join(filter(None, (reach, squad)))
+
+    async def _squad_instructions(self, thread_key: str) -> str:
+        """Read the squad's Instructions.md a thread's prompt carries, if it has one."""
+        path = await self._squads.instructions_file(thread_key)
+        return "" if path is None else self._files.instructions(thread_key, path)
 
     async def _member_slot(self, thread_key: str) -> asyncio.Semaphore | None:
         """The cap a member's turns run under; None for any other thread."""

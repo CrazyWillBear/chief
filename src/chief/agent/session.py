@@ -159,6 +159,7 @@ class Session:
         skills_reader: Callable[[], str] | None = None,
         session_instructions_reader: Callable[[], str] | None = None,
         session_instructions_path: str | None = None,
+        squad_instructions_reader: Callable[[], Awaitable[str]] | None = None,
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
@@ -213,6 +214,9 @@ class Session:
             session_instructions_path: Where this session's ``Instructions.md``
                 lives, named to the agent in the base prompt so it knows where
                 to write; no line is added when None.
+            squad_instructions_reader: Returns the squad's Instructions.md text
+                for its ``<squad_instructions>`` section, read fresh each turn;
+                None for a session that is in no squad.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
             on_turn_end: Given the thread key and user text after every turn,
@@ -287,6 +291,7 @@ class Session:
         self._read_skills = skills_reader or (lambda: "")
         self._read_session_instructions = session_instructions_reader or (lambda: "")
         self._session_instructions_path = session_instructions_path
+        self._read_squad_instructions = squad_instructions_reader
         self._hooks = hooks
         self._hooks_timeout_seconds = hooks_timeout_seconds
         self._on_turn_end = on_turn_end
@@ -884,6 +889,7 @@ class Session:
             instructions_reader=self._read_instructions,
             session_instructions_reader=self._read_session_instructions,
             skills_reader=self._offered_skills,
+            squad_instructions_reader=self._read_squad_instructions,
             turn=turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,

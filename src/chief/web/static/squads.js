@@ -216,7 +216,8 @@ async function newInSquad(name){
 async function deleteSquad(name){
   const squad = state.squads.find((g) => g.name === name);
   const a = await askSquad(`Delete squad ${name}?`,
-    "Its chats stay, unless you tick the box for the ones made for it.", "delete");
+    "Its chats stay, unless you tick the box for the ones made for it. "
+      + "The squad's Instructions.md is deleted with it.", "delete");
   if (a) await deleteSquadNow(squad, a.chats);
 }
 const deleteSquadNow = (squad, chats) => sendSquad("/squads/delete",

@@ -19,6 +19,7 @@ from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.squads.changes import HeldSquads
 from chief.squads.group_text import chat_messages
+from chief.squads.instructions import squad_instructions_file
 from chief.squads.prompt import prompt_block, tasks_block, worktree_folder
 from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
@@ -155,6 +156,18 @@ class SquadView(HeldSquads):
         block = prompt_block(squad, thread_key) if squad is not None else ""
         sections = (block, proxy_section(await self._store.proxies(), thread_key))
         return "\n\n".join(filter(None, sections))
+
+    async def instructions_file(self, thread_key: str) -> Path | None:
+        """Find the squad Instructions.md a thread's prompt carries.
+
+        Args:
+            thread_key: The thread whose turn is starting.
+
+        Returns:
+            The file's path for a squad's leader or member; None for any other.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        return None if squad is None else squad_instructions_file(squad.key)
 
     async def mail_messages(
         self, thread_key: str, rows: list[PeerMessageRow]
