@@ -49,15 +49,25 @@ async def test_each_shell_is_known_by_its_line_whatever_it_says(
         assert '"id": 7' in out
 
 
-async def test_subagents_shells_get_no_answers(shells: ShellService) -> None:
-    keys = [
-        await shells.key_for(None),
-        await shells.key_for(ToolContext("web:a", "web", subagent="sub:1")),
-        "subagents of web:a",
-    ]
-    for key in keys:
+async def test_the_shell_all_subagents_share_gets_no_answers(
+    shells: ShellService,
+) -> None:
+    shared = await shells.key_for(ToolContext("web:a", "web", subagent="sub:1"))
+    for key in (await shells.key_for(None), shared):
         out = (await shells.run(key, ask("{}")))["stdout"]
         assert "subagent" in out and "you" not in out
+
+
+async def test_a_parents_own_subagents_ask_as_the_parent(
+    shells: ShellService, tmp_path: Path
+) -> None:
+    async def start_dir(thread: str) -> Path | None:
+        return tmp_path
+
+    shells.start_dir = start_dir
+    key = await shells.key_for(ToolContext("web:a", "web", subagent="sub:1"))
+    assert key != "web:a"
+    assert '"you": "web:a"' in (await shells.run(key, ask("{}")))["stdout"]
 
 
 async def test_bad_questions_and_a_failing_answer_leave_the_line_open(
@@ -109,14 +119,17 @@ async def test_no_line_without_an_answerer_or_in_a_network_run(
         await bare.aclose()
 
 
-async def test_closing_waits_for_an_answer_in_progress(tmp_path: Path) -> None:
+@pytest.mark.parametrize("cancels", [0, 2])
+async def test_closing_never_cancels_an_answer_in_progress(
+    tmp_path: Path, cancels: int
+) -> None:
     """Cancelled inside a database call, it would strand the connection."""
     asked, ended = asyncio.Event(), []
 
     async def slow(thread: str, question: dict[str, Any]) -> dict[str, Any]:
         asked.set()
         try:
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(0.8)
         except asyncio.CancelledError:
             ended.append("cancelled")
             raise
@@ -126,8 +139,17 @@ async def test_closing_waits_for_an_answer_in_progress(tmp_path: Path) -> None:
     service = ShellService(str(tmp_path), 10.0, 1000, answer=slow)
     running = asyncio.create_task(service.run("web:a", ask("{}")))
     await asyncio.wait_for(asked.wait(), 10)
+    for _ in range(cancels):  # as a dispatcher that stops does, every second
+        running.cancel()
+        await asyncio.sleep(0.2)  # past the time the command gets to end
+    assert ended == []
     await service.aclose()
-    await running
+    if cancels:
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        await asyncio.sleep(0.8)
+    else:
+        await running
     assert ended == ["finished"]
 
 

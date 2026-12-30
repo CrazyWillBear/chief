@@ -30,7 +30,7 @@ def ask(question: dict[str, Any]) -> dict[str, Any]:
     if "CHIEF_LINE" not in os.environ:
         sys.exit("no line to chief here: run this in a chat's own shell, offline")
     mark = uuid.uuid4().hex
-    with open(os.environ["CHIEF_LINE_LOCK"]) as lock:
+    with open(os.environ["CHIEF_LINE_LOCK"], "a") as lock:  # made anew if cleaned up
         fcntl.flock(lock, fcntl.LOCK_EX)  # one question on the line at a time
         with socket.socket(fileno=os.dup(int(os.environ["CHIEF_LINE"]))) as line:
             line.sendall(json.dumps({**question, "id": mark}).encode() + b"\n")
@@ -53,7 +53,8 @@ def _show(answer: dict[str, Any]) -> None:
         print(f"{chat['chat']}  ({chat['channel']}, {count} messages, last {last})")
     for said in answer.get("messages", ()):
         head = f"#{said['id']} {said['chat']} {_when(said['at'])} {said['who']}"
-        print(f"{head}: {said['text']}")
+        # Indented, so that no line of a text can pass for the next message.
+        print("\n    ".join(f"{head}: {said['text']}".splitlines()))
     if answer.get("messages") == []:
         print("no messages found")
     if "more_before" in answer:

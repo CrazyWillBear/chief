@@ -52,7 +52,7 @@ async def test_a_planted_git_first_on_path_never_runs(
     history = InstanceHistory(inst)
     await history.ensure()
     (inst / "notes.md").write_text("x\n")
-    assert await history.commit_turn("t", "note")
+    assert await history.commit_turn("t")
     assert not marker.exists()
 
 

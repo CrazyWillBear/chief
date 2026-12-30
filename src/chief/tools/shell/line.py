@@ -67,6 +67,8 @@ class Line:
     async def close(self) -> None:
         """Hang up, letting an answer in progress end first."""
         self._theirs.close()
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(self._lock)
         if self._task is None:
             self._ours.close()
         else:
@@ -77,10 +79,8 @@ class Line:
                 # macOS refuses this once the shell's end is gone, which ends it too.
                 with contextlib.suppress(OSError):
                     self._ours.shutdown(socket.SHUT_RDWR)
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(self._lock)
+            # Not a plain await: cancelling this wait must not reach the answer.
+            await asyncio.wait({self._task})
 
     async def _serve(self) -> None:
         reader, writer = await asyncio.open_connection(sock=self._ours, limit=ASK_LIMIT)

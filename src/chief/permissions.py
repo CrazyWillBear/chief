@@ -4,11 +4,15 @@ A tool list and a chat's Settings.yaml hold the same block. A chat's own entry b
 its lists; among the lists the widest wins (``chief.agent.tool_sets``).
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 
 #: Whose messages a chat's shell may read: its own, or every chat's.
 ChatScope = Literal["own", "all"]
+
+#: Whether a thread may read every chat now; None for one that is no chat.
+ReadsAll = Callable[[str], Awaitable[bool | None]]
 
 
 @dataclass(frozen=True)

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from chief.home import chief_home
+from chief.permissions import ReadsAll
 from chief.provider.base import ToolSpec
 from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
 from chief.tools.shell.host import ShellHost
@@ -46,6 +47,12 @@ class ShellService:
     argv: tuple[str, ...] | None = None
     #: The same with a network, for a granted call; None = ``argv`` cuts nothing off.
     network_argv: tuple[str, ...] | None = None
+    #: Both again for a chat that may not read every chat, with what holds the others'
+    #: messages hidden too; None hides nothing more.
+    own_argv: tuple[str, ...] | None = None
+    own_network_argv: tuple[str, ...] | None = None
+    #: Whether a thread may read every chat, asked on every call; None = none may.
+    reads_all: ReadsAll | None = None
     #: Where a thread's shell starts, asked on every call; None = the workspace.
     start_dir: Callable[[str], Awaitable[Path | None]] | None = None
     #: Answers what a thread's own shell asks over its line; set before the first run.
@@ -59,17 +66,27 @@ class ShellService:
                 timeout=self.timeout_seconds,
                 output_limit=self.output_limit,
                 argv=self.argv,
-                network_argv=self.network_argv,
                 answer=self._answer if self.answer else None,
             )
         return self._host
 
     async def _answer(self, key: str, ask: dict[str, Any]) -> dict[str, Any]:
-        """Answer a thread's shell; one that subagents use speaks for no thread."""
-        if key == _SHARED or key.startswith(_SUBAGENTS_OF):
-            return {"error": "a subagent can't ask chief this; its parent can"}
+        """Answer a thread's shell; the one all subagents share is no thread's."""
+        if (thread := _thread_of(key)) is None:
+            return {"error": "a subagent can't ask chief this here; its parent can"}
         assert self.answer is not None
-        return await self.answer(key, ask)
+        return await self.answer(thread, ask)
+
+    async def _argv(self, key: str, *, network: bool) -> tuple[str, ...] | None:
+        """Pick the walls a shell runs in now."""
+        wide = self.network_argv or self.argv if network else self.argv
+        own = self.own_network_argv or self.own_argv if network else self.own_argv
+        if own is None:
+            return wide
+        thread = _thread_of(key)
+        if thread is None or self.reads_all is None:
+            return own
+        return wide if await self.reads_all(thread) else own
 
     @property
     def offline(self) -> bool:
@@ -109,7 +126,11 @@ class ShellService:
         Returns:
             The directory.
         """
-        return await self._ensure_host().cwd(thread_key, await self._start(thread_key))
+        return await self._ensure_host().cwd(
+            thread_key,
+            await self._start(thread_key),
+            await self._argv(thread_key, network=False),
+        )
 
     async def run(
         self,
@@ -137,6 +158,7 @@ class ShellService:
             timeout=timeout,
             network_cwd=network_cwd,
             start=await self._start(thread_key),
+            argv=await self._argv(thread_key, network=network_cwd is not None),
         )
         return result.as_dict()
 
@@ -144,6 +166,11 @@ class ShellService:
         """Terminate every live shell (clean teardown)."""
         if self._host is not None:
             await self._host.aclose()
+
+
+def _thread_of(key: str) -> str | None:
+    """Say whose shell a key names; None for the one all subagents share."""
+    return None if key == _SHARED else key.removeprefix(_SUBAGENTS_OF)
 
 
 _SHELL_SPEC = ToolSpec(

@@ -6,13 +6,13 @@ chats only while its permissions say so. Each read is short: a query left open w
 hold up the daemon's own saves.
 """
 
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Any
 
 from sqlalchemy import func, select
 
+from chief.permissions import ReadsAll
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import MessageRow, SessionRow
 from chief.provider.base import SENDER_KEY
@@ -25,9 +25,6 @@ _SEARCH_SECONDS = 5.0
 MOST = 100
 _SNIPPET = 300
 _TEXT = 4000
-
-#: Whether a thread's shell may read every chat now; None for one that is no chat.
-ReadsAll = Callable[[str], Awaitable[bool | None]]
 
 
 class BadQuestion(ValueError):

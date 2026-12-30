@@ -11,7 +11,12 @@ import pytest
 from chief.adapters.base import Message
 from chief.adapters.socket import SocketAdapter
 from chief.boot.tools import build_shell
-from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
+from chief.boot.walls import (
+    core_rules,
+    prepare_hidden,
+    prepare_read_only,
+    private_paths,
+)
 from chief.config import Config
 from chief.config_history import HISTORY_DIR
 from chief.decision_records import DECISIONS_DIR
@@ -257,6 +262,22 @@ def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
     assert rules.owner_handles == {"15551234567"}
     assert rules.always_ask == {"vault_rotate"}
     assert rules.shell_offline
+
+
+def test_private_paths_hides_a_messages_folder_but_no_other_folder(
+    tmp_path: Path,
+) -> None:
+    messages, owners = tmp_path / "Library/Messages", tmp_path / "owner"
+    messages.mkdir(parents=True)
+    owners.mkdir()
+    (owners / "chat.db").touch()
+    config = Config(
+        imessage_db_path=messages / "chat.db",
+        imessage_owner_db_path=owners / "chat.db",
+    )
+    paths = private_paths(config, tmp_path)
+    assert messages in paths and owners / "chat.db" in paths
+    assert owners not in paths
 
 
 def test_prepare_hidden_makes_what_it_hides_and_the_records_private(

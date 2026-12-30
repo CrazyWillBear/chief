@@ -71,7 +71,7 @@ class SessionManager:
         skills_reader: Callable[[], str] | None = None,
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
-        on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
+        on_turn_end: Callable[[str], Awaitable[object]] | None = None,
         files: SessionFiles | None = None,
         audience: Audience | None = None,
         phone: str | None = None,

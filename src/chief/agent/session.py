@@ -163,7 +163,7 @@ class Session:
         hooks: HookRegistry | None = None,
         hooks_timeout_seconds: float = 10.0,
         effort: str | None = None,
-        on_turn_end: Callable[[str, str], Awaitable[object]] | None = None,
+        on_turn_end: Callable[[str], Awaitable[object]] | None = None,
         default_model: Callable[[], str] | None = None,
         settings_problem: Callable[[], str | None] | None = None,
         clear_effort: Callable[[], None] | None = None,
@@ -219,8 +219,8 @@ class Session:
                 None for a session that is in no squad.
             hooks: Hook registry run around turns, if any.
             hooks_timeout_seconds: Time limit for each hook.
-            on_turn_end: Given the thread key and user text after every turn,
-                failed ones included.
+            on_turn_end: Given the thread key after every turn, failed ones
+                included.
             default_model: Returns the model a thread with no override runs on,
                 read at call time so a changed default applies at once.
             settings_problem: Returns a pending settings-file problem to tell
@@ -619,7 +619,7 @@ class Session:
                     self._on_activity()
                     # Last, so a cancelled stamp can't strand the gate.
                     await self._stamp_turn_end()
-                    await self._record_change(user_text)
+                    await self._record_change()
 
     async def _stamp_turn_end(self) -> None:
         """Restart the thread's idle timer; a failure only logs, never costs a reply."""
@@ -628,12 +628,12 @@ class Session:
         except Exception:
             logger.exception("could not record a turn's end on %s", self.thread_key)
 
-    async def _record_change(self, user_text: str) -> None:
+    async def _record_change(self) -> None:
         """Run the turn-end hook; a failure only logs, never costs a reply."""
         if self._on_turn_end is None:
             return
         try:
-            await self._on_turn_end(self.thread_key, user_text)
+            await self._on_turn_end(self.thread_key)
         except Exception:
             logger.exception("turn-end hook failed on %s", self.thread_key)
 

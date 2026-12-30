@@ -1,15 +1,17 @@
 """What only the owner may change on this box: the shell's walls and the floor.
 
 The sandboxed shell runs ungated, so whatever could widen what runs unasked
-(safety settings, the audit trail, code the daemon runs outside the sandbox) or
-forge who said what (the database, the in-flight record) is read-only to it
-(:func:`prepare_read_only`), and a file-tool write to the same paths is on the
-gate's floor (:func:`core_rules`). What holds private text is hidden from the
-shell and the file tools altogether (:func:`prepare_hidden`).
+(safety settings, the audit trail, code the daemon runs outside the sandbox) is
+read-only to it (:func:`prepare_read_only`), and a file-tool write to the same paths
+is on the gate's floor (:func:`core_rules`). The database, the in-flight record and
+auto mode's records are hidden from the shell and the file tools altogether
+(:func:`prepare_hidden`), and what else holds messages from the chats that may not
+read the others (:func:`private_paths`).
 """
 
 import logging
 import os
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -24,6 +26,7 @@ from chief.gate_store import APPROVED_NAME, save_approved
 from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.install.update_guard import update_lock_file
+from chief.monitors.build import PHOTOS_DIR
 from chief.persistence.session_files import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
@@ -131,6 +134,31 @@ def prepare_hidden(config: Config, root: Path) -> tuple[Path, ...]:
         folder.mkdir(parents=True, exist_ok=True)
     locks = (root / LOCK, update_lock_file(code_dir()))
     return (records, *states, *(lock for lock in locks if lock and lock.exists()))
+
+
+def private_paths(config: Config, root: Path) -> tuple[Path, ...]:
+    """List what holds messages of more than one chat, besides the database.
+
+    Args:
+        config: Supplies the data dir and the Messages databases.
+        root: The instance dir.
+
+    Returns:
+        The instance's git history, whose older commits quote messages; the audit
+        log, with every call's arguments; chief's own log, with those of failed
+        calls; the owner's photos; and on a Mac, Messages' own files.
+    """
+    data = root / config.db_path.parent
+    paths = [root / ".git", data / AUDIT_NAME, root / "data/chief.log"]
+    paths.append(data / PHOTOS_DIR)
+    (data / PHOTOS_DIR).mkdir(parents=True, exist_ok=True)
+    for store in (config.imessage_db_path, config.imessage_owner_db_path):
+        if store is not None:
+            folder = store.expanduser().parent
+            # Its journal and the photos are beside it. Any other folder may hold more.
+            paths.append(folder if folder.name == "Messages" else store.expanduser())
+    # A Mac hides by name, so also what is made later; Linux needs it to be there.
+    return tuple(p for p in paths if p.exists() or sys.platform == "darwin")
 
 
 def _unsandboxed_code(config: Config, root: Path) -> list[Path]:

@@ -192,7 +192,7 @@ Notes on specific keys:
   own, or every chat's. Of the built-in groups only `full` has `all`; one without the
   block has `own`, and a bad block counts as `own` with a boot warning. `all` in any of
   a chat's groups is enough. The same block in a chat's `Settings.yaml` beats its
-  groups either way, and is what a chat with other people needs for `all`
+  groups either way; there is no switch for it in the panel yet
   ([SECURITY.md](./SECURITY.md), "Reading chats").
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is

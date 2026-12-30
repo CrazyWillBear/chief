@@ -41,7 +41,12 @@ from chief.boot.peers import build_peers
 from chief.boot.persistence import build_persistence
 from chief.boot.squads import build_squads
 from chief.boot.tools import build_shell, network_rules, register_native_tools
-from chief.boot.walls import core_rules, prepare_hidden, prepare_read_only
+from chief.boot.walls import (
+    core_rules,
+    prepare_hidden,
+    prepare_read_only,
+    private_paths,
+)
 from chief.boot.wiring import (
     Core,
     Gate,
@@ -303,6 +308,7 @@ async def _build_agent_core(
             cut_off=manager.squads.cut_off(thread_key),
         )
 
+    shell_service.reads_all = reads_all_chats
     shell_service.answer = ChatHistory(factory, reads_all_chats).answer
     dispatcher = Dispatcher(
         manager,
@@ -397,7 +403,10 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     root = Path.cwd()
     read_only = prepare_read_only(config, root)
     sealed = prepare_hidden(config, root)
-    blocked, sandbox, shell_service = await build_shell(config, root, read_only, sealed)
+    private = private_paths(config, root)
+    blocked, sandbox, shell_service = await build_shell(
+        config, root, read_only, sealed, private
+    )
     offline = sandbox.problem is None
     mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's
     rules = core_rules(
@@ -411,7 +420,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     open_cards = OpenCardStore(factory)
     gate = build_gate(config, rules, ledger=open_cards)
     # chief_home, not the cwd: history must never land in a code checkout.
-    history = InstanceHistory(chief_home(), read_only, box=sandbox.git)
+    history = InstanceHistory(chief_home(), read_only, box=sandbox.git, hidden=sealed)
     await history.ensure()
     core = await _build_agent_core(
         config,
@@ -454,6 +463,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         channel_defaults=config.stream_channel_defaults,
         blocked=blocked,
         sealed=sealed,
+        private=private,
         model_aliases=model_aliases,
         ask=core.ask,
         approvals=gate.approvals,
@@ -464,7 +474,8 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         primary=primary,
         network=network_rules(config),
     )
-    register_rollback_tool(core.registry, history)
+    assert shell_service.reads_all is not None  # set with the core
+    register_rollback_tool(core.registry, history, shell_service.reads_all)
     await ensure_update_schedule(core.cron, config)
     commands = CommandSet(
         core.manager,
@@ -477,7 +488,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         alias_settings=alias_settings,
         idle=IdleCompactCommand(core.idle, store, config.compaction_idle_default_s),
     )
-    commands.register("rollback", rollback_command(history))
+    commands.register("rollback", rollback_command(history, shell_service.reads_all))
     commands.register("approvals", approvals_command(gate.approvals, gate.policy))
     commands.register("autocompact", AutocompactCommand(core.manager).handle)
     squads = build_squads(

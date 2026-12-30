@@ -669,25 +669,37 @@ to that file is always the owner's card.
 Whose messages a chat may read is a permission of its own: `own` or `all`. The chat's
 own `permissions: {chats: …}` decides, else `all` if any of its permission groups (the
 tool lists) says so (built in, only `full`), else `own`. Groups only add: `own` in one
-takes nothing away that another gives. A member of a squad with members' talk off, and
-a chat with other people, get `all` only from their own setting. Only the owner changes
-it, in the panel or the files: no tool does, and an agent's write to them is always the
-owner's card. A chat an agent makes never gets more than its maker, and an explicit
-`all` is not copied. A bad `permissions` block counts as `own`. The panel warns before
-it gives `all` to a chat with other people, who could then have chief read them the
-owner's other chats.
+takes nothing away that another gives. A member of a squad with members' talk off gets
+`all` only from its own setting. A chat with other people starts on `texting`, so on
+`own`. Only the owner changes it, by the chat's groups or in the files: no tool does,
+and an agent's write to them is always the owner's card. A chat an agent makes never
+gets more than its maker, and an explicit `all` is not copied. A bad `permissions`
+block counts as `own`. The panel warns before it gives a chat with other people a group
+with `all`: they could then have chief read them the owner's other chats.
 
 The messages are asked for over a private line (`tools/shell/line.py`): each chat's
 shell starts with one end of a socket pair, so chief knows who asks by the end it
 holds, never by what the question says. No other shell can open that end. The questions
 are three fixed ones (list, search, read), never SQL, and the permission is read again
-for each. A subagent's shell, a scheduled command's and a granted network run get no
-answers. The line is no wall between a chat and what it runs: any program in its shell
-may ask what the chat itself may. With `shell.sandbox: false` the shell can read the
-database file directly, so the permission then holds nothing back.
+for each. A granted network run and a scheduled command get no answers, nor does the
+one shell that subagents share. The subagents of a chat with a folder of its own have a
+shell of their own and may read what that chat may. The line is no wall between a chat
+and what it runs: any program in its shell may ask what the chat itself may. With
+`shell.sandbox: false` the shell can read the database file directly, so the permission
+then holds nothing back.
 
-No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
-(the owner's notes) reaches it. `TurnContext.owner_only` says so, and is False unless set.
+Some files hold what was said in several chats (`boot/walls.py`, `private_paths`): the
+instance's git history, whose older commits quote messages, `data/audit.jsonl`,
+`data/chief.log`, the owner's photos and, on a Mac, Messages' own folder. The shell and
+the file tools show them only to a chat with `all`, and so not to a scheduled command
+or the shared subagent shell. A chat that loses `all` gets a new shell with its next
+command; until then, a program left running in the old one can still read them. Not
+covered: the notes in `data/memory/`, squads' shared files, other chats' settings and
+instructions, and what an agent saved elsewhere itself.
+
+No `pre_turn` or `session_start` hook runs in a chat with other people, so nothing a
+package recalls (the owner's notes) reaches it. `TurnContext.owner_only` says so, and
+is False unless set.
 
 ## Strangers — `strangers.py`
 
@@ -1103,7 +1115,7 @@ does not keep the model out, so two mechanisms do:
   labelled as the owner's; the whole folder, since sqlite replays a journal
   planted beside its file). The shell can still read them, except `data/state/`,
   which is hidden: a chat may read only the messages its permissions allow ("Reading
-  chats", below), and a query left open there would hold up the daemon's saves. An
+  chats", above), and a query left open there would hold up the daemon's saves. An
   older release
   kept both in `data/` itself: boot moves them while `data/state/` has no
   database, and never reads the old paths after that, since the shell can
@@ -1126,7 +1138,7 @@ does not keep the model out, so two mechanisms do:
   that git run code or rewrite its history. The instance's **whole `.git` is
   read-only to the shell** (`prepare_read_only` makes it before the first
   shell): config, hooks, info, objects, refs, `HEAD`, the index and
-  `commondir`. The shell can read it (`git log`, `git diff`, `git show`) but
+  `commondir`. The shell of a chat with `all` can read it (`git log`, `git diff`) but
   can't commit there; only the daemon writes it. The daemon's git also ignores
   any global or system config (`GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM=1`), runs with `core.hooksPath=/dev/null`,

@@ -239,16 +239,17 @@ class _Shell:
             return CommandResult("", syntax_error, SYNTAX_ERROR_EXIT_CODE, False)
         return await self._locked(command, timeout, output_limit)
 
-    async def move(self, workdir: str) -> None:
-        """Start in ``workdir`` from now on, ending a shell that started elsewhere.
+    async def move(self, workdir: str, argv: tuple[str, ...]) -> None:
+        """Start as ``argv`` in ``workdir`` from now on, ending any other shell.
 
-        A folder removed and made again at the same path counts as elsewhere: the
+        A folder removed and made again at the same path counts as another: the
         old shell would be left in the one that is gone.
         """
         async with self._lock:
-            if workdir != self._workdir or _identity(workdir) != self._started_in:
+            now = (self._argv, self._workdir, self._started_in)
+            if now != (argv, workdir, _identity(workdir)):
                 await self._terminate()
-                self._workdir = workdir
+                self._argv, self._workdir = argv, workdir
 
     async def cwd(self) -> str:
         """Where the next command would run: the start dir with no live shell."""
@@ -367,7 +368,6 @@ class ShellHost:
         output_limit: int,
         argv: tuple[str, ...] | None = None,
         sentinel: str | None = None,
-        network_argv: tuple[str, ...] | None = None,
         answer: Answer | None = None,
     ) -> None:
         """Configure the host; no shell is spawned until a command runs.
@@ -376,10 +376,9 @@ class ShellHost:
             workdir: Directory each shell starts in; created on first use.
             timeout: Default seconds a command may run.
             output_limit: Per-stream cap on captured output.
-            argv: Shell argv to spawn; defaults to :func:`resolve_shell`.
+            argv: Shell argv to spawn where a call names none; defaults to
+                :func:`resolve_shell`.
             sentinel: Output-boundary marker; random per process by default.
-            network_argv: Shell argv for a run granted network; defaults to
-                ``argv``.
             answer: Answers what a thread's shell asks over its line; None gives
                 no shell a line. A run granted network never has one.
         """
@@ -387,18 +386,23 @@ class ShellHost:
         self._timeout = timeout
         self._output_limit = output_limit
         self._argv = argv or resolve_shell()
-        self._network_argv = network_argv
         self._answer = answer
         #: Random per-process marker so a command's output can't spoof the boundary.
         self._sentinel = sentinel or f"__CHIEF_SENTINEL_{secrets.token_hex(12)}__"
         self._shells: dict[str, _Shell] = {}
 
-    async def cwd(self, thread_key: str, start: str | None = None) -> str:
+    async def cwd(
+        self,
+        thread_key: str,
+        start: str | None = None,
+        argv: tuple[str, ...] | None = None,
+    ) -> str:
         """Where a thread's next command would run.
 
         Args:
             thread_key: The thread whose shell is asked.
             start: The thread's start dir; None for the host's.
+            argv: As in :meth:`execute`.
 
         Returns:
             Its shell's current directory, or the start dir if it has none.
@@ -406,7 +410,7 @@ class ShellHost:
         start = start or self._workdir
         if (shell := self._shells.get(thread_key)) is None:
             return start
-        await shell.move(start)
+        await shell.move(start, argv or self._argv)
         return await shell.cwd()
 
     async def execute(
@@ -417,6 +421,7 @@ class ShellHost:
         timeout: float | None = None,
         network_cwd: str | None = None,
         start: str | None = None,
+        argv: tuple[str, ...] | None = None,
     ) -> CommandResult:
         """Run a command on a thread's persistent shell, spawning it if needed.
 
@@ -429,23 +434,24 @@ class ShellHost:
             start: Existing directory the thread's shell starts in; None for the
                 host's. A live shell that started elsewhere, or in a folder since
                 remade at that path, is replaced.
+            argv: Shell argv for this run; None for the host's. A live shell
+                spawned with another, so inside other walls, is replaced.
 
         Returns:
             The captured output and exit code.
         """
         Path(self._workdir).mkdir(parents=True, exist_ok=True)
+        argv = argv or self._argv
         if network_cwd is not None:
-            shell = _Shell(
-                self._network_argv or self._argv, self._sentinel, network_cwd
-            )
+            shell = _Shell(argv, self._sentinel, network_cwd)
         else:
             start = start or self._workdir
             answer = self._answer
             open_line = None if answer is None else partial(Line, thread_key, answer)
             shell = self._shells.setdefault(
-                thread_key, _Shell(self._argv, self._sentinel, start, open_line)
+                thread_key, _Shell(argv, self._sentinel, start, open_line)
             )
-            await shell.move(start)
+            await shell.move(start, argv)
         try:
             return await shell.run(
                 command,

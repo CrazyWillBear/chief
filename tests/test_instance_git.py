@@ -54,7 +54,7 @@ async def test_auto_modes_decision_records_are_never_committed(
 ) -> None:
     write(tmp_path, f"{DECISIONS_DIR}/one.json", "what was said")
     write(tmp_path, "data/hooks/auto-tool-approval/modes.json")
-    await history.commit_turn("t", "one")
+    await history.commit_turn("t")
     tracked = git(tmp_path, "ls-files").splitlines()
     assert "data/hooks/auto-tool-approval/modes.json" in tracked
     assert not any(name.startswith(DECISIONS_DIR) for name in tracked)
@@ -77,7 +77,7 @@ async def test_a_turn_editing_gitignore_cannot_expose_private_files(
     write(tmp_path, ".gitignore", gitignore)
     for name in ("secrets/k", "data/x.db", "data/chief.log"):
         write(tmp_path, name)
-    await history.commit_turn("t1", "unignore")
+    await history.commit_turn("t1")
     assert git(tmp_path, "ls-files").splitlines() == [".gitignore"]
 
 
@@ -94,6 +94,7 @@ async def test_private_and_noisy_files_are_never_tracked(tmp_path: Path) -> None
         "data/state/imessage_held.json",
         "data/state/imessage_held.unreadable",
         "data/state/imessage_problem",
+        "data/state/inflight_turns.json",
         "data/update_status.json",  # written by a background check, at any time
         "lib/__pycache__/a.pyc",
         ".venv/pyvenv.cfg",
@@ -103,7 +104,7 @@ async def test_private_and_noisy_files_are_never_tracked(tmp_path: Path) -> None
     history = InstanceHistory(tmp_path)
     await history.ensure()
     write(tmp_path, "notes.md")
-    await history.commit_turn("t1", "note")
+    await history.commit_turn("t1")
     assert git(tmp_path, "ls-files").splitlines() == ["notes.md"]
 
 
@@ -120,7 +121,7 @@ async def test_the_imessage_cursor_is_never_tracked(
 ) -> None:
     for name in (*CURSORS, "notes.md"):
         write(tmp_path, name)
-    await history.commit_turn("t1", "note")
+    await history.commit_turn("t1")
     assert git(tmp_path, "ls-files").splitlines() == ["notes.md"]
 
 
@@ -133,9 +134,9 @@ async def test_rollback_never_restores_a_cursor_an_older_box_tracked(
     await history.ensure()
     write(tmp_path, "data/imessage_cursor", "5")
     write(tmp_path, "notes.md", "v1")
-    await history.commit_turn("t1", "one")
+    await history.commit_turn("t1")
     write(tmp_path, "notes.md", "v2")
-    sha = await history.commit_turn("t1", "two")
+    sha = await history.commit_turn("t1")
     assert sha
     monkeypatch.setattr(instance_repo, "IGNORED", IGNORED)
     history = InstanceHistory(tmp_path)
@@ -150,7 +151,7 @@ async def test_rollback_refuses_the_imessage_cursor_by_path(
     tmp_path: Path, history: InstanceHistory
 ) -> None:
     write(tmp_path, "notes.md")
-    sha = await history.commit_turn("t1", "one")
+    sha = await history.commit_turn("t1")
     assert sha
     result = await history.rollback(sha, "data/imessage_cursor")
     assert result.startswith("error:")
@@ -159,19 +160,22 @@ async def test_rollback_refuses_the_imessage_cursor_by_path(
 async def test_commit_turn_without_a_change_commits_nothing(
     tmp_path: Path, history: InstanceHistory
 ) -> None:
-    assert await history.commit_turn("t1", "just chat") is None
+    assert await history.commit_turn("t1") is None
     assert count(tmp_path) == 1
 
 
-async def test_commit_turn_names_the_thread_and_first_line(
+async def test_commit_turn_names_the_thread_and_the_files(
     tmp_path: Path, history: InstanceHistory
 ) -> None:
     write(tmp_path, "notes.md")
-    sha = await history.commit_turn("t1", "\n  write   the\tnote " + "y" * 90 + "\nno")
+    sha = await history.commit_turn("t1")
     assert sha == git(tmp_path, "rev-parse", "--short", "HEAD")
-    subject = git(tmp_path, "log", "-1", "--format=%s")
-    assert subject == "t1: " + ("write the note " + "y" * 90)[:72]
-    assert await history.recent(1) == [f"{sha} {subject}"]
+    assert git(tmp_path, "log", "-1", "--format=%s") == "t1: notes.md"
+    assert await history.recent(1) == [f"{sha} t1: notes.md"]
+    write(tmp_path, "b.md")
+    write(tmp_path, "c.md")
+    await history.commit_turn("t2")
+    assert git(tmp_path, "log", "-1", "--format=%s") == "t2: b.md and 1 more"
 
 
 async def test_a_nested_repo_without_commits_does_not_block_the_rest(
@@ -180,16 +184,16 @@ async def test_a_nested_repo_without_commits_does_not_block_the_rest(
     git(tmp_path, "init", "-q", "scratch")
     write(tmp_path, "scratch/a")
     write(tmp_path, "notes.md")
-    assert await history.commit_turn("t1", "note") is not None
+    assert await history.commit_turn("t1") is not None
     assert "notes.md" in git(tmp_path, "ls-files").splitlines()
 
 
 async def test_rollback_one_file(tmp_path: Path, history: InstanceHistory) -> None:
     write(tmp_path, "notes.md", "v1")
-    await history.commit_turn("t1", "one")
+    await history.commit_turn("t1")
     write(tmp_path, "notes.md", "v2")
     write(tmp_path, "other.md", "o")
-    sha = await history.commit_turn("t1", "two")
+    sha = await history.commit_turn("t1")
     assert sha
     result = await history.rollback(sha, "notes.md")
     assert result == f"restored notes.md to before {sha}"
@@ -207,10 +211,10 @@ async def test_rollback_the_whole_instance_leaves_ignored_files(
     tmp_path: Path, history: InstanceHistory
 ) -> None:
     write(tmp_path, "notes.md", "v1")
-    await history.commit_turn("t1", "one")
+    await history.commit_turn("t1")
     write(tmp_path, "notes.md", "v2")
     write(tmp_path, "new.md")
-    sha = await history.commit_turn("t1", "two")
+    sha = await history.commit_turn("t1")
     assert sha
     write(tmp_path, "secrets/k", "key")
     assert await history.rollback(sha) == f"restored the instance to before {sha}"
@@ -224,9 +228,9 @@ async def test_rollback_first_commits_outstanding_edits(
     tmp_path: Path, history: InstanceHistory
 ) -> None:
     write(tmp_path, "notes.md", "v1")
-    await history.commit_turn("t1", "one")
+    await history.commit_turn("t1")
     write(tmp_path, "notes.md", "v2")
-    sha = await history.commit_turn("t1", "two")
+    sha = await history.commit_turn("t1")
     assert sha
     write(tmp_path, "notes.md", "unsaved")
     write(tmp_path, "new.md", "unsaved too")
@@ -241,7 +245,7 @@ async def test_rollback_restores_nothing_it_could_not_save(
     tmp_path: Path, history: InstanceHistory
 ) -> None:
     write(tmp_path, "notes.md", "v1")
-    sha = await history.commit_turn("t1", "one")
+    sha = await history.commit_turn("t1")
     assert sha
     write(tmp_path, "notes.md", "unsaved")
     # Hooks never run here, so a held index lock is what makes the commit fail.
@@ -260,9 +264,9 @@ async def test_a_rollback_git_cannot_finish_says_so_and_loses_no_edit(
     how: str,
 ) -> None:
     write(tmp_path, "notes.md", "v1")
-    await history.commit_turn("t1", "one")
+    await history.commit_turn("t1")
     write(tmp_path, "notes.md", "v2")
-    sha = await history.commit_turn("t1", "two")
+    sha = await history.commit_turn("t1")
     assert sha
     write(tmp_path, "notes.md", "unsaved")
 
@@ -304,7 +308,7 @@ async def test_never_touches_the_code_checkout(
     monkeypatch.setattr("chief.instance_git.run_git", forbidden)
     history = InstanceHistory(root)
     await history.ensure()
-    assert await history.commit_turn("t1", "x") is None
+    assert await history.commit_turn("t1") is None
     assert await history.recent() == []
     assert (await history.rollback("HEAD")).startswith("error: ")
 
@@ -340,7 +344,7 @@ async def test_a_planted_global_git_config_never_runs(
     inst.mkdir()
     await history.ensure()
     write(inst, "note", "changed")
-    assert await history.commit_turn("t", "edit") is not None
+    assert await history.commit_turn("t") is not None
     assert await history.recent(5)
     assert not marker.exists()
 
@@ -357,7 +361,7 @@ async def test_boot_turns_history_off_and_tells_the_owner(
     history = InstanceHistory(tmp_path)
     await history.ensure()
     write(tmp_path, "notes.md")
-    assert await history.commit_turn("t1", "x") is None
+    assert await history.commit_turn("t1") is None
     assert (await history.rollback("HEAD")).startswith("error: ")
     told: list[str] = []
 
@@ -383,7 +387,7 @@ async def test_the_daemon_never_reads_the_shells_index(
 ) -> None:
     write(tmp_path, ".git/index", "garbage")
     write(tmp_path, "notes.md")
-    assert await history.commit_turn("t1", "note")
+    assert await history.commit_turn("t1")
     # The shell's git status still sees the daemon's view.
     assert git(tmp_path, "status", "--porcelain") == ""
 
@@ -399,7 +403,7 @@ async def test_the_index_copy_never_follows_a_link(
     (inst / ".git" / "chief-index.copy").symlink_to(victim)
     write(inst, "notes.md")
 
-    assert await history.commit_turn("t1", "note")
+    assert await history.commit_turn("t1")
 
     assert victim.read_text() == "key"
     assert not (inst / ".git" / "index").is_symlink()
@@ -455,7 +459,7 @@ async def test_a_symlinked_git_or_git_entry_turns_history_off(
     expected = "hard-linked" if link == "hardlink" else "symlink"
     assert history.problem is not None and expected in history.problem
     write(inst, "notes.md")
-    assert await history.commit_turn("t1", "x") is None
+    assert await history.commit_turn("t1") is None
     assert not (tmp_path / "nowhere").exists()
 
 
@@ -467,7 +471,7 @@ async def test_leftover_git_locks_are_cleared_at_boot(tmp_path: Path) -> None:
     history = InstanceHistory(tmp_path)
     await history.ensure()
     write(tmp_path, "notes.md")
-    assert await history.commit_turn("t1", "note")
+    assert await history.commit_turn("t1")
     assert not list((tmp_path / ".git").rglob("*.lock"))
 
 
@@ -481,10 +485,10 @@ async def test_a_timed_out_git_leaves_no_lock_behind(
 
     monkeypatch.setattr(instance_git, "run_git", killed)
     write(tmp_path, "notes.md")
-    assert await history.commit_turn("t1", "note") is None
+    assert await history.commit_turn("t1") is None
     assert not (tmp_path / ".git" / "chief-index.lock").exists()
     monkeypatch.setattr(instance_git, "run_git", run_git)
-    assert await history.commit_turn("t1", "note")
+    assert await history.commit_turn("t1")
 
 
 async def test_rollback_refuses_a_symlinked_wall_by_the_path_git_sees(
@@ -540,7 +544,7 @@ async def test_a_failed_gc_leaves_history_on(
     await history.pack()
     assert history.problem is None
     write(tmp_path, "notes.md")
-    assert await history.commit_turn("t", "note")
+    assert await history.commit_turn("t")
 
 
 async def test_only_the_restore_runs_in_the_restore_box(
@@ -558,7 +562,7 @@ async def test_only_the_restore_runs_in_the_restore_box(
     history = InstanceHistory(inst, box=box)
     await history.ensure()
     write(inst, "notes.md", "v1")
-    sha = await history.commit_turn("t", "one")
+    sha = await history.commit_turn("t")
     assert sha
 
     assert (await history.rollback(sha)).startswith("restored")
@@ -575,12 +579,12 @@ async def test_the_browser_profile_is_never_in_history(
 ) -> None:
     write(tmp_path, "data/playwright/profile/Cache/blob", "big")
     write(tmp_path, "notes.md")
-    await history.commit_turn("t1", "one")
+    await history.commit_turn("t1")
     assert git(tmp_path, "ls-files", "data/playwright") == ""
     # An older instance that already tracked it drops it on the next turn.
     git(tmp_path, "add", "-f", "data/playwright/profile/Cache/blob")
     write(tmp_path, "notes.md", "v2")
-    await history.commit_turn("t1", "two")
+    await history.commit_turn("t1")
     assert git(tmp_path, "ls-files", "data/playwright") == ""
 
 
@@ -608,5 +612,14 @@ async def test_squad_worktrees_stay_out_of_history(
 ) -> None:
     write(tmp_path, "worktrees/site/a/f.txt")
     write(tmp_path, "skills/worktrees/SKILL.md")  # only the top folder is left out
-    assert await history.commit_turn("t", "work")
+    assert await history.commit_turn("t")
     assert git(tmp_path, "ls-files").splitlines() == ["skills/worktrees/SKILL.md"]
+
+
+async def test_a_tracked_file_its_sandbox_hides_is_dropped(tmp_path: Path) -> None:
+    write(tmp_path, "elsewhere/state/held.json")
+    await InstanceHistory(tmp_path).ensure()
+    assert git(tmp_path, "ls-files") == "elsewhere/state/held.json"
+    later = InstanceHistory(tmp_path, hidden=(tmp_path / "elsewhere/state",))
+    await later.ensure()
+    assert git(tmp_path, "ls-files") == ""
