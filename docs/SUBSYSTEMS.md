@@ -356,8 +356,10 @@ and writes the file before it changes its live copy (`persistence/session_files.
 keeps a hand edit; the live globs pick it up after a restart. An agent file-tool write to a session's `Settings.yaml` or
 `Instructions.md` is on the safety floor (`CoreRules.sessions`), so it always
 raises an owner-only card that no saved rule, auto mode or `pre_tool` hook can
-clear. That card is the barrier to an agent opting itself into opt-in MCP tools. A subagent is built with
-its parent's `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
+clear. That card does not stop an agent switching opt-in MCP tools on: `session
+action=mcp` writes the key itself, with no card (`session` is outright), so an
+agent can show them in any session. A subagent is built with its parent's
+`thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
 A server opted in with `session_context: true` registers its tools `wants_context`:
 the handler `McpManager` builds takes chief's injected `context` off the arguments

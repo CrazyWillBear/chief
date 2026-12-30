@@ -184,10 +184,10 @@ async def _build_agent_core(
             SQUAD_TASK: lambda: manager.squads.in_squad(thread_key),
             TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
         }
+        # A subagent takes its parent's offers too, then its own narrower filter.
+        offered = OfferScope(registry, offers)
         gated = GatedTools(
-            registry=(
-                SubagentScope(registry) if subagent else OfferScope(registry, offers)
-            ),
+            registry=SubagentScope(offered) if subagent else offered,
             policy=gate.policy,
             audit=gate.audit,
             context=context,
