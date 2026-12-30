@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from chief.adapters.base import OWNER, Message
-from chief.agent.compaction import Compactor
+from chief.agent.compaction import DEFAULT_RATIO, Compactor
 from chief.agent.manager import SessionManager
 from chief.autocompact_command import USAGE, AutocompactCommand, parse_tokens
 from chief.config import load_config
@@ -24,12 +24,18 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def manager_for(
-    store: MessageStore, home: Path, *, window: int | None = 10_000_000
+    store: MessageStore,
+    home: Path,
+    *,
+    window: int | None = 10_000_000,
+    ratio: float = DEFAULT_RATIO,
 ) -> SessionManager:
     provider = FakeProvider([])
     compactor = None
     if window is not None:
-        compactor = Compactor(provider, "m", FixedWindow(window), keep_recent=4)
+        compactor = Compactor(
+            provider, "m", FixedWindow(window), ratio=ratio, keep_recent=4
+        )
     return SessionManager(
         provider=provider,
         tools_factory=lambda thread, channel: ToolRegistry(),
@@ -154,6 +160,51 @@ async def test_default_with_a_number_saves_it_and_counts_chats_with_their_own(
     assert manager.files.autocompact("web:a") == 100_000
     session = await manager.get_or_create("web:b", "web")
     assert "200k tokens before compaction" in await session.context()
+
+
+async def test_an_over_80_percent_default_is_said_even_when_this_chat_has_its_own(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=10_000_000)
+    await say(manager, "100k")
+
+    reply = await say(manager, "default 9m")
+
+    assert reply == (
+        "Default limit is now 9000k tokens. 1 of 1 chats keep their own."
+        " 9000k is above 80% of the window, so 8000k is used."
+    )
+
+
+async def test_a_default_reply_never_names_this_chats_own_limit(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=10_000_000)
+    await say(manager, "9m")
+
+    reply = await say(manager, "default 200")
+
+    assert reply == "Default limit is now 200k tokens. 1 of 1 chats keep their own."
+
+
+async def test_default_clear_says_the_built_in_default_is_capped_on_a_small_window(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=200_000)
+
+    reply = await say(manager, "default clear")
+
+    assert "300k is above 80% of the window, so 160k is used." in reply
+
+
+async def test_default_clear_on_a_ratio_window_claims_no_built_in_cap(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=200_000, ratio=0.5)
+
+    reply = await say(manager, "default clear")
+
+    assert "above 80%" not in reply
 
 
 async def test_default_clear_sets_the_default_back_to_the_built_in(

@@ -44,14 +44,11 @@ def _format(n: int) -> str:
     return f"{n // 1000}k" if n and n % 1000 == 0 else f"{n:,}"
 
 
-def _clamp_note(limit: Limit) -> str:
+def _clamp_note(asked: int | None, safe: int) -> str:
     """Say so when the window caps the asked limit at 80%; otherwise nothing."""
-    if limit.asked is None or limit.tokens >= limit.asked:
+    if asked is None or asked <= safe:
         return ""
-    return (
-        f" {_format(limit.asked)} is above 80% of the window, "
-        f"so {_format(limit.tokens)} is used."
-    )
+    return f" {_format(asked)} is above 80% of the window, so {_format(safe)} is used."
 
 
 class AutocompactCommand:
@@ -92,7 +89,7 @@ class AutocompactCommand:
         return (
             f"Compacts at {_format(limit.tokens)} tokens, {SOURCES[limit.source]}. "
             f"This chat is at {_format(used)}."
-        ) + _clamp_note(limit)
+        ) + _clamp_note(limit.asked, limit.safe)
 
     async def _chat(self, tokens: int | None, message: Message) -> str:
         """Set this chat's limit, or with None let it follow the default again."""
@@ -142,7 +139,9 @@ class AutocompactCommand:
             if tokens
             else "Default limit reset to the built-in default."
         )
-        return await self._confirm(message, f"{lead} {await self._own_count()}")
+        return await self._confirm(
+            message, f"{lead} {await self._own_count()}", new_default=tokens
+        )
 
     async def _own_count(self) -> str:
         rows = await self._manager.list_sessions()
@@ -151,12 +150,25 @@ class AutocompactCommand:
         )
         return f"{own} of {len(rows)} chats keep their own."
 
-    async def _confirm(self, message: Message, lead: str) -> str:
-        """Confirm a change, adding the note when the window caps this chat's limit."""
+    async def _confirm(
+        self, message: Message, lead: str, new_default: int | None = None
+    ) -> str:
+        """Confirm a change, adding the note when the window caps the limit it names.
+
+        ``new_default`` is set when the reply is about the default. The note then
+        names the default, since this chat's own limit may hide it.
+        """
         measured = await self._usage(message)
         if measured is None:
             return NOT_CONFIGURED
-        return lead + _clamp_note(measured[1])
+        _, limit = measured
+        if new_default is None:
+            asked = limit.asked
+        elif new_default:
+            asked = new_default
+        else:  # cleared: the built-in default applies, unless a ratio decides
+            asked = limit.asked if limit.source == "default" else None
+        return lead + _clamp_note(asked, limit.safe)
 
     async def _usage(self, message: Message) -> tuple[int, Limit] | None:
         session = await self._manager.get_or_create(message.thread_key, message.channel)
