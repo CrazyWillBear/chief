@@ -11,6 +11,7 @@ from playwright.async_api import Browser, Page, expect
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.recipients import Recipients
 from tests.boot.browser import login
 from tests.boot.test_e2e_squads import (
     _crew,
@@ -357,7 +358,7 @@ async def test_a_direct_message_is_a_quiet_line_in_the_receivers_chat(
 
     line, text = "Message from alpha", "DM-PING are you there?"
     assert app.peers is not None
-    await app.peers.router.send(ALPHA, BETA, text)
+    await app.peers.router.send(ALPHA, Recipients((BETA,)), text)
     await expect(page.locator("#log .msg.chief")).to_have_text("Chief: heard you")
     await _expect_quiet_line(page, line, text)
 
