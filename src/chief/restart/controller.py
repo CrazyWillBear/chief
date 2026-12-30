@@ -4,7 +4,8 @@ import asyncio
 import logging
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from chief.restart.notice import RestartNotice, write_restart_notice
@@ -51,6 +52,7 @@ class RestartController:
         self._notice: RestartNotice | None = None
         self._requested = False
         self._active = 0
+        self._outside = 0
         self._admitting = asyncio.Event()
         self._admitting.set()  # open until a restart is requested
         self._idle = asyncio.Event()
@@ -98,9 +100,28 @@ class RestartController:
         if self._active == 0:
             self._idle.set()
 
+    @contextmanager
+    def outside_turn(self) -> Iterator[None]:
+        """Count work no turn waits for, so a restart lets it end like a turn.
+
+        It is never held back: an approved call has its answer already.
+        """
+        self._active += 1
+        self._outside += 1
+        self._idle.clear()
+        try:
+            yield
+        finally:
+            self._outside -= 1
+            self.leave_turn()
+
     def busy(self) -> bool:
-        """Say whether a turn is running."""
+        """Say whether a turn, or work outside one, is running."""
         return self._active > 0
+
+    def works_outside(self) -> bool:
+        """Say whether work outside a turn is running, which nothing resumes."""
+        return self._outside > 0
 
     async def fire_if_requested(self, drain: float | None = None) -> None:
         """If a restart is pending, wait for other turns to drain, then exec.

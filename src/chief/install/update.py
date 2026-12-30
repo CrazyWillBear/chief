@@ -15,6 +15,7 @@ Exit codes: ``0`` updated or nothing to do, ``1`` refused or failed.
 
 import subprocess
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from chief.install import checkout, releases
@@ -151,8 +152,12 @@ def _switch(
     earlier = read_pending(marker)
     if earlier is not None and earlier.boots == 0:
         previous, label = earlier.previous, earlier.previous_label
+    # Before anything moves: whatever boots from now on is this release on trial.
+    pending = PendingUpdate(previous, label, release.tag, release.commit, synced=False)
+    write_pending(marker, pending)
     failure = checkout.fast_forward(repo_dir, release.commit)
     if failure is not None:
+        _put_back(marker, earlier)
         say(
             f"this checkout carries local commits not in {release.tag}; code is "
             "read-only now — move them out by hand (docs/OPERATIONS.md)\n"
@@ -161,10 +166,20 @@ def _switch(
         return False
     failure = sync(repo_dir)
     if failure is not None:
-        _back_out(repo_dir, release.tag, previous, label, failure, say, sync)
+        if _back_out(repo_dir, release.tag, previous, label, failure, say, sync):
+            back = earlier is not None and earlier.target_commit == previous
+            _put_back(marker, earlier if back else None)
         return False
-    write_pending(marker, PendingUpdate(previous, label, release.tag, release.commit))
+    write_pending(marker, replace(pending, synced=True))
     return True
+
+
+def _put_back(marker: Path, earlier: PendingUpdate | None) -> None:
+    """Leave the marker as it was before a switch that did not happen."""
+    if earlier is None:
+        marker.unlink(missing_ok=True)
+    else:
+        write_pending(marker, earlier)
 
 
 def _back_out(
@@ -175,16 +190,20 @@ def _back_out(
     failure: str,
     say: Callable[[str], None],
     sync: Callable[[Path], str | None],
-) -> None:
-    """Return to the previous commit after a failed sync, and say how it went."""
+) -> bool:
+    """Return to the previous commit after a failed sync, and say how it went.
+
+    False when the release stays checked out: its marker then lets a boot revert it.
+    """
     stuck = checkout.reset_to(repo_dir, previous)
     if stuck is not None:
         say(
             f"dependency sync for {tag} failed and the revert did too — fix the "
             f"checkout by hand before restarting.\n{failure}\n{stuck}"
         )
-        return
+        return False
     resync = sync(repo_dir)
     say(f"dependency sync for {tag} failed; reverted to {label}.\n{failure}")
     if resync is not None:
         say(f"run `uv sync --frozen` before restarting.\n{resync}")
+    return True

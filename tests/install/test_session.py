@@ -261,12 +261,24 @@ def test_posture_catches_the_silent_auto_login_breakage(
     assert (state.summary() == "ok") is not warned
 
 
-def test_posture_says_how_to_open_a_closed_desktop() -> None:
+@pytest.mark.parametrize("both_jobs", [True, False])
+def test_posture_says_how_to_open_a_closed_desktop(both_jobs: bool) -> None:
     """With no account record too, as on a Mac installed before there was one."""
+    if both_jobs:
+        plist = launchd_plist(
+            launcher=Path("/c"),
+            instance=Path("/i"),
+            path_env="",
+            user="chief",
+            job=BOOT,
+        )
+        units.LAUNCHD_DAEMON.write_text(plist)
     runner = _posture_runner(filevault="FileVault is Off.\n", auto=None, session=False)
     state = read_posture(platform="darwin", user="chief", uid=502, runner=runner)
     (problem,) = state.problems()
-    assert "can't use a browser or iMessage" in problem
+    # With only the desktop's job, all of chief is off.
+    assert ("can't use a browser or iMessage" in problem) is both_jobs
+    assert ("chief is off until it is" in problem) is not both_jobs
     assert "Log in to this Mac as yourself" in problem
     assert "from another computer" in problem
 

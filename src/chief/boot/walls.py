@@ -21,7 +21,7 @@ from chief.contacts import CONTACTS_NAME
 from chief.decision_records import DECISIONS_DIR
 from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, save_approved
-from chief.handover import LOCK
+from chief.handover import LOCK, STATE
 from chief.home import code_dir
 from chief.persistence.session_files import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
@@ -66,6 +66,8 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         root / SESSIONS_DIR,
         # The whole folder: sqlite would replay a journal planted beside the db.
         root / state_dir(config.db_path),
+        # The same one, unless ``db_path`` is elsewhere.
+        root / STATE,
     )
     for directory in directories:
         directory.mkdir(parents=True, exist_ok=True)
@@ -78,9 +80,7 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     if not registry.exists():
         registry.parent.mkdir(parents=True, exist_ok=True)
         registry.write_text("{}\n")
-    paths = [code_dir(), *directories, approved, audit, registry]
-    # The daemon holds it since before this; a link there would be written through.
-    paths += [lock] if (lock := root / LOCK).exists() else []
+    paths = [code_dir(), *dict.fromkeys(directories), approved, audit, registry]
     # A .git file is walled as it is (instance history stays off then).
     git_dir = root / ".git"
     # lexists: mkdir on a dangling link would raise (history turns itself off).
@@ -105,13 +105,15 @@ def prepare_hidden(root: Path) -> tuple[Path, ...]:
         root: The instance dir.
 
     Returns:
-        auto mode's decision records folder, closed to other users.
+        auto mode's decision records folder, closed to other users, and the lock:
+        whoever can open it can take it, and keep chief from starting.
     """
     # Made now: only an existing folder can be masked.
     records = root / DECISIONS_DIR
     records.mkdir(mode=0o700, parents=True, exist_ok=True)
     records.chmod(0o700)
-    return (records,)
+    lock = root / LOCK
+    return (records, lock) if lock.exists() else (records,)
 
 
 def _unsandboxed_code(config: Config, root: Path) -> list[Path]:

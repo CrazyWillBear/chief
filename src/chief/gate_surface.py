@@ -9,6 +9,7 @@ thread's own surface, and never to a non-owner: nothing is auto-sent to one (PRD
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 from chief.agent.text_owner import IMESSAGE_CHANNEL
@@ -91,7 +92,10 @@ def approval_asker(cards: CardSurface) -> AskApproval:
 
 
 def approval_parker(
-    cards: CardSurface, outcomes: CardOutcomes, deliver: DeliverOutcome
+    cards: CardSurface,
+    outcomes: CardOutcomes,
+    deliver: DeliverOutcome,
+    outside_turn: Callable[[], AbstractContextManager[None]],
 ) -> ParkApproval:
     """Build the non-blocking card path the gate takes on web and iMessage threads.
 
@@ -105,6 +109,7 @@ def approval_parker(
         cards: Shows the card to the owner.
         outcomes: Where each closed card's outcome is kept for ``approval_result``.
         deliver: Stores the outcome pair in the thread and runs the turn it owes.
+        outside_turn: Keeps a restart waiting while an answered call runs.
 
     Returns:
         An async callable that parks a card; see ``gate_cards.ParkApproval``.
@@ -139,7 +144,8 @@ def approval_parker(
                 cards.closed(card, closed.value)
             elif resolution is Settled.EXPIRED:
                 await cards.lapsed(card)
-            outcome = await settle(card.id, resolution)
+            with outside_turn():
+                outcome = await settle(card.id, resolution)
             if resolution is Settled.WITHDRAWN:
                 # Chief's own doing: nothing to tell its thread, so forget the card.
                 outcomes.record(ctx.thread_key, card.id, outcome.text)

@@ -17,14 +17,16 @@ import pytest
 
 from chief.approvals import Approval
 from chief.audit import AuditLog
-from chief.boot.walls import prepare_read_only
+from chief.boot.walls import prepare_hidden, prepare_read_only
 from chief.config import Config
 from chief.config_history import write_private
 from chief.gate import GatedTools
 from chief.gate_policy import GatePolicy
 from chief.gate_text import hook_denied
+from chief.handover import LOCK
 from chief.home import code_dir
 from chief.hooks.pretool import PreTool, Ruling, Verdict
+from chief.instance_lock import acquire_instance_lock
 from chief.persistence.state_dir import enter_state_dir, state_dir
 from chief.provider.base import ToolCall
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
@@ -845,6 +847,23 @@ async def test_live_shell_cannot_read_hidden_paths(
         assert env["stdout"].strip() == "1"
         wrote = await service.run("t", "echo x > secrets/new")
         assert wrote["exit_code"] != 0  # fails loudly, never a vanishing write
+    finally:
+        await service.aclose()
+
+
+async def test_live_shell_cannot_take_chiefs_lock(tmp_path: Path) -> None:
+    """Any open file can be locked, so a wall against writing is not enough."""
+    lock = tmp_path / LOCK
+    acquire_instance_lock(lock).close()
+    service = _service(tmp_path, blocked=prepare_hidden(tmp_path))
+    take = f"{sys.executable} -c 'import fcntl; fcntl.flock(open(\"{lock}\"), 6)'"
+    kept = f"({take}; sleep 5) >/dev/null 2>&1 &"
+    try:
+        for attempt in (take, kept):
+            await service.run("t", attempt)
+            await asyncio.sleep(0.3)
+            acquire_instance_lock(lock).close()  # it would raise
+        assert (await service.run("t", f"cat {lock}"))["stdout"] == ""
     finally:
         await service.aclose()
 

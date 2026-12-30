@@ -13,7 +13,7 @@ reads. It can also poll the owner's store, read-only, for monitors.
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -21,7 +21,7 @@ from chief.adapters.base import LEAD, OWNER, TURN_SENDERS, Adapter, Inject, Mess
 from chief.adapters.imessage_attachments import ImageStash, Labelled
 from chief.adapters.imessage_cursor import RowCursor, Store
 from chief.adapters.imessage_fifo import HandleTicketed, ThreadFifo, Track
-from chief.adapters.imessage_held import HeldTexts
+from chief.adapters.imessage_held import HeldText, HeldTexts
 from chief.adapters.imessage_send import (
     SEND_TEXT_SCRIPT,
     RunJxa,
@@ -35,6 +35,7 @@ from chief.adapters.imessage_store import (
     target_guid,
 )
 from chief.agent.restart_gate import RestartBoundary, TurnTicket
+from chief.policy import owner_audience
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,7 @@ class IMessageAdapter(Adapter):
         cursor_path: Path,
         owner_handles: tuple[str, ...],
         state: Path,
+        tell_owner: Callable[[str], Awaitable[None]],
         poll_seconds: float = 2.0,
         run_jxa: RunJxa = run_jxa_subprocess,
         restart: RestartBoundary | None = None,
@@ -77,6 +79,7 @@ class IMessageAdapter(Adapter):
             owner_handles: The owner's handles.
             state: The folder the shell can't write: it keeps held texts, and why
                 Messages can't be read.
+            tell_owner: Reaches the owner without Messages.
             poll_seconds: Delay between polls.
             run_jxa: Runs a JXA script for sending.
             restart: Boundary fired after each turn, if a restart was asked for.
@@ -109,6 +112,7 @@ class IMessageAdapter(Adapter):
         self._tasks: list[asyncio.Task[None]] = []
         self._closed = closed
         self._held = HeldTexts(state / HELD)
+        self._tell_owner = tell_owner
         self._problem = state / PROBLEM
         self._primed = False
         # The worker stashes a photo turn's photos as it starts: a photo still
@@ -181,10 +185,25 @@ class IMessageAdapter(Adapter):
     async def _send_held(self) -> None:
         while True:
             try:
-                return await self._held.send_all(self.send)
+                if await self._held.send_all(self._send_one_held, self._give_up):
+                    return
             except Exception:
-                logger.exception("could not send a held text; trying again")
+                logger.exception("could not go through the held texts; trying again")
             await asyncio.sleep(_RETRY_SECONDS)
+
+    async def _send_one_held(self, thread_key: str, text: str) -> None:
+        # Nothing is auto-sent to anyone else (docs/SECURITY.md), and whose handle it
+        # is may have changed since it was written.
+        if owner_audience(self.name, thread_key, tuple(self._owner_handles)):
+            await self.send(thread_key, text)
+        else:
+            logger.warning("dropped a held text: %s isn't the owner's", thread_key)
+
+    async def _give_up(self, held: HeldText) -> None:
+        await self._tell_owner(
+            f"This text to {held.thread_key} could not be sent for a day, so chief "
+            f"gave up on it:\n{held.text}"
+        )
 
     async def _poll_loop(self) -> None:
         while not self._primed:

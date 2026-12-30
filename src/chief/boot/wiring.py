@@ -11,6 +11,7 @@ import logging
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 import yaml
@@ -38,14 +39,13 @@ from chief.gate_cards import RuleNotSaved
 from chief.gate_policy import GatePolicy
 from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, load_approved
-from chief.handover import desktop_closed
+from chief.handover import STATE, desktop_closed
 from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.build import photo_stash
 from chief.monitors.service import MonitorService
-from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
@@ -236,7 +236,7 @@ def build_adapters(
 
     imessage_adapter: IMessageAdapter | None = None
     # Of an earlier boot, maybe with iMessage still wanted; its adapter says it anew.
-    (state_dir(config.db_path) / PROBLEM).unlink(missing_ok=True)
+    (STATE / PROBLEM).unlink(missing_ok=True)
     if config.imessage_enabled and sys.platform == "darwin":
         imessage_adapter = IMessageAdapter(
             # fire_restart=False: adapter fires it after its cursor is durable.
@@ -246,7 +246,8 @@ def build_adapters(
             cursor_path=config.db_path.parent / "imessage_cursor",
             owner_db_path=config.imessage_owner_db_path,
             owner_handles=config.imessage_owner_handles,
-            state=state_dir(config.db_path),
+            state=STATE,
+            tell_owner=partial(dispatcher.keep_notice, "web", "web:main"),
             poll_seconds=config.imessage_poll_seconds,
             restart=core.restart,
             # Poll stage, ahead of the FIFO worker: card answers, mid-turn owner texts.

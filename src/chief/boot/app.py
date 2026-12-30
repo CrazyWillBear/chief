@@ -295,7 +295,9 @@ async def _build_agent_core(
     dispatcher.set_owner_notice(notify_owner)
     cards = CardSurface(dispatcher, gate.approvals, audience, pointer)
     ask = approval_asker(cards)
-    park = approval_parker(cards, gate.outcomes, dispatcher.deliver_outcome)
+    park = approval_parker(
+        cards, gate.outcomes, dispatcher.deliver_outcome, restart.outside_turn
+    )
     monitors = build_monitors(
         config, factory, bus, dispatcher.handle, classifier, screen
     )
@@ -305,11 +307,17 @@ async def _build_agent_core(
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)
 
+    run_command = guarded_runner(shell_service, shell_guards)
+
+    async def run_scheduled(thread: str, command: str) -> dict[str, Any]:
+        with restart.outside_turn():
+            return await run_command(thread, command)
+
     cron = CronService(
         factory,
         dispatcher.handle,
         parse_quiet_hours(config.quiet_hours),
-        run_command=guarded_runner(shell_service, shell_guards),
+        run_command=run_scheduled,
         clear_session=manager.refresh,
         notify=record_owner_notice,
     )

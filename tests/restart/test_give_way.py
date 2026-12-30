@@ -53,3 +53,37 @@ async def test_a_turn_that_runs_too_long_is_cut_like_in_any_restart(
     move = GiveWay(restart, InflightLog(tmp_path), tmp_path).tick()
     await asyncio.wait_for(move, 3)
     assert restarts == [True]
+
+
+async def test_chief_moves_only_after_work_nothing_resumes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An approved push or payment would be cut in the middle, and stay so."""
+    _desktop_waits(tmp_path, monkeypatch)
+    monkeypatch.setattr(give_way, "DRAIN_TIMEOUT_SECONDS", 0.1)
+    restarts: list[bool] = []
+    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path)
+    with restart.outside_turn():
+        await move.tick()
+        await asyncio.wait_for(restart.enter_turn(), 1)  # and holds nothing up
+        restart.leave_turn()
+    assert not restarts
+    await move.tick()
+    assert restarts == [True]
+
+
+async def test_chief_moves_only_after_an_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The desktop's chief would load new code without its dependencies."""
+    _desktop_waits(tmp_path, monkeypatch)
+    updating = [True, False]
+    monkeypatch.setattr(give_way, "switching", lambda repo: updating.pop(0))
+    restarts: list[bool] = []
+    restart = RestartController(lambda: restarts.append(True), instance_dir=tmp_path)
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path)
+    await move.tick()
+    assert not restarts
+    await move.tick()
+    assert restarts == [True]

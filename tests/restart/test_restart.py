@@ -155,6 +155,18 @@ async def test_restart_controller_drains_active_turns_before_firing() -> None:
     assert fired == [True]
 
 
+async def test_a_restart_waits_for_work_outside_a_turn() -> None:
+    fired: list[bool] = []
+    controller = RestartController(lambda: fired.append(True))
+    with controller.outside_turn():
+        controller.request()
+        firing = asyncio.create_task(controller.fire_if_requested())
+        await asyncio.sleep(0.05)
+        assert not fired
+    await asyncio.wait_for(firing, 1)
+    assert fired == [True]
+
+
 async def test_restart_controller_fires_once_for_turns_that_end_together() -> None:
     fired: list[bool] = []
     controller = RestartController(lambda: fired.append(True))

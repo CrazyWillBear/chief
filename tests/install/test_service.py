@@ -184,13 +184,25 @@ def test_chiefs_older_command_goes_once_no_job_starts_it(start: bool) -> None:
 def test_the_state_needs_no_look_into_chiefs_home(daemon_plist: Path) -> None:
     runner = FakeRunner(stdout={"print system/": "state = running"})
     manager = _manager("darwin", runner, desktop=True)
-    # As an install from before there were two jobs.
-    assert "run the installer again" in manager.status()
-    runner.calls.clear()
     daemon_plist.parent.mkdir()
     daemon_plist.touch()
     assert manager.status() == "running"
     assert runner.ran == ["launchctl print system/com.chief.daemon"]
+
+
+def test_an_install_with_only_the_desktops_job_reports_that_one(tmp_path: Path) -> None:
+    """Every Mac's, until the installer runs again."""
+    fails = {"print gui": "could not find service"}
+    runner = FakeRunner(fails=fails)
+    manager = _manager("darwin", runner, desktop=True, home=tmp_path)
+    assert manager.status() == "not installed"
+    agent = tmp_path / "Library/LaunchAgents/com.chief.daemon.plist"
+    agent.parent.mkdir(parents=True)
+    agent.touch()
+    assert manager.status() == "stopped"
+    assert runner.ran == [f"launchctl print gui/{UID}/com.chief.daemon"]
+    fails.clear()
+    assert manager.status() == "loaded"
 
 
 def test_the_recorded_account_is_the_services_whoever_owns_this_clone(

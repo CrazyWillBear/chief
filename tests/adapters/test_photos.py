@@ -60,6 +60,10 @@ MARK = "￼"
 JPEG = b"\xff\xd8\xff\xe0fakejpeg"
 
 
+async def _tell_nobody(text: str) -> None:
+    raise AssertionError(text)
+
+
 class PhotoStore(FakeStore):
     """FakeStore plus the attachment tables a photo row joins to."""
 
@@ -178,6 +182,7 @@ async def test_owner_photo_reaches_the_turn_and_a_strangers_does_not(
         cursor_path=tmp_path / "cursor",
         owner_handles=(OWNER,),
         state=tmp_path / "state",
+        tell_owner=_tell_nobody,
         run_jxa=run_jxa,
         stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0),
     )
@@ -466,6 +471,7 @@ async def test_a_photo_turn_is_never_injected_and_keeps_its_photo(
         cursor_path=tmp_path / "cursor",
         owner_handles=(OWNER,),
         state=tmp_path / "state",
+        tell_owner=_tell_nobody,
         run_jxa=run_jxa,
         inject=inject,
         stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0),
@@ -497,6 +503,7 @@ async def test_two_caption_less_photos_are_two_messages(tmp_path: Path) -> None:
         cursor_path=tmp_path / "cursor",
         owner_handles=(OWNER,),
         state=tmp_path / "state",
+        tell_owner=_tell_nobody,
         run_jxa=run_jxa,
         stash=ImageStash(tmp_path / "stash", CopyConvert(), wait=0),
     )

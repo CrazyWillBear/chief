@@ -432,7 +432,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 |---|---|
 | `state/` | what the daemon alone writes: read-only to the sandboxed shell, and a file-tool write there always raises an owner card. It is `state/` beside whatever `db_path` names: that key sets the data dir (its folder) and the database's file name |
 | `state/chief.db` | sqlite sessions + transcripts; schema created at boot, **no migrations** |
-| `state/imessage_held.json` | texts chief sent while its desktop was closed on a Mac, sent when it opens |
+| `state/imessage_held.json` | texts chief sent while its desktop was closed on a Mac, sent when it opens; one that keeps failing is tried for a day |
 | `state/imessage_problem` | why chief can't read its Messages, while it can't |
 | `state/inflight_turns.json` | messages chief holds unanswered, replayed after a restart |
 | `chief.db`, `inflight_turns.json` | links into `state/`, so a reverted update still finds its data. Chief never reads them; boot moves an older release's real files into `state/` once |

@@ -96,6 +96,12 @@ def test_a_healthy_boot_keeps_the_new_tag_and_clears_the_marker(
     assert switched.restarts == [] and switched.sync.calls == []
 
 
+def test_a_healthy_boot_leaves_a_later_updates_marker(switched: Switched) -> None:
+    """`chief update` in a terminal can overlap with the end of a boot."""
+    update_guard.mark_healthy(switched.instance, switched.box)
+    assert switched.marker.exists()
+
+
 def test_a_boot_that_never_got_healthy_reverts_to_the_previous_tag(
     switched: Switched,
 ) -> None:
@@ -161,6 +167,7 @@ def test_a_revert_to_a_release_with_the_state_dir_leaves_no_note(
         )
 
     assert move() == 0
+    Switched(box, tmp_path, _head(box), _head(box)).boot()
     update_guard.mark_healthy(tmp_path, box)
     previous = _head(box)
     target = _release(upstream, "0.5.0", upstream / "README.md", "five\n")

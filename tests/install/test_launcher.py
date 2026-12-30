@@ -118,6 +118,16 @@ def test_a_mac_starts_and_stops_both_jobs_and_waits_for_the_end(box: Path) -> No
     ]
 
 
+def test_a_job_that_is_not_loaded_keeps_neither_from_stopping(box: Path) -> None:
+    _tool(box, "uname", "echo Darwin")
+    text = (box / "chief").read_text()
+    (box / "chief").write_text(text.replace("CHIEF_USER=chiefbot", "CHIEF_USER=root"))
+    calls = box / "calls"
+    _tool(box, "sudo", f'echo "$@" >> {calls}; exit 1')
+    assert _chief(box, "stop") == ["stopped."]
+    assert f"launchctl bootout gui/501/{JOB}" in calls.read_text()
+
+
 @pytest.mark.parametrize("own", [True, False])
 def test_uninstall_runs_as_you_in_your_own_environment(box: Path, own: bool) -> None:
     if not own:  # the checkout is chief's, so its environment is closed to you

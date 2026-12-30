@@ -16,10 +16,12 @@ import json
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from chief.config_history import write_private
 from chief.install import checkout
 from chief.restart.notice import take_restart_notice, write_restart_notice
 
@@ -38,6 +40,8 @@ _REVERTED_NAME = "chief-reverted-release.json"
 # Below the restart notice's TTL, so the notice outlives the revert and can say
 # what happened.
 HEALTH_TIMEOUT_SECONDS = 180.0
+#: Longer than an update can take: two syncs, of ten minutes at most.
+SWITCH_SECONDS = 1500.0
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -55,6 +59,7 @@ class PendingUpdate:
         target_commit: The commit that tag names.
         boots: Boots of the target that have started.
         reason: Why the last of those ended, when it could say.
+        synced: Whether its dependencies are installed too, so the switch is over.
     """
 
     previous: str
@@ -63,6 +68,7 @@ class PendingUpdate:
     target_commit: str
     boots: int = 0
     reason: str = ""
+    synced: bool = True
 
     def __post_init__(self) -> None:
         """Refuse a field of the wrong shape.
@@ -80,6 +86,7 @@ class PendingUpdate:
             and isinstance(self.target, str)
             and isinstance(self.reason, str)
             and type(self.boots) is int
+            and type(self.synced) is bool
         ):
             raise ValueError("malformed update marker field")
 
@@ -128,7 +135,25 @@ def write_pending(path: Path, pending: PendingUpdate) -> None:
         path: The marker file.
         pending: The switch on trial.
     """
-    path.write_text(json.dumps(asdict(pending)))
+    # Whole at every moment: another process may read it, and drops half a one.
+    write_private(path, json.dumps(asdict(pending)).encode(), 0o600)
+
+
+def switching(repo_dir: Path) -> bool:
+    """Report whether an update is moving the checkout right now.
+
+    Args:
+        repo_dir: The box's git checkout.
+    """
+    path = _find_marker(repo_dir)
+    pending = read_pending(path) if path is not None else None
+    if path is None or pending is None or pending.synced:
+        return False
+    try:
+        # One that was killed never says it is over.
+        return time.time() - path.stat().st_mtime < SWITCH_SECONDS
+    except OSError:
+        return False
 
 
 def check_pending(
@@ -246,7 +271,8 @@ def mark_healthy(instance_dir: Path, repo_dir: Path) -> None:
     if path is None:
         return
     pending = read_pending(path)
-    if pending is not None:
+    # Without a boot it is a later update's, made since this process started.
+    if pending is not None and pending.boots:
         path.unlink()
         logger.info("update to %s is healthy", pending.target)
 

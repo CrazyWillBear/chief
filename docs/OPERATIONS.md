@@ -148,7 +148,8 @@ Until then:
   say the same;
 - texts people send to chief are read when its desktop opens;
 - texts chief sends are kept (`data/state/imessage_held.json`) and go out then, each
-  with the time chief wrote it.
+  with the time chief wrote it. One to a handle that is no longer yours is dropped. One
+  that keeps failing is tried for a day, and then shown in the web chat instead.
 
 **After a restart**, a power cut or a macOS update:
 
@@ -347,13 +348,15 @@ launchd uses `KeepAlive={"SuccessfulExit": False}` — restart on crash, but let
 
 `CHIEF_JOB` in each job's plist says which one it is: `boot` or `desktop`
 (`chief/handover.py`). Whichever holds the lock `data/chief.lock` runs chief, and the
-file names it. The other one waits as a small idle process.
+file names it. The other one waits as a small idle process, and logs a line every
+minute once that wait should have ended.
 
 - **The desktop opens:** its job starts, waits for the lock and says so
   (`data/state/desktop_waiting`). The running chief looks for that every 2 seconds,
   and then does an ordinary restart: turns get 30 seconds to end and send their answer,
   and a longer one is resumed. The restarted process asks launchd, sees the desktop's
-  job running, and waits, so the lock is free for that one.
+  job running, and waits, so the lock is free for that one. The move comes after what a
+  restart would cut for good: an update, an approved call, a scheduled command.
 - **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
   takes over in a second or two, without iMessage and the browser.
 - **After a wait** a job loads its code again, since an update may have replaced it. The
@@ -401,11 +404,13 @@ taken only from `update.source` (the official repo by default).
 4. **Dirty guard** on tracked files only; untracked files never count. An
    uncommitted rewrite of `uv.lock` is discarded first: it is `uv run` churn,
    not an edit.
-5. `git merge --ff-only <commit>`. A checkout carrying local commits cannot
-   fast-forward: nothing moves, return 1.
-6. `uv sync --frozen`. On failure, `git reset --keep` to the previous commit,
-   sync again, return 1.
-7. Write the marker (the commit to go back to) and print `updated to vX.Y.Z`.
+5. Write the marker (the commit to go back to), before anything moves: an update
+   that is killed halfway is reverted by the next boot like any broken release.
+6. `git merge --ff-only <commit>`. A checkout carrying local commits cannot
+   fast-forward: nothing moves, the marker goes back to what it was, return 1.
+7. `uv sync --frozen`. On failure, `git reset --keep` to the previous commit,
+   sync again, put the marker back, return 1.
+8. Note in the marker that the switch is over, and print `updated to vX.Y.Z`.
    Exit `0` updated or nothing to do, `1` refused or failed.
 
 The daemon runs only a `uv` the shell cannot change (`docs/SECURITY.md`); with

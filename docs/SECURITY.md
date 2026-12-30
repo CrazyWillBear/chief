@@ -140,6 +140,8 @@ owner's primary surface (`owner.primary_target`: their iMessage thread,
 else `web:main`). The pointer is best effort; a send failure is logged.
 
 **Every direct `adapter.send` outside the dispatcher checks the audience too.**
+Texts held while chief's desktop was closed are checked again as they are sent
+(`adapters/imessage.py`), since the owner's handles may have changed.
 The post-reboot restart notice (`entrypoint.report_restart`) goes to the
 requesting thread only when it is an owner thread; a restart asked for from a
 non-owner thread is reported on the primary surface instead, naming the thread —
@@ -908,6 +910,11 @@ Advisory `flock` on the instance's `data/chief.lock`, taken first thing at boot.
 two jobs wait for it in turn (`handover.py`); anywhere else a second daemon refuses to
 start. Prevents two daemons on one instance double-polling `chat.db` and answering every iMessage twice.
 
+Whoever can open the file can lock it, even read-only, and so keep chief from
+starting. So the shell can neither read nor write it (`boot/walls.py`,
+`prepare_hidden`), and boot takes only a regular file with no second name; anything
+else at that path is moved aside, unopened.
+
 `flock` was chosen over a PID file because the OS releases it when the holder
 exits — SIGKILL, crash, or the restart `execv` that replaces the image — so a
 dead daemon can never wedge the next boot. No stale-PID liveness dance.
@@ -918,8 +925,8 @@ releases the lock. `entrypoint.py` assigns it to a local that is deliberately
 never used again; the underscore prefix invites a linter or a tidy-up to delete
 it, which silently disables the entire guard.
 
-Ordering: acquired after `load_config()` (needed for the path) but before
-`build_app` and `app.start()`. Nothing that touches the DB or polls a channel may
+Ordering: acquired before the update check, `load_config()`, `build_app` and
+`app.start()`. Nothing that touches the DB or polls a channel may
 run before it. `AlreadyRunning` exits with a plain message rather than a
 traceback.
 
@@ -1017,7 +1024,7 @@ does not keep the model out, so two mechanisms do:
   instance package dirs (`packages/`, `data/packages/`), the configured
   `packages_dir`, `classifiers/`, `config.yaml` (gate rules, sandbox settings,
   blocked paths, update source), `data/gate_approved.json`,
-  `data/config-history/` (the snapshots the owner restores config from),
+  `data/chief.lock` (hidden too), `data/config-history/` (the snapshots the owner restores config from),
   `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load),
   `data/hooks/auto-tool-approval/` (auto mode's on/off), `data/sessions/`
   (each thread's `Settings.yaml` and `Instructions.md`) and `data/state/` (the

@@ -9,8 +9,10 @@ ordinary restart (:mod:`.restart.give_way`), and takes over again when it ends.
 Loaded before a broken release can be reverted, so it imports next to nothing.
 """
 
+import contextlib
 import logging
 import os
+import stat
 import subprocess
 import time
 from collections.abc import Callable
@@ -33,16 +35,23 @@ DESKTOP_CLOSED = (
     "the Mac or over VNC."
 )
 
-#: Below the instance: the lock, holding the job that has it, and a file the desktop's
-#: job touches while it waits. Chief's shell can write neither (``boot/walls.py``).
+#: Below the instance: the lock, holding the job that has it, and a folder for what one
+#: job or ``chief status`` reads of the other. Chief's shell can't write either, nor
+#: read the lock (``boot/walls.py``).
 LOCK = Path("data/chief.lock")
-WAITING = Path("data/state/desktop_waiting")
+STATE = Path("data/state")
+#: Touched by the desktop's job while it waits.
+WAITING = STATE / "desktop_waiting"
 _POLL_SECONDS = 0.5
 _WAITING_SECONDS = 5.0
 #: How long the first job leaves a free lock to the desktop's, which may hang.
 _ASIDE_SECONDS = 20.0
+#: How often a wait that should have ended is logged.
+_LONG_WAIT_SECONDS = 60.0
 #: Set for the restart after that wait, which must not begin it again.
 _DUE_ENV = "CHIEF_JOB_DUE"
+#: What concerns only this process, not what it starts.
+JOB_ENVS = (JOB_ENV, _DUE_ENV)
 
 
 def desktop_closed() -> bool:
@@ -78,7 +87,7 @@ def desktop_wants_chief(instance: Path) -> bool:
         instance: The instance directory.
     """
     try:
-        waited = time.time() - (instance / WAITING).stat().st_mtime
+        waited = time.time() - (instance / WAITING).lstat().st_mtime
     except OSError:
         return False
     # The file outlives a process that was killed.
@@ -94,8 +103,9 @@ def running_job(instance: Path) -> str:
     Returns:
         ``"boot"``, ``"desktop"``, or nothing for a chief with one job.
     """
+    lock = instance / LOCK
     try:
-        return (instance / LOCK).read_text()
+        return lock.read_text() if stat.S_ISREG(lock.lstat().st_mode) else ""
     except (OSError, ValueError):
         return ""
 
@@ -123,6 +133,7 @@ def take_turn(
     waited = False
     due = os.environ.pop(_DUE_ENV, None) is not None
     free_since: float | None = None
+    log_at = time.monotonic() + _LONG_WAIT_SECONDS
     while True:
         try:
             lock = acquire_instance_lock(instance / LOCK)
@@ -130,6 +141,11 @@ def take_turn(
             if not job:
                 raise
             free_since = None
+            if time.monotonic() > log_at:
+                log_at += _LONG_WAIT_SECONDS
+                # The first job waits for as long as the desktop is open.
+                if job == DESKTOP or not desktop_job_runs():
+                    logger.warning("the job %r still waits for chief's lock", job)
         else:
             now = time.monotonic()
             free_since = now if free_since is None else free_since
@@ -142,13 +158,22 @@ def take_turn(
             lock.close()
         waited = True
         if job == DESKTOP:
-            (instance / WAITING).parent.mkdir(parents=True, exist_ok=True)
-            (instance / WAITING).touch()
+            _say_waiting(instance / WAITING)
         sleep(_POLL_SECONDS)
     if job == DESKTOP:
-        (instance / WAITING).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            (instance / WAITING).unlink()
     if waited:
         restart()
     lock.write(job)
     lock.flush()
     return lock
+
+
+def _say_waiting(path: Path) -> None:
+    """Renew the time on the file, opening nothing that is already there."""
+    try:
+        os.utime(path, follow_symlinks=False)
+    except FileNotFoundError:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch(exist_ok=False)

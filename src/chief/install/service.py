@@ -184,18 +184,22 @@ class ServiceManager:
 
         Returns:
             ``"not installed"``, ``"stopped"``, ``"running"`` or ``"loaded"`` on
-            macOS; ``systemctl``'s state on Linux.
+            macOS; ``systemctl``'s state on Linux; ``"unknown"`` when it can't be
+            read, as from another account when the definition is in chief's home.
         """
-        if not self.definition_path.exists():
-            if self.desktop:
-                # An install from before the job that starts with the Mac.
-                old = self.runner(["launchctl", "print", self._desktop_job])
-                if old.returncode == 0:
-                    return "starts with chief's desktop only: run the installer again"
+        definition, job = self.definition_path, f"system/{LAUNCHD_LABEL}"
+        if self.desktop and not definition.exists():
+            # An install from before the job that starts with the Mac.
+            definition, job = self._agent_path, self._desktop_job
+        try:
+            definition.stat()
+        except PermissionError:
+            return UNKNOWN
+        except OSError:
             return NOT_INSTALLED
         if self.platform == "darwin":
             # It runs whether chief is in it or, waiting its turn, in the desktop's.
-            result = self.runner(["launchctl", "print", f"system/{LAUNCHD_LABEL}"])
+            result = self.runner(["launchctl", "print", job])
             if result.returncode != 0:
                 return "stopped"
             return "running" if "state = running" in result.stdout else "loaded"

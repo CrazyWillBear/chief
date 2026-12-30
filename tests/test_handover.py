@@ -16,6 +16,7 @@ from chief.handover import (
     DESKTOP,
     JOB_ENV,
     LOCK,
+    WAITING,
     desktop_note,
     desktop_wants_chief,
     running_job,
@@ -121,6 +122,54 @@ def test_a_chief_with_one_job_refuses_instead_of_waiting(tmp_path: Path) -> None
         take_turn(tmp_path, lambda: pytest.fail("restarted"))
     held.close()
     take_turn(tmp_path, lambda: pytest.fail("restarted")).close()
+
+
+@pytest.mark.parametrize(
+    ("job", "desktop_runs", "warned"),
+    [(DESKTOP, True, True), (BOOT, False, True), (BOOT, True, False)],
+)
+def test_a_wait_that_should_have_ended_is_logged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    job: str,
+    desktop_runs: bool,
+    warned: bool,
+) -> None:
+    """Something else may hold the lock, and then nobody runs chief."""
+    monkeypatch.setenv(JOB_ENV, job)
+    monkeypatch.setattr(handover, "desktop_job_runs", lambda: desktop_runs)
+    monkeypatch.setattr(handover, "_LONG_WAIT_SECONDS", 0.05)
+    held = acquire_instance_lock(tmp_path / LOCK)
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        time.sleep(0.03)
+        if len(pauses) == 5:
+            monkeypatch.setattr(handover, "desktop_job_runs", lambda: False)
+            held.close()
+
+    take_turn(tmp_path, lambda: None, sleep=pause).close()
+    assert ("still waits" in caplog.text) is warned
+
+
+def test_waiting_opens_nothing_that_is_already_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(JOB_ENV, DESKTOP)
+    monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
+    (tmp_path / WAITING).parent.mkdir(parents=True)
+    (tmp_path / WAITING).symlink_to(tmp_path / "made")
+    held = acquire_instance_lock(tmp_path / LOCK)
+    wants: list[bool] = []
+
+    def pause(seconds: float) -> None:
+        wants.append(desktop_wants_chief(tmp_path))
+        held.close()
+
+    take_turn(tmp_path, lambda: None, sleep=pause).close()
+    assert wants == [True] and not (tmp_path / "made").exists()
 
 
 def test_after_a_wait_the_code_is_loaded_again(

@@ -12,10 +12,10 @@ from uuid import uuid4
 
 import pytest
 
-from chief.adapters import imessage, imessage_store
+from chief.adapters import imessage, imessage_held, imessage_store
 from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import PROBLEM, IMessageAdapter
-from chief.adapters.imessage_held import HeldTexts
+from chief.adapters.imessage_held import HeldText, HeldTexts
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
 from chief.agent.squad_link import NoSquads
@@ -153,6 +153,14 @@ class FakeStore:
                 )
 
 
+async def _tell_nobody(text: str) -> None:
+    raise AssertionError(text)
+
+
+async def _give_up_none(held: HeldText) -> None:
+    raise AssertionError(held)
+
+
 class Harness:
     def __init__(self, tmp_path: Path) -> None:
         self.store = FakeStore(tmp_path / "chat.db")
@@ -171,6 +179,8 @@ class Harness:
         self.owner_store: FakeStore | None = None
         self.self_handles: tuple[str, ...] = ()
         self.closed = False
+        self.owner_handles: tuple[str, ...] = (OWNER,)
+        self.told: list[str] = []  # not over iMessage
 
     def adapter(self) -> IMessageAdapter:
         async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -182,11 +192,14 @@ class Harness:
             self.jxa_calls.append((script, argv))
             return "sent"
 
+        async def tell_owner(text: str) -> None:
+            self.told.append(text)
+
         return IMessageAdapter(
             on_message,
             db_path=self.store.path,
             cursor_path=self.cursor_path,
-            owner_handles=(OWNER,),
+            owner_handles=self.owner_handles,
             run_jxa=run_jxa,
             restart=self.restart,
             resolve_approval=self.resolve_approval,
@@ -195,6 +208,7 @@ class Harness:
             self_handles=self.self_handles,
             closed=self.closed,
             state=self.cursor_path.parent / "state",
+            tell_owner=tell_owner,
         )
 
 
@@ -240,7 +254,7 @@ async def test_a_damaged_file_does_not_stop_later_texts(tmp_path: Path) -> None:
     async def send(thread: str, text: str) -> None:
         sent.append(text)
 
-    await held.send_all(send)
+    await held.send_all(send, _give_up_none)
     assert len(sent) == 1
     assert (tmp_path / "held.unreadable").exists()
 
@@ -269,22 +283,73 @@ async def test_unreadable_messages_turn_only_imessage_off(
     assert [m.text for m in harness.delivered] == ["back again"]
 
 
-async def test_a_held_text_that_fails_to_send_is_kept(tmp_path: Path) -> None:
-    held = HeldTexts(tmp_path / "held.json")
-    held.add(OWNER, "one")
-    held.add(OWNER, "two")
+async def test_a_held_text_that_fails_holds_up_no_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "held.json"
+    for text in ("one", "bad", "two"):
+        HeldTexts(path).add(OWNER, text)
     sent: list[str] = []
+    lost: list[HeldText] = []
 
     async def send(thread: str, text: str) -> None:
-        if len(sent) == 1:
-            raise RuntimeError("Messages is not ready")
-        sent.append(text)
+        if text.endswith("bad"):
+            raise RuntimeError("Messages says no")
+        sent.append(text.split("] ")[1])
 
-    with pytest.raises(RuntimeError):
-        await held.send_all(send)
-    sent.clear()
-    await HeldTexts(tmp_path / "held.json").send_all(send)
-    assert [text.split("] ")[1] for text in sent] == ["two"]
+    async def give_up(held: HeldText) -> None:
+        lost.append(held)
+
+    for _ in range(2):
+        assert not await HeldTexts(path).send_all(send, give_up)
+        assert (sent, lost) == (["one", "two"], [])
+    monkeypatch.setattr(imessage_held, "GIVE_UP_SECONDS", 0.0)
+    assert await HeldTexts(path).send_all(send, give_up)
+    assert [held.text.split("] ")[1] for held in lost] == ["bad"]
+    assert await HeldTexts(path).send_all(send, _give_up_none)
+
+
+async def test_the_owner_hears_elsewhere_of_a_text_that_never_went_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imessage_held, "GIVE_UP_SECONDS", 0.0)
+    harness = Harness(tmp_path)
+    harness.closed = True
+    await harness.adapter().send(OWNER, "the backup failed")
+    harness.closed = False
+    adapter = harness.adapter()
+
+    async def refuse(thread: str, text: str) -> None:
+        raise RuntimeError("not signed in")
+
+    monkeypatch.setattr(adapter, "send", refuse)
+    await adapter.start()
+    for _ in range(250):
+        if harness.told:
+            break
+        await asyncio.sleep(0.02)
+    await adapter.stop()
+    assert len(harness.told) == 1 and "the backup failed" in harness.told[0]
+
+
+async def test_a_held_text_goes_only_to_who_is_the_owner_now(tmp_path: Path) -> None:
+    """The handle may have been removed while the desktop was closed."""
+    harness = Harness(tmp_path)
+    harness.closed = True
+    closed = harness.adapter()
+    await closed.send(OWNER, "private")
+    await closed.send("+15550002222", "for the new phone")
+    harness.closed = False
+    harness.owner_handles = ("+15550002222",)
+    adapter = harness.adapter()
+    await adapter.start()
+    for _ in range(250):
+        if harness.jxa_calls:
+            break
+        await asyncio.sleep(0.02)
+    await adapter.stop()
+    assert [argv[0] for _, argv in harness.jxa_calls] == ["+15550002222"]
+    assert harness.told == []
 
 
 async def test_first_boot_starts_at_head_no_replay(tmp_path: Path) -> None:
@@ -816,6 +881,7 @@ async def test_a_text_survives_a_lost_squad_lookup_mid_turn(
         cursor_path=tmp_path / "cursor",
         owner_handles=(OWNER,),
         state=tmp_path / "state",
+        tell_owner=_tell_nobody,
         inject=dispatcher.try_inject,
         track=dispatcher.track,
     )

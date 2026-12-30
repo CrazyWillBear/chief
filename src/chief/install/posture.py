@@ -10,12 +10,12 @@ loop: none of these probes is expensive and there is no state worth holding.
 from dataclasses import dataclass
 
 from chief.adapters.imessage import PROBLEM
-from chief.handover import BOOT, DESKTOP_CLOSED, running_job
+from chief.handover import BOOT, DESKTOP_CLOSED, STATE, running_job
 from chief.home import chief_home
+from chief.install import units
 from chief.install.identity import auto_login_wanted, record_path
 from chief.install.session import auto_login_user, disk_encrypted
 from chief.install.units import Runner, default_runner, mac_wants_desktop
-from chief.persistence.state_dir import state_dir
 
 NOT_APPLICABLE = "n/a"
 UNKNOWN = "unknown"
@@ -37,6 +37,7 @@ class Posture:
         auto_login: The account macOS logs in at boot, ``off``, or ``n/a``.
         session: ``present``, ``absent`` or ``n/a``.
         wants_auto_login: Whether the owner asked macOS to log chief in at boot.
+        starts_with_the_mac: Whether chief runs without its desktop too.
         outside: Whether chief runs outside its open desktop.
         imessage_problem: Why chief can't read its Messages, if it can't.
     """
@@ -46,6 +47,7 @@ class Posture:
     auto_login: str
     session: str
     wants_auto_login: bool = False
+    starts_with_the_mac: bool = True
     outside: bool = False
     imessage_problem: str | None = None
 
@@ -57,8 +59,13 @@ class Posture:
         """
         found = []
         if self.session == ABSENT:
+            closed = (
+                DESKTOP_CLOSED
+                if self.starts_with_the_mac
+                else f"{self.user}'s desktop isn't open, and chief is off until it is."
+            )
             found.append(
-                f"{DESKTOP_CLOSED} Log in to this Mac as yourself, and as {self.user} "
+                f"{closed} Log in to this Mac as yourself, and as {self.user} "
                 "in the window that opens. If none opens, connect to this Mac over "
                 f"Screen Sharing from another computer and log in as {self.user}"
             )
@@ -109,13 +116,15 @@ def read_posture(
     encrypted = disk_encrypted(platform, runner)
     # A GUI domain only exists once someone has actually logged in as that uid.
     session = runner(["launchctl", "print", f"gui/{uid}"])
-    problem = state_dir(chief_home() / "data" / "chief.db") / PROBLEM
+    problem = chief_home() / STATE / PROBLEM
     return Posture(
         user=user,
         encryption=UNKNOWN if encrypted is None else (ON if encrypted else OFF),
         auto_login=auto_login_user(runner) or OFF,
         session=PRESENT if session.returncode == 0 else ABSENT,
         wants_auto_login=auto_login_wanted(record_path(platform)),
+        # Not in an install from before it could.
+        starts_with_the_mac=units.LAUNCHD_DAEMON.exists(),
         outside=running_job(chief_home()) == BOOT,
         imessage_problem=problem.read_text() if problem.exists() else None,
     )

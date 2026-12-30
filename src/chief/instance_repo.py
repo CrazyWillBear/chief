@@ -27,7 +27,9 @@ IGNORED = (
     "*.sock",
     "*.log",
     "data/chief.lock",
+    "data/chief.lock.*",
     "data/state/desktop_waiting",
+    "data/state/imessage_*",  # texts still to be sent
     "data/audit.jsonl",
     "data/update_status.json",
     f"{DECISIONS_DIR}/",  # conversation text, deleted after a week

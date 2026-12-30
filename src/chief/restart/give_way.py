@@ -5,6 +5,8 @@ import logging
 from pathlib import Path
 
 from chief.handover import desktop_wants_chief
+from chief.home import code_dir
+from chief.install.update_guard import switching
 from chief.periodic import Periodic
 from chief.restart.controller import DRAIN_TIMEOUT_SECONDS, RestartController
 from chief.restart.inflight import InflightLog
@@ -18,7 +20,9 @@ class GiveWay(Periodic):
     """Restarts chief when its desktop opens.
 
     A plain restart is all it takes: turns end or are resumed as in any other, the
-    lock falls free, and the restarted process sees the desktop's job and waits.
+    lock falls free, and the restarted process sees the desktop's job and waits. It
+    can always wait a little, so it comes after what a restart would cut for good: an
+    update, an approved call or a scheduled command.
     """
 
     def __init__(
@@ -38,7 +42,9 @@ class GiveWay(Periodic):
 
     async def tick(self) -> None:
         """Restart if chief's desktop is ready for it."""
-        if await asyncio.to_thread(desktop_wants_chief, self._instance):
+        if self._restart.works_outside():
+            return
+        if await asyncio.to_thread(self._due):
             logger.info("chief's desktop is open: handing over to the chief there")
             self._restart.request()
             try:
@@ -49,3 +55,6 @@ class GiveWay(Periodic):
             except TimeoutError:
                 pass  # said below
             await self._restart.fire_if_requested(drain=1.0)
+
+    def _due(self) -> bool:
+        return desktop_wants_chief(self._instance) and not switching(code_dir())
