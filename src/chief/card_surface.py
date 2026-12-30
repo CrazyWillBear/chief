@@ -284,11 +284,12 @@ class CardSurface:
 
     async def _hold(self, card: Card, channel: str, leader: str) -> None:
         """Tell the leader of a held call, unless it was told already."""
-        if card.shown_in == leader:
+        if card.told_leader == leader:
             return
         text = leader_notice(card.thread_key, card.id, card.notice)
         await self._tell(channel, leader, text)
         # Only now: a leader that could not be told is tried again on a refresh.
+        card.told_leader = leader
         card.shown_in = leader
         self._changed(card.thread_key)
 

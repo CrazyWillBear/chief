@@ -6,7 +6,8 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
 
-from chief.adapters.base import Message, Requeue
+from chief.adapters.base import SYSTEM, Message, Requeue
+from chief.agent.activity import read_activity
 from chief.agent.inbox import Inbox, Injected
 from chief.agent.loop import run_turn
 from chief.agent.manager import SessionManager
@@ -348,6 +349,24 @@ async def test_session_injects_into_a_running_turn(store: MessageStore) -> None:
     } in stored
 
 
+async def test_an_owner_message_joining_a_system_turn_makes_it_the_owners(
+    store: MessageStore,
+) -> None:
+    gate = Gate()
+    provider = FakeProvider([tool_turn("wait", {}), text_turn("ok")])
+    manager = manager_for(provider, store, gate.registry())
+    session = await manager.get_or_create("cli:t", "cli")
+    log: list[str] = []
+    turn = asyncio.create_task(session.run_turn("wake", noop_delta, sender=SYSTEM))
+    await gate.entered.wait()
+    assert not (await session.activity()).typed
+    assert session.inject(item("change course", log)) is True
+    gate.release.set()
+    await turn
+    assert (await session.activity()).typed
+    assert (await read_activity(store, "cli:t")).typed
+
+
 async def test_session_requeues_an_injection_when_the_turn_fails(
     store: MessageStore,
 ) -> None:
@@ -461,6 +480,29 @@ async def test_injected_message_streams_inbound_and_publishes_on_consume(
     assert inbound == ["start", "also this"]
     texts = [e.payload["text"] for e in seen if e.type == "message.inbound"]
     assert texts == ["start", "also this"]
+    assert requeued == []
+
+
+async def test_owner_text_is_said_once_it_starts_or_joins_a_running_turn(
+    store: MessageStore,
+) -> None:
+    gate = Gate()
+    provider = FakeProvider([tool_turn("wait", {}), text_turn("noted")])
+    dispatcher = Dispatcher(manager_for(provider, store, gate.registry()))
+    dispatcher.register(RecordingAdapter())
+    said: list[tuple[str, str]] = []
+
+    async def record(thread_key: str, text: str) -> None:
+        said.append((thread_key, text))
+
+    dispatcher.set_on_owner_said(record)
+    turn = asyncio.create_task(dispatcher.handle(owner("start")))
+    await gate.entered.wait()
+    requeued: list[Message] = []
+    assert await dispatcher.try_inject(owner("also this"), back(requeued)) is True
+    gate.release.set()
+    await turn
+    assert said == [("cli:t", "start"), ("cli:t", "also this")]
     assert requeued == []
 
 
@@ -651,3 +693,24 @@ async def test_an_injected_message_keeps_its_own_sender() -> None:
     inbox.offer(Injected("from a peer", consumed, lambda: None, sender="system"))
     (taken,) = await inbox.take()
     assert taken["sender"] == "system"
+
+
+async def test_a_note_read_in_a_turn_is_not_among_who_woke_it() -> None:
+    box = Mailbox()
+    box.rows = [
+        PeerMessageRow(
+            id="n-1",
+            sender="web:a",
+            text="note",
+            sender_label="a",
+            created_at=1.0,
+            wake=False,
+        ),
+        PeerMessageRow(
+            id="w-1", sender="web:b", text="wake", sender_label="b", created_at=2.0
+        ),
+    ]
+    inbox = Inbox(box.load)
+    inbox.open()
+    await inbox.take_mail()
+    assert inbox.mail_from() == frozenset({"web:b"})

@@ -11,21 +11,25 @@ boot (:meth:`PeerRouter.wake_unread`). A message to a subagent stays in memory,
 as the subagent does. The wake is a tracked background task, never awaited
 inline: inline would stall the sender's tool call for the receiver's whole
 turn, and deadlock outright on a message to a thread whose own lock the sender
-holds. A squad's member may message only its squad, and only its leader is
-reachable from outside (``chief.squads.view``). A receiver keeps its own
-authority — the header only says who sent the message — and its turn's output
-follows the non-owner rule like any other turn's.
+holds. Any session may reach a squad's member; the member may reach outside its
+squad only to answer a session that messaged it (``chief.squads.view``). A
+receiver keeps its own authority — the header only says who sent the message —
+and its turn's output follows the non-owner rule like any other turn's.
 """
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
 
-from chief.adapters.base import LEAD, OWNER, SYSTEM
+from chief.adapters.base import LEAD, OWNER, PEER, SYSTEM
 from chief.agent.manager import SessionManager
 from chief.audit import AuditLog
 from chief.peers.envelope import (
+    CHIEF,
     PeerMessage,
+    addressing_of,
+    direct_row,
+    is_reply_id,
     mail_row,
     new_id,
     render,
@@ -34,8 +38,12 @@ from chief.peers.envelope import (
 from chief.peers.loopguard import LOOP_WARNING, PairCounter
 from chief.peers.pauses import Pauses
 from chief.peers.trust import SUBAGENT_PREFIX, label_for
+from chief.persistence.models import Base, DirectRow
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
+from chief.recipients import Recipients
+
+REPLY_REFUSED = "error: reply_to must be the id of a message, like m-0a1b2c3d"
 
 # (channel, thread): run a turn on the thread's unread mail, if it has any.
 WakeMail = Callable[[str, str], Awaitable[None]]
@@ -103,52 +111,137 @@ class PeerRouter:
         self.pool: Subagents | None = None
 
     async def send(
-        self, sender: str, to: str, text: str, reply_to: str | None = None
+        self,
+        sender: str,
+        recipients: Recipients,
+        text: str,
+        reply_to: str | None = None,
+        tell_on_stop: bool = False,
     ) -> str:
         """Handle a session's ``send_msg`` call.
 
+        Each session it goes to gets its own copy, named in the header with the
+        ``to`` and ``cc`` it went to. A ``bcc`` copy says it was blind, and no
+        other copy names it.
+
         Args:
             sender: The calling session's thread_key.
-            to: Target thread_key, or the id of a subagent the sender spawned.
+            recipients: Who it goes to, from :func:`recipients_of`.
             text: The message body.
             reply_to: Id of the message this answers, if any.
+            tell_on_stop: Whether each recipient's stop is to be told back to the
+                sender, once.
 
         Returns:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
-            refusal.
+            refusal. Nothing is sent unless every session can be reached.
         """
-        if to == sender:
+        reply_to = reply_to or None  # a blank one a model filled in is no reply
+        if not is_reply_id(reply_to):
+            return REPLY_REFUSED
+        targets = recipients.threads
+        if sender in targets:
             return "error: you can't send a message to yourself"
-        if to.startswith(SUBAGENT_PREFIX):
+        if tell_on_stop and any(t.startswith(SUBAGENT_PREFIX) for t in targets):
+            return (
+                "error: a subagent's result comes back to you anyway; it can't be "
+                "told on stop"
+            )
+        if any(t.startswith(SUBAGENT_PREFIX) for t in targets):
+            if len(targets) > 1:
+                return "error: a message to a subagent can't be copied to anyone else"
+            to = targets[0]
             pool = self.pool
             run = pool.get(to) if pool is not None else None
             if pool is None or run is None or run.parent_key != sender:
                 return f"error: no live subagent of yours named '{to}'"
             message = PeerMessage(new_id(), sender, to, text, reply_to)
             warning = self._note(message)
-            pool.deliver(to, self._envelope(message, False, warning))
+            rendered = self._envelope(message, False, warning, subagent=True)
+            pool.deliver(to, rendered)
             return self._sent(message, warning)
-        channel = await self._store.channel(to)
-        if channel is None:
-            return (
-                f"error: no such session '{to}' — use the thread_key from "
-                "`session action=list`"
+        channels: list[str] = []
+        for thread in targets:
+            channel = await self._store.channel(thread)
+            if channel is None:
+                return (
+                    f"error: no such session '{thread}' — use the thread_key from "
+                    "`session action=list`"
+                )
+            answering = await self._store.messaged(thread, sender)
+            problem = await self._manager.squads.message_problem(
+                sender, thread, answering=answering
             )
-        if problem := await self._manager.squads.reach_problem(sender, to):
-            return f"error: {problem}"
-        label = await self.label(sender, to)
-        message = PeerMessage(new_id(), sender, to, text, reply_to)
-        self._record(message)
-        paused = self._pauses.paused(sender, to)
-        self._pauses.sent(sender, to)
-        rendered = self._envelope(message, label == LEAD, untrusted=label == SYSTEM)
-        await self.deliver(message, channel, rendered, label, wake=not paused)
-        if paused:
-            return (
-                f"kept {message.id} for {to}, not delivered: you and it are paused "
-                "until the owner resumes you. Carry on without waiting for an answer."
+            if problem:
+                named = f"{thread}: " if len(targets) > 1 else ""
+                return f"error: {named}{problem}"
+            channels.append(channel)
+        shared = new_id()
+        copies: list[tuple[PeerMessage, str, str, str, bool]] = []
+        for index, (thread, channel) in enumerate(zip(targets, channels, strict=True)):
+            copy_id = f"{shared}.{index}" if len(targets) > 1 else None
+            message = PeerMessage(
+                shared,
+                sender,
+                thread,
+                text,
+                reply_to,
+                copy_id=copy_id,
+                tell_on_stop=tell_on_stop,
             )
-        return self._sent(message)
+            label = await self.label(sender, thread)
+            rendered = self._envelope(
+                message,
+                label == LEAD,
+                untrusted=label == SYSTEM,
+                addressing=addressing_of(
+                    recipients, blind=thread not in recipients.visible
+                ),
+            )
+            paused = self._pauses.paused(sender, thread)
+            copies.append((message, channel, rendered, label, paused))
+        untrusted = any(label == SYSTEM for _, _, _, label, _ in copies)
+        notes = await self._manager.squads.outside_notes(
+            sender, targets, recipients.visible, text, untrusted=untrusted
+        )
+        rows: list[Base] = [
+            mail_row(m, rendered, label) for m, _, rendered, label, _ in copies
+        ]
+        note_label = SYSTEM if untrusted else PEER
+        rows.extend(mail_row(n, render(n, CHIEF), note_label, note=True) for n in notes)
+        squad_keys = await self._manager.squads.squad_keys_of(sender, *targets)
+        rows.extend(
+            direct_row(shared, sender, recipients, text, key) for key in squad_keys
+        )
+        # All or nothing: nothing is recorded or woken unless every row is saved.
+        await self._store.save_mails(rows)
+        sent: list[str] = []
+        kept: list[str] = []
+        for message, channel, _, _, paused in copies:
+            self._record(message)
+            self._pauses.sent(sender, message.to)
+            if not paused:
+                self._tell(channel, message.to, message.row_id)
+                sent.append(message.to)
+            else:
+                kept.append(
+                    f"kept {shared} for {message.to}, not delivered: you and it are "
+                    "paused until the owner resumes you. Carry on without waiting "
+                    "for an answer."
+                )
+        report = [f"sent {shared} to {', '.join(sent)}"] if sent else []
+        return "\n".join(report + kept)
+
+    async def direct_log(
+        self, squad_key: str, limit: int
+    ) -> tuple[list[DirectRow], bool]:
+        """Read a squad's newest logged sends, for the owner's page.
+
+        Args:
+            squad_key: The squad's key.
+            limit: How many sends to return at most; at least 1.
+        """
+        return await self._store.direct_log(squad_key, limit)
 
     async def label(self, sender: str, to: str) -> str:
         """Say who a session's words to another are stored as coming from.
@@ -216,6 +309,9 @@ class PeerRouter:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
             refusal.
         """
+        reply_to = reply_to or None  # a blank one a model filled in is no reply
+        if not is_reply_id(reply_to):
+            return REPLY_REFUSED
         run = self.pool.get(run_id) if self.pool is not None else None
         if run is None or self.pool is None:
             return "error: this subagent is no longer running"
@@ -251,7 +347,17 @@ class PeerRouter:
         """
         await self._store.save_mail(mail_row(message, rendered, sender_label))
         if wake:
-            self._tell(channel, message.to, message.id)
+            self._tell(channel, message.to, message.row_id)
+
+    async def leave_note(self, note: PeerMessage) -> None:
+        """Save a note for a leader: read at its next turn, waking nothing.
+
+        Args:
+            note: The note; its ``to`` is the leader's thread.
+        """
+        await self._store.save_mail(
+            mail_row(note, render(note, CHIEF), PEER, note=True)
+        )
 
     async def resume(self, a: str, b: str) -> str:
         """Lift a pause on a pair and wake both sessions for the mail kept meanwhile.
@@ -315,9 +421,22 @@ class PeerRouter:
         lead: bool,
         warning: str | None = None,
         untrusted: bool = False,
+        subagent: bool = False,
+        addressing: str = "",
     ) -> str:
         label = session_label(message.sender, lead)
-        return render(message, label, warning, untrusted)
+        if subagent:
+            answer = (
+                "If it needs an answer before you finish, use send_msg to "
+                f"{message.sender} with reply_to {message.id}; your final text "
+                "reaches it anyway."
+            )
+        else:
+            answer = (
+                f"If it needs an answer, use send_msg to {message.sender} with "
+                f"reply_to {message.id}; it can't see a normal reply."
+            )
+        return render(message, label, warning, untrusted, answer, addressing=addressing)
 
     def _record(self, message: PeerMessage) -> None:
         # Who talked to whom, never what: transcripts hold the content.

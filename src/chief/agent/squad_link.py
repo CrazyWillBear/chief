@@ -4,16 +4,19 @@ The manager is built before the squad service (``chief.squads.service``), which
 needs the manager; the service is attached afterwards.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from chief.agent.inbox import one_each
 from chief.gate_cards import AskApproval
 from chief.hooks.context import SquadSeat
 from chief.persistence.models import PeerMessageRow
 from chief.tools import ToolContext
+
+if TYPE_CHECKING:  # a runtime import would cycle through the peer router
+    from chief.peers.envelope import PeerMessage
 
 STOPPED_TEXT = (
     "held: this session's squad is stopped; it carries on after /squad resume"
@@ -65,11 +68,15 @@ class SquadLink(Protocol):
         """Look up the squad a thread leads or belongs to."""
         ...
 
+    async def squad_keys_of(self, *thread_keys: str) -> list[str]:
+        """List the keys of the squads these threads lead or are in, each once."""
+        ...
+
     async def worktree(self, thread_key: str) -> Path | None:
         """Find the git worktree a squad's member works in, if it has one."""
         ...
 
-    async def view_only(self, thread_key: str) -> str | None:
+    async def typing_refusal(self, thread_key: str) -> str | None:
         """Say why the owner can't type to a thread; None when they can."""
         ...
 
@@ -89,7 +96,24 @@ class SquadLink(Protocol):
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False
     ) -> str | None:
-        """Say why one session may not message, wake or wipe another."""
+        """Say why one session may not wake, wipe or change another."""
+        ...
+
+    async def message_problem(
+        self, caller: str, target: str, *, answering: bool = False
+    ) -> str | None:
+        """Say why one session may not message another."""
+        ...
+
+    async def outside_notes(
+        self,
+        sender: str,
+        targets: Sequence[str],
+        visible: Sequence[str],
+        text: str,
+        untrusted: bool = False,
+    ) -> list["PeerMessage"]:
+        """The notes for the leaders of the squads a message from outside reaches."""
         ...
 
     def new_key_problem(self, thread_key: str, channel: str) -> str | None:
@@ -171,11 +195,15 @@ class NoSquads:
         """Return no squad."""
         return None
 
+    async def squad_keys_of(self, *thread_keys: str) -> list[str]:
+        """Return no squad."""
+        return []
+
     async def worktree(self, thread_key: str) -> Path | None:
         """Return no worktree."""
         return None
 
-    async def view_only(self, thread_key: str) -> str | None:
+    async def typing_refusal(self, thread_key: str) -> str | None:
         """Refuse nothing."""
         return None
 
@@ -194,6 +222,23 @@ class NoSquads:
     ) -> str | None:
         """Refuse nothing."""
         return None
+
+    async def message_problem(
+        self, caller: str, target: str, *, answering: bool = False
+    ) -> str | None:
+        """Refuse nothing."""
+        return None
+
+    async def outside_notes(
+        self,
+        sender: str,
+        targets: Sequence[str],
+        visible: Sequence[str],
+        text: str,
+        untrusted: bool = False,
+    ) -> list["PeerMessage"]:
+        """Note nothing."""
+        return []
 
     def new_key_problem(self, thread_key: str, channel: str) -> str | None:
         """Refuse nothing."""

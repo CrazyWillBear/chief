@@ -9,7 +9,13 @@ import httpx
 import pytest
 
 from chief.provider.anthropic import AnthropicProvider
-from chief.provider.base import Completion, ProviderError, TextDelta, ToolCall
+from chief.provider.base import (
+    Completion,
+    Progress,
+    ProviderError,
+    TextDelta,
+    ToolCall,
+)
 from chief.provider.openrouter import OpenRouterProvider
 
 TEXT = "Café 🎉"
@@ -118,7 +124,8 @@ async def test_a_stream_reads_the_same_however_the_bytes_are_cut(
     events, error, _ = await _collect(backend, [_Body(pieces)])
     assert error is None
     final = events.pop()
-    assert events == [TextDelta(TEXT)]
+    # Each argument piece is progress: it moves the quiet check, not the page.
+    assert events == [TextDelta(TEXT), *[Progress()] * 4]
     assert isinstance(final, Completion) and final.text == TEXT
     # Fragments of two calls arrive interleaved, the second call first.
     assert final.tool_calls == (

@@ -100,8 +100,8 @@ daemon running.
 ### Web — `WebAdapter` (`web/adapter.py`) + `build_web_app` (`web/app.py`)
 
 `POST /send` authenticates, builds a `Message(channel="web", sender="owner")`,
-fires a task, returns 202 immediately (409 for text to a squad's member, which the
-dispatcher refuses on every channel). A web-origin turn's outbound is
+fires a task, returns 202 immediately (409 only for text to a finished session, which
+the dispatcher refuses on every channel). A web-origin turn's outbound is
 **broadcast to every open SSE client** through the `ObserverHub` (`hub.py`), not
 addressed per-connection — every browser sees every frame and filters
 client-side on the `thread` field. A completed turn on **any other** channel
@@ -379,7 +379,7 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    since — owner messages (`Dispatcher.try_inject`: a web interrupt; `send_now`: a
    queued message the web UI moves into the running turn, which gives up its own
    turn once taken; or an iMessage text taken at its poll stage while the
-   thread's turn runs) and peer messages (`PeerRouter.deliver`) share the session's inbox — as user messages,
+   thread's turn runs) and peer messages (`PeerRouter.send`) share the session's inbox — as user messages,
    each stamped with its own arrival time (`Injected.at`), not the tool
    boundary's (which it adds as its read time when the tool call kept it waiting
    past `BACKLOG_SECONDS`). The Anthropic wire folds such a user message into

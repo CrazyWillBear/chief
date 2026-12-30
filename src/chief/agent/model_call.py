@@ -15,6 +15,7 @@ from typing import Any
 from chief.provider.base import (
     EMPTY_TURN,
     Completion,
+    Progress,
     Provider,
     ProviderError,
     ReasoningDelta,
@@ -42,6 +43,7 @@ async def stream_once(
     on_reasoning: OnDelta | None,
     effort: str | None = None,
     undelivered: bool = False,
+    on_progress: Callable[[], None] | None = None,
 ) -> Completion:
     """Stream one model call, sending ``messages`` minus display-only keys.
 
@@ -61,6 +63,8 @@ async def stream_once(
             default (``chief.provider.sampling``).
         undelivered: Text beside tool calls never reaches the user on this
             channel, so the model is shown it tagged ``not-delivered``.
+        on_progress: Told when output arrives that is not text, such as a tool
+            call being written; it shows nothing, only proves the model is alive.
 
     Returns:
         The final completion, copied tags removed from its text.
@@ -81,6 +85,7 @@ async def stream_once(
         started,
         Sampling(effort=effort),
         undelivered,
+        on_progress,
     )
     try:
         return await attempt(images=True)
@@ -101,6 +106,7 @@ async def _stream(
     started: list[bool],
     sampling: Sampling,
     undelivered: bool,
+    on_progress: Callable[[], None] | None,
     images: bool,
 ) -> Completion:
     completion: Completion | None = None
@@ -121,6 +127,9 @@ async def _stream(
         elif isinstance(event, ReasoningDelta):
             if on_reasoning is not None:
                 await on_reasoning(event.text)
+        elif isinstance(event, Progress):
+            if on_progress is not None:
+                on_progress()
         else:
             completion = event
     if tail := tags.flush():

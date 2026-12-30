@@ -217,6 +217,59 @@ async def test_a_turn_reports_its_start_and_a_failure_to_the_hooks(
     assert stops == [("cli:t", "error: down", True)]
 
 
+class _Commands:
+    """Answers "/clear" itself and rewrites "/skill" into a turn."""
+
+    async def run(self, message: Message) -> str | Message | None:
+        if message.text == "/clear":
+            return "cleared"
+        if message.text == "/skill":
+            return replace(message, text="the skill's words")
+        return None
+
+
+class _Refusing(NoSquads):
+    async def typing_refusal(self, thread_key: str) -> str | None:
+        return "has finished its job"
+
+
+async def test_only_the_owners_own_words_reach_the_said_hook(
+    store: MessageStore,
+) -> None:
+    provider = FakeProvider([text_turn("one"), text_turn("two")])
+    dispatcher = Dispatcher(make_manager(provider, store))
+    dispatcher.register(RecordingAdapter())
+    dispatcher.set_commands(_Commands())
+    said: list[tuple[str, str]] = []
+
+    async def record(thread_key: str, text: str) -> None:
+        said.append((thread_key, text))
+
+    dispatcher.set_on_owner_said(record)
+    await dispatcher.handle(owner_message("/clear"))
+    await dispatcher.handle(owner_message("/skill"))
+    await dispatcher.handle(owner_message("hi"))
+    await dispatcher.handle(owner_message("from a peer", sender="peer"))
+    assert said == [("cli:t", "hi")]
+
+
+async def test_a_refused_owner_text_is_not_said_to_the_hook(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(FakeProvider([]), store)
+    manager.set_squads(_Refusing())
+    dispatcher = Dispatcher(manager)
+    dispatcher.register(RecordingAdapter())
+    said: list[str] = []
+
+    async def record(thread_key: str, text: str) -> None:
+        said.append(text)
+
+    dispatcher.set_on_owner_said(record)
+    await dispatcher.handle(owner_message("hi"))
+    assert said == []
+
+
 @pytest.mark.parametrize(
     ("failure", "told"),
     [
@@ -1005,7 +1058,7 @@ class _SlowLookup(NoSquads):
         self.release = asyncio.Event()
         self._answer = answer
 
-    async def view_only(self, thread_key: str) -> str | None:
+    async def typing_refusal(self, thread_key: str) -> str | None:
         self.looking.set()
         await self.release.wait()
         if isinstance(self._answer, Exception):
@@ -1035,7 +1088,7 @@ async def _behind_a_running_turn(
 
 
 # Refused too late, the message stays with the turn that already has it.
-@pytest.mark.parametrize("refusal", [None, "write to its leader"])
+@pytest.mark.parametrize("refusal", [None, "has finished its job"])
 async def test_a_message_can_be_sent_now_while_its_squad_lookup_runs(
     store: MessageStore, refusal: str | None
 ) -> None:
@@ -1065,7 +1118,7 @@ async def test_a_message_can_be_sent_now_while_its_squad_lookup_runs(
 
 async def test_a_refused_message_leaves_the_queue(store: MessageStore) -> None:
     provider = FakeProvider([text_turn("one")])
-    squads = _SlowLookup("write to its leader")
+    squads = _SlowLookup("has finished its job")
     dispatcher, adapter, running, urgent = await _behind_a_running_turn(
         provider, store, squads, EventBus()
     )
@@ -1074,7 +1127,7 @@ async def test_a_refused_message_leaves_the_queue(store: MessageStore) -> None:
     await urgent
 
     assert dispatcher.send_now("cli:t", "urgent") is False
-    assert adapter.sent == [("cli:t", "not sent: write to its leader")]
+    assert adapter.sent == [("cli:t", "not sent: has finished its job")]
     assert provider.gate is not None
     provider.gate.set()
     await running
@@ -1108,7 +1161,7 @@ async def test_a_message_refused_after_it_was_sent_now_never_runs_if_untaken(
     provider = FakeProvider([ProviderError("down"), text_turn("ran")])
     waking = asyncio.Event()
     provider.route("WAKE", [text_turn("woken"), text_turn("ran")], hold=waking)
-    squads = _SlowLookup("write to its leader")
+    squads = _SlowLookup("has finished its job")
     dispatcher, adapter, running, urgent = await _behind_a_running_turn(
         provider, store, squads, EventBus()
     )
@@ -1131,7 +1184,7 @@ async def test_a_message_refused_after_it_was_sent_now_never_runs_if_untaken(
     assert len(provider.calls) == 2
     # Either may reach the thread first.
     assert sorted(text for _, text in adapter.sent[1:]) == [
-        "not sent: write to its leader",
+        "not sent: has finished its job",
         "woken",
     ]
 
@@ -1211,3 +1264,24 @@ async def test_an_answer_during_a_stop_is_refused_with_a_notice_and_runs_no_turn
     assert provider.calls == []
     texts = [str(m["content"]) for m in await store.load("cli:t")]
     assert any("was not taken and the call did not run" in t for t in texts)
+
+
+@pytest.mark.parametrize(
+    ("command", "said"),
+    [(False, [("cli:t", "the skill's words")]), (True, [])],
+    ids=["owner's words", "a skill's turn"],
+)
+async def test_a_replayed_skill_turn_is_not_said_as_the_owners_words(
+    store: MessageStore, command: bool, said: list[tuple[str, str]]
+) -> None:
+    dispatcher = Dispatcher(make_manager(FakeProvider([text_turn("done")]), store))
+    dispatcher.register(RecordingAdapter())
+    heard: list[tuple[str, str]] = []
+
+    async def record(thread_key: str, text: str) -> None:
+        heard.append((thread_key, text))
+
+    dispatcher.set_on_owner_said(record)
+    message = owner_message("the skill's words")
+    await dispatcher.replay(message, NullTicket(), command=command)
+    assert heard == said

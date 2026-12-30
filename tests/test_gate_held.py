@@ -4,9 +4,11 @@ from chief.gate_held import (
     held_notice,
     held_still_pending,
     held_text,
+    leader_dropped,
     leader_expired,
     leader_notice,
 )
+from chief.gate_text import card_question, leader_call_text
 from chief.provider.base import ToolCall
 
 CALL = ToolCall("1", "write_file", {"path": "x", "content": "y" * 500})
@@ -38,6 +40,17 @@ def test_a_huge_call_is_cut_and_a_members_name_stays_on_its_line() -> None:
     huge = held_notice(ToolCall("1", "shell", {"command": "z" * 9000}), "why")
     assert len(huge) < 2500 and "…" in huge and huge.endswith("why")
     assert "\n" not in leader_expired("web:a\nb", 4)
+
+
+BLIND = ToolCall("1", "send_msg", {"to": ["web:b"], "bcc": ["web:secret"], "text": "x"})
+
+
+def test_a_leader_is_told_of_blind_copies_but_never_their_names() -> None:
+    text = leader_notice("web:a", 4, held_notice(BLIND, "leak"))
+    assert "web:secret" not in text and "and blind copies" in text
+    assert "web:b" in text
+    assert "web:secret" not in leader_dropped("web:a", 4, leader_call_text(BLIND))
+    assert "web:secret" in card_question(BLIND, 4)
 
 
 def test_a_held_call_that_is_looked_up_or_expired_says_it_did_not_run() -> None:

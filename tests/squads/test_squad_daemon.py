@@ -20,6 +20,7 @@ from chief.agent.text_owner import REMINDER
 from chief.boot.app import App
 from chief.persistence.squads import SquadStore
 from chief.provider.base import SENDER_KEY
+from chief.recipients import Recipients
 from chief.socket_client import send_once
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
@@ -367,13 +368,13 @@ async def test_joining_and_leaving_a_squad_changes_the_next_prompt(
     prompt = partial(next_prompt, provider)
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         member = await prompt(app, "web:a")
-        assert "your leader does" in member and TALKING not in member
+        assert "The owner may write to you" in member and TALKING not in member
         leader = await prompt(app, "web:lead")
         assert TALKING in leader and "speak to the owner for the squad" in leader
         await on_web(app, "/squad add site b")  # so the squad outlives web:a's leave
         await on_web(app, "/squad remove site a")
         left = await prompt(app, "web:a")
-        assert TALKING in left and "your leader does" not in left
+        assert TALKING in left and "The owner may write to you" not in left
         await on_web(app, "/squad add site a")
         assert TALKING not in await prompt(app, "web:a")
 
@@ -490,7 +491,7 @@ async def test_messages_and_schedules_wait_for_the_resume(
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         assert app.peers is not None
         await on_web(app, "/squad stop site")
-        await app.peers.router.send("web:lead", "web:a", "PEER-NOTE")
+        await app.peers.router.send("web:lead", Recipients(("web:a",)), "PEER-NOTE")
         await app.dispatcher.handle(Message("web", SYSTEM, "web:a", "SCHEDULE-TICK"))
         assert calls_with(provider, MEMBER) == []
         assert any(
@@ -515,7 +516,7 @@ async def test_leaving_a_stopped_squad_answers_what_was_held(
         assert app.peers is not None
         await on_web(app, "/squad stop site")
         await app.dispatcher.handle(from_chief("web:a", "HELD-NOTE"))
-        await app.peers.router.send("web:lead", "web:a", "HELD-MAIL")
+        await app.peers.router.send("web:lead", Recipients(("web:a",)), "HELD-MAIL")
         await heard(app, "web:a", "HELD-MAIL")
         assert calls_with(provider, "HELD-NOTE") == []
 
@@ -618,7 +619,7 @@ async def test_a_stopped_member_makes_no_call_after_a_restart_until_resume(
         await called(provider, "WORK-A")
         assert app.peers is not None
         await on_web(app, "/squad stop site")
-        await app.peers.router.send("web:lead", "web:a", "MAIL-HELD")
+        await app.peers.router.send("web:lead", Recipients(("web:a",)), "MAIL-HELD")
         left = killed(tmp_path, "dead")
         turn.cancel()
 
@@ -650,7 +651,7 @@ async def test_input_arriving_while_a_stopped_member_finishes_its_tool_is_kept(
         turn = asyncio.create_task(app.dispatcher.handle(from_chief("web:a", "WORK-A")))
         await called(provider, "WORK-A")
         await on_web(app, "/squad stop site")
-        await app.peers.router.send("web:lead", "web:a", "PEER-MID")
+        await app.peers.router.send("web:lead", Recipients(("web:a",)), "PEER-MID")
         hold.set()
         await asyncio.wait_for(turn, 5)
 
@@ -671,7 +672,7 @@ async def test_an_idle_stopped_members_held_mail_is_answered_after_a_restart(
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         assert app.peers is not None
         await on_web(app, "/squad stop site")
-        await app.peers.router.send("web:lead", "web:a", "MAIL-IDLE")
+        await app.peers.router.send("web:lead", Recipients(("web:a",)), "MAIL-IDLE")
         left = killed(tmp_path, "dead")
 
     second = FakeProvider([])
@@ -781,3 +782,21 @@ async def test_a_group_chat_pair_pauses_and_a_post_kept_meanwhile_is_read_on_res
         assert router.paused_pairs() == []
         await heard(app, member, "the fix")
         await wakes_done(app)
+
+
+async def test_the_leader_reads_the_owners_words_to_its_member_at_its_next_turn(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(LEADER, [text_turn("noted")])
+    provider.route(MEMBER, [text_turn("on it")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await app.dispatcher.handle(owner("web", "web:a", "SHIP-IT-7"))
+        await wakes_done(app)
+        # The note wakes nothing: the leader has had no turn yet.
+        assert not [c for c in provider.calls if LEADER in json.dumps(c)]
+
+        await app.dispatcher.handle(owner("web", "web:lead", "how is it going"))
+        await wakes_done(app)
+        leader_turns = [c for c in provider.calls if LEADER in json.dumps(c)]
+        assert any("SHIP-IT-7" in json.dumps(c) for c in leader_turns)

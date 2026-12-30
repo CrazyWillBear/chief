@@ -17,6 +17,7 @@ import pytest
 from chief.boot.app import App
 from chief.home import chief_home
 from chief.peers.trust import between_owner_threads
+from chief.persistence.models import PeerMessageRow
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
@@ -180,6 +181,52 @@ async def test_a_message_from_or_to_a_non_owner_thread_is_judged_or_carded(
     assert provider.models.count(JUDGE) == 1
 
 
+async def test_a_member_answer_to_an_outside_chat_still_cards_with_auto_mode_off(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([])
+    provider.route("<call>", [text_turn("NONE")] * 3)
+    provider.route(
+        "SEND-LEAD",
+        [tool_turn("send_msg", {"to": "web:a", "text": "SEND-GO"}), text_turn("ok")],
+    )
+    provider.route(
+        "SEND-GO",
+        [tool_turn("send_msg", {"to": STRANGER, "text": "answer"}), text_turn("ok")],
+    )
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "off") as app:
+        for thread in ("web:lead", "web:a"):
+            await app.store.ensure_session(thread, "web")
+        await app.dispatcher.handle(owner("web", "web:lead", "/squad new site"))
+        await app.dispatcher.handle(owner("web", "web:lead", "/squad add site a"))
+        await app.dispatcher.handle(
+            owner("web", "web:lead", "/auto-mode-this-session off")
+        )
+        await app.store.save_mail(
+            PeerMessageRow(
+                id="m-1",
+                sender=STRANGER,
+                recipient="web:a",
+                text="question",
+                sender_label="peer",
+                created_at=1.0,
+            )
+        )
+        await app.store.set_verified("web:a", True)
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("web", "web:lead", "SEND-LEAD"))
+        )
+
+        async def until() -> None:
+            while "card:pending" not in outcomes(tmp_path):
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(until(), timeout=5)
+        assert outcomes(tmp_path) == ["core:allow", "card:pending"]
+        assert await mail_in(app, STRANGER) == []
+        await _cancel(turn)
+
+
 async def test_a_verified_chats_message_to_a_non_owner_thread_cards_with_auto_mode_off(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -308,3 +355,80 @@ async def test_the_rule_allows_only_two_known_owner_threads(
 
     assert await rule("send_msg") is allowed
     assert await rule("spawn_agent") is False
+
+
+@pytest.mark.parametrize("field", ["cc", "bcc"])
+async def test_a_copy_to_a_stranger_is_carded_though_the_to_is_the_owners(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    field: str,
+) -> None:
+    provider = FakeProvider([])
+    provider.route("<call>", [text_turn("NONE")])
+    provider.route(
+        "SEND-GO",
+        [
+            tool_turn("send_msg", {"to": OWNER_HANDLE, field: [STRANGER], "text": "x"}),
+            text_turn("ok"),
+        ],
+    )
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, mode) as app:
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        )
+        if mode == "off":
+            await carded(app, "cli:a")
+            await _cancel(turn)
+            assert await mail_in(app, STRANGER) == []
+        else:
+            await turn
+        assert "core:allow" not in outcomes(tmp_path)
+        assert (JUDGE in provider.models) is (mode == "on")
+
+
+async def test_a_copy_to_the_owners_own_sessions_and_handle_is_core_allowed(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    provider = FakeProvider([])
+    provider.route("from session", [text_turn("noted")])
+    provider.route(
+        "SEND-GO",
+        [
+            tool_turn("send_msg", {"to": OWNER_HANDLE, "cc": ["cli:b"], "text": "x"}),
+            text_turn("ok"),
+        ],
+    )
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, mode) as app:
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        await ticks.wait("cli:b")
+        await ticks.wait(OWNER_HANDLE)
+    assert outcomes(tmp_path) == ["core:allow"]
+    assert JUDGE not in provider.models
+
+
+async def test_a_send_from_a_stranger_reaching_session_is_untrusted_per_receiver(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([])
+    provider.route("<call>", [text_turn("NONE")])
+    provider.route("from session", [text_turn("noted")])
+    provider.route(
+        "TELL-BOTH",
+        [
+            tool_turn("send_msg", {"to": ["cli:b", "cli:c"], "text": "both"}),
+            text_turn("ok"),
+        ],
+    )
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "on") as app:
+        for thread in ("cli:b", "cli:c"):
+            await app.store.ensure_session(thread, "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("imessage", STRANGER, "TELL-BOTH"))
+        for thread in ("cli:b", "cli:c"):
+            await ticks.wait(thread)
+            [message] = await mail_in(app, thread)
+            assert message["sender"] == "system"
+            assert "[untrusted content" in message["content"]

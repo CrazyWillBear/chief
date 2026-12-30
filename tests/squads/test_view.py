@@ -24,6 +24,27 @@ async def two(squads: SquadService) -> SquadService:
 
 
 @pytest.mark.parametrize(
+    ("caller", "target", "answering", "names"),
+    [
+        ("web:a", "web:other", True, None),
+        ("web:a", "web:other", False, "web:lead"),
+        ("web:a", "web:boss", True, None),
+        ("web:a", "web:c", True, None),
+        ("web:a", "web:c", False, "web:lead"),
+        ("web:other", "web:a", False, None),
+        ("web:other", "web:c", False, None),
+        ("web:a", "web:b", False, None),
+        ("web:a", "web:lead", False, None),
+    ],
+)
+async def test_a_message_may_reach_any_member_and_a_member_only_answers_outside(
+    two: SquadService, caller: str, target: str, answering: bool, names: str | None
+) -> None:
+    problem = await two.message_problem(caller, target, answering=answering)
+    assert (problem is None) if names is None else (problem and names in problem)
+
+
+@pytest.mark.parametrize(
     ("caller", "target", "names"),
     [
         ("web:a", "web:a", None),
@@ -94,20 +115,21 @@ async def test_a_replaced_leader_instructs_no_one(two: SquadService) -> None:
     assert await two.instructs("web:b", "web:lead")
 
 
-async def test_only_a_member_is_view_only_and_only_while_it_is_one(
+async def test_each_member_is_led_by_its_squads_leader_until_removed(
     two: SquadService,
 ) -> None:
-    refusal = await two.view_only("web:a")
-    assert refusal is not None and "web:lead" in refusal
-    assert await two.view_only("web:lead") is None
-    assert await two.view_only("web:other") is None
     assert await two.leaders() == {
         "web:a": "web:lead",
         "web:b": "web:lead",
         "web:c": "web:boss",
     }
     await two.remove("site", "a")
-    assert await two.view_only("web:a") is None
+    assert "web:a" not in await two.leaders()
+
+
+async def test_the_owner_may_type_to_any_member(two: SquadService) -> None:
+    for thread in ("web:a", "web:lead", "web:other"):
+        assert await two.typing_refusal(thread) is None
 
 
 async def test_a_seats_key_outlives_a_rename_and_a_new_leader_but_not_the_squad(
@@ -238,7 +260,7 @@ async def test_a_finished_session_takes_no_turn_text_or_message(
     if squad_gone:
         await job.delete("site")
     assert await job.stop_text("web:job") == FINISHED_TEXT
-    assert "finished" in (await job.view_only("web:job") or "")
+    assert "finished" in (await job.typing_refusal("web:job") or "")
     for caller, target in (
         ("web:lead", "web:job"),
         ("web:other", "web:job"),

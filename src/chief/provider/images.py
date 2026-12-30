@@ -36,6 +36,9 @@ TASKS_KEY = "tasks"
 GROUP_KEY = "group"
 GROUP_NEW = "new"
 GROUP_EARLIER = "earlier"
+# Set on the mail a leader reads as a note (``wake=False``): it starts no turn and
+# gives the work of its turn to nobody.
+NOTE_KEY = "note"
 # Set on an assistant message chief wrote, not the model (an approval outcome's
 # tool call): its value is the cockpit label. It starts a turn like a user
 # message does, and a model is never shown it.
@@ -52,6 +55,7 @@ STORED_ONLY_KEYS = (
     SYNTHETIC_KEY,
     MAIL_ID_KEY,
     GROUP_KEY,
+    NOTE_KEY,
     CARD_ID_KEY,
     UNSENT_KEY,
 )

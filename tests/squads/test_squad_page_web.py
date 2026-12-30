@@ -6,13 +6,18 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from chief.adapters.base import SYSTEM, Message
+from chief.approval_tools import CardOutcomes
+from chief.approvals import Card
 from chief.budget import Budget
+from chief.peers.envelope import direct_row
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import TaskNote
+from chief.recipients import Recipients
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_board_daemon import at_call, let_through
@@ -93,6 +98,62 @@ async def test_the_page_gives_each_session_the_status_the_sidebar_shows(
         rows = (await client.get("/sessions")).json()
         listed = {row["thread"]: (row["status"], row["reason"]) for row in rows}
         assert {thread: listed[thread] for thread in said} == said
+
+
+async def test_a_card_the_owner_is_asked_comes_as_its_chat_frame(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    write = tool_turn("write_file", {"path": "x", "content": "hi"})
+    provider.route("PING", [write, text_turn("asked")])
+    provider.route("Your role:", [text_turn("ok")] * 10)
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        await made_squad(client)
+        await app.dispatcher.handle(Message("web", SYSTEM, "web:a", "PING"))
+        await wakes_done(app)
+
+        [card] = (await page_of(client))["cards"]
+        assert card["type"] == "approval"
+        assert card["thread"] == "web:lead"
+        assert card["tool"] == "write_file"
+
+
+async def test_a_held_call_is_not_on_the_page_until_its_leader_passes_it_on(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        broker = app.dispatcher._approvals
+        assert broker is not None
+
+        async def held(card: Card) -> None:
+            card.notice = "a risk check stopped the call"  # the leader hears of it
+
+        card = await broker.park("web:a", lambda n: f"approve #{n}", held)
+        assert card.held and (await page_of(client))["cards"] == []
+
+        await broker.release(card)  # what the leader's escalation does
+        assert [frame["id"] for frame in (await page_of(client))["cards"]] == [card.id]
+
+
+async def test_an_allowed_card_leaves_the_page_while_its_call_still_runs(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The call's outcome is not reported yet: its card is parked until it is.
+    monkeypatch.setattr(CardOutcomes, "settled", lambda self, card_id: None)
+    provider = FakeProvider([])
+    write = tool_turn("write_file", {"path": str(tmp_path / "x"), "content": "hi"})
+    provider.route("PING", [write, text_turn("asked"), text_turn("done")])
+    provider.route("Your role:", [text_turn("ok")] * 10)
+    async with web_cockpit(tmp_path, sock_path, provider) as (app, client, _frames):
+        await made_squad(client)
+        await app.dispatcher.handle(Message("web", SYSTEM, "web:a", "PING"))
+        await wakes_done(app)
+        assert len((await page_of(client))["cards"]) == 1
+
+        assert app.dispatcher._approvals is not None
+        app.dispatcher._approvals.answer(1, "yes")
+        assert (await page_of(client))["cards"] == []
 
 
 async def test_the_page_reads_the_newest_posts_and_clamps_how_many(
@@ -422,3 +483,61 @@ async def test_a_squad_at_its_limit_cannot_be_resumed_from_the_page(
         refused = await client.post("/squads/resume", json={"squad": "squad-1"})
         assert refused.status_code == 409 and "is at its $2.00 limit" in refused.text
         assert (await page_of(client))["stopped"] is True
+
+
+async def test_the_page_lists_the_squads_direct_messages_oldest_first(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        assert (await page_of(client))["direct"] == []
+        seat = await app.dispatcher._manager.squads.seat("web:lead")
+        assert seat is not None
+        blind = Recipients(("web:a",), bcc=("web:z",))
+        await app.store.save_mails(
+            [
+                direct_row("m-1", "web:lead", blind, "first", seat.key),
+                direct_row(
+                    "m-2", "web:a", Recipients(("web:lead",)), "second", seat.key
+                ),
+                direct_row("m-3", "web:z", Recipients(("web:a",)), "else", "other@0"),
+            ]
+        )
+        page = await page_of(client)
+        assert [
+            {k: row[k] for k in ("from", "to", "cc", "bcc", "text")}
+            for row in page["direct"]
+        ] == [
+            {
+                "from": "web:lead",
+                "to": ["web:a"],
+                "cc": [],
+                "bcc": ["web:z"],
+                "text": "first",
+            },
+            {
+                "from": "web:a",
+                "to": ["web:lead"],
+                "cc": [],
+                "bcc": [],
+                "text": "second",
+            },
+        ]
+        assert page["direct_older"] is False
+        assert page["direct"][0]["at"] > 0
+
+
+async def test_the_page_reads_only_the_newest_direct_messages_its_limit_allows(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        seat = await app.dispatcher._manager.squads.seat("web:lead")
+        assert seat is not None
+        to_a = Recipients(("web:a",))
+        await app.store.save_mails(
+            [direct_row(f"m-{n}", "web:lead", to_a, str(n), seat.key) for n in range(3)]
+        )
+        page = await page_of(client, posts="2")
+        assert [row["text"] for row in page["direct"]] == ["1", "2"]
+        assert page["direct_older"] is True

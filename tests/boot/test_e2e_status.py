@@ -278,7 +278,11 @@ async def test_a_tip_goes_with_its_chat(
     await _icon(page, "alpha").hover()
     await expect(page.locator("#tip")).to_be_visible()
     await page.evaluate("forgetChat('web:alpha'); renderBuffers()")
-    await expect(page.locator("#tip")).to_be_hidden()
+    # main's row slides under the still mouse, and its own hint opens: wait for
+    # that, then alpha's words must not be in any open tip
+    await expect(page.locator("#tip:popover-open")).to_contain_text("Idle")
+    alpha_tip = page.locator("#tip:popover-open", has_text="Error: x")
+    await expect(alpha_tip).to_have_count(0)
 
 
 async def test_clicking_an_icon_opens_its_chat(

@@ -2,7 +2,7 @@
 
 from chief.adapters.base import LEAD, PEER, SYSTEM
 from chief.agent.squad_link import NoSquads
-from chief.peers.trust import label_for, stores_as_lead
+from chief.peers.trust import between_owner_threads, label_for, stores_as_lead
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
@@ -108,3 +108,54 @@ async def test_a_schedule_or_monitor_stores_nothing_as_lead(
     for name in ("schedule", "monitor"):
         call = ToolCall(id="1", name=name, arguments={"target_session": "web:b"})
         assert not await stores_as_lead(store, on_web, NoSquads(), call, context)
+
+
+async def test_a_send_is_owner_only_only_if_every_copy_is(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("web:a", "web")
+    await store.ensure_session("web:b", "web")
+    await store.ensure_session("cli:c", "cli")
+    context = ToolContext("web:a", "web")
+    alone = ToolCall(id="1", name="send_msg", arguments={"to": "web:b", "text": "hi"})
+    copied = ToolCall(
+        id="2",
+        name="send_msg",
+        arguments={"to": "web:b", "cc": ["cli:c"], "text": "hi"},
+    )
+    blind = ToolCall(
+        id="3",
+        name="send_msg",
+        arguments={"to": "web:b", "bcc": ["cli:c"], "text": "hi"},
+    )
+    assert await between_owner_threads(store, on_web, alone, context)
+    assert not await between_owner_threads(store, on_web, copied, context)
+    assert not await between_owner_threads(store, on_web, blind, context)
+
+
+class _LeadsWebC(NoSquads):
+    """A squad link in which the caller leads web:c and nothing else."""
+
+    async def instructs(self, caller: str, target: str) -> bool:
+        return target == "web:c"
+
+
+async def test_a_send_with_a_cc_or_bcc_is_lead_when_any_copy_is(
+    store: MessageStore,
+) -> None:
+    for thread in ("web:a", "web:b", "web:c"):
+        await store.ensure_session(thread, "web")
+    context = ToolContext("web:a", "web")
+    call = ToolCall(
+        id="1",
+        name="send_msg",
+        arguments={"to": "web:b", "cc": ["web:c"], "text": "hi"},
+    )
+    assert not await stores_as_lead(store, on_web, NoSquads(), call, context)
+    assert await stores_as_lead(store, on_web, _LeadsWebC(), call, context)
+    blind = ToolCall(
+        id="2",
+        name="send_msg",
+        arguments={"to": "web:b", "bcc": ["web:c"], "text": "hi"},
+    )
+    assert await stores_as_lead(store, on_web, _LeadsWebC(), blind, context)

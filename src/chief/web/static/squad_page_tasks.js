@@ -10,13 +10,10 @@ let taskNumber = null;   /* the task on the dialog; null for a new one */
 let taskSnap = null;     /* the task as its form opened: a save sends only what changed */
 let taskOpen = 0;  /* counts the dialog's opens: a late save closes only its own */
 
-/* the four columns once a task exists; none for an empty board */
+/* a column for each status that holds a task; none for an empty board */
 function paintTasks(tasks){
-  const box = el("sp-columns");
-  if (!tasks.length){ box.replaceChildren(make("p", "quiet", "No tasks yet.")); return; }
-  const shown = COLUMNS.filter(([status]) =>
-    status !== "cancelled" || tasks.some((t) => t.status === "cancelled"));
-  setItems(box, shown.map(([status, label]) => {
+  const shown = COLUMNS.filter(([status]) => tasks.some((t) => t.status === status));
+  setItems(el("sp-columns"), shown.map(([status, label]) => {
     const col = make("section", "col"), list = make("ul", "sp-list");
     col.dataset.status = status;
     list.append(...tasks.filter((t) => t.status === status).map(taskCard));

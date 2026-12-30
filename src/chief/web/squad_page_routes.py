@@ -14,9 +14,11 @@ from starlette.routing import Route
 
 from chief.adapters.base import SYSTEM
 from chief.agent.manager import SessionManager
+from chief.approvals import ApprovalBroker
+from chief.card_frame import card_frame
 from chief.peers.envelope import body_of
 from chief.peers.router import PeerRouter
-from chief.persistence.models import SquadPostRow
+from chief.persistence.models import DirectRow, SquadPostRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.session_status import SessionStatuses
@@ -45,6 +47,7 @@ def build_squad_page_routes(
     manager: SessionManager,
     statuses: SessionStatuses,
     router: PeerRouter,
+    approvals: ApprovalBroker,
 ) -> list[Route]:
     """Build the squad page's read and the changes it makes.
 
@@ -56,6 +59,7 @@ def build_squad_page_routes(
         manager: Supplies each session's last error, and the posts it has read.
         statuses: Gives each session's status, as the sidebar shows it.
         router: Lists the paused pairs and resumes one.
+        approvals: The open cards; the page shows those the owner is asked.
 
     Returns:
         The ``/squads/page`` read, and the ``/squads`` posts that change a squad.
@@ -63,6 +67,7 @@ def build_squad_page_routes(
 
     async def view(squad: Squad, limit: int) -> dict[str, Any]:
         rows, older = await board.recent(squad.id, limit)
+        direct, direct_older = await router.direct_log(squad.key, limit)
         spend = await stops.spend(squad)
         found = await squads.tasks(squad)
         by_number = {task.number: task for task in found}
@@ -93,10 +98,17 @@ def build_squad_page_routes(
             "paused": [
                 pair for pair in router.paused_pairs() if inside.issuperset(pair)
             ],
+            "cards": [
+                card_frame(card)
+                for card in approvals.open_cards()
+                if not card.held and card.thread_key in inside
+            ],
             "tasks": [_task(squad, task, by_number) for task in found],
             "posts": [_post(row, working[row.key]) for row in rows],
+            "direct": [_direct(row) for row in direct],
             # At the cap the page can ask for no more, whatever is left.
             "older": older and limit < _POSTS_MAX,
+            "direct_older": direct_older and limit < _POSTS_MAX,
             "finished": [
                 done.thread_key
                 for done in await squads.finished_sessions()
@@ -217,6 +229,10 @@ async def _answering(
         for key in await squads.woken_by(thread, open_posts):
             names[key].append(short_name(thread))
     return names
+
+
+def _direct(row: DirectRow) -> dict[str, Any]:
+    return {"at": row.created_at, "from": row.sender, "text": row.text} | row.recipients
 
 
 def _post(row: SquadPostRow, answering: list[str]) -> dict[str, Any]:

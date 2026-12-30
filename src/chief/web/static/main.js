@@ -68,13 +68,7 @@ function renderHeader(){
   el("readonly").hidden = !group; el("finishedonly").hidden = !done;
   el("f").hidden = ro;
   input.disabled = ro;
-  /* a squad's member: read here, but only slash commands can be sent */
-  const leader = s && s.leader;
-  el("viewonly").hidden = !leader;
-  if (leader) el("to-leader").textContent = "Open " + threadTitle(leader);
-  input.placeholder = leader ? "Commands only, like /model" : "Message chief";
 }
-el("to-leader").onclick = () => switchTo(sessionOf(state.current).leader);
 
 function switchTo(tk){
   const open = tk === state.current;
@@ -94,7 +88,7 @@ const dropEmpty = () => log.querySelector(".empty")?.remove();
 const STARTERS = ["What are you keeping an eye on for me?",
   "Remind me about something tomorrow morning", "What can you do?"];
 function showEmpty(){
-  if (sessionOf(state.current)?.leader || finishedOf(state.current)) return;  /* nothing to start here */
+  if (finishedOf(state.current)) return;  /* nothing to start here */
   const box = make("div", "empty");
   box.append(make("h2", null, "What do you need?"));
   STARTERS.forEach((text) => {
@@ -122,13 +116,19 @@ function addMsg(role, text, unsent){
 
 const GROUP_LINES = {new: "Message from the group chat",
   earlier: "Earlier group chat messages"};
+/* the quiet line a direct message reads under: chief's own notice, or the sender's name */
+const mailLine = (from, notice) =>
+  notice ? "Notice from chief" : "Message from " + threadTitle(from);
 /* a message the session read, from an inbound frame or a history row: what was typed
-   here, or a quiet line that opens to what came from its squad's group chat */
-function addOwner({text, group}){
-  if (!group){ addMsg("owner", text); return; }
+   here, or a quiet line that opens to what came from its squad's group chat, or from
+   another session (`mail` is the sender, `notice` is chief's own, and `text` the body) */
+function addOwner({text, group, mail, notice}){
+  if (!group && !mail){ addMsg("owner", text); return; }
   dropEmpty();
-  const row = details("msg group", GROUP_LINES[group]); row.raw = text;
-  row.append(make("div", "group-text", groupText(text)));
+  const row = mail ? details("msg group mail", mailLine(mail, notice))
+    : details("msg group", GROUP_LINES[group]);
+  row.raw = text;
+  row.append(make("div", "group-text", mail ? text : groupText(text)));
   log.appendChild(row); follow();
 }
 

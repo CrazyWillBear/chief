@@ -16,6 +16,7 @@ from chief.provider.base import (
     CUT_OFF,
     DEFAULT_SAMPLING,
     Completion,
+    Progress,
     ProviderError,
     ProviderEvent,
     Sampling,
@@ -116,9 +117,18 @@ class AnthropicProvider:
                 delta_text = acc.feed(event)
                 if delta_text:
                     yield TextDelta(delta_text)
+                elif _writes_tool_input(event):
+                    yield Progress()
         if not acc.finished:
             raise StreamCut(CUT_OFF)
         yield acc.completion()
+
+
+def _writes_tool_input(event: dict[str, Any]) -> bool:
+    delta = event.get("delta") or {}
+    return event.get("type") == "content_block_delta" and (
+        delta.get("type") == "input_json_delta"
+    )
 
 
 class _Accumulator:

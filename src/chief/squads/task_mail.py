@@ -3,14 +3,20 @@
 from collections.abc import Mapping
 
 from chief.adapters.base import PEER, SYSTEM
-from chief.peers.envelope import PeerMessage, mail_row, new_id, render, session_label
+from chief.peers.envelope import (
+    CHIEF,
+    PeerMessage,
+    mail_row,
+    new_id,
+    render,
+    session_label,
+)
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.squads.board import Messenger
 from chief.squads.task_rules import live
 from chief.squads.task_text import go_text, results_text
-from chief.squads.text import CHIEF
 
 
 async def go_mail(

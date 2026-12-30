@@ -41,11 +41,13 @@ class Resume:
         turn_id: The in-flight record it answers.
         absorbs: Records it makes redundant (a second cut-off turn on a thread
             that already gets a wake).
+        command: Whether a slash command rewrote the message into this turn.
     """
 
     message: Message
     turn_id: str
     absorbs: tuple[str, ...] = ()
+    command: bool = False
 
 
 class Replayer(Protocol):
@@ -57,7 +59,9 @@ class Replayer(Protocol):
     def release(self, thread_key: str) -> None:
         """Let new traffic through on a thread again."""
 
-    async def replay(self, message: Message, ticket: TurnTicket) -> None:
+    async def replay(
+        self, message: Message, ticket: TurnTicket, command: bool = False
+    ) -> None:
         """Run a recorded message as a turn, ended through its ticket."""
 
 
@@ -92,7 +96,7 @@ def resume_plan(turns: list[Interrupted]) -> dict[str, list[Resume]]:
                 attachments=turn.attachments,
                 at=turn.at,
             )
-            queue.append(Resume(message, turn.turn_id))
+            queue.append(Resume(message, turn.turn_id, command=turn.command))
         elif queue and queue[0].message.text == RESUME_NOTE:
             queue[0] = dataclasses.replace(
                 queue[0], absorbs=(*queue[0].absorbs, turn.turn_id)
@@ -127,7 +131,11 @@ def resume_interrupted(
                 for absorbed in item.absorbs:
                     records.forget(absorbed)
                 try:
-                    await dispatcher.replay(item.message, records.adopt(item.turn_id))
+                    await dispatcher.replay(
+                        item.message,
+                        records.adopt(item.turn_id),
+                        command=item.command,
+                    )
                 except Exception:
                     logger.exception("could not resume a turn on %s", thread)
         finally:

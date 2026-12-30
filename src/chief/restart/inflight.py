@@ -66,6 +66,7 @@ class Interrupted:
         started: Whether its user message reached the transcript.
         at: Unix time the message arrived.
         attachments: Photo paths that came with it.
+        command: Whether a slash command rewrote it into this turn.
     """
 
     turn_id: str
@@ -76,6 +77,7 @@ class Interrupted:
     started: bool
     at: float
     attachments: tuple[str, ...] = ()
+    command: bool = False
 
 
 class _Ticket:
@@ -112,6 +114,7 @@ class InflightLog:
         text: str,
         at: float | None = None,
         attachments: tuple[str, ...] = (),
+        command: bool = False,
     ) -> _Ticket:
         """Record a held message.
 
@@ -122,6 +125,7 @@ class InflightLog:
             text: The message text.
             at: When it arrived; defaults to now.
             attachments: Its photo paths.
+            command: Whether a slash command rewrote it into this turn.
 
         Returns:
             A ticket to mark the message started and done.
@@ -138,6 +142,7 @@ class InflightLog:
             "recorded": now,
             "attempts": 0,
             "attachments": list(attachments),
+            "command": command,
         }
         self._save()
         return _Ticket(self, turn_id)
@@ -162,6 +167,7 @@ class InflightLog:
                 e["started"],
                 e["at"],
                 _paths(e.get("attachments")),
+                e.get("command") is True,
             )
             for i, e in taken
         ]

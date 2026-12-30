@@ -7,7 +7,7 @@ as a message from chief.
 
 import json
 
-from chief.gate_text import HELD, call_text
+from chief.gate_text import HELD, leader_call_text
 from chief.provider.base import ToolCall
 
 # The leader decides on what it reads, so it sees far more than an announce line.
@@ -44,7 +44,7 @@ def held_notice(call: ToolCall, reason: str, network: str | None = None) -> str:
     Returns:
         The call, its arguments cut if very long, any network request, and the reason.
     """
-    lines = [f"call: {call_text(call, _CALL_LIMIT)}"]
+    lines = [f"call: {leader_call_text(call, _CALL_LIMIT)}"]
     if network is not None:
         # Quoted, so a folder's name can't forge a line.
         folder = json.dumps(network)

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager
 from chief.agent.squad_link import DeleteRefusedError
+from chief.peers.envelope import CHIEF
 from chief.persistence.db import make_session_factory
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
@@ -18,7 +19,7 @@ from chief.policy import owner_audience
 from chief.squads.repo_git import RepoGit
 from chief.squads.service import SquadService
 from chief.squads.shared import shared_dir
-from chief.squads.text import CHIEF, KeepsCardsError, SquadError, SquadFullError
+from chief.squads.text import KeepsCardsError, SquadError, SquadFullError
 from chief.squads.worktrees import Worktrees
 from chief.tools import ToolRegistry
 from tests.fakes import FakeProvider, disk_settings

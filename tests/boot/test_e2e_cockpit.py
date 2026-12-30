@@ -252,43 +252,37 @@ async def test_cockpit_pinned_chats_stay_on_top(
         await browser.close()
 
 
-async def test_a_squad_members_chat_is_view_only_and_links_to_its_leader(
+async def test_a_squad_members_chat_takes_messages_and_replies_in_it(
     cockpit: tuple[App, str, CapturingAdapter, FakeProvider],
 ) -> None:
     app, base_url, _, provider = cockpit
+    provider.route("hello helper", [text_turn("hi from helper")])
     await app.store.ensure_session("web:boss", "web")
     await app.store.ensure_session("web:helper", "web")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         page = await browser.new_page()
         await login(page, base_url)
-        note, box = page.locator("#viewonly"), page.locator("#input")
+        box = page.locator("#input")
         log = page.locator("#log")
 
         async def say(text: str) -> None:
             await box.fill(text)
             await box.press("Enter")
 
-        # The open chat turns view-only as the squad is made in it.
         await page.locator("#buflist li", has_text="helper").first.click()
         await wait_for(lambda: app.hub.is_watched("web:helper"))
-        await expect(note).to_be_hidden()
         await say("/squad new site --leader boss")
         await expect(log).to_contain_text("squad site created")
         await say("/squad add site helper")
-        await expect(note).to_contain_text("boss")
+        await expect(page.locator("#buflist li", has_text="site")).to_have_count(1)
 
-        await say("/model v/x")
-        await expect(log).to_contain_text("model set to v/x")
-        await say("do this")
-        await expect(page.locator("#toast")).to_contain_text("web:boss")
-        await expect(box).to_have_value("do this")  # the draft is kept
-        await expect(page.locator("#queued .pending")).to_have_count(0)
-        assert provider.calls == []
-
-        await _button(page, "Open boss").click()
-        await expect(page.locator("#title")).to_have_text("boss")
-        await expect(note).to_be_hidden()
+        # A member's chat takes what Will types, and its reply lands here.
+        await say("hello helper")
+        await expect(log).to_contain_text("hi from helper")
+        await expect(page.locator("#viewonly")).to_have_count(0)
+        await expect(box).to_be_enabled()
+        await expect(box).to_have_attribute("placeholder", "Message chief")
 
         await browser.close()
 

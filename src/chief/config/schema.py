@@ -233,6 +233,8 @@ class Config:
     squads_max_members: PositiveInt = 6
     squads_max_concurrent: PositiveInt = 6
     squads_max_subagents: PositiveInt = 6
+    # Minutes a member may go without output before its leader is told; 0 is off.
+    squads_quiet_minutes: NonNegativeInt = 10
     # Named subagent tool profiles (``tool_profile`` in an agent file or a
     # spawn); ``readonly`` is built in (chief.subagents.tool_filter).
     tool_profiles: dict[str, ToolProfile] = field(default_factory=dict)

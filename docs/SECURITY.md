@@ -49,8 +49,9 @@ A leader's post in the group chat is `lead` only for the members it mentions
   that the session has read as it reads a subagent's brief: they stand in for the owner's
   request, for that task only. Sending one raises no card. With auto mode on for its
   thread, a call that stores a `lead` message is judged first (`peers.trust.stores_as_lead`).
-  Exactly these calls are judged: a `send_msg` its sender labels `lead` (a verified session,
-  a leader to its member, or a proxy to a session it speaks for); `squad` `create` or `add`
+  Exactly these calls are judged: a `send_msg` any of whose recipients (`to`, `cc`, `bcc`)
+  its sender labels `lead` (a verified session, a leader to its member, or a proxy to a
+  session it speaks for); `squad` `create` or `add`
   with a `message`; `squad_task` `create` or `update` that sets a `name` or `description`,
   which is the text of its leader-labelled go mail; and `group_chat` with `text` from a
   verified session, a leader or a proxy. Not judged: a group chat read, a task's `finish` or
@@ -169,8 +170,9 @@ path the shell can write and then opens it must do the same, resolving with
    and those waiting on its tasks),
    the tools of the MCP server named `exa`
    (judged by which server registered the tool, never by its name; adding or
-   renaming a server is a floor change), `send_msg` to an owner handle or between two
-   threads that both reach only the owner (`peers.trust.between_owner_threads`;
+   renaming a server is a floor change), `send_msg` to owner handles only (every `to`,
+   `cc` and `bcc` is an owner handle) or between threads that all reach only the owner,
+   `bcc` included (`gate_rules.messages_owner`, `peers.trust.between_owner_threads`;
    never to a `sub:` target, whose messages extend a judged brief, nor a `lead` message
    while auto mode is on for the sender), `text_owner`
    (it reaches only the owner, and refuses a non-owner thread or a subagent), and
@@ -703,11 +705,13 @@ toolset, tells the receiver only that header/close pair bounds a message.
 
 Scope is code-enforced in `PeerRouter`: no self-sends; a target must be a known
 `thread_key`; a `sub:` target must be a live run *of the sender*; a subagent may
-message only its parent; a squad's member may message only its squad, and from
-outside only its leader can be messaged. The same rule covers the session a new or
-retargeted schedule or monitor wakes, and only a squad's leader may delete or clear
-its sessions with the `session` tool (`squads/view.py`). A finished temporary session can
-neither message nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
+message only its parent; any session may message a squad's member, but a member may
+message outside its squad only to answer a session that messaged it
+(`SquadView.message_problem`). A schedule or monitor is held to the narrower rule
+(`SquadView.reach_problem`): a member may wake only sessions in its squad, and only
+its own squad may wake or act on a member. Only a squad's leader may delete or clear
+its sessions with the `session` tool. A finished temporary session can neither message
+nor be messaged, whoever asks. Every `send_msg` writes a `peer_message` audit line
 (`id`, `sender`, `to`, `reply_to` — never the text).
 
 **The owner's first message to a squad member** is the one mail stored as `owner`. It
@@ -750,6 +754,14 @@ by code. The text is wiped with the transcript it was read into (`clear`,
 belongs to its squad, so it outlives both and goes with the squad. The label is
 only as trustworthy as the database, which is read-only to the shell (see the
 shell's walls below).
+
+**The direct log keeps what a clear or delete removes.** A send that touches a squad
+also writes its `squad_direct_log` rows, for the owner's Direct messages tab: the
+message text and every recipient's name, `bcc` included. Clearing or deleting a session
+does not remove them. They go only when their squad is deleted (`squad_key`), so
+anyone who can read the database can read the blind copies until then. A held call's
+reason comes from the auto-mode judge, so it can name a blind copy that the leader's
+notice does not.
 
 **Subagent tool calls are gated.** They go through `GatedTools` like any session's
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
@@ -1295,8 +1307,9 @@ owner's store so chief cannot mistake its own reply for input.
     token or URL. Two things sit outside that: a pasted address's single-use code
     can reach the transcript, and the file tools can read the token file itself —
     see "MCP OAuth", "Tokens at rest".
-15. **A squad's edge is code.** A member takes no typing from the owner, only a first
-    message and group chat posts, and reaches only its squad. `lead` is set from who leads
+15. **A squad's edge is code.** A member takes the owner's text like any session, and
+    its schedules and monitors wake only its squad; it messages outside only to answer
+    one that messaged it. `lead` is set from who leads
     when the message is sent, never from its text. A leader can escalate a held call
     but never approve one.
 

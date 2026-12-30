@@ -19,7 +19,7 @@ from chief.gate_surface import owner_notifier
 from chief.home import code_dir
 from chief.hooks.pretool import covered, keeps_cards
 from chief.owner import primary_target
-from chief.peers.envelope import PeerMessage, new_id, render
+from chief.peers.envelope import CHIEF, PeerMessage, new_id, render
 from chief.peers.router import PeerRouter
 from chief.persistence.board import BoardStore
 from chief.persistence.db import SessionFactory
@@ -27,6 +27,7 @@ from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
 from chief.persistence.worktrees import WorktreeStore
 from chief.policy import owner_audience
+from chief.recipients import Recipients
 from chief.session_status import SessionStatuses
 from chief.squads.board import Board
 from chief.squads.board_tool import register_group_chat_tool
@@ -34,7 +35,7 @@ from chief.squads.cleanup import FinishedCleanup
 from chief.squads.command import SquadCommand
 from chief.squads.finish_tool import register_finish_tool
 from chief.squads.finishing import Finishing
-from chief.squads.notices import StopNotices
+from chief.squads.notices import QuietNotices, StopNotices
 from chief.squads.repo_git import RepoGit
 from chief.squads.seats import WEB_CHANNEL
 from chief.squads.service import SquadService
@@ -42,7 +43,7 @@ from chief.squads.stall import StallReminder
 from chief.squads.stopping import SquadStops
 from chief.squads.task_tool import register_squad_task_tool
 from chief.squads.tasks import TaskBoard
-from chief.squads.text import CHIEF, short_name
+from chief.squads.text import short_name
 from chief.squads.tools import register_squad_tool
 from chief.squads.worktrees import Worktrees
 from chief.subagents.pool import SubagentPool
@@ -63,6 +64,8 @@ class Squads:
         routes: The web sidebar's routes.
         worktrees: The squads' worktrees, to start and close with the daemon.
         cleanup: Deletes finished sessions; to start and stop with the daemon.
+        quiet: Tells a leader its quiet member; None when ``squads_quiet_minutes``
+            is 0. To start and stop with the daemon.
         sweep: Drops departed assignees, for the boot checks.
         statuses: Each chat's status, for the sidebar.
     """
@@ -72,6 +75,7 @@ class Squads:
     routes: list[Route]
     worktrees: Worktrees
     cleanup: FinishedCleanup
+    quiet: QuietNotices | None
     sweep: Callable[[], Awaitable[None]]
     statuses: SessionStatuses
 
@@ -219,9 +223,17 @@ def build_squads(
         wake,
         worktrees,
     )
-    notices = StopNotices(squads, store, core.manager, router, pool, outcomes)
     core.manager.set_squads(service)
     shells.start_dir = service.worktree
+
+    def open_cards(thread_key: str) -> list[Card]:
+        # Parked cards wait for an outcome after they close; asked ones only while open.
+        asked = [c for c in approvals.open_cards() if c.thread_key == thread_key]
+        cards = {card.id: card for card in (*outcomes.waiting(thread_key), *asked)}
+        return [cards[number] for number in sorted(cards)]
+
+    def has_subagents(thread_key: str) -> bool:
+        return bool(pool.live(thread_key, ending=True))
 
     def card_changed(key: str) -> None:
         seen(key, {"type": "squads"})
@@ -238,11 +250,14 @@ def build_squads(
     async def carded_by_choice(thread_key: str) -> bool:
         return await keeps_cards(core.hooks.keeps_cards(), thread_key, timeout, logger)
 
+    async def send_one(sender: str, to: str, text: str) -> str:
+        return await router.send(sender, Recipients((to,)), text)
+
     register_squad_tool(
         core.registry,
         service,
         core.manager,
-        send=router.send,
+        send=send_one,
         ask=core.ask,
         cards=core.cards,
         max_members=config.squads_max_members,
@@ -261,10 +276,11 @@ def build_squads(
     )
     tasks = TaskBoard(service, squads.tasks, router)
     register_squad_task_tool(core.registry, tasks)
+
     routes = [
         *build_squad_routes(service, model_aliases, approvals, carded_less),
         *build_squad_page_routes(
-            service, board, tasks, stops, core.manager, statuses, router
+            service, board, tasks, stops, core.manager, statuses, router, approvals
         ),
     ]
 
@@ -272,12 +288,6 @@ def build_squads(
         pool.cancel_children(thread_key)
         await core.cron.delete_waking(thread_key)
         await core.monitors.delete_waking(thread_key)
-
-    def open_cards(thread_key: str) -> list[Card]:
-        # Parked cards wait for an outcome after they close; asked ones only while open.
-        asked = [c for c in approvals.open_cards() if c.thread_key == thread_key]
-        cards = {card.id: card for card in (*outcomes.waiting(thread_key), *asked)}
-        return [cards[number] for number in sorted(cards)]
 
     unread = core.manager.has_unread_mail
     finishing = Finishing(service, squads, router, open_cards, unread, tidy)
@@ -288,7 +298,23 @@ def build_squads(
         router,
         core.manager,
         open_cards,
-        lambda key: bool(pool.live(key, ending=True)),
+        has_subagents,
+    )
+    notices = StopNotices(
+        squads, store, core.manager, router, pool, outcomes, open_cards, stall.idle
+    )
+    quiet = (
+        QuietNotices(
+            squads,
+            store,
+            router,
+            core.manager,
+            open_cards,
+            has_subagents,
+            config.squads_quiet_minutes * 60,
+        )
+        if config.squads_quiet_minutes
+        else None
     )
 
     async def on_stop(thread_key: str, text: str, failed: bool) -> None:
@@ -298,11 +324,22 @@ def build_squads(
                 await notices.stopped(thread_key, text, failed)
             except Exception:
                 logger.exception("could not send the stop notice of %s", thread_key)
+        try:
+            await notices.settled(thread_key)
+        except Exception:
+            logger.exception("could not settle the stop of %s's leader", thread_key)
         # After the notice, whose turn may leave nothing to remind the leader of.
         await stall.turn_ended(thread_key)
 
+    async def owner_said(thread_key: str, text: str) -> None:
+        if note := await service.owner_note(thread_key, text):
+            await router.leave_note(note)
+
     core.dispatcher.set_on_stop(on_stop)
+    core.dispatcher.set_on_owner_said(owner_said)
     core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)
-    return Squads(service, command, routes, worktrees, cleanup, tasks.sweep, statuses)
+    return Squads(
+        service, command, routes, worktrees, cleanup, quiet, tasks.sweep, statuses
+    )

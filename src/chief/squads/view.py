@@ -12,6 +12,7 @@ from typing import Any
 from chief.agent.inbox import one_each
 from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT
 from chief.hooks.context import SquadSeat
+from chief.peers.envelope import CHIEF
 from chief.persistence.finished import Finished
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad
@@ -25,7 +26,6 @@ from chief.squads.seats import new_key_problem
 from chief.squads.task_notes import prompt_notes
 from chief.squads.task_text import open_section, shown_tasks
 from chief.squads.text import (
-    CHIEF,
     finished_only,
     inside_only,
     leader_only,
@@ -209,6 +209,16 @@ class SquadView(HeldSquads):
             return None
         return SquadSeat(squad.key, squad.name, squad.leader, squad.origin)
 
+    async def squad_keys_of(self, *thread_keys: str) -> list[str]:
+        """List the keys of the squads these threads lead or are in, each once.
+
+        Args:
+            thread_keys: The threads, in the order to look.
+        """
+        squads = await self._store.all()
+        found = (squad_of(squads, thread_key) for thread_key in thread_keys)
+        return list(dict.fromkeys(squad.key for squad in found if squad is not None))
+
     async def worktree(self, thread_key: str) -> Path | None:
         """Find the worktree a member works in.
 
@@ -225,22 +235,18 @@ class SquadView(HeldSquads):
         made = squad.worktrees.get(thread_key)
         return worktree_folder(made) if made else None
 
-    async def view_only(self, thread_key: str) -> str | None:
-        """Say why the owner can't type to a thread.
+    async def typing_refusal(self, thread_key: str) -> str | None:
+        """Say why the owner can't type to a thread: only a finished one refuses.
 
         Args:
             thread_key: The thread.
 
         Returns:
-            The refusal, naming a member's leader to write to; None when it is
-            neither a member nor finished, so the owner can.
+            The refusal; None when the owner may type to it.
         """
-        squad = squad_of(await self._store.all(), thread_key)
-        if squad is None and await self._store.finished.get(thread_key):
+        if thread_key in await self.finished():
             return finished_only(thread_key)
-        if squad is None or thread_key == squad.leader:
-            return None
-        return leader_only(squad, thread_key)
+        return None
 
     async def instructs(self, caller: str, target: str) -> bool:
         """Report whether one session directs another.
@@ -269,7 +275,7 @@ class SquadView(HeldSquads):
     async def reach_problem(
         self, caller: str, target: str, *, wipes: bool = False
     ) -> str | None:
-        """Say why one session may not message, wake or wipe another.
+        """Say why one session may not wake, wipe or change another.
 
         Args:
             caller: The session asking.
@@ -280,10 +286,8 @@ class SquadView(HeldSquads):
         Returns:
             The refusal, naming a leader or a finished session; None when it may.
         """
-        finished = await self.finished()
-        # The caller too: what it does after finishing must reach no one.
-        if gone := next((key for key in (target, caller) if key in finished), None):
-            return finished_only(gone)
+        if problem := await self._finished_problem(caller, target):
+            return problem
         if caller == target:
             return None
         squads = await self._store.all()
@@ -298,3 +302,38 @@ class SquadView(HeldSquads):
         if ours or target == theirs.leader:
             return None
         return leader_only(theirs, target)
+
+    async def message_problem(
+        self, caller: str, target: str, *, answering: bool = False
+    ) -> str | None:
+        """Say why one session may not message another.
+
+        Any session may message a squad member; a member may message outside its
+        squad only to answer a session that messaged it.
+
+        Args:
+            caller: The session sending.
+            target: The session it writes to.
+            answering: Whether the target has messaged the caller.
+
+        Returns:
+            The refusal, naming a leader or a finished session; None when it may.
+        """
+        if problem := await self._finished_problem(caller, target):
+            return problem
+        if caller == target:
+            return None
+        squads = await self._store.all()
+        ours, theirs = squad_of(squads, caller), squad_of(squads, target)
+        leads = ours is not None and caller == ours.leader
+        if ours and not leads and theirs != ours and not answering:
+            return inside_only(ours)
+        return None
+
+    async def _finished_problem(self, caller: str, target: str) -> str | None:
+        """Refuse a finished session at either end; None when neither is."""
+        finished = await self.finished()
+        # The caller too: what it does after finishing must reach no one.
+        return next(
+            (finished_only(key) for key in (target, caller) if key in finished), None
+        )
