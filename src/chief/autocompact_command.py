@@ -1,0 +1,207 @@
+"""``/autocompact``: one chat's compaction limit, or the default for all."""
+
+import re
+
+from chief.adapters.base import OWNER, Message
+from chief.agent.compaction import Limit, limit_tokens
+from chief.agent.manager import SessionManager
+from chief.idle_commands import save_compaction
+
+USAGE = (
+    "usage: /autocompact [amount] or /autocompact default [amount | clear]; "
+    "amounts like 100, 100k or 1m tokens, or 40% or 0.4 of the window"
+)
+NOT_CONFIGURED = "compaction is not configured"
+OWNER_ONLY = "error: only the owner can change the compaction limit."
+SOURCES = {
+    "chat": "set for this chat",
+    "default": "the default",
+    "ratio": "from compaction.ratio",
+}
+_AMOUNT = re.compile(r"(\d{1,12})([km]?)")
+_SHARE = re.compile(r"(\d*\.\d+|\d+)(%?)")
+
+
+def parse_limit(text: str) -> int | float | None:
+    """Read ``100``, ``100k`` or ``1m`` as tokens, ``40%`` or ``0.4`` as a share.
+
+    A bare number under 10,000 means thousands, so ``100`` is 100k.
+
+    Returns:
+        The tokens as an int, the share of the window as a float (at most 1.0),
+        or None if the text is none of these.
+    """
+    text = text.strip().lower()
+    if match := _AMOUNT.fullmatch(text):
+        number, unit = int(match[1]), match[2]
+        if unit == "m":
+            return number * 1_000_000
+        if unit == "k" or (not unit and number < 10_000):
+            return number * 1000
+        return number
+    if match := _SHARE.fullmatch(text):
+        share = float(match[1]) / (100 if match[2] else 1)
+        if 0 < share < 1 or (match[2] and share == 1):
+            return share
+    return None
+
+
+def _format(n: int) -> str:
+    """Show a token count as ``100k`` when it is whole thousands, else with commas."""
+    return f"{n // 1000}k" if n and n % 1000 == 0 else f"{n:,}"
+
+
+def _percent(share: float) -> str:
+    return f"{share * 100:g}% of the window"
+
+
+def _shown(setting: int | float, window: int) -> str:
+    """Show a limit setting in tokens, after its share of the window if it is one."""
+    tokens = f"{_format(limit_tokens(setting, window))} tokens"
+    return f"{_percent(setting)}, {tokens}" if isinstance(setting, float) else tokens
+
+
+def _explain(limit: Limit) -> str:
+    """Say why the asked limit is not the one used; nothing when it is."""
+    if (asked := limit.asked) is None:
+        return ""
+    note = ""
+    name = _format(asked) if limit.share is None else _percent(limit.share)
+    if asked < limit.floor:
+        note = (
+            f" {name} is too small: this chat's instructions, tools and "
+            f"kept messages need at least {_format(limit.floor)}."
+        )
+        name = _format(limit.floor)
+    if max(asked, limit.floor) > limit.safe:
+        note += f" {name} is above 80% of the window, so {_format(limit.safe)} is used."
+    return note
+
+
+class AutocompactCommand:
+    """Reads and sets the compaction limit: one chat's, or the default for all."""
+
+    def __init__(self, manager: SessionManager) -> None:
+        """Bind the command to the manager that owns the chats' sessions.
+
+        Args:
+            manager: Source of each chat's session, its settings and the chat list.
+        """
+        self._manager = manager
+
+    async def handle(self, args: str, message: Message) -> str:
+        """Run ``/autocompact [amount | default [amount | clear]]``.
+
+        Args:
+            args: The argument text.
+            message: The command message; its chat is the one acted on.
+
+        Returns:
+            The reply for the sender.
+        """
+        words = args.lower().split()
+        if not words:
+            return await self._status(message)
+        if words[0] == "default":
+            return await self._default(words[1:], message)
+        if len(words) == 1 and (setting := parse_limit(words[0])) is not None:
+            return await self._chat(setting, message)
+        return USAGE
+
+    async def _status(self, message: Message) -> str:
+        measured = await self._usage(message)
+        if measured is None:
+            return NOT_CONFIGURED
+        used, limit = measured
+        share = limit.share if limit.tokens == limit.asked else None
+        shown = _shown(share or limit.tokens, limit.window)
+        return (
+            f"Compacts at {shown}, {SOURCES[limit.source]}. "
+            f"This chat is at {_format(used)}."
+        ) + _explain(limit)
+
+    async def _chat(self, setting: int | float | None, message: Message) -> str:
+        """Set this chat's limit, or with None let it follow the default again."""
+        if message.sender != OWNER:
+            return OWNER_ONLY
+        measured = await self._usage(message)
+        if measured is None:
+            return NOT_CONFIGURED
+        if (refusal := _refusal(setting, measured[1])) is not None:
+            return refusal
+        try:
+            await self._manager.set_autocompact(
+                message.thread_key, message.channel, setting
+            )
+        except OSError as error:
+            return f"could not save this chat's setting, nothing changed: {error}"
+        measured = await self._usage(message)
+        if measured is None:
+            return NOT_CONFIGURED
+        _, limit = measured
+        lead = (
+            "This chat now follows the default."
+            if setting is None
+            else f"This chat is now shortened at {_shown(setting, limit.window)}."
+        )
+        return lead + _explain(limit)
+
+    async def _default(self, words: list[str], message: Message) -> str:
+        if not words:
+            return await self._chat(None, message)
+        if words == ["clear"]:
+            return await self._set_default(None, message)
+        if len(words) == 1 and (setting := parse_limit(words[0])) is not None:
+            return await self._set_default(setting, message)
+        return USAGE
+
+    async def _set_default(self, setting: int | float | None, message: Message) -> str:
+        """Save the default in config.yaml and live, or with None clear it."""
+        if message.sender != OWNER:
+            return OWNER_ONLY
+        measured = await self._usage(message)
+        if measured is None:
+            return NOT_CONFIGURED
+        if (refusal := _refusal(setting, measured[1])) is not None:
+            return refusal
+        saved = setting or 0  # 0 in config.yaml means none is set
+        if (error := save_compaction("limit", saved)) is not None:
+            return error
+        self._manager.set_default_autocompact(saved)
+        measured = await self._usage(message, own=False)
+        if measured is None:
+            return NOT_CONFIGURED
+        _, limit = measured
+        if limit.asked is None:  # no limit is set, so the ratio decides
+            lead = (
+                "Default limit now comes from compaction.ratio: "
+                f"{_format(limit.tokens)} tokens for this chat's window."
+            )
+        else:
+            built_in = "the built-in " if setting is None else ""
+            shown = _shown(limit.share or limit.asked, limit.window)
+            lead = f"Default limit is now {built_in}{shown}."
+        return f"{lead} {await self._own_count()}" + _explain(limit)
+
+    async def _own_count(self) -> str:
+        rows = await self._manager.list_sessions()
+        own = sum(
+            self._manager.files.autocompact(row["thread"]) is not None for row in rows
+        )
+        return f"{own} of {len(rows)} chats keep their own."
+
+    async def _usage(
+        self, message: Message, *, own: bool = True
+    ) -> tuple[int, Limit] | None:
+        session = await self._manager.get_or_create(message.thread_key, message.channel)
+        return await session.usage(own=own)
+
+
+def _refusal(setting: int | float | None, limit: Limit) -> str | None:
+    """Refuse a setting below the smallest that works; None when it is fine."""
+    if setting is None or limit_tokens(setting, limit.window) >= limit.floor:
+        return None
+    return (
+        "error: the smallest limit that works for this chat is "
+        f"{_format(limit.floor)}; nothing changed."
+    )

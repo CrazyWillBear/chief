@@ -175,6 +175,7 @@ class SessionManager:
                 budget=self._budget,
                 downgrade_model=self._downgrade_model,
                 compactor=self._compactor,
+                limit_reader=partial(self._files.autocompact, thread_key),
                 restart_gate=self._restart_gate,
                 origin_channel=origin,
                 owner_only=self._audience(origin or channel, thread_key),
@@ -461,6 +462,30 @@ class SessionManager:
             name: The new default model (not persisted here).
         """
         self._default_model = name
+
+    async def set_autocompact(
+        self, thread_key: str, channel: str, limit: int | float | None
+    ) -> None:
+        """Set or clear a chat's own compaction limit, live and in its Settings.yaml.
+
+        Args:
+            thread_key: Chat to set it on.
+            channel: Channel the chat belongs to.
+            limit: Tokens (an int) or a share of the window (a float), or None to
+                follow the default.
+        """
+        await self.get_or_create(thread_key, channel)
+        self._files.set(thread_key, "autocompact", limit)
+
+    def set_default_autocompact(self, limit: int | float) -> None:
+        """Change the live default limit; chats without their own follow it at once.
+
+        Args:
+            limit: The new default, as tokens or a share of the window; 0 for the
+                built-in default (not persisted here; ``compaction.limit`` is).
+        """
+        if self._compactor is not None:
+            self._compactor.default_limit = limit
 
     async def set_effort(
         self, thread_key: str, channel: str, effort: str | None
