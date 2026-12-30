@@ -201,7 +201,8 @@ Notes on specific keys:
   refused as cut off and never stored. Ollama, LM Studio and vLLM are not
   confirmed to send either, so a local server that sends neither is refused.
   The anthropic backend prices calls from a built-in
-  per-model table (`chief.provider.anthropic_wire.PRICES`); an unlisted model
+  per-model table (`chief.provider.anthropic_wire.PRICES`, and `LONG_PRICES` for a
+  model that charges more for long prompts); an unlisted model
   is budgeted at the table's top rate (with a one-time warning), never 0. It
   sends no `temperature` — newer Claude models fix their own sampling. A
   backend's old `send_temperature` / `reasoning_effort` keys are ignored with
