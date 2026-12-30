@@ -453,6 +453,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         broker,
         squads.routes,
         squads.statuses,
+        mcp_servers,
         sandbox.problem,
     )
 

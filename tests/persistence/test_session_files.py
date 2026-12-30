@@ -8,14 +8,17 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote
 
 import pytest
 import yaml
 
+from chief.config_history import write_private
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     LOCKED_TOOLS,
+    OWNER_HOLDER,
     SESSION_INSTRUCTIONS_MAX_CHARS,
     SETTINGS_FILE,
     SETTINGS_MAX_CHARS,
@@ -288,6 +291,77 @@ def test_allow_and_ask_rules_are_added_once_per_chat(tmp_path: Path) -> None:
         "allow": ["shell: git push"],
         "ask": ["shell"],
     }
+
+
+def test_set_tool_moves_a_tool_between_on_ask_and_off(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tool("cli:t", "shell", "ask")
+    assert files.rules("cli:t", "ask") == ("shell",)
+    files.set_tool("cli:t", "shell", "off")
+    assert files.tools("cli:t") == {"off": {"shell": OWNER_HOLDER}}
+    assert files.rules("cli:t", "ask") == ()
+    files.set_tool("cli:t", "shell", "on")
+    assert files.tools("cli:t") is None
+    assert files.rules("cli:t", "ask") == ()
+
+
+def test_set_tool_keeps_other_tools_and_rules(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_off("cli:t", {"web_search": "cli:lead"})
+    files.add_rule("cli:t", "ask", "send_msg")
+    files.set_tool("cli:t", "shell", "off")
+    files.set_tool("cli:t", "shell", "ask")
+    assert files.tools("cli:t") == {"off": {"web_search": "cli:lead"}}
+    assert files.rules("cli:t", "ask") == ("send_msg", "shell")
+
+
+def test_set_tool_is_one_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tool("cli:t", "shell", "off")
+    writes: list[Path] = []
+
+    def counting(*args: Any, **kwargs: Any) -> None:
+        writes.append(args[0])
+        write_private(*args, **kwargs)
+
+    monkeypatch.setattr("chief.persistence.session_files.write_private", counting)
+    files.set_tool("cli:t", "shell", "ask")
+    assert len(writes) == 1
+
+
+def test_a_failed_set_tool_write_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tool("cli:t", "shell", "off")
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    before = path.read_bytes()
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("chief.config_history.os.replace", boom)
+    with pytest.raises(OSError):
+        files.set_tool("cli:t", "shell", "ask")
+    assert path.read_bytes() == before
+    assert files.tools("cli:t") == {"off": {"shell": OWNER_HOLDER}}
+    assert files.rules("cli:t", "ask") == ()
+
+
+def test_remove_rule_drops_one_rule_and_leaves_the_others(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.add_rule("cli:t", "allow", "shell: git push")
+    files.add_rule("cli:t", "allow", "shell: git pull")
+
+    files.remove_rule("cli:t", "allow", "shell: git push")
+    files.remove_rule("cli:t", "allow", "shell: git push")
+    assert files.rules("cli:t", "allow") == ("shell: git pull",)
+
+    files.remove_rule("cli:t", "allow", "shell: git pull")
+    assert files.rules("cli:t", "allow") == ()
+    assert "allow" not in yaml.safe_load(
+        (session_dir("cli:t", tmp_path) / SETTINGS_FILE).read_bytes()
+    )
 
 
 def test_a_hand_written_rule_that_is_not_a_list_is_ignored(tmp_path: Path) -> None:

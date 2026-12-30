@@ -227,7 +227,7 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 #policy h2,dialog h2{font-size:1.2rem; margin-bottom:.4rem;}
 #policy label{display:flex; align-items:center; justify-content:space-between;
   gap:1rem; padding:.45rem 0; line-height:1.4;}
-#policy select{background:var(--page); border:2px solid var(--line);
+#policy select,#set-auto{background:var(--page); border:2px solid var(--line);
   border-radius:8px; padding:.3rem .4rem;}
 .switch{appearance:none; flex:none; width:44px; height:24px; margin:0; padding:3px;
   border:2px solid var(--line); border-radius:12px; cursor:pointer;
@@ -238,6 +238,40 @@ svg{width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:1.
 .switch:checked::before{transform:translateX(20px); background:var(--page);}
 .pol-foot{display:flex; justify-content:space-between; align-items:center;
   min-height:2rem; margin-top:.4rem; font-size:.85rem; color:var(--muted);}
+
+/* ---- tools and rules panel ---- */
+/* only the body scrolls: the title and Close stay where they are */
+#tools-panel[open]{display:flex; flex-direction:column; max-height:calc(100vh - 2rem);
+  overflow:hidden;}
+/* the padding keeps focus rings inside the scrolling edge */
+#set-body{flex:1 1 auto; min-height:0; overflow:auto; margin:0 -.4rem; padding:.3rem .4rem;}
+#tools-panel .set-help{margin-top:.8rem; color:var(--muted); font-size:.9rem;
+  line-height:1.4;}
+#set-auto:disabled{opacity:.5;}
+#tools-panel label.set-auto-row{display:flex; justify-content:space-between;
+  align-items:center; gap:1rem; margin:.6rem 0;}
+#set-filter{width:100%; margin:.4rem 0; padding:.4rem .6rem; background:var(--page);
+  color:var(--ink); border:2px solid var(--line); border-radius:8px;}
+.set-group h3,#tools-panel h3{font-size:.95rem; margin:.8rem 0 .2rem;}
+.set-row{display:flex; flex-wrap:wrap; justify-content:space-between;
+  align-items:center; gap:.4rem .8rem; padding:.35rem 0;}
+.set-name{overflow-wrap:anywhere;}
+.set-words{display:flex; flex-direction:column; flex:1 1 8rem; min-width:0;}
+.set-raw{font-family:var(--mono, monospace); font-size:.8rem; color:var(--muted);
+  overflow-wrap:anywhere;}
+.set-note,.set-fixed{color:var(--muted); font-size:.85rem;}
+#tools-panel .set-notice{color:var(--bad); font-size:.9rem; line-height:1.4;
+  margin:.4rem 0; overflow-wrap:anywhere;}
+.set-states{display:flex; gap:.3rem;}
+.set-state{cursor:pointer; padding:.25rem .6rem;
+  border:2px solid var(--line); border-radius:12px; font-size:.85rem;}
+.set-state:has(input:checked){background:var(--ink); color:var(--page);
+  border-color:var(--ink);}
+.set-state:has(input:disabled){opacity:.5; cursor:default;}
+.set-state input{position:absolute; opacity:0; pointer-events:none;}
+.set-list{list-style:none; padding:0; margin:0;}
+.set-rule{display:flex; justify-content:space-between; align-items:center;
+  gap:.5rem; padding:.2rem 0; overflow-wrap:anywhere;}
 
 /* ---- composer ---- */
 #dock{position:relative; width:100%; max-width:calc(var(--column) + 3rem);

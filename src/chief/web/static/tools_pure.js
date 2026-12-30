@@ -15,6 +15,31 @@ const TOOL_WORDS = {
     "worked on the schedule"],
 };
 
+/* a built-in tool's title in the tools panel: what it does, for the owner */
+const TOOL_TITLES = {
+  approval_result: "Check an approval",
+  edit_file: "Edit files",
+  finish: "Finish and report back",
+  group_chat: "Post in group chats",
+  load_skill: "Load a skill",
+  monitor: "Run monitors",
+  read_file: "Read files",
+  restart: "Restart chief",
+  rollback: "Roll back a change",
+  schedule: "Schedule tasks",
+  send_msg: "Message another chat",
+  session: "Manage chats",
+  shell: "Run commands",
+  spawn_agent: "Start a helper",
+  squad: "Manage squads",
+  squad_task: "Report a squad task",
+  switch_model: "Switch model",
+  text_owner: "Text you",
+  update: "Update chief",
+  withdraw_approval: "Withdraw an approval",
+  write_file: "Write files",
+};
+
 /* "mcp_google_list_events" -> "google list events" */
 const plainName = (name) => name.replace(/^mcp_+/, "").replace(/_+/g, " ").trim();
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);

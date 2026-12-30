@@ -57,6 +57,7 @@ def build_web_app(
     oauth: OAuthBroker | None = None,
     shell_problem: str | None = None,
     squad_routes: Sequence[Route] = (),
+    settings_routes: Sequence[Route] = (),
 ) -> Starlette:
     """Assemble the routes around the shared core services.
 
@@ -87,6 +88,7 @@ def build_web_app(
         shell_problem: Why the shell is unsandboxed (None = sandboxed); shown
             in the sidebar's boot check.
         squad_routes: The sidebar's squad routes, behind the owner login.
+        settings_routes: The chat's tools-and-rules panel routes, behind the login.
 
     Returns:
         The ASGI app.
@@ -252,6 +254,7 @@ def build_web_app(
                     *build_policy_routes(store, channel_defaults, adapter.name),
                     *build_status_routes(monitors, shell_problem),
                     *squad_routes,
+                    *settings_routes,
                 ]
             ),
             *(build_oauth_routes(oauth) if oauth is not None else []),
