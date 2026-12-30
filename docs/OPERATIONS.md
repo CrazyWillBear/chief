@@ -351,7 +351,7 @@ file names it. The other one waits as a small idle process.
 
 - **The desktop opens:** its job starts and waits for the lock. The running chief asks
   launchd every 2 seconds whether that job runs, and then does an ordinary restart:
-  turns get 30 seconds to end, and a longer one is resumed. The restarted process sees
+  turns get 30 seconds to end and send their answer, and a longer one is resumed. The restarted process sees
   the desktop's job and waits, so the lock is free for that one.
 - **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
   takes over in a second or two, without iMessage and the browser.

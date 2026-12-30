@@ -496,7 +496,11 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         peers=peers,
         history=history,
         inflight=core.inflight,
-        give_way=GiveWay(core.restart, Path.cwd()) if desktop_closed() else None,
+        give_way=(
+            GiveWay(core.restart, core.inflight, Path.cwd())
+            if desktop_closed() and core.inflight
+            else None
+        ),
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),

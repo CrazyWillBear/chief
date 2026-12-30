@@ -172,6 +172,10 @@ class InflightLog:
             for i, e in taken
         ]
 
+    def answering(self) -> bool:
+        """Say whether a turn's answer is still being written or sent."""
+        return any(entry["started"] for entry in self._entries.values())
+
     def adopt(self, turn_id: str) -> _Ticket:
         """Take over a leftover for its resume, keeping its arrival time.
 

@@ -97,14 +97,22 @@ class RestartController:
         if self._active == 0:
             self._idle.set()
 
-    async def fire_if_requested(self) -> None:
+    def busy(self) -> bool:
+        """Say whether a turn is running."""
+        return self._active > 0
+
+    async def fire_if_requested(self, drain: float | None = None) -> None:
         """If a restart is pending, wait for other turns to drain, then exec.
 
         Never returns when it restarts (``os.execv``). The drain is bounded: a
         turn that outlasts the timeout is left behind rather than blocking
         forever. A request fires once; if the exec fails, its error is raised
         and new turns are admitted again.
+
+        Args:
+            drain: Seconds to wait for the other turns, instead of the usual.
         """
+        drain = self._drain_timeout if drain is None else drain
         if not self._requested:
             return
         if sys.exception() is not None:
@@ -112,11 +120,11 @@ class RestartController:
             # this one there, before whoever catches the error can log it.
             logger.exception("the turn failed; restarting anyway")
         try:
-            await asyncio.wait_for(self._idle.wait(), self._drain_timeout)
+            await asyncio.wait_for(self._idle.wait(), drain)
         except TimeoutError:
             logger.warning(
                 "restart drain timed out after %.0fs; %d turn(s) still in flight",
-                self._drain_timeout,
+                drain,
                 self._active,
             )
         if not self._requested:

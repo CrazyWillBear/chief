@@ -34,6 +34,7 @@ from pathlib import Path
 from chief import handover
 from chief.restart.controller import RestartController
 from chief.restart.give_way import GiveWay
+from chief.restart.inflight import InflightLog
 
 def runs():
     try:
@@ -56,7 +57,9 @@ with open("log", "a") as log:
 
 async def main():
     if handover.desktop_closed():
-        GiveWay(RestartController(again), Path(".")).start()
+        GiveWay(
+            RestartController(again), InflightLog(Path("data")), Path(".")
+        ).start()
     await asyncio.sleep(60)
 
 asyncio.run(main())
