@@ -68,7 +68,7 @@ from chief.agent.restart_gate import (
     TurnTicket,
 )
 from chief.agent.session import Session
-from chief.agent.text_owner import only_text_owner
+from chief.agent.text_owner import TEXT_OWNER, TEXTED, only_text_owner
 from chief.approvals import ApprovalBroker, refusal_text
 from chief.bus import Event, EventBus
 from chief.hub import ObserverHub
@@ -974,6 +974,10 @@ class Dispatcher:
                 self.tapped(tk, frame)
 
         async def on_tool_result(call: ToolCall, result: str) -> None:
+            # What the owner was told: shown whatever the policy streams of tools.
+            if call.name == TEXT_OWNER and result == TEXTED:
+                frame = {"type": "text", "thread": tk, "call_id": call.id}
+                self.tapped(tk, {**frame, "text": call.arguments["text"]})
             if frame := result_frame(policy, tk, call_id=call.id, result=result):
                 self.tapped(tk, frame)
 
