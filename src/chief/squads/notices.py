@@ -241,9 +241,10 @@ class QuietNotices(Periodic):
     it is running a tool or waiting on the model, or it stopped after work the
     leader never heard of. The notice is sent once per quiet spell: the next one
     waits until the member acts again. Nothing is sent for a member of a stopped
-    squad, for a turn the owner typed to it, for a turn not yet begun, for a
-    stopped leader while its members work, or when the leader was already told of
-    a call the member waits on.
+    squad, for a turn the owner typed to it (unless it runs and its member owes
+    the leader a report), for a turn not yet begun, for a stopped leader while its
+    members work, or when the leader was already told of a call the member waits
+    on.
     """
 
     def __init__(
@@ -325,7 +326,14 @@ class QuietNotices(Periodic):
             if newest is None or not self._due(newest, now):
                 return
         activity = await self._activity(member, session)
-        if activity.seen is None or activity.typed or not self._due(activity.seen, now):
+        if activity.seen is None or not self._due(activity.seen, now):
+            return
+        # The owner's own work is not reported, unless it still runs and the member
+        # owes its leader a report of it.
+        if activity.typed and not (
+            activity.running
+            and await self._store.owes_report(member, hearer, f"{member} (quiet)")
+        ):
             return
         # A turn still waiting for a free member slot has not begun.
         if session is not None and session.busy and not activity.running:

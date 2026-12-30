@@ -6,7 +6,8 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
 
-from chief.adapters.base import Message, Requeue
+from chief.adapters.base import SYSTEM, Message, Requeue
+from chief.agent.activity import read_activity
 from chief.agent.inbox import Inbox, Injected
 from chief.agent.loop import run_turn
 from chief.agent.manager import SessionManager
@@ -346,6 +347,24 @@ async def test_session_injects_into_a_running_turn(store: MessageStore) -> None:
         "sender": "owner",
         "injected": True,
     } in stored
+
+
+async def test_an_owner_message_joining_a_system_turn_makes_it_the_owners(
+    store: MessageStore,
+) -> None:
+    gate = Gate()
+    provider = FakeProvider([tool_turn("wait", {}), text_turn("ok")])
+    manager = manager_for(provider, store, gate.registry())
+    session = await manager.get_or_create("cli:t", "cli")
+    log: list[str] = []
+    turn = asyncio.create_task(session.run_turn("wake", noop_delta, sender=SYSTEM))
+    await gate.entered.wait()
+    assert not (await session.activity()).typed
+    assert session.inject(item("change course", log)) is True
+    gate.release.set()
+    await turn
+    assert (await session.activity()).typed
+    assert (await read_activity(store, "cli:t")).typed
 
 
 async def test_session_requeues_an_injection_when_the_turn_fails(

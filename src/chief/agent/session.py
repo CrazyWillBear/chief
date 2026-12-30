@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
-from chief.agent.activity import Activity, read_activity
+from chief.agent.activity import Activity, is_closing, read_activity, typed_by_owner
 from chief.agent.compaction import Compactor, CompactResult, announce, estimate_tokens
 from chief.agent.compaction_note import CompactionError
 from chief.agent.inbox import (
@@ -54,7 +54,7 @@ from chief.hooks import (
 from chief.hooks.context import TurnResult
 from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ToolCall, Usage, for_model
-from chief.provider.images import HOOK_KEY, INJECTED_KEY, MAIL_ID_KEY, TASKS_KEY
+from chief.provider.images import HOOK_KEY, INJECTED_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
 from chief.tools import ToolDispatcher
 
@@ -237,11 +237,12 @@ class Session:
         # The tool the running call is in, for the squad view; None between calls.
         self.current_tool: str | None = None
         # Wall-clock stamps the quiet check reads (#475): when output last arrived,
-        # when work last began (a turn, or a non-talk tool), whether the owner typed
-        # the turn, and whether one is running now.
+        # when work last began (a turn, or a non-talk tool), the messages that have
+        # given the latest turn its work (since the last closing answer), and whether
+        # one is running now.
         self._seen_at: float | None = None
         self._worked_at: float | None = None
-        self._owner_opened = False
+        self._span: list[dict[str, Any]] = []
         self._running = False
         self._budget = budget
         self._downgrade_model = downgrade_model
@@ -618,10 +619,9 @@ class Session:
         is_group: bool | None,
         woken_by: frozenset[str],
     ) -> TurnResult:
-        # Mail from the owner is delivered as mail, so it is not the owner typing.
-        self._owner_opened = sender == "owner" and not any(  # adapters.base.OWNER
-            MAIL_ID_KEY in message for message in opening
-        )
+        if self._span and is_closing(self._span[-1]):
+            self._span = []
+        self._span.extend(opening)
         # A stopped squad's member keeps its message for after /squad resume:
         # stored and marked read, no model call, no hooks or compaction.
         if held := await self._stop_text():
@@ -813,7 +813,7 @@ class Session:
         return Activity(
             seen=self._seen_at,
             worked=self._worked_at,
-            typed=self._owner_opened,
+            typed=typed_by_owner(self._span),
             running=self._running,
             tool=self.current_tool,
         )
@@ -1022,6 +1022,7 @@ class Session:
     async def _live_append(self, message: dict[str, Any]) -> None:
         """Persist one turn message the instant the loop produces it."""
         self._stamp()
+        self._span.append(message)
         # ``self._messages`` is extended once, in ``_one_turn``, after the whole
         # turn finishes; this only writes the store early, so a concurrent
         # reader sees real progress mid-turn.

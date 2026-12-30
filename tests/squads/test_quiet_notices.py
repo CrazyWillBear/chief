@@ -316,6 +316,29 @@ async def test_a_turn_opened_by_the_owners_typed_text_gets_no_notice(
     assert scene.outbox.sent == []
 
 
+async def test_an_owners_running_turn_is_reported_when_its_member_owes_a_report(
+    scene: Scene,
+) -> None:
+    await scene.mail(LEAD, A, scene.now + 1)
+    scene.session.running = True
+    scene.session.current_tool = "shell"
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    scene.session.typed = True
+    await scene.tick()
+    [sent] = scene.outbox.sent
+    assert "running shell" in sent.text
+
+
+async def test_an_owners_turn_that_stopped_is_not_reported_even_if_owed(
+    scene: Scene,
+) -> None:
+    await scene.mail(LEAD, A, scene.now + 1)
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    scene.session.typed = True
+    await scene.tick()
+    assert scene.outbox.sent == []
+
+
 async def test_a_held_call_the_leader_was_told_of_is_not_repeated(
     scene: Scene,
 ) -> None:
