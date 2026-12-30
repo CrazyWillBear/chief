@@ -289,9 +289,23 @@ async def serve_fake(**knobs: Any) -> AsyncIterator[FakeOAuth]:
             await task
         finally:
             sock.close()
-            # sse_starlette latches this process-wide flag when its watcher (it
-            # polls every half second) sees a server shutting down, and after
-            # that every SSE response in the process ends at once. A teardown
-            # slowed by a request still in flight would break the next test's
-            # server, so it is cleared here.
-            AppStatus.should_exit = False
+            await _forget_shutdown()
+
+
+async def _forget_shutdown() -> None:
+    """Undo what a server's shutdown leaves behind in sse_starlette.
+
+    Its watcher polls every half second. Once it sees a server shutting down it
+    latches a process-wide flag, and every later SSE response in the process ends
+    at once: the next test's login would wait a minute for an answer. The watcher
+    outlives the server, so it is stopped first, or it could latch the flag again.
+    """
+    watchers = [
+        task
+        for task in asyncio.all_tasks()
+        if getattr(task.get_coro(), "__qualname__", "") == "_shutdown_watcher"
+    ]
+    for watcher in watchers:
+        watcher.cancel()
+    await asyncio.gather(*watchers, return_exceptions=True)
+    AppStatus.should_exit = False
