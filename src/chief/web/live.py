@@ -17,6 +17,7 @@ from chief.approvals import ApprovalBroker, refusal_text
 from chief.card_frame import card_frame
 from chief.hub import Frame, ObserverHub
 from chief.persistence.store import MessageStore
+from chief.web.view import has_news
 
 # The client treats a stream silent for longer than this as dead and reconnects
 # (``STALE_MS`` in ``stream.js`` must stay well above it).
@@ -26,15 +27,18 @@ HEARTBEAT_SECONDS = 15.0
 async def mark_chat_read(
     store: MessageStore, hub: ObserverHub, thread: str, at: float
 ) -> None:
-    """Move a chat's read mark forward to ``at``, and tell every open tab once.
+    """Move a chat's read mark forward to ``at``, and tell every open tab.
 
     Args:
         store: Holds the read marks.
-        hub: Sends the ``read`` frame to every observer, when the mark moved.
+        hub: Sends the ``read`` frame to every observer, when the mark of a chat with
+            news moved.
         thread: The chat the owner has read.
         at: Epoch seconds the owner has read up to.
     """
-    if await store.set_read_to(thread, at):
+    # Each frame makes every tab refetch its list, so none for a chat with no dot.
+    unread = has_news((await store.unseen()).get(thread, []))
+    if await store.set_read_to(thread, at) and unread:
         hub.broadcast({"type": "read", "thread": thread})
 
 

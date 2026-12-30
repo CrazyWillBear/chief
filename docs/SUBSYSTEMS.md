@@ -44,7 +44,7 @@ file-length cap):
 | `POST /delete` | buffer deletion |
 | `POST /pin` | pin or unpin a thread in the sidebar — `{thread, pinned}`, 200/400/404 (unknown thread) |
 | `POST /shield` | guard or unguard a thread — `{thread, shielded}`, 200/400/404 (unknown thread) |
-| `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
+| `POST /read` | the owner has read a chat up to now — `{thread}`, moves its read mark and, if the chat was unread, sends a `read` frame to every open tab; 200 always (an unknown thread changes nothing) |
 | `GET /settings` | `?thread=`: the Tools and rules panel's state for a chat: `notices` (why a setting is frozen: a bad settings file, a bad `tools` block, a tool set), `tools` (each `{name, group, state: on\|ask\|off, holder, editable, fixed, note}`: `holder` the session that took an off tool, `owner` for the owner's; `group` is `Built in` or the MCP server; `fixed` marks a reporting tool, always on), `always_here` (the `allow` rules), `ask_rules` (the `ask` rules that are not a tool name), `auto` (true, false or null for the default), `auto_locked` (true when the chat's settings file cannot be used, so auto mode is off and its choices are dimmed; the notice names the file's path); 404 for an unknown chat |
 | `POST /settings/tool` | `{thread, tool, state}` with state `on`, `ask` (an `ask` rule under the tool's name) or `off` (the `tools` block's `off`, held by `owner`); one file write per change (`SessionFiles.set_tool`). 200; 400 for a bad state or a reporting tool (always on); 404 for an unknown chat or tool; 409 with the reason when the chat's settings are frozen (a bad file or `tools` block, a tool set, an MCP tool the chat does not offer) or the write fails. Counts as the owner typing in the chat |
 | `POST /settings/forget` | `{thread, rule, list}`: take a rule out of `list` (`allow` for "Always here" ×, `ask` for an ask rule with args); 200; 400 for any other `list`; 404 for an unknown chat. Counts as the owner typing |
@@ -188,17 +188,17 @@ calls, squad group context, a failed or unconfirmed text, text that went nowhere
 A new chat starts at the epoch, so its first message counts; a chat that predates the
 mark is marked read at boot (`start_read_marks`).
 
-The owner reads a chat when it is open in a visible tab with no squad page over it:
-on opening it, on leaving it for another chat, when news arrives in it, and when its tab
-comes back into view with news waiting. Each read posts `POST /read` at server time, so the mark is the same whichever
-tab sent it. A mark that moves sends a `read` frame, and every open tab refetches
-`GET /sessions` and takes its `unread`. On the phone, iMessage moves the mark two ways
-(see [LIFECYCLE](LIFECYCLE.md), the iMessage steps): the `date_read` stamp on chief's
-texts, and the owner's own text to chief, which counts as read up to when it was sent.
-Neither moves it past a text chief still holds for a closed desktop; that text is news
-from when it was held, and reading the chat on the page clears it.
-The page never guesses the dot from a `tick` or a `read` frame: it refetches
-`GET /sessions` and uses its `unread`.
+The owner reads a chat when it is open in a visible tab with no squad page over it: on
+opening it, on leaving it for another chat, when news arrives in it, and when its tab
+comes back into view with news waiting. Each read posts `POST /read` at server time, so
+the mark is the same whichever tab sent it. When the mark of an unread chat moves, a
+`read` frame goes out, and every open tab refetches `GET /sessions` and takes its
+`unread`. On the phone, iMessage moves the mark two ways (see [LIFECYCLE](LIFECYCLE.md),
+the iMessage steps): the `date_read` stamp on chief's texts, and the owner's own text to
+chief, which counts as read up to when it was sent. Neither moves it past a text chief
+still holds for a closed desktop; that text is news from when it was held, and reading the
+chat on the page clears it. The page never guesses the dot from a `tick` or a `read`
+frame: it refetches `GET /sessions` and uses its `unread`.
 
 ### Guarded sessions
 

@@ -1298,6 +1298,20 @@ async def test_read_clears_the_dot_and_tells_every_tab(web: WebParts) -> None:
     assert {"type": "read", "thread": "web:main"} in frames
 
 
+async def test_a_read_that_cleared_nothing_tells_no_tab(web: WebParts) -> None:
+    client, _, _, store, _, hub, _ = web
+    await login(client)
+    await store.ensure_session("web:main", "web")
+    await store.append("web:main", [{"role": "user", "content": "hi"}])
+    queue = hub.listen()
+
+    response = await client.post("/read", json={"thread": "web:main"})
+
+    assert response.status_code == 200
+    assert await store.unseen() == {}  # the mark moved all the same
+    assert queue.empty()
+
+
 async def test_a_read_mark_survives_a_restart(
     web: WebParts, engine: AsyncEngine
 ) -> None:
