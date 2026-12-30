@@ -28,6 +28,7 @@ from tests.squads.test_board_daemon import (
     LEAD,
     A,
     B,
+    bodies,
     provider_for,
     settled,
     squad_of_three,
@@ -35,12 +36,6 @@ from tests.squads.test_board_daemon import (
 from tests.squads.test_tasks_daemon import assign, stops_with_an_open_task, tool
 
 MINUTE = 60
-DAILY = {
-    "action": "create",
-    "description": "daily checkin",
-    "spec": "0 9 * * *",
-    "prompt": "say hi",
-}
 QUIET = "has been quiet for"
 GATE = ("send_msg", "read_file", "spawn_agent", "shell")
 
@@ -200,9 +195,16 @@ async def test_a_leaders_mention_after_an_owners_job_is_reported_when_hung(
     provider = FakeProvider([])
     provider.route(
         IS[LEAD],
-        [tool_turn("send_msg", {"to": A, "text": "HANG-A"}), text_turn("sent")],
+        [
+            tool_turn("send_msg", {"to": A, "text": "HANG-A"}),
+            text_turn("sent"),
+            text_turn("heard"),
+            text_turn("noticed"),
+        ],
     )
-    provider.route("HANG-A", [text_turn("done")], hold=hold)
+    provider.route(
+        "HANG-A", [text_turn("done"), text_turn("again"), text_turn("more")], hold=hold
+    )
     provider.route(IS[A], [text_turn("finished")])
     async with quiet_squad(tmp_path, sock_path, provider) as (app, clock):
         await app.dispatcher.handle(owner("web", A, "do it"))
@@ -229,3 +231,51 @@ async def test_a_note_read_into_an_owners_turn_leaves_it_the_owners(
         assert await quiet_notices(app, LEAD) == []
         hold.set()
         await job
+
+
+async def test_a_stop_is_reported_once_and_no_quiet_notice_follows(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = stops_with_an_open_task(
+        text_turn("noted"), text_turn("spare"), member=[text_turn("done")]
+    )
+    async with quiet_squad(tmp_path, sock_path, provider) as (app, clock):
+        await assign(app)
+        await settled(app)
+        await clock.later(11)
+        assert await quiet_notices(app, LEAD) == []
+        stops = [body for _, body in await bodies(app, LEAD) if "stopped:" in body]
+        assert len(stops) == 1
+
+
+async def test_an_owners_job_parked_on_an_approval_is_not_reported_after_it_finishes(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    notes = tmp_path / "notes.txt"
+    notes.write_text("the notes")
+    provider = provider_for(
+        {
+            A: [
+                tool_turn("read_file", {"path": str(notes)}),
+                text_turn("finished"),
+                text_turn("spare"),
+            ]
+        }
+    )
+    overrides = {"gate_always_ask": ("read_file",)}
+    async with quiet_squad(tmp_path, sock_path, provider, **overrides) as (app, clock):
+        broker = app.dispatcher._approvals
+        assert broker is not None
+        job = asyncio.create_task(app.dispatcher.handle(owner("web", A, "do it")))
+        async with asyncio.timeout(5):
+            while not (cards := broker.open_cards()):
+                await asyncio.sleep(0.02)
+        [card] = cards
+        await clock.later(11)
+        assert broker.resolve(card.shown_in, f"yes {card.id}")
+        await job
+        await clock.later(11)
+        assert await quiet_notices(app, LEAD) == []
+        monkeypatch.setattr(app.cleanup._manager, "peek", lambda thread: None)
+        await clock.later(11)
+        assert await quiet_notices(app, LEAD) == []
