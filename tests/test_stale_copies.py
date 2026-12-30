@@ -361,7 +361,7 @@ async def test_jev_without_a_key_is_told_once_and_again_when_it_changes(
     assert len(web.sent) == 3
 
 
-async def test_the_files_that_take_over_from_jev_are_named(
+async def test_the_files_that_decide_are_named_with_the_model_they_displace(
     tmp_path: Path, store: MessageStore
 ) -> None:
     web = CapturingAdapter("web")
@@ -375,21 +375,49 @@ async def test_the_files_that_take_over_from_jev_are_named(
     for _ in range(2):
         await _boot(app, tmp_path)
     [(_, text)] = web.sent
-    assert "`mine` (haiku)" in text
+    assert "`mine` (haiku, not jev)" in text
     assert not any(f"`{name}`" in text for name in ("settled", "plain", "same"))
 
 
-@pytest.mark.parametrize(
-    "config",
-    [
-        {},  # no key, and nothing asks for jev
-        {"typesafe_api_key": "k", "models": {"default": "m", "classifier": "sonnet"}},
-    ],
-)
-async def test_no_classifier_notice_where_jev_was_never_expected(
-    tmp_path: Path, store: MessageStore, config: dict[str, Any]
+async def test_a_file_that_beats_the_classifier_model_is_told_with_or_without_a_key(
+    tmp_path: Path, store: MessageStore
 ) -> None:
     web = CapturingAdapter("web")
     _classifier(tmp_path, "mine", "haiku")
-    await _boot(_models_app(store, web, tmp_path, **config), tmp_path)
+    sonnet = {"default": "m", "classifier": "sonnet"}
+    keyed = _models_app(store, web, tmp_path, models=sonnet, typesafe_api_key="k")
+    await _boot(keyed, tmp_path)
+    await _boot(_models_app(store, web, tmp_path, models=sonnet), tmp_path)
+    [(_, text)] = web.sent  # the same news either way, so told once
+    assert "`mine` (haiku, not sonnet)" in text
+
+    opus = {**sonnet, "classifier": "opus"}
+    await _boot(_models_app(store, web, tmp_path, models=opus), tmp_path)
+    assert "`mine` (haiku, not opus)" in web.sent[-1][1] and len(web.sent) == 2
+
+
+async def test_a_configured_classifier_that_no_file_has_is_named_until_it_does(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "wake-judge")
+    own = {"wake-judge": "haiku", "wake-jugde": "haiku"}
+    for _ in range(2):
+        await _boot(_models_app(store, web, tmp_path, classifiers=own), tmp_path)
+    [(_, text)] = web.sent
+    assert "`wake-jugde`" in text and "`wake-judge`" not in text
+
+    _classifier(tmp_path, "wake-jugde")
+    await _boot(_models_app(store, web, tmp_path, classifiers=own), tmp_path)
+    assert len(web.sent) == 1
+
+
+async def test_no_classifier_notice_where_the_same_model_answers_as_before(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    web = CapturingAdapter("web")
+    _classifier(tmp_path, "mine", "haiku")
+    _classifier(tmp_path, "tool-approval", "haiku")
+    models = {"default": "m", "approval": "sonnet"}
+    await _boot(_models_app(store, web, tmp_path, models=models), tmp_path)
     assert web.sent == []

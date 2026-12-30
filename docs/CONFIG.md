@@ -185,7 +185,8 @@ Notes on specific keys:
   checks, memory relevance and those of packages. Set the model in `config.yaml`
   rather than in the file: an edited file gets no more updates. `jev` without a key
   is skipped, so the backup answers, and the owner is told at start. The owner is
-  also told which files' `model:` answers where `jev` otherwise would. When no
+  also told which files' `model:` answers instead of `models.classifier`, `jev` or an
+  older role, and which names under `classifiers:` no file has. When no
   model can answer, a safety check withholds or asks. Read at boot, except the
   files, which are read on each call.
 - **`temperature` is popped out of the `models` block**, not a sibling key.
@@ -505,7 +506,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `squads/<squad key>/` | a squad's shared files, kept when the squad is deleted; tracked by the instance history, so `/rollback` covers them |
 | `chief.sock` | unix socket for `chief cli` |
 | `audit.jsonl` | every gated tool call, each classifier run (`classifier`: which one, the model that answered, whether it was the backup; never the text), and each MCP login step (`mcp_auth_*`: server + reason only) |
-| `stale-copies.json` | what the owner was told once at boot: edited copies of shipped files, and named iMessage chats that now start on `texting` |
+| `stale-copies.json` | what the owner was told once at boot: edited copies of shipped files, named iMessage chats that now start on `texting`, and three notices about classifiers: `jev` named without a TypeSafe key, files whose `model:` answers instead of another model, and names under `classifiers:` that no file has. A classifier notice is sent again when what it says changes, or when it applies again after a start where it did not |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
 | `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |
 | `installed.yaml` | package install registry |

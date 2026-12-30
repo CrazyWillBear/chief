@@ -29,9 +29,10 @@ logger = logging.getLogger(__name__)
 MARKER_FILE = "stale-copies.json"
 #: The marker's entry for the texting notice; no instance path is named so.
 _TEXTING_TOLD = "chats-on-texting"
-#: And those for the two classifier notices, each with a hash of what was told.
+#: And those for the classifier notices, each with a hash of what was told.
 _JEV_KEYLESS_TOLD = "jev-without-a-key"
-_JEV_LEFT_TOLD = "classifiers-off-jev"
+_FILES_DECIDE_TOLD = "classifier-files-that-decide"
+_NO_FILE_TOLD = "classifiers-without-a-file"
 
 
 async def report_stale_copies(
@@ -120,7 +121,10 @@ async def report_texting_chats(app: "App", data_dir: Path) -> None:
 
 
 async def report_classifier_models(app: "App", data_dir: Path) -> None:
-    """Tell the owner when ``jev`` can't answer, or a classifier's file leaves it.
+    """Tell the owner where a classifier's model is not what the config suggests.
+
+    That is where ``jev`` has no key, where a classifier's file decides over the
+    config, and where the config names a classifier that no file has.
 
     Each is told once, again when what it says changes, and again after it stopped
     applying for a start in between. The log says it at every start.
@@ -134,7 +138,8 @@ async def report_classifier_models(app: "App", data_dir: Path) -> None:
     now = dict(told)
     for key, text in (
         (_JEV_KEYLESS_TOLD, _jev_without_a_key(app.config)),
-        (_JEV_LEFT_TOLD, _files_off_jev(app.config)),
+        (_FILES_DECIDE_TOLD, _files_that_decide(app.config)),
+        (_NO_FILE_TOLD, _names_without_a_file(app.config)),
     ):
         if text is None:
             now.pop(key, None)
@@ -176,23 +181,34 @@ def _jev_without_a_key(config: Config) -> str | None:
     return text
 
 
-def _files_off_jev(config: Config) -> str | None:
-    """Name the classifier files whose ``model:`` answers where ``jev`` would."""
-    if not config.typesafe_api_key:
-        return None
-    if config.models.get("classifier", JEV) != JEV:
-        return None
+def _files_that_decide(config: Config) -> str | None:
+    """Name each classifier file whose ``model:`` keeps another model from answering."""
+    models = ClassifierModels(config.models, config.classifiers)
+    keyed = bool(config.typesafe_api_key)
     files = [
-        f"`{d.name}` ({d.model})"
+        f"`{d.name}` ({d.model}, not {other})"
         for d in ClassifierRegistry(config.classifiers_dir).scan()
-        if d.model and d.model != JEV and d.name not in config.classifiers
+        if (other := models.displaced(d, keyed=keyed))
     ]
     if not files:
         return None
     return (
-        "The `model:` line in a classifier's file now decides who answers it, so "
-        f"these no longer use `{JEV}`: {', '.join(files)}. To go back to it, "
-        f"delete that line or set `classifiers.<name>.model: {JEV}` in config.yaml."
+        "The `model:` line in a classifier's file decides who answers it. It does for "
+        f"{', '.join(files)}. To change that, delete the line or set "
+        "`classifiers.<name>.model` in config.yaml."
+    )
+
+
+def _names_without_a_file(config: Config) -> str | None:
+    """Name each entry under ``classifiers:`` that sets a model for no classifier."""
+    known = {d.name for d in ClassifierRegistry(config.classifiers_dir).scan()}
+    names = [f"`{name}`" for name in config.classifiers if name not in known]
+    if not names:
+        return None
+    return (
+        f"`classifiers:` in config.yaml sets a model for {', '.join(names)}, but no "
+        "usable classifier file has that name, so it does nothing. Check the spelling "
+        "and the file, or install the package it belongs to."
     )
 
 

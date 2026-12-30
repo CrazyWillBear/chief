@@ -783,7 +783,7 @@ set, that is `jev` with a TypeSafe key, then the default model.
   it gives no score, so no threshold applies. The same holds for auto mode's checks
   and monitor judges. Naming such a model is the owner's choice: `config.yaml` and
   the classifier files are on the safety floor, and chief says at start when a
-  file's `model:` takes over from `jev`.
+  file's `model:` takes over from `jev` or `models.classifier`.
 - **Unavailable** — neither could look, `jev` without a key included. For a tool
   result this also covers a screen that errored or ran out of its budget, and the
   hook runner's own timeout on it.
