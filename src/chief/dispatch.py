@@ -939,7 +939,9 @@ class Dispatcher:
                 frame["group"] = kind
             mail = mail_view(read["content"]) if MAIL_ID_KEY in read else None
             if mail:
-                frame["mail"], frame["text"] = mail
+                frame.update(mail=mail.sender, text=mail.body)
+                if mail.notice:
+                    frame["notice"] = True
             self.tapped(tk, frame)
 
         async def on_delta(text: str) -> None:

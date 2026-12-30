@@ -117,15 +117,15 @@ function addMsg(role, text, unsent){
 const GROUP_LINES = {new: "Message from the group chat",
   earlier: "Earlier group chat messages"};
 /* the quiet line a direct message reads under: chief's own notice, or the sender's name */
-const mailLine = (from) =>
-  from === "chief" ? "Notice from chief" : "Message from " + threadTitle(from);
+const mailLine = (from, notice) =>
+  notice ? "Notice from chief" : "Message from " + threadTitle(from);
 /* a message the session read, from an inbound frame or a history row: what was typed
    here, or a quiet line that opens to what came from its squad's group chat, or from
-   another session (`mail` is the sender, and `text` the body) */
-function addOwner({text, group, mail}){
+   another session (`mail` is the sender, `notice` is chief's own, and `text` the body) */
+function addOwner({text, group, mail, notice}){
   if (!group && !mail){ addMsg("owner", text); return; }
   dropEmpty();
-  const row = mail ? details("msg group mail", mailLine(mail))
+  const row = mail ? details("msg group mail", mailLine(mail, notice))
     : details("msg group", GROUP_LINES[group]);
   row.raw = text;
   row.append(make("div", "group-text", mail ? text : groupText(text)));
