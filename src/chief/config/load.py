@@ -15,7 +15,7 @@ from typing import Any
 import yaml
 from pydantic import TypeAdapter, ValidationError
 
-from chief.config import coerce, coerce_profiles, coerce_scope
+from chief.config import coerce
 from chief.config.schema import Config, ConfigError
 
 logger = logging.getLogger(__name__)
@@ -120,9 +120,9 @@ _JUDGED = {
     "update_source": coerce.update_source,
     "provider_backends": coerce.backends,
     "provider_aliases": coerce.aliases,
-    "gate_always_scope": coerce_scope.always_scope,
+    "gate_always_scope": coerce.always_scope,
     "stream_channel_defaults": coerce.stream_channel_defaults,
-    "tool_profiles": coerce_profiles.tool_profiles,
+    "tool_profiles": coerce.tool_profiles,
 }
 _MISSING = object()
 _VALIDATOR = TypeAdapter(Config)
