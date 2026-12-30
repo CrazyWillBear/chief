@@ -57,6 +57,14 @@ def test_load_or_create_secret_persists_and_reuses(tmp_path: Path) -> None:
     assert path.stat().st_mode & 0o777 == 0o600
 
 
+def test_a_loose_existing_secret_is_tightened_and_kept(tmp_path: Path) -> None:
+    path = tmp_path / "web_session_secret"
+    path.write_text("kept-secret")
+    path.chmod(0o644)
+    assert load_or_create_secret(path) == "kept-secret"
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
 # The only routes a browser without a session may reach. Everything else the
 # app registers must answer the plain 401 — a new route is guarded by default.
 OPEN_ROUTES = {

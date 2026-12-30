@@ -18,6 +18,8 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
+from chief.config_history import write_private
+
 COOKIE_NAME = "chief_session"
 SECRET_PATH = Path("secrets/web_session_secret")
 
@@ -34,11 +36,11 @@ def load_or_create_secret(path: Path = SECRET_PATH) -> str:
         The session secret.
     """
     if path.exists():
+        # Tightened here too: a copy left loose by an older build is still a secret.
+        path.chmod(0o600)
         return path.read_text().strip()
     secret = secrets.token_urlsafe(32)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(secret)
-    path.chmod(0o600)
+    write_private(path, secret.encode(), 0o600)
     return secret
 
 
