@@ -34,6 +34,7 @@ from tests.squads.test_board_daemon import (
     settled,
     squad_of_three,
 )
+from tests.squads.test_squad_daemon import on_web
 from tests.squads.test_tasks_daemon import assign, stops_with_an_open_task, tool
 
 PROXY = "web:proxy"
@@ -233,6 +234,18 @@ async def test_a_note_read_into_an_owners_turn_leaves_it_the_owners(
         assert await quiet_notices(app, LEAD) == []
         hold.set()
         await job
+
+
+async def test_an_owners_group_post_answered_by_its_reader_is_not_reported_quiet(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(IS[A], [tool_turn("group_chat", {"text": "done"}), text_turn("ok")])
+    async with quiet_squad(tmp_path, sock_path, provider) as (app, clock):
+        await on_web(app, "/squad post site @a do it")
+        await settled(app)
+        await clock.later(11)
+        assert await quiet_notices(app, LEAD) == []
 
 
 async def test_a_stop_is_reported_once_and_no_quiet_notice_follows(

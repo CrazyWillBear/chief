@@ -60,6 +60,11 @@ def test_a_group_post_that_woke_its_reader_gives_the_work_away() -> None:
     assert gives_work({**MAIL, GROUP_KEY: GROUP_NEW}) is False
 
 
+def test_an_owners_group_post_that_woke_a_reader_gives_the_owner_the_work() -> None:
+    owners_post = {**OWNERS_TEXT, MAIL_ID_KEY: "m", GROUP_KEY: GROUP_NEW}
+    assert gives_work(owners_post) is True
+
+
 def test_group_context_gives_nothing() -> None:
     assert gives_work({**MAIL, GROUP_KEY: GROUP_EARLIER}) is None
 
