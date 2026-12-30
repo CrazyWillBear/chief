@@ -1,24 +1,28 @@
 """Classifiers: an internal label and score primitive over the model seam.
 
-Definitions live in ``classifier_defs`` (markdown with YAML frontmatter).
-``classify`` asks TypeSafe for a typed Choice when a key is configured, else
-(or on its failure) runs a small model turn, matching one declared label
-tolerant of case and whitespace, retrying twice more before raising
-``ClassifierError``. It is internal only: there is no agent-facing
-tool. Monitors and other core services call it directly.
+Definitions live in ``classifier_defs`` (markdown with YAML frontmatter), and
+``classifier_models`` says which model answers one and which steps in when that
+fails. ``jev`` is TypeSafe, asked typed questions; any other model runs a small
+turn. It is internal only: there is no agent-facing tool. Monitors and other core
+services call it directly.
 
-``score`` is the graded sibling: a 0-1 number from a TypeSafe Noul question, so
-callers can tier on strength rather than a yes/no. Its LLM fallback maps the
-label to a score: the definition's optional ``scores`` frontmatter mapping, else
-the first declared label is 1.0 and every other label 0.0.
+``classify`` picks one declared label, tolerant of case and whitespace, giving a
+model three tries. ``score`` is the graded sibling: a 0-1 number, so callers can
+tier on strength rather than a yes/no. A model other than ``jev`` picks a label,
+which maps to a score: the definition's optional ``scores`` frontmatter mapping,
+else the first declared label is 1.0 and every other label 0.0. ``check`` asks
+every check a definition declares (``classifier_checks``) at once and returns the
+ones that trip, with the scores.
 
-``check`` asks every check a definition declares (``classifier_checks``) at once
-and returns the ones that trip, with the scores.
+Each run leaves an audit row: the classifier, the model that answered and whether
+it was the backup, never the text.
 """
 
+import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
+from chief.audit import AuditLog
 from chief.classifier_checks import (
     Check,
     Checked,
@@ -32,6 +36,7 @@ from chief.classifier_defs import (
     ClassifierRegistry,
     validate,
 )
+from chief.classifier_models import JEV, ClassifierModels
 from chief.provider.base import Completion, Provider
 from chief.typesafe import Asker, TypeSafeError, choice, noul
 
@@ -58,16 +63,22 @@ class Classifier:
         default_model: str | Callable[[], str],
         *,
         typesafe: Asker | None = None,
+        models: ClassifierModels | None = None,
+        audit: AuditLog | None = None,
+        timeout_s: float | None = None,
     ) -> None:
         """Create a classifier over the model seam.
 
         Args:
-            provider: Runs the fallback model turns.
+            provider: Runs the turns of every model but ``jev``.
             registry: Source of classifier definitions.
-            default_model: Model used when neither the call nor the definition
-                names one. A callable is read on each call, so a live change to
-                the default reaches later calls.
-            typesafe: TypeSafe client tried first when set.
+            default_model: The backup when none is configured. A callable is read
+                on each call, so a live change to the default reaches later calls.
+            typesafe: TypeSafe client that answers as ``jev``; None without a key.
+            models: The configured models; None configures none.
+            audit: Log each run is recorded in; never the text.
+            timeout_s: Seconds a model turn may take while another model is left
+                to step in; None for no bound.
         """
         self._provider = provider
         self._registry = registry
@@ -77,6 +88,9 @@ class Classifier:
         else:
             self._default_model = default_model
         self.typesafe = typesafe
+        self._models = models or ClassifierModels()
+        self._audit = audit
+        self._timeout_s = timeout_s
 
     async def classify(
         self,
@@ -88,35 +102,27 @@ class Classifier:
     ) -> str:
         """Classify text into one of the definition's declared labels.
 
-        TypeSafe answers first when configured (a typed Choice, no free-text
-        parse); on its failure, or with ``typesafe=False``, a model turn runs,
-        retried up to three times in all.
-
         Args:
             name: Which classifier definition to run.
             text: The text to classify.
-            model: Model for the fallback turn; else the definition's, else the
-                default.
-            typesafe: False skips TypeSafe and goes straight to the model.
+            model: Backup model for this call; else the configured one.
+            typesafe: False skips ``jev``, leaving the other models.
 
         Returns:
             One of the definition's declared labels.
 
         Raises:
-            ClassifierError: If no classifier has that name, or the model never
-                returns a valid label.
+            ClassifierError: If no classifier has that name, or no model gave a
+                valid label.
         """
-        definition = self._registry.get(name)
-        if definition is None:
-            raise ClassifierError(f"no classifier named '{name}'")
-        if typesafe and self.typesafe is not None:
-            try:
-                return await _typesafe_label(self.typesafe, definition, text)
-            except TypeSafeError as exc:
-                logger.warning(
-                    "classifier %s: TypeSafe failed (%s); LLM path", name, exc
-                )
-        return await self._llm_label(definition, text, model)
+        definition = self._required(name)
+        return await self.first_answer(
+            definition,
+            lambda client: _typesafe_label(client, definition, text),
+            lambda asked, timeout_s: self.label(definition, text, asked, timeout_s),
+            backup=model,
+            typesafe=typesafe,
+        )
 
     async def score(
         self,
@@ -128,83 +134,189 @@ class Classifier:
     ) -> float:
         """Grade text on a 0-1 scale using the definition's prompt as the question.
 
-        TypeSafe answers first as a Noul score. On its failure, or with
-        ``typesafe=False``, the model path picks a label, mapped through
-        ``ClassifierDef.score_of`` (declared ``scores``, else first label 1.0
-        and the rest 0.0).
+        ``jev`` answers with a Noul score. Any other model picks a label, mapped
+        through ``ClassifierDef.score_of`` (declared ``scores``, else first label
+        1.0 and the rest 0.0).
 
         Args:
             name: Which classifier definition to run.
             text: The text to grade.
-            model: Model for the fallback turn; else the definition's, else the
-                default.
-            typesafe: False skips TypeSafe and goes straight to the model.
+            model: Backup model for this call; else the configured one.
+            typesafe: False skips ``jev``, leaving the other models.
 
         Returns:
             A score from 0.0 to 1.0.
 
         Raises:
-            ClassifierError: If no classifier has that name, or the fallback
-                never returns a valid label.
+            ClassifierError: If no classifier has that name, or no model gave a
+                valid answer.
         """
-        definition = self._registry.get(name)
-        if definition is None:
-            raise ClassifierError(f"no classifier named '{name}'")
-        if typesafe and self.typesafe is not None:
-            try:
-                return await _typesafe_score(self.typesafe, definition, text)
-            except TypeSafeError as exc:
-                logger.warning(
-                    "classifier %s: TypeSafe failed (%s); LLM path", name, exc
-                )
-        return definition.score_of(await self._llm_label(definition, text, model))
+        definition = self._required(name)
+
+        async def graded(asked: str, timeout_s: float | None) -> float:
+            return definition.score_of(
+                await self.label(definition, text, asked, timeout_s)
+            )
+
+        return await self.first_answer(
+            definition,
+            lambda client: _typesafe_score(client, definition, text),
+            graded,
+            backup=model,
+            typesafe=typesafe,
+        )
 
     async def check(self, name: str, text: str, *, model: str | None = None) -> Checked:
         """Ask every check a definition declares; say which ones trip.
 
-        TypeSafe scores them all in one request, each against its own
-        threshold. Without it, or on its failure, a model turn names them.
+        ``jev`` scores them all in one request, each against its own threshold.
+        Any other model names them in one turn.
 
         Args:
             name: Which classifier definition to run.
             text: The text to judge.
-            model: Model for the fallback turn; else the definition's, else the
-                default.
+            model: Backup model for this call; else the configured one.
 
         Returns:
-            The checks asked, those that tripped, and TypeSafe's scores.
+            The checks asked, those that tripped, and the scores ``jev`` gave.
 
         Raises:
             ClassifierError: If no classifier has that name, it declares no
-                usable checks, or the fallback never names them properly.
+                usable checks, or no model answered them properly.
         """
-        definition = self._registry.get(name)
-        if definition is None or not definition.checks:
-            raise ClassifierError(f"no classifier named '{name}' with usable checks")
+        definition = self._required(name)
         checks = definition.checks
-        if self.typesafe is not None:
-            try:
-                scores = await score_checks(
-                    self.typesafe, definition.prompt, checks, text, name
-                )
-                tripped = tuple(c for c in checks if scores[c.name] >= c.threshold)
-                return Checked(checks, tripped, scores)
-            except TypeSafeError as exc:
-                logger.warning(
-                    "classifier %s: TypeSafe failed (%s); LLM path", name, exc
-                )
-        named = await self._ask_model(
-            definition,
-            fallback_prompt(definition.prompt, checks),
-            text,
-            model,
-            lambda reply: match_checks(reply, checks),
-        )
-        return Checked(checks, named)
+        if not checks:
+            raise ClassifierError(f"classifier '{name}' has no usable checks")
 
-    async def _llm_label(
-        self, definition: ClassifierDef, text: str, model: str | None
+        async def scored(client: Asker) -> Checked:
+            scores = await score_checks(client, definition.prompt, checks, text, name)
+            tripped = tuple(c for c in checks if scores[c.name] >= c.threshold)
+            return Checked(checks, tripped, scores)
+
+        async def named(asked: str, timeout_s: float | None) -> Checked:
+            tripped = await self._ask_model(
+                definition,
+                fallback_prompt(definition.prompt, checks),
+                text,
+                asked,
+                timeout_s,
+                lambda reply: match_checks(reply, checks),
+            )
+            return Checked(checks, tripped)
+
+        return await self.first_answer(definition, scored, named, backup=model)
+
+    def order(
+        self, definition: ClassifierDef, backup: str | None = None
+    ) -> tuple[str, ...]:
+        """List the models a classifier is asked with, the first one first.
+
+        Args:
+            definition: The classifier's definition.
+            backup: Backup model for this call; else the configured one, else the
+                default model.
+
+        Returns:
+            One or two model names. With no first model configured that is
+            ``jev`` if there is a TypeSafe key, else the backup alone.
+        """
+        backup = backup or self._models.backup(definition.name) or self._default_model()
+        first = self._models.first(definition)
+        if first is None:
+            first = backup if self.typesafe is None else JEV
+        return (first,) if first == backup else (first, backup)
+
+    async def first_answer[T](
+        self,
+        definition: ClassifierDef,
+        ask_typesafe: Callable[[Asker], Awaitable[T]],
+        ask_model: Callable[[str, float | None], Awaitable[T]],
+        *,
+        backup: str | None = None,
+        typesafe: bool = True,
+    ) -> T:
+        """Ask a classifier's models in order until one answers, and audit it.
+
+        Args:
+            definition: The classifier's definition.
+            ask_typesafe: Asks ``jev`` through its client; raises on failure.
+            ask_model: Asks any other model, by name and the seconds a turn may
+                take; raises on failure.
+            backup: Backup model for this call; else the configured one.
+            typesafe: False skips ``jev``, as having no key does.
+
+        Returns:
+            The first answer given.
+
+        Raises:
+            ClassifierError: If no model answered.
+        """
+        order = self.order(definition, backup)
+        client = self.typesafe if typesafe else None
+        usable = [model for model in order if model != JEV or client is not None]
+        answered: str | None = None
+        failure: Exception | None = None
+        try:
+            for model in usable:
+                try:
+                    if model == JEV and client is not None:
+                        answer = await ask_typesafe(client)
+                    else:
+                        # The last one has nobody to leave time for.
+                        bound = None if model == usable[-1] else self._timeout_s
+                        answer = await ask_model(model, bound)
+                except Exception as exc:  # whatever went wrong, the next one is asked
+                    logger.warning(
+                        "classifier %s: %s failed: %r", definition.name, model, exc
+                    )
+                    failure = exc
+                else:
+                    answered = model
+                    return answer
+            raise ClassifierError(
+                f"classifier '{definition.name}' got no valid answer"
+            ) from failure
+        finally:
+            self.record(
+                definition.name, answered, backup=answered not in (None, order[0])
+            )
+
+    def record(self, name: str, model: str | None, *, backup: bool) -> None:
+        """Audit one run. A write that fails is logged, never raised.
+
+        Args:
+            name: The classifier's name.
+            model: The model that answered; None when none did.
+            backup: Whether that model was the backup.
+        """
+        if self._audit is None:
+            return
+        try:
+            self._audit.record(
+                "classifier", classifier=name, model=model, backup=backup
+            )
+        except OSError:
+            logger.exception("classifier %s: audit write failed", name)
+
+    async def label(
+        self, definition: ClassifierDef, text: str, model: str, timeout_s: float | None
     ) -> str:
+        """Have one model, not ``jev``, pick a label.
+
+        Args:
+            definition: The classifier's definition.
+            text: The text to classify.
+            model: The model to ask.
+            timeout_s: Seconds it may take; None for no bound.
+
+        Returns:
+            One of the definition's declared labels.
+
+        Raises:
+            ClassifierError: If three replies held no valid label.
+            TimeoutError: If it took too long.
+        """
         system = (
             f"{definition.prompt}\n\nRespond with exactly one of these labels "
             "and nothing else:\n" + "\n".join(definition.labels)
@@ -214,6 +326,7 @@ class Classifier:
             system,
             text,
             model,
+            timeout_s,
             lambda reply: _match_label(reply, definition.labels),
         )
 
@@ -222,25 +335,32 @@ class Classifier:
         definition: ClassifierDef,
         system: str,
         text: str,
-        model: str | None,
+        model: str,
+        timeout_s: float | None,
         parse: Callable[[str], T | None],
     ) -> T:
         """Run a model turn until ``parse`` reads its reply, three at most."""
-        model = model or definition.model or self._default_model()
         messages = [
             {"role": "system", "content": system},
             {"role": "user", "content": text},
         ]
-        for _ in range(3):
-            reply = ""
-            async for item in self._provider.stream(
-                model=model, messages=messages, tools=[]
-            ):
-                if isinstance(item, Completion):
-                    reply = item.text
-            if (answer := parse(reply)) is not None:
-                return answer
+        async with asyncio.timeout(timeout_s):
+            for _ in range(3):
+                reply = ""
+                async for item in self._provider.stream(
+                    model=model, messages=messages, tools=[]
+                ):
+                    if isinstance(item, Completion):
+                        reply = item.text
+                if (answer := parse(reply)) is not None:
+                    return answer
         raise ClassifierError(f"classifier '{definition.name}' gave no valid answer")
+
+    def _required(self, name: str) -> ClassifierDef:
+        definition = self._registry.get(name)
+        if definition is None:
+            raise ClassifierError(f"no classifier named '{name}'")
+        return definition
 
     def definition(self, name: str) -> ClassifierDef | None:
         """Look up a definition by name.

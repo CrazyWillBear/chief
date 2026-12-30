@@ -6,12 +6,16 @@ turn to one declared label, tolerant of case/whitespace, retrying twice more
 before raising ``ClassifierError``.
 """
 
+import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from chief.audit import AuditLog
 from chief.classifier_checks import Check, match_checks
+from chief.classifier_models import ClassifierModels
 from chief.classifiers import (
     Classifier,
     ClassifierDef,
@@ -129,15 +133,150 @@ async def test_an_unusable_typesafe_answer_falls_back_to_the_model(
     assert provider.models == ["m"]
 
 
-async def test_typesafe_skipped_and_model_overridden(tmp_path: Path) -> None:
-    registry = make_classifiers(tmp_path, fancy=WITH_MODEL)
+async def test_typesafe_skipped_and_the_calls_backup_used(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
     client, bodies = typesafe_stub(lambda state, qs: 500)
-    provider = FakeProvider([text_turn("B")])
+    provider = FakeProvider([text_turn("NO")])
     classifier = Classifier(provider, registry, "m", typesafe=client)
-    label = await classifier.classify("fancy", "x", model="haiku", typesafe=False)
-    assert label == "B"
+    label = await classifier.classify("wake-judge", "x", model="haiku", typesafe=False)
+    assert label == "NO"
     assert bodies == []
     assert provider.models == ["haiku"]
+
+
+JEV_ANSWERS = {
+    "label": {"type": "choice", "choice": "YES"},
+    "score": {"type": "noul", "noul": 1.0},
+    "leak": {"type": "noul", "noul": 1.0},
+    "spend": {"type": "noul", "noul": 0.0},
+}
+
+
+def jev(up: bool = True) -> tuple[Any, list[dict[str, Any]]]:
+    return typesafe_stub(
+        lambda state, qs: {n: JEV_ANSWERS[n] for n in qs} if up else 500
+    )
+
+
+def audited(path: Path) -> list[tuple[str, str | None, bool]]:
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    assert {row["kind"] for row in rows} == {"classifier"}
+    return [(row["classifier"], row["model"], row["backup"]) for row in rows]
+
+
+@pytest.mark.parametrize("own", [{}, {"fancy": "from/config"}])
+async def test_the_model_named_for_a_classifier_answers_it_instead_of_jev(
+    tmp_path: Path, own: dict[str, str]
+) -> None:
+    registry = make_classifiers(tmp_path, fancy=WITH_MODEL)
+    client, bodies = jev()
+    provider = FakeProvider([text_turn("A")])
+    models = ClassifierModels({"classifier": "jev"}, own)
+    classifier = Classifier(provider, registry, "m", typesafe=client, models=models)
+    assert await classifier.classify("fancy", "x") == "A"
+    assert provider.models == [own.get("fancy", "from/frontmatter")]
+    assert bodies == []
+
+
+@pytest.mark.parametrize("stalls", [False, True])
+async def test_jev_steps_in_as_the_backup_of_every_method(
+    tmp_path: Path, stalls: bool
+) -> None:
+    registry = make_classifiers(tmp_path, risks=RISKS, **{"wake-judge": WAKE_JUDGE})
+    client, bodies = jev()
+    provider = FakeProvider([RuntimeError("down")] * 3)
+    if stalls:
+        provider.gate = asyncio.Event()
+    roles = {"classifier": "haiku", "classifier_backup": "jev"}
+    classifier = Classifier(
+        provider,
+        registry,
+        "m",
+        typesafe=client,
+        models=ClassifierModels(roles),
+        audit=AuditLog(tmp_path / "audit.jsonl"),
+        timeout_s=0.01,
+    )
+    assert await classifier.classify("wake-judge", "x") == "YES"
+    assert await classifier.score("wake-judge", "x") == 1.0
+    assert _names((await classifier.check("risks", "x")).tripped) == ["leak"]
+    assert provider.models == ["haiku"] * 3 and len(bodies) == 3
+    assert audited(tmp_path / "audit.jsonl") == [
+        ("wake-judge", "jev", True),
+        ("wake-judge", "jev", True),
+        ("risks", "jev", True),
+    ]
+
+
+async def test_the_last_model_is_not_cut_off(tmp_path: Path) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    provider = FakeProvider([text_turn("YES")])
+    provider.gate = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.05, provider.gate.set)
+    classifier = Classifier(provider, registry, "m", timeout_s=0.001)
+    assert await classifier.classify("wake-judge", "x") == "YES"
+
+
+@pytest.mark.parametrize(
+    ("roles", "key", "up", "row"),
+    [
+        ({}, True, True, ("wake-judge", "jev", False)),
+        ({}, True, False, ("wake-judge", "m", True)),
+        ({}, False, True, ("wake-judge", "m", False)),
+        ({"classifier": "jev"}, False, True, ("wake-judge", "m", True)),
+        ({"classifier": "haiku"}, True, True, ("wake-judge", "haiku", False)),
+        (
+            {"classifier": "jev", "classifier_backup": "jev"},
+            False,
+            True,
+            ("wake-judge", None, False),
+        ),
+    ],
+)
+async def test_the_audit_says_who_answered_and_never_the_text(
+    tmp_path: Path,
+    roles: dict[str, str],
+    key: bool,
+    up: bool,
+    row: tuple[str, str | None, bool],
+) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    log = tmp_path / "audit.jsonl"
+    classifier = Classifier(
+        FakeProvider([text_turn("YES")]),
+        registry,
+        "m",
+        typesafe=jev(up)[0] if key else None,
+        models=ClassifierModels(roles),
+        audit=AuditLog(log),
+    )
+    if row[1] is None:
+        with pytest.raises(ClassifierError):
+            await classifier.classify("wake-judge", "PRIVATE")
+    else:
+        assert await classifier.classify("wake-judge", "PRIVATE") == "YES"
+    assert audited(log) == [row]
+    assert "PRIVATE" not in log.read_text()
+
+
+async def test_a_cancelled_run_is_audited_and_a_broken_audit_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = make_classifiers(tmp_path, **{"wake-judge": WAKE_JUDGE})
+    provider = FakeProvider([text_turn("YES")])
+    provider.gate = asyncio.Event()
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    classifier = Classifier(provider, registry, "m", audit=audit)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(classifier.classify("wake-judge", "x"), 0.01)
+    assert audited(tmp_path / "audit.jsonl") == [("wake-judge", None, False)]
+
+    def full(kind: str, **data: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(audit, "record", full)
+    provider.gate.set()
+    assert await classifier.classify("wake-judge", "x") == "YES"
 
 
 def test_match_label_prefers_longest_prefix() -> None:

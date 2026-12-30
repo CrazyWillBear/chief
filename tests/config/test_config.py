@@ -878,7 +878,9 @@ def test_a_blank_model_role_reads_as_unset(tmp_path: Path) -> None:
     assert load_config(path).models == {"default": "x"}
 
 
-@pytest.mark.parametrize("block", ["", " {x: }", " {x: {model: }}", " {x: {model: ''}}"])
+@pytest.mark.parametrize(
+    "block", ["", " {x: }", " {x: {model: }}", " {x: {model: ''}}"]
+)
 def test_a_blank_classifier_model_reads_as_unset(tmp_path: Path, block: str) -> None:
     path = tmp_path / "config.yaml"
     path.write_text(f"classifiers:{block}\n")
