@@ -195,7 +195,12 @@ class MailStore(SessionSettings):
         ).bindparams(recipient=recipient)
         async with self._factory() as db:
             sent = select(DirectRow.id).where(DirectRow.sender == sender, named)
-            return await db.scalar(sent.limit(1)) is not None
+            if await db.scalar(sent.limit(1)) is not None:
+                return True
+            wrote = select(PeerMessageRow.id).where(
+                PeerMessageRow.sender == sender, PeerMessageRow.recipient == recipient
+            )
+            return await db.scalar(wrote.limit(1)) is not None
 
     async def direct_log(
         self, squad_key: str, limit: int

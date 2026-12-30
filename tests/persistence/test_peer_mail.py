@@ -77,6 +77,15 @@ async def test_a_field_name_is_never_a_recipient(store: MessageStore) -> None:
         assert not await store.messaged("cli:a", name)
 
 
+async def test_a_direct_message_outside_a_squad_counts_as_messaged(
+    store: MessageStore,
+) -> None:
+    await store.save_mail(mail("m-1", to="cli:b"))
+
+    assert await store.messaged("cli:a", "cli:b")
+    assert not await store.messaged("cli:b", "cli:a")
+
+
 async def test_the_direct_log_outlives_clearing_either_thread(
     store: MessageStore,
 ) -> None:
