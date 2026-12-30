@@ -75,6 +75,59 @@ async def test_restart_tool_refuses_when_the_live_config_fails_to_load(
     assert not spy.called
 
 
+@pytest.fixture
+def instance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The instance dir, where the default check reads config.yaml."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CHIEF_STARTCHECK_TEST_KEY", raising=False)
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("config_text", "key"),
+    [
+        (
+            "provider_aliases:\n  opus: {backend: typo, model: m}\n",
+            "provider_aliases.opus.backend",
+        ),
+        ("quiet_hours: nonsense\n", "quiet_hours"),
+    ],
+)
+async def test_restart_refuses_a_config_chief_could_not_start_from(
+    instance: Path, config_text: str, key: str
+) -> None:
+    (instance / "config.yaml").write_text(config_text)
+    registry, spy = ToolRegistry(), RestartSpy()
+    register_restart_tool(registry, spy, AuditLog(instance / "audit.jsonl"))
+    result = await registry.dispatch(
+        ToolCall(id="1", name="restart", arguments={}),
+        ToolContext(thread_key="web:main", channel="web"),
+    )
+    assert result.startswith("error: config.yaml is invalid; not restarted")
+    assert key in result
+    assert not spy.called
+
+
+async def test_restart_restarts_a_config_whose_model_key_is_unset(
+    instance: Path,
+) -> None:
+    """A backend that is not the default may lack its key; chief starts anyway."""
+    (instance / "config.yaml").write_text(
+        "provider_backends:\n"
+        "  proxy: {base_url: 'http://127.0.0.1:8000/v1', "
+        "api_key_env: CHIEF_STARTCHECK_TEST_KEY}\n"
+        "provider_aliases:\n  opus: {backend: proxy, model: m}\n"
+    )
+    registry, spy = ToolRegistry(), RestartSpy()
+    register_restart_tool(registry, spy, AuditLog(instance / "audit.jsonl"))
+    result = await registry.dispatch(
+        ToolCall(id="1", name="restart", arguments={}),
+        ToolContext(thread_key="web:main", channel="web"),
+    )
+    assert result.startswith("restarting")
+    assert spy.called
+
+
 # --- restart notice and controller ------------------------------------------
 
 
