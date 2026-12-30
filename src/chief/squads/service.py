@@ -11,10 +11,12 @@ from chief.agent.manager import SessionManager
 from chief.card_surface import Tell
 from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
+from chief.persistence.session_files import SESSION_INSTRUCTIONS_MAX_CHARS
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
 from chief.squads.creation import SquadCreation
+from chief.squads.instructions import save_instructions
 from chief.squads.outcomes import Deletion, LeaderChange
 from chief.squads.roster import (
     check_free,
@@ -178,6 +180,32 @@ class SquadService(SquadCreation):
         async with self.changing(squad) as (_, found):
             await self._store.set_members_talk(found.id, talk)
         return find(await self._store.all(), found.name)
+
+    async def set_instructions(self, squad: str, text: str) -> None:
+        """Save a squad's Instructions.md, which its leader and members read each turn.
+
+        Args:
+            squad: The squad's name.
+            text: The new instructions; blank clears them.
+
+        Raises:
+            SquadError: If the text is over the cap, or the squad's folder is a
+                symlink or cannot be written.
+        """
+        text = text.strip()
+        if len(text) > SESSION_INSTRUCTIONS_MAX_CHARS:
+            raise SquadError(
+                f"the instructions are over {SESSION_INSTRUCTIONS_MAX_CHARS} "
+                "characters; shorten them"
+            )
+        async with self.holding() as squads:
+            found = find(squads, squad)
+            try:
+                save_instructions(found.key, text)
+            except OSError as error:
+                raise SquadError(
+                    f"could not save {found.name}'s instructions: {error}"
+                ) from error
 
     async def set_leader(
         self,

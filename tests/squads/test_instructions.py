@@ -17,7 +17,7 @@ from chief.squads.instructions import squad_instructions_file
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn
 from tests.squads.test_squad_daemon import wakes_done
-from tests.squads.test_squad_page_web import chatter, made_squad
+from tests.squads.test_squad_page_web import chatter, made_squad, page_of
 
 LEAD = "web:lead"
 MEMBER = "web:a"
@@ -242,3 +242,102 @@ async def test_a_symlinked_folder_of_a_gone_squad_is_unlinked_not_followed(
 
         assert not link.is_symlink()
         assert elsewhere.read_text() == "keep me"
+
+
+async def test_the_page_saves_the_instructions_and_shows_them_back(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        path = squad_instructions_file(await squad_key(app))
+
+        saved = await client.post(
+            "/squads/instructions",
+            json={"squad": "squad-1", "text": "  Ship Fridays.  "},
+        )
+
+        assert saved.status_code == 200
+        assert path.read_text() == "Ship Fridays.\n"
+        page = await page_of(client)
+        assert page["instructions"] == "Ship Fridays."
+        assert page["instructions_problem"] is None
+
+
+async def test_a_refused_save_changes_nothing_and_says_why(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    too_long = "x" * (SESSION_INSTRUCTIONS_MAX_CHARS + 1)
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        path = write_text(squad_instructions_file(await squad_key(app)), "Keep.")
+
+        over = await client.post(
+            "/squads/instructions", json={"squad": "squad-1", "text": too_long}
+        )
+        unknown = await client.post(
+            "/squads/instructions", json={"squad": "nobody", "text": "New."}
+        )
+        # No text at all must not be read as a blank that clears the file.
+        unsaid = await client.post("/squads/instructions", json={"squad": "squad-1"})
+
+        assert over.status_code == 409
+        assert str(SESSION_INSTRUCTIONS_MAX_CHARS) in over.text
+        assert unknown.status_code == 409
+        assert unsaid.status_code == 409
+        assert path.read_text() == "Keep."
+
+
+async def test_a_symlinked_squad_file_is_a_problem_that_a_save_replaces(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    elsewhere = write_text(tmp_path / "elsewhere.md", "keep me")
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        path = squad_instructions_file(await squad_key(app))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(elsewhere)
+
+        page = await page_of(client)
+        saved = await client.post(
+            "/squads/instructions", json={"squad": "squad-1", "text": "New."}
+        )
+
+        assert page["instructions"] == ""
+        assert page["instructions_problem"]
+        assert saved.status_code == 200
+        assert not path.is_symlink()
+        assert path.read_text() == "New.\n"
+        assert elsewhere.read_text() == "keep me"
+
+
+async def test_a_symlinked_squad_folder_refuses_a_save(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    elsewhere = write_text(tmp_path / "elsewhere" / INSTRUCTIONS_FILE, "keep me")
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        folder = squad_instructions_file(await squad_key(app)).parent
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        folder.symlink_to(elsewhere.parent, target_is_directory=True)
+
+        page = await page_of(client)
+        saved = await client.post(
+            "/squads/instructions", json={"squad": "squad-1", "text": "New."}
+        )
+
+        assert page["instructions_problem"]
+        assert saved.status_code == 409
+        assert elsewhere.read_text() == "keep me"
+
+
+async def test_a_hand_written_file_over_the_cap_is_shown_whole(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    long = "x" * (SESSION_INSTRUCTIONS_MAX_CHARS + 1)
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        write_text(squad_instructions_file(await squad_key(app)), long)
+
+        page = await page_of(client)
+
+        assert page["instructions"] == long

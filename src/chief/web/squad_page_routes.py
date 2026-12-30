@@ -19,10 +19,12 @@ from chief.card_frame import card_frame
 from chief.peers.envelope import body_of
 from chief.peers.router import PeerRouter
 from chief.persistence.models import DirectRow, SquadPostRow
+from chief.persistence.session_files import read_instructions
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.session_status import SessionStatuses
 from chief.squads.board import Board
+from chief.squads.instructions import squad_instructions_file
 from chief.squads.report import roles
 from chief.squads.roster import find
 from chief.squads.service import SquadService
@@ -75,6 +77,9 @@ def build_squad_page_routes(
         working = await _answering(squad, rows, squads, manager)
         errors = {row["thread"]: row["error"] for row in await manager.list_sessions()}
         now = await statuses.listing({key: errors.get(key) for key in inside})
+        instructions, instructions_problem = read_instructions(
+            squad_instructions_file(squad.key)
+        )
         return {
             "name": squad.name,
             "leader": squad.leader,
@@ -82,6 +87,8 @@ def build_squad_page_routes(
             "members_talk": squad.members_talk,
             "repo": squad.repo,
             "landing": squad.landing,
+            "instructions": instructions,
+            "instructions_problem": instructions_problem,
             "limit": squad.limit_usd,
             "spent": spend.spent,
             "uncosted": spend.uncosted,
@@ -153,6 +160,12 @@ def build_squad_page_routes(
             raise SquadError("say whether members can talk: true or false")
         await squads.set_members_talk(text_of(body, "squad"), talk)
 
+    async def instructions(body: Body) -> None:
+        text = body.get("text")
+        if not isinstance(text, str):  # never guess: a missing text would clear it
+            raise SquadError("say the instructions as text")
+        await squads.set_instructions(text_of(body, "squad"), text)
+
     async def limit(body: Body) -> str:
         value = text_of(body, "limit") or "off"
         return await limit_command(stops, text_of(body, "squad"), value, "")
@@ -171,6 +184,7 @@ def build_squad_page_routes(
         Route("/squads/post", answering(post), methods=["POST"]),
         Route("/squads/tasks", answering(save_task), methods=["POST"]),
         Route("/squads/repo", answering(repo), methods=["POST"]),
+        Route("/squads/instructions", answering(instructions), methods=["POST"]),
         Route("/squads/limit", answering(limit), methods=["POST"]),
         Route("/squads/members-talk", answering(members_talk), methods=["POST"]),
         Route("/squads/stop", answering(stop), methods=["POST"]),
