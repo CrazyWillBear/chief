@@ -735,7 +735,7 @@ profile's deny nor `deny` matches it (`tools.registry.matches`, fnmatchcase).
 It reads the spec when the filter runs, so late MCP tools are classified too;
 a name with no spec passes, for the registry's own unknown-tool refusal. A
 pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
-`ToolFilterError` (the same check, `config.coerce_profiles.list_problem`,
+`ToolFilterError` (the same check, `config.coerce.list_problem`,
 refuses a bad `tool_profiles` at boot).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,

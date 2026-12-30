@@ -64,7 +64,7 @@ _BASIC = (
 )
 _FILE_OPS = ("read_file", "write_file", "edit_file")
 # The built-in lists. config's tool_profiles may redefine any but full
-# (config/coerce_profiles.py).
+# (config/coerce.py).
 BUILT_IN_LISTS = {
     TEXTING: ToolProfile(allow=(REPLY, _EXA, SEND_MSG)),
     "basic": ToolProfile(allow=_BASIC),

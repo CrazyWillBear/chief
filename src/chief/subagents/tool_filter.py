@@ -13,7 +13,7 @@ filter runs, so tools registered late (MCP) are classified too; they carry no
 from collections.abc import Callable, Mapping, Sequence
 
 from chief.config import ToolProfile
-from chief.config.coerce_profiles import READONLY, list_problem
+from chief.config.coerce import READONLY, list_problem
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import FilteredDispatcher, ToolContext, ToolDispatcher
 from chief.tools.registry import matches

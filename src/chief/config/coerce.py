@@ -4,18 +4,27 @@ Split out of ``load.py`` so that file stays the field table and this one holds
 the "what shapes are acceptable, and what is a foot-gun worth refusing at
 boot" judgements. Everything here raises :class:`ConfigError` rather than
 coercing a value whose wrong reading would fail silently later.
+
+``list_problem`` is also the check ``chief.subagents.tool_filter`` runs on an
+agent file's or a spawn's lists, so the two refuse the same things.
 """
 
+import fnmatch
 import logging
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from chief.config.schema import (
     DEFAULT_UPDATE_SOURCE,
+    FULL,
     OFF,
+    TEXTING,
+    AlwaysScope,
     BackendSpec,
     ConfigError,
+    ToolProfile,
 )
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 
@@ -27,6 +36,10 @@ _LEGACY_BACKEND_KEYS = ("send_temperature", "reasoning_effort")
 # An allowlist: git runs a command for ``ext::`` and reads a leading ``-`` as
 # an option.
 _SOURCE_PREFIXES = ("https://", "ssh://", "git@", "file://", "/")
+#: The built-in profile computed from the tool specs.
+READONLY = "readonly"
+#: A detached subagent's only line to its parent, so no list may deny it.
+PARENT_TOOL = "send_msg"
 
 
 def read_secret(path: Path) -> str:
@@ -260,3 +273,97 @@ def stream_channel_defaults(raw: Any) -> dict[str, StreamPolicy]:
         except ValueError as exc:
             raise ConfigError(f"{key}: {exc}") from exc
     return out
+
+
+def list_problem(allow: Sequence[str], deny: Sequence[str]) -> str | None:
+    """Why a pair of allow and deny lists cannot be honoured, if it can't.
+
+    Args:
+        allow: The allow globs.
+        deny: The deny globs.
+
+    Returns:
+        The reason (a pattern in both lists, or a deny glob matching
+        ``send_msg``), or None when the lists are fine.
+    """
+    if shared := sorted(set(allow) & set(deny)):
+        return f"{', '.join(shared)} in both allow and deny"
+    if any(fnmatch.fnmatchcase(PARENT_TOOL, pattern) for pattern in deny):
+        return f"{PARENT_TOOL} can't be denied: a subagent needs it to reach its parent"
+    return None
+
+
+def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
+    """Coerce ``tool_profiles``: per name, ``allow`` and ``deny`` glob lists.
+
+    Args:
+        raw: The raw ``tool_profiles`` mapping.
+
+    Returns:
+        The profiles by name.
+
+    Raises:
+        ConfigError: If a profile is not a mapping, has a key other than
+            ``allow``/``deny``, a list that is not a list of names, a pattern
+            in both lists, a deny of ``send_msg``, or is named ``readonly`` or
+            ``full``.
+    """
+    out: dict[str, ToolProfile] = {}
+    for name, spec in mapping(raw, "tool_profiles").items():
+        key = f"tool_profiles.{name}"
+        if name in (READONLY, FULL):
+            raise ConfigError(f"{key}: {name} is built in and can't be redefined")
+        spec = mapping(spec, key)
+        if unknown := sorted(set(spec) - {"allow", "deny"}):
+            raise ConfigError(f"{key}: unknown key {', '.join(map(str, unknown))}")
+        allow, deny = _names(spec.get("allow"), key), _names(spec.get("deny"), key)
+        if problem := list_problem(allow, deny):
+            raise ConfigError(f"{key}: {problem}")
+        if name == TEXTING and not allow:
+            raise ConfigError(
+                f"{key}: texting is the list chats with others use, "
+                "so it needs an allow"
+            )
+        out[str(name)] = ToolProfile(allow=allow, deny=deny)
+    return out
+
+
+def _names(value: Any, key: str) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, list) and all(isinstance(v, str) and v for v in value):
+        return tuple(value)
+    raise ConfigError(f"{key}: allow and deny must be a list of tool names or globs")
+
+
+def always_scope(raw: Any) -> dict[str, AlwaysScope]:
+    """Coerce ``gate.always_scope``: per tool, argument names or a scope hook.
+
+    Args:
+        raw: The raw ``gate.always_scope`` mapping.
+
+    Returns:
+        The scopes by tool name.
+
+    Raises:
+        ConfigError: If a tool's entry is neither a non-empty list of argument
+            names nor ``{hook: <package>}``.
+    """
+    # Refused rather than dropped: a scope that failed to load would leave the
+    # tool's "always" covering every call.
+    out: dict[str, AlwaysScope] = {}
+    for name, spec in mapping(raw, "gate.always_scope").items():
+        if isinstance(spec, list) and spec and all(_named(arg) for arg in spec):
+            out[str(name)] = AlwaysScope(args=tuple(spec))
+        elif isinstance(spec, dict) and set(spec) == {"hook"} and _named(spec["hook"]):
+            out[str(name)] = AlwaysScope(hook=spec["hook"])
+        else:
+            raise ConfigError(
+                f"gate.always_scope.{name} must be a list of argument names or "
+                f"{{hook: <package>}} — got {spec!r}"
+            )
+    return out
+
+
+def _named(value: Any) -> bool:
+    return isinstance(value, str) and bool(value)
