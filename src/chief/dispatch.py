@@ -976,8 +976,10 @@ class Dispatcher:
         async def on_tool_result(call: ToolCall, result: str) -> None:
             # What the owner was told: shown whatever the policy streams of tools.
             if call.name == TEXT_OWNER and result == TEXTED:
-                frame = {"type": "text", "thread": tk, "call_id": call.id}
-                self.tapped(tk, {**frame, "text": call.arguments["text"]})
+                text = call.arguments["text"]
+                self.tapped(
+                    tk, {"type": "text", "thread": tk, "call_id": call.id, "text": text}
+                )
             if frame := result_frame(policy, tk, call_id=call.id, result=result):
                 self.tapped(tk, frame)
 
