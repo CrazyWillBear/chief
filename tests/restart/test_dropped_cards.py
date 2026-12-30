@@ -64,7 +64,7 @@ async def test_a_dropped_card_tells_its_session_it_did_not_run(
     delivered = await run(dropped, ledger, surface(store, None, []))
     assert [(channel, thread) for channel, thread, _ in delivered] == [("web", "web:a")]
     assert "did not run" in str(delivered[0][2]) and CALL in str(delivered[0][2])
-    assert await ledger.left_open() == []
+    assert [c.id for c in await ledger.left_open()] == [1]
 
 
 async def test_a_thread_resumed_at_boot_is_still_told(
@@ -75,7 +75,7 @@ async def test_a_thread_resumed_at_boot_is_still_told(
     dropped = await leftover(ledger, "web:a", held=False)
     delivered = await run(dropped, ledger, surface(store, None, []))
     assert [thread for _, thread, _ in delivered] == ["web:a"]
-    assert await ledger.left_open() == []
+    assert [c.id for c in await ledger.left_open()] == [1]
 
 
 async def test_a_held_dropped_card_tells_its_leader_too(
@@ -88,7 +88,7 @@ async def test_a_held_dropped_card_tells_its_leader_too(
     assert len(told) == 1
     assert "did not run" in told[0] and CALL in told[0]
     assert "Reply" not in told[0]
-    assert await ledger.left_open() == []
+    assert [c.id for c in await ledger.left_open()] == [1]
 
 
 async def test_an_unheld_dropped_card_tells_no_leader(
@@ -99,3 +99,71 @@ async def test_an_unheld_dropped_card_tells_no_leader(
     told: list[str] = []
     await run(dropped, ledger, surface(store, LEADER, told))
     assert told == []
+
+
+async def test_an_approved_card_is_told_it_may_have_partly_run(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:a", held=False)
+    await ledger.answer(dropped[0].id, "once")
+    delivered = await run(await ledger.left_open(), ledger, surface(store, None, []))
+    text = str(delivered[0][2])
+    assert "approved #1" in text and "may have partly run" in text
+    assert "did not run" not in text
+    assert [c.id for c in await ledger.left_open()] == [1]
+
+
+async def test_a_denied_card_is_told_it_was_denied(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:a", held=False)
+    await ledger.answer(dropped[0].id, "deny")
+    delivered = await run(await ledger.left_open(), ledger, surface(store, None, []))
+    assert "denied #1" in str(delivered[0][2])
+    assert [c.id for c in await ledger.left_open()] == [1]
+
+
+async def test_a_card_whose_outcome_is_not_delivered_keeps_its_row(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:a", held=False)
+
+    async def deliver(channel: str, thread_key: str, pair: object) -> None:
+        raise OSError("channel down")
+
+    async def channel(thread_key: str) -> str | None:
+        return "web"
+
+    await tell_dropped(
+        dropped,
+        ledger=ledger,
+        cards=surface(store, None, []),
+        channel=channel,
+        deliver=deliver,
+    )
+    assert await ledger.left_open() == dropped
+
+
+async def test_a_card_whose_thread_is_gone_is_forgotten_untold(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    ledger = OpenCardStore(make_session_factory(engine))
+    dropped = await leftover(ledger, "web:gone", held=False)
+
+    async def channel(thread_key: str) -> str | None:
+        return None
+
+    async def deliver(channel: str, thread_key: str, pair: object) -> None:
+        raise AssertionError("a gone thread has nobody to tell")
+
+    await tell_dropped(
+        dropped,
+        ledger=ledger,
+        cards=surface(store, None, []),
+        channel=channel,
+        deliver=deliver,
+    )
+    assert await ledger.left_open() == []
