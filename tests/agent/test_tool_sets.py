@@ -178,9 +178,17 @@ def test_an_off_name_is_refused_even_when_the_list_or_on_offers_it(
 
 
 def test_an_unknown_list_offers_only_the_reporting_tools(tmp_path: Path) -> None:
-    sets = _sets(tmp_path, "tools: {set: nosuch, on: [web_fetch]}\n")
+    sets = _sets(tmp_path, "tools: {set: nosuch}\n")
     assert _offered(sets, other_people=False) == REPORTING_TOOLS
     assert sets.skipped("cli:t", other_people=False) == ["nosuch"]
+
+
+def test_an_on_tool_counts_with_no_usable_list_only_in_an_owners_chat(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path, "tools: {set: madeup, on: [shell]}\n")
+    assert _offered(sets, other_people=False) == {*REPORTING_TOOLS, "shell"}
+    assert _offered(sets, other_people=True) == set()
 
 
 def test_a_list_with_no_allow_is_treated_as_unknown(tmp_path: Path) -> None:

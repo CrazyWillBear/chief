@@ -87,9 +87,13 @@ def build_settings_routes(
         """Say what the select can't: lists that are skipped, or several of them."""
         skipped = tool_sets.skipped(thread, other_people=other_people)
         chosen = tool_sets.chosen(thread, other_people=other_people)
-        effect = (
-            f"{_kept(other_people)} offered" if skipped == chosen else "it is skipped"
-        )
+        effect = "it is skipped"
+        if skipped == chosen:
+            effect = (
+                "nothing is offered"
+                if other_people
+                else "only the reporting tools and any switched on here are offered"
+            )
         messages = [
             f"Tool list '{name}' is not defined, or has no allow, so {effect}."
             for name in skipped

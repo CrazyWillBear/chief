@@ -182,8 +182,8 @@ Notes on specific keys:
   Lists add up: a tool is offered if any of them allows it, and a `deny` counts only
   inside its own list. A tool switched off stays off whatever the lists say. A list
   that is unknown or has no `allow` is skipped, and the owner is told once. With none
-  left, an owner's chat keeps only the reporting tools, and a chat with other people
-  is offered nothing. The panel warns before it gives a chat with other people a list
+  left, an owner's chat keeps only the reporting tools and its `on` tools, and a chat
+  with other people is offered nothing. The panel warns before it gives a chat with other people a list
   or tool that lets them steer chief (`load_skill` included).
   A chat's prompt lists the skills only while it is offered `load_skill`.
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
