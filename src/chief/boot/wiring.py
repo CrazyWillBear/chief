@@ -58,6 +58,7 @@ from chief.tools import ToolDispatcher, ToolRegistry
 from chief.web.adapter import WebAdapter
 from chief.web.app import build_web_app
 from chief.web.auth import Auth, load_or_create_secret
+from chief.web.live import mark_chat_read
 from chief.web.server import WebServer
 from chief.web.settings_routes import build_settings_routes
 
@@ -256,6 +257,7 @@ def build_adapters(
             track=dispatcher.track,  # at enqueue: the cursor is already saved
             stash=photo_stash(config),  # the owner's photos, for a model to see
             closed=desktop_closed(),
+            mark_read=partial(mark_chat_read, store, core.hub),
         )
         dispatcher.register(imessage_adapter)
 

@@ -32,6 +32,7 @@ from chief.adapters.imessage_store import (
     TAPBACK_ANSWERS,
     has_guid,
     own_text,
+    read_up_to,
     sent_at,
     target_guid,
 )
@@ -72,6 +73,7 @@ class IMessageAdapter(Adapter):
         track: Track | None = None,
         stash: ImageStash | None = None,
         closed: bool = False,
+        mark_read: Callable[[str, float], Awaitable[None]] | None = None,
     ) -> None:
         """Wire the adapter to its stores; nothing is read until :meth:`start`.
 
@@ -98,8 +100,13 @@ class IMessageAdapter(Adapter):
             stash: Stashes the owner's photos for a model to see.
             closed: Whether Messages can't run, with chief's desktop closed: nothing
                 is read, and what is sent is held for a chief that can.
+            mark_read: Moves a thread's read mark to an epoch time. Each poll calls it
+                for an owner's one-to-one thread whose recent texts the owner has
+                read; None to skip.
         """
         self._on_message = on_message
+        self._db_path = db_path
+        self._mark_read = mark_read
         self._owner_handles = frozenset(owner_handles)
         self._self_handles = frozenset(self_handles)
         self._stash = stash  # the owner's photos, for a model to see
@@ -295,6 +302,21 @@ class IMessageAdapter(Adapter):
                 ):
                     continue  # taken by the thread's running turn
                 self._fifo.put(message)
+        await self._check_read()
+
+    async def _check_read(self) -> None:
+        """Move each owner's read mark to the newest chief text they have read.
+
+        Only chief's own store is read: the owner's copy is not chief's to inspect.
+        Runs after the rows are queued, so a failure here never holds a message back.
+        """
+        if self._mark_read is None:
+            return
+        for handle in self._owner_handles:
+            # A one-to-one thread is keyed by its handle (see _message).
+            at = await asyncio.to_thread(read_up_to, self._db_path, handle)
+            if at is not None:
+                await self._mark_read(handle, at)
 
     def _message(
         self, sender: str, text: str, group_chat: str | None, date: int
