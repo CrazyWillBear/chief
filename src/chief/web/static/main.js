@@ -79,6 +79,8 @@ function renderHeader(){
 
 function switchTo(tk){
   const open = tk === state.current;
+  /* what a running turn wrote on screen is read, though its tick is still to come */
+  if (!open && onScreen(state.current)) seen(state.current);
   /* not for the page's own first chat: the owner may have the drawer open already */
   if (state.current) closeDrawer();
   closePage();

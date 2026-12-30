@@ -130,3 +130,32 @@ async def test_a_turn_with_only_a_tool_call_leaves_no_dot(
     await _reply_ticked(app, base_url, page, "web:beta", "PING")
     await expect(_row(page, "beta")).to_have_class(UNREAD)
     await expect(_row(page, "alpha")).not_to_have_class(UNREAD)
+
+
+async def test_a_text_seen_mid_turn_is_read_when_the_owner_switches_chats(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:main")
+    page = await signed_in(browser, base_url)
+    await page.evaluate(
+        """() => { const post = postJSON; window.posts = [];
+          postJSON = (...args) => { const sent = post(...args);
+            posts.push(sent); return sent; }; }"""
+    )
+    await _row(page, "alpha").locator(".open").click()
+    # Let opening it finish: a list or a read still on its way would clear the dot too
+    await page.wait_for_function("held === null")
+    await page.route("**/sessions", lambda route: route.fulfill(status=500))
+    await page.evaluate("Promise.all([sessionsLoad, ...posts])")
+    # What a turn stores and shows before it ends: no tick follows it yet
+    said = {"role": "assistant", "content": "on it"}
+    await app.store.append("web:alpha", [said])
+    app.hub.broadcast(
+        {"type": "text", "thread": "web:alpha", "call_id": "t1", "text": "on it"}
+    )
+    await expect(page.locator("#log")).to_contain_text("on it")
+    await _row(page, "Main").locator(".open").click()
+    await page.unroute("**/sessions")
+    await _settled(page)
+    await expect(_row(page, "alpha")).not_to_have_class(UNREAD)
