@@ -6,6 +6,10 @@ const state = {current: null, sessions: [], squads: [], models: [], finished: []
 const unread = new Set();
 /* the chat the owner is looking at: open, in a visible tab, with no squad page over it */
 const onScreen = (tk) => !!tk && tk === state.current && !state.page && !document.hidden;
+/* the page has shown all the server has sent: its stream is open, its history loaded,
+   no frame waits for history, and the last one is recent */
+const isCurrent = () =>
+  es?.readyState === EventSource.OPEN && loaded && !held && !isStale();
 /* the owner has seen the chat: the server keeps the mark, and every tab hears of it */
 function seen(tk){
   unread.delete(tk); renderBuffers();
@@ -79,13 +83,14 @@ function renderHeader(){
 
 function switchTo(tk){
   const open = tk === state.current;
-  /* what a running turn wrote on screen is read, though its tick is still to come */
-  if (!open && onScreen(state.current)) seen(state.current);
+  /* what a running turn wrote on screen is read, though its tick is still to come;
+     news the page has not caught up with is not */
+  if (!open && onScreen(state.current) && isCurrent()) seen(state.current);
   /* not for the page's own first chat: the owner may have the drawer open already */
   if (state.current) closeDrawer();
   closePage();
   state.current = tk;
-  if (onScreen(tk)) seen(tk);
+  if (open && onScreen(tk) && isCurrent()) seen(tk);
   renderHeader(); renderBuffers();
   /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
   if (open) toBottom(); else openThread(tk);

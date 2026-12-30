@@ -266,7 +266,7 @@ async function fetchSessions(){
     /* a squad deleted under the open page: its page goes, and the chat shows */
     if (state.page && !open){
       notice(`${state.page} was deleted.`); closePage();
-      if (onScreen(state.current)) seen(state.current);
+      if (onScreen(state.current) && isCurrent()) seen(state.current);
     }
   }
   const rows = fetched || [...state.sessions];
@@ -278,11 +278,12 @@ async function fetchSessions(){
   if (here && here.count == null && !rows.some((x) => x.thread === here.thread))
     rows.unshift(here);
   state.sessions = rows;
-  /* the server's read marks: news makes a chat unread, unless the owner is looking at it */
+  /* the server's read marks: news makes a chat unread, unless the owner is looking at it.
+     The open chat's dot stays as it was until its history shows: resync() clears it */
   (fetched || []).forEach((s) => {
     if (!s.unread) unread.delete(s.thread);
-    else if (onScreen(s.thread)) seen(s.thread);
-    else unread.add(s.thread);
+    else if (!onScreen(s.thread)) unread.add(s.thread);
+    else if (isCurrent()) seen(s.thread);
   });
   /* a chat gone from behind a squad page waits there: a switch would close the page */
   if (state.page || sessionOf(state.current) || finishedOf(state.current)){
