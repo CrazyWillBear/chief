@@ -9,6 +9,7 @@ proxy change by anyone; no approved list or hook skips them.
 """
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from functools import partial
 
 from chief.agent.manager import SessionManager
@@ -20,6 +21,7 @@ from chief.squads import cards
 from chief.squads.report import deletion_report, member_report
 from chief.squads.roster import find, key_in, made_by, squad_of
 from chief.squads.service import SquadService
+from chief.squads.task_rules import seen_by, sees_only_own
 from chief.squads.text import SquadError, short_name
 from chief.squads.tool import (
     Send,
@@ -172,6 +174,10 @@ class SquadTool:
     async def _members(self, context: ToolContext, name: str) -> str:
         squad = await self._own(context, name)
         tasks = await self._squads.tasks(squad)
+        if sees_only_own(squad, context.thread_key):
+            board = {task.number: task for task in tasks}
+            tasks = list(seen_by(squad, context.thread_key, board).values())
+            squad = replace(squad, members={context.thread_key: False})
         report = await member_report(squad, self._manager, self._cards.approvals, tasks)
         return f"squad {squad.name}:\n{report}"
 

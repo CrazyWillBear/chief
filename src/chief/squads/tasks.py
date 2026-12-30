@@ -20,7 +20,14 @@ from chief.squads.board import Messenger
 from chief.squads.roster import find, squad_for
 from chief.squads.task_mail import board_row, go_mail
 from chief.squads.task_notes import notes_text
-from chief.squads.task_rules import TaskChange, changed, listed, members_only
+from chief.squads.task_rules import (
+    TaskChange,
+    changed,
+    listed,
+    members_only,
+    seen_by,
+    shown_to,
+)
 from chief.squads.task_text import branches_of, outcome, task_detail, task_line
 from chief.squads.text import SquadError, short_name
 from chief.squads.view import SquadView
@@ -103,11 +110,14 @@ class TaskBoard:
             SquadError: If the squad or the task is not there.
         """
         squad = _squad(await self._squads.all(), actor, squad_name)
-        tasks = {task.number: task for task in await self._store.all(squad.id)}
+        board = {task.number: task for task in await self._store.all(squad.id)}
+        shown = shown_to(squad, actor, board)
+        tasks = seen_by(squad, actor, board)
+        visible = {n: t for n, t in tasks.items() if shown is None or n in shown}
         if number is None:
-            lines = [task_line(task, tasks) for task in tasks.values()]
+            lines = [task_line(task, tasks) for task in visible.values()]
             return "\n".join(lines) or "no tasks"
-        if number not in tasks:
+        if number not in visible:
             raise SquadError(f"there is no task #{number}")
         task = tasks[number]
         parts = (task_detail(task, tasks), notes_text(squad, actor, task))
@@ -170,7 +180,9 @@ class TaskBoard:
                 await self._messenger.announce(row.sender, row.id, [row.recipient])
                 or warning
             )
-        reply = outcome(seen_before, seen_after, target)
+        shown = shown_to(squad, actor, seen_after)
+        read_before = seen_by(squad, actor, seen_before)
+        reply = outcome(read_before, seen_by(squad, actor, seen_after), target, shown)
         return f"{reply}\n{warning}" if warning and actor is not None else reply
 
     async def _mail(

@@ -4,6 +4,7 @@ import pytest
 
 from chief.agent.squad_link import FINISHED_TEXT
 from chief.persistence.tasks import SquadTask, TaskNote, TaskStore
+from chief.squads.prompt import prompt_block
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
 from tests.squads.test_service import manager, squads, told, woken
@@ -287,3 +288,119 @@ async def test_a_finished_session_is_listed_nowhere_and_takes_no_role(
     ):
         with pytest.raises(SquadError, match="has finished"):
             await change
+
+
+@pytest.mark.parametrize(
+    ("caller", "target", "answering", "refused"),
+    [
+        ("web:a", "web:b", False, True),
+        ("web:a", "web:other", False, True),
+        ("web:a", "web:c", False, True),
+        ("web:a", "web:b", True, True),
+        ("web:a", "web:other", True, False),
+        ("web:a", "web:lead", False, False),
+        ("web:lead", "web:a", False, False),
+        ("web:other", "web:a", False, False),
+    ],
+)
+async def test_isolated_members_message_only_their_leader(
+    two: SquadService, caller: str, target: str, answering: bool, refused: bool
+) -> None:
+    await two.set_members_talk("site", False)
+    problem = await two.message_problem(caller, target, answering=answering)
+    assert (problem is not None) is refused
+    if refused:
+        assert "reach just the leader, web:lead" in str(problem)
+
+
+@pytest.mark.parametrize(
+    ("caller", "target", "refused"),
+    [
+        ("web:a", "web:b", True),
+        ("web:a", "web:other", True),
+        ("web:a", "web:boss", True),
+        ("web:a", "web:lead", False),
+        ("web:lead", "web:b", False),
+    ],
+)
+async def test_isolated_members_reach_only_their_leader(
+    two: SquadService, caller: str, target: str, refused: bool
+) -> None:
+    await two.set_members_talk("site", False)
+    problem = await two.reach_problem(caller, target)
+    assert (problem is not None) is refused
+
+
+async def test_a_refusal_for_an_isolated_member_does_not_show_who_exists(
+    two: SquadService,
+) -> None:
+    await two.set_members_talk("site", False)
+    sibling = await two.message_problem("web:a", "web:b")
+    nobody = await two.message_problem("web:a", "web:nobody")
+    assert sibling == nobody
+
+
+async def test_a_squad_with_members_talk_off_isolates_its_leader_and_members(
+    two: SquadService,
+) -> None:
+    await two.set_members_talk("site", False)
+    assert [two.isolated(t) for t in ("web:lead", "web:a", "web:c")] == [
+        True,
+        True,
+        False,
+    ]
+
+
+async def _prompt(squads: SquadService, name: str, session: str) -> str:
+    [squad] = [s for s in await squads.all() if s.name == name]
+    return prompt_block(squad, session)
+
+
+async def test_an_isolated_member_sees_its_leader_and_nothing_else_of_the_squad(
+    two: SquadService,
+) -> None:
+    await two.set_members_talk("site", False)
+    member = await _prompt(two, "site", "web:a")
+    assert "Leader: web:lead" in member
+    assert "web:b" not in member
+    assert "Shared folder" not in member
+    assert "Group chat:" not in member
+
+
+async def test_an_isolated_leader_sees_its_members_but_no_group_chat(
+    two: SquadService,
+) -> None:
+    await two.set_members_talk("site", False)
+    leader = await _prompt(two, "site", "web:lead")
+    assert "Members: web:a, web:b" in leader
+    assert "Shared folder" in leader
+    assert "Group chat:" not in leader
+    assert "Do not pass one member's messages or files to another." in leader
+
+
+async def test_a_squad_that_talks_keeps_the_whole_prompt(two: SquadService) -> None:
+    member = await _prompt(two, "site", "web:a")
+    assert "Other members: web:b" in member
+    assert "Shared folder" in member
+    assert "Group chat:" in member
+
+
+async def test_cut_off_is_a_member_of_a_squad_with_members_talk_off(
+    two: SquadService,
+) -> None:
+    await two.set_members_talk("site", False)
+    threads = ("web:a", "web:lead", "web:c", "web:other")
+    assert [two.cut_off(t) for t in threads] == [True, False, False, False]
+
+
+async def test_a_refusal_does_not_show_that_a_sibling_has_finished(
+    two: SquadService,
+) -> None:
+    await two.set_members_talk("site", False)
+    [site, _] = await two.all()
+    await two._store.finished.finish(site, "web:b", 1.0, [], [])
+    for problem in (two.message_problem, two.reach_problem):
+        assert await problem("web:a", "web:b") == await problem("web:a", "web:none")
+    # Nor when it had written to the caller before talk went off.
+    answered = await two.message_problem("web:a", "web:b", answering=True)
+    assert answered == await two.message_problem("web:a", "web:none")

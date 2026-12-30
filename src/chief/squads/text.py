@@ -190,6 +190,19 @@ def finished_only(thread_key: str) -> str:
     return f"{listed([thread_key])} has finished its job and can only be read"
 
 
+def isolated_only(squad: Squad) -> str:
+    """Refuse a member of a squad with members talk off, whoever it aims at.
+
+    It names only the leader, so it says nothing about whether the target exists.
+
+    Args:
+        squad: The member's squad.
+    """
+    return (
+        f"members of squad {squad.name} reach just the leader, {listed([squad.leader])}"
+    )
+
+
 def inside_only(squad: Squad) -> str:
     """Refuse a member that aims outside its squad.
 

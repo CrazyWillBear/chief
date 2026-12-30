@@ -98,12 +98,19 @@ def register_session_tools(
             return " (owner, primary)"
         return " (owner)" if owner_audience(channel, thread, owner_handles) else ""
 
-    async def _list() -> str:
+    async def _list(caller: str) -> str:
         rows = await manager.list_sessions()
         if not rows:
             return "no sessions"
         leaders = await manager.squads.leaders()
         led = set(leaders.values())
+        if manager.squads.cut_off(caller):  # its siblings are not named to it
+            mine = leaders.get(caller)
+            rows = [
+                r
+                for r in rows
+                if r["thread"] == caller or leaders.get(r["thread"]) != mine
+            ]
 
         def squad(thread: str) -> str:
             if thread in leaders:
@@ -370,7 +377,15 @@ def register_session_tools(
         if context is None:
             return "error: session needs a session context"
         if action == "list":
-            return await _list()
+            return await _list(context.thread_key)
+        # A cut-off member acts on itself and its leader alone. Refused before any
+        # lookup, whose answer would show which sessions exist.
+        if thread_key:
+            if manager.squads.cut_off(context.thread_key):
+                if problem := await manager.squads.reach_problem(
+                    context.thread_key, thread_key
+                ):
+                    return f"error: {problem}"
         if action in ("mcp", "mcp_hide"):
             return await _mcp(context, thread_key, mcp, hide=action == "mcp_hide")
         if action == "tools":

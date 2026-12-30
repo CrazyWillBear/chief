@@ -85,12 +85,27 @@ A leader's post in the group chat is `lead` only for the members it mentions
 - **Only a squad's leader, or the session that made a chat that is not a squad member,
   can change its tools.** `session action=tools` (`agent/session_tools.py`) refuses a guarded chat
   and the reporting tools (`finish`, `squad_task`, `group_chat`, `send_msg`), which every
-  session keeps. Each change is audited (`session_tools`) and the chat is told once.
+  session keeps (`group_chat` except with members talk off, below). Each change is audited (`session_tools`) and the chat is told once.
   A give-back of a tool whose taker has lost its hold needs the caller to be offered
   that tool itself, and never goes to the session that made the caller. A take does not
   reach chats the session had already made: each copied its maker's holds when made.
   Showing MCP tools in another session (`session action=mcp`) raises an owner approval
   card, as hiding them does (`agent/mcp_hide.py`); no card, no change, whoever asks.
+- **Members talk off** (the owner's switch on the squad page; SUBSYSTEMS.md, Squads) cuts
+  a squad's members off from each other. In code: `send_msg` and the `session` tool reach
+  only the leader for a member (and `send_msg`, a session that messaged it first),
+  `squad action=members` lists only it and the leader, it lists and changes only the
+  schedules and monitors that wake itself, it can't watch web chats, its subagents get
+  none of `session`, `schedule` or `monitor`, the squad has no group chat, the task board
+  shows a member only its own tasks and nothing another assignee wrote, and a member's
+  copy names no other recipient. A member also loses its card-free writes into the shared
+  folder. Turning it off drops what is unread in the group chat and between members.
+  **It does not stop a schedule or monitor that a member aimed at another, or set on web
+  chats, while talk was on: it keeps firing until deleted.** **It is not a wall.** A member with file tools
+  or a shell can still read other chats' files, the shared folder and another member's
+  branch, as before; only a text chat, which has neither, is closed. **That the leader
+  passes nothing from one member to another is a rule in its prompt, not a lock:** it
+  has read what its members wrote, and no card stands between it and a send.
 - **Accepted by the owner:** if injected text gets past the screen and turns a leader, a
   proxy or a verified session, its messages carry that weight to every session it directs, where a `peer`'s
   would not. What
@@ -196,7 +211,8 @@ path the shell can write and then opens it must do the same, resolving with
    `agents/` and `data/contacts.yaml`, never `secrets/`,
    `shell.blocked_paths` or the instance's `.git`. A session in a squad may also
    write in its own squad's shared folder, `data/squads/<squad key>/`
-   (`squads/shared.py`; a symlink in place of the folder widens nothing). A squad
+   (`squads/shared.py`; a symlink in place of the folder widens nothing), but not a
+   member, or its subagent, while its squad's members talk is off. A squad
    member's (or its subagent's) file write in **its own git worktree** is allowed
    too while the shell is sandboxed (`CoreRules.writes_into`), since its shell can
    write there anyway; in another member's worktree it is judged. A write
@@ -447,7 +463,9 @@ boundary.
   written, no rule is added to the live set; the call still runs once, and its
   result says the rule was not saved.
 - **Scoped tools** (`gate.always_scope`) save the named arguments' values, or
-  what a package's `scope` hook answers. A hook that fails, times out or gives
+  what a package's `scope` hook answers. Core scopes `send_msg` to `to`, `cc`
+  and `bcc` unless config names it, so "always" covers only the recipients the
+  send names, copies included, and the card says so. A hook that fails, times out or gives
   no value matches nothing and saves nothing. The hook is read again after the
   card: if the value moved (the page navigated), the call does not run, a new
   card is raised, and the audit records `scope:changed`.

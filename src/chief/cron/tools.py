@@ -17,7 +17,9 @@ from chief.wake_target import (
     COMMAND_TARGET_ERROR,
     FRESH_SELF_ERROR,
     Squads,
+    closed_row,
     delete_reply,
+    own_rows,
     retarget_reply,
     shielded_error,
     unknown_session,
@@ -154,6 +156,10 @@ async def _create(
         # Not "the owner declined" — DENY also covers an unanswered card
         # and an unparseable answer (see ``ApprovalBroker.ask`` DENY).
         return "schedule not created: the command was not approved"
+    # Before the lookup, whose answer would show which sessions exist.
+    target = target_session or context.thread_key
+    if problem := await squads().reach_problem(context.thread_key, target, wipes=fresh):
+        return f"error: {problem}"
     resolved = await service.store.resolve_wake_target(
         target_session, context.channel, context.thread_key
     )
@@ -162,10 +168,6 @@ async def _create(
     wake_channel, wake_thread = resolved
     if fresh and wake_thread == context.thread_key:
         return FRESH_SELF_ERROR
-    if problem := await squads().reach_problem(
-        context.thread_key, wake_thread, wipes=fresh
-    ):
-        return f"error: {problem}"
     if fresh and await service.store.shielded(wake_thread):
         return shielded_error(wake_thread)
     schedule_id = await service.create(
@@ -212,6 +214,10 @@ def register_cron_tools(
             return await _create(
                 service, squads, ask, context, *create_args, fresh is True
             )
+        if action in ("retarget", "delete"):
+            rows = await service.list_enabled()
+            if closed := closed_row("schedule", rows, schedule_id, context, squads):
+                return closed
         if action == "retarget":
             return await retarget_reply(
                 "schedule",
@@ -223,7 +229,7 @@ def register_cron_tools(
                 wipes=await service.is_fresh(schedule_id),
             )
         if action == "list":
-            rows = await service.list_enabled()
+            rows = own_rows(await service.list_enabled(), context, squads)
             return "\n".join(_row_line(r) for r in rows) if rows else "no schedules"
         if action == "delete":
             return await delete_reply("schedule", schedule_id, service.delete)

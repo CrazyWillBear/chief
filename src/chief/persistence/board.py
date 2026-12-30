@@ -27,20 +27,49 @@ RECENT_POSTS = 10
 async def take_seat(db: AsyncSession, squad_id: int, thread_key: str) -> None:
     """Start a joining thread a few posts back; the caller commits.
 
+    With members talk off it starts at the end: there is nothing to catch up on.
+
     Args:
         db: The open database session.
         squad_id: The squad it joins.
         thread_key: The joining thread.
     """
+    talk = await db.scalar(select(SquadRow.members_talk).where(SquadRow.id == squad_id))
     last_skipped = await db.scalar(
         select(SquadPostRow.id)
         .where(SquadPostRow.squad_id == squad_id)
         .order_by(SquadPostRow.id.desc())
-        .offset(RECENT_POSTS)
+        .offset(0 if talk is False else RECENT_POSTS)
         .limit(1)
     )
     db.add(
         SquadReaderRow(thread_key=thread_key, squad_id=squad_id, read=last_skipped or 0)
+    )
+
+
+async def skip_unread(db: AsyncSession, squad_id: int) -> None:
+    """Pass every reader of a board over what it has not read; the caller commits.
+
+    The wakes it was owed go with it, so no skipped post reads as delivered.
+
+    Args:
+        db: The open database session.
+        squad_id: The squad whose board it is.
+    """
+    posts = select(SquadPostRow.id).where(SquadPostRow.squad_id == squad_id)
+    await db.execute(
+        delete(SquadWakeRow)
+        .where(SquadWakeRow.post_id.in_(posts), SquadWakeRow.read_at.is_(None))
+        .execution_options(synchronize_session=False)
+    )
+    newest = select(func.coalesce(func.max(SquadPostRow.id), 0)).where(
+        SquadPostRow.squad_id == squad_id
+    )
+    await db.execute(
+        update(SquadReaderRow)
+        .where(SquadReaderRow.squad_id == squad_id)
+        .values(read=newest.scalar_subquery())
+        .execution_options(synchronize_session=False)
     )
 
 

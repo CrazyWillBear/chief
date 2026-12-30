@@ -233,13 +233,17 @@ Notes on specific keys:
   - `t(site=github.com)`: a tool with a hook scope, whatever its hook answered.
 
   `"*"` approves every tool; `gate.never` still wins. Neither `"*"` nor a bare
-  name covers a tool in `gate.always_scope`, and no rule covers network except
+  name covers a tool in `gate.always_scope`, except `send_msg` while the config
+  has no entry for it (core scopes it, below), and no rule covers network except
   `shell:` ones.
 - **`gate.always_scope` narrows what "always" covers for a tool.**
   `{mcp_vault_fill: [item]}` records the values of those arguments;
   `{mcp_browser_click: {hook: playwright}}` records what that package's `scope`
   hook reads at call time (docs/EXTENDING.md). An empty list, or any other
-  shape, fails boot. Packages add entries at install.
+  shape, fails boot. Packages add entries at install. Without an entry, core
+  scopes `send_msg` to `to`, `cc` and `bcc`, so "always" covers only the
+  recipients a send names; an entry here replaces that. A plain `send_msg` rule
+  saved before still approves sends unless an entry here names `send_msg`.
 - **`gate.always_ask` tools card every call**, over `"*"` and saved rules; a yes
   or "always" runs that one call. Packages add their own tools here at install.
 - **`imessage.enabled` also requires `sys.platform == "darwin"`.**

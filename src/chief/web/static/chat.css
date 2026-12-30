@@ -155,7 +155,9 @@ details[open]::details-content{height:auto; opacity:1;}
 .task-ref{font-weight:700; padding:0;}
 .sp-form{display:grid; gap:.5rem; margin-top:.9rem;}
 .sp-form label{display:grid; gap:.25rem; font-size:.92rem;}
-.sp-form :is(input,select,textarea){font:inherit; color:var(--ink); background:var(--page);
+.sp-form label.sp-switch{display:flex; align-items:center; justify-content:space-between;
+  gap:1rem;}
+.sp-form :is(input,select,textarea):where(:not(.switch)){font:inherit; color:var(--ink); background:var(--page);
   border:2px solid var(--line); border-radius:8px; padding:.35rem .5rem; max-width:100%;}
 .sp-form textarea{resize:vertical;}
 .sp-say{position:relative;}

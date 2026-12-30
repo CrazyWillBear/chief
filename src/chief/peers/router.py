@@ -160,21 +160,40 @@ class PeerRouter:
             rendered = self._envelope(message, False, warning, subagent=True)
             pool.deliver(to, rendered)
             return self._sent(message, warning)
+        # Held from the reach check to the save: a squad change in between would
+        # let through what it has just forbidden.
+        async with self._manager.squads.holding():
+            return await self._send_across(
+                sender, recipients, text, reply_to, tell_on_stop
+            )
+
+    async def _send_across(
+        self,
+        sender: str,
+        recipients: Recipients,
+        text: str,
+        reply_to: str | None,
+        tell_on_stop: bool,
+    ) -> str:
+        """Check, save and wake a send between sessions, squads held still."""
+        targets = recipients.threads
         channels: list[str] = []
         for thread in targets:
             channel = await self._store.channel(thread)
+            answering = await self._store.messaged(thread, sender)
+            problem = await self._manager.squads.message_problem(
+                sender, thread, answering=answering
+            )
+            # A cut-off sender is refused first: "no such session" would tell it
+            # which names exist.
+            if problem and (channel or self._manager.squads.cut_off(sender)):
+                named = f"{thread}: " if len(targets) > 1 else ""
+                return f"error: {named}{problem}"
             if channel is None:
                 return (
                     f"error: no such session '{thread}' — use the thread_key from "
                     "`session action=list`"
                 )
-            answering = await self._store.messaged(thread, sender)
-            problem = await self._manager.squads.message_problem(
-                sender, thread, answering=answering
-            )
-            if problem:
-                named = f"{thread}: " if len(targets) > 1 else ""
-                return f"error: {named}{problem}"
             channels.append(channel)
         shared = new_id()
         copies: list[tuple[PeerMessage, str, str, str, bool]] = []
@@ -194,8 +213,12 @@ class PeerRouter:
                 message,
                 label == LEAD,
                 untrusted=label == SYSTEM,
-                addressing=addressing_of(
-                    recipients, blind=thread not in recipients.visible
+                addressing=(
+                    ""  # a cut-off member learns of no one else it went to
+                    if self._manager.squads.cut_off(thread)
+                    else addressing_of(
+                        recipients, blind=thread not in recipients.visible
+                    )
                 ),
             )
             paused = self._pauses.paused(sender, thread)
