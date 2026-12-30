@@ -6,13 +6,15 @@ from pathlib import Path
 from chief.adapters.base import SYSTEM, Message
 from chief.agent.prompt import INSTRUCTIONS_PATH, SQUAD_INSTRUCTIONS_INTRO
 from chief.boot.app import App
+from chief.card_frame import CallQuestion
 from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
     SESSION_INSTRUCTIONS_MAX_CHARS,
     session_dir,
 )
-from chief.persistence.squads import SquadStore
+from chief.persistence.squads import Squad, SquadStore
+from chief.squads import cards
 from chief.squads.instructions import squad_instructions_file
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn
@@ -341,3 +343,22 @@ async def test_a_hand_written_file_over_the_cap_is_shown_whole(
         page = await page_of(client)
 
         assert page["instructions"] == long
+
+
+def test_the_delete_and_remove_cards_say_the_instructions_go_with_the_squad() -> None:
+    squad = Squad(
+        id=1,
+        name="site",
+        leader=LEAD,
+        leader_made=False,
+        key="1@x",
+        members={MEMBER: False},
+    )
+    said = "The squad's Instructions.md is deleted with it."
+    for card in (
+        cards.delete_question(squad, 7),
+        cards.remove_question(squad, MEMBER, 7),
+    ):
+        assert said in card
+        assert isinstance(card, CallQuestion)
+        assert said in str(card.parts["note"])

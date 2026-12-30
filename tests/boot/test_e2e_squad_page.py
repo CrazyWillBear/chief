@@ -12,7 +12,9 @@ from playwright.async_api import Browser, Page, Route, expect
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.persistence.session_files import SESSION_INSTRUCTIONS_MAX_CHARS
 from chief.persistence.tasks import SquadTask
+from chief.squads.instructions import squad_instructions_file
 from tests.boot.test_e2e_squads import (
     _crew,
     _row,
@@ -478,3 +480,38 @@ async def test_the_squad_page_at_each_width_and_theme(
         await page.screenshot(
             path=f"{shots}/squad-page-{width}-{theme}.png", full_page=True
         )
+
+    await page.get_by_role("tab", name="Settings").click()
+    await page.locator("#sp-instructions").fill("Ship on Fridays.")
+    await page.locator("#sp-instructions-form button").click()
+    await expect(page.locator("#sp-instructions")).to_have_value("Ship on Fridays.")
+    if shots:
+        await page.screenshot(
+            path=f"{shots}/squad-settings-{width}-{theme}.png", full_page=True
+        )
+
+
+async def test_settings_save_the_instructions_and_a_refusal_keeps_the_typed_text(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _crew_with_tasks(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    await page.get_by_role("tab", name="Settings").click()
+    box = page.locator("#sp-instructions")
+    save = page.locator("#sp-instructions-form button")
+
+    await box.fill("Ship on Fridays.")
+    await save.click()
+    await expect(box).to_have_value("Ship on Fridays.")
+    [crew] = await _squads(app).all()
+    assert squad_instructions_file(crew.key).read_text() == "Ship on Fridays.\n"
+
+    too_long = "x" * (SESSION_INSTRUCTIONS_MAX_CHARS + 1)
+    await box.fill(too_long)
+    await save.click()
+    await expect(page.locator("#toast")).to_contain_text(
+        str(SESSION_INSTRUCTIONS_MAX_CHARS)
+    )
+    await expect(box).to_have_value(too_long)

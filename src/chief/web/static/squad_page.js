@@ -7,7 +7,8 @@
 
 const POST_STEP = 50;  /* posts per read; "Show older posts" adds this many */
 const spForm = {post: el("sp-post-form"), talk: el("sp-talk-form"),
-  repo: el("sp-repo-form"), limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
+  instructions: el("sp-instructions-form"), repo: el("sp-repo-form"),
+  limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
 let pageView = null;     /* the open squad as the server last read it */
 let pageSig = {};        /* section -> the JSON it last painted */
 let pagePosts = POST_STEP;
@@ -35,9 +36,10 @@ function clearPage(){
     el(id).replaceChildren();
   el("sp-stop").textContent = "Stop"; el("sp-stop").removeAttribute("aria-label");
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
-    el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), spForm.proxy])
+    el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), el("sp-instructions-problem"),
+    spForm.proxy])
     box.hidden = true;
-  setSettings("", "", "", true);  /* before the reset, which goes back to these */
+  setSettings("", "", "", true, "");  /* before the reset, which goes back to these */
   Object.values(spForm).forEach((f) => f.reset());
   lockPage(true);
 }
@@ -48,9 +50,10 @@ function lockPage(locked){
 }
 
 /* the values the settings forms show until the owner types, and go back to on a reset */
-function setSettings(repo, landing, limit, talk){
+function setSettings(repo, landing, limit, talk, instructions){
   el("sp-talk").defaultChecked = talk;
   el("sp-tab-posts").hidden = !talk;  /* no group chat, so no tab for it */
+  el("sp-instructions").defaultValue = instructions;
   el("sp-repo").defaultValue = repo;
   el("sp-landing").defaultValue = landing;
   el("sp-limit").defaultValue = limit;
@@ -128,7 +131,10 @@ function paintPage(view){
     paintPosts(view, numbers);
   showWakes();
   setSettings(view.repo || "", view.landing || "",
-    view.limit == null ? "" : String(view.limit), view.members_talk);
+    view.limit == null ? "" : String(view.limit), view.members_talk, view.instructions);
+  const problem = el("sp-instructions-problem");  /* why the file is not read, if it is not */
+  problem.textContent = view.instructions_problem || "";
+  problem.hidden = !view.instructions_problem;
   showTab(pageTab);
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
   lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */
@@ -310,6 +316,11 @@ spForm.talk.onchange = async () => {
   const saved = await savePage(spForm.talk, "/squads/members-talk",
     {squad: state.page, talk});
   if (!saved && open === pageOpens) box.checked = !talk;
+};
+spForm.instructions.onsubmit = (e) => {
+  e.preventDefault();
+  savePage(spForm.instructions, "/squads/instructions",
+    {squad: state.page, text: el("sp-instructions").value});
 };
 spForm.repo.onsubmit = (e) => {
   e.preventDefault();
