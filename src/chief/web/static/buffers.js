@@ -256,6 +256,9 @@ async function fetchSessions(){
   const [fetched, squads] = await Promise.all([getJSON("/sessions"), getJSON("/squads")]);
   if (before !== rowChanges) return fetchSessions();  /* this answer may be older */
   readStatuses(fetched || []);
+  /* a renamed chat or a changed contacts file: the page's posts and answers name chats
+     too, so every section repaints */
+  if (learnNames(fetched || []) && state.page){ pageSig = {}; refreshPage(); }
   if (squads){
     state.squads = squads.squads; state.models = squads.models;
     state.finished = squads.finished;
@@ -274,9 +277,7 @@ async function fetchSessions(){
     rows.push({thread: "web:main", channel: "web", model: null, count: 0});
   /* a new chat lives client-side until its first turn stores it. Only the server's
      rows carry a count, so one of those missing here was deleted or finished */
-  const here = sessionOf(state.current);
-  if (here && here.count == null && !rows.some((x) => x.thread === here.thread))
-    rows.unshift(here);
+  rows.unshift(...unsavedChats(state.sessions, rows));
   state.sessions = rows;
   /* the server's read marks: news makes a chat unread, unless the owner is looking at it.
      The open chat's dot stays as it was until its history shows: resync() clears it */

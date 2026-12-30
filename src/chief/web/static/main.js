@@ -72,6 +72,7 @@ function renderHeader(){
   const s = sessionOf(state.current), done = finishedOf(state.current);
   const group = isGroup(s), ro = group || !!done;
   el("title").textContent = threadTitle(state.current);
+  el("title").title = s && s.channel !== "web" ? state.current : "";
   document.title = threadTitle(state.current) + " \u2013 Chief";
   el("model").textContent = done ? "Finished in " + done.squad
     : (s && s.model) || "Default model";
@@ -255,5 +256,6 @@ queueMicrotask(async () => {
   await loadSessions();
   const poll = () => { monitors(); posture(); };
   poll(); setInterval(poll, 10000);
-  setInterval(renderBuffers, 60000);  /* the relative times move on */
+  /* the relative times move on, and a renamed chat or a contacts edit shows */
+  setInterval(loadSessions, 60000);
 });

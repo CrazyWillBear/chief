@@ -75,7 +75,7 @@ function closePage(){
 /* the top bar while the page is open: the squad, and who leads it */
 function pageHeader(){
   const squad = state.squads.find((g) => g.name === state.page);
-  el("title").textContent = "Squad " + state.page;
+  el("title").textContent = "Squad " + state.page; el("title").title = "";
   document.title = "Squad " + state.page + " \u2013 Chief";
   el("model").textContent = squad
     ? ["Led by " + threadTitle(squad.leader), pageView && spendLine(pageView)]
