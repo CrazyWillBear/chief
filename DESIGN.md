@@ -244,8 +244,9 @@ tool: writing is `write_file`/`edit_file`, and package install is
 document-driven through `shell`. Everything channel- or capability-specific
 arrives as package-registered tools.
 
-`text_owner` is the one channel-specific native tool: on the owner's own iMessage
-threads it is the only way the agent's words reach the phone.
+`text_owner` and `reply` are the channel-specific native tools: `text_owner` for the
+owner's own threads, where it is the only way words reach the phone; `reply` for
+iMessage chats with other people.
 
 ## Bootstrap & onboarding
 

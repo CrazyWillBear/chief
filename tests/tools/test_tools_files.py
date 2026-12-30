@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from chief.provider.base import ToolCall
-from chief.tools import ToolRegistry, files
+from chief.tools import ToolContext, ToolRegistry, files
 from chief.tools.files import is_within, register_file_tools
 
 
@@ -232,3 +232,62 @@ async def test_read_file_refuses_a_link_swapped_in_after_the_check(
     result = await call(tmp_path, "read_file", path="plain.txt")
 
     assert result.startswith("error: cannot read")
+
+
+# --- a chat held to its own folder ------------------------------------------
+
+
+async def held(root: Path, folder: Path, name: str, **args: str) -> str:
+    registry = ToolRegistry()
+    register_file_tools(
+        registry, root, confine=lambda _: folder, kept=("Settings.yaml",)
+    )
+    call = ToolCall(id="1", name=name, arguments=args)
+    return await registry.dispatch(call, ToolContext("+1999", "imessage"))
+
+
+async def test_a_held_chat_reaches_only_its_own_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "data" / "sessions" / "chat"
+    folder.mkdir(parents=True)
+    (folder / "note.txt").write_text("mine")
+    outside = tmp_path / "other.txt"
+    outside.write_text("not yours")
+    (folder / "link.txt").symlink_to(outside)
+
+    note = str(folder / "note.txt")
+    assert await held(tmp_path, folder, "read_file", path=note) == "mine"
+    new = str(folder / "new.txt")
+    assert "wrote" in await held(tmp_path, folder, "write_file", path=new, content="ok")
+    ways = [
+        "other.txt",
+        str(outside),
+        str(folder / "link.txt"),
+        f"{folder}/../../../other.txt",
+    ]
+    for way in ways:
+        read = await held(tmp_path, folder, "read_file", path=way)
+        wrote = await held(tmp_path, folder, "write_file", path=way, content="x")
+        edited = await held(tmp_path, folder, "edit_file", path=way, old="not", new="x")
+        assert all(r.startswith("error:") for r in (read, wrote, edited)), way
+    assert outside.read_text() == "not yours"
+
+
+async def test_a_held_chat_cannot_write_its_own_settings(tmp_path: Path) -> None:
+    folder = tmp_path / "chat"
+    folder.mkdir()
+    for path in ("Settings.yaml", "settings.YAML"):
+        target = str(folder / path)
+        result = await held(tmp_path, folder, "write_file", path=target, content="x")
+        assert result.startswith("error:")
+        assert not (folder / path).exists()
+
+
+async def test_a_held_chat_whose_folder_is_a_link_reaches_nothing(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "f.txt").write_text("x")
+    folder = tmp_path / "chat"
+    folder.symlink_to(tmp_path / "real")
+    path = str(folder / "f.txt")
+    assert (await held(tmp_path, folder, "read_file", path=path)).startswith("error:")

@@ -232,6 +232,14 @@ async def test_a_squad_an_agent_creates_records_that_agent_as_the_maker(
     assert await manager.made_unasked("web:newa", "web:chat")
 
 
+async def test_a_squad_made_from_the_owners_texts_has_web_chats(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "research", member="newa", origin=HANDLE)
+    assert await manager.channel("web:research") == "web"
+    assert await manager.channel("web:newa") == "web"
+
+
 async def test_a_session_an_agent_adds_records_that_agent_as_the_maker(
     squads: SquadService, manager: SessionManager
 ) -> None:

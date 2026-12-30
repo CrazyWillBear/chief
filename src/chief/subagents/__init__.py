@@ -196,6 +196,7 @@ def register_spawn_tool(
     model_aliases: frozenset[str],
     default_model: Callable[[], str],
     tool_profiles: Mapping[str, ToolProfile],
+    mcp_servers: Mapping[str, str] | None = None,
 ) -> None:
     """Expose spawn_agent (spawn/list/cancel), scoped to the caller's own runs.
 
@@ -208,6 +209,7 @@ def register_spawn_tool(
             a ``model`` against.
         tool_profiles: The configured ``tool_profiles`` a ``tool_profile``
             may name besides ``readonly``.
+        mcp_servers: Each MCP tool's server name (live), for ``server:`` entries.
     """
 
     async def spawn_agent(
@@ -242,7 +244,7 @@ def register_spawn_tool(
             known = ", ".join(d.name for d in agents.scan()) or "none"
             return f"error: no agent named '{name}' (known: {known})"
         spawn = (tool_profile, tools or [], deny_tools or [])
-        admits = _layers(definition, spawn, tool_profiles)
+        admits = _layers(definition, spawn, tool_profiles, mcp_servers)
         if isinstance(admits, str):
             return admits
         if model:
@@ -266,13 +268,18 @@ def _layers(
     definition: AgentDef,
     spawn: tuple[str, object, object],
     profiles: Mapping[str, ToolProfile],
+    servers: Mapping[str, str] | None,
 ) -> list[ToolFilter] | str:
     """The agent file's tool filter, then the spawn's, or the error to return."""
     try:
         if definition.invalid:
             raise ToolFilterError(definition.invalid)
         own = resolve_tool_filter(
-            definition.tool_profile, definition.tools, definition.deny_tools, profiles
+            definition.tool_profile,
+            definition.tools,
+            definition.deny_tools,
+            profiles,
+            servers,
         )
     except ToolFilterError as exc:
         return f"error: agent '{definition.name}' is invalid: {exc}"
@@ -280,6 +287,6 @@ def _layers(
     if not (_names(allow) and _names(deny)):
         return "error: tools and deny_tools must be lists of tool names or globs"
     try:
-        return [own, resolve_tool_filter(profile, allow, deny, profiles)]
+        return [own, resolve_tool_filter(profile, allow, deny, profiles, servers)]
     except ToolFilterError as exc:
         return f"error: {exc}"

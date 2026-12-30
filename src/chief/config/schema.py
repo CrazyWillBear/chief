@@ -87,6 +87,13 @@ class AlwaysScope:
     hook: str = ""
 
 
+# The built-in tool list a chat with other people takes when it names none; config's
+# tool_profiles may redefine it, but then it needs an allow.
+TEXTING = "texting"
+# The built-in list of every tool, which an owner's chat takes when it names none.
+FULL = "full"
+
+
 @dataclass(frozen=True)
 class ToolProfile:
     """A named subagent tool profile (``tool_profiles``): allow and deny globs.

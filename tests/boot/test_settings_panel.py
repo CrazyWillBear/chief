@@ -113,6 +113,30 @@ async def test_the_panel_opens_at_the_top_with_an_empty_filter(
         await page.close()
 
 
+async def test_a_chat_with_several_lists_shows_them_all_and_locks_the_select(
+    tmp_path: Path, sock_path: Path, browser: Browser
+) -> None:
+    async with serving(live_config(tmp_path, sock_path), FakeProvider([])) as (
+        app,
+        base,
+    ):
+        await app.store.ensure_session("web:Research", "web")
+        await app.store.ensure_session("web:Plain", "web")
+        _seed("web:Research", "tools: {set: [basic, file-ops]}\n")
+        page = await browser.new_page(viewport=DESKTOP)
+        await login(page, base)
+        select = page.locator("#set-list")
+
+        await _open_panel(page, "Research")
+        await expect(select).to_have_value("basic and file-ops")
+        await expect(select).to_be_disabled()
+
+        await _open_panel(page, "Plain")
+        await expect(select).to_have_value("")
+        await expect(select).to_be_enabled()
+        await page.close()
+
+
 async def test_the_rules_come_first_and_an_empty_list_is_left_out(
     tmp_path: Path, sock_path: Path, browser: Browser
 ) -> None:

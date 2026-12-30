@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import overload
 
+from chief.config.schema import ToolProfile
 from chief.hooks.posttool import PostToolHook
 from chief.hooks.pretool import CoversHook, KeepsCardsHook, PreToolHook, SessionMadeHook
 from chief.hooks.registry import (
@@ -182,6 +183,18 @@ class PackageHookRegistrar:
         """
         self._registry.register_scope(self._package, fn)
         return fn
+
+    def tool_list(
+        self, name: str, allow: tuple[str, ...], deny: tuple[str, ...] = ()
+    ) -> None:
+        """Register a tool list a chat may be given.
+
+        Args:
+            name: The list's name; a built-in or configured list of it wins.
+            allow: Tool names, globs or ``server:<name>`` entries it offers.
+            deny: The ones it leaves out of ``allow``.
+        """
+        self._registry.tool_lists[name] = ToolProfile(allow=allow, deny=deny)
 
     def command(self, name: str) -> Callable[[CommandHook], CommandHook]:
         """Register an owner slash command under this package.

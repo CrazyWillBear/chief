@@ -64,6 +64,17 @@ def test_a_config_profile_applies_its_allow_and_deny_then_the_lists() -> None:
     assert admitted("docs", deny=("mcp_*",)) == {"read_file"}
 
 
+def test_a_server_entry_matches_that_servers_tools() -> None:
+    servers = {"mcp_docs_search": "docs", "mcp_mail_send": "mail"}
+    profiles = {"no-mail": ToolProfile(deny=("server:mail",))}
+    named = resolve_tool_filter("no-mail", (), (), profiles, servers)
+    listed = resolve_tool_filter(None, ("server:docs",), (), {}, servers)
+    assert {s.name for s in SPECS} - {s.name for s in SPECS if named(s)} == {
+        "mcp_mail_send"
+    }
+    assert [s.name for s in SPECS if listed(s)] == ["mcp_docs_search"]
+
+
 @pytest.mark.parametrize(
     ("profile", "allow", "deny", "match"),
     [
@@ -92,6 +103,7 @@ class Inner:
             spec("group_chat"),
             spec("squad_task"),
             spec("text_owner"),
+            spec("reply"),
             spec("read_file", read_only=True),
         ]
 
@@ -100,7 +112,9 @@ class Inner:
         return "ran"
 
 
-@pytest.mark.parametrize("name", ["squad", "group_chat", "squad_task", "text_owner"])
+@pytest.mark.parametrize(
+    "name", ["squad", "group_chat", "squad_task", "text_owner", "reply"]
+)
 async def test_a_subagent_is_never_offered_or_allowed_its_sessions_own_tools(
     name: str,
 ) -> None:

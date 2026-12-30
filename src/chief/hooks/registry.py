@@ -25,6 +25,8 @@ is recomputed and never saved. Neither ever sits in the system message.
 - ``scope`` ``(call, context) -> str | None`` — the value an "always" rule for
   one of the package's tools is for (:mod:`chief.hooks.scope`)
 
+A package can also register a ``tool_list`` a chat may be given, by name.
+
 A package can also register owner slash ``command``s; boot hands them to the
 :class:`chief.commands.CommandSet` (a built-in name is never replaced).
 Packages register through :class:`chief.hooks.registrar.PackageHookRegistrar`.
@@ -41,6 +43,7 @@ registered or was discovered in.
 from collections.abc import Awaitable, Callable
 from typing import Any, NamedTuple
 
+from chief.config.schema import ToolProfile
 from chief.hooks.context import TurnContext, TurnResult
 from chief.hooks.posttool import FailClosed, PostToolHook
 from chief.hooks.pretool import (
@@ -84,6 +87,8 @@ class HookRegistry:
         self._fail_closed: FailClosed | None = None
         self._scope: dict[str, ScopeHook] = {}
         self._commands: list[tuple[str, str, CommandHook]] = []
+        #: The tool lists packages registered, by name; a chat may be given one.
+        self.tool_lists: dict[str, ToolProfile] = {}
 
     def register_pre_turn(
         self, package: str, fn: PreTurnHook, *, preserve_message: bool | None = None

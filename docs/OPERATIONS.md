@@ -147,11 +147,12 @@ Until then:
   desktop is logged in, at the Mac or over VNC", and `chief status` and the web sidebar
   say the same;
 - texts people send to chief are read when its desktop opens;
-- texts chief sends are kept (`data/state/imessage_held.json`) and go out then, each
+- texts chief sends you are kept (`data/state/imessage_held.json`) and go out then, each
   with the time chief wrote it. One to a handle that is no longer yours is dropped. One
   that keeps failing is tried for a day, less and less often, and then shown in the web
   chat instead. So is one that Messages took but never confirmed: it may be out already,
-  so it is not sent again.
+  so it is not sent again;
+- texts to anyone else are not kept: the send fails, and chief is told so.
 
 **After a restart**, a power cut or a macOS update:
 

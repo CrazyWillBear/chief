@@ -3,7 +3,10 @@
 from typing import Any
 
 from chief.agent.manager import SessionManager
+from chief.agent.tool_sets import ToolSets
+from chief.config.schema import TEXTING
 from chief.hooks.pretool import SessionMadeHook
+from chief.policy import INTERNAL_PREFIXES
 from chief.provider.model_names import validate_model_name
 from chief.provider.sampling import DEFAULT
 
@@ -50,6 +53,50 @@ async def create_seeded(
     return True
 
 
+async def copied_limits(
+    manager: SessionManager,
+    limits: dict[str, object],
+    maker: str,
+    thread_key: str,
+    channel: str,
+) -> dict[str, object]:
+    """Return what a chat ``maker`` makes gets of ``maker``'s limits.
+
+    Args:
+        manager: Tells which chats reach other people.
+        limits: The maker's own, from :meth:`SessionFiles.limits_of`.
+        maker: The session making the chat.
+        thread_key: The chat it makes.
+        channel: That chat's channel.
+
+    Raises:
+        PermissionError: If a maker with other people in its chat makes an owner's,
+            or one keyed ``web:`` or ``cli:`` on any channel.
+    """
+    block = limits.get("tools")
+    tools = dict(block) if isinstance(block, dict) else {}
+    owners = manager.owner_only(channel, thread_key)
+    # An unknown maker has no channel, which counts as a chat with other people.
+    if not manager.owner_only(await manager.channel(maker) or "", maker):
+        if owners or thread_key.startswith(INTERNAL_PREFIXES):
+            raise PermissionError(
+                "this chat has other people in it, so it can't make a chat of the "
+                "owner's"
+            )
+        # By name, since its default is in no file.
+        lists = ToolSets(manager.files).chosen(maker, other_people=True)
+        tools.setdefault("set", lists)
+    elif not owners:
+        # Only the owner gives other people more than this.
+        tools["set"] = [TEXTING]
+        tools.pop("on", None)
+    elif "set" not in tools:
+        # They do nothing here, but would count once the chat names a list.
+        tools.pop("on", None)
+    rest = {key: value for key, value in limits.items() if key != "tools"}
+    return {**rest, "tools": tools} if tools else rest
+
+
 async def create_made(
     manager: SessionManager,
     aliases: frozenset[str],
@@ -64,9 +111,11 @@ async def create_made(
 ) -> bool:
     """Create a session a session makes, copying the maker's limits to it.
 
-    The new session gets the maker's ``ask`` rules and ``tools`` block, then the
-    maker is recorded and the ``session_made`` hooks run. Without a maker, it is
-    only created.
+    The new session gets the maker's limits (:func:`copied_limits`), then the maker
+    is recorded and the ``session_made`` hooks run. Without a maker, it is only
+    created. A maker with other people in its chat makes only chats with other
+    people, each held to the tool lists the maker is held to. An owner's chat makes
+    one with other people on ``texting`` alone.
 
     Args:
         manager: Creates the session.
@@ -84,7 +133,8 @@ async def create_made(
 
     Raises:
         UnknownModelError: If ``model`` could not run; nothing is created.
-        OSError: If the maker's limits cannot be read or saved; nothing is created.
+        OSError: If the maker's limits cannot be read or saved, or it may not make
+            this chat (``PermissionError``); nothing is created.
     """
     limits = {} if maker is None else manager.files.limits_of(maker)
     if maker is None or await manager.channel(thread_key) is not None:
@@ -97,6 +147,7 @@ async def create_made(
             effort=effort,
             stream_policy=stream_policy,
         )
+    limits = await copied_limits(manager, limits, maker, thread_key, channel)
     # The limits go in before the row, so a chat that exists always has them.
     try:
         manager.files.set_limits(thread_key, limits)

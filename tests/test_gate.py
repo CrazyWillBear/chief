@@ -103,6 +103,24 @@ def test_once_only_card_says_always_counts_once() -> None:
     )
 
 
+def test_a_reply_card_names_the_chat_it_answers_in() -> None:
+    call = ToolCall(id="1", name="reply", arguments={"text": "hi"})
+    question = card_question(call, 2, once_only=True, to="+1999")
+    assert question.startswith("approve tool call reply({'text': 'hi'}) to +1999 (#2)?")
+    assert question.parts["to"] == "+1999"
+
+
+def test_a_card_for_any_other_tool_has_no_chat_part() -> None:
+    call = ToolCall(id="1", name="gray", arguments={"to": "a"})
+    assert card_question(call, 2).parts == {
+        "tool": "gray",
+        "title": "Allow \u201cgray\u201d?",
+        "args": [("to", "a")],
+        "note": "",
+        "always": True,
+    }
+
+
 def test_a_web_card_with_no_always_says_it_can_be_allowed_once_only() -> None:
     call = ToolCall(id="1", name="gray", arguments={})
     once = "This can only be allowed once at a time."
@@ -158,6 +176,7 @@ def make_gated(
     here: SessionFiles | None = None,
     context: ToolContext = CONTEXT,
     always_scope: dict[str, AlwaysScope] | None = None,
+    others: bool = False,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -179,6 +198,7 @@ def make_gated(
                 "schedule",
                 "squad",
                 "send_msg",
+                "reply",
                 "mcp_exa_search",
                 "vault_rotate",
             )
@@ -226,6 +246,7 @@ def make_gated(
         lead_rule=lead_rule,
         outright=outright,
         here=here,
+        others=others,
     )
     return gated, questions
 

@@ -359,6 +359,10 @@ A package can also add owner slash commands: `@hooks.command("name")` on an
 package) is refused and logged, never replaced. Commands only ever reach the
 owner — strangers never get past the dispatcher.
 
+A package can also offer a tool list a chat may be given (CONFIG.md, "Tool lists"):
+`hooks.tool_list("name", allow=("tool", "server:name"), deny=())`. A built-in or
+configured list of the same name wins.
+
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
 `budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.
@@ -382,8 +386,8 @@ incoming turn, as a model is sent it: user and tool content lead with their
 `[YYYY-MM-DD HH:MM:SS TZ, UTC±HH:MM]` arrival stamp, plus `; read HH:MM:SS`
 for a user message that waited more than a minute, with its date and/or
 `TZ, UTC±HH:MM` only when they differ from the first time), `sender`,
-`thread_key`, and `channel`. `user_text` is the incoming text as written, with
-no stamp.
+`thread_key`, `channel`, and `owner_only`. `user_text` is the incoming text as
+written, with no stamp.
 
 Rules that matter:
 
@@ -402,6 +406,9 @@ Rules that matter:
   Hook output is never in the system message. `pre_turn` runs every turn;
   `session_start` runs on a thread's first turn of each process (so once per
   restart per used thread).
+- **Context hooks run only in the owner's own chats.** In a chat other people
+  read (`owner_only` is False, the default) no `pre_turn` or `session_start` hook
+  is called, even when the owner wrote the message.
 - **`preserve_message`** decides whether a context hook's block is saved.
   Set it at registration: `@hooks.pre_turn(preserve_message=True)` or
   `@hooks.session_start(preserve_message=False)`; bare `@hooks.pre_turn` /

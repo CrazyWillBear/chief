@@ -162,7 +162,7 @@ class SessionManager:
             session = Session(
                 thread_key=thread_key,
                 provider=self._provider,
-                tools=self._tools_factory(thread_key, channel),
+                tools=self._tools_factory(thread_key, origin or channel),
                 store=self._store,
                 model=override,
                 default_model=lambda: self._default_model,
@@ -177,6 +177,7 @@ class SessionManager:
                 compactor=self._compactor,
                 restart_gate=self._restart_gate,
                 origin_channel=origin,
+                owner_only=self._audience(origin or channel, thread_key),
                 soul_reader=self._soul_reader,
                 instructions_reader=self._instructions_reader,
                 skills_reader=self._skills_reader,
@@ -390,9 +391,13 @@ class SessionManager:
         self._on_listing()
         return True
 
+    def owner_only(self, channel: str, thread_key: str) -> bool:
+        """Tell whether a thread's surface reaches only the owner."""
+        return self._audience(channel, thread_key)
+
     def verifiable(self, channel: str, thread_key: str) -> bool:
         """Tell whether the owner may verify a thread: only on the owner's surfaces."""
-        return self._audience(channel, thread_key)
+        return self.owner_only(channel, thread_key)
 
     async def set_verified(self, thread_key: str, verified: bool) -> bool:
         """Verify or unverify a thread; verifying it guards it too.

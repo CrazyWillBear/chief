@@ -9,9 +9,9 @@ from collections.abc import Sequence
 from typing import Any
 
 from chief.config.coerce import mapping
-from chief.config.schema import ConfigError, ToolProfile
+from chief.config.schema import FULL, TEXTING, ConfigError, ToolProfile
 
-#: The built-in profile computed from the tool specs; config can't redefine it.
+#: The built-in profile computed from the tool specs.
 READONLY = "readonly"
 #: A detached subagent's only line to its parent, so no list may deny it.
 PARENT_TOOL = "send_msg"
@@ -47,19 +47,25 @@ def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
     Raises:
         ConfigError: If a profile is not a mapping, has a key other than
             ``allow``/``deny``, a list that is not a list of names, a pattern
-            in both lists, a deny of ``send_msg``, or is named ``readonly``.
+            in both lists, a deny of ``send_msg``, or is named ``readonly`` or
+            ``full``.
     """
     out: dict[str, ToolProfile] = {}
     for name, spec in mapping(raw, "tool_profiles").items():
         key = f"tool_profiles.{name}"
-        if name == READONLY:
-            raise ConfigError(f"{key}: readonly is built in and can't be redefined")
+        if name in (READONLY, FULL):
+            raise ConfigError(f"{key}: {name} is built in and can't be redefined")
         spec = mapping(spec, key)
         if unknown := sorted(set(spec) - {"allow", "deny"}):
             raise ConfigError(f"{key}: unknown key {', '.join(map(str, unknown))}")
         allow, deny = _names(spec.get("allow"), key), _names(spec.get("deny"), key)
         if problem := list_problem(allow, deny):
             raise ConfigError(f"{key}: {problem}")
+        if name == TEXTING and not allow:
+            raise ConfigError(
+                f"{key}: texting is the list chats with others use, "
+                "so it needs an allow"
+            )
         out[str(name)] = ToolProfile(allow=allow, deny=deny)
     return out
 

@@ -24,6 +24,7 @@ const TOOL_TITLES = {
   load_skill: "Load a skill",
   monitor: "Run monitors",
   read_file: "Read files",
+  reply: "Reply in this chat",
   restart: "Restart chief",
   rollback: "Roll back a change",
   schedule: "Schedule tasks",
@@ -89,21 +90,32 @@ const argPairs = (args) => unlabelled(Object.entries(args).map(([k, v]) =>
   [plainName(k), typeof v === "string" ? v : JSON.stringify(v, null, 2)]));
 
 /* a card's buttons as [answer, label, class]; the always ones only when a rule
-   can be saved, to the member's chat when the card is tagged with its name */
-function cardAnswers(always, hereIn){
+   can be saved, to the member's chat when the card is tagged with its name.
+   A chat with other people never offers "everywhere" */
+function cardAnswers(always, hereIn, hereOnly){
   const here = hereIn ? `Always in ${hereIn}` : "Always here";
   const answers = [["yes", "Allow", "box on"], ["always", here, "box"],
     ["always everywhere", "Always everywhere", "box"], ["no", "Don\u2019t allow", "box"]];
-  return answers.filter(([a]) => !a.startsWith("always") || always);
+  return answers.filter(([a]) => !a.startsWith("always") ||
+    (always && !(hereOnly && a === "always everywhere")));
+}
+
+/* the chat a reply goes to: its sidebar name, then its handle when that differs */
+function chatNamed(tk){
+  const title = threadTitle(tk);
+  return title === tk ? tk : `${title} (${tk})`;
 }
 
 /* an approval card split for display. The server sends the parts, with argument
    names exact; a card without them shows its whole question. */
-function cardParts({id, question, tool, title, args, note, always, here_in}){
+function cardParts({id, question, tool, title, args, note, always, here_in,
+  here_only, to}){
   if (!args)
     return {title: "Chief needs your OK", ref: `Request #${id}`,
       detail: [["", plainly(question)]], note: "", always: true};
   return {title: plainly(title), ref: `Request #${id}, ${plainly(tool)}`,
-    detail: unlabelled(args).map((pair) => pair.map(plainly)),
-    note: plainly(note), always, hereIn: here_in && plainly(here_in)};
+    detail: [...(to ? [["to chat", chatNamed(to)]] : []), ...unlabelled(args)]
+      .map((pair) => pair.map(plainly)),
+    note: plainly(note), always, hereIn: here_in && plainly(here_in),
+    hereOnly: here_only};
 }

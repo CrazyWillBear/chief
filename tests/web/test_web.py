@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
@@ -15,6 +16,7 @@ from chief.agent.tool_sets import ToolSets
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
+from chief.config.schema import ToolProfile
 from chief.home import chief_home, instance_id
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
@@ -22,7 +24,7 @@ from chief.monitors.service import MonitorService
 from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import SessionFiles, session_dir
 from chief.persistence.store import MessageStore
-from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH
+from chief.policy import COARSE, DEFAULT_CHANNEL_DEFAULTS, RICH, Audience
 from chief.session_status import Board, SessionStatuses
 from chief.tools import ToolRegistry
 from chief.web.adapter import WebAdapter
@@ -99,6 +101,8 @@ def build_app(
     inject: Inject = inject,
     send_now: SendNow = send_now,
     files: SessionFiles | None = None,
+    audience: Audience = lambda _channel, _thread: True,
+    profiles: Mapping[str, ToolProfile] | None = None,
 ) -> tuple[Starlette, WebParts]:
     """Build the web app over real core services, plus a client for it."""
     hub = ObserverHub()
@@ -140,7 +144,11 @@ def build_app(
         statuses,
         oauth,
         settings_routes=build_settings_routes(
-            manager, ToolSets(manager.files), _tool_names, _tool_servers()
+            manager,
+            ToolSets(manager.files, profiles),
+            _tool_names,
+            _tool_servers(),
+            audience,
         ),
     )
     client = httpx.AsyncClient(

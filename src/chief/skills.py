@@ -211,8 +211,10 @@ def _parse(skill_file: Path) -> Skill | None:
     return Skill(name=name, description=description, path=skill_file)
 
 
+LOAD_SKILL = "load_skill"
+
 _LOAD_SPEC = ToolSpec(
-    name="load_skill",
+    name=LOAD_SKILL,
     description="Load a skill's full instructions by name.",
     parameters={
         "type": "object",

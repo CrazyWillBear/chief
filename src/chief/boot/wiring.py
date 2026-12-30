@@ -94,6 +94,8 @@ class Core:
     skills_poller: SkillsPoller
     hooks: HookRegistry
     cards: CardSurface
+    # Which tools each chat is offered; one instance, so a bad list is told once.
+    tool_sets: ToolSets
     post_tool: PostTool | None = None
     ask: AskApproval | None = None
     # Builds a thread's gated tools; the subagent pool reuses it per run.
@@ -285,9 +287,10 @@ def build_adapters(
             squad_routes,
             settings_routes=build_settings_routes(
                 core.manager,
-                ToolSets(core.manager.files),
+                core.tool_sets,
                 lambda: [spec.name for spec in core.registry.specs()],
                 tool_servers,
+                partial(owner_audience, owner_handles=config.imessage_owner_handles),
             ),
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)

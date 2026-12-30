@@ -16,9 +16,11 @@ Division of labour — do not blur these:
 - **Inbound + replying to the owner**: the core iMessage adapter runs a turn on
   each text from the owner, and you answer with `text_owner`. Your final reply is
   not sent. Never use `imsg` for this — see below.
+- **Answering someone in a chat with other people**: use `reply`, not `imsg send`.
+  Their message is logged and published, never dispatched; the chat's monitor
+  wakes its session, which answers through `reply`.
 - **Texting someone who is not the owner, or a group** (only when the owner
-  asks): `imsg send`. Their replies are handled as strangers (logged, not
-  answered).
+  asks): `imsg send`, never to an owner handle (see below).
 - **Reading other threads, history, or search**: `imsg` read commands. They cover
   every conversation of your own Messages account, so treat them as
   owner-directed only (below).
