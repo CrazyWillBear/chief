@@ -251,6 +251,7 @@ class IMessageAdapter(Adapter):
         # The cursor is persisted at READ, before the turn runs: a crash drops
         # that row rather than answering it twice (at-most-once); graceful
         # restarts drain instead.
+        texted: dict[str, float] = {}  # per owner handle, the newest text they sent
         for store in self._stores:
             rows = await asyncio.to_thread(store.fetch)
             for row in rows:
@@ -270,6 +271,9 @@ class IMessageAdapter(Adapter):
                     if card and self._resolve_approval is not None:
                         self._resolve_approval(replace(reaction, replying_to=card))
                     continue
+                if store.mine and group_chat is None and sender in self._owner_handles:
+                    # Writing to chief means the owner has read the chat up to here.
+                    texted[sender] = max(texted.get(sender, 0.0), sent_at(date))
                 labelled = Labelled(text)
                 if self._stash is not None:
                     owner = sender in self._owner_handles
@@ -302,21 +306,24 @@ class IMessageAdapter(Adapter):
                 ):
                     continue  # taken by the thread's running turn
                 self._fifo.put(message)
-        await self._check_read()
+        await self._check_read(texted)
 
-    async def _check_read(self) -> None:
-        """Move each owner's read mark to the newest chief text they have read.
+    async def _check_read(self, texted: dict[str, float]) -> None:
+        """Move each owner's read mark to the newest point they have read.
 
-        Only chief's own store is read: the owner's copy is not chief's to inspect.
-        Runs after the rows are queued, so a failure here never holds a message back.
+        That is the newest chief text they read on the phone, or their own text to
+        chief this poll when later. Only chief's own store is read: the owner's copy
+        is not chief's to inspect. Runs after the rows are queued, so a failure here
+        never holds a message back.
         """
         if self._mark_read is None:
             return
         for handle in self._owner_handles:
             # A one-to-one thread is keyed by its handle (see _message).
-            at = await asyncio.to_thread(read_up_to, self._db_path, handle)
-            if at is not None:
-                await self._mark_read(handle, at)
+            read = await asyncio.to_thread(read_up_to, self._db_path, handle)
+            marks = [at for at in (read, texted.get(handle)) if at is not None]
+            if marks:
+                await self._mark_read(handle, max(marks))
 
     def _message(
         self, sender: str, text: str, group_chat: str | None, date: int

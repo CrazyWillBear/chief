@@ -192,6 +192,7 @@ class Harness:
         self.jxa_result = "sent"
         self.stores_notices: list[bool] = []  # what the next ones say; then yes
         self.marks: list[tuple[str, float]] = []  # each read mark the adapter sent
+        self.mark_fails = False  # a mark that raises: the poll logs it, texts still flow
 
     def adapter(self) -> IMessageAdapter:
         async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -208,6 +209,8 @@ class Harness:
             return self.stores_notices.pop(0) if self.stores_notices else True
 
         async def mark_read(thread: str, at: float) -> None:
+            if self.mark_fails:
+                raise RuntimeError("read mark failed")
             self.marks.append((thread, at))
 
         return IMessageAdapter(
@@ -1583,6 +1586,61 @@ async def test_a_read_stamp_in_the_owners_copy_or_a_group_marks_nothing(
     )
     await _tick(await _primed(harness))
     assert harness.marks == []
+
+
+async def test_the_owners_one_to_one_text_marks_their_chat_read_when_sent(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    adapter = await _primed(harness)
+    now = time.time()
+    harness.store.add_message(OWNER, "hi chief", date=_sent(now - 5))
+    await _tick(adapter)
+    assert harness.marks == [(OWNER, pytest.approx(now - 5, abs=1e-3))]
+
+
+async def test_the_owners_text_after_a_read_stamp_moves_the_mark_to_the_text(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    adapter = await _primed(harness)
+    now = time.time()
+    harness.store.add_message(
+        OWNER,
+        "reply",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(now - 60),
+        date_read=_sent(now - 30),
+    )
+    harness.store.add_message(OWNER, "thanks", date=_sent(now - 5))
+    await _tick(adapter)
+    assert harness.marks[-1] == (OWNER, pytest.approx(now - 5, abs=1e-3))
+
+
+async def test_only_the_owners_one_to_one_text_marks_their_chat(tmp_path: Path) -> None:
+    harness, owner = _dual(tmp_path)
+    adapter = await _primed(harness)
+    now = time.time()
+    harness.store.add_message(
+        OWNER, "in a group", group=True, chat="chat-1", date=_sent(now - 5)
+    )
+    harness.store.add_message("+15557776666", "a stranger")
+    harness.store.add_message(OWNER, "loved a message", tapback=2000)
+    owner.add_message(OWNER, "from the owner's copy")
+    await _tick(adapter)
+    assert harness.marks == []
+
+
+async def test_a_failed_read_mark_still_delivers_the_owners_text(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    harness.mark_fails = True
+    adapter = await _primed(harness)
+    harness.store.add_message(OWNER, "hi chief", date=_sent(time.time() - 5))
+    with pytest.raises(RuntimeError, match="read mark failed"):
+        await adapter.poll_once()
+    await adapter.drain()
+    assert [m.text for m in harness.delivered] == ["hi chief"]
 
 
 QUESTION = "approve tool call gray({})? (#1)"
