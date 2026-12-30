@@ -489,8 +489,16 @@ stored text differs from what was sent is answerable only by number. Text typed
 in the web cockpit, on any thread, never answers one (`Message.from_cockpit`). A
 second answer is a no-op (the route reports 409).
 
-**Storage: none — purely in-memory.** Open cards do not survive a restart, chief
-is not told, and numbering starts over at 1.
+**Storage: the `open_cards` table.** A card that blocks or parks is a row until its
+outcome is stored in the transcript, and the commit that stores the outcome deletes
+the row. A restart does not drop an open row: the next boot tells the session what
+the row shows — "approved #N; it may have partly run", "denied #N", or that the call
+did not run — and forgets it. A row whose outcome was stored is never told again,
+even when the process stopped before that turn ended. An approved call is never run
+again at boot. The owner's answer is saved before the call runs. If it cannot be
+saved, the call does not run, the card closes as unsaved, and the session is told it
+did not run and can be asked again; if that outcome cannot be stored either, the row
+stays and the next boot says the call did not run.
 
 Fail-closed: an unparseable answer denies, a timeout or expiry never runs the
 call, and a card that cannot be sent is dropped and the call fails.

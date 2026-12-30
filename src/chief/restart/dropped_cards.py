@@ -2,7 +2,8 @@
 
 A card the last process left open never ran its call. Its session is told once,
 as an outcome, and a held card's leader too. Every session is told, even one whose
-replayed turn ran: that turn may not be the one the card was parked in.
+replayed turn ran: that turn may not be the one the card was parked in. The
+outcome's storing forgets the card, so a card heard once is never heard again.
 """
 
 import logging
@@ -28,10 +29,10 @@ async def tell_dropped(
     channel: Channel,
     deliver: DeliverOutcome,
 ) -> None:
-    """Tell each dropped card's session (and held leader), then forget the card.
+    """Tell each dropped card's session (and held leader).
 
-    A card whose session fails to hear is logged and still forgotten, so a dead
-    channel does not repeat the notice on every boot.
+    A card is forgotten once its outcome is stored in its thread, or when its thread
+    is gone. One whose session fails to hear is logged and kept for the next boot.
 
     Args:
         cards_left: The cards the last process left open, read before any new one.
@@ -45,10 +46,12 @@ async def tell_dropped(
             if card.held:
                 await cards.dropped(card.thread_key, card.id, card.call)
             thread_channel = await channel(card.thread_key)
-            if thread_channel is not None:
-                outcome = restarted(card.id, card.call)
-                pair = outcome_pair(card.id, outcome)
-                await deliver(thread_channel, card.thread_key, pair)
+            if thread_channel is None:
+                await ledger.close(card.id)
+            else:
+                outcome = restarted(card.id, card.call, card.answer)
+                await deliver(
+                    thread_channel, card.thread_key, outcome_pair(card.id, outcome)
+                )
         except Exception:
             logger.exception("failed to tell the session of dropped card #%d", card.id)
-        await ledger.close(card.id)

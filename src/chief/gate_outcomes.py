@@ -7,6 +7,7 @@ remember which one it was. These texts reach the model only as the result of an
 
 from dataclasses import dataclass
 
+from chief.approval_answers import Approval
 from chief.gate_text import call_text
 from chief.provider.base import ToolCall
 
@@ -16,8 +17,8 @@ class Outcome:
     """How a card closed.
 
     Attributes:
-        verdict: One of approved, denied, expired, restarted, withdrawn, scope
-            changed.
+        verdict: One of approved, denied, expired, restarted, unsaved, withdrawn,
+            scope changed.
         text: What the model is told.
     """
 
@@ -67,8 +68,37 @@ def pending_denied(card_id: int, call: ToolCall, reason: str) -> Outcome:
     )
 
 
-def restarted(card_id: int, call: str) -> Outcome:
-    """Build the outcome of a card a restart cut short, before anyone answered it.
+def restarted(card_id: int, call: str, answer: str | None = None) -> Outcome:
+    """Build the outcome of a card a restart cut short.
+
+    Args:
+        card_id: The card's number.
+        call: The call, by tool name and arguments.
+        answer: The owner's verdict if one was saved before the restart, else None.
+
+    Returns:
+        The outcome: a denial, an approval whose call may have partly run, or a
+        call that did not run.
+    """
+    if answer == Approval.DENY.value:
+        return Outcome("restarted", f"denied #{card_id}: {call} did not run.")
+    if answer is not None:
+        return Outcome(
+            "restarted",
+            f"approved #{card_id}: {call}; it may have partly run, "
+            "check before asking again.",
+        )
+    return Outcome(
+        "restarted",
+        f"restarted #{card_id}: {call} did not run: chief restarted before the "
+        "owner answered. It may be asked again if it is still wanted.",
+    )
+
+
+def unsaved(card_id: int, call: str) -> Outcome:
+    """Build the outcome of an answer the ledger could not save.
+
+    The call did not run: nothing runs before the answer is saved.
 
     Args:
         card_id: The card's number.
@@ -78,9 +108,9 @@ def restarted(card_id: int, call: str) -> Outcome:
         The outcome.
     """
     return Outcome(
-        "restarted",
-        f"restarted #{card_id}: {call} did not run: chief restarted before the "
-        "owner answered. It may be asked again if it is still wanted.",
+        "unsaved",
+        f"unsaved #{card_id}: {call} did not run: the owner's answer could not be "
+        "saved. It can be asked again.",
     )
 
 

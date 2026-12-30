@@ -14,7 +14,7 @@ from chief.approvals import ApprovalBroker, Card
 from chief.gate_held import held_still_pending
 from chief.gate_outcomes import Outcome, card_still_pending
 from chief.provider.base import Completion, ToolCall, ToolSpec
-from chief.provider.images import SYNTHETIC_KEY
+from chief.provider.images import CARD_ID_KEY, SYNTHETIC_KEY
 from chief.tools import Tool, ToolContext, ToolRegistry
 
 APPROVAL_RESULT = "approval_result"
@@ -136,14 +136,17 @@ def outcome_pair(card_id: int, outcome: Outcome) -> list[dict[str, Any]]:
 
     Returns:
         An assistant message holding one ``approval_result`` call, marked
-        synthetic, then the stamped tool message answering it.
+        synthetic, then the tool message answering it. Storing that tool message
+        forgets the card (``MessageStore.append``).
     """
     call = ToolCall(
         f"approval_{card_id}_{uuid4().hex[:12]}", APPROVAL_RESULT, {"card": card_id}
     )
     asked = assistant_message(Completion(text="", tool_calls=(call,)))
     asked[SYNTHETIC_KEY] = f"approval #{card_id} → {outcome.verdict}"
-    return [asked, tool_message(call.id, outcome.text)]
+    result = tool_message(call.id, outcome.text)
+    result[CARD_ID_KEY] = card_id
+    return [asked, result]
 
 
 def register_approval_result_tool(
