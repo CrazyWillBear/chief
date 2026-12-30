@@ -855,14 +855,18 @@ async def test_live_shell_cannot_take_chiefs_lock(tmp_path: Path) -> None:
     """Any open file can be locked, so a wall against writing is not enough."""
     lock = tmp_path / LOCK
     acquire_instance_lock(lock).close()
+    lock.write_text("boot")
+    (tmp_path / "take.py").write_text(
+        "import fcntl, sys, time\nheld = open(sys.argv[1])\n"
+        "fcntl.flock(held, fcntl.LOCK_EX)\nprint('mine', flush=True)\ntime.sleep(5)\n"
+    )
     service = _service(tmp_path, blocked=prepare_hidden(tmp_path))
-    take = f"{sys.executable} -c 'import fcntl; fcntl.flock(open(\"{lock}\"), 6)'"
-    kept = f"({take}; sleep 5) >/dev/null 2>&1 &"
+    take = f"{sys.executable} take.py {lock} >took 2>&1 &"
     try:
-        for attempt in (take, kept):
-            await service.run("t", attempt)
-            await asyncio.sleep(0.3)
-            acquire_instance_lock(lock).close()  # it would raise
+        await service.run("t", f"{take} sleep 0.7")
+        assert (tmp_path / "took").exists()
+        acquire_instance_lock(lock).close()  # it would raise
+        lock.write_text("boot")
         assert (await service.run("t", f"cat {lock}"))["stdout"] == ""
     finally:
         await service.aclose()
