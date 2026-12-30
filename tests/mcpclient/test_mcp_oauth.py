@@ -1103,7 +1103,7 @@ async def test_a_login_that_connects_after_its_request_gave_up_is_still_a_login(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await park_on_a_hiccup(rig, monkeypatch)
-    monkeypatch.setattr("chief.mcpclient.oauth_login.LOGIN_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr("chief.mcpclient.oauth.LOGIN_WAIT_SECONDS", 0.2)
     rig.fake.refresh_delay = 0.6  # the stored login's refresh outlasts the wait
 
     reply = await rig.broker.start_login(SERVER, SURFACE)
