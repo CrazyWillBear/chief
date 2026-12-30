@@ -108,6 +108,17 @@ def test_set_refuses_an_unknown_key(tmp_path: Path) -> None:
         SessionFiles(tmp_path).set("cli:t", "bogus", "x")
 
 
+def test_add_rule_refuses_a_file_chief_could_not_read_back(tmp_path: Path) -> None:
+    # A file over the cap is ignored whole on load, which would drop the chat's
+    # model and both rule lists, so the write is refused before anything changes.
+    files = SessionFiles(tmp_path)
+    files.add_rule("cli:t", "allow", "shell: git")
+    with pytest.raises(OSError):
+        files.add_rule("cli:t", "allow", "x" * SETTINGS_MAX_CHARS)
+    assert files.rules("cli:t", "allow") == ("shell: git",)
+    assert SessionFiles(tmp_path).rules("cli:t", "allow") == ("shell: git",)
+
+
 def test_set_refuses_a_gate_rule_list(tmp_path: Path) -> None:
     # Rules change only through add_rule, which the gate's own card answers use.
     files = SessionFiles(tmp_path)

@@ -80,7 +80,8 @@ def tagged(question: str, name: str) -> str:
     if not isinstance(question, CallQuestion):
         return text
     title = f"{name[:1].upper()}{name[1:]}: {question.parts['title']}"
-    return _reworded(question, text, title=title)
+    # An "always" from here saves to the member's chat, not the one shown.
+    return _reworded(question, text, title=title, here_in=name)
 
 
 def noted(question: str, note: str) -> str:

@@ -237,9 +237,12 @@ class SessionFiles:
         else:
             settings[key] = value
         if settings or path.exists():
-            data = yaml.safe_dump(settings, sort_keys=True).encode()
+            text = yaml.safe_dump(settings, sort_keys=True)
+            if len(text) > SETTINGS_MAX_CHARS:
+                # _load would ignore this file whole, dropping every setting in it.
+                raise OSError(f"{path} would be over {SETTINGS_MAX_CHARS} chars")
             # A link planted after the check is replaced, its target untouched.
-            write_private(path, data, 0o600, follow_link=False)
+            write_private(path, text.encode(), 0o600, follow_link=False)
         self._cache[thread_key] = (_stamp(path), settings)
 
     def take_problem(self, thread_key: str) -> str | None:

@@ -35,7 +35,7 @@ from chief.gate_cards import (
     ParkApproval,
     Settle,
 )
-from chief.gate_policy import ASK_HERE, Decision, GatePolicy
+from chief.gate_policy import ASK_HERE, SHELL_PREFIX, Decision, GatePolicy
 from chief.gate_text import announce_text, hook_denied, never_denied
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Ruling, Verdict
@@ -287,11 +287,7 @@ class GatedTools:
     async def _gate_network(self, call: ToolCall, cwd: str, *, judged: bool) -> str:
         """Decide a network grant: this chat's ask, saved rules, the hooks, a card."""
         command = call.arguments.get("command", "")
-        asked = self._here_rules("ask")
-        if part := next(
-            (p for p in self._policy.shell_rules(command) or () if p in asked), None
-        ):
-            reason = f"This chat always asks for {part}."
+        if reason := self._asked_shell(command):
             carded = Carded(call, network=cwd, reason=reason, rule=ASK_HERE)
             return await self._cards.raise_card(carded)
         here = frozenset() if judged else self._here_rules("allow")
@@ -311,6 +307,25 @@ class GatedTools:
             return await self._run_networked(call, cwd)
         carded = Carded(call, via=package, network=cwd, reason=ruling.reason)
         return await self._cards.raise_card(carded)
+
+    def _asked_shell(self, command: str) -> str | None:
+        """Why this chat's "ask" shell rules card a command for the network, if so.
+
+        A command that can't be read has no rule to name, so any shell "ask" rule
+        cards it: the card cannot be skipped by a hook either.
+        """
+        asked = self._here_rules("ask")
+        rules = self._policy.shell_rules(command)
+        if rules is None:
+            if any(a.startswith(SHELL_PREFIX) for a in asked):
+                return (
+                    "This chat asks for shell: rules, and this command can't be "
+                    "read, so none can be checked."
+                )
+            return None
+        if part := next((p for p in rules if p in asked), None):
+            return f"This chat always asks for {part}."
+        return None
 
     async def _scope_value(self, call: ToolCall) -> str | None:
         """Read a hook-scoped tool's value; None for any other or a failure."""

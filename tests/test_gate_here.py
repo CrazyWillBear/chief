@@ -10,10 +10,11 @@ from pathlib import Path
 import pytest
 
 from chief.approval_answers import Approval
+from chief.config import AlwaysScope
 from chief.gate_cards import RuleNotSaved
 from chief.gate_outcomes import Outcome
 from chief.hooks.pretool import Verdict
-from chief.persistence.session_files import SessionFiles
+from chief.persistence.session_files import SETTINGS_MAX_CHARS, SessionFiles
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 from tests.test_gate import CONTEXT, _Net, fixed_decider, make_gated
@@ -165,6 +166,27 @@ async def test_a_rule_the_config_cannot_save_still_runs_once_and_says_so(
     await gated.dispatch(_gray())
     assert "ran:x" in settled[0].text
     assert "not saved" in settled[0].text
+    assert "Tell the owner." in settled[0].text
+
+
+async def test_an_always_here_rule_too_long_for_the_chat_file_is_not_saved(
+    tmp_path: Path,
+) -> None:
+    settled: list[Outcome] = []
+    here = _here(tmp_path, allow=("keep",))
+    scope = {"mcp_exa_search": AlwaysScope(args=("query",))}
+    gated, _ = make_gated(
+        tmp_path, Approval.HERE, here=here, settled=settled, always_scope=scope
+    )
+    long = ToolCall(
+        id="1", name="mcp_exa_search", arguments={"query": "q" * SETTINGS_MAX_CHARS}
+    )
+    await gated.dispatch(long)
+    assert "not saved" in settled[0].text
+    # The chat keeps its file: the old rule still reads back, and nothing is lost.
+    fresh = SessionFiles(tmp_path / "sessions")
+    assert fresh.rules(CONTEXT.thread_key, "allow") == ("keep",)
+    assert fresh.take_problem(CONTEXT.thread_key) is None
 
 
 async def test_a_rule_this_chat_cannot_save_still_runs_once_and_says_so(
@@ -201,3 +223,22 @@ async def test_an_ask_here_network_part_cards_though_the_list_approves_it(
     await net.gate.dispatch(_PUSH)
     assert len(net.questions) == 1
     assert "This chat always asks for shell: git push." in net.questions[0]
+
+
+async def test_a_shell_ask_rule_cards_a_command_that_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    # No rule can name an unreadable command, so a hook must not clear it either.
+    net = _Net(
+        tmp_path,
+        Approval.ONCE,
+        here=_here(tmp_path, ask=("shell: git push",)),
+        pre_tool=fixed_decider(Verdict.ALLOW),
+    )
+    net.command = ToolCall(
+        id="1", name="shell", arguments={"command": "$(which git) x"}
+    )
+    await net.gate.dispatch(net.command)
+    assert len(net.questions) == 1
+    assert "can't be read" in net.questions[0]
+    assert "this chat asks for shell" in net.questions[0].lower()

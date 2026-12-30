@@ -33,12 +33,15 @@ NO_SCOPE_NOTE = '"always" counts as once: the scope hook gave no value'
 # The web card has no Always button for these, so it says only what it can do.
 ONCE_WEB_NOTE = "This can only be allowed once at a time."
 # On a card that can save a rule, the phone (which shows only the text) is told
-# what a ❤️ tapback means, since it counts as the typed "always" (this chat).
-TAPBACK_NOTE = "❤️ is “always”: this chat only"
+# what a ❤️ tapback means, since it counts as the typed "always" (only in the chat
+# that asked).
+TAPBACK_NOTE = "❤️ is “always”: only in the chat that asked"
 # Said on a card a subagent asked for: "always" then saves to its parent chat.
 SUBAGENT_WHERE = " from a subagent of this chat"
 # Said when "always" could not save its rule: the call ran, but only this once.
-RULE_UNSAVED = "The rule was not saved, so this allowed the call once only.\n"
+RULE_UNSAVED = (
+    "The rule was not saved, so this allowed the call once only. Tell the owner.\n"
+)
 
 # How the result of a call starts when a card stopped it: it waits on the owner, is
 # held for a squad's leader, or was not approved. Made again, it raises another card.
@@ -50,7 +53,7 @@ CARDED = (WAITING, HELD, NOT_APPROVED)
 # A card's answers, each as (word to type, note shown after its number). "always"
 # saves this chat's rule; "always everywhere" saves the config's (it is typed only).
 YES = ("yes", "")
-HERE = ("always", " (this chat)")
+HERE = ("always", " (only in the chat that asked)")
 EVERYWHERE = ("always everywhere", "")
 NO = ("no", "")
 
@@ -173,11 +176,11 @@ def card_question(
         here = HERE
         everywhere = EVERYWHERE
         if narrower:
-            here = ("always", f" (this chat; saves {saves!r})")
+            here = ("always", f" (only in the chat that asked; saves {saves!r})")
             everywhere = ("always everywhere", f" (saves {saves!r})")
         answers = numbered_answers(card_id, (YES, here, everywhere, NO))
         answers = f"{answers} ({TAPBACK_NOTE})"
-        note = f"\u201cAlways allow\u201d will cover {saves!r}." if narrower else ""
+        note = f"Either always answer will cover {saves!r}." if narrower else ""
     text, note = _with_reason(
         f"approve tool call {call.name}({call.arguments}){number}{where}? {answers}",
         note,
@@ -219,7 +222,14 @@ def network_card_question(
     number = "" if card_id is None else f" (#{card_id})"
     where = SUBAGENT_WHERE if subagent else ""
     rules = ", ".join(repr(rule) for rule in saves)
-    always = [("always", f" (this chat; saves {rules})"), EVERYWHERE] if saves else []
+    always = (
+        [
+            ("always", f" (only in the chat that asked; saves {rules})"),
+            EVERYWHERE,
+        ]
+        if saves
+        else []
+    )
     answers = numbered_answers(card_id, [YES, *always, NO])
     if saves:
         answers = f"{answers} ({TAPBACK_NOTE})"
@@ -227,7 +237,7 @@ def network_card_question(
         f"approve network access for shell command {command!r} in {cwd}"
         f"{number}{where}? "
         f"{answers}",
-        f"\u201cAlways allow\u201d will cover {rules}." if saves else "",
+        f"Either always answer will cover {rules}." if saves else "",
         reason,
     )
     return CallQuestion(

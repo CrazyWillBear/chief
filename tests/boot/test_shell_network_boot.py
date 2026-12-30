@@ -102,7 +102,10 @@ async def _push_twice_after(
         await web_send(client, "push it")
         seen = await next_reply(frames)
         [card] = [f for f in seen if f["type"] == "approval"]
-        assert "always 1 (this chat; saves 'shell: git push')" in card["question"]
+        assert (
+            "always 1 (only in the chat that asked; saves 'shell: git push')"
+            in card["question"]
+        )
         resp = await client.post("/approve", json={"id": 1, "answer": answer})
         assert resp.status_code == 200
         await next_reply(frames)

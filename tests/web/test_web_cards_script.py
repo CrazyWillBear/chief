@@ -54,7 +54,7 @@ def test_a_card_shows_the_call_as_it_is_and_what_always_saves() -> None:
         "title": "Run this command?",
         "ref": "Request #3, shell",
         "detail": [["", "git push"]],
-        "note": "“Always allow” will cover 'shell(git *)'.",
+        "note": "Either always answer will cover 'shell(git *)'.",
         "always": True,
     }
 
@@ -125,5 +125,6 @@ def test_an_unfamiliar_card_is_shown_whole() -> None:
 def test_a_members_card_names_the_member_and_shows_the_call_unchanged() -> None:
     question = card_question(ToolCall("c", "shell", {"command": "git push"}), 3)
     assert card(tagged(question, "member a")) == card(question) | {
-        "title": "Member a: Run this command?"
+        "title": "Member a: Run this command?",
+        "hereIn": "member a",
     }

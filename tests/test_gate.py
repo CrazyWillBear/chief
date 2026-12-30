@@ -154,6 +154,7 @@ def make_gated(
     outright: Outright | None = None,
     here: SessionFiles | None = None,
     context: ToolContext = CONTEXT,
+    always_scope: dict[str, AlwaysScope] | None = None,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -208,6 +209,7 @@ def make_gated(
             never=frozenset({"rm_rf"}),
             approved={"echo"} if approved is None else approved,
             rules=rules or CoreRules(),
+            always_scope=always_scope or {},
         ),
         audit=AuditLog(tmp_path / "audit.jsonl"),
         context=context,
@@ -723,10 +725,10 @@ _GRAY_PARTS = {
     "note": "",
     "always": True,
 }
-TAPBACK = "❤️ is “always”: this chat only"
+TAPBACK = "❤️ is “always”: only in the chat that asked"
 ANSWERS_1 = (
-    "yes 1 / always 1 (this chat) / always everywhere 1 / no 1 "
-    "(❤️ is “always”: this chat only)"
+    "yes 1 / always 1 (only in the chat that asked) / always everywhere 1 / no 1 "
+    "(❤️ is “always”: only in the chat that asked)"
 )
 NUMBERED_CARD = "approve tool call gray({}) (#1)? " + ANSWERS_1
 HI_CARD = "approve tool call gray({'text': 'hi'}) (#1)? " + ANSWERS_1
@@ -1619,11 +1621,14 @@ def test_card_question_shows_the_rule_always_would_save() -> None:
     call = _call("t", item="A")
     asked = f"approve tool call t({call.arguments})? "
     assert card_question(call, saves='t(item="A")') == (
-        asked + "yes / always (this chat; saves 't(item=\"A\")') / "
+        asked + "yes / always (only in the chat that asked; saves 't(item=\"A\")') / "
         "always everywhere (saves 't(item=\"A\")') / no (" + TAPBACK + ")"
     )
     assert card_question(call, saves="t") == (
-        asked + "yes / always (this chat) / always everywhere / no (" + TAPBACK + ")"
+        asked
+        + "yes / always (only in the chat that asked) / always everywhere / no ("
+        + TAPBACK
+        + ")"
     )
     assert card_question(call, no_scope=True) == asked + f"yes / no ({NO_SCOPE_NOTE})"
 
@@ -1632,7 +1637,8 @@ def test_network_card_question_shows_the_rules_always_would_save() -> None:
     assert network_card_question(
         _SHELL, "/w", saves=("shell: cd r", "shell: git push")
     ).endswith(
-        "in /w? yes / always (this chat; saves 'shell: cd r', 'shell: git push') / "
+        "in /w? yes / always (only in the chat that asked; "
+        "saves 'shell: cd r', 'shell: git push') / "
         "always everywhere / no (" + TAPBACK + ")"
     )
 
@@ -1641,19 +1647,20 @@ def test_every_card_lists_its_answers_in_the_typed_numbered_form() -> None:
     call = _call("t", item="A")
     full = card_question(call, 3)
     assert full.endswith(
-        "? yes 3 / always 3 (this chat) / always everywhere 3 / no 3 (" + TAPBACK + ")"
+        "? yes 3 / always 3 (only in the chat that asked) / "
+        "always everywhere 3 / no 3 (" + TAPBACK + ")"
     )
     once = card_question(call, 3, once_only=True)
     assert "yes 3 / no 3" in once and "always 3" not in once and "❤️" in once
     saved = card_question(call, 3, saves='t(item="A")')
     assert saved.endswith(
-        "? yes 3 / always 3 (this chat; saves 't(item=\"A\")') / "
+        "? yes 3 / always 3 (only in the chat that asked; saves 't(item=\"A\")') / "
         "always everywhere 3 (saves 't(item=\"A\")') / no 3 (" + TAPBACK + ")"
     )
     assert "always" not in network_card_question(_SHELL, "/w", 3, saves=())
     scoped = network_card_question(_SHELL, "/w", 3, saves=("shell: git push",))
     assert scoped.endswith(
-        "yes 3 / always 3 (this chat; saves 'shell: git push') / "
+        "yes 3 / always 3 (only in the chat that asked; saves 'shell: git push') / "
         "always everywhere 3 / no 3 (" + TAPBACK + ")"
     )
 
@@ -1847,7 +1854,10 @@ async def test_always_on_a_network_card_saves_a_rule_per_part(
     net = _network_net(tmp_path, "git push origin x")
     await net.gate.dispatch(net.command)
     assert net.promoted == ["shell: git push"]
-    assert "always 1 (this chat; saves 'shell: git push')" in net.questions[0]
+    assert (
+        "always 1 (only in the chat that asked; saves 'shell: git push')"
+        in net.questions[0]
+    )
     again = _call("shell", command="git push origin y")
     assert await net.gate.dispatch(again) == "net:/w"
     assert len(net.questions) == 1

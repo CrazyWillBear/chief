@@ -12,6 +12,8 @@ from chief.tools.shell.network import command_parts, part_key
 
 # The rule a card carries when this chat's "ask" rule raised it: once only, no "always".
 ASK_HERE = "here:ask"
+# The start of a shell rule: one per part of a command that wants the network.
+SHELL_PREFIX = "shell: "
 
 
 class Decision(Enum):
@@ -125,7 +127,9 @@ class GatePolicy:
         parts = command_parts(command)
         if not parts:
             return None
-        return list(dict.fromkeys(f"shell: {part_key(words)}" for words in parts))
+        return list(
+            dict.fromkeys(f"{SHELL_PREFIX}{part_key(words)}" for words in parts)
+        )
 
     def shell_allowed(self, command: str, here: frozenset[str] = frozenset()) -> bool:
         """Say whether saved rules give a command the network.

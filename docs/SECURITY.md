@@ -380,7 +380,10 @@ Setting `read_only=True` on a tool is a security change. Treat it as one.
 "Always everywhere" adds a rule to the live set on `GatePolicy` and to
 `gate.approved` in `config.yaml` (grammar: docs/CONFIG.md). "Always here" (typed
 `always`, or ❤️ on iMessage) adds it to the chat's own `allow` list in its
-`Settings.yaml`, which the gate reads only for that chat. Config rules are global,
+`Settings.yaml`, which the gate reads only for that chat. A member's card, shown
+in its leader's chat, saves to the member's chat. A save that would leave the
+file unreadable (over 8000 chars) is refused, and the call runs once with a
+notice to tell the owner. Config rules are global,
 readable and on the floor: chief changing them is a floor card, and so is an agent
 file-tool write to a `Settings.yaml`. They exist for convenience, not as a security
 boundary.
@@ -390,7 +393,8 @@ boundary.
   an approved `git push` would carry `python3 x.py` onto the network with it.
 - **A command that can't be read** (`$(…)`, backticks, `<(…)`, unbalanced
   quotes, a redirect or variable where the program goes) matches no rule and
-  saves none; it goes to the `pre_tool` hooks, else a card.
+  saves none; it goes to the `pre_tool` hooks, else a card. A chat with any
+  `shell: …` "ask" rule cards it at once, once only, and no hook clears that card.
 - **So is one whose words don't settle the program**: a path (`./git` can be a
   file chief wrote), an assignment anywhere before a program (`PATH=. curl`,
   `GIT_SSH_COMMAND=… git push`), or a builtin that sets variables or rebinds
@@ -499,8 +503,10 @@ card** — not even a bare "yes"; it runs a turn. Every card lists its answers a
 `<word> N`, built by the code that writes its question. What does answer:
 
 - **`yes N` / `no N` / `always N` / `always everywhere N`** (`#N` too), on the thread
-  the card shows in. `always N` is "Always here". Every card shows its number.
-- **A tapback** on the card (iMessage): 👍 once, ❤️ always here, 👎 deny. ❤️ on a floor
+  the card shows in. `always N` is "Always here" (or "Always in <member>" on a member's card). Every
+  card shows its number.
+- **A tapback** on the card (iMessage): 👍 once, ❤️ always (only in the chat that
+  asked), 👎 deny. ❤️ on a floor
   card counts as once, and the card says so.
 - **A threaded reply** to the card (iMessage): `yes`/`always` approve; any other
   text denies, with that text as the reason.
