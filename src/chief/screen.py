@@ -235,13 +235,24 @@ class Screen:
             return injection.noul, {k: v for k, v in got.items() if k != "injection"}
 
         score, answers = 0.0, {}
+        failure: BaseException | None = None
         for index, got in enumerate(await _in_parallel(chunks, ask)):
             if isinstance(got, BaseException):
-                raise got
+                failure = failure or got
+                continue
             score = max(score, got[0])
             if index == 0:
                 answers = got[1]
-        return Verdict(score >= self._threshold, score, "typesafe", answers)
+        flagged = score >= self._threshold
+        # One flagged chunk is enough: else a sender could pad the text with a chunk
+        # that fails, and have the weaker backup decide instead.
+        if failure is not None:
+            if not flagged:
+                raise failure
+            logger.warning(
+                "screen: jev flagged a chunk but failed on another", exc_info=failure
+            )
+        return Verdict(flagged, score, "typesafe", answers)
 
     async def _model(
         self,

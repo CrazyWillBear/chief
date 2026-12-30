@@ -775,7 +775,8 @@ set, that is `jev` with a TypeSafe key, then the default model.
   number, so the content under judgment cannot talk the screen into a chosen
   reply (it can still try to push the score down). Text is chunked at ~60k
   chars; the highest chunk score wins; `>= typesafe.screen_threshold` (0.85)
-  flags. Monitor judges that are on `jev` too ride in the
+  flags. A flagged chunk counts even when `jev` fails on another; with none flagged, a
+  failed chunk sends the whole text to the backup. Monitor judges that are on `jev` too ride in the
   **same request** (`judge_<id>` Choices), so one event costs one call.
 - **Any other model** — picks a label per chunk; one `INJECTION` flags. Weaker: it
   reads the attacker's words and answers in words, so it can be talked round, and

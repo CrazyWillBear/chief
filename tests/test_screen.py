@@ -155,6 +155,36 @@ async def test_a_flagged_chunk_counts_though_another_failed() -> None:
     assert verdict.flagged and verdict.source == "model"
 
 
+@pytest.mark.parametrize("flagged_first", [True, False])
+async def test_a_chunk_jev_flags_counts_though_it_failed_on_another(
+    flagged_first: bool,
+) -> None:
+    def reply(state: dict[str, Any], questions: dict[str, Any]) -> Any:
+        if state["content"].startswith("a") is flagged_first:
+            return scored(0.93)(state, questions)
+        return 400
+
+    client, _ = typesafe_stub(reply)
+    provider = FakeProvider([text_turn("CLEAN"), text_turn("CLEAN")])
+    text = "a" * (CHUNK_CHARS - CHUNK_OVERLAP) + "b" * CHUNK_OVERLAP
+    verdict = await make_screen(provider, typesafe=client).check(text, spend_key="k")
+    assert (verdict.flagged, verdict.score) == (True, 0.93)
+    assert verdict.source == "typesafe" and provider.models == []
+
+
+async def test_a_low_score_does_not_hide_a_chunk_jev_failed_on() -> None:
+    def reply(state: dict[str, Any], questions: dict[str, Any]) -> Any:
+        if state["content"].startswith("a"):
+            return scored(0.1)(state, questions)
+        return 400
+
+    client, _ = typesafe_stub(reply)
+    provider = FakeProvider([text_turn("CLEAN"), text_turn("INJECTION")])
+    text = "a" * (CHUNK_CHARS - CHUNK_OVERLAP) + "b" * CHUNK_OVERLAP
+    verdict = await make_screen(provider, typesafe=client).check(text, spend_key="k")
+    assert (verdict.flagged, verdict.source) == (True, "model")
+
+
 async def test_long_text_chunks_extras_on_first_and_max_wins() -> None:
     step = CHUNK_CHARS - CHUNK_OVERLAP
     text = "a" * step + "b" * step + "c" * 5
