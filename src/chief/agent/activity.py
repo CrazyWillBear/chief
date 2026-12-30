@@ -8,7 +8,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from chief.adapters.base import OWNER
 from chief.agent.reply_reminder import TALK
 from chief.persistence.store import MessageStore
 from chief.provider.base import SENDER_KEY
@@ -124,7 +123,7 @@ def gives_work(message: dict[str, Any]) -> bool | None:
         return None
     if MAIL_ID_KEY in message:
         return False
-    if message.get(SENDER_KEY) == OWNER:
+    if message.get(SENDER_KEY) == "owner":  # adapters.base.OWNER, not imported (cycle)
         return True
     return None
 
