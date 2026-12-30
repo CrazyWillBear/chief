@@ -21,6 +21,7 @@ from chief.contacts import CONTACTS_NAME
 from chief.decision_records import DECISIONS_DIR
 from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, save_approved
+from chief.handover import LOCK
 from chief.home import code_dir
 from chief.persistence.session_files import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
@@ -78,6 +79,8 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         registry.parent.mkdir(parents=True, exist_ok=True)
         registry.write_text("{}\n")
     paths = [code_dir(), *directories, approved, audit, registry]
+    # The daemon holds it since before this; a link there would be written through.
+    paths += [lock] if (lock := root / LOCK).exists() else []
     # A .git file is walled as it is (instance history stays off then).
     git_dir = root / ".git"
     # lexists: mkdir on a dangling link would raise (history turns itself off).

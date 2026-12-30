@@ -118,6 +118,10 @@ class ServiceManager:
         return self.home / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
 
     @property
+    def _desktop_job(self) -> str:
+        return f"gui/{self.uid}/{LAUNCHD_LABEL}"
+
+    @property
     def _jobs(self) -> dict[str, Path]:
         """Return a Mac's job definitions by launchd domain, in the order to stop."""
         # The desktop's last: once it ends, the other would start chief again.
@@ -183,6 +187,11 @@ class ServiceManager:
             macOS; ``systemctl``'s state on Linux.
         """
         if not self.definition_path.exists():
+            if self.desktop:
+                # An install from before the job that starts with the Mac.
+                old = self.runner(["launchctl", "print", self._desktop_job])
+                if old.returncode == 0:
+                    return "starts with chief's desktop only: run the installer again"
             return NOT_INSTALLED
         if self.platform == "darwin":
             # It runs whether chief is in it or, waiting its turn, in the desktop's.
@@ -212,7 +221,7 @@ class ServiceManager:
             self._place(plist(job=DESKTOP), self._agent_path, as_chief=True)
         else:
             # An earlier install may have wanted the desktop.
-            self._root("launchctl", "bootout", f"gui/{self.uid}/{LAUNCHD_LABEL}")
+            self._root("launchctl", "bootout", self._desktop_job)
             self._checked("rm", "-f", str(self._agent_path), as_chief=True)
         job = BOOT if self.desktop else None
         self._place(plist(user=self.user, job=job), units.LAUNCHD_DAEMON)

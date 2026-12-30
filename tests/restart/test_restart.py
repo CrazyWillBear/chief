@@ -130,6 +130,18 @@ def test_unreadable_notice_is_consumed_not_raised(tmp_path: Path) -> None:
     assert not path.exists()
 
 
+async def test_a_handover_does_not_cost_a_thread_its_restart_report(
+    tmp_path: Path,
+) -> None:
+    """The desktop may open while the turn that asked for a restart still runs."""
+    controller = RestartController(lambda: None, instance_dir=tmp_path)
+    controller.request(RestartNotice("web", "web:main", "update"))
+    controller.request()
+    await controller.fire_if_requested()
+    notice = take_restart_notice(tmp_path)
+    assert notice is not None and notice.reason == "update"
+
+
 async def test_restart_controller_drains_active_turns_before_firing() -> None:
     fired: list[bool] = []
     controller = RestartController(lambda: fired.append(True))

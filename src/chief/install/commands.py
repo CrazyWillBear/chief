@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from chief.config import load_config
+from chief.handover import DESKTOP, running_job
 from chief.home import chief_home, code_dir, enter_home
 from chief.install.account_setup import setup_account
 from chief.install.cli import AS_OWNER, FORWARDED, parse_args
@@ -192,6 +193,9 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
             print("chief does not run in its own desktop yet.")
             return 1
         if wait_for_health(url, timeout=args.timeout):
+            if args.desktop and running_job(chief_home()) != DESKTOP:
+                print("chief started in its desktop, but did not stay there.")
+                return 1
             print(f"web UI is up: {url}")
             return 0
         print(

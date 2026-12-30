@@ -79,7 +79,8 @@ class RestartController:
         # and the exec are a whole turn plus the drain apart, and a notice on
         # disk in between would be claimed by any unrelated reboot first.
         self._requested = True
-        self._notice = notice
+        # A request without one must not cost an earlier thread its report.
+        self._notice = notice or self._notice
         self._admitting.clear()
 
     async def enter_turn(self) -> None:

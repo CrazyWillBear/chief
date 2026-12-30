@@ -38,7 +38,10 @@ from chief.agent.restart_gate import RestartBoundary, TurnTicket
 
 logger = logging.getLogger(__name__)
 
-_HELD_RETRY_SECONDS = 30.0
+#: In the state folder: held texts, and why chief can't read its Messages.
+HELD = "imessage_held.json"
+PROBLEM = "imessage_problem"
+_RETRY_SECONDS = 30.0
 
 
 class IMessageAdapter(Adapter):
@@ -53,6 +56,7 @@ class IMessageAdapter(Adapter):
         db_path: Path,
         cursor_path: Path,
         owner_handles: tuple[str, ...],
+        state: Path,
         poll_seconds: float = 2.0,
         run_jxa: RunJxa = run_jxa_subprocess,
         restart: RestartBoundary | None = None,
@@ -62,7 +66,6 @@ class IMessageAdapter(Adapter):
         self_handles: tuple[str, ...] = (),
         track: Track | None = None,
         stash: ImageStash | None = None,
-        held: HeldTexts | None = None,
         closed: bool = False,
     ) -> None:
         """Wire the adapter to its stores; nothing is read until :meth:`start`.
@@ -72,6 +75,8 @@ class IMessageAdapter(Adapter):
             db_path: Chief's own ``chat.db``.
             cursor_path: File the rowid cursor is persisted in.
             owner_handles: The owner's handles.
+            state: The folder the shell can't write: it keeps held texts, and why
+                Messages can't be read.
             poll_seconds: Delay between polls.
             run_jxa: Runs a JXA script for sending.
             restart: Boundary fired after each turn, if a restart was asked for.
@@ -84,9 +89,8 @@ class IMessageAdapter(Adapter):
                 owner's store.
             track: Records a message in flight as it is enqueued.
             stash: Stashes the owner's photos for a model to see.
-            held: The texts written while Messages could not run, sent once it can.
-            closed: Whether it can't, with chief's desktop closed: nothing is read,
-                and what is sent goes to ``held``.
+            closed: Whether Messages can't run, with chief's desktop closed: nothing
+                is read, and what is sent is held for a chief that can.
         """
         self._on_message = on_message
         self._owner_handles = frozenset(owner_handles)
@@ -104,7 +108,9 @@ class IMessageAdapter(Adapter):
         self._inject = inject
         self._tasks: list[asyncio.Task[None]] = []
         self._closed = closed
-        self._held = held or HeldTexts(cursor_path.with_name("imessage_held.json"))
+        self._held = HeldTexts(state / HELD)
+        self._problem = state / PROBLEM
+        self._primed = False
         # The worker stashes a photo turn's photos as it starts: a photo still
         # downloading then holds up only its own thread, never the poll loop.
         self._fifo = ThreadFifo(self._deliver, restart, track)
@@ -121,12 +127,23 @@ class IMessageAdapter(Adapter):
     async def start(self) -> None:
         """Prime every store's cursor and start the poll loop.
 
-        Raises:
-            Exception: Whatever priming chief's own store raised; an unreadable
-                owner store is dropped instead.
+        While chief's own store can't be read, the loop keeps trying: the web page
+        and the browser must not go with it.
         """
         if self._closed:
             return
+        try:
+            await self._prime()
+        except Exception as exc:
+            logger.exception("imessage is off: chief can't read its Messages")
+            self._problem.parent.mkdir(parents=True, exist_ok=True)
+            self._problem.write_text(f"{type(exc).__name__}: {exc}")
+        self._tasks = [
+            asyncio.create_task(self._poll_loop()),
+            asyncio.create_task(self._send_held()),
+        ]
+
+    async def _prime(self) -> None:
         for store in list(self._stores):
             try:
                 await asyncio.to_thread(store.prime)
@@ -139,10 +156,7 @@ class IMessageAdapter(Adapter):
                 # it the web UI, which is the other half of the boot check.
                 logger.exception("imessage: dropping unreadable %s", store.db_path)
                 self._stores.remove(store)
-        self._tasks = [
-            asyncio.create_task(self._poll_loop()),
-            asyncio.create_task(self._send_held()),
-        ]
+        self._primed = True
 
     async def stop(self) -> None:
         """Stop the poll loop and every thread worker."""
@@ -170,9 +184,18 @@ class IMessageAdapter(Adapter):
                 return await self._held.send_all(self.send)
             except Exception:
                 logger.exception("could not send a held text; trying again")
-            await asyncio.sleep(_HELD_RETRY_SECONDS)
+            await asyncio.sleep(_RETRY_SECONDS)
 
     async def _poll_loop(self) -> None:
+        while not self._primed:
+            await asyncio.sleep(_RETRY_SECONDS)
+            try:
+                await self._prime()
+            except Exception as exc:
+                logger.warning("imessage is still off: %s", exc)
+            else:
+                logger.info("imessage is on")
+                self._problem.unlink(missing_ok=True)
         while True:
             try:
                 await self.poll_once()

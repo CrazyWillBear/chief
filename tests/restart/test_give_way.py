@@ -15,7 +15,7 @@ from chief.restart.inflight import InflightLog
 
 def _desktop_waits(instance: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
-    (instance / "data").mkdir()
+    (instance / WAITING).parent.mkdir(parents=True)
     (instance / WAITING).touch()
 
 

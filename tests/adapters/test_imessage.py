@@ -14,7 +14,7 @@ import pytest
 
 from chief.adapters import imessage, imessage_store
 from chief.adapters.base import Inject, Message, Requeue
-from chief.adapters.imessage import IMessageAdapter
+from chief.adapters.imessage import PROBLEM, IMessageAdapter
 from chief.adapters.imessage_held import HeldTexts
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
@@ -194,6 +194,7 @@ class Harness:
             owner_db_path=(None if self.owner_store is None else self.owner_store.path),
             self_handles=self.self_handles,
             closed=self.closed,
+            state=self.cursor_path.parent / "state",
         )
 
 
@@ -228,6 +229,44 @@ async def test_with_the_desktop_closed_texts_wait_both_ways(tmp_path: Path) -> N
     await asyncio.sleep(0.05)
     await again.stop()
     assert len(harness.jxa_calls) == 2
+
+
+async def test_a_damaged_file_does_not_stop_later_texts(tmp_path: Path) -> None:
+    (tmp_path / "held.json").write_text("")  # as a power cut can leave it
+    held = HeldTexts(tmp_path / "held.json")
+    held.add(OWNER, "later")
+    sent: list[str] = []
+
+    async def send(thread: str, text: str) -> None:
+        sent.append(text)
+
+    await held.send_all(send)
+    assert len(sent) == 1
+    assert (tmp_path / "held.unreadable").exists()
+
+
+async def test_unreadable_messages_turn_only_imessage_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Mac update can take Full Disk Access away: the web page and the browser
+    must stay. Losing the whole channel is said, never a silent no-op."""
+    monkeypatch.setattr(imessage, "_RETRY_SECONDS", 0.02)
+    harness = Harness(tmp_path)
+    away = harness.store.path.rename(tmp_path / "away.db")
+    adapter = harness.adapter()
+    await adapter.start()
+    problem = tmp_path / "state" / PROBLEM
+    assert "unable to open database file" in problem.read_text()
+    away.rename(harness.store.path)
+    for _ in range(250):
+        if not problem.exists():
+            break
+        await asyncio.sleep(0.02)
+    harness.store.add_message(OWNER, "back again")
+    await adapter.poll_once()
+    await adapter.drain()
+    await adapter.stop()
+    assert [m.text for m in harness.delivered] == ["back again"]
 
 
 async def test_a_held_text_that_fails_to_send_is_kept(tmp_path: Path) -> None:
@@ -776,6 +815,7 @@ async def test_a_text_survives_a_lost_squad_lookup_mid_turn(
         db_path=texts.path,
         cursor_path=tmp_path / "cursor",
         owner_handles=(OWNER,),
+        state=tmp_path / "state",
         inject=dispatcher.try_inject,
         track=dispatcher.track,
     )
@@ -1211,17 +1251,6 @@ async def test_an_unreadable_owner_store_costs_that_store_not_the_daemon(
     await adapter.poll_once()
     await adapter.drain()
     assert [m.text for m in harness.delivered] == ["hi chief"]
-
-
-async def test_chiefs_own_unreadable_store_still_fails_loudly(
-    tmp_path: Path,
-) -> None:
-    """Degrading is only right for the store chief merely reaches into. Losing
-    its own is the whole channel, and must not boot to a silent no-op."""
-    harness = Harness(tmp_path)
-    harness.store.path.write_bytes(b"not a database at all")
-    with pytest.raises(sqlite3.DatabaseError):
-        await harness.adapter().start()
 
 
 async def test_one_store_when_no_owner_store_is_configured(tmp_path: Path) -> None:

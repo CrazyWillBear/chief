@@ -9,11 +9,13 @@ loop: none of these probes is expensive and there is no state worth holding.
 
 from dataclasses import dataclass
 
-from chief.handover import DESKTOP_CLOSED, desktop_failure
+from chief.adapters.imessage import PROBLEM
+from chief.handover import BOOT, DESKTOP_CLOSED, running_job
 from chief.home import chief_home
 from chief.install.identity import auto_login_wanted, record_path
 from chief.install.session import auto_login_user, disk_encrypted
 from chief.install.units import Runner, default_runner, mac_wants_desktop
+from chief.persistence.state_dir import state_dir
 
 NOT_APPLICABLE = "n/a"
 UNKNOWN = "unknown"
@@ -35,7 +37,8 @@ class Posture:
         auto_login: The account macOS logs in at boot, ``off``, or ``n/a``.
         session: ``present``, ``absent`` or ``n/a``.
         wants_auto_login: Whether the owner asked macOS to log chief in at boot.
-        failure: Why chief could not start in its open desktop just now, if so.
+        outside: Whether chief runs outside its open desktop.
+        imessage_problem: Why chief can't read its Messages, if it can't.
     """
 
     user: str
@@ -43,7 +46,8 @@ class Posture:
     auto_login: str
     session: str
     wants_auto_login: bool = False
-    failure: str | None = None
+    outside: bool = False
+    imessage_problem: str | None = None
 
     def problems(self) -> tuple[str, ...]:
         """List everything about this posture that will cost chief its session.
@@ -58,10 +62,17 @@ class Posture:
                 "in the window that opens. If none opens, connect to this Mac over "
                 f"Screen Sharing from another computer and log in as {self.user}"
             )
-        elif self.failure is not None:
+        elif self.outside:
             found.append(
-                "chief could not start in its open desktop. It runs without a browser "
-                f"and iMessage, and tries again after 10 minutes: {self.failure}"
+                "chief's desktop is open, but chief isn't in it yet, so it can't use a "
+                "browser or iMessage. It moves there within a minute; if not, run "
+                "`chief stop`, then `chief start`"
+            )
+        elif self.imessage_problem is not None:
+            found.append(
+                "iMessage is off, because chief can't read its Messages "
+                f"({self.imessage_problem}). Give /bin/bash Full Disk Access in System "
+                "Settings > Privacy & Security; chief keeps trying"
             )
         if self.wants_auto_login and self.auto_login != self.user:
             found.append(
@@ -98,11 +109,13 @@ def read_posture(
     encrypted = disk_encrypted(platform, runner)
     # A GUI domain only exists once someone has actually logged in as that uid.
     session = runner(["launchctl", "print", f"gui/{uid}"])
+    problem = state_dir(chief_home() / "data" / "chief.db") / PROBLEM
     return Posture(
         user=user,
         encryption=UNKNOWN if encrypted is None else (ON if encrypted else OFF),
         auto_login=auto_login_user(runner) or OFF,
         session=PRESENT if session.returncode == 0 else ABSENT,
         wants_auto_login=auto_login_wanted(record_path(platform)),
-        failure=desktop_failure(chief_home()),
+        outside=running_job(chief_home()) == BOOT,
+        imessage_problem=problem.read_text() if problem.exists() else None,
     )

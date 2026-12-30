@@ -16,8 +16,7 @@ from pathlib import Path
 import yaml
 from starlette.routing import Route
 
-from chief.adapters.imessage import IMessageAdapter
-from chief.adapters.imessage_held import HeldTexts
+from chief.adapters.imessage import PROBLEM, IMessageAdapter
 from chief.adapters.socket import SocketAdapter
 from chief.agent.compaction import Compactor
 from chief.agent.idle_compact import IdleCompactService
@@ -236,6 +235,8 @@ def build_adapters(
     dispatcher.register(socket_adapter)
 
     imessage_adapter: IMessageAdapter | None = None
+    # Of an earlier boot, maybe with iMessage still wanted; its adapter says it anew.
+    (state_dir(config.db_path) / PROBLEM).unlink(missing_ok=True)
     if config.imessage_enabled and sys.platform == "darwin":
         imessage_adapter = IMessageAdapter(
             # fire_restart=False: adapter fires it after its cursor is durable.
@@ -245,6 +246,7 @@ def build_adapters(
             cursor_path=config.db_path.parent / "imessage_cursor",
             owner_db_path=config.imessage_owner_db_path,
             owner_handles=config.imessage_owner_handles,
+            state=state_dir(config.db_path),
             poll_seconds=config.imessage_poll_seconds,
             restart=core.restart,
             # Poll stage, ahead of the FIFO worker: card answers, mid-turn owner texts.
@@ -252,7 +254,6 @@ def build_adapters(
             inject=dispatcher.try_inject,
             track=dispatcher.track,  # at enqueue: the cursor is already saved
             stash=photo_stash(config),  # the owner's photos, for a model to see
-            held=HeldTexts(state_dir(config.db_path) / "imessage_held.json"),
             closed=desktop_closed(),
         )
         dispatcher.register(imessage_adapter)

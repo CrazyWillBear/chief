@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from chief.handover import BOOT, DESKTOP, JOB_ENV, note_desktop_failure
+from chief.adapters.imessage import PROBLEM
+from chief.handover import BOOT, DESKTOP, LOCK
 from chief.install import units
 from chief.install.account_ask import Answers, ask_auto_login, ask_password
 from chief.install.identity import record_path
@@ -270,16 +271,22 @@ def test_posture_says_how_to_open_a_closed_desktop() -> None:
     assert "from another computer" in problem
 
 
-def test_posture_says_why_chief_is_not_in_its_open_desktop(
+def test_posture_says_what_is_missing_in_an_open_desktop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CHIEF_HOME", str(tmp_path))
-    monkeypatch.setenv(JOB_ENV, DESKTOP)
-    (tmp_path / "data").mkdir()
-    note_desktop_failure(tmp_path, "unable to open database file")
+    (tmp_path / "data/state").mkdir(parents=True)
     runner = _posture_runner(filevault="FileVault is Off.\n", auto=None, session=True)
-    state = read_posture(platform="darwin", user="chief", uid=502, runner=runner)
-    assert "unable to open database file" in state.summary()
+    read = partial(
+        read_posture, platform="darwin", user="chief", uid=502, runner=runner
+    )
+    (tmp_path / LOCK).write_text(BOOT)
+    assert "chief isn't in it yet" in read().summary()
+    (tmp_path / LOCK).write_text(DESKTOP)
+    assert read().summary() == "ok"
+    (tmp_path / "data/state" / PROBLEM).write_text("unable to open database file")
+    assert "iMessage is off" in read().summary()
+    assert "Full Disk Access" in read().summary()
 
 
 def test_posture_is_quiet_on_a_healthy_unencrypted_mac() -> None:

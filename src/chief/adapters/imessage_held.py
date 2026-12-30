@@ -1,10 +1,14 @@
 """Texts chief sent while its desktop was closed, kept until Messages can send them."""
 
 import json
-import os
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+
+from chief.config_history import write_private
+
+logger = logging.getLogger(__name__)
 
 
 class HeldTexts:
@@ -44,10 +48,13 @@ class HeldTexts:
             held: list[list[str]] = json.loads(self._path.read_text())
         except FileNotFoundError:
             return []
+        except ValueError:
+            # Else it would stop every later text too.
+            logger.exception("unreadable held texts; moved aside")
+            self._path.replace(self._path.with_suffix(".unreadable"))
+            return []
         return held
 
     def _save(self, held: list[list[str]]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        made = self._path.with_suffix(".tmp")
-        made.write_text(json.dumps(held))
-        os.replace(made, self._path)
+        write_private(self._path, json.dumps(held).encode(), 0o600)

@@ -214,7 +214,7 @@ A Mac chief has no iMessage and no browser without its desktop, and an OS update
 automatic login off without a word. So the state is reported rather than inferred from
 missing texts. `read_posture()` (`install/posture.py`) probes the encryption
 setting, the automatic-login setting and whether a GUI domain exists for the uid. A
-closed desktop is a problem, and so is an open one chief could not start in; missing automatic login is one only if the owner asked for
+closed desktop is a problem, and so is an open one chief isn't in, or Messages it can't read; missing automatic login is one only if the owner asked for
 it, which the account record keeps (`auto_login=yes`). It surfaces in exactly two places, both required and neither a push
 channel: `chief status`, and the web sidebar (polling `/posture` every 10s,
 red when not `ok`).
@@ -350,18 +350,20 @@ launchd uses `KeepAlive={"SuccessfulExit": False}` — restart on crash, but let
 file names it. The other one waits as a small idle process.
 
 - **The desktop opens:** its job starts, waits for the lock and says so
-  (`data/desktop_waiting`). The running chief looks for that every 2 seconds, and then
-  does an ordinary restart: turns get 30 seconds to end and send their answer, and a
-  longer one is resumed. The restarted process asks launchd, sees the desktop's job
-  running, and waits, so the lock is free for that one.
+  (`data/state/desktop_waiting`). The running chief looks for that every 2 seconds,
+  and then does an ordinary restart: turns get 30 seconds to end and send their answer,
+  and a longer one is resumed. The restarted process asks launchd, sees the desktop's
+  job running, and waits, so the lock is free for that one.
 - **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
   takes over in a second or two, without iMessage and the browser.
 - **After a wait** a job loads its code again, since an update may have replaced it. The
   lock is taken before the update check, so waiting is no failed boot of a release, and
   nothing is handed over before a new release has come up.
-- **Chief can't start in its desktop** (say `/bin/bash` lost Full Disk Access): the
-  reason goes to `data/desktop_failure` and into `chief status`, and `boot` keeps chief
-  for 10 minutes before the next try.
+- **The desktop's job hangs before chief starts there:** `boot` leaves it the free lock
+  for 20 seconds, then runs chief itself. It hands over once the other is ready.
+- **Chief can't read its Messages** (say `/bin/bash` lost Full Disk Access): it runs in
+  its desktop with only iMessage off, says why in `chief status` and the sidebar, and
+  tries again every 30 seconds.
 
 An MCP server that opens windows says so with `needs_desktop: true` in `config.yaml`; it
 is not started while the desktop is closed.

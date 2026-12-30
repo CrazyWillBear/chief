@@ -43,7 +43,9 @@ All converge on `Dispatcher.handle` (`dispatch.py`).
 ### iMessage — `IMessageAdapter` (`adapters/imessage.py`)
 
 1. `start()` loads the persisted rowid cursor. **Cursor 0 means first boot →
-   jump to the max ROWID; history is never replayed.**
+   jump to the max ROWID; history is never replayed.** If chief's own store can't be
+   read, only iMessage is off: `state/imessage_problem` says why (shown by
+   `chief status` and the sidebar), and it is tried again every 30 seconds.
 2. `_poll_loop()` ticks every `poll_seconds` (default 2.0), swallowing per-tick
    errors so one bad row can't kill the poller.
 3. `poll_once()` walks each configured store (`Store`, `imessage_cursor.py`)

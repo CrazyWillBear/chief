@@ -14,14 +14,10 @@ from chief import handover
 from chief.handover import (
     BOOT,
     DESKTOP,
-    FAILURE,
     JOB_ENV,
     LOCK,
-    RETRY_SECONDS,
-    WAITING,
     desktop_note,
     desktop_wants_chief,
-    note_desktop_failure,
     running_job,
     take_turn,
 )
@@ -141,22 +137,25 @@ def test_after_a_wait_the_code_is_loaded_again(
     lock.close()
 
 
-def test_a_desktop_that_just_failed_is_left_alone_for_a_while(
+def test_a_desktop_job_that_hangs_does_not_keep_chief_away(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Or the two would swap for as long as it keeps failing."""
-    (tmp_path / "data").mkdir()
-    monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
-    (tmp_path / WAITING).touch()
+    """Its job runs, but never takes the lock; nobody would run chief."""
     monkeypatch.setenv(JOB_ENV, BOOT)
-    note_desktop_failure(tmp_path, "not the desktop's failure")
-    assert desktop_wants_chief(tmp_path)
-    monkeypatch.setenv(JOB_ENV, DESKTOP)
-    note_desktop_failure(tmp_path, "no Full Disk Access")
-    assert not desktop_wants_chief(tmp_path)
-    long_ago = time.time() - RETRY_SECONDS - 1
-    os.utime(tmp_path / FAILURE, (long_ago, long_ago))
-    assert desktop_wants_chief(tmp_path)
+    monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
+    monkeypatch.setattr(handover, "_ASIDE_SECONDS", 0.05)
+
+    class Restarted(Exception):
+        """Stands in for the exec, which never returns."""
+
+    def restart() -> None:
+        raise Restarted
+
+    with pytest.raises(Restarted):
+        take_turn(tmp_path, restart, sleep=lambda _: time.sleep(0.02))
+    # The restarted process doesn't begin to wait again.
+    take_turn(tmp_path, lambda: pytest.fail("restarted twice")).close()
+    assert running_job(tmp_path) == BOOT
 
 
 def test_a_desktop_still_loading_does_not_want_chief_yet(

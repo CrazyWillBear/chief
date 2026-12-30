@@ -27,7 +27,7 @@ IGNORED = (
     "*.sock",
     "*.log",
     "data/chief.lock",
-    "data/desktop_*",
+    "data/state/desktop_waiting",
     "data/audit.jsonl",
     "data/update_status.json",
     f"{DECISIONS_DIR}/",  # conversation text, deleted after a week

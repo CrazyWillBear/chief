@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 # (tests/test_early_boot.py).
 from chief import safebin
 from chief.config_history import HISTORY_DIR, snapshot
-from chief.handover import FAILURE, desktop_closed, note_desktop_failure, take_turn
+from chief.handover import take_turn
 from chief.home import code_dir, enter_home, seed_instance
 from chief.install.update import sync_deps
 from chief.install.update_guard import (
@@ -23,7 +23,6 @@ from chief.install.update_guard import (
     mark_healthy,
     note_failure,
     old_layout_note,
-    on_trial,
 )
 from chief.instance_lock import AlreadyRunning
 from chief.jsonlog import JsonFormatter
@@ -273,16 +272,11 @@ async def amain() -> None:
         app.dispatcher.hold(list(plan))
         await app.start()
     except Exception as exc:
-        reason = f"{type(exc).__name__}: {exc}"
-        note_failure(code_dir(), reason)
-        if not on_trial():  # that one is reverted, and may start there then
-            note_desktop_failure(instance_dir, reason)
+        note_failure(code_dir(), f"{type(exc).__name__}: {exc}")
         raise
     record_config(instance_dir / "config.yaml", config.db_path.parent)
     # Held on to until shutdown.
     packing = accept_boot(app, instance_dir)  # noqa: F841
-    if not desktop_closed():
-        (instance_dir / FAILURE).unlink(missing_ok=True)
     await report_restart(app, instance_dir)
     await deliver_subagent_notices(app, config.db_path.parent)
     logger.info("chief up — socket at %s", config.socket_path)

@@ -9,6 +9,7 @@ ordinary restart (:mod:`.restart.give_way`), and takes over again when it ends.
 Loaded before a broken release can be reverted, so it imports next to nothing.
 """
 
+import logging
 import os
 import subprocess
 import time
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import TextIO
 
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
+
+logger = logging.getLogger(__name__)
 
 LAUNCHD_LABEL = "com.chief.daemon"
 #: Which of the two jobs this process is; unset where chief has only one.
@@ -30,15 +33,16 @@ DESKTOP_CLOSED = (
     "the Mac or over VNC."
 )
 
-#: Below the instance: the lock, holding the job that has it; a file the desktop's job
-#: touches while it waits; and why chief last failed to start there.
+#: Below the instance: the lock, holding the job that has it, and a file the desktop's
+#: job touches while it waits. Chief's shell can write neither (``boot/walls.py``).
 LOCK = Path("data/chief.lock")
-WAITING = Path("data/desktop_waiting")
-FAILURE = Path("data/desktop_failure")
-#: How long the first job keeps chief after such a failure.
-RETRY_SECONDS = 600.0
+WAITING = Path("data/state/desktop_waiting")
 _POLL_SECONDS = 0.5
 _WAITING_SECONDS = 5.0
+#: How long the first job leaves a free lock to the desktop's, which may hang.
+_ASIDE_SECONDS = 20.0
+#: Set for the restart after that wait, which must not begin it again.
+_DUE_ENV = "CHIEF_JOB_DUE"
 
 
 def desktop_closed() -> bool:
@@ -65,36 +69,6 @@ def desktop_job_runs() -> bool:
     return done.returncode == 0 and "state = running" in done.stdout
 
 
-def desktop_failure(instance: Path) -> str | None:
-    """Read why chief could not start in its desktop, if that was just now.
-
-    Args:
-        instance: The instance directory.
-
-    Returns:
-        The reason, or None.
-    """
-    note = instance / FAILURE
-    try:
-        recent = time.time() - note.stat().st_mtime < RETRY_SECONDS
-        return note.read_text() if recent else None
-    except FileNotFoundError:
-        return None
-
-
-def note_desktop_failure(instance: Path, reason: str) -> None:
-    """Keep chief out of its desktop for a while, if this is the job there.
-
-    Without it the two jobs would swap for as long as the desktop's keeps failing.
-
-    Args:
-        instance: The instance directory.
-        reason: What went wrong.
-    """
-    if os.environ.get(JOB_ENV) == DESKTOP:
-        (instance / FAILURE).write_text(reason)
-
-
 def desktop_wants_chief(instance: Path) -> bool:
     """Say whether chief waits in its desktop, loaded and ready to take over.
 
@@ -105,11 +79,10 @@ def desktop_wants_chief(instance: Path) -> bool:
     """
     try:
         waited = time.time() - (instance / WAITING).stat().st_mtime
-    except FileNotFoundError:
+    except OSError:
         return False
-    ready = waited < _WAITING_SECONDS and desktop_failure(instance) is None
     # The file outlives a process that was killed.
-    return ready and desktop_job_runs()
+    return 0 <= waited < _WAITING_SECONDS and desktop_job_runs()
 
 
 def running_job(instance: Path) -> str:
@@ -123,7 +96,7 @@ def running_job(instance: Path) -> str:
     """
     try:
         return (instance / LOCK).read_text()
-    except FileNotFoundError:
+    except (OSError, ValueError):
         return ""
 
 
@@ -148,24 +121,34 @@ def take_turn(
     """
     job = os.environ.get(JOB_ENV, "")
     waited = False
+    due = os.environ.pop(_DUE_ENV, None) is not None
+    free_since: float | None = None
     while True:
         try:
             lock = acquire_instance_lock(instance / LOCK)
         except AlreadyRunning:
             if not job:
                 raise
+            free_since = None
         else:
-            failed = desktop_failure(instance) is not None
-            if job != BOOT or failed or not desktop_job_runs():
-                if job == DESKTOP:
-                    (instance / WAITING).unlink(missing_ok=True)
-                if waited:
-                    restart()
-                lock.write(job)
-                lock.flush()
-                return lock
+            now = time.monotonic()
+            free_since = now if free_since is None else free_since
+            if job == BOOT and not due and now - free_since > _ASIDE_SECONDS:
+                logger.warning("chief's job in its desktop runs, but not chief")
+                os.environ[_DUE_ENV] = "1"
+                due = True
+            if job != BOOT or due or not desktop_job_runs():
+                break
             lock.close()
         waited = True
         if job == DESKTOP:
+            (instance / WAITING).parent.mkdir(parents=True, exist_ok=True)
             (instance / WAITING).touch()
         sleep(_POLL_SECONDS)
+    if job == DESKTOP:
+        (instance / WAITING).unlink(missing_ok=True)
+    if waited:
+        restart()
+    lock.write(job)
+    lock.flush()
+    return lock
