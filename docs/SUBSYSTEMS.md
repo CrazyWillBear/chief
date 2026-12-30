@@ -735,10 +735,10 @@ pattern in both lists, an unknown profile, or a deny matching `send_msg` is a
 refuses a bad `tool_profiles` at boot).
 
 **`allowed` refuses `SUBAGENT_NEVER` (`spawn_agent`, `restart`, `update`, `squad`,
-`group_chat`, `squad_task`, `finish`, `text_owner`) before consulting the filters**, so a
-subagent can never spawn further subagents, restart the daemon, act for its parent in a
-squad, post, change its task board, finish its job or text the owner, even if its
-frontmatter names them. A restart
+`group_chat`, `squad_task`, `finish`, `text_owner`, `reply`) before consulting the
+filters**, so a subagent can never spawn further subagents, restart the daemon, act for
+its parent in a squad, post, change its task board, finish its job, text the owner or
+reply in its parent's chat, even if its frontmatter names them. A restart
 fires only at a session turn's boundary; a detached run calling it would close turn
 admission with nothing left to exec, wedging the daemon.
 For a subagent `send_msg` is always allowed, or a filtered agent could never

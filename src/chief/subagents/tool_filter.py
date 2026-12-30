@@ -35,6 +35,7 @@ SUBAGENT_NEVER = frozenset(
         "squad_task",
         "finish",
         "text_owner",
+        "reply",
     }
 )
 
@@ -46,7 +47,8 @@ class FilteredTools(FilteredDispatcher):
     a later layer can only narrow. For a detached subagent, ``send_msg`` is
     always allowed (else a filtered agent could never reach its parent) and
     ``SUBAGENT_NEVER`` never is: no turn boundary would fire a restart's exec,
-    a squad belongs to its sessions, and only a session's own turn texts the owner.
+    a squad belongs to its sessions, and only a session's own turn texts the owner
+    or replies in its chat.
     """
 
     refusal = "error: tool '{name}' not allowed for this agent"

@@ -103,6 +103,7 @@ class Inner:
             spec("group_chat"),
             spec("squad_task"),
             spec("text_owner"),
+            spec("reply"),
             spec("read_file", read_only=True),
         ]
 
@@ -111,7 +112,9 @@ class Inner:
         return "ran"
 
 
-@pytest.mark.parametrize("name", ["squad", "group_chat", "squad_task", "text_owner"])
+@pytest.mark.parametrize(
+    "name", ["squad", "group_chat", "squad_task", "text_owner", "reply"]
+)
 async def test_a_subagent_is_never_offered_or_allowed_its_sessions_own_tools(
     name: str,
 ) -> None:
