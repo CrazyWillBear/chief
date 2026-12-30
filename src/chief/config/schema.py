@@ -186,10 +186,15 @@ class Config:
     # chief answer itself in a loop.
     imessage_self_handles: tuple[str, ...] = ()
     # Context compaction: fold old history into a summary note when a thread's
-    # transcript nears the model's context window. Threshold = ratio * window;
-    # the window is the thread's *current* model's, resolved per turn (config
-    # override -> OpenRouter metadata -> default_window fallback).
+    # transcript nears the model's context window. The threshold is a token
+    # limit: the chat's own /autocompact number, else limit_tokens, else ratio
+    # if it is set to anything but 0.40, else 300k; capped at 80% of the window
+    # and raised to the floor. The window is the thread's *current* model's,
+    # resolved per turn (config override -> OpenRouter metadata -> default_window).
     compaction_ratio: Ratio = 0.40
+    # Tokens for chats without their own limit; 0 means none is set. Written by
+    # /autocompact default <n>.
+    compaction_limit_tokens: NonNegativeInt = 0
     # What a compaction keeps word for word: the last keep_chat chat messages,
     # capped at keep_recent messages of any kind; kept tool output over
     # trim_tool_tokens is cut to its head and tail.

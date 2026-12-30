@@ -77,6 +77,7 @@ imessage:
   poll_seconds: 5
 compaction:
   ratio: 0.8
+  limit_tokens: 250000
   keep_chat: 4
   keep_recent: 8
   trim_tool_tokens: 200
@@ -149,6 +150,7 @@ EVERY_FIELD = {
     "imessage_owner_db_path": Path("/o/chat.db"),
     "imessage_poll_seconds": 5.0,
     "compaction_ratio": 0.8,
+    "compaction_limit_tokens": 250000,
     "compaction_keep_chat": 4,
     "compaction_keep_recent": 8,
     "compaction_trim_tool_tokens": 200,
@@ -789,6 +791,7 @@ def test_every_default_is_written_once(
         ("compaction.ratio", "0"),
         ("compaction.ratio", "1.5"),
         ("compaction.ratio", ".nan"),
+        ("compaction.limit_tokens", "-1"),
         ("compaction.windows.opus", "big"),
         ("compaction.keep_chat", "0"),
         ("compaction.keep_recent", "-1"),
