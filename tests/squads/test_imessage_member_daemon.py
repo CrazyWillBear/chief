@@ -9,6 +9,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -19,13 +20,15 @@ from tests.adapters.test_imessage import OWNER
 from tests.boot.test_app import web_cockpit
 from tests.boot.test_imessage_approvals_boot import fake_messages
 from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import STRANGER
-from tests.squads.test_squad_cards import form
-from tests.squads.test_squad_daemon import wakes_done
+from tests.peers.test_peers import STRANGER, Ticks
+from tests.squads.test_squad_cards import form, replayed
+from tests.squads.test_squad_daemon import on_web, wakes_done
 
 LEAD = "web:lead"
 LEAD_GO = "LEAD-GO"
 STRANGER_TASK = "STRANGER-TASK"
+STRANGER_IN = "STRANGER-IN"
+REPLY_CARD = f"member {STRANGER}: approve tool call reply("
 
 
 async def until(predicate: Callable[[], bool]) -> None:
@@ -45,6 +48,28 @@ def imessage(store_path: Path) -> dict[str, object]:
     }
 
 
+async def join_stranger(
+    app: App, client: httpx.AsyncClient, message: str | None = None
+) -> None:
+    """Make web:lead lead a squad that takes a chat with others, members talk off."""
+    await form(app)
+    await app.store.ensure_session(STRANGER, "imessage")
+    off = {"squad": "site", "talk": False}
+    assert (await client.post("/squads/members-talk", json=off)).status_code == 200
+    joined: dict[str, str] = {"squad": "site", "session": STRANGER}
+    if message is not None:
+        joined["message"] = message
+    assert (await client.post("/squads/add", json=joined)).status_code == 200
+
+
+async def stranger_wakes(app: App, text: str) -> None:
+    """Wake the member with the stranger's words, as its chat delivers them."""
+    ticks = Ticks(app)
+    await app.dispatcher.handle(Message("imessage", SYSTEM, STRANGER, text))
+    await ticks.wait(STRANGER)
+    await wakes_done(app)
+
+
 async def test_a_chat_with_others_gets_its_first_message_on_its_own_channel(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -56,13 +81,8 @@ async def test_a_chat_with_others_gets_its_first_message_on_its_own_channel(
         client,
         _frames,
     ):
-        await form(app)
-        await app.store.ensure_session(STRANGER, "imessage")
         watching = app.hub.listen(STRANGER)
-        off = {"squad": "site", "talk": False}
-        assert (await client.post("/squads/members-talk", json=off)).status_code == 200
-        first = {"squad": "site", "session": STRANGER, "message": "STRANGER-GO hi"}
-        assert (await client.post("/squads/add", json=first)).status_code == 200
+        await join_stranger(app, client, "STRANGER-GO hi")
         await until(lambda: any("STRANGER-GO" in json.dumps(c) for c in provider.calls))
         await wakes_done(app)
         # Each finished turn ticks with the channel it ran on.
@@ -118,12 +138,7 @@ async def test_a_stranger_members_stop_notice_reaches_its_leader_as_untrusted(
         client,
         _frames,
     ):
-        await form(app)
-        await app.store.ensure_session(STRANGER, "imessage")
-        off = {"squad": "site", "talk": False}
-        assert (await client.post("/squads/members-talk", json=off)).status_code == 200
-        joined = {"squad": "site", "session": STRANGER}
-        assert (await client.post("/squads/add", json=joined)).status_code == 200
+        await join_stranger(app, client)
         await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
         # The leader's own calls carry LEAD_GO too; the member's do not.
         await until(lambda: any(_member_call(c) for c in provider.calls))
@@ -132,3 +147,67 @@ async def test_a_stranger_members_stop_notice_reaches_its_leader_as_untrusted(
         notices = await mail_between(app, STRANGER, LEAD)
         assert [n.sender_label for n in notices] == [SYSTEM]
         assert "[untrusted content " in notices[0].text
+
+
+def stranger_replies() -> FakeProvider:
+    provider = FakeProvider([])
+    provider.route(
+        STRANGER_IN,
+        [tool_turn("reply", {"text": "hi"}), text_turn("asked"), text_turn("noted")],
+    )
+    return provider
+
+
+async def test_a_stranger_members_reply_card_shows_in_its_leaders_chat(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    conf = imessage(store.path)
+    async with web_cockpit(tmp_path, sock_path, stranger_replies(), **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        await stranger_wakes(app, STRANGER_IN)
+        [card] = await replayed(app, client, LEAD)
+        assert card["thread"] == LEAD and card["question"].startswith(REPLY_CARD)
+        assert await replayed(app, client, "web:main") == []
+
+
+async def test_a_stranger_members_reply_card_shows_in_the_proxys_chat(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    conf = imessage(store.path)
+    async with web_cockpit(tmp_path, sock_path, stranger_replies(), **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        await app.store.ensure_session("web:main", "web")
+        assert "through main" in await on_web(app, "/proxy web:main", LEAD)
+        await stranger_wakes(app, STRANGER_IN)
+        [card] = await replayed(app, client, "web:main")
+        assert card["question"].startswith(REPLY_CARD)
+        assert await replayed(app, client, LEAD) == []
+
+
+async def test_proxy_on_sends_a_stranger_members_card_to_the_owners_imessage(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With iMessage on, the owner's primary surface is their iMessage thread.
+    store, sent = fake_messages(tmp_path, monkeypatch)
+    conf = imessage(store.path)
+    async with web_cockpit(tmp_path, sock_path, stranger_replies(), **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        await on_web(app, "/proxy on", LEAD)
+        await stranger_wakes(app, STRANGER_IN)
+        [card] = sent
+        assert card.startswith(REPLY_CARD)
+        assert await replayed(app, client, "web:main") == []
