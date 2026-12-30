@@ -9,6 +9,7 @@ and the device transports (capturing adapters) are faked.
 
 import asyncio
 import json
+import re
 import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -24,6 +25,7 @@ from chief.entrypoint import resume_messages
 from chief.peers import LOOP_WARNING
 from chief.peers.envelope import PeerMessage
 from chief.provider.base import Completion, ToolCall
+from chief.recipients import recipients_of
 from chief.restart.resume import RESUME_NOTE, resume_plan
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
@@ -210,9 +212,21 @@ async def test_message_to_an_idle_session_starts_a_turn(
 
 
 async def test_send_scope_errors(tmp_path: Path, sock_path: Path) -> None:
-    calls = tuple(
-        ToolCall(id=f"c{i}", name="send_msg", arguments={"to": to, "text": "x"})
-        for i, to in enumerate(["cli:a", "cli:nowhere", "sub:cli:b:abc123"])
+    calls = (
+        *(
+            ToolCall(id=f"c{i}", name="send_msg", arguments={"to": to, "text": "x"})
+            for i, to in enumerate(["cli:a", "cli:nowhere", "sub:cli:b:abc123"])
+        ),
+        ToolCall(
+            id="c3",
+            name="send_msg",
+            arguments={"to": "sub:cli:b:abc123", "cc": ["cli:b"], "text": "x"},
+        ),
+        ToolCall(
+            id="c4",
+            name="send_msg",
+            arguments={"to": ["cli:b", 3], "text": "x"},
+        ),
     )
     provider = FakeProvider([[Completion(text="", tool_calls=calls)], text_turn("ok")])
     async with running(tmp_path, sock_path, provider) as (app, _device, _web):
@@ -221,6 +235,10 @@ async def test_send_scope_errors(tmp_path: Path, sock_path: Path) -> None:
         assert results[0].startswith("error: you can't send a message to yourself")
         assert results[1].startswith("error: no such session 'cli:nowhere'")
         assert results[2].startswith("error: no live subagent of yours")
+        assert results[3] == (
+            "error: a message to a subagent can't be copied to anyone else"
+        )
+        assert results[4].startswith("error: send_msg needs `to`")
 
 
 async def test_a_member_answers_a_session_that_messaged_it_and_nothing_else(
@@ -761,3 +779,191 @@ async def test_a_spare_wake_never_restarts_over_a_reply_still_being_sent(
         sent.set()
         await asyncio.gather(*wakes)
         assert fired == [True]
+
+
+async def test_a_send_with_a_cc_gives_each_session_a_copy_naming_both(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn("send_msg", {"to": "cli:b", "cc": ["cli:c"], "text": "both"}),
+            text_turn("sent"),
+        ]
+    )
+    provider.route("from session cli:a", [text_turn("b heard"), text_turn("c heard")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "tell b and c"))
+        await ticks.wait("cli:b")
+        await ticks.wait("cli:c")
+        header = "from session cli:a, to cli:b, cc cli:c]"
+        for thread in ("cli:b", "cli:c"):
+            received = "\n".join(await user_texts(app, thread))
+            assert header in received and "\nboth\n" in received
+
+
+async def test_a_session_named_twice_gets_one_copy(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn(
+                "send_msg", {"to": "cli:b", "cc": ["cli:b", "cli:c"], "text": "once"}
+            ),
+            text_turn("sent"),
+        ]
+    )
+    provider.route("from session cli:a", [text_turn("b heard"), text_turn("c heard")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "tell b and c"))
+        await ticks.wait("cli:c")
+        await ticks.wait("cli:b")
+        assert len(await mail_in(app, "cli:b")) == 1
+
+
+async def test_a_send_to_several_sends_nothing_if_one_is_out_of_reach(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    calls = (
+        ToolCall(
+            id="c0",
+            name="send_msg",
+            arguments={"to": "cli:b", "cc": ["cli:nowhere"], "text": "x"},
+        ),
+    )
+    provider = FakeProvider([[Completion(text="", tool_calls=calls)], text_turn("ok")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.dispatcher.handle(owner("cli", "cli:a", "try"))
+        results = [m["content"] for m in provider.calls[1] if m["role"] == "tool"]
+        assert results[0].startswith("error: no such session 'cli:nowhere'")
+        assert await mail_in(app, "cli:b") == []
+
+
+async def test_a_bcc_copy_says_so_and_no_other_copy_names_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn(
+                "send_msg",
+                {"to": "cli:b", "cc": ["cli:c"], "bcc": ["cli:d"], "text": "quietly"},
+            ),
+            text_turn("sent"),
+        ]
+    )
+    provider.route(
+        "from session cli:a",
+        [text_turn("b heard"), text_turn("c heard"), text_turn("d heard")],
+    )
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        await app.store.ensure_session("cli:d", "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "tell b, c and d"))
+        for thread in ("cli:b", "cli:c", "cli:d"):
+            await ticks.wait(thread)
+        for thread in ("cli:b", "cli:c"):
+            received = "\n".join(await user_texts(app, thread))
+            assert "from session cli:a, to cli:b, cc cli:c]" in received
+            assert "cli:d" not in received
+        blind = "\n".join(await user_texts(app, "cli:d"))
+        assert "from session cli:a, to cli:b, cc cli:c, you were bcc'd]" in blind
+
+
+async def test_a_list_in_to_reaches_each_session_and_names_them_all(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn("send_msg", {"to": ["cli:b", "cli:c"], "text": "both"}),
+            text_turn("sent"),
+        ]
+    )
+    provider.route("from session cli:a", [text_turn("b heard"), text_turn("c heard")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "tell b and c"))
+        for thread in ("cli:b", "cli:c"):
+            await ticks.wait(thread)
+            received = "\n".join(await user_texts(app, thread))
+            assert "from session cli:a, to cli:b, cli:c]" in received
+
+
+async def test_a_bcc_copy_shows_the_shared_id_and_reads_like_an_open_copy(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn("send_msg", {"to": "cli:b", "bcc": ["cli:d"], "text": "quiet"}),
+            tool_turn("send_msg", {"to": "cli:c", "text": "quiet"}),
+            text_turn("sent"),
+        ]
+    )
+    provider.route("from session cli:a", [text_turn("heard")] * 3)
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        await app.store.ensure_session("cli:d", "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "send both"))
+        for thread in ("cli:b", "cli:c", "cli:d"):
+            await ticks.wait(thread)
+        open_copy = "\n".join(await user_texts(app, "cli:b"))
+        plain_copy = "\n".join(await user_texts(app, "cli:c"))
+        blind_copy = "\n".join(await user_texts(app, "cli:d"))
+        [shared] = set(re.findall(r"m-[0-9a-f]{8}", open_copy))
+        assert shared in blind_copy and f"{shared}.0" not in blind_copy
+
+        def unshared(text: str) -> str:
+            return re.sub(r"m-[0-9a-f]{8}", "m-ID", text)
+
+        assert unshared(open_copy) == unshared(plain_copy)
+
+
+async def test_an_error_while_saving_leaves_no_copy_of_the_send(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider(
+        [
+            tool_turn("send_msg", {"to": "cli:b", "cc": ["cli:c"], "text": "x"}),
+            text_turn("sent"),
+        ]
+    )
+
+    async def fail(rows: list[Any]) -> None:
+        raise RuntimeError("disk full")
+
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        monkeypatch.setattr(app.store, "save_mails", fail)
+        await app.dispatcher.handle(owner("cli", "cli:a", "tell b and c"))
+        assert await mail_in(app, "cli:b") == []
+        assert await mail_in(app, "cli:c") == []
+
+
+async def test_a_send_to_a_paused_session_keeps_its_copy_and_sends_the_rest(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(sender_script("kick"))
+    provider.route("from session cli:b", ping_pong("cli:b", 12))
+    provider.route("from session cli:a", ping_pong("cli:a", 12))
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.store.ensure_session("cli:c", "cli")
+        await app.dispatcher.handle(owner("cli", "cli:a", "go"))
+        assert app.peers is not None
+        router = app.peers.router
+
+        async def paused() -> None:
+            while router.paused_pairs() != [("cli:a", "cli:b")]:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(paused(), timeout=10)
+        recipients = recipients_of({"to": "cli:b", "cc": ["cli:c"]})
+        assert recipients is not None
+        result = await router.send("cli:a", recipients, "late")
+        assert result.startswith("sent m-") and "\nkept m-" in result
+        assert "for cli:b, not delivered" in result
+        assert await app.store.unread_mail("cli:c")

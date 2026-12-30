@@ -355,3 +355,55 @@ async def test_the_rule_allows_only_two_known_owner_threads(
 
     assert await rule("send_msg") is allowed
     assert await rule("spawn_agent") is False
+
+
+@pytest.mark.parametrize("field", ["cc", "bcc"])
+async def test_a_copy_to_a_stranger_is_carded_though_the_to_is_the_owners(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    field: str,
+) -> None:
+    provider = FakeProvider([])
+    provider.route("<call>", [text_turn("NONE")])
+    provider.route(
+        "SEND-GO",
+        [
+            tool_turn("send_msg", {"to": OWNER_HANDLE, field: [STRANGER], "text": "x"}),
+            text_turn("ok"),
+        ],
+    )
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, mode) as app:
+        turn = asyncio.create_task(
+            app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        )
+        if mode == "off":
+            await carded(app, "cli:a")
+            await _cancel(turn)
+            assert await mail_in(app, STRANGER) == []
+        else:
+            await turn
+        assert "core:allow" not in outcomes(tmp_path)
+        assert (JUDGE in provider.models) is (mode == "on")
+
+
+async def test_a_copy_to_the_owners_own_sessions_and_handle_is_core_allowed(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    provider = FakeProvider([])
+    provider.route("from session", [text_turn("noted")])
+    provider.route(
+        "SEND-GO",
+        [
+            tool_turn("send_msg", {"to": OWNER_HANDLE, "cc": ["cli:b"], "text": "x"}),
+            text_turn("ok"),
+        ],
+    )
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, mode) as app:
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("cli", "cli:a", "SEND-GO"))
+        await ticks.wait("cli:b")
+        await ticks.wait(OWNER_HANDLE)
+    assert outcomes(tmp_path) == ["core:allow"]
+    assert JUDGE not in provider.models

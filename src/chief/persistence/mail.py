@@ -104,8 +104,16 @@ class MailStore(SessionSettings):
         Args:
             mail: The message row.
         """
+        await self.save_mails([mail])
+
+    async def save_mails(self, mails: list[PeerMessageRow]) -> None:
+        """Save messages to their sessions, unread, all or none.
+
+        Args:
+            mails: The message rows, saved in one transaction.
+        """
         async with self._factory() as db:
-            db.add(mail)
+            db.add_all(mails)
             await db.commit()
 
     async def unread_mail(self, thread_key: str) -> list[PeerMessageRow]:

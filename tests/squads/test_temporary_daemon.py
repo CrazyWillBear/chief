@@ -11,6 +11,7 @@ from pathlib import Path
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.provider.base import ProviderEvent
+from chief.recipients import Recipients
 from chief.squads.cleanup import KEEP_SECONDS
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import called, killed, mail_in, rebooted
@@ -287,7 +288,7 @@ async def test_a_message_that_lands_during_the_finish_call_is_read_first(
         assert app.peers is not None
         await on_web(app, BY_OWNER)
         await called(provider, IS_JOB)
-        await app.peers.router.send(LEAD, JOB, "COUNT-AGAIN")
+        await app.peers.router.send(LEAD, Recipients((JOB,)), "COUNT-AGAIN")
         hold.set()
         await reported(app, "late")
         assert "unread messages" in (await results(app, JOB))[0]

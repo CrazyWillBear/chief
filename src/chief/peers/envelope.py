@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from chief.persistence.models import PeerMessageRow
 from chief.policy import frame_untrusted, unframe_untrusted
+from chief.recipients import Recipients
 
 
 @dataclass(frozen=True)
@@ -29,11 +30,38 @@ class PeerMessage:
     text: str
     reply_to: str | None = None
     squad_key: str | None = None
+    copy_id: str | None = None
+
+    @property
+    def row_id(self) -> str:
+        """The id of this message's stored row: its own copy's, else ``id``."""
+        return self.copy_id or self.id
 
 
 def new_id() -> str:
     """Mint a fresh message id of the form ``m-<8 hex>``."""
     return f"m-{secrets.token_hex(4)}"
+
+
+def addressing_of(recipients: Recipients, blind: bool = False) -> str:
+    """Say who a copy went to, for its header; nothing for a lone recipient.
+
+    Args:
+        recipients: The whole send's recipients, as sent.
+        blind: Whether this copy went by ``bcc``; its header then says so, and
+            names only ``to`` and ``cc``, never the other blind copies.
+
+    Returns:
+        ``, to <a>, <b>, cc <c>`` (and ``, you were bcc'd``) or the empty string.
+    """
+    if len(recipients.visible) < 2 and not blind:
+        return ""
+    parts = [f"to {', '.join(recipients.to)}"]
+    if recipients.cc:
+        parts.append(f"cc {', '.join(recipients.cc)}")
+    if blind:
+        parts.append("you were bcc'd")
+    return ", " + ", ".join(parts)
 
 
 def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
@@ -48,7 +76,7 @@ def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
         A new, unsaved ``peer_messages`` row.
     """
     return PeerMessageRow(
-        id=message.id,
+        id=message.row_id,
         sender=message.sender,
         recipient=message.to,
         text=rendered,
@@ -107,6 +135,7 @@ def render(
     warning: str | None = None,
     untrusted: bool = False,
     answer: str | None = None,
+    addressing: str = "",
 ) -> str:
     """Render the text a receiver gets as its turn input or injected message.
 
@@ -118,6 +147,7 @@ def render(
             may carry injected text; wraps it in the nonce frame a monitor
             wake gets.
         answer: A plain line saying how to answer, placed after the frame.
+        addressing: Who else the message went to, from :func:`addressing_of`.
 
     Returns:
         ``[message m-… from <label> re m-…]``, the body, ``[end message m-…]``,
@@ -128,7 +158,7 @@ def render(
     # so a body can't fake its end and forge a second header.
     body = frame_untrusted(message.text) if untrusted else message.text
     text = (
-        f"[message {message.id} from {label}{regarding}]\n{body}\n"
+        f"[message {message.id} from {label}{addressing}{regarding}]\n{body}\n"
         f"[end message {message.id}]"
     )
     for extra in (answer, warning):
