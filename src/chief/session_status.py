@@ -40,13 +40,13 @@ class Board:
         squads: Every squad.
         cards: Every open approval card.
         busy: Threads with a turn in flight.
-        helpers: Threads with a helper running or finishing.
+        subagents: Threads with a subagent running or finishing.
     """
 
     squads: list[Squad]
     cards: list[Card]
     busy: frozenset[str]
-    helpers: frozenset[str]
+    subagents: frozenset[str]
 
 
 def _cut(text: str) -> str:
@@ -59,7 +59,7 @@ def status_of(thread: str, board: Board, error: str | None) -> Status:
 
     Args:
         thread: The chat.
-        board: The state of every squad, card, turn and helper.
+        board: The state of every squad, card, turn and subagent.
         error: The error its last turn ended with, if it ended in one.
 
     Returns:
@@ -83,8 +83,8 @@ def status_of(thread: str, board: Board, error: str | None) -> Status:
             return WAITING, "its leader decides"
         if card.shown_in != thread:
             return WAITING, f"for your answer in {short_name(card.shown_in)}"
-    if thread in board.helpers:
-        return WAITING, "its helpers are running"
+    if thread in board.subagents:
+        return WAITING, "its subagents are running"
     return IDLE, ""
 
 
