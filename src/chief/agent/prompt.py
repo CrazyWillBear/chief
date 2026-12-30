@@ -1,4 +1,4 @@
-"""System prompt loading.
+"""The system prompt: its texts, and how a turn's message is put together.
 
 Two pieces with different lifecycles:
 
@@ -11,14 +11,18 @@ Two pieces with different lifecycles:
   ``read_owner_file`` is called by the session per turn, and each file gets its
   own tagged section of the system message. Edits take effect on the next turn.
 - The **skills index** is not part of the boot prompt. It is a section of its
-  own, rendered per turn after the owner files.
+  own, rendered per turn after the owner files (:func:`assemble_system`).
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from chief.agent.timestamps import STAMP_NOTE
+from chief.hooks.context import TurnContext
+from chief.hooks.runner import collect_context
 from chief.persistence.store import MessageStore
+from chief.provider.base import SECTION_TAGS, neutralize_tags
 from chief.provider.markers import MARKERS_NOTE, TURN_END_NOTE
 from chief.tools.nofollow import read_no_link
 
@@ -47,6 +51,19 @@ ONBOARDING_SUFFIX = (
     "channels or packages."
 )
 
+SOUL_INTRO = "This is your Soul.md, your personality:"
+INSTRUCTIONS_INTRO = (
+    "This is your global Instructions.md (data/memory/Instructions.md, read by "
+    "every session); always follow these instructions:"
+)
+SESSION_INSTRUCTIONS_INTRO = (
+    "This is this session's own Instructions.md, separate from the global one "
+    "above; always follow these instructions in this conversation:"
+)
+SKILLS_INTRO = (
+    "These are the skills you have access to; load one with load_skill when it "
+    "is relevant to your task:"
+)
 
 HOOK_NOTE = (
     'Blocks tagged <hook source="..."> are automated context added by the host '
@@ -105,3 +122,86 @@ def read_owner_file(path: Path) -> str:
         return read_no_link(path).decode("utf-8").strip()
     except (OSError, UnicodeDecodeError):
         return ""
+
+
+def render_section(tag: str, intro: str, text: str) -> str:
+    """Render one section: an intro line, then a tagged body.
+
+    The body has every section and block tag escaped, so a file can neither
+    close its own section early nor forge another section.
+
+    Args:
+        tag: The section's tag name, e.g. ``soul``.
+        intro: One line telling the model what the section is.
+        text: The section's text, which may be attacker-influenced.
+
+    Returns:
+        ``intro``, a newline, ``<tag>``, the escaped body, and ``</tag>``.
+    """
+    return f"{intro}\n<{tag}>\n{neutralize_tags(text, SECTION_TAGS)}\n</{tag}>"
+
+
+async def assemble_system(
+    *,
+    base: str,
+    soul_reader: Callable[[], str],
+    instructions_reader: Callable[[], str],
+    session_instructions_reader: Callable[[], str],
+    skills_reader: Callable[[], str],
+    turn: TurnContext,
+    timeout: float,
+    logger: logging.Logger,
+) -> str:
+    """Compose the per-turn system message.
+
+    The base prompt comes first, then the soul, the global instructions, the
+    session's own instructions and the skills index, each as a tagged section
+    (see :func:`render_section`; an empty one is omitted). A later section wins
+    on a conflict, so the session's instructions sit after the global ones. Hook
+    output is never here:
+    :func:`chief.hooks.messages.assemble_hook_messages` places it next to the
+    user turn.
+
+    Args:
+        base: The base system prompt, with the origin note.
+        soul_reader: Returns the soul text.
+        instructions_reader: Returns the global instructions text.
+        session_instructions_reader: Returns this session's instructions text.
+        skills_reader: Returns the skills index, one line per skill.
+        turn: Forwarded to every section reader.
+        timeout: Seconds each reader may take.
+        logger: Where failed readers are logged.
+
+    Returns:
+        The assembled system message.
+    """
+    system = base
+    sections = (
+        ("soul", SOUL_INTRO, soul_reader),
+        ("instructions", INSTRUCTIONS_INTRO, instructions_reader),
+        (
+            "session_instructions",
+            SESSION_INSTRUCTIONS_INTRO,
+            session_instructions_reader,
+        ),
+        ("skills", SKILLS_INTRO, skills_reader),
+    )
+    for tag, intro, reader in sections:
+        # A raising reader is dropped by the runner, so it can't crash the turn.
+        # Core's own sections, not hooks: every chat gets them.
+        found = await collect_context([(tag, _sync(reader))], turn, timeout, logger)
+        body = found[0][1].strip() if found else ""
+        if body:
+            system += f"\n\n{render_section(tag, intro, body)}"
+    return system
+
+
+def _sync(
+    reader: Callable[[], str],
+) -> Callable[[TurnContext], Awaitable[str | None]]:
+    """Adapt a sync owner-file or index reader to the async context-hook seam."""
+
+    async def read(_turn: TurnContext) -> str | None:
+        return reader()
+
+    return read

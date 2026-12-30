@@ -15,9 +15,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from chief.agent.prompt import read_owner_file
+from chief.agent.prompt import INSTRUCTIONS_INTRO, read_owner_file, render_section
 from chief.audit import AuditLog
-from chief.hooks.runner import INSTRUCTIONS_INTRO, render_section
 from chief.subagents import PREAMBLE, AgentDef
 from chief.subagents.drive import RunDeps
 from chief.subagents.pool import SubagentPool

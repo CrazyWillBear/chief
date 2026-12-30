@@ -13,7 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.agent.compaction import Compactor
 from chief.agent.inbox import Injected
 from chief.agent.manager import SessionManager
-from chief.agent.prompt import read_owner_file
+from chief.agent.prompt import (
+    INSTRUCTIONS_INTRO,
+    SESSION_INSTRUCTIONS_INTRO,
+    SKILLS_INTRO,
+    SOUL_INTRO,
+    read_owner_file,
+)
 from chief.agent.session import INTERRUPTED_RESULT, Session
 from chief.agent.squad_link import STOPPED_TEXT, NoSquads, SquadLink
 from chief.agent.text_owner import TEXT_OWNER_RULE
@@ -22,12 +28,6 @@ from chief.budget import Budget
 from chief.home import code_dir
 from chief.hooks import HookRegistry, TurnContext
 from chief.hooks.pretool import CURRENT_TURN
-from chief.hooks.runner import (
-    INSTRUCTIONS_INTRO,
-    SESSION_INSTRUCTIONS_INTRO,
-    SKILLS_INTRO,
-    SOUL_INTRO,
-)
 from chief.peers.envelope import PeerMessage, mail_row
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import PeerMessageRow

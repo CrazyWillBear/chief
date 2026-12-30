@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from chief.hooks.runner import render_section
+from chief.agent.prompt import render_section
 from chief.squads.text import listed, short_name, short_names
 
 _PROXIED = """\

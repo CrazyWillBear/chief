@@ -13,6 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Adapter, Message
 from chief.agent.manager import SessionManager
+from chief.agent.prompt import (
+    SESSION_INSTRUCTIONS_INTRO,
+    assemble_system,
+    render_section,
+)
 from chief.budget import Budget
 from chief.classifiers import Classifier, ClassifierRegistry
 from chief.dispatch import Dispatcher
@@ -23,7 +28,6 @@ from chief.hooks import (
     PackageHookRegistrar,
     TurnContext,
     Veto,
-    assemble_system,
     render_block,
     run_context_hooks,
     run_post_tool,
@@ -34,8 +38,6 @@ from chief.hooks.posttool import VETO_NOTICE
 from chief.hooks.pretool import CoversHook, covered, keeps_cards
 from chief.hooks.runner import (
     HOOK_HEADER,
-    SESSION_INSTRUCTIONS_INTRO,
-    render_section,
 )
 from chief.persistence.db import make_session_factory
 from chief.persistence.store import MessageStore

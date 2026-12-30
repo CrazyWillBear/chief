@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from chief.hooks.runner import render_section
+from chief.agent.prompt import render_section
 from chief.persistence.squads import Squad
 from chief.persistence.worktrees import Worktree
 from chief.squads.shared import shared_dir

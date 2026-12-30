@@ -31,7 +31,12 @@ from chief.agent.inbox import (
 )
 from chief.agent.loop import OnTool, OnToolResult, OnUsage, run_turn
 from chief.agent.model_call import OnDelta
-from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
+from chief.agent.prompt import (
+    INSTRUCTIONS_PATH,
+    SOUL_PATH,
+    assemble_system,
+    read_owner_file,
+)
 from chief.agent.reply_reminder import TALK, Reply
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
 from chief.agent.timestamps import tool_message, user_message
@@ -47,7 +52,6 @@ from chief.hooks import (
     HookRegistry,
     TurnContext,
     assemble_hook_messages,
-    assemble_system,
     run_post_turn,
     tool_screener,
 )

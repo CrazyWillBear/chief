@@ -30,16 +30,15 @@ from chief.hooks.pretool import (
     run_pre_tool,
     tool_decider,
 )
-from chief.hooks.registrar import PackageHookRegistrar
 from chief.hooks.registry import (
     ContextHook,
     HookRegistry,
+    PackageHookRegistrar,
     PostTurnHook,
     PreTurnHook,
     SessionStartHook,
 )
 from chief.hooks.runner import (
-    assemble_system,
     render_block,
     run_context_hooks,
     run_post_turn,
@@ -67,7 +66,6 @@ __all__ = [
     "Verdict",
     "Veto",
     "assemble_hook_messages",
-    "assemble_system",
     "render_block",
     "run_context_hooks",
     "run_post_tool",
