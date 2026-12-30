@@ -4,9 +4,7 @@ Only chats with other people are offered it. It takes no recipient, so the text 
 only go back to the chat the turn came from. The owner's own handle is refused.
 """
 
-import json
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.policy import GROUP_THREAD, Audience
@@ -36,13 +34,6 @@ _SPEC = ToolSpec(
 )
 
 
-async def _group_chat_id(thread: str, imsg: Imsg) -> str | None:
-    """Return the id imsg knows the group by, if exactly one chat has ``thread``."""
-    chats: list[dict[str, Any]] = json.loads(await imsg("chats", "--json") or "[]")
-    ids = [str(chat["id"]) for chat in chats if chat.get("chat_identifier") == thread]
-    return ids[0] if len(ids) == 1 else None
-
-
 def register_reply_tool(
     registry: ToolRegistry, audience: Audience, send: Send, imsg: Imsg
 ) -> None:
@@ -65,13 +56,10 @@ def register_reply_tool(
             return "error: reply needs some text"
         try:
             if GROUP_THREAD.match(thread):
-                chat_id = await _group_chat_id(thread, imsg)
-                if chat_id is None:
-                    return f"error: {thread} is not exactly one group chat"
-                await imsg("send", "--chat-id", chat_id, "--text", text)
+                await imsg("send", "--chat-identifier", thread, "--text", text)
             else:
                 await send(thread, text)
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+        except (OSError, RuntimeError, ValueError, KeyError) as error:
             return f"error: reply did not send: {error}"
         return REPLIED
 

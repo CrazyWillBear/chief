@@ -10,22 +10,23 @@ from chief.tools import ToolContext, ToolRegistry
 OWNER = "+1555"
 THREAD = "+1999"
 GROUP = "0123456789abcdef0123456789abcdef"
-OTHER_GROUP = "fedcba9876543210fedcba9876543210"
 
 
 class FakeImsg:
-    """Records each imsg call and answers ``chats --json`` with ``chats``."""
+    """Takes only the group send the imsg skill documents, and records each call."""
 
-    def __init__(self, chats: str = "[]", error: Exception | None = None) -> None:
+    def __init__(self, error: Exception | None = None) -> None:
         self.calls: list[tuple[str, ...]] = []
-        self.chats = chats
         self.error = error
 
     async def __call__(self, *argv: str) -> str:
         self.calls.append(argv)
-        if self.error is not None:
-            raise self.error
-        return self.chats if argv == ("chats", "--json") else ""
+        match argv:
+            case ("send", "--chat-identifier", _, "--text", _):
+                if self.error is not None:
+                    raise self.error
+                return ""
+        raise RuntimeError(f"imsg failed: unexpected arguments {argv}")
 
 
 def _registry(sent: list[tuple[str, str]], imsg: FakeImsg) -> ToolRegistry:
@@ -57,41 +58,15 @@ async def test_a_one_to_one_chat_is_answered_through_the_core_adapter() -> None:
     assert imsg.calls == []
 
 
-async def test_a_group_is_answered_through_imsg_by_its_one_chat_id() -> None:
+async def test_a_group_is_answered_through_imsg_by_its_own_identifier() -> None:
     sent: list[tuple[str, str]] = []
-    chats = (
-        f'[{{"id": 7, "chat_identifier": "{GROUP}"}},'
-        f' {{"id": 9, "chat_identifier": "{OTHER_GROUP}"}}]'
-    )
-    imsg = FakeImsg(chats)
+    imsg = FakeImsg()
     result = await _registry(sent, imsg).dispatch(
         _call("hi all"), ToolContext(GROUP, "imessage")
     )
     assert result == REPLIED
     assert sent == []
-    assert imsg.calls == [
-        ("chats", "--json"),
-        ("send", "--chat-id", "7", "--text", "hi all"),
-    ]
-
-
-@pytest.mark.parametrize(
-    "chats",
-    [
-        "[]",
-        f'[{{"id": 7, "chat_identifier": "{GROUP}"}},'
-        f' {{"id": 8, "chat_identifier": "{GROUP}"}}]',
-    ],
-    ids=["no-match", "two-matches"],
-)
-async def test_a_group_matching_no_single_chat_is_refused(chats: str) -> None:
-    sent: list[tuple[str, str]] = []
-    imsg = FakeImsg(chats)
-    result = await _registry(sent, imsg).dispatch(
-        _call("hi"), ToolContext(GROUP, "imessage")
-    )
-    assert result.startswith("error:")
-    assert imsg.calls == [("chats", "--json")]
+    assert imsg.calls == [("send", "--chat-identifier", GROUP, "--text", "hi all")]
 
 
 async def test_the_owners_own_handle_is_refused() -> None:
