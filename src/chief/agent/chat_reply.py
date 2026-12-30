@@ -7,6 +7,7 @@ only go back to the chat the turn came from. The owner's own handle is refused.
 from collections.abc import Awaitable, Callable
 
 from chief.agent.text_owner import IMESSAGE_CHANNEL
+from chief.handover import DESKTOP_CLOSED, desktop_closed
 from chief.policy import GROUP_THREAD, Audience
 from chief.provider.base import ToolSpec
 from chief.recipients import REPLY
@@ -55,6 +56,8 @@ def register_reply_tool(
         if not text.strip():
             return "error: reply needs some text"
         try:
+            if desktop_closed():
+                raise RuntimeError(DESKTOP_CLOSED)
             if GROUP_THREAD.match(thread):
                 await imsg("send", "--chat-identifier", thread, "--text", text)
             else:

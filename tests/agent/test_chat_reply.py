@@ -3,6 +3,7 @@
 import pytest
 
 from chief.agent.chat_reply import REPLIED, register_reply_tool
+from chief.handover import BOOT, DESKTOP_CLOSED, JOB_ENV
 from chief.provider.base import ToolCall
 from chief.recipients import REPLY
 from chief.tools import ToolContext, ToolRegistry
@@ -115,6 +116,20 @@ async def test_a_failed_send_is_reported_to_the_model() -> None:
         _call("hi"), ToolContext(GROUP, "imessage")
     )
     assert result == "error: reply did not send: imsg failed: no chat"
+
+
+@pytest.mark.parametrize("thread", [THREAD, GROUP], ids=["one-to-one", "group"])
+async def test_with_the_desktop_closed_nothing_is_sent(
+    monkeypatch: pytest.MonkeyPatch, thread: str
+) -> None:
+    monkeypatch.setenv(JOB_ENV, BOOT)
+    sent: list[tuple[str, str]] = []
+    imsg = FakeImsg()
+    result = await _registry(sent, imsg).dispatch(
+        _call("hi"), ToolContext(thread, "imessage")
+    )
+    assert result == f"error: reply did not send: {DESKTOP_CLOSED}"
+    assert sent == [] and imsg.calls == []
 
 
 async def test_reply_takes_no_recipient() -> None:
