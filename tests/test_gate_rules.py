@@ -188,6 +188,38 @@ def test_agent_writes_to_a_sessions_own_files_are_floor(tmp_path: Path) -> None:
     assert rules.owner_only(_call("write_file", path="config.yaml")) == FLOOR
 
 
+def test_agent_writes_to_a_squads_instructions_are_floor(tmp_path: Path) -> None:
+    """A squad's Instructions.md reaches its leader's and members' prompts, so the
+    agent must not write it, by any spelling, or through a link in the shared folder."""
+    config = Config()
+    rules = core_rules(
+        config,
+        tmp_path,
+        prepare_read_only(config, tmp_path),
+        (),
+        shell_offline=False,
+        mcp_servers={},
+    )
+    shared = tmp_path / "data" / "squads" / "1-x"
+    shared.mkdir(parents=True)
+    (shared / "link.md").symlink_to(tmp_path / "squads" / "1-x" / "Instructions.md")
+    for relative in (
+        "squads/1-x/Instructions.md",
+        "squads/1-x/instructions.MD",
+        "data/squads/1-x/link.md",
+    ):
+        for path in (relative, str(tmp_path / relative)):
+            for call in (
+                _call("write_file", path=path, content="x"),
+                _call("edit_file", path=path, old="a", new="b"),
+            ):
+                call = rules.pin(call)
+                assert not rules.allowed_outright(call), (call.name, path)
+                assert rules.owner_only(call) == FLOOR, (call.name, path)
+    # The shared folder itself is judged, not floor: members write there freely.
+    assert rules.owner_only(_call("write_file", path="data/squads/1-x/a.md")) is None
+
+
 def test_a_write_into_the_sessions_own_worktree(tmp_path: Path) -> None:
     rules = _rules(tmp_path, shell_offline=True)
     own, other = (tmp_path / "instance" / "worktrees" / n for n in ("a", "b"))

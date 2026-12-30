@@ -78,6 +78,9 @@ def test_macos_prefix_denies_dirs_socket_and_signals(tmp_path: Path) -> None:
         '(subpath (param "P0")) (subpath (param "P1")))'
     ) in profile
     assert "(deny signal (target others))" in profile
+    # The last matching rule wins, so the shell's own programs stay open to it.
+    deny, allow = "(deny mach-priv-task-port (target others))", "(target same-sandbox)"
+    assert f"{deny}(allow mach-priv-task-port {allow})" in profile
     assert '(path-literal (param "S0"))' in profile
 
 

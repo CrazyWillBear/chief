@@ -38,6 +38,16 @@ effort for mechanical work, a stronger one for design, debugging and review. Lef
 it gets the default model. Going past 6 members asks the owner, and so does adding an
 existing chat in which the owner turned auto mode off.
 
+## The squad's Instructions.md
+
+The owner can keep a standing brief for the squad in its Settings tab. Chief gives it
+to the leader and every member on each turn, after the global instructions and before
+each session's own. The file is `squads/<folder>/Instructions.md` in the instance, its
+folder named like the last part of the shared folder's path; text past 8000 characters
+is cut, with a visible marker. Treat it as the owner's: a file write to it from you
+needs the owner's approval, and the shell can't write it. If it's wrong, tell the owner
+rather than working around it. Deleting the squad deletes it.
+
 ## Running it
 
 `squad action=members` shows each session's model, last activity and what it is
@@ -153,5 +163,6 @@ worth keeping is committed and landed, delete schedules and monitors aimed at sq
 sessions (`schedule action=list`, `monitor action=list`), then
 `squad action=delete`. It asks the owner on a card, and again before deleting the
 sessions made for the squad. To drop one member, `squad action=remove session=<name>`.
-The shared folder stays, and a worktree with unmerged work is kept, as is one with files
-git ignores, other than installed dependencies and caches.
+The shared folder stays, the squad's Instructions.md goes with the squad, and a
+worktree with unmerged work is kept, as is one with files git ignores, other than
+installed dependencies and caches.

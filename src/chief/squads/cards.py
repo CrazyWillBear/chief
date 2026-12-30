@@ -13,6 +13,9 @@ from chief.gate_text import NO, YES, numbered_answers
 from chief.persistence.squads import Squad
 from chief.squads.text import short_name, short_names
 
+# Each card that deletes a squad says its Instructions.md goes with it.
+_INSTRUCTIONS_GO = "The squad's Instructions.md is deleted with it."
+
 
 def add_question(
     squad: Squad,
@@ -88,11 +91,11 @@ def remove_question(squad: Squad, key: str, card_id: int) -> str:
     return _card(
         f"approve removing {json.dumps(short_name(key))} from squad "
         f"{json.dumps(squad.name)}, its last member (#{card_id})? "
-        "The squad is deleted with it.",
+        f"The squad is deleted with it. {_INSTRUCTIONS_GO}",
         card_id,
         title="Remove the last member?",
         args={"name": squad.name, "session": short_name(key)},
-        note="The session stays.",
+        note=f"The session stays. {_INSTRUCTIONS_GO}",
     )
 
 
@@ -123,13 +126,15 @@ def delete_question(squad: Squad, card_id: int) -> str:
         card_id: The card's number.
     """
     return _card(
-        f"approve deleting squad {json.dumps(squad.name)} (#{card_id})?",
+        f"approve deleting squad {json.dumps(squad.name)} (#{card_id})? "
+        f"{_INSTRUCTIONS_GO}",
         card_id,
         title="Delete this squad?",
         args={"name": squad.name},
         note=(
             f"Leader: {short_names([squad.leader])}. "
-            f"Members: {short_names(squad.members)}. The sessions stay."
+            f"Members: {short_names(squad.members)}. The sessions stay. "
+            f"{_INSTRUCTIONS_GO}"
         ),
     )
 

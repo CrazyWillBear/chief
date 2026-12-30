@@ -138,6 +138,14 @@
             Turning it off drops whatever is unread there or between members. What
             members have already read stays in their chats.</p>
         </form>
+        <form id="sp-instructions-form" class="sp-form">
+          <label>Instructions for the squad
+            <textarea id="sp-instructions" rows="8" autocomplete="off"></textarea></label>
+          <p id="sp-instructions-problem" class="meta" hidden></p>
+          <p class="meta">The leader and every member read this on each turn, up to
+            8000 characters. An agent needs your approval to change it.</p>
+          <button class="box" type="submit">Save instructions</button>
+        </form>
         <form id="sp-repo-form" class="sp-form">
           <label>Repo folder <input id="sp-repo" autocomplete="off"></label>
           <label>How work lands <input id="sp-landing" autocomplete="off"></label>
@@ -183,7 +191,7 @@
     <label><input type="radio" name="how" value="promote" checked>
       Promote a member <select name="member" id="sq-member"></select></label>
     <label><input type="radio" name="how" value="create">A new session leads it</label>
-    <label><input type="radio" name="how" value="delete">Delete the squad</label>
+    <label><input type="radio" name="how" value="delete">Delete the squad and its Instructions.md</label>
   </fieldset>
   <fieldset id="sq-new">
     <label>Name <input name="name" id="sq-name" required autocomplete="off"></label>

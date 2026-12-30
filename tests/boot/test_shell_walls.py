@@ -18,6 +18,7 @@ from chief.decision_records import DECISIONS_DIR
 from chief.handover import STATE
 from chief.home import code_dir
 from chief.persistence.session_files import SESSIONS_DIR
+from chief.squads.instructions import SQUADS_DIR
 from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.boot.test_app import boot, make_config, shutdown
@@ -93,6 +94,8 @@ def test_prepare_read_only(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
         data / "hooks" / "auto-tool-approval",
         # Each session's Settings.yaml and Instructions.md.
         tmp_path / SESSIONS_DIR,
+        # Each squad's Instructions.md, which its members' prompts carry.
+        tmp_path / SQUADS_DIR,
         # The database and the in-flight record.
         data / "state",
     )
