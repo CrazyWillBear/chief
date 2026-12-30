@@ -88,18 +88,18 @@ follows until you write to it again. A progress note on a task is not writing to
 comes. If a member went idle without a result (`squad action=members`), ask it for one.
 Check a result before passing it on.
 
-A member that goes quiet tells you once per quiet spell: no output for 10 minutes,
-`Member web:a has been quiet for 10 minutes: running shell.` It says what the member is
+A member that goes quiet tells you once per quiet spell: no output for 10 minutes, with
+a line such as "Member web:a has been quiet for 10 minutes: running shell." It says what the member is
 doing and any card or held call you were not already told of. Nothing is sent for a turn
 the owner gave the member, or while you are stopped with members still at work. The next
 notice waits until the member acts again.
 
-**A hung tool.** A notice that says `running shell` means a command has not returned. A
+**A hung tool.** A notice that says "running shell" means a command has not returned. A
 shell command is killed after 20 seconds unless its `timeout` was raised, and a killed one
 returns exit code 124. A message reaches a session only after its running call returns, so
 messaging a stuck member does nothing. Wait out the timeout. If the member stays quiet,
-check `squad action=members` and tell the owner in your reply. `escalate` is for a held
-approval card, not a stuck call.
+check `squad action=members` and tell the owner in your reply. The escalate action is for
+a held approval card, not a stuck call.
 
 A member's approval cards show in the leader's chat and only the owner can answer
 them. When a risk check stops a member's call, the call is held and the leader is told
