@@ -7,7 +7,6 @@ import pytest
 from chief.tools.shell.network import (
     CORE_NETWORK_COMMANDS,
     NetworkRules,
-    ask_keys,
     command_parts,
     part_key,
 )
@@ -138,21 +137,6 @@ def test_command_parts_gives_up_on_what_it_cannot_read(command: str) -> None:
 )
 def test_part_key(words: list[str], key: str) -> None:
     assert part_key(words) == key
-
-
-@pytest.mark.parametrize(
-    ("words", "key"),
-    [
-        (["git", "push", "origin"], "git push"),
-        (["git", "-C", ".", "push"], "git push"),
-        (["timeout", "9", "git", "push"], "git push"),
-        (["curl", "https://x"], "curl"),
-    ],
-)
-def test_ask_keys_includes_the_part_key_past_a_wrapper(
-    words: list[str], key: str
-) -> None:
-    assert key in ask_keys(words)
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,7 @@
 """The gate's code-enforced lists: which tools are never, approved or asked."""
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -9,7 +10,7 @@ from chief.config import AlwaysScope
 from chief.gate_rules import CoreRules
 from chief.provider.base import ToolCall
 from chief.recipients import recipients_of
-from chief.tools.shell.network import ask_keys, command_parts, part_key
+from chief.tools.shell.network import command_parts, part_key
 
 # The rule a card carries when this chat's "ask" rule raised it: once only, no "always".
 ASK_HERE = "here:ask"
@@ -78,6 +79,30 @@ def recipient_rules(call: ToolCall) -> list[str]:
     if recipients is None:
         return []
     return [f"{call.name}(to={_rendered(key)})" for key in recipients.threads]
+
+
+# The words a shell reads as one name. A quote, a path separator, an operator or
+# ``=`` ends one, so ``sh -c 'cd x && git push'`` reads as its words.
+_SHELL_WORD = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def shell_rule_matches(rule: str, command: str) -> bool:
+    """Say whether a shell "ask" rule's words appear in order in a command.
+
+    Read loosely on purpose, so a rule also cards a command that wraps its
+    program (``sh -c``, ``timeout``, a path to it). It may card more than the
+    command runs, which only ever asks.
+
+    Args:
+        rule: A ``shell: …`` rule.
+        command: The command line.
+
+    Returns:
+        True when each of the rule's words comes after the one before it.
+    """
+    wanted = _SHELL_WORD.findall(rule.removeprefix(SHELL_PREFIX))
+    have = iter(_SHELL_WORD.findall(command))
+    return all(word in have for word in wanted)
 
 
 @dataclass
@@ -173,14 +198,11 @@ class GatePolicy:
         rule = self.rule_for(call, scope)
         return rule if rule in self.approved else None
 
-    def shell_rules(self, command: str, *, asks: bool = False) -> list[str] | None:
+    def shell_rules(self, command: str) -> list[str] | None:
         """Name the rules a networked command needs, one per part.
 
         Args:
             command: The command line.
-            asks: Name every rule an "ask" could match (see
-                :func:`~chief.tools.shell.network.ask_keys`), not just the
-                exact one an "allow" needs.
 
         Returns:
             The rules without repeats; None for a command that can't be read.
@@ -188,12 +210,9 @@ class GatePolicy:
         parts = command_parts(command)
         if not parts:
             return None
-        names = [
-            name
-            for words in parts
-            for name in (ask_keys(words) if asks else [part_key(words)])
-        ]
-        return list(dict.fromkeys(f"{SHELL_PREFIX}{name}" for name in names))
+        return list(
+            dict.fromkeys(f"{SHELL_PREFIX}{part_key(words)}" for words in parts)
+        )
 
     def shell_allowed(self, command: str, here: frozenset[str] = frozenset()) -> bool:
         """Say whether saved rules give a command the network.

@@ -41,6 +41,7 @@ from chief.gate_policy import (
     Decision,
     GatePolicy,
     recipient_rules,
+    shell_rule_matches,
 )
 from chief.gate_text import (
     announce_text,
@@ -348,19 +349,19 @@ class GatedTools:
     def _asked_shell(self, command: str) -> str | None:
         """Why this chat's "ask" shell rules card a command for the network, if so.
 
-        A command that can't be read has no rule to name, so any shell "ask" rule
-        cards it: the card cannot be skipped by a hook either.
+        A command that can't be read has no words to match, so any shell "ask" rule
+        cards it: the card cannot be skipped by a hook either. Otherwise a rule
+        cards the command when its words appear in it, in order.
         """
-        asked = self._here_rules("ask")
-        rules = self._policy.shell_rules(command, asks=True)
-        if rules is None:
-            if any(a.startswith(SHELL_PREFIX) for a in asked):
-                return (
-                    "This chat asks for shell: rules, and this command can't be "
-                    "read, so none can be checked."
-                )
+        rules = sorted(a for a in self._here_rules("ask") if a.startswith(SHELL_PREFIX))
+        if not rules:
             return None
-        if part := next((p for p in rules if p in asked), None):
+        if self._policy.shell_rules(command) is None:
+            return (
+                "This chat asks for shell: rules, and this command can't be "
+                "read, so none can be checked."
+            )
+        if part := next((r for r in rules if shell_rule_matches(r, command)), None):
             return f"This chat always asks for {part}."
         return None
 

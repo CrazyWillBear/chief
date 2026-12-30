@@ -356,7 +356,13 @@ async def test_a_scoped_ask_rule_cards_a_call_whose_scope_cannot_be_read(
 
 
 @pytest.mark.parametrize(
-    "command", ["git -C . push", "git --no-pager push", "timeout 9 git push"]
+    "command",
+    [
+        "git -C . push",
+        "git --no-pager push",
+        "timeout 9 git push",
+        "sh -c 'cd x && git push'",
+    ],
 )
 async def test_an_ask_shell_rule_cards_a_command_that_wraps_the_program(
     tmp_path: Path, command: str
@@ -367,6 +373,36 @@ async def test_an_ask_shell_rule_cards_a_command_that_wraps_the_program(
     )
     assert len(net.questions) == 1
     assert "This chat always asks for shell: git push." in net.questions[0]
+
+
+async def test_an_ask_shell_rule_cards_a_path_named_program(tmp_path: Path) -> None:
+    # A path names whatever file sits there, so the command can't be read.
+    net = _Net(tmp_path, here=_here(tmp_path, ask=("shell: git push",)))
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": "/usr/bin/git push"})
+    )
+    assert len(net.questions) == 1
+    assert "can't be read" in net.questions[0]
+
+
+async def test_an_ask_shell_rule_cards_a_very_long_command(tmp_path: Path) -> None:
+    words = " ".join(["x"] * 20_000)
+    net = _Net(tmp_path, here=_here(tmp_path, ask=("shell: git push",)))
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": f"git push {words}"})
+    )
+    assert len(net.questions) == 1
+
+
+async def test_an_ask_shell_rule_leaves_a_command_without_its_words(
+    tmp_path: Path,
+) -> None:
+    here = _here(tmp_path, allow=("shell: git status",), ask=("shell: git push",))
+    net = _Net(tmp_path, here=here)
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": "git status"})
+    )
+    assert net.questions == []
 
 
 async def test_an_allow_shell_rule_does_not_clear_a_command_that_wraps_the_program(

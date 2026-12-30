@@ -398,9 +398,12 @@ boundary.
   `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise
   an approved `git push` would carry `python3 x.py` onto the network with it.
 - **Ask rules match loosely, allow rules exactly.** A `shell: git push` ask card
-  also covers `git -C . push`, and `send_msg(to="x")` covers any send that reaches
-  `x`, so an ask can card more than it names but never less. An allow must name
-  the command's parts as they are (`git -C . push` is not cleared by `shell: git push`).
+  also covers `git -C . push`, `sh -c 'git push'` and `/usr/bin/git push`, and
+  `send_msg(to="x")` covers any send that reaches `x`: an ask catches the usual
+  ways of writing its command and may card more than it names. A script file,
+  an alias or an encoded command can still hide what runs; plain `shell` in
+  `ask` cards every command. An allow must name the command's words as they are
+  (`git -C . push` is not cleared by `shell: git push`).
 - **A command that can't be read** (`$(…)`, backticks, `<(…)`, unbalanced
   quotes, a redirect or variable where the program goes) matches no rule and
   saves none; it goes to the `pre_tool` hooks, else a card. A chat with any
