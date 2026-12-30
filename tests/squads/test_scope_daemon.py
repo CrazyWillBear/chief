@@ -135,6 +135,8 @@ async def test_owner_text_to_a_stopped_member_waits_for_the_resume(
     tmp_path: Path, sock_path: Path
 ) -> None:
     provider = FakeProvider([text_turn("leader saw the stop")])
+    # The leader's turn reads the note of the owner's text, which quotes HOLD-ME too.
+    provider.route("Note from chief", [text_turn("leader noted")])
     provider.route("HOLD-ME", [text_turn("answered")])
     async with squad(tmp_path, sock_path, provider) as app:
         web = app.dispatcher.adapter("web")
@@ -147,8 +149,10 @@ async def test_owner_text_to_a_stopped_member_waits_for_the_resume(
 
         await on_web(app, "/squad resume site")
         await settled(app, "web:a", "answered")
-        held = [call for call in provider.calls if "HOLD-ME" in str(call)]
-        assert len(held) == 1
+        said = [
+            m["content"] for m in await app.store.load("web:a") if m["role"] == "user"
+        ]
+        assert sum("HOLD-ME" in str(text) for text in said) == 1
 
 
 async def test_the_owners_text_to_a_member_stays_the_owners_after_a_leaders(
@@ -485,6 +489,8 @@ async def test_the_owners_phone_asks_a_member_by_name_and_texts_the_answer(
             text_turn(""),
         ],
     )
+    # Before the member's route: the note on the leader's turn quotes its question.
+    provider.route("check in", [text_turn("ok")])
     provider.route(
         "What is the status?",
         [tool_turn("send_msg", {"to": OWNER_HANDLE, "text": "green"}), text_turn("")],
@@ -505,3 +511,10 @@ async def test_the_owners_phone_asks_a_member_by_name_and_texts_the_answer(
         ]
         assert any("green" in str(m) for m in await mail_in(app, OWNER_HANDLE))
         assert await user_texts(app, LEADER) == []
+        # The leader hears of the question at its next turn, though nothing woke it.
+        await app.dispatcher.handle(owner("web", LEADER, "check in"))
+        await ticks.wait(LEADER, 1)
+        assert any(
+            "wrote to web:a: What is the status?" in text
+            for text in await user_texts(app, LEADER)
+        )

@@ -98,6 +98,10 @@ class PeerMessageRow(Base):
     # Set on a message asking to be told once when its recipient next stops; the
     # notice clears it. Nullable so _reconcile_columns adds it.
     tell_on_stop: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # False on a note for a squad leader: read at its next turn, but it starts no
+    # turn and is no unread mail for a wake. None (the default) means wake, as
+    # ever. Nullable so _reconcile_columns adds it.
+    wake: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
 
 class SquadRow(_Stamped, Base):

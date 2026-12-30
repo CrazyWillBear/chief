@@ -177,3 +177,37 @@ async def test_a_batch_of_mail_is_saved_to_each_recipient(store: MessageStore) -
     await store.save_mails([mail("m-2.0"), mail("m-2.1", to="cli:c")])
     assert await unread(store) == ["m-2.0"]
     assert await unread(store, "cli:c") == ["m-2.1"]
+
+
+def note(mail_id: str, to: str = "cli:b") -> PeerMessageRow:
+    return PeerMessageRow(
+        id=mail_id,
+        sender="chief",
+        recipient=to,
+        text=f"body {mail_id}",
+        sender_label="peer",
+        created_at=1.0,
+        wake=False,
+    )
+
+
+async def test_a_note_is_read_by_the_next_turn_but_wakes_nothing(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("cli:b", "cli")
+    await store.save_mail(note("n-1"))
+
+    assert await unread(store) == ["n-1"]
+    assert not await store.owes_wake("cli:b")
+    assert await store.unread_threads() == []
+
+
+async def test_a_note_waits_beside_mail_that_wakes(store: MessageStore) -> None:
+    await store.ensure_session("cli:b", "cli")
+    await store.save_mail(note("n-1"))
+    await store.save_mail(mail("m-1"))
+
+    assert await store.owes_wake("cli:b")
+    await store.append("cli:b", [read("m-1")])
+    assert not await store.owes_wake("cli:b")
+    assert await unread(store) == ["n-1"]

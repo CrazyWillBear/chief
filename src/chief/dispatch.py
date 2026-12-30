@@ -151,6 +151,8 @@ TurnStopped = Callable[[str, str, bool], Awaitable[None]]
 TurnStarted = Callable[[str], Awaitable[None]]
 # Told when a turn completes: its thread and the names of its tool calls.
 TurnRecorded = Callable[[str, tuple[str, ...]], Awaitable[None]]
+# Told when the owner's text is accepted into a thread: its thread and text.
+OwnerSaid = Callable[[str, str], Awaitable[None]]
 
 
 @dataclass(eq=False)
@@ -162,6 +164,7 @@ class _Queued:
     waiting: bool = True  # False once a turn has it: its own, or a running one
     accepted: bool = False  # True once ``send_now`` succeeded, even if handed back
     refusal: str | None = None  # why its thread no longer takes the owner's text
+    command: bool = False  # a skill a slash command rewrote: not the owner's words
 
     def begin(self) -> None:
         """Claim the message for its own turn, unless a running turn took it."""
@@ -226,6 +229,7 @@ class Dispatcher:
         self._on_start: TurnStarted | None = None
         self._on_turn: TurnRecorded | None = None
         self._on_owner: Callable[[str], None] | None = None
+        self._on_owner_said: OwnerSaid | None = None
         self._inflight = inflight
         self._queued: list[_Queued] = []
         # Set by aclose: no new turn starts, and a turn's error is a cancel.
@@ -282,6 +286,17 @@ class Dispatcher:
             note: Called with the thread, for each owner message, injected or not.
         """
         self._on_owner = note
+
+    def set_on_owner_said(self, note: OwnerSaid) -> None:
+        """Attach the hook told when the owner's text is accepted into a thread.
+
+        Called once per owner text that starts a turn or joins a running one; not
+        for a slash command, nor for text that was refused.
+
+        Args:
+            note: Called with the thread and the owner's exact text.
+        """
+        self._on_owner_said = note
 
     def register(self, adapter: Adapter) -> None:
         """Make an adapter reachable for outbound sends on its channel.
@@ -437,6 +452,7 @@ class Dispatcher:
 
         async def consumed() -> None:
             self._inbound(message)
+            await self._owner_said(message)
             await self._publish(message)
 
         def leftover() -> None:
@@ -488,6 +504,7 @@ class Dispatcher:
 
         async def consumed() -> None:
             self._inbound(message)  # its own ``handle`` publishes it
+            await self._owner_said(message, command=queued.command)
 
         def leftover() -> None:
             queued.waiting = True
@@ -792,7 +809,7 @@ class Dispatcher:
         # A skill rewrite swaps in a fresh record, so a replay runs the rewritten
         # turn, not the command again.
         if isinstance(outcome, Message):
-            queued = _Queued(outcome, self.track(outcome))
+            queued = _Queued(outcome, self.track(outcome), command=True)
             ticket.done()
         return queued
 
@@ -914,6 +931,7 @@ class Dispatcher:
             # from this frame once the turn starts, not optimistically at send.
             if not outcome:
                 self._inbound(message)
+                await self._owner_said(message, command=queued.command)
 
         def on_mail(read: dict[str, Any]) -> None:
             frame = {"type": "inbound", "thread": tk, "text": read["content"]}
@@ -1050,6 +1068,17 @@ class Dispatcher:
         except Exception:
             # The turn's own reply still goes out; only what its leader hears is lost.
             logger.exception("could not report that %s stopped", thread_key)
+
+    async def _owner_said(self, message: Message, command: bool = False) -> None:
+        if self._on_owner_said is None or message.sender != OWNER or command:
+            return
+        try:
+            await self._on_owner_said(message.thread_key, message.text)
+        except Exception:
+            # The owner's text is already in the turn; only its leader's note is lost.
+            logger.exception(
+                "could not note the owner's text to %s", message.thread_key
+            )
 
     def _owner_typed(self, thread_key: str) -> None:
         if self._on_owner is not None:

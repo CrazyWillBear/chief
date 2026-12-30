@@ -20,6 +20,11 @@ CARD_WARNING = (
 )
 
 
+def cut_text(text: str, limit: int) -> str:
+    """Shorten text to its first ``limit`` characters, marked with an ellipsis."""
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 class SquadError(ValueError):
     """A squad change was refused; the message is for whoever asked."""
 

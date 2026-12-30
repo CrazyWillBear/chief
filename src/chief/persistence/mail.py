@@ -50,6 +50,10 @@ def _unread_by(thread_key: str) -> tuple[ColumnElement[bool], ColumnElement[bool
     )
 
 
+# A note (``wake = false``) is read at its recipient's next turn, never a wake.
+_WAKES = PeerMessageRow.wake.is_not(False)
+
+
 async def mark_read(db: AsyncSession, thread_key: str, ids: Sequence[str]) -> None:
     """Mark mail and posts as in a thread's transcript; the caller commits.
 
@@ -195,7 +199,7 @@ class MailStore(SessionSettings):
             thread_key: The receiving thread's key.
         """
         async with self._factory() as db:
-            mail = select(PeerMessageRow.id).where(*_unread_by(thread_key))
+            mail = select(PeerMessageRow.id).where(*_unread_by(thread_key), _WAKES)
             if await db.scalar(mail.limit(1)) is not None:
                 return True
             mine = woken().where(SquadReaderRow.thread_key == thread_key)
@@ -326,7 +330,7 @@ class MailStore(SessionSettings):
         """
         async with self._factory() as db:
             unread = select(PeerMessageRow.recipient).where(
-                PeerMessageRow.delivered_at.is_(None)
+                PeerMessageRow.delivered_at.is_(None), _WAKES
             )
             rows = await db.execute(
                 select(SessionRow.thread_key, SessionRow.channel).where(

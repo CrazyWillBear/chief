@@ -322,7 +322,12 @@ def build_squads(
         # After the notice, whose turn may leave nothing to remind the leader of.
         await stall.turn_ended(thread_key)
 
+    async def owner_said(thread_key: str, text: str) -> None:
+        if note := await service.owner_note(thread_key, text):
+            await router.leave_note(note)
+
     core.dispatcher.set_on_stop(on_stop)
+    core.dispatcher.set_on_owner_said(owner_said)
     core.dispatcher.set_on_start(statuses.turn_started)
     command = SquadCommand(service, carded_less, board, stops, tasks)
     cleanup = FinishedCleanup(squads.finished, core.manager, tidy)

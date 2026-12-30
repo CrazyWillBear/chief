@@ -66,13 +66,17 @@ def addressing_of(recipients: Recipients, blind: bool = False) -> str:
     return ", " + ", ".join(parts)
 
 
-def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
+def mail_row(
+    message: PeerMessage, rendered: str, label: str, *, note: bool = False
+) -> PeerMessageRow:
     """Build the stored row for a message, unread until its receiver reads it.
 
     Args:
         message: The message; its ``to`` is the receiving thread.
         rendered: The enveloped text the receiver reads.
         label: Who the receiver's transcript says it is from.
+        note: A note for a leader: read at its next turn, but it starts no turn
+            and is not unread for a wake.
 
     Returns:
         A new, unsaved ``peer_messages`` row.
@@ -87,6 +91,7 @@ def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
         created_at=time.time(),
         squad_key=message.squad_key,
         tell_on_stop=message.tell_on_stop or None,
+        wake=False if note else None,
     )
 
 
