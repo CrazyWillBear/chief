@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.store import MessageStore
+from chief.provider.images import SENT_AT_KEY
+from chief.web.view import has_news
 
 
 def _said(words: str) -> dict[str, object]:
@@ -131,3 +133,26 @@ async def test_racing_moves_never_take_the_mark_back(store: MessageStore) -> Non
     # Moves that land concurrently, in any order: the mark must end at the newest.
     await asyncio.gather(*(store.set_read_to("web:a", base + i) for i in range(20)))
     assert await store.set_read_to("web:a", base + 19) is False
+
+
+async def test_a_text_is_news_until_the_mark_reaches_its_send(
+    store: MessageStore,
+) -> None:
+    """Its result alone may be newer than the mark, and is stored after the send."""
+    await store.ensure_session("web:a", "web")
+    sent = time.time() - 60
+    result = {"role": "tool", "tool_call_id": "t1", "content": "ok"}
+    await store.append("web:a", [{**result, SENT_AT_KEY: sent}])
+    await store.set_read_to("web:a", sent - 1)
+    assert has_news((await store.unseen())["web:a"])
+    await store.set_read_to("web:a", sent)
+    assert await store.unseen() == {}
+
+
+async def test_a_lone_result_that_names_no_send_is_not_news(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("web:a", "web")
+    result = {"role": "tool", "tool_call_id": "t1", "content": "ok"}
+    await store.append("web:a", [result])
+    assert not has_news((await store.unseen())["web:a"])

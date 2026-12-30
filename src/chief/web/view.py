@@ -10,6 +10,7 @@ from chief.provider.images import (
     GROUP_KEY,
     HOOK_KEY,
     MAIL_ID_KEY,
+    SENT_AT_KEY,
     SYNTHETIC_KEY,
     UNSENT_KEY,
 )
@@ -105,14 +106,17 @@ def has_news(messages: list[dict[str, Any]]) -> bool:
     That is a chief reply, a notice chief wrote, or a text_owner call that reached the
     phone. Owner text, mail from other sessions, tool calls, a failed text, text that
     went nowhere (``unsent``), the placeholder for a turn that answered nothing and
-    squad group context do not count.
+    squad group context do not count. The result of a sent text counts without its
+    call, which may be older than the mark.
 
     Args:
         messages: A chat's unseen wire messages, oldest first.
 
     Returns:
-        True when one of them renders as chief text the owner was sent.
+        True when one of them is a chief text the owner was sent.
     """
+    if any(SENT_AT_KEY in message for message in messages):
+        return True
     # ponytail: renders the whole unseen tail on every /sessions; fine while unread
     # tails stay short, cache per thread if they grow.
     return any(

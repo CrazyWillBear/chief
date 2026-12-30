@@ -179,11 +179,14 @@ A chat's read mark lives on the server: `sessions.read_to` is how far the owner 
 it, and it only moves forward (`MessageStore.set_read_to`). Messages after it are unseen.
 `GET /sessions` sets `unread` on a row only when `has_news` (`web/view.py`) finds a chief
 text the owner was sent among them: a reply, a notice chief wrote, or a `text_owner` text
-that reached the phone. The owner's own text, mail from other sessions, tool calls, squad
-group context, a failed text, text that went nowhere (`unsent`) and the `(no reply)`
-placeholder of a turn that answered nothing are not news. A new chat starts at the epoch,
-so its first message counts; a chat that predates the mark is marked read at boot
-(`start_read_marks`).
+that reached the phone. A `text_owner` text counts from when its send began, kept with
+the stored result (`SENT_AT_KEY`, never sent to a model), not from when chief called the
+tool: a call can wait on a card while the owner reads on. A result stored before chief
+kept that time counts by its call. The owner's own text, mail from other sessions, tool
+calls, squad group context, a failed or unconfirmed text, text that went nowhere
+(`unsent`) and the `(no reply)` placeholder of a turn that answered nothing are not news.
+A new chat starts at the epoch, so its first message counts; a chat that predates the
+mark is marked read at boot (`start_read_marks`).
 
 The owner reads a chat when it is open in a visible tab with no squad page over it:
 on opening it, when news arrives in it, and when its tab comes back into view with news

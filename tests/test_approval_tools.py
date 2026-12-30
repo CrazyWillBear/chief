@@ -13,7 +13,7 @@ from chief.approvals import ApprovalBroker, Card, Settled
 from chief.gate_held import held_still_pending
 from chief.gate_outcomes import Outcome, card_still_pending
 from chief.provider.base import ToolCall
-from chief.provider.images import SYNTHETIC_KEY
+from chief.provider.images import SENT_AT_KEY, SYNTHETIC_KEY
 from chief.subagents import SubagentScope
 from chief.tools import ToolContext, ToolRegistry
 
@@ -123,6 +123,13 @@ def test_outcome_pair_is_a_synthetic_call_and_its_result() -> None:
         outcome_pair(3, Outcome("approved", "x"))[0]["tool_calls"][0]["id"]
         != (call["id"])
     )
+
+
+def test_outcome_pair_says_when_an_approved_text_was_sent() -> None:
+    _, sent = outcome_pair(3, Outcome("approved", "x", sent_at=12.5))
+    _, other = outcome_pair(4, Outcome("approved", "x"))
+    assert sent[SENT_AT_KEY] == 12.5
+    assert SENT_AT_KEY not in other
 
 
 async def test_a_card_shown_elsewhere_still_belongs_to_its_own_thread() -> None:

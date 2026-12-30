@@ -23,8 +23,10 @@ from chief.provider.base import (
     ToolCall,
     ToolSpec,
     Usage,
+    for_model,
 )
-from chief.tools import Tool, ToolContext, ToolRegistry
+from chief.provider.images import SENT_AT_KEY
+from chief.tools import SentText, Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, text_turn, tool_turn
 
 ECHO_SPEC = ToolSpec(
@@ -642,3 +644,38 @@ async def test_a_tool_call_being_written_is_progress_not_output() -> None:
     assert result.text == "done"
     assert len(beats) == 2
     assert sink.chunks == []
+
+
+async def test_a_sent_texts_time_outlives_a_screen_unseen_by_the_model() -> None:
+    async def echo(text: str) -> str:
+        return SentText(text, 12.5) if text == "sent" else text
+
+    async def screen(call: ToolCall, result: str) -> str:
+        return f"screened {result}"
+
+    registry = ToolRegistry()
+    registry.register(Tool(spec=ECHO_SPEC, handler=echo))
+    committed: list[dict[str, Any]] = []
+
+    async def commit(message: dict[str, Any]) -> None:
+        committed.append(message)
+
+    calls = (
+        ToolCall(id="c1", name="echo", arguments={"text": "sent"}),
+        ToolCall(id="c2", name="echo", arguments={"text": "other"}),
+    )
+    await run_turn(
+        provider=FakeProvider(
+            [[Completion(text="", tool_calls=calls)], text_turn("k")]
+        ),
+        model="test-model",
+        messages=[{"role": "user", "content": "go"}],
+        tools=registry,
+        on_delta=DeltaSink(),
+        post_tool=screen,
+        on_commit=commit,
+    )
+    sent, other = [m for m in committed if m["role"] == "tool"]
+    assert (sent["content"], sent[SENT_AT_KEY]) == ("screened sent", 12.5)
+    assert SENT_AT_KEY not in other
+    assert SENT_AT_KEY not in for_model([sent])[0]

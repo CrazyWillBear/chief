@@ -21,7 +21,14 @@ from chief.bus import Event
 from chief.home import code_dir
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.state_dir import state_dir
-from chief.provider.base import Completion, ProviderError, ProviderEvent, Usage
+from chief.provider.base import (
+    Completion,
+    ProviderError,
+    ProviderEvent,
+    ToolCall,
+    Usage,
+)
+from chief.provider.images import SENT_AT_KEY
 from chief.restart.inflight import InflightLog
 from chief.restart.resume import resume_interrupted, resume_plan
 from chief.subagents import tool_filter
@@ -241,6 +248,32 @@ async def test_the_final_text_sent_nowhere_is_not_news_once_the_texts_are_read(
         # The closing text was stored after that send and never reached the phone.
         assert unseen[-1]["content"] == "told them"
         assert not has_news(unseen)
+
+
+async def test_a_text_sent_after_the_owner_read_the_chat_is_news(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = (
+        ToolCall("r1", "read_file", {"path": "README.md"}),
+        ToolCall("t1", TEXT_OWNER, {"text": "done"}),
+    )
+    provider = FakeProvider([[Completion(text="", tool_calls=calls)], text_turn("ok")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        store = app.store
+        append = store.append
+
+        async def read_between(thread: str, messages: list[dict[str, Any]]) -> None:
+            await append(thread, messages)
+            if messages[0].get("tool_call_id") == "r1":
+                await store.set_read_to(thread, time.time())
+
+        monkeypatch.setattr(store, "append", read_between)
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
+        assert has_news((await store.unseen())[OWNER_HANDLE])
+        [sent] = [m for m in await store.load(OWNER_HANDLE) if SENT_AT_KEY in m]
+        # The owner's phone read the text: its own time there is after this one.
+        await store.set_read_to(OWNER_HANDLE, sent[SENT_AT_KEY])
+        assert not has_news((await store.unseen())[OWNER_HANDLE])
 
 
 async def on_schedule(app: App) -> None:
