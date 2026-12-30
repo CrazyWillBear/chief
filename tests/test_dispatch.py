@@ -445,6 +445,19 @@ async def test_tapped_client_sees_another_channels_command_answer(
     ]
 
 
+async def test_an_owner_command_in_a_chat_counts_as_the_owner_typing_there(
+    store: MessageStore,
+) -> None:
+    dispatcher = Dispatcher(make_manager(FakeProvider([]), store), hub=ObserverHub())
+    dispatcher.set_commands(_StubCommands())
+    dispatcher.register(RecordingAdapter())
+    await store.ensure_session("cli:t", "cli")
+    await store.set_made_by("cli:t", "cli:agent")
+    assert await store.made_unasked("cli:t", "cli:agent")
+    await dispatcher.handle(owner_message("/help"))
+    assert not await store.made_unasked("cli:t", "cli:agent")
+
+
 class _WebAdapter(RecordingAdapter):
     name = "web"
 

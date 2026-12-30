@@ -125,7 +125,7 @@ async def test_limits_the_agent_has_too_get_no_card(store: MessageStore) -> None
     assert await rule(session_call("delete", "web:mine"), AGENT) is None
 
 
-async def test_owner_held_tools_and_auto_off_the_agent_lacks_are_carded(
+async def test_owner_held_tools_the_agent_lacks_are_carded(
     store: MessageStore,
 ) -> None:
     manager = make_manager(store)
@@ -133,10 +133,30 @@ async def test_owner_held_tools_and_auto_off_the_agent_lacks_are_carded(
     await made_by_agent(store, manager, "web:held")
     write_settings("web:held", "tools:\n  off:\n    shell: owner\n")
     await made_by_agent(store, manager, "web:quiet")
-    write_settings("web:quiet", "auto: false\n")
-    for thread in ("web:held", "web:quiet"):
+    for thread in ("web:held",):
         wipe = session_call("delete", thread)
         assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+
+
+async def test_auto_mode_off_gets_no_card_when_the_agent_made_it_unasked(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:temp")
+    write_settings("web:temp", "auto: false\n")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:temp"), AGENT) is None
+
+
+async def test_the_owner_commanding_a_chat_makes_its_delete_a_card(
+    store: MessageStore,
+) -> None:
+    manager = make_manager(store)
+    await made_by_agent(store, manager, "web:temp")
+    write_settings("web:temp", "auto: false\n")
+    await manager.mark_owner_typed("web:temp")
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    assert await rule(session_call("delete", "web:temp"), AGENT) == WipeCard(WIPE_RULE)
 
 
 async def test_a_session_whose_limits_cannot_be_read_is_carded(

@@ -348,6 +348,10 @@ class SessionManager:
         """Record which agent thread created a session."""
         await self._store.set_made_by(thread_key, creator)
 
+    async def mark_owner_typed(self, thread_key: str) -> None:
+        """Record that the owner typed in a session."""
+        await self._store.mark_owner_typed(thread_key)
+
     async def made_by(self, thread_key: str) -> str | None:
         """Return the agent thread that created a session, or None."""
         return await self._store.made_by(thread_key)

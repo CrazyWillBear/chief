@@ -23,8 +23,8 @@ EVERY_RUN_RULE = "fresh_schedule"
 SCHEDULE_TOOL = "schedule"  # the name cron registers its tool under
 EVERY_RUN_REASON = "the chat is cleared before every run of this schedule"
 LIMITS_REASON = (
-    "a chat the agent makes again would lack its limits: ask rules, tools the "
-    "owner took, or auto mode off"
+    "a chat the agent makes again would lack its limits: ask rules or tools the "
+    "owner took"
 )
 
 IsFresh = Callable[[Any], Awaitable[bool]]
@@ -37,16 +37,17 @@ def _owner_held(off: dict[str, str]) -> set[str]:
 def _loses_limits(files: SessionFiles, caller: str, target: str) -> bool:
     """Say whether a chat ``caller`` makes again would lack ``target``'s limits.
 
-    A chat made by ``caller`` copies ``caller``'s limits, so only those ``caller``
-    lacks count. A file that cannot be read counts as holding limits.
+    A chat made by ``caller`` copies ``caller``'s ask rules and owner-held tools, so
+    only those ``caller`` lacks count. Auto mode is left out: the package that
+    copies a maker's pin sets it on the new chat. A file that cannot be read
+    counts as holding limits.
     """
     if files.unusable(target) is not None:
         return True
     tools = ToolSets(files)
     ask_lost = set(files.rules(target, "ask")) - set(files.rules(caller, "ask"))
     owner_lost = _owner_held(tools.off(target)) - _owner_held(tools.off(caller))
-    auto_lost = files.auto(target) is False and files.auto(caller) is not False
-    return bool(ask_lost or owner_lost or auto_lost)
+    return bool(ask_lost or owner_lost)
 
 
 async def _wipe_card(

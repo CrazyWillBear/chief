@@ -375,9 +375,8 @@ chat, can be given back by a session that can. The target is told once, in one n
 A session made by `session create` or by a squad copies its maker's `ask` rules and
 `tools` block (`limits_of`, `set_limits`): a maker whose file cannot be read makes no
 session, and a copy that cannot be saved is an error, though the session is kept without
-those limits. A `session` delete of a chat that has `ask` rules, owner-held tools or auto
-mode off, which its maker's own chats would not copy, is carded (`agent/wipe_card.py`);
-a clear is not.
+those limits. A `session` delete of a chat that has `ask` rules or owner-held tools, which
+a chat its maker makes again would lack, is carded (`agent/wipe_card.py`); a clear is not.
 `OfferScope` (`tools/registry.py`)
 asks `ToolSets.admits` at each call, so a change applies to the next model call.
 

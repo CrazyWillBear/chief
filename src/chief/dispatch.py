@@ -575,10 +575,11 @@ class Dispatcher:
                 iMessage FIFO, at enqueue); otherwise it is recorded here.
         """
         ticket = ticket or self.track(message)
-        if message.sender == OWNER:
-            self._owner_typed(message.thread_key)
         async with RestartAfter(self._restart if fire_restart else None):
             try:
+                if message.sender == OWNER:
+                    self._owner_typed(message.thread_key)
+                    await self._manager.mark_owner_typed(message.thread_key)
                 await self._route(message, ticket)
             except Exception:
                 if not self._stopping:
