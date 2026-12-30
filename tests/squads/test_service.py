@@ -651,6 +651,8 @@ async def test_only_a_member_is_told_when_and_how_to_report(
         assert ("Progress goes in a note on your task" in block) == member
         assert ("Report each result once" in block) == member
     assert "its completion note is the report" in blocks["a"]
+    # A member without squad_task, such as a chat with others, reports by send_msg.
+    assert "without squad_task, send one send_msg instead" in blocks["a"]
     assert "one send_msg" in blocks["a"] and "finish" not in blocks["a"]
     # A temporary one that also sent its result would wake the leader twice.
     assert "your finish is the report" in blocks["job"]
