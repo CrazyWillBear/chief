@@ -830,14 +830,12 @@ def test_an_unreadable_settings_file_locks_tools(tmp_path: Path) -> None:
     assert problem is not None and "locked to reporting tools" in problem
 
 
-def test_a_holder_named_owner_is_refused(tmp_path: Path) -> None:
-    # 'owner' is the sender label for the owner; it may not hold a tool.
+def test_the_owner_can_hold_a_tool_it_switched_off(tmp_path: Path) -> None:
     files = SessionFiles(tmp_path)
-    with pytest.raises(ValueError, match="owner"):
-        files.set_tools_off("cli:t", {"shell": "owner"})
-    assert files.tools("cli:t") is None
+    files.set_tools_off("cli:t", {"shell": "owner"})
+    assert files.tools("cli:t") == {"off": {"shell": "owner"}}
 
 
-def test_a_file_naming_owner_as_a_holder_locks_tools(tmp_path: Path) -> None:
+def test_a_file_naming_owner_as_a_holder_keeps_its_tools(tmp_path: Path) -> None:
     _write_settings(tmp_path, "tools: {off: {shell: owner}}\n")
-    assert SessionFiles(tmp_path).tools("cli:t") is LOCKED_TOOLS
+    assert SessionFiles(tmp_path).tools("cli:t") == {"off": {"shell": "owner"}}

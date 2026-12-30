@@ -62,7 +62,8 @@ RULE_LISTS = frozenset({"allow", "ask"})
 # Keys written only through their own method (add_rule, set_auto, set_tools_off),
 # which check what they write; set() refuses them.
 OWN_WRITER_KEYS = frozenset({*RULE_LISTS, "auto", "tools"})
-# The sender label for the owner; a tool holder may not be named this.
+# The holder of a tool the owner switched off in the settings panel; no session
+# may give it back, and no session may be named this (see session action=tools).
 OWNER_HOLDER = "owner"
 _LOCKED_NOTE = "'tools' is locked to reporting tools until the file is fixed"
 # A line that starts a tools block; checked on the raw text, which may not parse.
@@ -283,8 +284,6 @@ class SessionFiles:
         current = self.tools(thread_key)
         if current is LOCKED_TOOLS:
             raise ValueError("this chat's 'tools' setting is invalid; fix it first")
-        if OWNER_HOLDER in off.values():
-            raise ValueError(f"{OWNER_HOLDER!r} is not a session; it can't take a tool")
         block = dict(current or {})
         if off:
             block["off"] = dict(off)
@@ -621,9 +620,7 @@ def _valid_tools(value: object) -> TypeGuard[dict[str, object]]:
     on, off = value.get("on", []), value.get("off", {})
     if not isinstance(on, list) or not all(_text(name) for name in on):
         return False
-    return isinstance(off, dict) and all(
-        _text(k) and _text(v) and v != OWNER_HOLDER for k, v in off.items()
-    )
+    return isinstance(off, dict) and all(_text(k) and _text(v) for k, v in off.items())
 
 
 def _text(value: object) -> bool:

@@ -19,7 +19,7 @@ from chief.audit import AuditLog
 from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
-from chief.persistence.session_files import tidy_key
+from chief.persistence.session_files import OWNER_HOLDER, tidy_key
 from chief.policy import StreamPolicy, owner_audience
 from chief.provider.model_names import UnknownModelError
 from chief.tools import Tool, ToolContext, ToolRegistry
@@ -244,6 +244,8 @@ def register_session_tools(
     ) -> str:
         if not thread_key:
             return "error: tools needs thread_key"
+        if context.thread_key == OWNER_HOLDER:
+            return "error: 'owner' is the owner's name; no session can act as it"
         if thread_key == context.thread_key:
             return "error: a session can't change its own tools"
         if await manager.channel(thread_key) is None:

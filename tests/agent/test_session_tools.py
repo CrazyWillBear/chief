@@ -814,6 +814,35 @@ async def test_a_leader_takes_a_tool_off_its_member_until_given_back(
     assert ToolSets(manager.files).off("cli:member") == {}
 
 
+async def test_a_tool_the_owner_switched_off_stays_off_to_the_leader(
+    engine: AsyncEngine, store: MessageStore, tmp_path: Path
+) -> None:
+    registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:self"}))
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    ToolSets(manager.files).set_off("cli:member", {"shell": "owner"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", give_back=["shell"]), context=CTX
+    )
+    assert "not yours to give back" in result
+    assert ToolSets(manager.files).off("cli:member") == {"shell": "owner"}
+
+
+async def test_a_session_named_owner_cannot_change_tools(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    await manager.set_made_by("cli:member", "owner")
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["shell"]),
+        context=ToolContext(thread_key="owner", channel="cli"),
+    )
+    assert "no session can act as it" in result
+    assert ToolSets(manager.files).off("cli:member") == {}
+
+
 async def test_a_session_that_made_a_thread_may_take_a_tool_from_it(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
