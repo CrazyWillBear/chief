@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import TypedDict
 
@@ -180,10 +181,8 @@ def _wait_until(condition: Callable[[], bool], timeout: float = 30) -> None:
 
 
 def _kill_quietly(pid: int) -> None:
-    try:
+    with suppress(ProcessLookupError):
         os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
 
 
 def test_every_test_file_runs_in_exactly_one_group(tmp_path: Path) -> None:
