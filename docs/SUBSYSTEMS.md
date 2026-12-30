@@ -188,9 +188,12 @@ calls, squad group context, a failed or unconfirmed text, text that went nowhere
 A new chat starts at the epoch, so its first message counts; a chat that predates the
 mark is marked read at boot (`start_read_marks`).
 
-The owner reads a chat when it is open in a visible tab with no squad page over it: on
-opening it, on leaving it for another chat, when news arrives in it, and when its tab
-comes back into view with news waiting. Each read posts `POST /read` at server time, so
+The owner reads a chat when it is open in a visible tab with no squad page over it: once
+its history shows after opening it, on clicking it again, on leaving it for another chat,
+when news arrives in it, and when its tab comes back into view with news waiting. None of
+these counts while the page is behind (`isCurrent` in `main.js`: its stream is down or
+silent, or its history is loading or failed to load); the next history load that works
+marks the chat read instead. Each read posts `POST /read` at server time, so
 the mark is the same whichever tab sent it. When the mark of an unread chat moves, a
 `read` frame goes out, and every open tab refetches `GET /sessions` and takes its
 `unread`. On the phone, iMessage moves the mark two ways (see [LIFECYCLE](LIFECYCLE.md),
