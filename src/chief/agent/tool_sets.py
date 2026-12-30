@@ -7,7 +7,7 @@ and ``off`` takes names away, each marked with the session that took it. An
 unknown list, or one with no ``allow``, offers only the reporting tools. A chat
 with other people (anyone but the owner) takes ``texting`` when it names no list, is
 offered nothing for an unknown list, and keeps ``send_msg``. Only the owner picks a
-chat's list, so a list may offer it anything; ``STEERABLE`` says what the panel
+chat's list, so a list may offer it anything; ``steer_words`` says what the panel
 warns about. A bad block offers only the reporting tools. The block is read live,
 so an edit applies to the next model call.
 """
@@ -30,9 +30,11 @@ SEND_MSG = "send_msg"
 # peer. Taking one away would leave a session unable to report.
 REPORTING_TOOLS = frozenset({FINISH, SQUAD_TASK, GROUP_CHAT, SEND_MSG})
 
-# What a list may offer that lets the people in a chat steer the owner's machine,
-# chats or squads, in the words the panel warns with. texting offers none of these.
-STEERABLE = {
+# Every tool but these lets the people in a chat steer the owner's machine, chats or
+# squads, so the panel warns about it: an MCP tool or one added later too.
+_NOT_STEERABLE = frozenset({REPLY, SEND_MSG})
+# What the panel warns with, for the tools with words of their own.
+_STEERS = {
     "shell": "terminal commands, which reach past this chat",
     "write_file": "writing files in its own folder",
     "edit_file": "writing files in its own folder",
@@ -43,10 +45,20 @@ STEERABLE = {
     SQUAD_TASK: "squad reports",
     GROUP_CHAT: "group chats",
 }
+STEERS_OTHER = "running actions on this machine or in your chats"
 
 # The built-in lists. config's tool_profiles may redefine texting, and must then
 # give it an allow (config/coerce_profiles.py).
 BUILT_IN_LISTS = {TEXTING: ToolProfile(allow=(REPLY,))}
+
+
+def steer_words(tool: str) -> str | None:
+    """Say what a tool lets a chat's people steer, None for one that is safe.
+
+    Args:
+        tool: The tool's name.
+    """
+    return None if tool in _NOT_STEERABLE else _STEERS.get(tool, STEERS_OTHER)
 
 
 class ToolSets:
@@ -100,8 +112,13 @@ class ToolSets:
         profiles = self._profiles(names)
         if profiles is None:
             return []
-        words = (w for tool, w in STEERABLE.items() if _admitted(tool, profiles))
-        return list(dict.fromkeys(words))
+        exact = next((p.allow for p in profiles if not _has_glob(p.allow)), None)
+        tools = _STEERS if exact is None else exact
+        words = [steer_words(tool) for tool in tools if _admitted(tool, profiles)]
+        if exact is None:
+            # A pattern also offers tools that are not registered yet.
+            words.append(STEERS_OTHER)
+        return list(dict.fromkeys(filter(None, words)))
 
     def chosen(self, thread_key: str, *, other_people: bool) -> list[str] | None:
         """Return the list names a session is offered from, None for every tool.
@@ -176,6 +193,11 @@ class ToolSets:
         found = [self._lists.get(name) for name in names]
         usable = [p for p in found if p is not None and p.allow]
         return usable if len(usable) == len(names) and usable else None
+
+
+def _has_glob(patterns: tuple[str, ...]) -> bool:
+    """Whether any pattern is more than one tool's name."""
+    return any(char in pattern for pattern in patterns for char in "*?[")
 
 
 def _admitted(name: str, profiles: list[ToolProfile]) -> bool:

@@ -219,7 +219,9 @@ async def test_a_chat_with_other_people_is_offered_texting_and_nothing_else(
     assert _rows(body)["shell"]["warn"] == [
         "terminal commands, which reach past this chat"
     ]
-    assert "warn" not in _rows(body)[MCP_TOOL]
+    assert _rows(body)[MCP_TOOL]["warn"] == [
+        "running actions on this machine or in your chats"
+    ]
 
     turned_on = await parts[0].post(
         "/settings/tool", json={"thread": STRANGER, "tool": "shell", "state": "on"}

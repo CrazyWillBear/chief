@@ -608,8 +608,11 @@ A chat whose audience is not the owner has no owner-only floor on its tools. Its
 list is the chat's `tools` block: `set` names a list (`texting` unless the owner
 names another), `on` adds tools to it and `off` removes them. `texting` is `reply`
 only, and `send_msg` stays on. A list may give such a chat any tool, so the panel asks
-once before it saves a list or a tool that could let the other people steer it
-(`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`).
+once before it saves a list or a tool that could let the other people steer it. That is
+every tool but `reply` and `send_msg`, MCP tools and ones added later included: a
+`schedule` or `monitor` can wake another of the owner's chats. A few have words of their
+own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`);
+the rest share one general warning, as does any list with a pattern (`mcp_*`) in it.
 
 The file tools are held to the chat's own folder, and refuse a symlinked folder or
 `Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,

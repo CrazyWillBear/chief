@@ -21,8 +21,8 @@ from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import (
     REPORTING_TOOLS,
     SEND_MSG,
-    STEERABLE,
     ToolSets,
+    steer_words,
 )
 from chief.mcpclient.manager import mcp_offered
 from chief.persistence.session_files import LOCKED_TOOLS, RULE_LISTS
@@ -149,8 +149,8 @@ def build_settings_routes(
                     "note": _note(fixed, offered),
                 }
             )
-            if other_people and name in STEERABLE:
-                out[-1]["warn"] = [STEERABLE[name]]
+            if other_people and (words := steer_words(name)):
+                out[-1]["warn"] = [words]
         return out
 
     async def get_settings(request: Request) -> Response:

@@ -2,7 +2,14 @@
 
 from pathlib import Path
 
-from chief.agent.tool_sets import REPORTING_TOOLS, ToolSets
+import pytest
+
+from chief.agent.tool_sets import (
+    REPORTING_TOOLS,
+    STEERS_OTHER,
+    ToolSets,
+    steer_words,
+)
 from chief.config.schema import ToolProfile
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
 
@@ -152,11 +159,41 @@ def test_a_choice_of_lists_is_described_by_what_its_people_could_steer(
 ) -> None:
     sets = _sets(tmp_path)
     assert sets.steerable(["texting"]) == []
-    assert sets.steerable(["research"]) == []
+    assert sets.steerable(["research"]) == [STEERS_OTHER]
     words = sets.steerable(["all-but-shell"])
     assert "writing files in its own folder" in words
+    assert STEERS_OTHER in words
     assert not any("terminal" in word for word in words)
     assert len(words) == len(set(words))
+
+
+@pytest.mark.parametrize(
+    "tool",
+    ["schedule", "monitor", "restart", "mcp_mail_send", "a_tool_added_later"],
+)
+def test_every_tool_but_reply_and_send_msg_warns(tmp_path: Path, tool: str) -> None:
+    assert steer_words(tool) == STEERS_OTHER
+    lists = {"one": ToolProfile(allow=(tool, "reply", "send_msg"))}
+    sets = ToolSets(SessionFiles(tmp_path), lists)
+    assert sets.steerable(["one"]) == [STEERS_OTHER]
+
+
+def test_reply_and_send_msg_never_warn(tmp_path: Path) -> None:
+    assert steer_words("reply") is None
+    assert steer_words("send_msg") is None
+    lists = {"two": ToolProfile(allow=("reply", "send_msg"))}
+    assert ToolSets(SessionFiles(tmp_path), lists).steerable(["two"]) == []
+
+
+def test_a_pattern_warns_for_tools_not_registered_yet(tmp_path: Path) -> None:
+    lists = {
+        "servers": ToolProfile(allow=("mcp_*",)),
+        "denied": ToolProfile(allow=("schedule", "reply"), deny=("sched*",)),
+    }
+    sets = ToolSets(SessionFiles(tmp_path), lists)
+    assert sets.steerable(["servers"]) == [STEERS_OTHER]
+    assert sets.steerable(["denied"]) == []
+    assert sets.steerable(["servers", "texting"]) == []
 
 
 def test_a_chat_with_other_people_takes_its_list_by_name(tmp_path: Path) -> None:
