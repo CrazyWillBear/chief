@@ -15,6 +15,7 @@ from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.state_dir import database_file
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
+from chief.tools.shell.service import ShellKey
 from tests.boot.test_app import make_config
 from tests.fakes import FakeProvider
 
@@ -26,9 +27,9 @@ os.write(int(os.environ["CHIEF_LINE"]), b'{"query": "chats", "id": "gone"}\\n')
 """
 
 
-async def run(app: App, thread: str, *args: str) -> dict[str, Any]:
+async def run(app: App, shell: str | ShellKey, *args: str) -> dict[str, Any]:
     command = shlex.join([sys.executable, str(SCRIPT), *args])
-    return await app.shell_service.run(thread, command, timeout=15)
+    return await app.shell_service.run(shell, command, timeout=15)
 
 
 async def test_each_chats_shell_reads_what_its_permissions_say(
@@ -67,12 +68,12 @@ async def test_each_chats_shell_reads_what_its_permissions_say(
         assert refused["exit_code"] != 0 and "only its own" in refused["stderr"]
         read = await run(app, PERSON, "read")
         assert f"plan of {PERSON}" in read["stdout"]
-        shared = await run(app, "default", "chats")
-        assert "a subagent can't" in shared["stderr"]
-        subagent = await run(app, f"subagents of {PERSON}", "chats", "--json")
+        nobody = await run(app, ShellKey(None), "chats")
+        assert "belongs to no chat" in nobody["stderr"]
+        subagent = await run(app, ShellKey(PERSON, subagents=True), "chats", "--json")
         chats = json.loads(subagent["stdout"])["chats"]
         assert [chat["chat"] for chat in chats] == [PERSON]
-        scheduled = await run(app, "cron:1", "chats")
+        scheduled = await run(app, ShellKey("web:gone", schedule=1), "chats")
         assert "only a chat's own shell" in scheduled["stderr"]
         database = database_file(config.db_path)
         assert database.exists()
@@ -103,7 +104,7 @@ async def test_only_a_chat_that_reads_all_sees_the_files_that_quote_others(
     store = MessageStore(make_session_factory(app.engine))
     quoted = [*files, messages / "chat.db-wal", home / ".git/HEAD"]
 
-    async def readable(key: str) -> list[Path]:
+    async def readable(key: str | ShellKey) -> list[Path]:
         shell = app.shell_service
         ran = {p: await shell.run(key, f"cat {shlex.quote(str(p))}") for p in quoted}
         return [path for path, result in ran.items() if result["stdout"]]
@@ -120,15 +121,28 @@ async def test_only_a_chat_that_reads_all_sees_the_files_that_quote_others(
         await store.ensure_session(OWNER, "web")
         await store.ensure_session("web:own", "web")
         await store.ensure_session(PERSON, "imessage")
+        named = f"subagents of {OWNER}"
+        await store.ensure_session(named, "web")
+        for thread in ("web:own", named):
+            path = session_dir(thread) / SETTINGS_FILE
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("permissions: {chats: own}\n")
         path = session_dir("web:own") / SETTINGS_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("permissions: {chats: own}\n")
         assert await readable(OWNER) == quoted
         assert await opened(OWNER) == quoted
-        for key in ("web:own", PERSON, "default", "cron:1", f"subagents of {PERSON}"):
+        own = ("web:own", PERSON)
+        narrow: list[str | ShellKey] = [*own, ShellKey(None)]
+        narrow += [ShellKey(thread, subagents=True) for thread in own]
+        narrow += [ShellKey(thread, schedule=1) for thread in (*own, "web:gone")]
+        # Reproduced once: a chat an agent named like the owner's shells.
+        narrow.append(f"subagents of {OWNER}")
+        for key in narrow:
             assert await readable(key) == [], key
         assert await opened("web:own") == []
-        assert await readable(f"subagents of {OWNER}") == quoted
+        for key in (ShellKey(OWNER, subagents=True), ShellKey(OWNER, schedule=1)):
+            assert await readable(key) == quoted
         # A run with a network keeps the same walls.
         ran = await app.shell_service.run(
             "web:own", f"cat {quoted[0]}", network_cwd=str(home)

@@ -145,8 +145,8 @@ def private_paths(config: Config, root: Path) -> tuple[Path, ...]:
 
     Returns:
         The instance's git history, whose older commits quote messages; the audit
-        log, with every call's arguments; chief's own log, with those of failed
-        calls; the owner's photos; and on a Mac, Messages' own files.
+        log, with every call's arguments; chief's own log (or the journal), with
+        those of failed calls; the owner's photos; and on a Mac, Messages' own files.
     """
     data = root / config.db_path.parent
     paths = [root / ".git", data / AUDIT_NAME, root / "data/chief.log"]
@@ -157,6 +157,9 @@ def private_paths(config: Config, root: Path) -> tuple[Path, ...]:
             folder = store.expanduser().parent
             # Its journal and the photos are beside it. Any other folder may hold more.
             paths.append(folder if folder.name == "Messages" else store.expanduser())
+    if sys.platform.startswith("linux"):
+        # As a service chief logs there, and an account can read its own journal.
+        paths += [Path("/var/log/journal"), Path("/run/log/journal")]
     # A Mac hides by name, so also what is made later; Linux needs it to be there.
     return tuple(p for p in paths if p.exists() or sys.platform == "darwin")
 

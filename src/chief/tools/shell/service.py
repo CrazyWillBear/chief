@@ -15,7 +15,7 @@ by the daemon at shutdown; the prompt-side labels live in
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from chief.home import chief_home
 from chief.permissions import ReadsAll
@@ -26,9 +26,22 @@ from chief.tools.shell.line import Answer
 from chief.tools.shell.network import NetworkRules, network_needed
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
 
-#: The shell of callers with no thread, and of subagents whose parent has no worktree.
-_SHARED = "default"
-_SUBAGENTS_OF = "subagents of "
+
+class ShellKey(NamedTuple):
+    """Which shell a command runs in.
+
+    What a shell may see follows its thread. So who else it is for has fields of its
+    own, and never goes into the thread key: an agent can name a chat anything.
+
+    Attributes:
+        thread: The thread it belongs to; None for a caller that has none.
+        subagents: Whether it is the one that thread's subagents share.
+        schedule: The scheduled command it is for, if it is for one.
+    """
+
+    thread: str | None
+    subagents: bool = False
+    schedule: int | None = None
 
 
 @dataclass
@@ -70,79 +83,74 @@ class ShellService:
             )
         return self._host
 
-    async def _answer(self, key: str, ask: dict[str, Any]) -> dict[str, Any]:
-        """Answer a thread's shell; the one all subagents share is no thread's."""
-        if (thread := _thread_of(key)) is None:
-            return {"error": "a subagent can't ask chief this here; its parent can"}
+    async def _answer(self, key: ShellKey, ask: dict[str, Any]) -> dict[str, Any]:
+        """Answer a shell as its thread."""
+        if key.thread is None:
+            return {"error": "this shell belongs to no chat"}
         assert self.answer is not None
-        return await self.answer(thread, ask)
+        return await self.answer(key.thread, ask)
 
-    async def _argv(self, key: str, *, network: bool) -> tuple[str, ...] | None:
+    async def _argv(self, key: ShellKey, *, network: bool) -> tuple[str, ...] | None:
         """Pick the walls a shell runs in now."""
         wide = self.network_argv or self.argv if network else self.argv
         own = self.own_network_argv or self.own_argv if network else self.own_argv
         if own is None:
             return wide
-        thread = _thread_of(key)
-        if thread is None or self.reads_all is None:
+        if key.thread is None or self.reads_all is None:
             return own
-        return wide if await self.reads_all(thread) else own
+        return wide if await self.reads_all(key.thread) else own
 
     @property
     def offline(self) -> bool:
         """Whether the thread shells are cut off from the network."""
         return self.network_argv is not None
 
-    async def key_for(self, context: ToolContext | None) -> str:
+    @staticmethod
+    def key_for(context: ToolContext | None) -> ShellKey:
         """Name the shell a tool call runs in.
 
         Args:
             context: Who made the call; None when that is not known.
 
         Returns:
-            The thread's own key. Subagents share one shell, or one per parent
-            when the parent's shell starts somewhere of its own.
+            The thread's own shell, or the one its subagents share.
         """
         if context is None:
-            return _SHARED
-        if context.subagent is None:
-            return context.thread_key
-        key = _SUBAGENTS_OF + context.thread_key
-        return key if await self._start(key) else _SHARED
+            return ShellKey(None)
+        return ShellKey(context.thread_key, subagents=context.subagent is not None)
 
-    async def _start(self, key: str) -> str | None:
+    async def _start(self, key: ShellKey) -> str | None:
         """Look up where a shell starts; None for the workspace."""
-        if self.start_dir is None:
+        if self.start_dir is None or key.thread is None or key.schedule is not None:
             return None
-        folder = await self.start_dir(key.removeprefix(_SUBAGENTS_OF))
+        folder = await self.start_dir(key.thread)
         return None if folder is None else str(folder)
 
-    async def cwd(self, thread_key: str) -> str:
-        """Where a thread's next command would run.
+    async def cwd(self, shell: str | ShellKey) -> str:
+        """Where a shell's next command would run.
 
         Args:
-            thread_key: The thread whose shell is asked.
+            shell: The shell asked about; a thread key names the thread's own.
 
         Returns:
             The directory.
         """
+        key = shell if isinstance(shell, ShellKey) else ShellKey(shell)
         return await self._ensure_host().cwd(
-            thread_key,
-            await self._start(thread_key),
-            await self._argv(thread_key, network=False),
+            key, await self._start(key), await self._argv(key, network=False)
         )
 
     async def run(
         self,
-        thread_key: str,
+        shell: str | ShellKey,
         command: str,
         timeout: float | None = None,
         network_cwd: str | None = None,
     ) -> dict[str, Any]:
-        """Run one command on a thread's persistent shell.
+        """Run one command on a persistent shell.
 
         Args:
-            thread_key: The thread whose shell runs the command.
+            shell: The shell that runs it; a thread key names the thread's own.
             command: The command line.
             timeout: Overrides :attr:`timeout_seconds` for this call; None uses
                 the configured default.
@@ -152,13 +160,14 @@ class ShellService:
             The result as a dict (``stdout``, ``stderr``, ``exit_code``,
             ``truncated``).
         """
+        key = shell if isinstance(shell, ShellKey) else ShellKey(shell)
         result = await self._ensure_host().execute(
-            thread_key,
+            key,
             command,
             timeout=timeout,
             network_cwd=network_cwd,
-            start=await self._start(thread_key),
-            argv=await self._argv(thread_key, network=network_cwd is not None),
+            start=await self._start(key),
+            argv=await self._argv(key, network=network_cwd is not None),
         )
         return result.as_dict()
 
@@ -166,11 +175,6 @@ class ShellService:
         """Terminate every live shell (clean teardown)."""
         if self._host is not None:
             await self._host.aclose()
-
-
-def _thread_of(key: str) -> str | None:
-    """Say whose shell a key names; None for the one all subagents share."""
-    return None if key == _SHARED else key.removeprefix(_SUBAGENTS_OF)
 
 
 _SHELL_SPEC = ToolSpec(
@@ -209,17 +213,17 @@ _SHELL_SPEC = ToolSpec(
 async def _run_offline(
     service: ShellService,
     network: NetworkRules,
-    thread_key: str,
+    key: ShellKey,
     command: str,
     timeout: float | None,
 ) -> str:
     """Run a call that was granted no network, or hold it for one."""
     if network.known(command):
         held = network_needed(command)
-        return NeedsNetwork(held, cwd=await service.cwd(thread_key))
+        return NeedsNetwork(held, cwd=await service.cwd(key))
     # Read before the command runs, so its own ``cd`` can't move a rerun.
-    cwd = await service.cwd(thread_key) if service.offline else None
-    result = await service.run(thread_key, command, timeout=timeout)
+    cwd = await service.cwd(key) if service.offline else None
+    result = await service.run(key, command, timeout=timeout)
     formatted = _format_shell_result(result)
     if cwd is not None and network.failed(result):
         return NeedsNetwork(formatted, cwd=cwd)
@@ -248,15 +252,13 @@ def register_shell_tool(
         timeout: float | None = None,
         context: ToolContext | None = None,
     ) -> str:
-        thread_key = await service.key_for(context)
+        key = service.key_for(context)
         granted = None if context is None else context.network_cwd
         try:
             if network is not None and granted is None:
-                return await _run_offline(
-                    service, network, thread_key, command, timeout
-                )
+                return await _run_offline(service, network, key, command, timeout)
             result = await service.run(
-                thread_key, command, timeout=timeout, network_cwd=granted
+                key, command, timeout=timeout, network_cwd=granted
             )
         except Exception as exc:  # shell spawn failed — surface, don't crash the loop
             return f"error: shell unavailable: {exc}"

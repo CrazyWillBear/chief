@@ -681,21 +681,21 @@ The messages are asked for over a private line (`tools/shell/line.py`): each cha
 shell starts with one end of a socket pair, so chief knows who asks by the end it
 holds, never by what the question says. No other shell can open that end. The questions
 are three fixed ones (list, search, read), never SQL, and the permission is read again
-for each. A granted network run and a scheduled command get no answers, nor does the
-one shell that subagents share. The subagents of a chat with a folder of its own have a
-shell of their own and may read what that chat may. The line is no wall between a chat
-and what it runs: any program in its shell may ask what the chat itself may. With
-`shell.sandbox: false` the shell can read the database file directly, so the permission
-then holds nothing back.
+for each. A chat's subagents share one shell, and a scheduled command has its own; both
+ask as that chat, and may read what it may when they ask. Which chat a shell belongs to
+is never read from a name (`ShellKey`): an agent can name a chat anything. A granted
+network run gets no answers. The line is no wall between a chat and what it runs: any
+program in its shell may ask what the chat itself may. With `shell.sandbox: false` the
+shell can read the database file directly, so the permission then holds nothing back.
 
 Some files hold what was said in several chats (`boot/walls.py`, `private_paths`): the
 instance's git history, whose older commits quote messages, `data/audit.jsonl`,
-`data/chief.log`, the owner's photos and, on a Mac, Messages' own folder. The shell and
-the file tools show them only to a chat with `all`, and so not to a scheduled command
-or the shared subagent shell. A chat that loses `all` gets a new shell with its next
-command; until then, a program left running in the old one can still read them. Not
-covered: the notes in `data/memory/`, squads' shared files, other chats' settings and
-instructions, and what an agent saved elsewhere itself.
+`data/chief.log` (on Linux the journal), the owner's photos and, on a Mac, Messages'
+own folder. The shell and the file tools show them only to a chat with `all`. A chat
+that loses `all` gets a new shell with its next command; until then, a program left
+running in the old one can still read them. Not covered: the notes in `data/memory/`,
+squads' shared files, other chats' settings and instructions, and what an agent saved
+elsewhere itself.
 
 No `pre_turn` or `session_start` hook runs in a chat with other people, so nothing a
 package recalls (the owner's notes) reaches it. `TurnContext.owner_only` says so, and

@@ -4,6 +4,7 @@ Only the instance, never the code checkout — see :class:`InstanceHistory`.
 """
 
 import asyncio
+import json
 import logging
 import subprocess
 from collections.abc import Awaitable, Callable, Sequence
@@ -37,6 +38,10 @@ _LOOK_BACK = 500
 #: The daemon's own index under .git: never one the shell could have written.
 _INDEX = "chief-index"
 _NOTICE_TIMEOUT_SECONDS = 10.0
+
+
+def _thread_line(thread: str) -> str:
+    return f"Thread: {json.dumps(thread)}"
 
 
 class InstanceHistory:
@@ -138,11 +143,16 @@ class InstanceHistory:
         async with self._lock:
             if thread is None:
                 return await asyncio.to_thread(self._log, limit)
-            lines = await asyncio.to_thread(self._log, _LOOK_BACK)
-        own = f"{thread}: "
-        return [line for line in lines if line.partition(" ")[2].startswith(own)][
-            :limit
-        ]
+            return await asyncio.to_thread(self._own_log, limit, thread)
+
+    def _own_log(self, limit: int, thread: str) -> list[str]:
+        # By the commit's own line, not its subject: a thread can be named like the
+        # start of another's.
+        log = self._git("log", f"-{_LOOK_BACK}", "--format=%h %s%n%b%x00", quiet=(128,))
+        if log is None or log.returncode != 0:
+            return []
+        entries = (entry.strip().splitlines() for entry in log.stdout.split("\0"))
+        return [e[0] for e in entries if e[1:] == [_thread_line(thread)]][:limit]
 
     def _log(self, limit: int) -> list[str]:
         log = self._git("log", f"-{limit}", "--format=%h %s", quiet=(128,))
@@ -263,7 +273,8 @@ class InstanceHistory:
             return None
         more = f" and {len(names) - 1} more" if len(names) > 1 else ""
         name = " ".join(names[0].split())[:_SUMMARY_CHARS]
-        return self._commit(f"{thread_key}: {name}{more}")
+        about = f"{thread_key}: {name}{more}"
+        return self._commit(f"{about}\n\n{_thread_line(thread_key)}")
 
     def _stage(self) -> None:
         # One unaddable entry (a nested repo with no commit) must not stop the rest.

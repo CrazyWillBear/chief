@@ -75,7 +75,11 @@ async def test_a_chat_that_reads_only_itself_lists_only_its_own_turns(
     register_rollback_tool(registry, history, own_only)
     call = ToolCall(id="1", name="rollback", arguments={})
     listed = await registry.dispatch(call, ToolContext("t2", "web"))
-    assert listed == f"recent turns:\n{sha} t2: c.md"
+    assert listed == f"this chat's recent turns:\n{sha} t2: c.md"
     message = Message(channel="web", thread_key="t2", sender="owner", text="")
     assert await rollback_command(history, own_only)("", message) == listed
-    assert await registry.dispatch(call) == "no instance history"
+    # Named like the start of another's line, or with no turn of its own.
+    for thread in ("t1", "t1: a b.md and 1 more", "t3"):
+        told = await registry.dispatch(call, ToolContext(thread, "web"))
+        assert "t2" not in told and ("t1: a" in told) is (thread == "t1"), thread
+    assert await registry.dispatch(call) == "no turns of this chat's own"

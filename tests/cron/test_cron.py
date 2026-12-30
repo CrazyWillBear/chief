@@ -27,7 +27,7 @@ from chief.persistence.models import ScheduleRow
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
-from chief.tools.shell.service import ShellService
+from chief.tools.shell.service import ShellKey, ShellService
 from tests.fakes import FakeProvider, text_turn
 from tests.test_dispatch import FailingSend, make_manager
 
@@ -208,8 +208,8 @@ async def test_quiet_hours_hold_a_prompt_to_their_end_but_not_a_command(
     # A silent command has no owner attention to protect, so it runs.
     ran: list[str] = []
 
-    async def run(thread: str, command: str) -> dict[str, Any]:
-        ran.append(f"{thread} {command}")
+    async def run(thread: str, schedule: int, command: str) -> dict[str, Any]:
+        ran.append(f"{thread} {schedule} {command}")
         return {"exit_code": 0}
 
     rig.boot(parse_quiet_hours("12:00-14:00"), run_command=run)
@@ -217,7 +217,7 @@ async def test_quiet_hours_hold_a_prompt_to_their_end_but_not_a_command(
     command_id = await rig.add(command="ls")
     await rig.tick()
     assert await rig.tick(minutes=1) == []
-    assert ran == [f"cron:{command_id} ls"]
+    assert ran == [f"cli:home {command_id} ls"]
     assert await rig.tick(minutes=118) == []
     assert await rig.tick(minutes=1) == ["cli:home"]
 
@@ -228,7 +228,11 @@ async def test_a_command_schedule_runs_in_its_own_shell_and_wakes_nobody(
     shell = ShellService(
         workspace_dir=str(tmp_path / "ws"), timeout_seconds=5.0, output_limit=10_000
     )
-    rig.boot(run_command=shell.run)
+
+    async def run(thread: str, schedule: int, command: str) -> dict[str, Any]:
+        return await shell.run(ShellKey(thread, schedule=schedule), command)
+
+    rig.boot(run_command=run)
     marker = tmp_path / "fired.txt"
     # Each keeps its own working directory: a cd in one never moves the other.
     await rig.add(command="cd / && false")
@@ -242,7 +246,7 @@ async def test_a_command_schedule_runs_in_its_own_shell_and_wakes_nobody(
 
 
 async def test_a_failing_schedule_costs_no_other_schedule(rig: Rig) -> None:
-    async def broken(thread: str, command: str) -> dict[str, Any]:
+    async def broken(thread: str, schedule: int, command: str) -> dict[str, Any]:
         raise OSError("no shell")
 
     rig.boot(run_command=broken)

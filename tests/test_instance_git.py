@@ -552,7 +552,7 @@ async def test_only_the_restore_runs_in_the_restore_box(
 ) -> None:
     log = tmp_path / "git.log"
     monkeypatch.setenv("LOG", str(log))
-    script = 'echo "$0 $*" >> "$LOG"; exec "$@"'
+    script = 'echo "$0 $*" | head -1 >> "$LOG"; exec "$@"'
     box = GitBox(
         commit=("/bin/sh", "-c", script, "commit"),
         restore=("/bin/sh", "-c", script, "restore"),

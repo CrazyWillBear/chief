@@ -19,7 +19,7 @@ import os
 import secrets
 import shutil
 import signal
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -224,9 +224,10 @@ class _Shell:
 
     async def _hang_up(self) -> None:
         """Close the shell's line, if it has one."""
-        line, self._line = self._line, None
-        if line is not None:
-            await line.close()
+        if self._line is not None:
+            await self._line.close()
+            # Only now: cut short, it is waited for again when the daemon stops.
+            self._line = None
 
     async def run(
         self, command: str, *, timeout: float, output_limit: int
@@ -389,11 +390,11 @@ class ShellHost:
         self._answer = answer
         #: Random per-process marker so a command's output can't spoof the boundary.
         self._sentinel = sentinel or f"__CHIEF_SENTINEL_{secrets.token_hex(12)}__"
-        self._shells: dict[str, _Shell] = {}
+        self._shells: dict[Hashable, _Shell] = {}
 
     async def cwd(
         self,
-        thread_key: str,
+        thread_key: Hashable,
         start: str | None = None,
         argv: tuple[str, ...] | None = None,
     ) -> str:
@@ -415,7 +416,7 @@ class ShellHost:
 
     async def execute(
         self,
-        thread_key: str,
+        thread_key: Hashable,
         command: str,
         *,
         timeout: float | None = None,

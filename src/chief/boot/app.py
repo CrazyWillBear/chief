@@ -114,7 +114,7 @@ from chief.subagents import SubagentScope
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
 from chief.tools.shell.notice import SANDBOX_STATUS, SandboxNotice
 from chief.tools.shell.prompt import shell_prompt_line
-from chief.tools.shell.service import ShellService
+from chief.tools.shell.service import ShellKey, ShellService
 
 logger = logging.getLogger(__name__)
 
@@ -345,9 +345,9 @@ async def _build_agent_core(
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)
 
-    async def run_scheduled(thread: str, command: str) -> dict[str, Any]:
+    async def run_scheduled(thread: str, schedule: int, command: str) -> dict[str, Any]:
         with restart.outside_turn():
-            return await shell_service.run(thread, command)
+            return await shell_service.run(ShellKey(thread, schedule=schedule), command)
 
     cron = CronService(
         factory,
@@ -420,7 +420,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     open_cards = OpenCardStore(factory)
     gate = build_gate(config, rules, ledger=open_cards)
     # chief_home, not the cwd: history must never land in a code checkout.
-    history = InstanceHistory(chief_home(), read_only, box=sandbox.git, hidden=sealed)
+    history = InstanceHistory(
+        chief_home(), read_only, box=sandbox.git, hidden=(*blocked, *sealed)
+    )
     await history.ensure()
     core = await _build_agent_core(
         config,

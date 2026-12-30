@@ -26,8 +26,7 @@ python3 "$H" chats                           # the chats you may read, last used
 
 The owner decides, per permission group or per chat: only your own, or all. "This chat may
 read only its own messages" is that decision. Tell the owner if you need more; don't
-look for a way around it. A subagent mostly can't ask: look it up for it and put what it
-needs in its brief.
+look for a way around it. Your subagents may read what you may.
 
 ## Careful with what you find
 

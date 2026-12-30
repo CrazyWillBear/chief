@@ -27,14 +27,14 @@ LOCK_ENV = "CHIEF_LINE_LOCK"
 #: The longest question taken; a longer one closes the line.
 ASK_LIMIT = 1 << 16
 
-#: Answers one question from the named shell.
-Answer = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
+#: Answers one question from the shell with the key given first.
+Answer = Callable[[Any, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 class Line:
     """One shell's line: its end to pass on, and the task answering on ours."""
 
-    def __init__(self, shell: str, answer: Answer) -> None:
+    def __init__(self, shell: object, answer: Answer) -> None:
         """Open the line; nothing is answered until :meth:`serve`.
 
         Args:
@@ -65,7 +65,7 @@ class Line:
         self._task = asyncio.create_task(self._serve())
 
     async def close(self) -> None:
-        """Hang up, letting an answer in progress end first."""
+        """Hang up, letting an answer in progress end first; may be called again."""
         self._theirs.close()
         with contextlib.suppress(FileNotFoundError):
             os.unlink(self._lock)

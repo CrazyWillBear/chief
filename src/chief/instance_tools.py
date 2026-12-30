@@ -27,7 +27,11 @@ _SPEC = ToolSpec(
 
 
 async def _recent(history: InstanceHistory, reads_all: ReadsAll, thread: str) -> str:
-    lines = await history.recent(thread=None if await reads_all(thread) else thread)
+    if not await reads_all(thread):
+        lines = await history.recent(thread=thread)
+        head = "this chat's recent turns:"
+        return "\n".join([head, *lines]) if lines else "no turns of this chat's own"
+    lines = await history.recent()
     return "\n".join(["recent turns:", *lines]) if lines else "no instance history"
 
 

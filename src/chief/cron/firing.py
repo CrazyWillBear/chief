@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 
 #: Runs one command on a named shell thread, returning the shell result dict
 #: (``ShellService.run``). A command schedule cannot fire without one.
-RunCommand = Callable[[str, str], Awaitable[dict[str, Any]]]
+#: Runs a schedule's command: the chat it belongs to, its id, the command.
+RunCommand = Callable[[str, int, str], Awaitable[dict[str, Any]]]
 
 #: Wipes a thread's transcript (``SessionManager.refresh``); False if mid-turn.
 ClearSession = Callable[[str], Awaitable[bool]]
@@ -80,7 +81,9 @@ class Firing:
     async def _fire(self, schedule: ScheduleRow) -> None:
         logger.info("schedule %s fired: %s", schedule.id, schedule.description)
         if schedule.command:
-            await self._run_scheduled_command(schedule.id, schedule.command)
+            await self._run_scheduled_command(
+                schedule.wake_thread, schedule.id, schedule.command
+            )
             return
         # The wait for a thread can outlast the row as it was when it came due:
         # the owner may since have deleted it, or moved it to another thread.
@@ -164,14 +167,16 @@ class Firing:
         if recorded:
             self._told.add(_told_key(schedule))
 
-    async def _run_scheduled_command(self, schedule_id: int, command: str) -> None:
-        """Run a command row on its own shell thread, ``cron:<id>``."""
-        # The dedicated thread keeps scheduled work from mutating a
+    async def _run_scheduled_command(
+        self, thread: str, schedule_id: int, command: str
+    ) -> None:
+        """Run a command row on a shell of its own, with its chat's rights."""
+        # The dedicated shell keeps scheduled work from mutating a
         # conversation's persistent shell (cwd, environment).
         if self._run_command is None:
             logger.error(
                 "schedule %s has a command but no shell runner is wired", schedule_id
             )
             return
-        result = await self._run_command(f"cron:{schedule_id}", command)
+        result = await self._run_command(thread, schedule_id, command)
         logger.info("schedule %s command exit=%s", schedule_id, result.get("exit_code"))

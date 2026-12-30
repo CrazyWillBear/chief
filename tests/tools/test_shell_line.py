@@ -1,6 +1,7 @@
 """The private line from a chat's shell to the daemon, over real shells."""
 
 import asyncio
+import json
 import os
 import shlex
 import sys
@@ -12,7 +13,7 @@ import pytest
 
 from chief.tools import ToolContext
 from chief.tools.shell.line import ASK_LIMIT
-from chief.tools.shell.service import ShellService
+from chief.tools.shell.service import ShellKey, ShellService
 
 # What a program in the shell does, without the skill's script.
 ASK = """
@@ -49,25 +50,31 @@ async def test_each_shell_is_known_by_its_line_whatever_it_says(
         assert '"id": 7' in out
 
 
-async def test_the_shell_all_subagents_share_gets_no_answers(
+async def test_a_shell_of_no_thread_gets_no_answers(shells: ShellService) -> None:
+    out = (await shells.run(shells.key_for(None), ask("{}")))["stdout"]
+    assert "belongs to no chat" in out and "you" not in out
+
+
+async def test_subagents_and_scheduled_commands_ask_as_their_thread(
     shells: ShellService,
 ) -> None:
-    shared = await shells.key_for(ToolContext("web:a", "web", subagent="sub:1"))
-    for key in (await shells.key_for(None), shared):
-        out = (await shells.run(key, ask("{}")))["stdout"]
-        assert "subagent" in out and "you" not in out
+    subagents = shells.key_for(ToolContext("web:a", "web", subagent="sub:1"))
+    for key in (subagents, ShellKey("web:a", schedule=3)):
+        await shells.run(key, "KEPT=yes")
+        assert '"you": "web:a"' in (await shells.run(key, ask("{}")))["stdout"]
+    # Each has a shell of its own all the same.
+    assert (await shells.run("web:a", "echo $KEPT"))["stdout"] == ""
 
 
-async def test_a_parents_own_subagents_ask_as_the_parent(
-    shells: ShellService, tmp_path: Path
+@pytest.mark.parametrize(
+    "name", ["subagents of web:main", "default", "cron:1", "ShellKey('web:main')"]
+)
+async def test_a_threads_name_never_makes_it_another_thread(
+    shells: ShellService, name: str
 ) -> None:
-    async def start_dir(thread: str) -> Path | None:
-        return tmp_path
-
-    shells.start_dir = start_dir
-    key = await shells.key_for(ToolContext("web:a", "web", subagent="sub:1"))
-    assert key != "web:a"
-    assert '"you": "web:a"' in (await shells.run(key, ask("{}")))["stdout"]
+    for context in (ToolContext(name, "web"), ToolContext(name, "web", "sub:1")):
+        out = (await shells.run(shells.key_for(context), ask("{}")))["stdout"]
+        assert json.loads(out)["you"] == name
 
 
 async def test_bad_questions_and_a_failing_answer_leave_the_line_open(
@@ -147,7 +154,6 @@ async def test_closing_never_cancels_an_answer_in_progress(
     if cancels:
         with pytest.raises(asyncio.CancelledError):
             await running
-        await asyncio.sleep(0.8)
     else:
         await running
     assert ended == ["finished"]
