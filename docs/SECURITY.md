@@ -1054,7 +1054,8 @@ does not keep the model out, so two mechanisms do:
 - Every agent shell runs in an OS sandbox that cannot read those folders
   (`tools/shell/sandbox.py`, `walls.py`), covering every child process and cron
   command schedules. macOS: `sandbox-exec`, no reading, writing, moving,
-  hardlinking or cloning under them, no signals to other processes. Linux:
+  hardlinking or cloning under them, no signals to other processes and no debugger
+  on them. Linux:
   `bwrap`, a read-only empty tmpfs over each, its own pid space, the user's
   D-Bus and systemd sockets hidden (so `systemd-run --user` can't run a command
   outside). Both strip the core secret env vars (`OPENROUTER_API_KEY`,
