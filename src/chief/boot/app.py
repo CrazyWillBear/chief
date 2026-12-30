@@ -368,6 +368,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         agents_dir=config.agents_dir,
         root=root,
         tool_profiles=config.tool_profiles,
+        channel_defaults=config.stream_channel_defaults,
         shell_guards=shell_guards,
         blocked=blocked,
         sealed=sealed,

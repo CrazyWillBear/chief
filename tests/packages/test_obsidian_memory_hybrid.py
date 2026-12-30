@@ -607,6 +607,44 @@ def test_install_aborts_loudly_without_sqlite_extension_loading(
     assert list(work.iterdir()) == []  # failed before touching anything
 
 
+def test_writable_paths_keep_the_spaces_inside_a_path(tmp_path: Path) -> None:
+    # The shim records what install.sh hands chief.config_apply, and runs
+    # everything else for real.
+    log = tmp_path / "args.txt"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shim = bin_dir / "uv"
+    shim.write_text(
+        "#!/bin/sh\n"
+        "shift 2\n"
+        'case "$*" in\n'
+        f'  *chief.config_apply*) printf "%s\\n" "$@" > "{log}"; exit 0 ;;\n'
+        "esac\n"
+        f'exec "{sys.executable}" "$@"\n'
+    )
+    shim.chmod(0o755)
+    work = tmp_path / "repo"
+    work.mkdir()
+
+    subprocess.run(
+        ["bash", str(_INSTALL_SH)],
+        cwd=work,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "VAULT_PATH": str(tmp_path),
+            "WRITABLE_PATHS": " /vault/Notes , /vault/My Notes ",
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert log.read_text().splitlines()[-1] == (
+        'obsidian_memory.writable_paths=["/vault/Notes","/vault/My Notes",]'
+    )
+
+
 def _aligned(index: VaultIndex) -> bool:
     """True when all three tables hold a row per chunk — no half-written note."""
     conn = index._open()

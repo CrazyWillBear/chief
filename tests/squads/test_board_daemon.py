@@ -23,11 +23,20 @@ from chief.squads.shared import shared_dir
 from chief.web.view import render_transcript
 from tests.boot.test_auto_mode_checks import write
 from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import called, killed, mail_in, owner, rebooted
+from tests.peers.test_peers import (
+    called,
+    killed,
+    mail_in,
+    owner,
+    rebooted,
+    settled,
+)
 from tests.squads.test_lead_daemon import AS_LEAD, squad
 from tests.squads.test_squad_cards import cards
 from tests.squads.test_squad_daemon import on_web, squad_of_two
 from tests.squads.test_squad_tool import results, until
+
+__all__ = ["settled"]  # the other daemon tests take it from here
 
 LEAD, A, B = "web:lead", "web:a", "web:b"
 # A line only that session's prompt has.
@@ -63,13 +72,6 @@ async def squad_of_three(
     async with squad_of_two(tmp_path, sock_path, provider, **overrides) as app:
         await on_web(app, "/squad add site b")
         yield app
-
-
-async def settled(app: App) -> None:
-    """Wait out every wake, and whatever those wakes set off."""
-    assert app.peers is not None
-    while tasks := app.peers.router._tasks:
-        await asyncio.wait_for(asyncio.gather(*tasks), 5)
 
 
 async def turn(app: App, thread: str, text: str = "go") -> None:

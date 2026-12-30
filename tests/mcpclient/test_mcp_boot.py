@@ -192,7 +192,7 @@ async def test_a_server_that_fails_to_start_costs_only_its_tools(
     with caplog.at_level(logging.ERROR):
         app, streams = await boot(config, provider)
     try:
-        assert "dead" in caplog.text
+        assert "mcp server dead" in caplog.text
         send_frame(streams, "hi")
         final = (await read_finals(streams, 1))[0]
         assert final["text"] == "still here"

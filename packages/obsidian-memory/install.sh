@@ -88,7 +88,9 @@ writable_yaml="["
 if [ -n "${WRITABLE_PATHS:-}" ]; then
   IFS=',' read -ra parts <<<"$WRITABLE_PATHS"
   for path in "${parts[@]}"; do
-    path="${path//[[:space:]]/}"
+    # Trim the ends only: a space inside a path is part of its name.
+    path="${path#"${path%%[![:space:]]*}"}"
+    path="${path%"${path##*[![:space:]]}"}"
     [ -n "$path" ] && writable_yaml+="\"$path\","
   done
 fi

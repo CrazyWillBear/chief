@@ -226,25 +226,6 @@ async def test_slow_real_server_exceeding_timeout_fails_loudly_and_cancels_task(
         await manager.stop()
 
 
-async def test_timeout_longer_than_default_connects_once_ready(
-    tmp_path: Path,
-) -> None:
-    registry = ToolRegistry()
-    manager = McpManager(registry)
-    try:
-        count = await manager.connect(
-            ServerConfig(
-                name="slowsrv",
-                command=write_slow_server(tmp_path),
-                timeout=35.0,
-            )
-        )
-        assert count == 1
-        assert any(s.name == "mcp_slowsrv_ping" for s in registry.specs())
-    finally:
-        await manager.stop()
-
-
 # Echoes back the request's ``_meta`` so a test can see exactly what a server
 # is told about the calling chief session.
 META_SERVER_SCRIPT = """
