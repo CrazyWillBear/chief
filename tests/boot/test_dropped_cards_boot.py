@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import signal
+import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -155,6 +156,90 @@ async def test_a_real_boot_tells_both_sides_of_a_held_call_left_open_once(
         await eventually(forgotten)
         member = await app.store.load(MEMBER)
         assert sum("restarted #1" in str(m["content"]) for m in member) == 1
-        mail = [str(m["content"]) for m in await mail_in(app, LEADER)]
         dropped = "held call #1 by web:a did not run: chief restarted"
-        assert sum(dropped in text for text in mail) == 1
+
+        async def told_leader() -> bool:  # the leader wakes to read its mail
+            mail = [str(m["content"]) for m in await mail_in(app, LEADER)]
+            return sum(dropped in text for text in mail) == 1
+
+        await eventually(told_leader)
+
+
+async def _card_left_open(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str | None,
+) -> None:
+    """Park restart card #1, save ``answer`` for it if given, then stop."""
+    _home(tmp_path, sock_path, monkeypatch)
+    booted: list[boot_app.App] = []
+    first = FakeProvider([tool_turn("restart", {"reason": "e2e"})])
+    async with _daemon(first, sock_path, monkeypatch, booted) as streams:
+        send_frame(streams, "restart, please")
+        (card,) = await read_finals(streams, 1)
+        assert "#1" in card["text"]
+        if answer is not None:
+            await booted[-1].open_cards.answer(1, answer)
+
+
+def _edit_open_cards_db(home: Path, sql: str) -> None:
+    """Run ``sql`` on the instance's database, the one holding open_cards."""
+    for db in home.rglob("*.db"):
+        with contextlib.closing(sqlite3.connect(db)) as conn:
+            found = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'open_cards'"
+            )
+            if found.fetchone():
+                conn.execute(sql)
+                conn.commit()
+                return
+    raise AssertionError("no database holds open_cards")
+
+
+async def test_an_approved_card_open_at_restart_is_told_it_may_have_partly_run(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _card_left_open(tmp_path, sock_path, monkeypatch, "once")
+
+    second = FakeProvider([text_turn("resumed"), text_turn("noted")])
+    async with _daemon(second, sock_path, monkeypatch):
+        await _seen(second, "approved #1")
+    told = json.dumps(second.calls)
+    assert "may have partly run" in told
+    assert "restarted #1" not in told
+
+
+async def test_a_denied_card_open_at_restart_is_told_it_did_not_run(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _card_left_open(tmp_path, sock_path, monkeypatch, "deny")
+
+    second = FakeProvider([text_turn("resumed"), text_turn("noted")])
+    async with _daemon(second, sock_path, monkeypatch):
+        await _seen(second, "denied #1")
+    assert "restarted #1" not in json.dumps(second.calls)
+
+
+async def test_a_database_without_the_answer_column_boots_and_tells_the_card(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _card_left_open(tmp_path, sock_path, monkeypatch, None)
+    _edit_open_cards_db(tmp_path / "home", "ALTER TABLE open_cards DROP COLUMN answer")
+
+    second = FakeProvider([text_turn("resumed"), text_turn("noted")])
+    async with _daemon(second, sock_path, monkeypatch):
+        await _seen(second, "restarted #1")
+
+
+async def test_a_database_from_before_open_cards_boots_with_nothing_to_tell(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _card_left_open(tmp_path, sock_path, monkeypatch, None)
+    _edit_open_cards_db(tmp_path / "home", "DROP TABLE open_cards")
+
+    second = FakeProvider([text_turn("back in service")])
+    async with _daemon(second, sock_path, monkeypatch) as streams:
+        send_frame(streams, "hello")
+        assert "back in service" in await _until(streams, "back in service")
+    assert "restarted #1" not in json.dumps(second.calls)

@@ -22,6 +22,9 @@ INJECTED_KEY = "injected"
 # The ``peer_messages`` row a user message was read from: storing the message
 # marks that row delivered, in the same commit (``MessageStore.append``).
 MAIL_ID_KEY = "mail_id"
+# Set on an approval card's outcome message: the card whose ``open_cards`` row is
+# forgotten in the same commit that stores the outcome (``MessageStore.append``).
+CARD_ID_KEY = "card_id"
 # Set on a context-hook message: host-written automated context, never shown as
 # the owner's words; the key itself is never sent to a model.
 HOOK_KEY = "hook"
@@ -49,6 +52,7 @@ STORED_ONLY_KEYS = (
     SYNTHETIC_KEY,
     MAIL_ID_KEY,
     GROUP_KEY,
+    CARD_ID_KEY,
     UNSENT_KEY,
 )
 # A flat per-image estimate for the compaction threshold: a ~1568px photo is

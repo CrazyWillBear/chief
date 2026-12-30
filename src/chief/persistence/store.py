@@ -10,11 +10,12 @@ from chief.persistence.membership import leave
 from chief.persistence.models import (
     FinishedSessionRow,
     MessageRow,
+    OpenCardRow,
     PeerMessageRow,
     SessionRow,
 )
 from chief.provider.base import SENDER_KEY
-from chief.provider.images import MAIL_ID_KEY
+from chief.provider.images import CARD_ID_KEY, MAIL_ID_KEY
 
 
 class MessageStore(MailStore):
@@ -138,6 +139,8 @@ class MessageStore(MailStore):
 
         An entry read from the thread's mail or its squad's board marks that
         read in the same commit, so a crash can neither lose it nor deliver it twice.
+        An approval card's outcome forgets the card's open row in that same commit,
+        so a restart never tells the session of a card it has already heard.
 
         Args:
             thread_key: The thread's key.
@@ -154,6 +157,8 @@ class MessageStore(MailStore):
                 )
             if read := [m[MAIL_ID_KEY] for m in messages if MAIL_ID_KEY in m]:
                 await mark_read(db, thread_key, read)
+            if closed := [m[CARD_ID_KEY] for m in messages if CARD_ID_KEY in m]:
+                await db.execute(delete(OpenCardRow).where(OpenCardRow.id.in_(closed)))
             await db.commit()
 
     async def replace(self, thread_key: str, messages: list[dict[str, Any]]) -> None:

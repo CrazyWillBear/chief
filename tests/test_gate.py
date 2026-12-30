@@ -12,7 +12,13 @@ import pytest
 from chief.adapters.base import Adapter
 from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
-from chief.approvals import Answer, Approval, ApprovalBroker, Settled
+from chief.approvals import (
+    Answer,
+    Approval,
+    ApprovalBroker,
+    MemoryLedger,
+    Settled,
+)
 from chief.audit import AuditLog
 from chief.card_frame import CallQuestion
 from chief.card_surface import CardSurface
@@ -884,6 +890,31 @@ async def test_withdrawn_parked_card_is_recorded_but_delivers_nothing(
     assert parked.outcomes.get("cli:t", 1) is not None
     assert parked.frames.get_nowait()["type"] == "approval"
     assert parked.frames.get_nowait()["verdict"] == "withdrawn"
+
+
+class _UnsavedAnswers(MemoryLedger):
+    async def answer(self, card_id: int, verdict: str) -> None:
+        raise OSError("disk full")
+
+
+async def test_an_answer_that_cannot_be_saved_does_not_run_the_call(
+    tmp_path: Path, store: MessageStore
+) -> None:
+    approvals = ApprovalBroker(ledger=_UnsavedAnswers())
+    parked = _Parked(tmp_path, store, approvals=approvals)
+    await parked.call()
+    assert parked.approvals.answer(1, "yes") is True
+    _, _, text = await parked.wake()
+    assert text.startswith("unsaved #1") and "did not run" in text
+    assert "asked again" in text
+    assert parked.ran == []
+    assert parked.frames.get_nowait()["type"] == "approval"
+    assert parked.frames.get_nowait() == {
+        "type": "approval_resolved",
+        "thread": "cli:t",
+        "id": 1,
+        "verdict": "unsaved",
+    }
 
 
 async def test_subagent_parked_card_wakes_the_parent_thread(

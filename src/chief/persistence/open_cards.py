@@ -1,7 +1,8 @@
 """Open approval cards, kept so a restart can tell their sessions what became of them.
 
-A row is written when its card opens, marked when the card is held, and deleted
-when it closes. A row still there at boot is a card the last process never closed.
+A row is written when its card opens, marked when the card is held, given the
+owner's answer before an approved call runs, and deleted once its outcome is in the
+transcript. A row still there at boot is a card the last process never finished.
 """
 
 from dataclasses import dataclass
@@ -21,12 +22,14 @@ class OpenCard:
         thread_key: The thread the call belongs to.
         call: The call, by tool name and arguments.
         held: Whether it was held for a squad leader.
+        answer: The owner's verdict, or None when no answer was saved.
     """
 
     id: int
     thread_key: str
     call: str
     held: bool
+    answer: str | None = None
 
 
 class OpenCardStore:
@@ -69,8 +72,25 @@ class OpenCardStore:
                 row.held = held
                 await db.commit()
 
+    async def answer(self, card_id: int, verdict: str) -> None:
+        """Save the owner's verdict on a card before its call runs.
+
+        Args:
+            card_id: The card's number.
+            verdict: The verdict's value.
+
+        Raises:
+            LookupError: When no such card is open.
+        """
+        async with self._factory() as db:
+            row = await db.get(OpenCardRow, card_id)
+            if row is None:
+                raise LookupError(f"no open card #{card_id}")
+            row.answer = verdict
+            await db.commit()
+
     async def close(self, card_id: int) -> None:
-        """Forget a card that closed.
+        """Forget a card whose outcome is in the transcript.
 
         Args:
             card_id: The card's number.
@@ -83,4 +103,6 @@ class OpenCardStore:
         """List the cards still recorded, oldest first."""
         async with self._factory() as db:
             rows = await db.scalars(select(OpenCardRow).order_by(OpenCardRow.id))
-            return [OpenCard(r.id, r.thread_key, r.call, r.held) for r in rows]
+            return [
+                OpenCard(r.id, r.thread_key, r.call, r.held, r.answer) for r in rows
+            ]

@@ -125,6 +125,8 @@ class App:
         """Stop every service and adapter, then dispose the database engine."""
         # Before anything is cancelled: a card closed by a cancel keeps its row.
         self.cards.approvals.begin_stop()
+        # Before the adapters and the store close: a running turn needs them.
+        await self.dispatcher.aclose()
         # First: a /session --message turn still needs the MCP servers, the
         # adapters and the store, so it is cancelled before any of them close.
         await self.sessions.aclose()

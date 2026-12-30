@@ -101,14 +101,11 @@ class SessionCommand:
         )
 
     async def aclose(self) -> None:
-        """Cancel the turns still running and start no more (daemon shutdown).
+        """Start no more turns (daemon shutdown).
 
-        A cancelled turn keeps its record, so the next boot runs it again.
+        The running ones end through ``Dispatcher.aclose``, which stops them.
         """
         self._closed = True
-        for task in list(self._turns_running):
-            task.cancel()
-        await asyncio.gather(*self._turns_running, return_exceptions=True)
 
     async def _list(self, parsed: Parsed, message: Message) -> str:
         rows = await self._manager.list_sessions()
