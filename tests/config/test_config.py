@@ -914,6 +914,7 @@ def test_update_source_accepts_repo_urls_and_local_paths(
         ("{p: {other: [x]}}", "unknown key"),
         ("{p: {deny: [send_msg]}}", "send_msg"),
         ("{p: {deny: ['send_*']}}", "send_msg"),
+        ("{texting: {deny: [shell]}}", "needs an allow"),
         ("[p]", "mapping"),
     ],
 )

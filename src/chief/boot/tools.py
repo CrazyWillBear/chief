@@ -199,7 +199,7 @@ def register_native_tools(
         on_tools_changed=(
             None if router is None else partial(_tell_tools_changed, router)
         ),
-        tool_sets=ToolSets(manager.files),
+        tool_sets=ToolSets(manager.files, tool_profiles),
         channel_defaults=channel_defaults,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)

@@ -856,6 +856,30 @@ def test_set_tools_off_round_trips_and_clears_when_no_name_is_off(
     assert yaml.safe_load(text) == {}
 
 
+def test_set_tools_list_round_trips_and_clears(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    assert files.tools("cli:t") == {"set": "texting"}
+    files.set_tools_list("cli:t", ["texting", "research"])
+    assert files.tools("cli:t") == {"set": ["texting", "research"]}
+    files.set_tools_list("cli:t", [])
+    assert files.tools("cli:t") is None
+
+
+def test_set_tool_writes_an_extra_on_top_of_a_list(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    files.set_tool("cli:t", "shell", "on")
+    assert files.tools("cli:t") == {"set": "texting", "on": ["shell"]}
+    files.set_tool("cli:t", "shell", "off")
+    assert files.tools("cli:t") == {"set": "texting", "off": {"shell": OWNER_HOLDER}}
+
+
+def test_a_tools_set_must_name_a_list(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "tools: {set: []}\n")
+    assert SessionFiles(tmp_path).tools("cli:t") is LOCKED_TOOLS
+
+
 def test_a_bad_tools_value_locks_the_thread_until_it_is_fixed(tmp_path: Path) -> None:
     path = _write_settings(tmp_path, "tools: {off: 3}\n")
     files = SessionFiles(tmp_path)

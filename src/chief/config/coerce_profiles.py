@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from chief.config.coerce import mapping
-from chief.config.schema import ConfigError, ToolProfile
+from chief.config.schema import TEXTING, ConfigError, ToolProfile
 
 #: The built-in profile computed from the tool specs; config can't redefine it.
 READONLY = "readonly"
@@ -60,6 +60,11 @@ def tool_profiles(raw: Any) -> dict[str, ToolProfile]:
         allow, deny = _names(spec.get("allow"), key), _names(spec.get("deny"), key)
         if problem := list_problem(allow, deny):
             raise ConfigError(f"{key}: {problem}")
+        if name == TEXTING and not allow:
+            raise ConfigError(
+                f"{key}: texting is the list chats with others use, "
+                "so it needs an allow"
+            )
         out[str(name)] = ToolProfile(allow=allow, deny=deny)
     return out
 

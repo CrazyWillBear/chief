@@ -15,6 +15,7 @@ configured default; else :data:`COARSE`. :func:`guard_audience` reads
 enforcement point for that field.
 """
 
+import re
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
@@ -163,6 +164,11 @@ INTERNAL_CHANNELS = ("web", "cli")
 # ``(channel, thread) -> True`` when the thread's surface reaches only the
 # owner; :func:`owner_audience` bound to the configured owner handles.
 Audience = Callable[[str, str], bool]
+
+
+# An iMessage group's thread key is its opaque 32-char hex chat id; a 1:1 key is a
+# phone number or email handle. Groups send through imsg, not the core adapter.
+GROUP_THREAD = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
 
 
 def owner_audience(channel: str, thread: str, owner_handles: tuple[str, ...]) -> bool:

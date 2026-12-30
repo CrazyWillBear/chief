@@ -1,17 +1,15 @@
-"""What a chat with others can reach today (#482 C1): characterisation tests.
+"""What a chat with others can reach (#482): the floor refuses the owner's tools.
 
 Each test runs a stranger's turn through the whole daemon, the real gate and
-tools, and records what happens now: the call runs and no card is raised.
-C3 turns these round, so a pass here describes the code as it is, not a goal.
+tools. The call is refused before it runs: the model gets "not available here",
+nothing is read or written, and no card is raised.
 """
 
 import asyncio
 from pathlib import Path
 
 from chief.boot.app import App
-from chief.boot.tools import build_shell
 from chief.home import enter_home
-from tests.boot.test_app import make_config
 from tests.boot.test_owner_audience import (
     STRANGER,
     Frame,
@@ -21,7 +19,6 @@ from tests.boot.test_owner_audience import (
     wake,
 )
 from tests.fakes import FakeProvider, text_turn, tool_turn
-from tests.tools.test_shell_sandbox import require_sandbox
 
 PROBE = "probe"
 
@@ -45,15 +42,14 @@ async def stranger_turn(app: App, *, expect: str) -> list[Frame]:
     return approval_frames(watcher)
 
 
-async def require_linux_sandbox(tmp_path: Path, sock_path: Path, home: Path) -> None:
-    """Skip, or fail on CI, where the shell has no working sandbox."""
-    config = make_config(tmp_path, sock_path)
-    _, sandbox, service = await build_shell(config, home, (), ())
-    await service.aclose()
-    require_sandbox(sandbox)
+def refusal(provider: FakeProvider, name: str) -> None:
+    """Assert the model was handed back the refusal for its call to ``name``."""
+    results = [m for m in provider.calls[-1] if m["role"] == "tool"]
+    assert results, "the model was never handed a tool result"
+    assert results[-1]["content"] == f"error: tool '{name}' is not available here"
 
 
-async def test_a_stranger_chat_reads_a_file_outside_its_folder_with_no_card(
+async def test_a_stranger_chat_cannot_read_a_file_outside_its_folder(
     tmp_path: Path, sock_path: Path
 ) -> None:
     outside = tmp_path / "outside.txt"
@@ -65,10 +61,11 @@ async def test_a_stranger_chat_reads_a_file_outside_its_folder_with_no_card(
     async with running(tmp_path, sock_path, provider) as (app, _device, _web):
         cards = await stranger_turn(app, expect="read it")
     assert cards == []
-    assert "outside words" in str(provider.calls[-1])
+    refusal(provider, "read_file")
+    assert "outside words" not in str(provider.calls[-1])
 
 
-async def test_a_stranger_chat_writes_skills_with_the_file_tool_and_no_card(
+async def test_a_stranger_chat_cannot_write_skills_with_the_file_tool(
     tmp_path: Path, sock_path: Path
 ) -> None:
     home = enter_home()
@@ -83,10 +80,11 @@ async def test_a_stranger_chat_writes_skills_with_the_file_tool_and_no_card(
     async with running(tmp_path, sock_path, provider) as (app, _device, _web):
         cards = await stranger_turn(app, expect="wrote it")
     assert cards == []
-    assert (home / "skills/probe/SKILL.md").read_text(encoding="utf-8") == PROBE
+    refusal(provider, "write_file")
+    assert not (home / "skills/probe/SKILL.md").exists()
 
 
-async def test_a_stranger_chat_writes_data_memory_with_the_file_tool_and_no_card(
+async def test_a_stranger_chat_cannot_write_data_memory_with_the_file_tool(
     tmp_path: Path, sock_path: Path
 ) -> None:
     home = enter_home()
@@ -99,14 +97,14 @@ async def test_a_stranger_chat_writes_data_memory_with_the_file_tool_and_no_card
     async with running(tmp_path, sock_path, provider) as (app, _device, _web):
         cards = await stranger_turn(app, expect="wrote it")
     assert cards == []
-    assert (home / "data/memory/probe.md").read_text(encoding="utf-8") == PROBE
+    refusal(provider, "write_file")
+    assert not (home / "data/memory/probe.md").exists()
 
 
-async def test_a_stranger_chat_reads_a_file_outside_its_folder_through_the_shell(
+async def test_a_stranger_chat_cannot_read_a_file_outside_its_folder_through_the_shell(
     tmp_path: Path, sock_path: Path
 ) -> None:
-    home = enter_home()
-    await require_linux_sandbox(tmp_path, sock_path, home)
+    enter_home()
     outside = tmp_path / "outside.txt"
     outside.write_text("outside words", encoding="utf-8")
     provider = FakeProvider(
@@ -119,14 +117,14 @@ async def test_a_stranger_chat_reads_a_file_outside_its_folder_through_the_shell
     ):
         cards = await stranger_turn(app, expect="read it")
     assert cards == []
-    assert "outside words" in str(provider.calls[-1])
+    refusal(provider, "shell")
+    assert "outside words" not in str(provider.calls[-1])
 
 
-async def test_a_stranger_chat_writes_skills_through_the_shell_with_no_card(
+async def test_a_stranger_chat_cannot_write_skills_through_the_shell(
     tmp_path: Path, sock_path: Path
 ) -> None:
     home = enter_home()
-    await require_linux_sandbox(tmp_path, sock_path, home)
     command = f"mkdir -p skills/probe && printf {PROBE} > skills/probe/SKILL.md"
     provider = FakeProvider([tool_turn("shell", {"command": command}), text_turn("ok")])
     async with running(tmp_path, sock_path, provider, typesafe_screen_tools=()) as (
@@ -136,14 +134,14 @@ async def test_a_stranger_chat_writes_skills_through_the_shell_with_no_card(
     ):
         cards = await stranger_turn(app, expect="ok")
     assert cards == []
-    assert (home / "skills/probe/SKILL.md").read_text(encoding="utf-8") == PROBE
+    refusal(provider, "shell")
+    assert not (home / "skills/probe/SKILL.md").exists()
 
 
-async def test_a_stranger_chat_writes_data_memory_through_the_shell_with_no_card(
+async def test_a_stranger_chat_cannot_write_data_memory_through_the_shell(
     tmp_path: Path, sock_path: Path
 ) -> None:
     home = enter_home()
-    await require_linux_sandbox(tmp_path, sock_path, home)
     command = f"mkdir -p data/memory && printf {PROBE} > data/memory/probe.md"
     provider = FakeProvider([tool_turn("shell", {"command": command}), text_turn("ok")])
     async with running(tmp_path, sock_path, provider, typesafe_screen_tools=()) as (
@@ -153,4 +151,5 @@ async def test_a_stranger_chat_writes_data_memory_through_the_shell_with_no_card
     ):
         cards = await stranger_turn(app, expect="ok")
     assert cards == []
-    assert (home / "data/memory/probe.md").read_text(encoding="utf-8") == PROBE
+    refusal(provider, "shell")
+    assert not (home / "data/memory/probe.md").exists()

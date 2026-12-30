@@ -33,6 +33,30 @@ SEND_TEXT_SCRIPT = (
 )
 
 
+async def run_imsg_subprocess(*argv: str) -> str:
+    """Run ``imsg`` with the given arguments; they are never spliced into a shell.
+
+    Args:
+        *argv: The arguments after the program's name.
+
+    Returns:
+        The program's stripped stdout.
+
+    Raises:
+        RuntimeError: If ``imsg`` exits non-zero.
+    """
+    proc = await asyncio.create_subprocess_exec(
+        exe("imsg"),
+        *argv,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(f"imsg failed: {stderr.decode().strip()}")
+    return stdout.decode().strip()
+
+
 async def run_jxa_subprocess(script: str, argv: tuple[str, ...]) -> str:
     """Run a JXA script via ``osascript``; script and argv are never spliced.
 

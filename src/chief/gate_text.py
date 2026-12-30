@@ -182,6 +182,7 @@ def card_question(
     unnamed_copy: bool = False,
     reason: str = "",
     subagent: bool = False,
+    to: str = "",
 ) -> CallQuestion:
     """Build the text of the gate's approval card.
 
@@ -196,10 +197,12 @@ def card_question(
             so "always" records nothing.
         reason: Why a hook asked for the card, if it said.
         subagent: Whether a subagent of this chat made the call.
+        to: The chat the call answers in, when the call names none (``reply``).
 
     Returns:
         The question for the owner.
     """
+    recipient = f" to {to}" if to else ""
     number = "" if card_id is None else f" (#{card_id})"
     where = SUBAGENT_WHERE if subagent else ""
     note = ""
@@ -220,7 +223,8 @@ def card_question(
         answers = f"{answers} ({TAPBACK_NOTE})"
         note = f"Either always answer will cover {saves!r}." if narrower else ""
     text, note = _with_reason(
-        f"approve tool call {call.name}({call.arguments}){number}{where}? {answers}",
+        f"approve tool call {call.name}({call.arguments}){recipient}{number}{where}? "
+        f"{answers}",
         note,
         reason,
     )

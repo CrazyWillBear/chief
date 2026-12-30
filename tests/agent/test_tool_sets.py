@@ -3,7 +3,41 @@
 from pathlib import Path
 
 from chief.agent.tool_sets import REPORTING_TOOLS, ToolSets
+from chief.config.schema import ToolProfile
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
+
+ALL_TOOLS = (
+    "shell",
+    "write_file",
+    "edit_file",
+    "read_file",
+    "web_fetch",
+    "group_chat",
+    "squad_task",
+    "finish",
+    "session",
+    "squad",
+    "text_owner",
+    "reply",
+    "send_msg",
+)
+FLOOR_TOOLS = (
+    "shell",
+    "write_file",
+    "edit_file",
+    "read_file",
+    "group_chat",
+    "squad_task",
+    "finish",
+    "session",
+    "squad",
+    "text_owner",
+)
+LISTS = {
+    "research": ToolProfile(allow=("web_fetch",)),
+    "all-but-shell": ToolProfile(allow=("*",), deny=("shell",)),
+    "bare": ToolProfile(deny=("web_fetch",)),
+}
 
 
 def _sets(root: Path, text: str | None = None) -> ToolSets:
@@ -11,43 +45,136 @@ def _sets(root: Path, text: str | None = None) -> ToolSets:
         path = session_dir("cli:t", root)
         path.mkdir(parents=True, exist_ok=True)
         (path / SETTINGS_FILE).write_text(text)
-    return ToolSets(SessionFiles(root))
+    return ToolSets(SessionFiles(root), LISTS)
+
+
+def _offered(sets: ToolSets, *, other_people: bool) -> set[str]:
+    return {n for n in ALL_TOOLS if sets.admits("cli:t", n, other_people=other_people)}
 
 
 def test_a_session_with_no_tools_setting_is_offered_every_tool(tmp_path: Path) -> None:
-    assert _sets(tmp_path).admits("cli:t", "shell")
+    assert _offered(_sets(tmp_path), other_people=False) == set(ALL_TOOLS)
 
 
 def test_an_off_tool_is_refused_and_the_rest_are_not(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
     sets.set_off("cli:t", {"shell": "cli:lead"})
-    assert not sets.admits("cli:t", "shell")
-    assert sets.admits("cli:t", "web_fetch")
+    assert not sets.admits("cli:t", "shell", other_people=False)
+    assert sets.admits("cli:t", "web_fetch", other_people=False)
     assert sets.off("cli:t") == {"shell": "cli:lead"}
 
 
-def test_a_set_offers_only_the_reporting_tools_and_its_on_names(tmp_path: Path) -> None:
-    sets = _sets(tmp_path, "tools: {set: research, on: [web_fetch]}\n")
-    assert all(sets.admits("cli:t", name) for name in REPORTING_TOOLS | {"web_fetch"})
-    assert not sets.admits("cli:t", "shell")
+def test_a_named_list_offers_its_allow_and_the_reporting_tools(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: research}\n")
+    assert _offered(sets, other_people=False) == REPORTING_TOOLS | {"web_fetch"}
 
 
-def test_an_off_name_is_refused_even_when_it_is_on(tmp_path: Path) -> None:
+def test_a_named_list_with_deny_subtracts_from_allow(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: all-but-shell}\n")
+    assert "shell" not in _offered(sets, other_people=False)
+    assert "write_file" in _offered(sets, other_people=False)
+
+
+def test_several_named_lists_offer_only_what_every_one_admits(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: [research, all-but-shell]}\n")
+    assert _offered(sets, other_people=False) == REPORTING_TOOLS | {"web_fetch"}
+    sets = _sets(tmp_path, "tools: {set: [research, bare]}\n")
+    assert _offered(sets, other_people=False) == REPORTING_TOOLS
+
+
+def test_an_on_name_is_an_extra_on_top_of_the_list(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: research, on: [write_file]}\n")
+    assert sets.admits("cli:t", "write_file", other_people=False)
+    assert not sets.admits("cli:t", "shell", other_people=False)
+
+
+def test_an_off_name_is_refused_even_when_the_list_or_on_offers_it(
+    tmp_path: Path,
+) -> None:
     sets = _sets(
         tmp_path,
         "tools: {set: research, on: [web_fetch], off: {web_fetch: owner}}\n",
     )
-    assert not sets.admits("cli:t", "web_fetch")
+    assert not sets.admits("cli:t", "web_fetch", other_people=False)
+
+
+def test_an_unknown_list_offers_only_the_reporting_tools(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: nosuch, on: [web_fetch]}\n")
+    assert _offered(sets, other_people=False) == REPORTING_TOOLS
+    assert sets.list_problem("cli:t", other_people=False) == "nosuch"
+
+
+def test_a_list_with_no_allow_is_treated_as_unknown(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: bare}\n")
+    assert _offered(sets, other_people=False) == REPORTING_TOOLS
 
 
 def test_a_reporting_tool_is_offered_even_when_it_is_off(tmp_path: Path) -> None:
     sets = _sets(tmp_path)
     sets.set_off("cli:t", {"send_msg": "owner"})
-    assert sets.admits("cli:t", "send_msg")
+    assert sets.admits("cli:t", "send_msg", other_people=False)
 
 
 def test_a_bad_tools_setting_offers_only_the_reporting_tools(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: {off: 3}\n")
-    assert all(sets.admits("cli:t", name) for name in REPORTING_TOOLS)
-    assert not sets.admits("cli:t", "shell")
+    assert _offered(sets, other_people=False) == REPORTING_TOOLS
     assert sets.off("cli:t") == {}
+
+
+def test_a_chat_with_other_people_is_offered_only_reply_and_send_msg(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path)
+    assert _offered(sets, other_people=True) == {"reply", "send_msg"}
+
+
+def test_a_chat_with_other_people_never_offers_a_floor_tool(tmp_path: Path) -> None:
+    sets = _sets(
+        tmp_path,
+        "tools: {set: all-but-shell, on: [shell, write_file, edit_file, read_file,"
+        " group_chat, squad_task, finish, session, squad, text_owner]}\n",
+    )
+    offered = _offered(sets, other_people=True)
+    assert not offered & set(FLOOR_TOOLS)
+
+
+def test_a_chat_with_other_people_takes_its_list_by_name(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: {set: research}\n")
+    assert _offered(sets, other_people=True) == {"web_fetch", "send_msg"}
+
+
+def test_a_chat_with_other_people_with_an_unknown_list_offers_nothing(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path, "tools: {set: nosuch}\n")
+    assert _offered(sets, other_people=True) == set()
+
+
+def test_a_chat_with_other_people_refuses_reply_once_it_is_off(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    sets.set_off("cli:t", {"reply": "cli:owner"})
+    assert not sets.admits("cli:t", "reply", other_people=True)
+    assert sets.admits("cli:t", "send_msg", other_people=True)
+
+
+def test_a_locked_chat_with_other_people_offers_nothing(tmp_path: Path) -> None:
+    sets = _sets(tmp_path, "tools: 3\n")
+    assert _offered(sets, other_people=True) == set()
+
+
+def test_auto_mode_does_not_open_a_floor_tool_in_a_chat_with_other_people(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path, "auto: yes\ntools: {set: all-but-shell, on: [shell]}\n")
+    assert not sets.admits("cli:t", "shell", other_people=True)
+
+
+def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    assert sets.list_names() == ["all-but-shell", "research", "texting"]
+
+
+def test_a_chat_with_other_people_defaults_to_the_texting_list(tmp_path: Path) -> None:
+    sets = _sets(tmp_path)
+    assert sets.chosen("cli:t", other_people=True) == ["texting"]
+    assert sets.chosen("cli:t", other_people=False) is None

@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from chief.adapters.base import LEAD
+from chief.adapters.imessage_send import run_imsg_subprocess
+from chief.agent.chat_reply import register_reply_tool
 from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
@@ -88,6 +90,7 @@ from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
+from chief.recipients import REPLY
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
@@ -139,7 +142,7 @@ async def _build_agent_core(
         return [mail_message(row) for row in rows]
 
     files = SessionFiles()
-    tool_sets = ToolSets(files)
+    tool_sets = ToolSets(files, config.tool_profiles)
     hooks, classifier, screen = build_hooks(
         config,
         provider,
@@ -185,14 +188,18 @@ async def _build_agent_core(
         # A subagent's calls are gated on its parent's thread, unannounced.
         context = ToolContext(thread_key, channel, subagent)
         announce = channel_announcer(dispatcher, audience)
+        # A subagent takes its parent's offers too, then its own narrower filter.
+        other_people = not audience(channel, thread_key)
         offers = {
             FINISH: lambda: manager.squads.temporary(thread_key),
             SQUAD_TASK: lambda: manager.squads.in_squad(thread_key),
             TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
+            REPLY: lambda: channel == IMESSAGE_CHANNEL and other_people,
         }
-        # A subagent takes its parent's offers too, then its own narrower filter.
         offered = OfferScope(
-            registry, offers, admits=partial(tool_sets.admits, thread_key)
+            registry,
+            offers,
+            admits=partial(tool_sets.admits, thread_key, other_people=other_people),
         )
         gated = GatedTools(
             registry=SubagentScope(offered) if subagent else offered,
@@ -256,10 +263,11 @@ async def _build_agent_core(
         inflight=inflight,
     )
 
-    async def text_owner(thread: str, text: str) -> None:
+    async def send_imessage(thread: str, text: str) -> None:
         await dispatcher.adapter(IMESSAGE_CHANNEL).send(thread, text)
 
-    register_text_owner_tool(registry, audience, text_owner)
+    register_text_owner_tool(registry, audience, send_imessage)
+    register_reply_tool(registry, audience, send_imessage, run_imsg_subprocess)
     pointer = card_pointer(dispatcher, primary)
     notify_owner = owner_notifier(dispatcher, primary)
     screen.outage.attach(notify_owner)

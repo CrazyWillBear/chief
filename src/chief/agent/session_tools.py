@@ -305,6 +305,7 @@ def register_session_tools(
             elif holder != context.thread_key:
                 refused.append(f"{name} is already taken by {holder}")
         maker = await manager.made_by(context.thread_key)
+        others = not owner_audience(context.channel, context.thread_key, owner_handles)
         for name in returning:
             holder = off.get(name)
             if holder is None:
@@ -318,7 +319,7 @@ def register_session_tools(
             )
             if holder == context.thread_key or (
                 lapsed
-                and tool_sets.admits(context.thread_key, name)
+                and tool_sets.admits(context.thread_key, name, other_people=others)
                 and thread_key != maker
             ):
                 del off[name]

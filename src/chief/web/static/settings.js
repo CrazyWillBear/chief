@@ -3,7 +3,7 @@
    time" to a screen reader. The panel is for the chat it was opened for, whatever
    is selected later. */
 const setPanel = el("tools-panel"), setPane = el("set-body"),
-  setTools = el("set-tools"), setFilter = el("set-filter"),
+  setTools = el("set-tools"), setFilter = el("set-filter"), setList = el("set-list"),
   setAlwaysBlock = el("set-always-block"), setAlways = el("set-always"),
   setAskBlock = el("set-ask-block"), setAskRules = el("set-ask-rules"),
   setAuto = el("set-auto"), setNotices = el("set-notices");
@@ -87,7 +87,14 @@ async function loadTools(){
   if (!p) return;
   renderNotices(p.notices);
   renderTools(p.tools);
+  renderList(p.lists);
   renderRules(p);
+}
+
+function renderList({options, current}){
+  setList.replaceChildren(...options.map(({value, label}) => new Option(label, value)));
+  if (!options.some(({value}) => value === current)) setList.append(new Option(current, current));
+  setList.value = current;
 }
 
 /* a change is saved for the chat the panel was opened for; the panel is then
@@ -114,5 +121,6 @@ el("set-open").onclick = () => {
 };
 el("set-close").onclick = () => setPanel.close();
 setFilter.oninput = applyFilter;
+setList.onchange = () => saveSetting("/settings/list", {list: setList.value});
 setAuto.onchange = () => saveSetting("/settings/auto",
   {auto: setAuto.value === "" ? null : setAuto.value === "true"});

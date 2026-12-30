@@ -32,6 +32,7 @@ from chief.gate_text import (
 from chief.hooks.posttool import PostTool
 from chief.persistence.session_files import SessionFiles
 from chief.provider.base import ToolCall
+from chief.recipients import REPLY
 from chief.tools import ToolContext
 
 # Raises a card (context, question by card number, call) and blocks for the answer.
@@ -160,6 +161,7 @@ class CardFlow:
         """Build the card's question, taking its number when it has one."""
         call = carded.call
         subagent = self.context.subagent is not None
+        to = self.context.thread_key if call.name == REPLY else ""
         if carded.network is not None:
             command = call.arguments.get("command", "")
             saves = tuple(self.policy.shell_rules(command) or ())
@@ -180,6 +182,7 @@ class CardFlow:
                 once_only=True,
                 reason=carded.reason,
                 subagent=subagent,
+                to=to,
             )
         saved = self.policy.rule_for(call, carded.scope)
         return partial(
@@ -190,6 +193,7 @@ class CardFlow:
             unnamed_copy=saved is None and self.policy.copy_unnamed(call),
             reason=carded.reason,
             subagent=subagent,
+            to=to,
         )
 
     async def _moved(self, carded: Carded) -> Carded | None:

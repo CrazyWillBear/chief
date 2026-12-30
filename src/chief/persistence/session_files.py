@@ -370,6 +370,25 @@ class SessionFiles:
             block.pop("off", None)
         self._store(thread_key, "tools", block or None)
 
+    def set_tools_list(self, thread_key: str, names: list[str]) -> None:
+        """Set the tool lists a chat is offered from; [] clears them.
+
+        Args:
+            thread_key: The chat.
+            names: The list names; one is written as a bare name, several as a list.
+
+        Raises:
+            OSError: The chat's ``tools`` block is bad, or the write failed; the
+                old file and the cache are kept.
+        """
+        self._extendable(thread_key, "tools")
+        block = dict(self.tools(thread_key) or {})
+        if names:
+            block["set"] = names[0] if len(names) == 1 else list(names)
+        else:
+            block.pop("set", None)
+        self._store(thread_key, "tools", block or None)
+
     def limits_of(self, source: str) -> dict[str, object]:
         """Return the limits a made chat copies from ``source``, as set.
 
@@ -458,6 +477,17 @@ class SessionFiles:
             block["off"] = off
         else:
             block.pop("off", None)
+        if "set" in block:
+            on = block.get("on")
+            extras = (
+                [name for name in on if name != tool] if isinstance(on, list) else []
+            )
+            if state == "on":
+                extras.append(tool)
+            if extras:
+                block["on"] = extras
+            else:
+                block.pop("on", None)
         self._store_many(thread_key, {"tools": block or None, "ask": asked or None})
 
     def _store(self, thread_key: str, key: str, value: object | None) -> None:
@@ -790,7 +820,7 @@ def _valid_tools(value: object) -> TypeGuard[dict[str, object]]:
     """Whether ``value`` maps only set, on and off, each to its shape."""
     if not isinstance(value, dict) or not set(value) <= {"set", "on", "off"}:
         return False
-    if "set" in value and not _text(value["set"]):
+    if "set" in value and not _list_names(value["set"]):
         return False
     on, off = value.get("on", []), value.get("off", {})
     if not isinstance(on, list) or not all(_text(name) for name in on):
@@ -801,6 +831,13 @@ def _valid_tools(value: object) -> TypeGuard[dict[str, object]]:
 def _text(value: object) -> bool:
     """Whether ``value`` is a non-empty string."""
     return isinstance(value, str) and bool(value)
+
+
+def _list_names(value: object) -> bool:
+    """Whether ``value`` is one list name, or a non-empty list of them."""
+    if isinstance(value, list):
+        return bool(value) and all(_text(name) for name in value)
+    return _text(value)
 
 
 def _valid_mcp(value: object) -> bool:

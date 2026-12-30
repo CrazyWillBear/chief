@@ -11,6 +11,7 @@ import logging
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 import yaml
@@ -278,9 +279,10 @@ def build_adapters(
             squad_routes,
             settings_routes=build_settings_routes(
                 core.manager,
-                ToolSets(core.manager.files),
+                ToolSets(core.manager.files, config.tool_profiles),
                 lambda: [spec.name for spec in core.registry.specs()],
                 tool_servers,
+                partial(owner_audience, owner_handles=config.imessage_owner_handles),
             ),
         )
         web_server = WebServer(web_app, config.web_host, config.web_port)

@@ -71,6 +71,10 @@ def wake(thread: str, text: str = "wake up") -> Message:
     return Message(channel="imessage", sender="system", thread_key=thread, text=text)
 
 
+async def _texts(app: App, thread: str) -> list[str]:
+    return [str(m["content"]) for m in await app.store.load(thread) if m.get("content")]
+
+
 async def assistant_texts(app: App, thread: str) -> list[str]:
     return [
         str(m["content"])
@@ -204,7 +208,7 @@ async def test_owner_typing_into_a_stranger_thread_from_web_stays_quiet(
         assert await assistant_texts(app, STRANGER) == ["on my way"]
 
 
-async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
+async def test_a_stranger_chat_cannot_schedule_so_nothing_is_carded(
     tmp_path: Path, sock_path: Path
 ) -> None:
     create = {
@@ -213,36 +217,42 @@ async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
         "spec": "0 9 * * *",
         "prompt": "say hi",
     }
-    script = [tool_turn("schedule", create), text_turn("scheduled"), text_turn("ok")]
-    provider = FakeProvider(script)
-    # ``schedule`` is allowed outright; listing it makes a call that cards.
-    carding = {"gate_always_ask": ("schedule",)}
-    async with running(tmp_path, sock_path, provider, **carding) as (app, device, web):
+    provider = FakeProvider([tool_turn("schedule", create), text_turn("ok")])
+    async with running(tmp_path, sock_path, provider) as (app, device, web):
+        await app.dispatcher.handle(wake(STRANGER))
+        assert await app.cron_service.list_enabled() == []
+        assert device.sent == []
+        assert web.sent == []
+    results = [m for m in provider.calls[-1] if m["role"] == "tool"]
+    assert results[-1]["content"] == "error: tool 'schedule' is not available here"
+
+
+async def test_a_reply_card_from_a_stranger_chat_goes_to_the_cockpit_only(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider(
+        [tool_turn("reply", {"text": "hello"}), text_turn("sent"), text_turn("ok")]
+    )
+    async with running(tmp_path, sock_path, provider) as (app, device, web):
         assert app.web_server is not None
         watcher = app.hub.listen(STRANGER)
-        ticks = app.hub.listen()
         turn = asyncio.create_task(app.dispatcher.handle(wake(STRANGER)))
         card = await next_frame(watcher, "approval", STRANGER)
-        assert "approve tool call schedule" in card["question"]
-        assert device.sent == []  # the stranger never sees the card
-        assert len(web.sent) == 1
-        pointer_thread, pointer = web.sent[0]
-        assert pointer_thread == "web:main"
-        assert STRANGER in pointer and "web cockpit" in pointer
+        assert f"reply({{'text': 'hello'}}) to {STRANGER}" in card["question"]
+        assert (
+            device.sent == []
+        )  # nothing reaches the stranger before the owner says yes
+        assert len(web.sent) == 1 and web.sent[0][0] == "web:main"
+        assert STRANGER in web.sent[0][1]
 
         # The stranger's "yes" never answers the card.
-        await app.dispatcher.handle(
-            Message(
-                channel="imessage", sender=STRANGER, thread_key=STRANGER, text="yes"
-            )
+        friend_yes = Message(
+            channel="imessage", sender=STRANGER, thread_key=STRANGER, text="yes"
         )
-        assert (
-            app.dispatcher.resolve_approval(
-                Message(
-                    channel="imessage", sender=STRANGER, thread_key=STRANGER, text="yes"
-                )
-            )
-            is False
+        await app.dispatcher.handle(friend_yes)
+        assert app.dispatcher.resolve_approval(friend_yes) is False
+        assert all(
+            "approve tool call" not in text for text in await _texts(app, STRANGER)
         )
 
         async with httpx.AsyncClient(
@@ -252,12 +262,9 @@ async def test_stranger_thread_card_goes_to_the_cockpit_and_only_owner_answers(
             resp = await client.post("/login", data={"password": "hunter2"})
             client.cookies.update(resp.cookies)
             resp = await client.post("/approve", json={"id": 1, "answer": "yes"})
-            assert resp.status_code == 200  # still pending: the "yes" didn't count
+            assert resp.status_code == 200
         await turn
-        await next_frame(ticks, "tick", STRANGER)  # the turn that asked
-        await next_frame(ticks, "tick", STRANGER)  # the approved call's own turn
-        assert len(await app.cron_service.list_enabled()) == 1
-        assert device.sent == []
+        assert device.sent == [(STRANGER, "hello")]
 
 
 async def test_a_reply_on_the_owners_web_thread_is_sent(
@@ -304,14 +311,13 @@ async def test_session_list_tags_owner_threads_and_the_primary_target(
         _web,
     ):
         await app.store.ensure_session(OWNER_HANDLE, "imessage")
-        await app.dispatcher.handle(wake(STRANGER))
+        await app.dispatcher.handle(wake(OWNER_HANDLE))
         listing = next(
             str(m["content"])
-            for m in await app.store.load(STRANGER)
+            for m in await app.store.load(OWNER_HANDLE)
             if m["role"] == "tool"
         )
     rows = {line.split()[1]: line for line in listing.splitlines()}
     assert "(owner, primary)" in rows["web:main"]
     assert "(owner)" in rows[OWNER_HANDLE]
     assert "primary" not in rows[OWNER_HANDLE]
-    assert "owner" not in rows[STRANGER]
