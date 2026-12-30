@@ -328,6 +328,19 @@ async def test_clear_wipes_transcript_keeps_row(
     assert await store.channel("cli:other") == "cli"
 
 
+async def test_the_session_tool_cannot_write_a_gate_rule_list(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    # Rules change only through the gate's own card answers, never the model's tool.
+    await store.ensure_session("cli:other", "cli")
+    registry, _ = make_registry(store)
+    result = await registry.dispatch(
+        call("allow", thread_key="cli:other", rules=["shell: rm"]), context=CTX
+    )
+    assert result.startswith("error")
+    assert disk_settings("cli:other") == {}
+
+
 async def test_delete_own_thread_refused(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

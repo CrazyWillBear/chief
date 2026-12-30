@@ -50,6 +50,7 @@ MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
 # The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
 RuleList = Literal["allow", "ask"]
+RULE_LISTS = frozenset({"allow", "ask"})
 
 # A file's (mtime_ns, size), or None when it is absent.
 _Stamp = tuple[int, int] | None
@@ -180,7 +181,7 @@ class SessionFiles:
         """
         current = self.rules(thread_key, which)
         if rule not in current:
-            self.set(thread_key, which, [*current, rule])
+            self._store(thread_key, which, [*current, rule])
 
     def set_mcp(
         self,
@@ -211,16 +212,21 @@ class SessionFiles:
 
         Args:
             thread_key: The thread.
-            key: A name in ``KNOWN_KEYS``.
+            key: A name in ``KNOWN_KEYS`` other than a rule list.
             value: The new value, or None to remove the key.
 
         Raises:
-            ValueError: ``key`` is not a known setting.
+            ValueError: ``key`` is not a known setting, or a rule list (those change
+                only through ``add_rule``).
             OSError: The file or its folder is a symlink, which is never written
                 through, or the write failed; the old file and the cache are kept.
         """
-        if key not in KNOWN_KEYS:
+        if key not in KNOWN_KEYS or key in RULE_LISTS:
             raise ValueError(f"unknown setting {key!r}")
+        self._store(thread_key, key, value)
+
+    def _store(self, thread_key: str, key: str, value: object | None) -> None:
+        """Write one key of the thread's file; see ``set``."""
         folder = session_dir(thread_key, self._root)
         path = folder / SETTINGS_FILE
         settings = dict(self._settings(thread_key))

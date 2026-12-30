@@ -108,6 +108,14 @@ def test_set_refuses_an_unknown_key(tmp_path: Path) -> None:
         SessionFiles(tmp_path).set("cli:t", "bogus", "x")
 
 
+def test_set_refuses_a_gate_rule_list(tmp_path: Path) -> None:
+    # Rules change only through add_rule, which the gate's own card answers use.
+    files = SessionFiles(tmp_path)
+    with pytest.raises(ValueError):
+        files.set("cli:t", "allow", ["shell: rm"])
+    assert files.rules("cli:t", "allow") == ()
+
+
 def test_a_failed_write_leaves_the_old_file_and_no_temp(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
