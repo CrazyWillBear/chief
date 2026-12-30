@@ -260,3 +260,15 @@ async def test_recent_gives_the_newest_posts_oldest_first_and_whether_older_are_
 
     posts, older = await board.recent(squad.id, 3)
     assert len(posts) == 3 and older is False
+
+
+async def test_with_members_talk_off_no_one_can_post(
+    board: Board, squads: SquadService, store: MessageStore
+) -> None:
+    await squads.set_members_talk("site", False)
+    for posting in (board.post(A, "hi"), board.post(LEAD, "@a go")):
+        with pytest.raises(SquadError, match="members talk is off"):
+            await posting
+    with pytest.raises(SquadError, match="members talk is off"):
+        await board.post_as_owner("site", "@everyone go")
+    assert await labels(store) == {LEAD: [], A: [], B: []}

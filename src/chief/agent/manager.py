@@ -597,7 +597,9 @@ class SessionManager:
             proxied=thread_key in proxies,
             is_proxy=thread_key in proxies.values(),
             phone=phone,
-            in_squad=thread_key in await self.grouped(),
+            # With members talk off the squad has no group chat to explain.
+            in_squad=thread_key in await self.grouped()
+            and not self._squads.isolated(thread_key),
         )
         squad = await self._squads.block(thread_key)
         return "\n\n".join(filter(None, (reach, squad)))

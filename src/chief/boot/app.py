@@ -21,6 +21,7 @@ from chief.agent.idle_compact import IdleCompactService
 from chief.agent.inbox import mail_message
 from chief.agent.manager import SessionManager
 from chief.agent.prompt import boot_prompt
+from chief.agent.reply_reminder import GROUP_CHAT
 from chief.agent.text_owner import (
     IMESSAGE_CHANNEL,
     TEXT_OWNER,
@@ -88,6 +89,7 @@ from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
+from chief.recipients import recipients_of
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
@@ -165,8 +167,18 @@ async def _build_agent_core(
         return None
 
     async def outright(call: ToolCall, context: ToolContext) -> bool:
-        if in_shared_folder(await seat(context.thread_key), call):
+        cut_off = manager.squads.cut_off(context.thread_key)
+        if not cut_off and in_shared_folder(await seat(context.thread_key), call):
             return True
+        # The router refuses it anyway, and a card would show which names exist.
+        if cut_off and call.name == "send_msg":
+            to = recipients_of(call.arguments)
+            for thread in to.threads if to else ():
+                answering = await store.messaged(thread, context.thread_key)
+                if await manager.squads.message_problem(
+                    context.thread_key, thread, answering=answering
+                ):
+                    return True
         rules = gate.policy.rules
         if rules.messages_owner(call) or call.name in LEAD_CAPABLE_TOOLS:
             return True
@@ -185,9 +197,17 @@ async def _build_agent_core(
         # A subagent's calls are gated on its parent's thread, unannounced.
         context = ToolContext(thread_key, channel, subagent)
         announce = channel_announcer(dispatcher, audience)
+
+        def says_who() -> bool:
+            # A subagent runs these without saying who asks, so what a cut-off
+            # member may not see can't be held from its subagent.
+            return not (subagent and manager.squads.cut_off(thread_key))
+
         offers = {
+            **dict.fromkeys(("session", "schedule", "monitor"), says_who),
             FINISH: lambda: manager.squads.temporary(thread_key),
             SQUAD_TASK: lambda: manager.squads.in_squad(thread_key),
+            GROUP_CHAT: lambda: not manager.squads.isolated(thread_key),
             TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
         }
         # A subagent takes its parent's offers too, then its own narrower filter.

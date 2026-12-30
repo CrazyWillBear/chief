@@ -145,6 +145,11 @@ class Board:
         # Held until the post is stored, so its squad can't go or change leader.
         async with self._squads.holding() as squads:
             squad = squad_for(squads, author) if author else find(squads, squad_name)
+            if squad.members_isolated:
+                raise SquadError(
+                    f"members talk is off in squad {squad.name}, so it has no "
+                    "group chat"
+                )
             if len(text) > POST_CHARS:
                 raise SquadError(
                     f"a post can have at most {POST_CHARS:,} characters, and this has "

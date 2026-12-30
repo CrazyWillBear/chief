@@ -71,6 +71,12 @@ A member messages only its squad, or a session that messaged it, and a schedule 
 monitor it sets wakes only its squad. Members don't report to the owner; the leader does.
 No status pings or acknowledgements.
 
+**Members talk off.** The owner can turn off a squad's members talk on its page. Then
+the squad has no group chat, and a member reaches only its leader: it sees only its own
+tasks, is not told of the shared folder, and sets schedules and monitors only for itself
+or the leader. A task's result is not passed to the tasks that waited on it. As leader,
+pass nothing from one member to another.
+
 ## Temporary sessions
 
 `squad action=add session=<name> temporary=true message=<job>` makes one. When its job

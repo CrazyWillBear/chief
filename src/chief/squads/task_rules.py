@@ -103,6 +103,59 @@ def members_only(squad: Squad, board: Mapping[int, SquadTask]) -> dict[int, Squa
     }
 
 
+def sees_only_own(squad: Squad, actor: str | None) -> bool:
+    """Whether a session sees only its own tasks, as a cut-off member does.
+
+    Args:
+        squad: The squad.
+        actor: The thread key reading, or None for the owner.
+    """
+    return squad.members_isolated and actor is not None and actor != squad.leader
+
+
+def shown_to(
+    squad: Squad, actor: str | None, board: Mapping[int, SquadTask]
+) -> set[int] | None:
+    """The task numbers a session may see; None when it sees the whole board.
+
+    Args:
+        squad: The squad.
+        actor: The thread key reading, or None for the owner.
+        board: The tasks, by number.
+    """
+    if not sees_only_own(squad, actor):
+        return None
+    return {number for number, task in board.items() if actor in task.assignees}
+
+
+def seen_by(
+    squad: Squad, actor: str | None, board: Mapping[int, SquadTask]
+) -> Mapping[int, SquadTask]:
+    """The board as a session reads it: a cut-off member learns of no other one.
+
+    A task it shares shows it neither the other member, that member's notes, nor
+    a result that member wrote.
+
+    Args:
+        squad: The squad.
+        actor: The thread key reading, or None for the owner.
+        board: The tasks, by number.
+    """
+    if not sees_only_own(squad, actor):
+        return board
+    heard = (actor, squad.leader, None)  # None is the owner
+    seen: dict[int, SquadTask] = {}
+    for number, task in board.items():
+        notes = tuple(note for note in task.notes if note.author in heard)
+        seen[number] = replace(
+            task,
+            assignees=tuple(key for key in task.assignees if key == actor),
+            notes=notes,
+            result=task.result if any(n.text == task.result for n in notes) else "",
+        )
+    return seen
+
+
 def changed(
     squad: Squad,
     tasks: Mapping[int, SquadTask],
@@ -137,6 +190,8 @@ def changed(
     else:
         current = _task(tasks, number)
         if member:
+            if sees_only_own(squad, actor) and actor not in current.assignees:
+                raise SquadError(f"there is no task #{number}")
             _member_may(actor, current, change)
             if current.status == "done" and change.status == "done":
                 return dict(tasks)

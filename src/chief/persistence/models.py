@@ -11,6 +11,11 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+# The sender of chief's own mail, and the label of words from a session.
+CHIEF = "chief"
+PEER = "peer"
+
+
 class Base(DeclarativeBase):
     """Declarative base for all chief tables."""
 
@@ -145,6 +150,9 @@ class SquadRow(_Stamped, Base):
     # chief stops in between, or that read fails, this is all that tells the package
     # on a later read to start the squad off, not on the default or a changed pin.
     origin: Mapped[str | None] = mapped_column(String, default=None)
+    # Nullable so _reconcile_columns adds it: False closes the members' talk to each
+    # other and to the group chat; NULL or True is the default, talk on.
+    members_talk: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
 
 class SquadMemberRow(_Stamped, Base):

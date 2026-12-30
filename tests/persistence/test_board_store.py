@@ -264,3 +264,111 @@ async def test_each_post_notifies_once_after_it_commits(engine: AsyncEngine) -> 
     )
     await store.insert(row, {})
     assert seen == [0]
+
+
+async def test_turning_members_talk_off_passes_every_unread_post_for_good(
+    box: Box, squad: Squad
+) -> None:
+    await box.post(squad, "p-1", author=B, a="peer", lead="peer")
+    await box.post(squad, "p-2", author=None, b="owner")
+    await box.squads.set_members_talk(squad.id, False)
+    assert await box.mail.unread_threads() == []
+    await box.squads.set_members_talk(squad.id, True)
+    for thread in (LEAD, A, B):
+        assert await box.unread(thread) == []
+    # Never delivered, so never read back as something the thread was told.
+    assert await box.mail.read_mail(A, "peer", 10) == []
+    await box.post(squad, "p-3", author=LEAD)
+    assert [key for key, _ in await box.unread(A)] == ["p-3"]
+
+
+async def test_a_session_joining_while_members_talk_is_off_gets_no_old_posts(
+    box: Box, squad: Squad
+) -> None:
+    await box.post(squad, "p-1", author=B)
+    await box.squads.set_members_talk(squad.id, False)
+    await box.mail.ensure_session("web:c", "web")
+    await box.squads.add_member(squad.id, "web:c", made=False)
+    await box.squads.set_members_talk(squad.id, True)
+    assert await box.unread("web:c") == []
+
+
+async def test_turning_members_talk_off_drops_mail_and_asks_between_members_only(
+    box: Box, squad: Squad
+) -> None:
+    for id_, sender, recipient, asks in (
+        ("m-1", B, A, True),
+        ("m-2", LEAD, A, True),
+        ("m-3", A, B, False),
+        ("m-4", A, LEAD, False),
+        ("m-5", B, A, True),
+    ):
+        await box.mail.save_mail(
+            PeerMessageRow(
+                id=id_,
+                sender=sender,
+                recipient=recipient,
+                text="x",
+                sender_label="peer",
+                created_at=1.5,
+                tell_on_stop=asks,
+            )
+        )
+    await box.read(A, "m-5")  # a sibling's ask that had already arrived
+    await box.squads.set_members_talk(squad.id, False)
+    await box.squads.set_members_talk(squad.id, True)
+    assert [key for key, _ in await box.unread(A)] == ["m-2"]
+    assert await box.unread(B) == []
+    assert [key for key, _ in await box.unread(LEAD)] == ["m-4"]
+    # Only the leader's ask of web:a stands.
+    await box.read(A, "m-2")
+    assert [ask.sender for ask in await box.mail.watchers(A)] == [LEAD]
+
+
+def _mail(id_: str, sender: str, recipient: str, label: str) -> PeerMessageRow:
+    # A stop or finish notice is marked with the squad it is news of.
+    return PeerMessageRow(
+        id=id_,
+        sender=sender,
+        recipient=recipient,
+        text="x",
+        sender_label=label,
+        squad_key="1@x" if "(" in sender else None,
+        created_at=1.5,
+    )
+
+
+async def test_turning_members_talk_off_drops_a_siblings_words_sent_as_chiefs(
+    box: Box, squad: Squad
+) -> None:
+    for mail in (
+        _mail("m-1", "chief", A, "peer"),  # a sibling's task result, or its stop
+        _mail("m-2", "chief", A, "system"),
+        _mail("m-3", f"{B} (finished)", A, "peer"),
+        _mail("m-4", "chief", LEAD, "peer"),
+    ):
+        await box.mail.save_mail(mail)
+    await box.squads.set_members_talk(squad.id, False)
+    assert [key for key, _ in await box.unread(A)] == ["m-2"]
+    assert [key for key, _ in await box.unread(LEAD)] == ["m-4"]
+
+
+async def test_a_leader_made_a_member_while_talk_is_off_keeps_no_member_mail(
+    box: Box, squad: Squad
+) -> None:
+    await box.squads.set_members_talk(squad.id, False)
+    await box.mail.save_mail(_mail("m-1", B, LEAD, "peer"))
+    await box.mail.save_mail(_mail("m-2", f"{B} (quiet)", LEAD, "peer"))
+    [stored] = await box.squads.all()
+    await box.squads.set_leader(stored, A, made=False, demote=True)
+    assert await box.unread(LEAD) == []
+
+
+async def test_a_session_joining_while_talk_is_off_keeps_no_member_mail(
+    box: Box, squad: Squad
+) -> None:
+    await box.squads.set_members_talk(squad.id, False)
+    await box.mail.ensure_session("web:c", "web")
+    await box.mail.save_mail(_mail("m-1", B, "web:c", "peer"))
+    await box.squads.add_member(squad.id, "web:c", made=False)
+    assert await box.unread("web:c") == []

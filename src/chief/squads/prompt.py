@@ -24,6 +24,11 @@ _GROUP_CHAT = (
     "reads the post when their next turn starts."
 )
 _LEADER_WAKES = " A post from the owner that names no one wakes you."
+# A rule, not a lock: the leader can still pass words along by hand.
+_LEADER_RELAY = (
+    "Members talk is off: members reach only you, and each sees only its own "
+    "chat with you. Do not pass one member's messages or files to another."
+)
 
 _REPORTING = (
     "Message the leader only if it would do something different after reading: you "
@@ -50,13 +55,18 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
         chat works.
     """
     leads = thread_key == squad.leader
+    # With members talk off a member sees its leader only, and no group chat.
+    hidden = squad.members_isolated and not leads
     reporting = ""
     if leads:
         role = "leader. You direct the members and speak to the owner for the squad"
         members = list(squad.members)
     else:
         role = (
-            "member. You work for the leader, and can message only the sessions "
+            "member. You work for the leader, and can message only the leader or "
+            "the sessions that messaged you"
+            if hidden
+            else "member. You work for the leader, and can message only the sessions "
             "in this squad or ones that messaged you"
         )
         report = _MEMBER_REPORT
@@ -66,7 +76,7 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
                 ". You are temporary, here for one job: when it is done, call finish "
                 "with your result, and you leave the squad"
             )
-        reporting = f"Reporting: {_REPORTING}{report}\n"
+        reporting = f"Reporting: {_REPORTING}{report}"
         members = [member for member in squad.members if member != thread_key]
     label = "Members" if leads else "Other members"
     state = (
@@ -75,17 +85,25 @@ def prompt_block(squad: Squad, thread_key: str) -> str:
         else ""
     )
     work = _work_lines(squad, thread_key) if squad.repo is not None else []
-    repo = "".join(f"\n{line}" for line in work)
-    body = (
-        f"Squad: {squad.name}\n"
-        f"Your role: {role}.\n"
-        f"Leader: {listed([squad.leader])}\n"
-        f"{label}: {listed(members)}{state}{repo}\n"
+    folder = (
         f"Shared folder: {shared_dir(squad.key)}. Every session in the squad can "
-        "write files there without approval; use it for anything too long to post.\n"
-        f"{reporting}"
-        f"Group chat: {_GROUP_CHAT}{_LEADER_WAKES if leads else ''}"
+        "write files there without approval; use it for anything too long to post."
     )
+    if squad.members_isolated:
+        chat = _LEADER_RELAY if leads else ""
+    else:
+        chat = f"Group chat: {_GROUP_CHAT}{_LEADER_WAKES if leads else ''}"
+    lines = [
+        f"Squad: {squad.name}",
+        f"Your role: {role}.",
+        f"Leader: {listed([squad.leader])}",
+        *([] if hidden else [f"{label}: {listed(members)}{state}"]),
+        *work,
+        *([] if hidden else [folder]),
+        reporting,
+        chat,
+    ]
+    body = "\n".join(line for line in lines if line)
     return render_section("squad", _INTRO, body)
 
 
