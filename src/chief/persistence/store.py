@@ -1,6 +1,6 @@
 """Message store: per-thread transcripts, over the mail that enters them."""
 
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
@@ -164,16 +164,40 @@ class MessageStore(MailStore):
     async def replace(self, thread_key: str, messages: list[dict[str, Any]]) -> None:
         """Swap a thread's whole persisted transcript in one commit.
 
+        The messages that end the new transcript and already end the stored one
+        keep their times. Each other new message (a compaction's note) takes the
+        time of the last stored message it replaced, or now if it replaced none.
+
         Args:
             thread_key: The thread's key.
             messages: The wire messages that become the whole transcript.
         """
         async with self._factory() as db:
+            stored = list(
+                await db.scalars(
+                    select(MessageRow)
+                    .where(MessageRow.thread_key == thread_key)
+                    .order_by(MessageRow.id)
+                )
+            )
+            kept = 0
+            while (
+                kept < min(len(stored), len(messages))
+                and stored[-1 - kept].message == messages[-1 - kept]
+            ):
+                kept += 1
+            replaced = len(stored) - kept
+            fresh = stored[replaced - 1].created_at if replaced else datetime.now(UTC)
+            times = [fresh] * (len(messages) - kept) + [
+                row.created_at for row in stored[replaced:]
+            ]
             await db.execute(
                 delete(MessageRow).where(MessageRow.thread_key == thread_key)
             )
-            for message in messages:
-                db.add(MessageRow(thread_key=thread_key, message=message))
+            for message, at in zip(messages, times, strict=True):
+                db.add(
+                    MessageRow(thread_key=thread_key, message=message, created_at=at)
+                )
             await db.commit()
 
     async def clear(self, thread_key: str) -> None:
