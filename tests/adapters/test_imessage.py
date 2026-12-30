@@ -1,6 +1,7 @@
 """iMessage adapter over a fake chat.db: cursor, mapping, echo, send."""
 
 import asyncio
+import os
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable
@@ -1021,6 +1022,54 @@ async def test_a_cursor_from_another_chat_db_starts_over_at_its_head(
     _group(owner, "N", "g-n")
     await _tick(adapter)
     assert [m.text for m in harness.delivered] == ["N"]
+
+
+def _sent(epoch: float) -> int:
+    """A ``message.date`` for a row sent at ``epoch`` (nanoseconds since 2001)."""
+    return int((epoch - imessage_store.APPLE_EPOCH) * 1e9)
+
+
+@pytest.mark.parametrize("saved", ["", "12x"], ids=["empty", "garbled"])
+async def test_an_unreadable_cursor_resumes_from_messages_sent_after_its_write(
+    tmp_path: Path, saved: str
+) -> None:
+    """A crash mid-write leaves the cursor empty, or garbled. Its mtime is the
+    last write, so the rows sent after it are the ones still waiting."""
+    harness = Harness(tmp_path)
+    now = time.time()
+    harness.store.add_message(OWNER, "handled", date=_sent(now - 900))
+    harness.store.add_message(OWNER, "waiting", date=_sent(now - 100))
+    harness.cursor_path.write_text(saved)
+    written = now - 300
+    os.utime(harness.cursor_path, (written, written))
+    await _tick(await _primed(harness))
+    assert [m.text for m in harness.delivered] == ["waiting"]
+    # The resumed position is saved, so the next boot does not read it again.
+    await _tick(await _primed(harness))
+    assert [m.text for m in harness.delivered] == ["waiting"]
+
+
+async def test_an_unreadable_cursor_never_skips_a_message_newer_than_its_write(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    now = time.time()
+    harness.store.add_message(OWNER, "first", date=_sent(now - 50))
+    harness.store.add_message(OWNER, "second", date=_sent(now - 10))
+    harness.cursor_path.write_text("")
+    written = now - 300
+    os.utime(harness.cursor_path, (written, written))
+    await _tick(await _primed(harness))
+    assert [m.text for m in harness.delivered] == ["first", "second"]
+
+
+async def test_a_missing_cursor_still_starts_at_the_newest_message(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    harness.store.add_message(OWNER, "old", date=_sent(time.time() - 900))
+    await _tick(await _primed(harness))
+    assert harness.delivered == []
 
 
 async def test_a_failed_copy_lookup_delivers_rather_than_drops(
