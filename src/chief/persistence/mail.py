@@ -32,7 +32,7 @@ from chief.persistence.board import (
 )
 from chief.persistence.models import (
     CHIEF,
-    HELD_CALL,
+    GATED_CALL,
     PEER,
     Base,
     DirectRow,
@@ -361,7 +361,7 @@ class MailStore(SessionSettings):
             func.substr(PeerMessageRow.sender, 1, len(member) + 2) == f"{member} (",
             PeerMessageRow.sender.endswith(")"),
             # Matched as a fixed text, so a "%" or "_" in a key cannot match it.
-            ~PeerMessageRow.sender.contains(HELD_CALL),
+            ~PeerMessageRow.sender.contains(GATED_CALL),
         )
         async with self._factory() as db:
             mail = await db.scalar(

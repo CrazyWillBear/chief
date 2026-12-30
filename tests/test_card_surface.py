@@ -170,7 +170,7 @@ async def test_a_stranger_members_held_call_is_framed_for_its_leader(rig: Rig) -
     [(_, _, text)] = rig.told
     assert "[untrusted content" in text and "why: leak" in text
     # Sent as the member, so the leader's turn over it is not charged to the squad.
-    assert rig.senders == ["web:a (held call #1)"]
+    assert rig.senders == ["web:a (gated call #1)"]
 
 
 async def test_a_held_call_reaches_the_leader_agent_and_not_the_owner(rig: Rig) -> None:

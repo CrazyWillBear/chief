@@ -219,7 +219,7 @@ async def test_a_stranger_members_held_call_reaches_its_leader_as_untrusted(
         await wakes_done(app)
         # The leader's copy of the call is the stranger's words, so it is framed.
         told = [
-            n.text for n in await mail_between(app, f"{STRANGER} (held call #1)", LEAD)
+            n.text for n in await mail_between(app, f"{STRANGER} (gated call #1)", LEAD)
         ]
         assert len(told) == 1
         assert "[untrusted content " in told[0]

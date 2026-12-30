@@ -15,8 +15,9 @@ def _utcnow() -> datetime:
 CHIEF = "chief"
 PEER = "peer"
 # Between a stranger member and its call number: the sender of chief's notice of a
-# call the gate held, which reads as the member's own mail but is not.
-HELD_CALL = " (held call #"
+# call the gate held, which reads as the member's own mail but is not. A stop notice
+# says "held call #N", so this must differ or the stop would count as already told.
+GATED_CALL = " (gated call #"
 
 
 class Base(DeclarativeBase):

@@ -22,7 +22,7 @@ from chief.card_frame import card_frame, noted, tagged
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate_held import leader_dropped, leader_expired, leader_notice
 from chief.peers.envelope import CHIEF
-from chief.persistence.models import HELD_CALL
+from chief.persistence.models import GATED_CALL
 from chief.policy import Audience
 from chief.tools import ToolContext
 
@@ -74,7 +74,7 @@ def _sender(thread_key: str, card_id: int, outside: bool) -> str:
     A member whose chat has others in it is named as itself, so the leader's turn
     over the notice is not charged to the squad (``SquadService.charged_to``).
     """
-    return f"{thread_key}{HELD_CALL}{card_id})" if outside else CHIEF
+    return f"{thread_key}{GATED_CALL}{card_id})" if outside else CHIEF
 
 
 def _no_change(thread_key: str) -> None:

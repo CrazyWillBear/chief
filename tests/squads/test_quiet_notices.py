@@ -454,8 +454,20 @@ async def test_a_held_call_notice_is_chiefs_report_not_the_member_hearing_from_i
 ) -> None:
     # The gate reports a stranger member's held call to its leader; that is not the
     # member speaking, so a quiet notice for the member still is due.
-    await scene.mail(f"{A} (held call #1)", LEAD, scene.now)
+    await scene.mail(f"{A} (gated call #1)", LEAD, scene.now)
     assert await scene.store.heard_from(A, LEAD) is None
+    # The member's own stop notice over a held call is it speaking.
+    await scene.mail(f"{A} (held call #1)", LEAD, scene.now)
+    assert await scene.store.heard_from(A, LEAD) == scene.now
+
+
+async def test_a_held_call_notice_leaves_the_stop_notice_over_that_call_owed(
+    scene: Scene,
+) -> None:
+    read = time.time()  # after the member joined the squad
+    await scene.mail(LEAD, A, read)
+    await scene.mail(f"{A} (gated call #1)", LEAD, read + 1)
+    assert await scene.store.owes_report(A, LEAD, f"{A} (held call #1)")
 
 
 async def test_the_owners_typed_turn_is_stamped_and_is_not_work(

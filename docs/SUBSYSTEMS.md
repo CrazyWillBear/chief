@@ -1151,7 +1151,7 @@ leader turn its mail opened, so a stranger cannot spend the limit and halt the s
 instance budget still counts those calls. A stop notice and a finished member's result
 carry their squad's key (`peer_messages.squad_key`), so the turn they open is charged
 too, unless that squad is gone or the member is a stranger's. A held call of such a member
-reaches its leader as `member (held call #N)`, so the leader's turn over it is not
+reaches its leader as `member (gated call #N)`, so the leader's turn over it is not
 charged either. A subagent of a member is charged to its squad (unless that member is a
 stranger's), but a leader's subagents are not.
 A compaction's calls are charged like the turn's it runs in; `/compact` and idle
