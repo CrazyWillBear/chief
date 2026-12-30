@@ -301,16 +301,17 @@ async def test_a_held_card_is_recorded_as_held_until_released(
     assert [c.held for c in await store.left_open()] == [False]
 
 
-async def test_an_answered_card_leaves_the_ledger(engine: AsyncEngine) -> None:
+async def test_an_answered_card_leaves_the_ledger_once_finished(
+    engine: AsyncEngine,
+) -> None:
     store = OpenCardStore(make_session_factory(engine))
     broker = ApprovalBroker(ledger=store)
     card = await broker.park("web:a", lambda n: "ok?", send)
     assert broker.answer(card.id, "yes")
     await card.future
-    for _ in range(100):  # the close is written as a task after the answer
-        if not await store.left_open():
-            break
-        await asyncio.sleep(0.01)
+    await broker.keep(card.id, Approval.ONCE)
+    assert [c.answer for c in await store.left_open()] == ["once"]
+    await broker.finish(card.id)
     assert await store.left_open() == []
 
 
@@ -420,3 +421,27 @@ async def test_an_answer_after_a_stop_begins_is_refused_and_the_call_does_not_ru
     assert broker.take_refused() == [card.id]
     assert broker.take_refused() == []
     assert [c.id for c in await store.left_open()] == [card.id]
+
+
+class _BrokenAnswers(MemoryLedger):
+    async def answer(self, card_id: int, verdict: str) -> None:
+        raise OSError("disk full")
+
+
+async def test_an_answer_that_cannot_be_saved_is_not_kept(engine: AsyncEngine) -> None:
+    broker = ApprovalBroker(ledger=_BrokenAnswers())
+    card = await broker.park("web:a", lambda n: "ok?", send)
+    assert broker.answer(card.id, "yes")
+    with pytest.raises(OSError):
+        await broker.keep(card.id, Approval.ONCE)
+
+
+async def test_an_answered_blocked_ask_leaves_no_row(engine: AsyncEngine) -> None:
+    store = OpenCardStore(make_session_factory(engine))
+    broker = ApprovalBroker(ledger=store)
+    asking = asyncio.create_task(broker.ask("web:a", "ok?", send, call="shell ls"))
+    await asyncio.sleep(0.01)
+    (card,) = broker.open_cards()
+    broker.answer(card.id, "yes")
+    assert await asking is Approval.ONCE
+    assert await store.left_open() == []

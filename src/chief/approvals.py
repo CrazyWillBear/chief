@@ -114,8 +114,11 @@ class CardLedger(Protocol):
     async def mark(self, card_id: int, held: bool) -> None:
         """Record whether a card is held."""
 
+    async def answer(self, card_id: int, verdict: str) -> None:
+        """Save the owner's verdict; it must be saved before the call runs."""
+
     async def close(self, card_id: int) -> None:
-        """Forget a card that closed."""
+        """Forget a card with nothing left to tell its session."""
 
 
 class MemoryLedger:
@@ -131,6 +134,9 @@ class MemoryLedger:
 
     async def mark(self, card_id: int, held: bool) -> None:
         """Nothing to record."""
+
+    async def answer(self, card_id: int, verdict: str) -> None:
+        """Nothing to save."""
 
     async def close(self, card_id: int) -> None:
         """Nothing to forget."""
@@ -228,8 +234,9 @@ class ApprovalBroker:
             if card.timer is not None:
                 card.timer.cancel()
             self._cards.pop(card_id, None)
-            # A stop keeps the row for the next boot.
-            if self._stopping:
+            # Only a card cancelled before it closed is forgotten here. Otherwise its
+            # caller forgets it (finish), and a stop keeps every row for the next boot.
+            if self._stopping or not future.cancelled():
                 return
             task = asyncio.create_task(self._ledger.close(card_id))
             self._closing.add(task)
@@ -278,10 +285,40 @@ class ApprovalBroker:
                 asyncio.shield(card.future), self._timeout
             )
         except TimeoutError:
-            return Approval.DENY
+            resolution = Settled.EXPIRED
+        except asyncio.CancelledError:
+            # Nobody is left to hear the outcome, so forget the card (a stop keeps it).
+            if not self._stopping:
+                await self.finish(card.id)
+            raise
         finally:
             self._settle(card.id, Settled.EXPIRED)
+        if not self._stopping:
+            await self.finish(card.id)
         return resolution.verdict if isinstance(resolution, Answer) else Approval.DENY
+
+    async def keep(self, card_id: int, verdict: Approval) -> None:
+        """Save the owner's verdict in the ledger before the card's call runs.
+
+        Args:
+            card_id: The card's number.
+            verdict: The owner's verdict.
+
+        Raises:
+            Exception: Whatever the ledger raised; the call must not run unsaved.
+        """
+        await self._ledger.answer(card_id, verdict.value)
+
+    async def finish(self, card_id: int) -> None:
+        """Forget a card with nothing left to tell; a failure is logged.
+
+        Args:
+            card_id: The card's number.
+        """
+        try:
+            await self._ledger.close(card_id)
+        except Exception:
+            logger.exception("could not forget closed card #%d", card_id)
 
     def answer(self, card_id: int, text: str, reason: str = "") -> bool:
         """Answer one card by its number; anything but a clear yes denies.
