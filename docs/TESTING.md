@@ -1,6 +1,8 @@
 # TESTING — conventions and seams
 
-The done-check, in full:
+The done-check, in full: run `scripts/check.sh`. It runs the commands below, the browser
+tests when a browser is installed, and pytest split into groups that run at the same
+time (`-j N` sets how many). A new test file or folder is picked up by itself.
 
 ```
 uv run pytest && uv run ruff format --check . && uv run ruff check . && uv run mypy .
