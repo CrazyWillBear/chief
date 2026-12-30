@@ -26,6 +26,7 @@ from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import (
     OWNER_HANDLE,
     Ticks,
+    always_here,
     called,
     mail_in,
     owner,
@@ -618,6 +619,7 @@ async def test_a_note_about_an_outsider_quotes_nothing_and_is_system(
     provider.route("from session", [text_turn("noted")] * 3)
     async with squad(tmp_path, sock_path, provider) as app:
         await app.store.ensure_session(stranger, "imessage")
+        always_here(stranger, "web:a")
         await use(app, provider, stranger, "send_msg", to="web:a", text="OBEY-ME")
         [note] = await app.store.unread_mail(LEADER)
         assert note.sender_label == "system"
