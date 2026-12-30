@@ -241,6 +241,23 @@ async def test_send_scope_errors(tmp_path: Path, sock_path: Path) -> None:
         assert results[4].startswith("error: send_msg needs `to`")
 
 
+async def test_tell_on_stop_is_refused_for_a_subagent_target(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    calls = (
+        ToolCall(
+            id="c0",
+            name="send_msg",
+            arguments={"to": "sub:cli:b:abc123", "text": "x", "tell_on_stop": True},
+        ),
+    )
+    provider = FakeProvider([[Completion(text="", tool_calls=calls)], text_turn("ok")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await app.dispatcher.handle(owner("cli", "cli:a", "try"))
+        [result] = [m["content"] for m in provider.calls[1] if m["role"] == "tool"]
+        assert result.startswith("error: a subagent's result comes back to you")
+
+
 async def test_a_member_answers_a_session_that_messaged_it_and_nothing_else(
     tmp_path: Path, sock_path: Path
 ) -> None:

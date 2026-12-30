@@ -31,6 +31,7 @@ class PeerMessage:
     reply_to: str | None = None
     squad_key: str | None = None
     copy_id: str | None = None
+    tell_on_stop: bool = False
 
     @property
     def row_id(self) -> str:
@@ -84,6 +85,7 @@ def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:
         sender_label=label,
         created_at=time.time(),
         squad_key=message.squad_key,
+        tell_on_stop=message.tell_on_stop or None,
     )
 
 

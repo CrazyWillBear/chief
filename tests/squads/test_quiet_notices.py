@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -69,12 +70,18 @@ class Outbox:
     def __init__(self, store: MessageStore) -> None:
         self.store = store
         self.sent: list[PeerMessage] = []
+        self.announced: list[tuple[str, str, list[str]]] = []
 
     async def deliver(
         self, message: PeerMessage, channel: str, rendered: str, label: str
     ) -> None:
         self.sent.append(message)
         await self.store.save_mail(mail_row(message, rendered, label))
+
+    async def announce(self, sender: str, post_id: str, to: Sequence[str]) -> list[str]:
+        """Record a wake for a row the caller has already saved."""
+        self.announced.append((sender, post_id, list(to)))
+        return []
 
 
 @dataclass

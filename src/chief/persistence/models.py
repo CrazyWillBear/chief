@@ -95,6 +95,9 @@ class PeerMessageRow(Base):
     # The key of the squad whose member's stop or finish this tells of, else None.
     # Nullable so _reconcile_columns adds it.
     squad_key: Mapped[str | None] = mapped_column(String, default=None)
+    # Set on a message asking to be told once when its recipient next stops; the
+    # notice clears it. Nullable so _reconcile_columns adds it.
+    tell_on_stop: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
 
 class SquadRow(_Stamped, Base):

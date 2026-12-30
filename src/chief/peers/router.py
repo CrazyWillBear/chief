@@ -110,6 +110,7 @@ class PeerRouter:
         recipients: Recipients,
         text: str,
         reply_to: str | None = None,
+        tell_on_stop: bool = False,
     ) -> str:
         """Handle a session's ``send_msg`` call.
 
@@ -122,6 +123,8 @@ class PeerRouter:
             recipients: Who it goes to, from :func:`recipients_of`.
             text: The message body.
             reply_to: Id of the message this answers, if any.
+            tell_on_stop: Whether each recipient's stop is to be told back to the
+                sender, once.
 
         Returns:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
@@ -130,6 +133,11 @@ class PeerRouter:
         targets = recipients.threads
         if sender in targets:
             return "error: you can't send a message to yourself"
+        if tell_on_stop and any(t.startswith(SUBAGENT_PREFIX) for t in targets):
+            return (
+                "error: a subagent's result comes back to you anyway; it can't be "
+                "told on stop"
+            )
         if any(t.startswith(SUBAGENT_PREFIX) for t in targets):
             if len(targets) > 1:
                 return "error: a message to a subagent can't be copied to anyone else"
@@ -164,7 +172,13 @@ class PeerRouter:
         for index, (thread, channel) in enumerate(zip(targets, channels, strict=True)):
             copy_id = f"{shared}.{index}" if len(targets) > 1 else None
             message = PeerMessage(
-                shared, sender, thread, text, reply_to, copy_id=copy_id
+                shared,
+                sender,
+                thread,
+                text,
+                reply_to,
+                copy_id=copy_id,
+                tell_on_stop=tell_on_stop,
             )
             label = await self.label(sender, thread)
             rendered = self._envelope(

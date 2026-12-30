@@ -41,3 +41,10 @@ def test_a_rendered_body_reads_back_whole_trusted_or_untrusted() -> None:
 def test_an_untrusted_frame_comes_off_without_touching_the_body() -> None:
     assert unframe_untrusted(frame_untrusted("a\n\nb")) == "a\n\nb"
     assert unframe_untrusted(frame_untrusted("")) == ""
+
+
+def test_a_mail_row_keeps_the_ask_to_be_told_and_leaves_it_off_otherwise() -> None:
+    asked = PeerMessage("m-1", "web:a", "web:b", "hi", tell_on_stop=True)
+    plain = PeerMessage("m-2", "web:a", "web:b", "hi")
+    assert mail_row(asked, "x", PEER).tell_on_stop is True
+    assert mail_row(plain, "x", PEER).tell_on_stop is None

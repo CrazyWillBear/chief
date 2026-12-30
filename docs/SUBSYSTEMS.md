@@ -858,7 +858,8 @@ characters). It is owed only when the member has read something from the leader 
 the leader last heard from it: mail, or a group chat post of the leader's that woke
 the member. The leader hears from the member by a message or a post of the member's that
 woke it, or by a notice for the same open work. It is not sent while an outcome is queued or the
-member has unread mail, or while its squad is stopped.
+member has unread mail, or while its squad is stopped. A session with no squad but a
+proxy (`hearer_of`) sends its stop to the proxy instead, and nothing once the proxy is off.
 A stop with work still open says what it waits on: `held call #N` for a call the
 check held (no card yet), `waiting for approval #N` for a card the owner has not
 answered, `subagents still running`. It is not the final report, which is `finished` or
@@ -878,7 +879,19 @@ yet begun (waiting for a free member slot) is not quiet. The notice comes from
 `"<member> (quiet)"`, names what it does and any call or approval the leader was not
 already told of (a card told of another leader still counts as untold). It is not sent
 for a turn the owner typed to the member, for a member of a stopped squad, or for a
-member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`).
+member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied session's notices
+go to its proxy the same way, once it has one.
+
+**A sender can ask to be told once when a session stops.** `send_msg` with `tell_on_stop`
+(`peer_messages.tell_on_stop`, nullable) marks the message. When the target next stops,
+`StopNotices` sends each asker one `chief` notice that names the stop and its reason
+(finished or error), not the target's words, and clears the flag in the same write that
+saves the notice. The flag counts once the target has read the message (`delivered_at`).
+A held turn in a stopped squad, a pause with an outcome queued, and unread mail are not
+stops; a temporary session that finishes is. An asker that is also the target's hearer
+gets the stop notice only. A subagent can't set the flag or be a target of it. Deleting
+either session before the stop sends nothing and leaves no flag behind. Restarts neither
+repeat nor lose a due notice, since the flag lives in the database.
 
 **The owner can type to members, and a squad's edge is closed.** `SquadView`
 (`view.py`) answers both questions from the stored rows, and everything outside

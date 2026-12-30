@@ -1,5 +1,9 @@
 """Squad notices: when a member stops, or goes quiet, its leader hears of it.
 
+A session outside a squad, with a proxy, is heard by its proxy instead (see
+``hearer_of``). A session that asked to be told when another stops gets one notice
+for that stop, which says what stopped and why but not its words (``_answer_asks``).
+
 A stop notice is peer mail from the member, saved and woken like any ``send_msg``,
 so the leader reads it in its next turn and need not poll. It is sent only when
 the member owes it (see ``MessageStore.owes_report``), and never while the
@@ -22,12 +26,13 @@ from chief.agent.manager import SessionManager
 from chief.agent.session import Session
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
-from chief.peers.envelope import PeerMessage, new_id, render
+from chief.peers.envelope import PeerMessage, mail_row, new_id, render
 from chief.peers.router import PeerRouter
 from chief.periodic import Periodic
 from chief.persistence.squads import Squad, SquadStore
 from chief.persistence.store import MessageStore
 from chief.squads.roster import squad_of
+from chief.squads.text import CHIEF
 from chief.subagents.pool import SubagentPool
 
 logger = logging.getLogger(__name__)
@@ -40,8 +45,31 @@ QUIET_CUTOFF_SECONDS = 24 * 60 * 60
 _QUIET_TICK_SECONDS = 60
 
 
+def hearer_of(squad: Squad | None, thread: str, proxy: str | None) -> str | None:
+    """Name the session that hears of a session's stop, or of it going quiet.
+
+    A squad member's leader hears; any other session's proxy does, if it has one.
+
+    Args:
+        squad: The squad the session leads or belongs to, if any.
+        thread: The session.
+        proxy: The session that speaks to the owner for it, if any.
+
+    Returns:
+        The thread key of the session that hears, or None for nobody.
+    """
+    if squad is not None and thread in squad.members:
+        return squad.leader
+    return proxy
+
+
+def _member_squad_key(squad: Squad | None, thread: str) -> str | None:
+    """Name the squad a session is a member of, for the notice's tag (else None)."""
+    return squad.key if squad is not None and thread in squad.members else None
+
+
 class StopNotices:
-    """Sends a squad's leader a notice when one of its members stops."""
+    """Tells who hears of a session's stop, and anyone who asked to be told of it."""
 
     def __init__(
         self,
@@ -70,10 +98,10 @@ class StopNotices:
         self._outcomes = outcomes
 
     async def stopped(self, thread_key: str, text: str, failed: bool) -> None:
-        """Send the member's leader a notice if this stop owes one.
+        """Send the session's hearer a notice if this stop owes one, and tell asks.
 
         Args:
-            thread_key: The member's thread, whose turn just stopped.
+            thread_key: The session whose turn just stopped.
             text: What the turn ended with (the error text when it failed).
             failed: Whether the turn ended in an error.
         """
@@ -84,29 +112,78 @@ class StopNotices:
             return
         open_items = self._open_items(thread_key)
         squad = squad_of(await self._squads.all(), thread_key)
-        if squad is None or squad.leader == thread_key:
-            return
-        # A stop is not the member's report: the leader was told of it already,
-        # and a notice now would swallow the "finished" one after the resume.
-        if await self._manager.stopped(thread_key):
-            return
         if await self._manager.has_unread_mail(thread_key):
             return
+        # A held turn of a stopped squad is no stop; a finished session's is.
+        stopped = await self._manager.stopped(thread_key)
+        told = None
+        # A stop is not the session's report: its hearer was told of it already,
+        # and a notice now would swallow the "finished" one after the resume.
+        if not stopped:
+            told = await self._notify(thread_key, squad, open_items, text, failed)
+        if not stopped or await self._squads.finished.get(thread_key) is not None:
+            await self._answer_asks(thread_key, failed, told)
+
+    async def _notify(
+        self,
+        thread_key: str,
+        squad: Squad | None,
+        open_items: list[str],
+        text: str,
+        failed: bool,
+    ) -> str | None:
+        """Send the session's hearer a stop notice if one is owed.
+
+        Returns:
+            The hearer the notice went to, or None when none was sent.
+        """
+        proxy = (await self._squads.proxies()).get(thread_key)
+        hearer = hearer_of(squad, thread_key, proxy)
+        if hearer is None:
+            return None
         reason = "; ".join((["error"] if failed else []) + open_items) or "finished"
         report_as = f"{thread_key} ({reason})" if open_items else thread_key
         # The owner gives the job to a temporary session made without the leader.
-        briefer = OWNER if thread_key in squad.temporary else None
-        if not await self._store.owes_report(
-            thread_key, squad.leader, report_as, briefer
-        ):
-            return
+        briefer = OWNER if squad is not None and thread_key in squad.temporary else None
+        if not await self._store.owes_report(thread_key, hearer, report_as, briefer):
+            return None
         await send_notice(
             self._router,
             self._manager,
-            squad,
+            hearer,
+            _member_squad_key(squad, thread_key),
             report_as,
             _body(thread_key, reason, text),
         )
+        return hearer
+
+    async def _answer_asks(
+        self, thread_key: str, failed: bool, told: str | None
+    ) -> None:
+        """Tell each session that asked, once, that this session has stopped.
+
+        Args:
+            thread_key: The session that stopped.
+            failed: Whether its turn ended in an error.
+            told: The hearer just sent the stop notice; it needs no second one.
+        """
+        asks = await self._store.watchers(thread_key)
+        if not asks:
+            return
+        body = _ask_body(thread_key, "error" if failed else "finished")
+        messages: list[PeerMessage] = []
+        askers: set[str] = set()
+        for ask in asks:
+            # A deleted asker has no channel, so nothing is sent to it.
+            if ask.sender in askers or ask.sender == told:
+                continue
+            askers.add(ask.sender)
+            if await self._manager.channel(ask.sender) is not None:
+                messages.append(PeerMessage(new_id(), CHIEF, ask.sender, body))
+        rows = [mail_row(m, render(m, CHIEF), PEER) for m in messages]
+        await self._store.answer_watches(asks, rows)
+        for message in messages:
+            await self._router.announce(CHIEF, message.row_id, [message.to])
 
     def _open_items(self, thread_key: str) -> list[str]:
         # Read now: a held call the leader has escalated is waiting on the owner.
@@ -118,7 +195,7 @@ class StopNotices:
 
 
 class QuietNotices(Periodic):
-    """Tells a squad's leader once when a member goes quiet in the middle of work.
+    """Tells a member's hearer once when a member goes quiet in the middle of work.
 
     A member is quiet once no output has arrived for ``quiet_seconds``. Then either
     it is running a tool or waiting on the model, or it stopped after work the
@@ -166,19 +243,29 @@ class QuietNotices(Periodic):
         self._transcripts: dict[str, tuple[float | None, Activity]] = {}
 
     async def tick(self) -> None:
-        """Check every member of every squad once."""
+        """Check every squad member, and every proxied session, once."""
         now = self._clock()
         squads = await self._squads.all()
-        members = {member for squad in squads for member in squad.members}
-        self._told = {m: seen for m, seen in self._told.items() if m in members}
+        proxies = await self._squads.proxies()
+        watched = list(
+            dict.fromkeys(
+                [m for squad in squads for m in squad.members] + list(proxies)
+            )
+        )
+        self._told = {m: seen for m, seen in self._told.items() if m in watched}
         self._transcripts = {
-            m: read for m, read in self._transcripts.items() if m in members
+            m: read for m, read in self._transcripts.items() if m in watched
         }
-        for squad in squads:
-            for member in squad.members:
-                await self._check(squad, member, now)
+        for member in watched:
+            squad = squad_of(squads, member)
+            hearer = hearer_of(squad, member, proxies.get(member))
+            if hearer is not None:
+                key = _member_squad_key(squad, member)
+                await self._check(member, hearer, key, now)
 
-    async def _check(self, squad: Squad, member: str, now: float) -> None:
+    async def _check(
+        self, member: str, hearer: str, squad_key: str | None, now: float
+    ) -> None:
         if await self._manager.stopped(member):
             return
         session = self._manager.peek(member)
@@ -201,14 +288,14 @@ class QuietNotices(Periodic):
         else:
             # Stopped: its leader has heard of the work since it began (our own
             # notices count, as "<member> (...)" mail), so there is nothing new.
-            heard = await self._store.heard_from(member, squad.leader)
+            heard = await self._store.heard_from(member, hearer)
             if activity.worked is None or (
                 heard is not None and heard >= activity.worked
             ):
                 return
         cards = self._cards(member)
         # The leader was told of a call this member waits on; it knows.
-        if any(card.told_leader == squad.leader for card in cards):
+        if any(card.told_leader == hearer for card in cards):
             return
         if activity.running:
             doing = (
@@ -229,7 +316,9 @@ class QuietNotices(Periodic):
             f"Member {member} has been quiet for {minutes} {unit}: {reason}.\n"
             "(Automatic notice. Nothing more is sent until it acts again.)"
         )
-        await send_notice(self._router, self._manager, squad, f"{member} (quiet)", body)
+        await send_notice(
+            self._router, self._manager, hearer, squad_key, f"{member} (quiet)", body
+        )
         self._told[member] = activity.seen
 
     def _due(self, seen: float, now: float) -> bool:
@@ -255,24 +344,26 @@ class QuietNotices(Periodic):
 async def send_notice(
     router: PeerRouter,
     manager: SessionManager,
-    squad: Squad,
+    hearer: str,
+    squad_key: str | None,
     report_as: str,
     body: str,
 ) -> None:
-    """Send a squad's leader a notice from one of its members.
+    """Send the session that hears of a member a notice from that member.
 
     Args:
-        router: Saves the notice as mail and wakes the leader.
-        manager: Finds the leader's channel.
-        squad: The squad whose leader is told.
+        router: Saves the notice as mail and wakes the hearer.
+        manager: Finds the hearer's channel.
+        hearer: The session that hears (a squad's leader, or a proxy).
+        squad_key: The squad the member belongs to, if it is a member.
         report_as: The sender the notice carries.
         body: The notice's text.
     """
-    channel = await manager.channel(squad.leader)
+    channel = await manager.channel(hearer)
     if channel is None:
-        logger.warning("no channel for leader %s; notice dropped", squad.leader)
+        logger.warning("no channel for %s; notice dropped", hearer)
         return
-    message = PeerMessage(new_id(), report_as, squad.leader, body, squad_key=squad.key)
+    message = PeerMessage(new_id(), report_as, hearer, body, squad_key=squad_key)
     await router.deliver(message, channel, render(message, "chief"), PEER)
 
 
@@ -299,4 +390,13 @@ def _body(thread_key: str, reason: str, text: str) -> str:
         f"Member {thread_key} stopped: {reason}.\n"
         f"Its final text:\n{shown or '(none)'}\n"
         "(Automatic notice. Message it only if there is more for it to do.)"
+    )
+
+
+def _ask_body(thread_key: str, reason: str) -> str:
+    return (
+        f"Session {thread_key} stopped: {reason}.\n"
+        "You asked to be told when it next stopped. Its words are not sent here; "
+        f"use send_msg to {thread_key} if you want them.\n"
+        "(Automatic notice. You are told once.)"
     )

@@ -55,6 +55,13 @@ _SPEC = ToolSpec(
                 "type": "string",
                 "description": "id of the message this answers, if any",
             },
+            "tell_on_stop": {
+                "type": "boolean",
+                "description": (
+                    "true if you need to know when it next stops, for example to "
+                    "pick up its result; you are told once."
+                ),
+            },
         },
         "required": ["text"],
     },
@@ -76,12 +83,15 @@ def register_send_msg_tool(registry: ToolRegistry, router: PeerRouter) -> None:
         reply_to: str | None = None,
         cc: list[str] | None = None,
         bcc: list[str] | None = None,
+        tell_on_stop: bool = False,
     ) -> str:
         if context is None:
             return "error: send_msg needs a session context"
         if context.subagent is not None:
             if cc or bcc or isinstance(to, list):
                 return "error: a subagent's message goes to its parent alone"
+            if tell_on_stop:
+                return "error: a subagent can't ask to be told when a session stops"
             return await router.send_from_subagent(context.subagent, to, text, reply_to)
         recipients = recipients_of({"to": to, "cc": cc, "bcc": bcc})
         if recipients is None:
@@ -89,6 +99,8 @@ def register_send_msg_tool(registry: ToolRegistry, router: PeerRouter) -> None:
                 "error: send_msg needs `to` (a thread_key or a list of them from "
                 "session list), and cc and bcc as lists of thread_keys"
             )
-        return await router.send(context.thread_key, recipients, text, reply_to)
+        return await router.send(
+            context.thread_key, recipients, text, reply_to, tell_on_stop=tell_on_stop
+        )
 
     registry.register(Tool(_SPEC, send_msg, wants_context=True))

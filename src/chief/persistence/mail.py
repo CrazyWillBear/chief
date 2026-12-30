@@ -116,6 +116,42 @@ class MailStore(SessionSettings):
             db.add_all(mails)
             await db.commit()
 
+    async def watchers(self, thread_key: str) -> list[PeerMessageRow]:
+        """List the messages asking to be told when a thread next stops.
+
+        Only those the thread has read: an unread ask has not reached it yet.
+
+        Args:
+            thread_key: The thread that was asked about.
+        """
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(PeerMessageRow).where(
+                    PeerMessageRow.recipient == thread_key,
+                    PeerMessageRow.tell_on_stop.is_(True),
+                    PeerMessageRow.delivered_at.is_not(None),
+                )
+            )
+            return list(rows)
+
+    async def answer_watches(
+        self, asks: list[PeerMessageRow], notices: list[PeerMessageRow]
+    ) -> None:
+        """Save the stop notices for asks and clear those asks, in one commit.
+
+        Args:
+            asks: The asks answered, each cleared so it is told once only.
+            notices: The notices to save, unread.
+        """
+        async with self._factory() as db:
+            db.add_all(notices)
+            await db.execute(
+                update(PeerMessageRow)
+                .where(PeerMessageRow.id.in_([ask.id for ask in asks]))
+                .values(tell_on_stop=None)
+            )
+            await db.commit()
+
     async def unread_mail(self, thread_key: str) -> list[PeerMessageRow]:
         """List the messages and squad posts a thread has not read yet.
 
@@ -216,10 +252,9 @@ class MailStore(SessionSettings):
                     SquadMemberRow.thread_key == member
                 )
             )
-        if joined is None:
-            return False
-        # SQLite drops the zone; the column holds UTC.
-        joined_at = joined.replace(tzinfo=UTC).timestamp()
+        # SQLite drops the zone; the column holds UTC. A session outside a squad has
+        # no join time, so its mail alone decides.
+        joined_at = joined.replace(tzinfo=UTC).timestamp() if joined else 0.0
         read = max(mail or 0.0, woke or 0.0)
         return read > max(heard or 0.0, posted or 0.0, joined_at)
 

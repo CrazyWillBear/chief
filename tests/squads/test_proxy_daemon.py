@@ -4,6 +4,7 @@ Only the model, TypeSafe's transport and Messages.app are stand-ins. The proxied
 session does the work; the owner speaks only in the proxy's thread.
 """
 
+import asyncio
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -306,8 +307,14 @@ async def proxy_says(
     if work is not None:
         box.provider.route(text, work)
     done = box.ticks.seen.get(to, 0)
-    # A route matches anything in the transcript, so start it over each time.
-    await on_web(box.app, "/clear", chat)
+
+    # A route matches anything in the transcript, so start it over each time;
+    # /clear is refused while the chat's turn runs, such as a stop notice's.
+    async def clear() -> None:
+        while "still running" in await on_web(box.app, "/clear", chat):
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(clear(), timeout=5)
     await box.app.dispatcher.handle(owner("web", chat, marker))
     await box.ticks.wait(to, done + 1)
 
@@ -318,6 +325,9 @@ async def test_a_proxys_message_is_the_task_the_judge_reads_and_nothing_else_is(
     async with squad(tmp_path, sock_path, monkeypatch, []) as box:
         await sessions(box.app, "web:boss")
         await on_web(box.app, "/squad new shop --leader boss")
+        # Stops that reach the owner's chat as its proxy's notice: a turn there.
+        for thread in (WORKER, "web:boss"):
+            box.provider.route(f"Member {thread} stopped", [text_turn("noted")] * 4)
         for thread, task in (
             (WORKER, "TASK-ONE write the notes"),
             ("web:boss", "TASK-TWO write the prices"),
