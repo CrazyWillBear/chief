@@ -1,6 +1,7 @@
 """iMessage adapter over a fake chat.db: cursor, mapping, echo, send."""
 
 import asyncio
+import json
 import os
 import sqlite3
 import time
@@ -16,9 +17,11 @@ from chief.adapters import imessage, imessage_held, imessage_store
 from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import PROBLEM, IMessageAdapter
 from chief.adapters.imessage_held import HeldText, HeldTexts
+from chief.adapters.imessage_send import SEND_TEXT_SCRIPT, TIMED_OUT
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
 from chief.agent.squad_link import NoSquads
+from chief.agent.text_owner import Unconfirmed
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.dispatch import Dispatcher
 from chief.persistence.store import MessageStore
@@ -26,6 +29,7 @@ from chief.provider.base import ProviderError
 from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn
+from tests.node_js import needs_node, run_js
 from tests.restart.test_inflight import leftovers, make_dispatcher, msg
 from tests.test_dispatch import (
     FailingSend,
@@ -153,11 +157,11 @@ class FakeStore:
                 )
 
 
-async def _tell_nobody(text: str) -> None:
+async def _tell_nobody(text: str) -> bool:
     raise AssertionError(text)
 
 
-async def _give_up_none(held: HeldText) -> None:
+async def _give_up_none(held: HeldText) -> bool:
     raise AssertionError(held)
 
 
@@ -181,6 +185,8 @@ class Harness:
         self.closed = False
         self.owner_handles: tuple[str, ...] = (OWNER,)
         self.told: list[str] = []  # not over iMessage
+        self.jxa_result = "sent"
+        self.stores_notices: list[bool] = []  # what the next ones say; then yes
 
     def adapter(self) -> IMessageAdapter:
         async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -190,10 +196,11 @@ class Harness:
 
         async def run_jxa(script: str, argv: tuple[str, ...]) -> str:
             self.jxa_calls.append((script, argv))
-            return "sent"
+            return self.jxa_result
 
-        async def tell_owner(text: str) -> None:
+        async def tell_owner(text: str) -> bool:
             self.told.append(text)
+            return self.stores_notices.pop(0) if self.stores_notices else True
 
         return IMessageAdapter(
             on_message,
@@ -297,16 +304,113 @@ async def test_a_held_text_that_fails_holds_up_no_other(
             raise RuntimeError("Messages says no")
         sent.append(text.split("] ")[1])
 
-    async def give_up(held: HeldText) -> None:
+    heard = False
+
+    async def give_up(held: HeldText) -> bool:
         lost.append(held)
+        return heard
 
     for _ in range(2):
         assert not await HeldTexts(path).send_all(send, give_up)
         assert (sent, lost) == (["one", "two"], [])
     monkeypatch.setattr(imessage_held, "GIVE_UP_SECONDS", 0.0)
+    # Kept until the owner was told of it.
+    assert not await HeldTexts(path).send_all(send, give_up)
+    heard = True
     assert await HeldTexts(path).send_all(send, give_up)
-    assert [held.text.split("] ")[1] for held in lost] == ["bad"]
+    assert [held.text.split("] ")[1] for held in lost] == ["bad", "bad"]
     assert await HeldTexts(path).send_all(send, _give_up_none)
+
+
+async def test_a_held_text_messages_did_not_confirm_is_told_not_sent_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It may be out: once too few beats every 30 seconds for a day."""
+    monkeypatch.setattr(imessage, "_RETRY_SECONDS", 0.02)
+    harness = Harness(tmp_path)
+    harness.closed = True
+    await harness.adapter().send(OWNER, "good morning")
+    harness.closed = False
+    harness.jxa_result = TIMED_OUT
+    harness.stores_notices = [False, True]
+    adapter = harness.adapter()
+    await adapter.start()
+    await asyncio.sleep(0.3)
+    await adapter.stop()
+    assert len(harness.jxa_calls) == 1
+    first, second = harness.told  # again, as the first was not stored
+    assert first == second
+    assert "may not have gone out" in first and "good morning" in first
+    assert await HeldTexts(tmp_path / "state" / imessage.HELD).send_all(
+        adapter.send, _give_up_none
+    )
+
+
+async def test_an_unconfirmed_text_is_no_success_for_its_sender(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    harness.jxa_result = TIMED_OUT
+    with pytest.raises(Unconfirmed, match="may not have gone out"):
+        await harness.adapter().send(OWNER, "hi")
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("step", "number", "outcome"),
+    [
+        ("none", 0, "sent"),
+        ("send", -1712, TIMED_OUT),
+        ("send", -1700, "raised"),
+        # What an open "allow bash to control Messages" question gives: nothing was
+        # sent, so it is tried again.
+        ("accounts", -1712, "raised"),
+    ],
+)
+def test_the_script_tells_a_timeout_from_a_failure(
+    step: str, number: int, outcome: str
+) -> None:
+    """-1712 is what macOS answers when an app stays silent for two minutes."""
+    said = run_js(
+        f"""{SEND_TEXT_SCRIPT}
+        const at = (step) => {{
+          if (step === {json.dumps(step)})
+            throw Object.assign(new Error("no"), {{ errorNumber: {number} }});
+        }};
+        const account = {{ id: () => "A", serviceType: () => "iMessage" }};
+        global.Application = () => ({{
+          accounts: () => {{ at("accounts"); return [account]; }},
+          participants: () => [{{ id: () => "A:+1" }}],
+          send: () => at("send"),
+        }});
+        let said;
+        try {{ said = run(["+1", "hi"]); }} catch (e) {{ said = "raised"; }}
+        process.stdout.write(JSON.stringify(said));"""
+    )
+    assert said == outcome
+
+
+async def test_the_wait_between_tries_grows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = Harness(tmp_path)
+    harness.closed = True
+    await harness.adapter().send(OWNER, "good morning")
+    harness.closed = False
+    adapter = harness.adapter()
+    waits: list[float] = []
+
+    async def refuse(thread: str, text: str) -> None:
+        raise RuntimeError("not signed in")
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 9:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(adapter, "send", refuse)
+    monkeypatch.setattr("chief.adapters.imessage.asyncio.sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await adapter._send_held()
+    assert waits == [30, 60, 120, 240, 480, 960, 1920, 3600, 3600]
 
 
 async def test_the_owner_hears_elsewhere_of_a_text_that_never_went_out(

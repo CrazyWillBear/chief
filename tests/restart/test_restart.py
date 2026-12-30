@@ -273,3 +273,35 @@ async def test_restart_controller_noop_without_request() -> None:
     controller = RestartController(lambda: fired.append(True))
     await controller.fire_if_requested()
     assert fired == []
+
+
+async def test_a_command_puts_off_only_a_restart_that_can_wait(
+    tmp_path: Path,
+) -> None:
+    restarts: list[bool] = []
+    restart = RestartController(
+        lambda: restarts.append(True), drain_timeout=0.05, instance_dir=tmp_path
+    )
+    restart.request(can_wait=True)
+    with restart.outside_turn():
+        assert not restart.requested()
+    # One somebody asked for stays, whatever else is asked for after it.
+    restart.request()
+    restart.request(can_wait=True)
+    with restart.outside_turn():
+        assert restart.requested()
+        await restart.fire_if_requested()
+    assert restarts == [True]
+
+
+async def test_a_turn_stops_waiting_for_a_restart_that_was_put_off(
+    tmp_path: Path,
+) -> None:
+    """Its chat would take no message until the command is over."""
+    restart = RestartController(lambda: None, instance_dir=tmp_path)
+    await restart.enter_turn()
+    restart.request(can_wait=True)
+    over = asyncio.create_task(restart.fire_if_requested())
+    await asyncio.sleep(0)
+    with restart.outside_turn():
+        await asyncio.wait_for(over, 1)

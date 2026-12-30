@@ -12,14 +12,17 @@ rewrite core. It is never read from the instance, which chief writes freely.
 """
 
 import contextlib
+import fcntl
 import json
 import logging
+import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from typing import TextIO
 
 from chief.config_history import write_private
 from chief.install import checkout
@@ -42,6 +45,8 @@ _REVERTED_NAME = "chief-reverted-release.json"
 HEALTH_TIMEOUT_SECONDS = 180.0
 #: Longer than an update can take: two syncs, of ten minutes at most.
 SWITCH_SECONDS = 1500.0
+#: Long enough for one that only looks before it refuses.
+_LOOK_SECONDS = 5.0
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -59,7 +64,6 @@ class PendingUpdate:
         target_commit: The commit that tag names.
         boots: Boots of the target that have started.
         reason: Why the last of those ended, when it could say.
-        synced: Whether its dependencies are installed too, so the switch is over.
     """
 
     previous: str
@@ -68,7 +72,6 @@ class PendingUpdate:
     target_commit: str
     boots: int = 0
     reason: str = ""
-    synced: bool = True
 
     def __post_init__(self) -> None:
         """Refuse a field of the wrong shape.
@@ -86,7 +89,6 @@ class PendingUpdate:
             and isinstance(self.target, str)
             and isinstance(self.reason, str)
             and type(self.boots) is int
-            and type(self.synced) is bool
         ):
             raise ValueError("malformed update marker field")
 
@@ -139,21 +141,71 @@ def write_pending(path: Path, pending: PendingUpdate) -> None:
     write_private(path, json.dumps(asdict(pending)).encode(), 0o600)
 
 
+@contextlib.contextmanager
+def update_lock(marker: Path, wait: float) -> Iterator[bool]:
+    """Have the checkout and its marker to oneself: for a switch, or the way back.
+
+    The OS frees it when its holder dies.
+
+    Args:
+        marker: The marker file; the lock lies beside it.
+        wait: Seconds to wait for another holder.
+
+    Yields:
+        Whether it is ours.
+    """
+    try:
+        # Closed to other accounts: whoever can open it can hold it.
+        flags = os.O_RDWR | os.O_APPEND | os.O_CREAT
+        handle = os.fdopen(os.open(_lock_file(marker), flags, 0o600), "a")
+    except OSError:
+        # No update can write here either, and this must never stop a boot.
+        logger.exception("cannot open the update lock beside %s", marker)
+        yield True
+        return
+    with handle:
+        end = time.monotonic() + wait
+        while not (ours := _try_lock(handle)) and time.monotonic() < end:
+            time.sleep(0.1)
+        yield ours
+
+
+def update_lock_file(repo_dir: Path) -> Path | None:
+    """Locate the lock's file, for a wall: whoever can open it can hold it.
+
+    Args:
+        repo_dir: The box's git checkout.
+
+    Returns:
+        The file, which the first boot makes; None when git can't say.
+    """
+    marker = _find_marker(repo_dir)
+    return None if marker is None else _lock_file(marker)
+
+
+def _lock_file(marker: Path) -> Path:
+    return marker.with_suffix(".lock")
+
+
+def _try_lock(handle: TextIO) -> bool:
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
 def switching(repo_dir: Path) -> bool:
     """Report whether an update is moving the checkout right now.
 
     Args:
         repo_dir: The box's git checkout.
     """
-    path = _find_marker(repo_dir)
-    pending = read_pending(path) if path is not None else None
-    if path is None or pending is None or pending.synced:
+    marker = _find_marker(repo_dir)
+    if marker is None:
         return False
-    try:
-        # One that was killed never says it is over.
-        return time.time() - path.stat().st_mtime < SWITCH_SECONDS
-    except OSError:
-        return False
+    with update_lock(marker, 0) as free:
+        return not free
 
 
 def check_pending(
@@ -166,17 +218,41 @@ def check_pending(
 ) -> None:
     """Put this boot of a new release on trial, or back out one that failed.
 
+    A boot during an update waits for its end, then starts again on the new code.
+
     Args:
         instance_dir: The instance, holding the restart notice.
         repo_dir: The box's git checkout.
         sync: Installs the dependencies; returns an error message or ``None``.
-        restart: Replaces this process, after a revert.
+        restart: Replaces this process, after a revert or an update.
         timeout: Seconds this boot has to call :func:`mark_healthy`.
     """
-    global _timer
     path = _find_marker(repo_dir)
     if path is None:
         return
+    with update_lock(path, 0) as free:
+        if free:
+            _start_trial(path, instance_dir, repo_dir, sync, restart, timeout)
+            return
+    logger.info("an update is under way: chief starts once it is over")
+    with update_lock(path, SWITCH_SECONDS) as over:
+        pass
+    if over:
+        restart()
+    else:
+        logger.error("the update does not end; starting without waiting for it")
+
+
+def _start_trial(
+    path: Path,
+    instance_dir: Path,
+    repo_dir: Path,
+    sync: Callable[[Path], str | None],
+    restart: Callable[[], None],
+    timeout: float,
+) -> None:
+    """Act on the marker, if there is one; nothing else touches it meanwhile."""
+    global _timer
     pending = read_pending(path)
     if pending is None:
         return
@@ -322,9 +398,13 @@ def _on_timeout(
 ) -> None:
     """Revert a boot that did not get healthy in time."""
     path = _find_marker(repo_dir)
-    pending = read_pending(path) if path is not None else None
-    if pending is not None and _revert(instance_dir, repo_dir, pending, sync):
-        restart()
+    if path is None:
+        return
+    # An update that finds this release on trial refuses, so it is soon ours.
+    with update_lock(path, _LOOK_SECONDS):
+        pending = read_pending(path)
+        if pending is not None and _revert(instance_dir, repo_dir, pending, sync):
+            restart()
 
 
 def _revert(

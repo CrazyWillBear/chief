@@ -5,7 +5,6 @@ would assert nothing — the pattern the old ``install/update.py`` tests used an
 the reason they missed everything. Only the dependency sync is stood in for.
 """
 
-import os
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -252,17 +251,16 @@ def test_the_release_is_on_trial_before_its_code_is_there(
     pending = update_guard.read_pending(marker)
     assert pending is not None
     assert (pending.previous, pending.target_commit) == (before, release)
-    os.utime(marker, (0, 0))  # its update is long dead, and holds nothing up
-    assert not update_guard.switching(box)
+    assert not update_guard.switching(box)  # a dead one holds nothing up
     assert _update(box, upstream, SyncSpy()) == 0
     assert not update_guard.switching(box)
 
 
-@pytest.mark.parametrize("fails", ["sync", "move"])
-def test_a_failed_update_keeps_the_marker_of_the_one_before(
-    box: Path, upstream: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+def test_an_update_waits_until_the_one_before_has_proven_itself(
+    box: Path, upstream: Path
 ) -> None:
-    """That one booted and still has to prove itself."""
+    """It booted once; a second marker would take away its way back, or bring back
+    its own once it is healthy."""
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
     assert _update(box, upstream, SyncSpy()) == 0
     marker = update_guard.marker_path(box)
@@ -271,11 +269,62 @@ def test_a_failed_update_keeps_the_marker_of_the_one_before(
     on_trial = replace(on_trial, boots=1)
     update_guard.write_pending(marker, on_trial)
     _release(upstream, "0.5.0", upstream / "README.md", "five\n")
-    if fails == "move":
-        monkeypatch.setattr(checkout, "fast_forward", lambda repo, commit: "no")
-    assert _update(box, upstream, SyncSpy(error="no network")) == 1
+    said: list[str] = []
+    assert _update(box, upstream, SyncSpy(), said) == 1
     assert _head(box) == on_trial.target_commit
     assert update_guard.read_pending(marker) == on_trial
+    assert any("v0.4.0 is still being tried out" in line for line in said)
+
+
+def test_a_marker_from_before_the_checkout_was_moved_holds_nothing_up(
+    box: Path, upstream: Path
+) -> None:
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    old = _head(box)
+    assert _update(box, upstream, SyncSpy()) == 0
+    marker = update_guard.marker_path(box)
+    on_trial = update_guard.read_pending(marker)
+    assert on_trial is not None
+    update_guard.write_pending(marker, replace(on_trial, boots=1))
+    git(box, "reset", "-q", "--hard", old)
+    release = _release(upstream, "0.5.0", upstream / "README.md", "five\n")
+    assert _update(box, upstream, SyncSpy()) == 0
+    pending = update_guard.read_pending(marker)
+    assert pending is not None
+    assert (pending.previous, pending.target_commit) == (old, release)
+
+
+def test_an_update_that_can_not_move_keeps_the_marker_of_the_one_before(
+    box: Path, upstream: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    assert _update(box, upstream, SyncSpy()) == 0
+    before = update_guard.read_pending(update_guard.marker_path(box))
+    _release(upstream, "0.5.0", upstream / "README.md", "five\n")
+    monkeypatch.setattr(checkout, "fast_forward", lambda repo, commit: "no")
+    assert _update(box, upstream, SyncSpy()) == 1
+    assert update_guard.read_pending(update_guard.marker_path(box)) == before
+
+
+def test_an_update_killed_early_leaves_the_way_back_to_what_last_ran(
+    box: Path, upstream: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never to v0.4.0, which was installed but not started once."""
+    proven = _head(box)
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    assert _update(box, upstream, SyncSpy()) == 0
+    _release(upstream, "0.5.0", upstream / "README.md", "five\n")
+
+    def killed(repo: Path, commit: str) -> str | None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(checkout, "fast_forward", killed)
+        _update(box, upstream, SyncSpy())
+    assert _update(box, upstream, SyncSpy()) == 0
+    pending = update_guard.read_pending(update_guard.marker_path(box))
+    assert pending is not None
+    assert (pending.previous, pending.previous_label) == (proven, "v0.3.0")
 
 
 def test_update_with_no_safe_uv_moves_nothing(

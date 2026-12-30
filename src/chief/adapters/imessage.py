@@ -24,6 +24,7 @@ from chief.adapters.imessage_fifo import HandleTicketed, ThreadFifo, Track
 from chief.adapters.imessage_held import HeldText, HeldTexts
 from chief.adapters.imessage_send import (
     SEND_TEXT_SCRIPT,
+    TIMED_OUT,
     RunJxa,
     run_jxa_subprocess,
 )
@@ -35,6 +36,7 @@ from chief.adapters.imessage_store import (
     target_guid,
 )
 from chief.agent.restart_gate import RestartBoundary, TurnTicket
+from chief.agent.text_owner import Unconfirmed
 from chief.policy import owner_audience
 
 logger = logging.getLogger(__name__)
@@ -43,6 +45,7 @@ logger = logging.getLogger(__name__)
 HELD = "imessage_held.json"
 PROBLEM = "imessage_problem"
 _RETRY_SECONDS = 30.0
+_LONGEST_RETRY_SECONDS = 3600.0
 
 
 class IMessageAdapter(Adapter):
@@ -58,7 +61,7 @@ class IMessageAdapter(Adapter):
         cursor_path: Path,
         owner_handles: tuple[str, ...],
         state: Path,
-        tell_owner: Callable[[str], Awaitable[None]],
+        tell_owner: Callable[[str], Awaitable[bool]],
         poll_seconds: float = 2.0,
         run_jxa: RunJxa = run_jxa_subprocess,
         restart: RestartBoundary | None = None,
@@ -79,7 +82,8 @@ class IMessageAdapter(Adapter):
             owner_handles: The owner's handles.
             state: The folder the shell can't write: it keeps held texts, and why
                 Messages can't be read.
-            tell_owner: Reaches the owner without Messages.
+            tell_owner: Reaches the owner without Messages, and says whether that
+                was stored.
             poll_seconds: Delay between polls.
             run_jxa: Runs a JXA script for sending.
             restart: Boundary fired after each turn, if a restart was asked for.
@@ -176,20 +180,26 @@ class IMessageAdapter(Adapter):
         Args:
             thread_key: Handle to send to.
             text: Message body.
+
+        Raises:
+            Unconfirmed: Messages took it but did not say in time that it is out.
         """
         if self._closed:
             self._held.add(thread_key, text)
             return
-        await self._run_jxa(SEND_TEXT_SCRIPT, (thread_key, text))
+        if await self._run_jxa(SEND_TEXT_SCRIPT, (thread_key, text)) == TIMED_OUT:
+            raise Unconfirmed
 
     async def _send_held(self) -> None:
+        wait = _RETRY_SECONDS
         while True:
             try:
                 if await self._held.send_all(self._send_one_held, self._give_up):
                     return
             except Exception:
                 logger.exception("could not go through the held texts; trying again")
-            await asyncio.sleep(_RETRY_SECONDS)
+            await asyncio.sleep(wait)
+            wait = min(2 * wait, _LONGEST_RETRY_SECONDS)
 
     async def _send_one_held(self, thread_key: str, text: str) -> None:
         # Nothing is auto-sent to anyone else (docs/SECURITY.md), and whose handle it
@@ -199,10 +209,14 @@ class IMessageAdapter(Adapter):
         else:
             logger.warning("dropped a held text: %s isn't the owner's", thread_key)
 
-    async def _give_up(self, held: HeldText) -> None:
-        await self._tell_owner(
-            f"This text to {held.thread_key} could not be sent for a day, so chief "
-            f"gave up on it:\n{held.text}"
+    async def _give_up(self, held: HeldText) -> bool:
+        why = (
+            "was not confirmed by Messages, so it may not have gone out"
+            if held.unconfirmed
+            else "could not be sent for a day, so chief gave up on it"
+        )
+        return await self._tell_owner(
+            f"This text to {held.thread_key} {why}:\n{held.text}"
         )
 
     async def _poll_loop(self) -> None:

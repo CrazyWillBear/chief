@@ -14,7 +14,7 @@ from chief.tools import Tool, ToolContext, ToolRegistry
 
 IMESSAGE_CHANNEL = "imessage"
 TEXT_OWNER = "text_owner"
-# The loop tells a text that went out from a failed one by this exact result.
+# The loop tells a text that went out from a failed one by how the result starts.
 TEXTED = "ok: sent to the owner"
 
 # Said in the system prompt of every thread the tool works in.
@@ -43,6 +43,17 @@ _SPEC = ToolSpec(
         "required": ["text"],
     },
 )
+
+
+class Unconfirmed(Exception):
+    """Messages took a text but never said that it went out."""
+
+    def __init__(self) -> None:
+        """Say what its sender should know."""
+        super().__init__(
+            "it was not confirmed in time, so it may not have gone out. "
+            "Do not send it again unasked: it could arrive twice."
+        )
 
 
 def only_text_owner(channel: str | None, thread: str, audience: Audience) -> bool:
@@ -79,7 +90,11 @@ def register_text_owner_tool(
             return "error: text_owner only works in the owner's own iMessage thread"
         if not text.strip():
             return "error: text_owner needs some text"
-        await send(context.thread_key, text)
+        try:
+            await send(context.thread_key, text)
+        except Unconfirmed as doubt:
+            # No error: the loop would say that nothing went out.
+            return f"{TEXTED}, but {doubt}"
         return TEXTED
 
     registry.register(Tool(_SPEC, text_owner, wants_context=True))

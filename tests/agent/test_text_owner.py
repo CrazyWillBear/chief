@@ -2,7 +2,12 @@
 
 import pytest
 
-from chief.agent.text_owner import TEXT_OWNER, TEXTED, register_text_owner_tool
+from chief.agent.text_owner import (
+    TEXT_OWNER,
+    TEXTED,
+    Unconfirmed,
+    register_text_owner_tool,
+)
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext, ToolRegistry
 
@@ -64,6 +69,14 @@ async def test_a_failed_send_is_an_error() -> None:
     registry = _registry([], RuntimeError("osascript failed"))
     result = await registry.dispatch(_call("hi"), ToolContext(OWNER, "imessage"))
     assert result.startswith("error:") and "osascript failed" in result
+
+
+async def test_an_unconfirmed_text_counts_but_chief_hears_of_the_doubt() -> None:
+    """Told that no text went out, the model would send it again."""
+    result = await _registry([], Unconfirmed()).dispatch(
+        _call("hi"), ToolContext(OWNER, "imessage")
+    )
+    assert result.startswith(TEXTED) and "Do not send it again" in result
 
 
 def test_it_is_not_read_only() -> None:
