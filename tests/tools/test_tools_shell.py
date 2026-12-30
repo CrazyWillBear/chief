@@ -149,6 +149,25 @@ async def test_env_is_inherited(
     await shell.aclose()
 
 
+async def test_chiefs_own_virtualenv_is_not_inherited(
+    shell: ShellService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VIRTUAL_ENV", "/chief/.venv")
+    result = await shell.run("venv-check", 'echo "[$VIRTUAL_ENV]"')
+    assert result["stdout"] == "[]"
+    await shell.aclose()
+
+
+async def test_a_virtualenv_a_command_sets_itself_still_works(
+    shell: ShellService,
+) -> None:
+    result = await shell.run(
+        "venv-set", "export VIRTUAL_ENV=/pkg/.venv; echo $VIRTUAL_ENV"
+    )
+    assert result["stdout"] == "/pkg/.venv"
+    await shell.aclose()
+
+
 async def test_timeout_kills_and_respawns(tmp_path: Path) -> None:
     shell = ShellService(
         workspace_dir=str(tmp_path), timeout_seconds=0.4, output_limit=10_000
