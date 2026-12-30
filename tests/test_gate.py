@@ -68,6 +68,7 @@ from chief.hub import ObserverHub
 from chief.persistence.session_files import SessionFiles
 from chief.persistence.store import MessageStore
 from chief.provider.base import ToolCall, ToolSpec
+from chief.restart.controller import RestartController
 from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
 from chief.tools.shell.network import command_parts, part_key
 from tests.fakes import FakeProvider
@@ -803,6 +804,8 @@ class _Parked:
         self.ran: list[str] = []
         self.delivered: list[tuple[str, str, list[dict[str, Any]]]] = []
         self.outcomes = CardOutcomes()
+        self.restart = RestartController(lambda: None)
+        self.counted: list[bool] = []  # whether a restart waits for the call
         self.wake_seen = asyncio.Event()
         hub = ObserverHub()
         dispatcher = _dispatcher(hub, self.approvals, store)
@@ -812,6 +815,7 @@ class _Parked:
 
         async def gray(text: str = "") -> str:
             self.ran.append(text)
+            self.counted.append(self.restart.works_outside())
             return f"ran:{text}"
 
         spec = ToolSpec(name="gray", description=".", parameters={})
@@ -830,7 +834,10 @@ class _Parked:
             context=context,
             ask=_no_blocking_card,
             park=approval_parker(
-                CardSurface(dispatcher, self.approvals), self.outcomes, deliver
+                CardSurface(dispatcher, self.approvals),
+                self.outcomes,
+                deliver,
+                self.restart.outside_turn,
             ),
         )
 
@@ -856,6 +863,7 @@ async def test_approved_parked_card_runs_original_args_and_delivers_the_result(
     assert parked.approvals.answer(1, "yes") is True
     assert parked.approvals.answer(1, "yes") is False  # two taps run it once
     channel, thread_key, text = await parked.wake()
+    assert parked.counted == [True] and not parked.restart.works_outside()
 
     assert (channel, thread_key) == ("cli", "cli:t")
     assert text.startswith("approved #1: gray") and "ran:hi" in text

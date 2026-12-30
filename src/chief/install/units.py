@@ -9,11 +9,22 @@ import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-LAUNCHD_LABEL = "com.chief.daemon"
+from chief.handover import BOOT, JOB_ENV, LAUNCHD_LABEL
+
 SYSTEMD_UNIT_NAME = "chief.service"
 SYSTEMD_UNIT = Path("/etc/systemd/system") / SYSTEMD_UNIT_NAME
-#: Where the job goes on a Mac whose chief needs no desktop.
+#: Where the job that starts with a Mac goes.
 LAUNCHD_DAEMON = Path("/Library/LaunchDaemons") / f"{LAUNCHD_LABEL}.plist"
+
+
+def mac_wants_desktop() -> bool:
+    """Say whether this Mac's chief has a second job, in its own desktop."""
+    try:
+        job = plistlib.loads(LAUNCHD_DAEMON.read_bytes())
+    except FileNotFoundError:
+        return True  # an install from before the job that starts with the Mac
+    return bool(job["EnvironmentVariables"].get(JOB_ENV) == BOOT)
+
 
 #: Runs one command, capturing output, never raising on non-zero exit.
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
@@ -99,7 +110,12 @@ LAUNCHD_SHELL = "/bin/bash"
 
 
 def launchd_plist(
-    *, launcher: Path, instance: Path, path_env: str, user: str | None = None
+    *,
+    launcher: Path,
+    instance: Path,
+    path_env: str,
+    user: str | None = None,
+    job: str | None = None,
 ) -> str:
     """Render the launchd plist that runs the daemon.
 
@@ -110,6 +126,7 @@ def launchd_plist(
         path_env: The ``PATH`` the service runs with.
         user: The account a system-level job runs as; ``None`` for a job that
             loads in that account's own login.
+        job: Which of chief's two jobs it is; ``None`` when it has one.
 
     Returns:
         The plist XML text.
@@ -123,6 +140,7 @@ def launchd_plist(
             "PATH": path_env,
             "CHIEF_HOME": str(instance),
             "CHIEF_LOG": str(instance / "data" / "chief.log"),
+            **({JOB_ENV: job} if job else {}),
         },
         "RunAtLoad": True,
         # Restart crashes, but let `chief stop` (bootout) actually stop it.

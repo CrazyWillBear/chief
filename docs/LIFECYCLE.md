@@ -43,7 +43,9 @@ All converge on `Dispatcher.handle` (`dispatch.py`).
 ### iMessage — `IMessageAdapter` (`adapters/imessage.py`)
 
 1. `start()` loads the persisted rowid cursor. **Cursor 0 means first boot →
-   jump to the max ROWID; history is never replayed.**
+   jump to the max ROWID; history is never replayed.** If chief's own store can't be
+   read, only iMessage is off: `state/imessage_problem` says why (shown by
+   `chief status` and the sidebar), and it is tried again every 30 seconds.
 2. `_poll_loop()` ticks every `poll_seconds` (default 2.0), swallowing per-tick
    errors so one bad row can't kill the poller.
 3. `poll_once()` walks each configured store (`Store`, `imessage_cursor.py`)
@@ -443,7 +445,8 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    iMessage worker after the cursor is durable — never inside `Session.run_turn`
    where the reply is still unsent. `enter_turn` holds new turns while
    `fire_if_requested` waits on idle, bounded by `DRAIN_TIMEOUT_SECONDS`, then
-   `os.execv`. See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
+   `os.execv`. An approved call and a scheduled command run outside a turn and count
+   as one there (`outside_turn`). See [ARCHITECTURE.md](./ARCHITECTURE.md#restart).
    Owner/system messages the exec (or a crash, or `chief stop`) kills are
    recorded in `data/state/inflight_turns.json` (`restart/inflight.py`) by whoever
    first holds them: the iMessage FIFO at enqueue (the cursor is already

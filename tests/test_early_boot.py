@@ -9,6 +9,7 @@ BEFORE_THE_UPDATE_CHECK = {
     "chief.config_history",
     "chief.entrypoint",
     "chief.gitrun",
+    "chief.handover",
     "chief.home",
     "chief.install",
     "chief.install.checkout",

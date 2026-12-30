@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from chief.install import service
+from chief.install import units
 from chief.install.identity import record_path
 from chief.install.service import ServiceManager
 from chief.install.units import default_path_env, launchd_plist, systemd_unit
@@ -29,7 +29,7 @@ UID = os.getuid() + 1  # chief is never whoever runs the installer
 def daemon_plist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Move the system-level job file under tmp_path; it does not exist yet."""
     path = tmp_path / "LaunchDaemons" / "com.chief.daemon.plist"
-    monkeypatch.setattr(service, "LAUNCHD_DAEMON", path)
+    monkeypatch.setattr(units, "LAUNCHD_DAEMON", path)
     return path
 
 
@@ -124,72 +124,85 @@ def test_a_mac_that_needs_no_desktop_gets_a_system_job(daemon_plist: Path) -> No
     assert f"sudo launchctl bootstrap system {daemon_plist}" in runner.ran
     assert "sudo launchctl kickstart system/com.chief.daemon" in runner.ran
     # An earlier install that wanted the desktop left a job in chief's login.
-    agent = "/h/chief/Library/LaunchAgents/com.chief.daemon.plist"
-    assert f"sudo -u chief rm -f {agent}" in runner.ran
+    assert f"sudo -u chief rm -f {AGENT}" in runner.ran
+    assert "CHIEF_JOB" not in job["EnvironmentVariables"]
 
 
-def test_a_mac_that_needs_the_desktop_waits_for_chiefs_first_login() -> None:
+def _job_of(runner: CopyingRunner, plist: Path | str) -> Any:
+    return plistlib.loads(runner.placed[str(plist)].encode())
+
+
+AGENT = "/h/chief/Library/LaunchAgents/com.chief.daemon.plist"
+
+
+def test_a_mac_that_needs_the_desktop_gets_a_second_job_there(
+    daemon_plist: Path,
+) -> None:
+    """The first starts at once; the other waits for chief to log in."""
     runner = CopyingRunner(fails={f"print gui/{UID}": "no such domain"})
-    manager = _manager("darwin", runner, desktop=True)
-    assert not manager.install(launcher=LAUNCHER)
-    agent = "/h/chief/Library/LaunchAgents/com.chief.daemon.plist"
-    assert "UserName" not in plistlib.loads(runner.placed[agent].encode())
+    assert _manager("darwin", runner, desktop=True).install(launcher=LAUNCHER)
+    boot, desktop = _job_of(runner, daemon_plist), _job_of(runner, AGENT)
+    assert boot["UserName"] == "chief" and "UserName" not in desktop
+    assert boot["EnvironmentVariables"]["CHIEF_JOB"] == "boot"
+    assert desktop["EnvironmentVariables"]["CHIEF_JOB"] == "desktop"
     # Written as chief: root would follow a link chief planted on the way.
     assert all(c.startswith("sudo -u chief ") for c in runner.ran[:2])
-    assert not any("bootstrap" in command for command in runner.ran)
+    loaded = [c for c in runner.ran if "bootstrap" in c]
+    assert loaded == [f"sudo launchctl bootstrap system {daemon_plist}"]
 
 
-def test_a_mac_whose_chief_is_logged_in_starts_there() -> None:
-    runner = FakeRunner()
-    assert _manager("darwin", runner, desktop=True).install(launcher=LAUNCHER)
-    assert f"sudo launchctl kickstart gui/{UID}/com.chief.daemon" in runner.ran
+def test_the_desktops_job_stops_last_and_starts_first() -> None:
+    """Else the other one would start chief in between, for nothing."""
+    runner = CopyingRunner(fails={"print system/com": "gone", f"print gui/{UID}/": "x"})
+    _manager("darwin", runner, desktop=True).install(launcher=LAUNCHER)
+    order = [
+        f"{c.split()[2]} {domain}"
+        for c in runner.ran
+        for domain in ("system", "gui")
+        if c.split()[2] in ("bootout", "bootstrap") and f" {domain}" in c
+    ]
+    assert order == [
+        "bootout system",
+        "bootout gui",
+        "bootstrap gui",
+        "bootstrap system",
+    ]
 
 
-@pytest.mark.parametrize(
-    ("start", "logged_in", "removed"),
-    [(True, True, True), (True, False, True), (False, True, False)],
-    ids=["reloaded", "read at the next login", "still loaded"],
-)
-def test_chiefs_older_command_goes_once_no_job_starts_it(
-    start: bool, logged_in: bool, removed: bool
-) -> None:
+@pytest.mark.parametrize("start", [True, False], ids=["reloaded", "still loaded"])
+def test_chiefs_older_command_goes_once_no_job_starts_it(start: bool) -> None:
     """A job of an older install runs it until launchd reads the new definition."""
-    runner = CopyingRunner(
-        fails={} if logged_in else {f"print gui/{UID}": "no such domain"}
-    )
+    runner = CopyingRunner(fails={"launchctl print": "not loaded"})
     _manager("darwin", runner, desktop=True).install(launcher=LAUNCHER, start=start)
     old = [i for i, c in enumerate(runner.ran) if "/h/chief/.local/bin/chief" in c]
-    assert bool(old) is removed
-    if removed:
+    assert bool(old) is start
+    if start:
         assert old == [len(runner.ran) - 1]
         assert runner.ran[-1].startswith("sudo -H -u chief sh -c")
 
 
-def test_wanting_the_desktop_later_removes_the_system_job(daemon_plist: Path) -> None:
+def test_the_state_needs_no_look_into_chiefs_home(daemon_plist: Path) -> None:
+    runner = FakeRunner(stdout={"print system/": "state = running"})
+    manager = _manager("darwin", runner, desktop=True)
     daemon_plist.parent.mkdir()
     daemon_plist.touch()
-    runner = FakeRunner()
-    _manager("darwin", runner, desktop=True).install(launcher=LAUNCHER)
-    assert runner.ran[:2] == [
-        "sudo launchctl bootout system/com.chief.daemon",
-        f"sudo rm -f {daemon_plist}",
-    ]
+    assert manager.status() == "running"
+    assert runner.ran == ["launchctl print system/com.chief.daemon"]
 
 
-def test_chief_needs_no_sudo_for_its_own_login() -> None:
-    runner = FakeRunner()
-    _manager("darwin", runner, desktop=True, uid=os.getuid()).uninstall()
-    assert not any("sudo" in command for command in runner.ran)
-
-
-def test_the_state_of_a_service_in_a_closed_home_is_unknown(tmp_path: Path) -> None:
-    """An older `chief` command runs `status` as the owner, who can't look there."""
-    manager = _manager("darwin", FakeRunner(), desktop=True, home=tmp_path)
+def test_an_install_with_only_the_desktops_job_reports_that_one(tmp_path: Path) -> None:
+    """Every Mac's, until the installer runs again."""
+    fails = {"print gui": "could not find service"}
+    runner = FakeRunner(fails=fails)
+    manager = _manager("darwin", runner, desktop=True, home=tmp_path)
     assert manager.status() == "not installed"
-    closed = tmp_path / "Library"
-    closed.mkdir(mode=0o000)
-    assert manager.status() == "unknown"
-    closed.chmod(0o700)
+    agent = tmp_path / "Library/LaunchAgents/com.chief.daemon.plist"
+    agent.parent.mkdir(parents=True)
+    agent.touch()
+    assert manager.status() == "stopped"
+    assert runner.ran == [f"launchctl print gui/{UID}/com.chief.daemon"]
+    fails.clear()
+    assert manager.status() == "loaded"
 
 
 def test_the_recorded_account_is_the_services_whoever_owns_this_clone(
@@ -218,20 +231,23 @@ def test_the_recorded_account_is_the_services_whoever_owns_this_clone(
         (
             "darwin",
             [
+                "sudo launchctl bootout system/com.chief.daemon",
+                "sudo launchctl print system/com.chief.daemon",
                 f"sudo launchctl bootout gui/{UID}/com.chief.daemon",
                 f"sudo launchctl print gui/{UID}/com.chief.daemon",
                 "sudo -u chief rm -f "
                 "/h/chief/Library/LaunchAgents/com.chief.daemon.plist",
+                "sudo rm -f DAEMON",
             ],
         ),
     ],
 )
 def test_uninstalling_stops_it_and_removes_the_definition(
-    platform: str, expected: list[str]
+    platform: str, expected: list[str], daemon_plist: Path
 ) -> None:
     runner = FakeRunner(fails={"launchctl print": "no such service"})
     _manager(platform, runner, desktop=platform == "darwin").uninstall()
-    assert runner.ran == expected
+    assert [c.replace(str(daemon_plist), "DAEMON") for c in runner.ran] == expected
 
 
 class ScriptedRunner:

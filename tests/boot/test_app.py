@@ -6,6 +6,7 @@ import contextlib
 import json
 import socket
 from collections.abc import AsyncIterator
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from chief.provider.base import Completion, Provider, ToolCall
 from chief.provider.openrouter import OpenRouterProvider
 from chief.provider.router import RouterProvider
 from chief.provider.sampling import SamplingPolicy
+from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from tests.fakes import (
     CapturingAdapter,
@@ -1060,3 +1062,33 @@ async def test_boot_tells_the_owner_once_when_the_shell_is_unsandboxed(
     await shutdown(app, streams)
     status = tmp_path / "shell-sandbox-status"
     assert status.read_text() == "turned off (shell.sandbox: false)"
+
+
+async def test_a_restart_waits_for_a_scheduled_command(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counted: list[str] = []
+    real = RestartController.outside_turn
+
+    def outside_turn(self: RestartController) -> AbstractContextManager[None]:
+        counted.append("command")
+        return real(self)
+
+    monkeypatch.setattr(RestartController, "outside_turn", outside_turn)
+    app, streams = await boot(make_config(tmp_path, sock_path), FakeProvider([]))
+    try:
+        await app.cron_service.create(
+            description="backup",
+            spec="@every 0.05",
+            wake_channel="cli",
+            wake_thread="t1",
+            command="true",
+        )
+        # The loop slept a full poll on finding no schedule at boot.
+        await app.cron_service.stop()
+        app.cron_service.start()
+        async with asyncio.timeout(5):
+            while not counted:
+                await asyncio.sleep(0.02)
+    finally:
+        await shutdown(app, streams)

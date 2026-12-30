@@ -67,13 +67,15 @@ from chief.gate_surface import (
     channel_announcer,
     owner_notifier,
 )
-from chief.home import chief_home
+from chief.handover import desktop_closed, desktop_note
+from chief.home import chief_home, code_dir
 from chief.hooks.context import SessionFacts, SquadFacts, SquadSeat
 from chief.hooks.posttool import tool_screener
 from chief.hooks.pretool import made_session, tool_decider
 from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
 from chief.idle_commands import IdleCompactCommand
+from chief.install.update_guard import switching
 from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
@@ -94,6 +96,7 @@ from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
 from chief.recipients import REPLY, recipients_of
 from chief.restart.controller import RestartController
+from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
@@ -272,7 +275,9 @@ async def _build_agent_core(
         store=store,
         files=files,
         default_model=config.default_model,
-        system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
+        system_prompt=await boot_prompt(
+            store, shell_prompt_line() + PENDING_NOTE + desktop_note()
+        ),
         skills_reader=skills.prompt_lines,
         max_concurrent=config.max_concurrent_sessions,
         max_concurrent_members=config.squads_max_concurrent,
@@ -309,7 +314,9 @@ async def _build_agent_core(
     dispatcher.set_owner_notice(notify_owner)
     cards = CardSurface(dispatcher, gate.approvals, audience, pointer)
     ask = approval_asker(cards)
-    park = approval_parker(cards, gate.outcomes, dispatcher.deliver_outcome)
+    park = approval_parker(
+        cards, gate.outcomes, dispatcher.deliver_outcome, restart.outside_turn
+    )
     monitors = build_monitors(
         config, factory, bus, dispatcher.handle, classifier, screen
     )
@@ -319,11 +326,17 @@ async def _build_agent_core(
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)
 
+    run_command = guarded_runner(shell_service, shell_guards)
+
+    async def run_scheduled(thread: str, command: str) -> dict[str, Any]:
+        with restart.outside_turn():
+            return await run_command(thread, command)
+
     cron = CronService(
         factory,
         dispatcher.handle,
         parse_quiet_hours(config.quiet_hours),
-        run_command=guarded_runner(shell_service, shell_guards),
+        run_command=run_scheduled,
         clear_session=manager.refresh,
         notify=record_owner_notice,
     )
@@ -538,6 +551,16 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         peers=peers,
         history=history,
         inflight=core.inflight,
+        give_way=(
+            GiveWay(
+                core.restart,
+                core.inflight,
+                Path.cwd(),
+                partial(switching, code_dir()),
+            )
+            if desktop_closed() and core.inflight
+            else None
+        ),
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),

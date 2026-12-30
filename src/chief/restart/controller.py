@@ -4,7 +4,8 @@ import asyncio
 import logging
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from chief.restart.notice import RestartNotice, write_restart_notice
@@ -51,6 +52,7 @@ class RestartController:
         self._notice: RestartNotice | None = None
         self._requested = False
         self._active = 0
+        self._outside = 0
         self._admitting = asyncio.Event()
         self._admitting.set()  # open until a restart is requested
         self._idle = asyncio.Event()
@@ -79,7 +81,8 @@ class RestartController:
         # and the exec are a whole turn plus the drain apart, and a notice on
         # disk in between would be claimed by any unrelated reboot first.
         self._requested = True
-        self._notice = notice
+        # A request without one must not cost an earlier thread its report.
+        self._notice = notice or self._notice
         self._admitting.clear()
 
     async def enter_turn(self) -> None:
@@ -97,14 +100,41 @@ class RestartController:
         if self._active == 0:
             self._idle.set()
 
-    async def fire_if_requested(self) -> None:
+    @contextmanager
+    def outside_turn(self) -> Iterator[None]:
+        """Count work no turn waits for, so a restart lets it end like a turn.
+
+        It is never held back: an approved call has its answer already.
+        """
+        self._active += 1
+        self._outside += 1
+        self._idle.clear()
+        try:
+            yield
+        finally:
+            self._outside -= 1
+            self.leave_turn()
+
+    def busy(self) -> bool:
+        """Say whether a turn, or work outside one, is running."""
+        return self._active > 0
+
+    def works_outside(self) -> bool:
+        """Say whether work outside a turn is running, which nothing resumes."""
+        return self._outside > 0
+
+    async def fire_if_requested(self, drain: float | None = None) -> None:
         """If a restart is pending, wait for other turns to drain, then exec.
 
         Never returns when it restarts (``os.execv``). The drain is bounded: a
         turn that outlasts the timeout is left behind rather than blocking
         forever. A request fires once; if the exec fails, its error is raised
         and new turns are admitted again.
+
+        Args:
+            drain: Seconds to wait for the other turns, instead of the usual.
         """
+        drain = self._drain_timeout if drain is None else drain
         if not self._requested:
             return
         if sys.exception() is not None:
@@ -112,11 +142,11 @@ class RestartController:
             # this one there, before whoever catches the error can log it.
             logger.exception("the turn failed; restarting anyway")
         try:
-            await asyncio.wait_for(self._idle.wait(), self._drain_timeout)
+            await asyncio.wait_for(self._idle.wait(), drain)
         except TimeoutError:
             logger.warning(
                 "restart drain timed out after %.0fs; %d turn(s) still in flight",
-                self._drain_timeout,
+                drain,
                 self._active,
             )
         if not self._requested:

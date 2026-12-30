@@ -84,36 +84,48 @@ def test_help_and_the_service_never_run_chiefs_code(box: Path) -> None:
     assert "chief squad" in "\n".join(_chief(box, "help"))
 
 
-@pytest.mark.parametrize("system_job", [True, False])
-def test_a_mac_starts_the_job_it_has_and_waits_for_it_to_stop(
-    box: Path, system_job: bool
-) -> None:
-    """A start right after a stop would otherwise meet the job still ending."""
+def test_a_mac_starts_and_stops_both_jobs_and_waits_for_the_end(box: Path) -> None:
+    """A start right after a stop would otherwise meet a job still ending."""
     home = os.path.expanduser("~root")  # stands in for chief's
     text = (box / "chief").read_text()
     (box / "chief").write_text(text.replace("CHIEF_USER=chiefbot", "CHIEF_USER=root"))
-    domain, plist = "gui/501", f"{home}/Library/LaunchAgents/{JOB}.plist"
-    if system_job:
-        (box / "job.plist").touch()
-        domain, plist = "system", str(box / "job.plist")
     _tool(box, "uname", "echo Darwin")
     calls = box / "calls"
-    # Still there the first time it is asked, gone the second.
+    # The desktop's is still there the first time it is asked, and gone the second.
+    # Without that login its commands fail, which stops nothing.
     _tool(
         box,
         "sudo",
         f'echo "$@" >> {calls}\n'
-        f'[ "$2" != print ] || [ "$(grep -c print {calls})" -lt 2 ]',
+        'case "$2 $3" in "print system"*) exit 1 ;; "print "*) ;; *gui*) exit 1 ;; '
+        "*) exit 0 ;; esac\n"
+        f'[ "$(grep -c "print gui" {calls})" -lt 2 ]',
     )
     assert _chief(box, "stop") == ["stopped."]
     assert _chief(box, "start") == ["started."]
+    boot, desktop = f"system/{JOB}", f"gui/501/{JOB}"
     assert calls.read_text().splitlines() == [
-        f"launchctl bootout {domain}/{JOB}",
-        f"launchctl print {domain}/{JOB}",
-        f"launchctl print {domain}/{JOB}",
-        f"launchctl bootstrap {domain} {plist}",
-        f"launchctl kickstart {domain}/{JOB}",
+        f"launchctl bootout {boot}",
+        f"launchctl bootout {desktop}",
+        f"launchctl print {boot}",
+        f"launchctl print {desktop}",
+        f"launchctl print {boot}",
+        f"launchctl print {desktop}",
+        f"launchctl bootstrap gui/501 {home}/Library/LaunchAgents/{JOB}.plist",
+        f"launchctl kickstart {desktop}",
+        f"launchctl bootstrap system {box / 'job.plist'}",
+        f"launchctl kickstart {boot}",
     ]
+
+
+def test_a_job_that_is_not_loaded_keeps_neither_from_stopping(box: Path) -> None:
+    _tool(box, "uname", "echo Darwin")
+    text = (box / "chief").read_text()
+    (box / "chief").write_text(text.replace("CHIEF_USER=chiefbot", "CHIEF_USER=root"))
+    calls = box / "calls"
+    _tool(box, "sudo", f'echo "$@" >> {calls}; exit 1')
+    assert _chief(box, "stop") == ["stopped."]
+    assert f"launchctl bootout gui/501/{JOB}" in calls.read_text()
 
 
 @pytest.mark.parametrize("own", [True, False])

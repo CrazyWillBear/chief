@@ -2,11 +2,14 @@
 
 import base64
 import subprocess
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from chief.install import posture
+from chief.adapters.imessage import PROBLEM
+from chief.handover import BOOT, DESKTOP, LOCK
+from chief.install import units
 from chief.install.account_ask import Answers, ask_auto_login, ask_password
 from chief.install.identity import record_path
 from chief.install.posture import read_posture
@@ -21,6 +24,7 @@ from chief.install.session import (
     read_desktop,
     session_plan,
 )
+from chief.install.units import launchd_plist
 from chief.install.wizard_io import WizardIO
 from tests.install.fakes import FAKE_CHIEF_UID, FakeRunner, write_record
 
@@ -122,7 +126,7 @@ def test_macos_logs_chief_in_by_itself_only_on_a_yes(typed: str, taken: bool) ->
         desktop = Desktop(encrypted=False, auto_login=before)
         assert ask_auto_login(io, "chief", desktop) is taken
         # What a no costs comes first.
-        assert "all of chief is off until its desktop is open" in said[0]
+        assert "can't use a browser or iMessage until its desktop is open" in said[0]
         assert any("logs alice in today" in s for s in said) is (before == "alice")
     said.clear()
     assert not ask_auto_login(io, "chief", None) and not said
@@ -213,7 +217,7 @@ def test_an_existing_accounts_password_is_asked_only_for_automatic_login(
 
 @pytest.fixture(autouse=True)
 def _no_system_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(posture, "LAUNCHD_DAEMON", tmp_path / "absent.plist")
+    monkeypatch.setattr(units, "LAUNCHD_DAEMON", tmp_path / "absent.plist")
 
 
 def _posture_runner(*, filevault: str, auto: str | None, session: bool) -> "FakeRunner":
@@ -257,14 +261,44 @@ def test_posture_catches_the_silent_auto_login_breakage(
     assert (state.summary() == "ok") is not warned
 
 
-def test_posture_says_how_to_open_a_closed_desktop() -> None:
+@pytest.mark.parametrize("both_jobs", [True, False])
+def test_posture_says_how_to_open_a_closed_desktop(both_jobs: bool) -> None:
     """With no account record too, as on a Mac installed before there was one."""
+    if both_jobs:
+        plist = launchd_plist(
+            launcher=Path("/c"),
+            instance=Path("/i"),
+            path_env="",
+            user="chief",
+            job=BOOT,
+        )
+        units.LAUNCHD_DAEMON.write_text(plist)
     runner = _posture_runner(filevault="FileVault is Off.\n", auto=None, session=False)
     state = read_posture(platform="darwin", user="chief", uid=502, runner=runner)
     (problem,) = state.problems()
-    assert "chief is off until it is" in problem
-    assert "log in to this Mac as yourself" in problem
+    # With only the desktop's job, all of chief is off.
+    assert ("can't use a browser or iMessage" in problem) is both_jobs
+    assert ("chief is off until it is" in problem) is not both_jobs
+    assert "Log in to this Mac as yourself" in problem
     assert "from another computer" in problem
+
+
+def test_posture_says_what_is_missing_in_an_open_desktop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CHIEF_HOME", str(tmp_path))
+    (tmp_path / "data/state").mkdir(parents=True)
+    runner = _posture_runner(filevault="FileVault is Off.\n", auto=None, session=True)
+    read = partial(
+        read_posture, platform="darwin", user="chief", uid=502, runner=runner
+    )
+    (tmp_path / LOCK).write_text(BOOT)
+    assert "chief isn't in it yet" in read().summary()
+    (tmp_path / LOCK).write_text(DESKTOP)
+    assert read().summary() == "ok"
+    (tmp_path / "data/state" / PROBLEM).write_text("unable to open database file")
+    assert "iMessage is off" in read().summary()
+    assert "Full Disk Access" in read().summary()
 
 
 def test_posture_is_quiet_on_a_healthy_unencrypted_mac() -> None:
@@ -287,8 +321,13 @@ def test_a_mac_whose_chief_needs_no_desktop_has_nothing_to_lose(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = tmp_path / "daemon.plist"
-    job.touch()
-    monkeypatch.setattr(posture, "LAUNCHD_DAEMON", job)
+    plist = partial(
+        launchd_plist, launcher=tmp_path, instance=tmp_path, path_env="", user="chief"
+    )
+    monkeypatch.setattr(units, "LAUNCHD_DAEMON", job)
+    job.write_text(plist(job=BOOT))
+    assert units.mac_wants_desktop()
+    job.write_text(plist())
     runner = FakeRunner()
     state = read_posture(platform="darwin", user="chief", uid=502, runner=runner)
     assert state.problems() == () and runner.calls == []

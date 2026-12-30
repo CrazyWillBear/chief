@@ -22,6 +22,7 @@ from chief.monitors.service import MonitorService
 from chief.peers.router import PeerRouter
 from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.store import MessageStore
+from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.session_status import SessionStatuses
@@ -88,6 +89,8 @@ class App:
     peers: Peers | None = None
     history: InstanceHistory | None = None
     inflight: InflightLog | None = None
+    #: Only while chief's desktop is closed.
+    give_way: GiveWay | None = None
     #: Run once the adapters are up, so a check can message the owner.
     boot_checks: tuple[Callable[[], Awaitable[None]], ...] = ()
 

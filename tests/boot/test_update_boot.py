@@ -14,8 +14,10 @@ from sse_starlette.sse import AppStatus
 
 from chief import entrypoint
 from chief.boot import app as boot_app
+from chief.handover import LOCK
 from chief.install import update_guard
 from chief.install.update import update
+from chief.instance_lock import acquire_instance_lock
 from chief.persistence.db import SchemaDrift
 from tests.boot.test_chief_home_boot import _connect, _free_port, _write
 from tests.fakes import FakeProvider
@@ -120,6 +122,19 @@ async def test_a_release_that_cannot_boot_is_reverted_on_the_next_boot(
     assert _head(box) == previous
     assert not marker.exists()
     update_guard.mark_healthy(home, box)  # cancels the first boot's timer
+
+
+async def test_a_job_waiting_its_turn_is_no_failed_boot_of_a_release(
+    home: Path, box: Path, upstream: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The desktop's job may start while the other boots a new release."""
+    _switch_to_new_release(box, upstream)
+    monkeypatch.setattr(entrypoint, "code_dir", lambda: box)
+    held = acquire_instance_lock(home / LOCK)
+    with pytest.raises(SystemExit):
+        await entrypoint.amain()
+    held.close()
+    assert json.loads(update_guard.marker_path(box).read_text())["boots"] == 0
 
 
 async def test_a_release_that_cannot_read_the_old_database_is_reverted(

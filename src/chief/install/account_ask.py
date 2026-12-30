@@ -90,15 +90,15 @@ def ask_auto_login(io: WizardIO, user: str, desktop: Desktop | None) -> bool:
     if desktop is None:
         return False
     io.say(
-        "After every restart, power cut and macOS update, all of chief is off until "
-        "its desktop is open: no texts, no schedules, no web page."
+        "Chief starts with this Mac. But after every restart, power cut and macOS "
+        "update, it can't use a browser or iMessage until its desktop is open."
     )
     io.say(
-        "  no:  chief stays off until you log in to this Mac as yourself. A window to "
+        "  no:  those two wait until you log in to this Mac as yourself. A window to "
         f"{user}'s desktop then opens: log in there and close it."
     )
     io.say(
-        f"  yes: macOS logs {user} in by itself, so chief comes back alone. This Mac's "
+        f"  yes: macOS logs {user} in by itself, so they come back alone. This Mac's "
         f"own screen then shows {user}'s desktop, not yours, and {user}'s password is "
         "stored on the disk."
     )
