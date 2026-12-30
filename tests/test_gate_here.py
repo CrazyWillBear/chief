@@ -57,6 +57,18 @@ async def test_always_on_an_ask_here_card_saves_no_rule(tmp_path: Path) -> None:
     assert set(here.rules(CONTEXT.thread_key, "allow")) == set()
 
 
+async def test_a_subagents_card_says_it_came_from_a_subagent_of_this_chat(
+    tmp_path: Path,
+) -> None:
+    subagent = ToolContext(CONTEXT.thread_key, CONTEXT.channel, "sub:x")
+    gated, questions = make_gated(
+        tmp_path, Approval.DENY, approved=set(), settled=[], context=subagent
+    )
+    await gated.dispatch(_echo())
+    assert len(questions) == 1
+    assert "from a subagent of this chat" in questions[0]
+
+
 async def test_an_allow_here_rule_clears_a_call_in_its_chat(tmp_path: Path) -> None:
     here = _here(tmp_path, allow=("gray",))
     gated, questions = make_gated(tmp_path, Approval.ONCE, here=here, settled=[])

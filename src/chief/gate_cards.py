@@ -159,6 +159,7 @@ class CardFlow:
     def _question(self, carded: Carded) -> Callable[..., str]:
         """Build the card's question, taking its number when it has one."""
         call = carded.call
+        subagent = self.context.subagent is not None
         if carded.network is not None:
             command = call.arguments.get("command", "")
             saves = tuple(self.policy.shell_rules(command) or ())
@@ -170,9 +171,16 @@ class CardFlow:
                 carded.network,
                 saves=saves,
                 reason=carded.reason,
+                subagent=subagent,
             )
         if carded.rule is not None:
-            return partial(card_question, call, once_only=True, reason=carded.reason)
+            return partial(
+                card_question,
+                call,
+                once_only=True,
+                reason=carded.reason,
+                subagent=subagent,
+            )
         saved = self.policy.rule_for(call, carded.scope)
         return partial(
             card_question,
@@ -180,6 +188,7 @@ class CardFlow:
             saves=saved,
             no_scope=saved is None,
             reason=carded.reason,
+            subagent=subagent,
         )
 
     async def _moved(self, carded: Carded) -> Carded | None:

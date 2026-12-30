@@ -35,6 +35,8 @@ ONCE_WEB_NOTE = "This can only be allowed once at a time."
 # On a card that can save a rule, the phone (which shows only the text) is told
 # what a ❤️ tapback means, since it counts as the typed "always" (this chat).
 TAPBACK_NOTE = "❤️ is “always”: this chat only"
+# Said on a card a subagent asked for: "always" then saves to its parent chat.
+SUBAGENT_WHERE = " from a subagent of this chat"
 # Said when "always" could not save its rule: the call ran, but only this once.
 RULE_UNSAVED = "The rule was not saved, so this allowed the call once only.\n"
 
@@ -142,6 +144,7 @@ def card_question(
     saves: str | None = None,
     no_scope: bool = False,
     reason: str = "",
+    subagent: bool = False,
 ) -> CallQuestion:
     """Build the text of the gate's approval card.
 
@@ -153,11 +156,13 @@ def card_question(
         no_scope: Whether the call is scoped by a hook that gave no value, so
             "always" records nothing.
         reason: Why a hook asked for the card, if it said.
+        subagent: Whether a subagent of this chat made the call.
 
     Returns:
         The question for the owner.
     """
     number = "" if card_id is None else f" (#{card_id})"
+    where = SUBAGENT_WHERE if subagent else ""
     note = ""
     if once_only or no_scope:
         reason_text = ONCE_ONLY_NOTE if once_only else NO_SCOPE_NOTE
@@ -174,7 +179,7 @@ def card_question(
         answers = f"{answers} ({TAPBACK_NOTE})"
         note = f"\u201cAlways allow\u201d will cover {saves!r}." if narrower else ""
     text, note = _with_reason(
-        f"approve tool call {call.name}({call.arguments}){number}? {answers}",
+        f"approve tool call {call.name}({call.arguments}){number}{where}? {answers}",
         note,
         reason,
     )
@@ -195,6 +200,7 @@ def network_card_question(
     *,
     saves: tuple[str, ...] = (),
     reason: str = "",
+    subagent: bool = False,
 ) -> str:
     """Build the text of the card asking to give a shell command the network.
 
@@ -204,19 +210,22 @@ def network_card_question(
         card_id: The card's number; None leaves it and the answers unnumbered.
         saves: The rules "always" records; none leaves it off the answers.
         reason: Why a hook asked for the card, if it said.
+        subagent: Whether a subagent of this chat made the call.
 
     Returns:
         The question for the owner.
     """
     command = call.arguments.get("command", "")
     number = "" if card_id is None else f" (#{card_id})"
+    where = SUBAGENT_WHERE if subagent else ""
     rules = ", ".join(repr(rule) for rule in saves)
     always = [("always", f" (this chat; saves {rules})"), EVERYWHERE] if saves else []
     answers = numbered_answers(card_id, [YES, *always, NO])
     if saves:
         answers = f"{answers} ({TAPBACK_NOTE})"
     text, note = _with_reason(
-        f"approve network access for shell command {command!r} in {cwd}{number}? "
+        f"approve network access for shell command {command!r} in {cwd}"
+        f"{number}{where}? "
         f"{answers}",
         f"\u201cAlways allow\u201d will cover {rules}." if saves else "",
         reason,

@@ -153,6 +153,7 @@ def make_gated(
     lead_rule: LeadRule | None = None,
     outright: Outright | None = None,
     here: SessionFiles | None = None,
+    context: ToolContext = CONTEXT,
 ) -> tuple[GatedTools, list[str]]:
     """A gate whose cards are answered with ``answer`` the moment they park."""
     registry = ToolRegistry()
@@ -209,7 +210,7 @@ def make_gated(
             rules=rules or CoreRules(),
         ),
         audit=AuditLog(tmp_path / "audit.jsonl"),
-        context=CONTEXT,
+        context=context,
         ask=ask or _no_blocking_card,
         park=(park or answer_at_once) if parks else None,
         on_always=on_always,  # type: ignore[arg-type]
