@@ -37,6 +37,10 @@ def _echo(text: str = "x") -> ToolCall:
     return ToolCall(id="1", name="echo", arguments={"text": text})
 
 
+def _send(**arguments: object) -> ToolCall:
+    return ToolCall(id="1", name="send_msg", arguments=arguments)
+
+
 def _gray() -> ToolCall:
     return ToolCall(id="1", name="gray", arguments={"text": "x"})
 
@@ -129,6 +133,21 @@ async def test_always_here_saves_the_rule_to_this_chat_only(tmp_path: Path) -> N
     assert len(questions) == 1
     assert set(here.rules(CONTEXT.thread_key, "allow")) == {"gray"}
     assert promoted == []
+
+
+@pytest.mark.parametrize("copy", ["cc", "bcc"])
+async def test_always_here_on_a_send_covers_only_the_recipients_it_named(
+    tmp_path: Path, copy: str
+) -> None:
+    here = _here(tmp_path)
+    scope = {"send_msg": AlwaysScope(args=("to",))}
+    gated, questions = make_gated(
+        tmp_path, Approval.HERE, here=here, settled=[], always_scope=scope
+    )
+    await gated.dispatch(_send(to="web:a"))
+    await gated.dispatch(_send(to="web:a", **{copy: ["web:b"]}))
+    assert len(questions) == 2
+    assert set(here.rules(CONTEXT.thread_key, "allow")) == {'send_msg(to="web:a")'}
 
 
 async def test_always_everywhere_saves_to_the_config_not_the_chat(
