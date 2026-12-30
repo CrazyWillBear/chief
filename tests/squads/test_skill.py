@@ -182,10 +182,11 @@ def test_no_shipped_doc_describes_the_charter_workflow() -> None:
     assert offenders == []
 
 
-def test_the_skill_teaches_when_each_helper_fits() -> None:
+def test_the_skill_teaches_when_each_kind_fits() -> None:
     body = _skill_body()
     for word in ("Subagent", "Temporary session", "Member"):
         assert word in body
+    assert "squad member" in " ".join(body.split())
 
 
 def test_a_progress_note_does_not_stand_in_for_the_result() -> None:
