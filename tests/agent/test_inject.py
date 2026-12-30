@@ -693,3 +693,24 @@ async def test_an_injected_message_keeps_its_own_sender() -> None:
     inbox.offer(Injected("from a peer", consumed, lambda: None, sender="system"))
     (taken,) = await inbox.take()
     assert taken["sender"] == "system"
+
+
+async def test_a_note_read_in_a_turn_is_not_among_who_woke_it() -> None:
+    box = Mailbox()
+    box.rows = [
+        PeerMessageRow(
+            id="n-1",
+            sender="web:a",
+            text="note",
+            sender_label="a",
+            created_at=1.0,
+            wake=False,
+        ),
+        PeerMessageRow(
+            id="w-1", sender="web:b", text="wake", sender_label="b", created_at=2.0
+        ),
+    ]
+    inbox = Inbox(box.load)
+    inbox.open()
+    await inbox.take_mail()
+    assert inbox.mail_from() == frozenset({"web:b"})

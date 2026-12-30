@@ -407,3 +407,28 @@ async def test_a_copy_to_the_owners_own_sessions_and_handle_is_core_allowed(
         await ticks.wait(OWNER_HANDLE)
     assert outcomes(tmp_path) == ["core:allow"]
     assert JUDGE not in provider.models
+
+
+async def test_a_send_from_a_stranger_reaching_session_is_untrusted_per_receiver(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = FakeProvider([])
+    provider.route("<call>", [text_turn("NONE")])
+    provider.route("from session", [text_turn("noted")])
+    provider.route(
+        "TELL-BOTH",
+        [
+            tool_turn("send_msg", {"to": ["cli:b", "cli:c"], "text": "both"}),
+            text_turn("ok"),
+        ],
+    )
+    async with daemon(tmp_path, sock_path, provider, monkeypatch, "on") as app:
+        for thread in ("cli:b", "cli:c"):
+            await app.store.ensure_session(thread, "cli")
+        ticks = Ticks(app)
+        await app.dispatcher.handle(owner("imessage", STRANGER, "TELL-BOTH"))
+        for thread in ("cli:b", "cli:c"):
+            await ticks.wait(thread)
+            [message] = await mail_in(app, thread)
+            assert message["sender"] == "system"
+            assert "[untrusted content" in message["content"]

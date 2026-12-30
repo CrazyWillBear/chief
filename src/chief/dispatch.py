@@ -99,6 +99,7 @@ class Tracker(Protocol):
         text: str,
         at: float | None = None,
         attachments: tuple[str, ...] = (),
+        command: bool = False,
     ) -> TurnTicket:
         """Record a message as in flight until its ticket is done.
 
@@ -109,6 +110,7 @@ class Tracker(Protocol):
             text: The message text.
             at: When it was sent, if known.
             attachments: Paths of attached images.
+            command: Whether a slash command rewrote it into this turn.
 
         Returns:
             The ticket that ends the record.
@@ -320,7 +322,7 @@ class Dispatcher:
         """
         return self._adapters[channel]
 
-    def track(self, message: Message) -> TurnTicket:
+    def track(self, message: Message, command: bool = False) -> TurnTicket:
         """Record a message the moment chief holds it.
 
         A death before it is answered then can't lose it (see
@@ -329,6 +331,7 @@ class Dispatcher:
 
         Args:
             message: The inbound message.
+            command: Whether a slash command rewrote it into this turn.
 
         Returns:
             The ticket that ends the record; a no-op ticket when none is kept.
@@ -342,6 +345,7 @@ class Dispatcher:
             message.text,
             message.at,
             message.attachments,
+            command,
         )
 
     def hold(self, threads: list[str]) -> None:
@@ -731,7 +735,9 @@ class Dispatcher:
             if not ran:
                 restart.skip()
 
-    async def replay(self, message: Message, ticket: TurnTicket) -> None:
+    async def replay(
+        self, message: Message, ticket: TurnTicket, command: bool = False
+    ) -> None:
         """Run a message a death killed (see ``chief.restart.resume``).
 
         It was approval-checked and published before it was recorded, so
@@ -741,6 +747,7 @@ class Dispatcher:
         Args:
             message: The recorded message.
             ticket: Its in-flight record.
+            command: Whether a slash command rewrote it into this turn.
         """
         # No stranger is ever recorded, but a record is a file.
         if message.sender not in TURN_SENDERS:
@@ -755,7 +762,7 @@ class Dispatcher:
                 # never was) and the turn it owes never ran; nothing else is ever
                 # recorded with no text.
                 await self._ended(_Queued(message, ticket), outcome=True, resume=True)
-            elif (queued := await self._command(message, ticket)) is not None:
+            elif (queued := await self._command(message, ticket, command)) is not None:
                 await self._ended(queued)
 
     async def _route(self, message: Message, ticket: TurnTicket) -> None:
@@ -775,14 +782,16 @@ class Dispatcher:
         if (queued := await self._command(message, ticket)) is not None:
             await self._ended(queued, publish=message.sender == OWNER)
 
-    async def _command(self, message: Message, ticket: TurnTicket) -> _Queued | None:
+    async def _command(
+        self, message: Message, ticket: TurnTicket, command: bool = False
+    ) -> _Queued | None:
         """Run the slash-command stage; None when it answered or refused."""
         outcome = await self._commands.run(message) if self._commands else None
         if isinstance(outcome, str):
             await self._answer_command(message, outcome)
             ticket.done()
             return None
-        queued = _Queued(message, ticket)
+        queued = _Queued(message, ticket, command=command)
         if outcome is None:
             # Before the lookup's await: ``send_now`` can follow at once.
             self._join(queued)
@@ -809,7 +818,7 @@ class Dispatcher:
         # A skill rewrite swaps in a fresh record, so a replay runs the rewritten
         # turn, not the command again.
         if isinstance(outcome, Message):
-            queued = _Queued(outcome, self.track(outcome), command=True)
+            queued = _Queued(outcome, self.track(outcome, command=True), command=True)
             ticket.done()
         return queued
 

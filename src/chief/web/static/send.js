@@ -45,7 +45,7 @@ const ownerRows = () =>
 
 /* an inbound frame: the turn took the text, so it moves into the transcript */
 function onInbound(f){
-  if (settlePending(pending[f.thread] || [], f.text)) renderPending();
+  if (settleInbound(pending[f.thread] || [], f)) renderPending();
   addOwner(f);
 }
 

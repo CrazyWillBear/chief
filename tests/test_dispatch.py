@@ -1264,3 +1264,24 @@ async def test_an_answer_during_a_stop_is_refused_with_a_notice_and_runs_no_turn
     assert provider.calls == []
     texts = [str(m["content"]) for m in await store.load("cli:t")]
     assert any("was not taken and the call did not run" in t for t in texts)
+
+
+@pytest.mark.parametrize(
+    ("command", "said"),
+    [(False, [("cli:t", "the skill's words")]), (True, [])],
+    ids=["owner's words", "a skill's turn"],
+)
+async def test_a_replayed_skill_turn_is_not_said_as_the_owners_words(
+    store: MessageStore, command: bool, said: list[tuple[str, str]]
+) -> None:
+    dispatcher = Dispatcher(make_manager(FakeProvider([text_turn("done")]), store))
+    dispatcher.register(RecordingAdapter())
+    heard: list[tuple[str, str]] = []
+
+    async def record(thread_key: str, text: str) -> None:
+        heard.append((thread_key, text))
+
+    dispatcher.set_on_owner_said(record)
+    message = owner_message("the skill's words")
+    await dispatcher.replay(message, NullTicket(), command=command)
+    assert heard == said
