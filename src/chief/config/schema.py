@@ -16,6 +16,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from chief.home import code_dir
+from chief.permissions import Permissions
 from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
 
 # Load-time constraints; a ``Config(...)`` built in code is not checked.
@@ -100,11 +101,13 @@ FULL = "full"
 class ToolProfile:
     """A named subagent tool profile (``tool_profiles``): allow and deny globs.
 
-    An empty ``allow`` admits every tool; ``deny`` then subtracts.
+    An empty ``allow`` admits every tool; ``deny`` then subtracts. ``permissions``
+    counts only for a chat that names the profile as its tool list.
     """
 
     allow: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
+    permissions: Permissions = Permissions()
 
 
 @dataclass(frozen=True)

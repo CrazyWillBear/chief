@@ -931,6 +931,59 @@ def test_set_tool_ask_keeps_a_tool_on_top_of_a_list(
     assert files.rules("cli:t", "ask") == ("shell",)
 
 
+@pytest.mark.parametrize(
+    ("text", "chats", "problem"),
+    [
+        ("{}", None, None),
+        ("permissions: {}", None, None),
+        ("permissions: {chats: all}", "all", None),
+        ("permissions: {chats: own}", "own", None),
+        ("permissions: {chats: ALL}", "own", "own or all"),
+        ("permissions: {chats: }", "own", "own or all"),
+        ("permissions: {chats: [all]}", "own", "own or all"),
+        ("permissions: all", "own", "mapping"),
+        ("permissions: {chat: own}", None, "unknown chat"),
+        ("permissions: {chats: all, network: true}", "all", "unknown network"),
+        ("[not, a, mapping]", "own", "not a mapping"),
+    ],
+)
+def test_a_chats_permissions_are_read_narrowly_when_bad(
+    tmp_path: Path, text: str, chats: str | None, problem: str | None
+) -> None:
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    files = SessionFiles(tmp_path)
+    assert files.permissions("cli:t").chats == chats
+    told = files.take_problem("cli:t")
+    assert problem is None if told is None else problem is not None and problem in told
+
+
+def test_set_chats_writes_and_clears_only_its_own_entry(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    files.set_chats("cli:t", "all")
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    assert yaml.safe_load(path.read_text())["permissions"] == {"chats": "all"}
+    files.set_chats("cli:t", None)
+    assert yaml.safe_load(path.read_text()) == {"tools": {"set": "texting"}}
+
+
+def test_permissions_change_only_through_their_own_writer(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="unknown setting"):
+        SessionFiles(tmp_path).set("cli:t", "permissions", {"chats": "all"})
+
+
+def test_a_chat_made_by_another_gets_its_narrow_scope_but_never_its_wide_one(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_chats("cli:t", "own")
+    assert files.limits_of("cli:t") == {"permissions": {"chats": "own"}}
+    files.set_chats("cli:t", "all")
+    assert files.limits_of("cli:t") == {}
+
+
 def test_a_tools_set_must_name_a_list(tmp_path: Path) -> None:
     _write_settings(tmp_path, "tools: {set: []}\n")
     assert SessionFiles(tmp_path).tools("cli:t") is LOCKED_TOOLS

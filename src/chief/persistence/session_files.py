@@ -16,7 +16,8 @@ the chat at the top of the web sidebar; display only) and ``allow`` / ``ask``
 ``ask`` cards it here even when the lists approve it) and ``auto`` (the
 chat's own auto-mode setting, true or false; absent means it follows the global
 switch) and ``tools`` (which tools the chat is offered; see
-``chief.agent.tool_sets``) and ``autocompact`` (the chat's own compaction limit:
+``chief.agent.tool_sets``), ``permissions`` (what the chat may reach; see
+``chief.permissions``) and ``autocompact`` (the chat's own compaction limit:
 tokens, a whole number above 0, or a share of the model's window, a decimal up to
 1.0; set by ``/autocompact``). The thread key is
 percent-encoded into the directory name so no key can name a path outside the
@@ -41,6 +42,7 @@ from typing import Final, Literal, NamedTuple, TypeGuard
 
 import yaml
 
+from chief.permissions import ChatScope, Permissions, read_permissions
 from chief.private_file import write_private
 from chief.tools.nofollow import is_link_refusal, read_no_link
 
@@ -55,7 +57,18 @@ SESSION_INSTRUCTIONS_MAX_CHARS = 8000
 SETTINGS_MAX_CHARS = 8000
 # _invalid says what each may hold; _load reports any other value.
 KNOWN_KEYS = frozenset(
-    {"model", "effort", "mcp", "pinned", "allow", "ask", "auto", "tools", "autocompact"}
+    {
+        "model",
+        "effort",
+        "mcp",
+        "pinned",
+        "allow",
+        "ask",
+        "auto",
+        "tools",
+        "permissions",
+        "autocompact",
+    }
 )
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
@@ -71,8 +84,8 @@ LOCKED_TOOLS: Final[dict[str, object]] = {"locked": True}
 RuleList = Literal["allow", "ask"]
 RULE_LISTS = frozenset({"allow", "ask"})
 # Keys written only through their own method (add_rule, set_auto, set_tool,
-# set_tools_off), which check what they write; set() refuses them.
-OWN_WRITER_KEYS = frozenset({*RULE_LISTS, "auto", "tools"})
+# set_tools_off, set_chats), which check what they write; set() refuses them.
+OWN_WRITER_KEYS = frozenset({*RULE_LISTS, "auto", "tools", "permissions"})
 # The holder of a tool the owner switched off in the settings panel; no session
 # may give it back, and no session may be named this (see session action=tools).
 OWNER_HOLDER = "owner"
@@ -82,6 +95,7 @@ _EFFECT: Final = {
     "auto": "auto mode is off for this chat until it is fixed",
     "tools": "no tool list counts until the file is fixed",
     "mcp": "every MCP tool is hidden until the file is fixed",
+    "permissions": "a bad entry counts as its narrowest value",
 }
 # Said with a file that cannot be used: its chat's calls ask, nothing is saved.
 _UNUSABLE_EFFECT = (
@@ -409,10 +423,43 @@ class SessionFiles:
             block.pop("on", None)
         self._store(thread_key, "tools", block or None)
 
+    def permissions(self, thread_key: str) -> Permissions:
+        """Return the chat's own ``permissions``, bad ones as their narrowest value.
+
+        Args:
+            thread_key: The chat.
+        """
+        loaded = self._loaded(thread_key)
+        block = None if loaded.unusable else loaded.settings.get("permissions", {})
+        return read_permissions(block)[0]
+
+    def permissions_problem(self, thread_key: str) -> str | None:
+        """Say what is bad in the chat's ``permissions``; None when nothing is.
+
+        Args:
+            thread_key: The chat.
+        """
+        return read_permissions(self._settings(thread_key).get("permissions", {}))[1]
+
+    def set_chats(self, thread_key: str, chats: ChatScope | None) -> None:
+        """Set whose messages the chat's shell may read; None follows its lists.
+
+        Args:
+            thread_key: The chat.
+            chats: The scope, or None.
+
+        Raises:
+            OSError: The chat's ``permissions`` are bad, or the write failed; the
+                old file and the cache are kept.
+        """
+        self._extendable(thread_key, "permissions")
+        self._store(thread_key, "permissions", {"chats": chats} if chats else None)
+
     def limits_of(self, source: str) -> dict[str, object]:
         """Return ``source``'s limits, which a chat it makes copies from.
 
-        These are the ``ask`` rules, the ``tools`` block and the hidden MCP globs;
+        These are the ``ask`` rules, the ``tools`` block, the hidden MCP globs and
+        ``permissions`` narrower than the lists' (a wider one is the owner's to give);
         a key present but bad is refused, since a copy would lose it.
 
         Raises:
@@ -423,7 +470,7 @@ class SessionFiles:
         if loaded.unusable is not None:
             raise OSError(f"{source}'s settings: {loaded.unusable}; not copied")
         limits: dict[str, object] = {}
-        for key in ("ask", "tools", "mcp"):
+        for key in ("ask", "tools", "mcp", "permissions"):
             if key not in loaded.settings:
                 continue
             value = loaded.settings[key]
@@ -434,6 +481,8 @@ class SessionFiles:
                 )
             if key == "mcp" and isinstance(value, dict):
                 value = {"hidden": value["hidden"]} if value.get("hidden") else None
+            if key == "permissions" and value != {"chats": "own"}:
+                continue
             if value is not None:
                 limits[key] = value
         return limits
@@ -800,6 +849,8 @@ def _invalid(key: str, value: object) -> str | None:
     """Say why a known key's value is unusable, or None when it is fine."""
     if key == "tools":
         return None if _valid_tools(value) else _TOOLS_REASON
+    if key == "permissions":
+        return read_permissions(value)[1]
     if key == "mcp":
         return None if _valid_mcp(value) else _MCP_REASON
     if key == "autocompact":
