@@ -332,7 +332,9 @@ async def test_a_quiet_line_names_chief_or_the_whole_session(
     page = await signed_in(browser, base_url)
     await _open_crew(app, page)
     await page.locator('#buflist li[data-thread="web:beta"] .open').click()
-    await expect(page.locator("#conn")).to_have_class("live")
+    # Its history is in: the first paint would wipe rows added here before it. "live"
+    # may still be the last chat's.
+    await expect(page.locator("#log .empty")).to_be_visible()
 
     await page.evaluate(
         """() => {
