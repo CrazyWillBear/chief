@@ -435,6 +435,10 @@ readable and on the floor: chief changing them is a floor card, and so is an age
 file-tool write to a `Settings.yaml`. They exist for convenience, not as a security
 boundary.
 
+Cards from a chat with other people offer only "Always here", never "Always
+everywhere". A saved rule for every `send_msg` does not skip the card there: only one
+naming the recipients does.
+
 - **Networked shell** saves `shell: <program> <subcommand>` per part, split on
   `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise
   an approved `git push` would carry `python3 x.py` onto the network with it.
