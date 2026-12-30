@@ -229,3 +229,13 @@ async def test_a_send_waits_out_a_squad_change(tmp_path: Path, sock_path: Path) 
         await sending
         assert await app.store.messaged(A, B)
         assert (await results(app, A))[0].startswith("sent ")
+
+
+async def test_a_cut_off_members_word_to_a_subagent_is_still_gated(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = routed("GO-A", ("send_msg", {"to": "sub:web:a:x", "text": "more"}))
+    async with squad_of_three(tmp_path, sock_path, provider, gate_approved=()) as app:
+        await isolate(app)
+        await turn(app, A, "GO-A")
+        assert "waiting for owner approval" in (await results(app, A))[0]

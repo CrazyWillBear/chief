@@ -79,6 +79,7 @@ from chief.monitors.build import build_monitors
 from chief.owner import primary_target
 from chief.peers.trust import (
     LEAD_CAPABLE_TOOLS,
+    SUBAGENT_PREFIX,
     between_owner_threads,
     stores_as_lead,
 )
@@ -173,7 +174,11 @@ async def _build_agent_core(
         # The router refuses it anyway, and a card would show which names exist.
         if cut_off and call.name == "send_msg":
             to = recipients_of(call.arguments)
-            for thread in to.threads if to else ():
+            threads = to.threads if to else ()
+            # A subagent's is not checked there: it extends the brief, so is judged.
+            if any(thread.startswith(SUBAGENT_PREFIX) for thread in threads):
+                threads = ()
+            for thread in threads:
                 answering = await store.messaged(thread, context.thread_key)
                 if await manager.squads.message_problem(
                     context.thread_key, thread, answering=answering
