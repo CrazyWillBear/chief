@@ -164,11 +164,8 @@ class AutocompactCommand:
                 "tokens for this chat's window."
             )
         else:
-            asked = limit.asked if limit.source == "default" else None
-            lead = (
-                "Default limit is now the built-in "
-                f"{_format(DEFAULT_LIMIT_TOKENS)} tokens."
-            )
+            asked = DEFAULT_LIMIT_TOKENS
+            lead = f"Default limit is now the built-in {_format(asked)} tokens."
         return f"{lead} {await self._own_count()}" + _explain(asked, limit)
 
     async def _own_count(self) -> str:

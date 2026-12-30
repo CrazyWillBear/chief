@@ -244,6 +244,17 @@ async def test_default_clear_says_the_built_in_default_is_capped_on_a_small_wind
     assert "300k is above 80% of the window, so 160k is used." in reply
 
 
+async def test_default_clear_notes_the_cap_like_a_number_when_this_chat_has_its_own(
+    store: MessageStore, home: Path
+) -> None:
+    manager = manager_for(store, home, window=200_000)
+    await say(manager, "50k")
+    note = "300k is above 80% of the window, so 160k is used."
+
+    assert (await say(manager, "default 300k")).endswith(note)
+    assert (await say(manager, "default clear")).endswith(note)
+
+
 @pytest.mark.parametrize("own", [False, True])
 async def test_default_clear_says_when_the_ratio_decides_from_then_on(
     store: MessageStore, home: Path, own: bool
