@@ -149,6 +149,7 @@ async def test_a_real_boot_tells_both_sides_of_a_held_call_left_open_once(
     second = FakeProvider([text_turn("ok") for _ in range(4)])
     async with _daemon(second, sock_path, monkeypatch, booted):
         app = booted[-1]
+        ticks = Ticks(app)
 
         async def forgotten() -> bool:  # told, so no later boot repeats it
             return await app.open_cards.left_open() == []
@@ -163,6 +164,8 @@ async def test_a_real_boot_tells_both_sides_of_a_held_call_left_open_once(
             return sum(dropped in text for text in mail) == 1
 
         await eventually(told_leader)
+        # The leader's turn over its mail ends before the daemon stops.
+        await ticks.wait(LEADER)
 
 
 async def _card_left_open(
@@ -239,7 +242,10 @@ async def test_a_database_from_before_open_cards_boots_with_nothing_to_tell(
     _edit_open_cards_db(tmp_path / "home", "DROP TABLE open_cards")
 
     second = FakeProvider([text_turn("back in service")])
-    async with _daemon(second, sock_path, monkeypatch) as streams:
+    booted: list[boot_app.App] = []
+    async with _daemon(second, sock_path, monkeypatch, booted) as streams:
+        ticks = Ticks(booted[-1])
         send_frame(streams, "hello")
         assert "back in service" in await _until(streams, "back in service")
+        await ticks.wait("cli:t1")  # the turn ends before the daemon stops
     assert "restarted #1" not in json.dumps(second.calls)
