@@ -759,7 +759,9 @@ shell's walls below).
 also writes its `squad_direct_log` rows, for the owner's Direct messages tab: the
 message text and every recipient's name, `bcc` included. Clearing or deleting a session
 does not remove them. They go only when their squad is deleted (`squad_key`), so
-anyone who can read the database can read the blind copies until then.
+anyone who can read the database can read the blind copies until then. A held call's
+reason comes from the auto-mode judge, so it can name a blind copy that the leader's
+notice does not.
 
 **Subagent tool calls are gated.** They go through `GatedTools` like any session's
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —

@@ -101,8 +101,8 @@ class GatePolicy:
             scope: What the tool's scope hook read for it, if it has one.
 
         Returns:
-            The rule; None for a hook-scoped tool with no value, which saves
-            nothing.
+            The rule; None for a hook-scoped tool with no value, and for a send
+            with a recipient the rule does not name. Either saves nothing.
         """
         entry = self.always_scope.get(call.name)
         if entry is None:
