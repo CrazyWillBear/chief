@@ -128,23 +128,22 @@ system-level service and starts at once, with no login. Otherwise:
   background, behind yours or the login window: log in to it over Screen Sharing, or
   switch users once it is open. Lock Screen does nothing on a desktop in the
   background, and chief behind a locked screen has not been tested.
-- **After a reboot, disk encrypted (FileVault on, or unreadable):** pick chief on
-  the screen that unlocks the disk. That one password opens its desktop and chief
-  starts; then switch to your own account. The installer gives chief the right to
-  unlock the disk (`sysadminctl -secureTokenOn`, which asks for your password
-  itself). If that failed, or you unlocked the disk as yourself, log in as chief over
-  Screen Sharing.
-  From another computer, Screen Sharing can't reach that first screen: `ssh` to the
-  Mac and type your password to unlock it (macOS 26 or later, with Remote Login on;
-  see `man apple_ssh_and_filevault`), then log in as chief over Screen Sharing.
-  Coming back from a reboot on an encrypted Mac has not been tested. Before you
-  reboot one, have your own password and chief's at hand, and either somebody at the
-  Mac or an SSH unlock you know works there: until the disk is unlocked, nothing on
-  it runs.
-- **After a reboot, disk not encrypted:** macOS logs chief in by itself
-  (System Settings' automatic login; its password is in `/etc/kcpassword`, which only
-  root can read). It refuses when the account's password matches its
-  Apple ID password, so the installer checks and asks again.
+- **After a reboot** macOS logs chief in by itself (System Settings' automatic
+  login), and chief starts. Its desktop is then on the Mac's own screen, unlocked:
+  switch to your own account. Its password is in `/etc/kcpassword`, scrambled but not
+  encrypted, which only root can read. macOS refuses when the account's password
+  matches its Apple ID password, so the installer checks and asks again.
+- **If the disk is encrypted (FileVault)**, somebody has to unlock it first: until
+  then nothing on the Mac runs, and Screen Sharing can't reach it.
+  - From another computer, `ssh` to the Mac and type your password (macOS 26 or
+    later, with Remote Login on; see `man apple_ssh_and_filevault`). macOS then logs
+    chief in. `sysadminctl -autologin status` says FileVault disables automatic
+    login; it doesn't here.
+  - On the Mac's own screen, pick chief, because macOS opens the desktop of whoever
+    unlocks the disk. The installer gives chief the right to
+    (`sysadminctl -secureTokenOn`, which asks for your password itself). This way has
+    not been tested. If you unlocked it as yourself, log in as chief over Screen
+    Sharing.
 
 ### The boot check
 

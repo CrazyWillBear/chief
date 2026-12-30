@@ -89,9 +89,8 @@ def ask_password(
     Returns:
         The password, or ``None`` when nothing needs it.
     """
-    auto_login = desktop is not None and desktop.encrypted is False
     if answers.choice == EXISTING:
-        if desktop is None or not auto_login or desktop.logs_in_alone:
+        if desktop is None or desktop.logs_in_alone:
             return None
         while True:
             password = io.prompt_secret(f"  {answers.user}'s login password: ")
@@ -101,7 +100,7 @@ def ask_password(
     if platform != "darwin":
         return None
     return _new_password(
-        io, answers.user, check_apple_id=auto_login and answers.imessage
+        io, answers.user, check_apple_id=desktop is not None and answers.imessage
     )
 
 

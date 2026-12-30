@@ -50,17 +50,10 @@ class Posture:
                 f"{self.user} is not logged in to its desktop — iMessage and the "
                 "browser need it"
             )
-        if self.encryption == OFF and self.auto_login != self.user:
+        if self.auto_login not in (self.user, NOT_APPLICABLE):
             found.append(
                 f"automatic login is not set to {self.user} — a reboot leaves "
                 "chief with no session"
-            )
-        # UNKNOWN counts as ON here for the same reason session_plan treats it
-        # that way: an auto-login macOS is silently ignoring must not read ok.
-        if self.encryption in (ON, UNKNOWN) and self.auto_login == self.user:
-            found.append(
-                "automatic login is set but the disk is encrypted — "
-                f"macOS ignores it; pick {self.user} when you unlock the disk"
             )
         return tuple(found)
 

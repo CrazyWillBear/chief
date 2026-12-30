@@ -180,7 +180,7 @@ def test_the_record_names_the_account(record: Path) -> None:
 
 
 def _io(
-    *replies: str, secrets: tuple[str, ...] = ("hunter22", "hunter22")
+    *replies: str, secrets: tuple[str, ...] = ("hunter22", "hunter22", "")
 ) -> tuple[WizardIO, list[str]]:
     said: list[str] = []
     prompts, hidden = iter(replies), iter(secrets)

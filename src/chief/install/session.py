@@ -2,9 +2,10 @@
 
 Only a Mac needs one, and only when chief uses either. Nothing can open a
 desktop session from a script, so somebody logs in as chief once: at install
-time over Screen Sharing to this same Mac. After a reboot it depends on the
-disk. Not encrypted: macOS logs chief in by itself. Encrypted: whoever unlocks
-the disk picks chief there, which opens chief's desktop with that one password.
+time over Screen Sharing to this same Mac. After a reboot macOS logs chief in by
+itself. On an encrypted disk that waits for somebody to unlock it: over SSH, or on
+the Mac's own screen by picking chief, as macOS opens the desktop of whoever
+unlocks it there.
 
 Like :mod:`.account`, the plan is data: the installer prints it before
 anything runs.
@@ -56,16 +57,17 @@ class Desktop:
 
     Attributes:
         encrypted: Whether the disk is; ``None`` when unknown.
+        logs_in_alone: Whether macOS already logs chief in at boot.
+        unlocks_disk: Whether chief may already unlock an encrypted disk.
         sharing: Whether Screen Sharing is running.
         sharing_restricted: Whether only listed accounts may use it.
-        logs_in_alone: Whether macOS already logs chief in, or already lets it
-            unlock the disk, whichever this disk calls for.
     """
 
     encrypted: bool | None
+    logs_in_alone: bool = False
+    unlocks_disk: bool = False
     sharing: bool = False
     sharing_restricted: bool = False
-    logs_in_alone: bool = False
 
 
 def disk_encrypted(platform: str, runner: Runner = default_runner) -> bool | None:
@@ -78,7 +80,7 @@ def disk_encrypted(platform: str, runner: Runner = default_runner) -> bool | Non
     Returns:
         Whether the disk is encrypted, or ``None`` when unknown (a failed call,
         unparseable output, or another platform). Callers must treat ``None`` as
-        encrypted: automatic login on an encrypted disk silently does nothing.
+        encrypted, so chief can unlock a disk that turns out to be.
     """
     if platform != "darwin":
         return None
@@ -142,21 +144,17 @@ def read_desktop(user: str, runner: Runner = default_runner) -> Desktop:
     Returns:
         The state as read.
     """
-    encrypted = disk_encrypted("darwin", runner)
-    if encrypted is False:
-        auto = runner(["defaults", "read", LOGIN_WINDOW, "autoLoginUser"])
-        alone = auto.returncode == 0 and auto.stdout.strip() == user
-    else:
-        token = runner(["sysadminctl", "-secureTokenStatus", user])
-        # It reports on stderr.
-        alone = "ENABLED" in token.stdout + token.stderr
+    auto = runner(["defaults", "read", LOGIN_WINDOW, "autoLoginUser"])
+    token = runner(["sysadminctl", "-secureTokenStatus", user])
     sharing = runner(["launchctl", "print", "system/com.apple.screensharing"])
     group = runner(["dscl", ".", "-read", f"/Groups/{_SHARING_GROUP}"])
     return Desktop(
-        encrypted=encrypted,
+        encrypted=disk_encrypted("darwin", runner),
+        logs_in_alone=auto.returncode == 0 and auto.stdout.strip() == user,
+        # It reports on stderr.
+        unlocks_disk="ENABLED" in token.stdout + token.stderr,
         sharing=sharing.returncode == 0,
         sharing_restricted=group.returncode == 0,
-        logs_in_alone=alone,
     )
 
 
@@ -179,27 +177,27 @@ def session_plan(
     """
     if desktop is None:
         return SessionPlan((), ())
-    sharing = _sharing_steps(desktop, user)
+    steps = (
+        *_sharing_steps(desktop, user),
+        *_auto_login_steps(desktop, user, password),
+    )
+    note = (
+        f"after a reboot macOS logs {user} in by itself; switch to your own account "
+        "from there. A macOS update can turn this off: `chief status` says so"
+    )
     if desktop.encrypted is False:
-        return SessionPlan(
-            (*sharing, *_auto_login_steps(desktop, user, password)),
-            (
-                f"after a reboot macOS logs {user} in by itself; switch to your own "
-                "account from there. A macOS update can turn this off: "
-                "`chief status` says so",
-            ),
-        )
+        return SessionPlan(steps, (note,))
     return SessionPlan(
-        (*sharing, *_disk_unlock_steps(desktop, user, owner)),
+        (*steps, *_disk_unlock_steps(desktop, user, owner)),
         (
-            f"after a reboot, pick {user} on the screen that unlocks the disk. Its "
-            "desktop opens and chief starts; then switch to your own account. If "
-            "you unlocked it as yourself, open Screen Sharing to vnc://127.0.0.1 "
-            f"and log in as {user}",
-            "Screen Sharing can't reach the screen that unlocks the disk. From "
-            "another computer, ssh to this Mac and type your password there (macOS "
-            "26 or later, with Remote Login on), then log in as "
-            f"{user} over Screen Sharing",
+            note,
+            "the disk is encrypted, so somebody has to unlock it first. On this "
+            f"Mac's own screen, pick {user}: macOS opens the desktop of whoever "
+            "unlocks it. If you picked yourself, open Screen Sharing to "
+            f"vnc://127.0.0.1 and log in as {user}",
+            "Screen Sharing can't reach that screen. From another computer, ssh to "
+            "this Mac and type your password there (macOS 26 or later, with Remote "
+            f"Login on); macOS then logs {user} in",
         ),
     )
 
@@ -225,7 +223,8 @@ def desktop_removal_steps(user: str) -> tuple[Step, ...]:
                 "sh",
                 "-c",
                 f'[ {auto} != "$0" ] || '
-                f"{{ sysadminctl -autologin off && rm -f {_KCPASSWORD}; }}",
+                f"{{ defaults delete {LOGIN_WINDOW} autoLoginUser && "
+                f"rm -f {_KCPASSWORD}; }}",
                 user,
             ),
             run_as="root",
@@ -313,7 +312,7 @@ def _kcpassword(password: str) -> str:
 
 
 def _disk_unlock_steps(desktop: Desktop, user: str, owner: str) -> tuple[Step, ...]:
-    if desktop.logs_in_alone:
+    if desktop.unlocks_disk:
         return ()
     fallback = (
         "after a reboot, unlock the disk as yourself, then open Screen Sharing to "
