@@ -377,10 +377,13 @@ Setting `read_only=True` on a tool is a security change. Treat it as one.
 
 ### Persisting "always"
 
-A ❤️ adds rules to the live set on `GatePolicy` and to `gate.approved` in
-`config.yaml` (grammar: docs/CONFIG.md). Rules are global, readable and on the
-floor: chief changing them is a floor card. They exist for convenience, not as a
-security boundary.
+"Always everywhere" adds a rule to the live set on `GatePolicy` and to
+`gate.approved` in `config.yaml` (grammar: docs/CONFIG.md). "Always here" (typed
+`always`, or ❤️ on iMessage) adds it to the chat's own `allow` list in its
+`Settings.yaml`, which the gate reads only for that chat. Config rules are global,
+readable and on the floor: chief changing them is a floor card, and so is an agent
+file-tool write to a `Settings.yaml`. They exist for convenience, not as a security
+boundary.
 
 - **Networked shell** saves `shell: <program> <subcommand>` per part, split on
   `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise
@@ -396,6 +399,9 @@ security boundary.
   rule permits whatever the wrapper is given.
 - **Owner-only calls save nothing** (floor, `gate.always_ask`, and a card the judge
   raises on a `lead` message).
+- **A rule is saved before it applies.** If the config or the chat's file cannot be
+  written, no rule is added to the live set; the call still runs once, and its
+  result says the rule was not saved.
 - **Scoped tools** (`gate.always_scope`) save the named arguments' values, or
   what a package's `scope` hook answers. A hook that fails, times out or gives
   no value matches nothing and saves nothing. The hook is read again after the
@@ -408,8 +414,9 @@ so old bare-name approvals stand for unscoped tools, and never written.
 ### Scope gotcha
 
 `GatedTools` is per-session, but `policy`, `audit`, and `approvals` are **shared
-singletons**. An "always allow" answered in one thread applies instantly to every
-other thread, on every channel.
+singletons**. An "always everywhere" answer applies instantly to every other thread,
+on every channel. "Always here" applies only in its own chat, because each chat's
+rules are read from that chat's `Settings.yaml`.
 
 `dispatch()` ignores its own `context` parameter and always uses `self._context`.
 Passing one does nothing.
@@ -491,9 +498,9 @@ reason}`, which answers that card. Elsewhere, **ordinary text never answers a
 card** — not even a bare "yes"; it runs a turn. Every card lists its answers as
 `<word> N`, built by the code that writes its question. What does answer:
 
-- **`yes N` / `no N` / `always N`** (`#N` too), on the thread the card shows in. Every
-  card shows its number.
-- **A tapback** on the card (iMessage): 👍 once, ❤️ always, 👎 deny. ❤️ on a floor
+- **`yes N` / `no N` / `always N` / `always everywhere N`** (`#N` too), on the thread
+  the card shows in. `always N` is "Always here". Every card shows its number.
+- **A tapback** on the card (iMessage): 👍 once, ❤️ always here, 👎 deny. ❤️ on a floor
   card counts as once, and the card says so.
 - **A threaded reply** to the card (iMessage): `yes`/`always` approve; any other
   text denies, with that text as the reason.

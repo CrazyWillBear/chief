@@ -282,6 +282,8 @@ text. A button `POST`s `/approve` (`{id, answer, reason}`), which calls
 raised still sees it — `/events` replays `ApprovalBroker.pending(thread)` on connect —
 and an open card survives the transcript's re-renders. A web or iMessage thread's gate
 card blocks no turn; see [SECURITY.md](./SECURITY.md#approvals--approvalspy).
+"Always here" rules live in the chat's `Settings.yaml`; see
+[SECURITY.md](./SECURITY.md#persisting-always).
 
 ### Serving
 
