@@ -1146,14 +1146,15 @@ promoted to leader is woken by its summary.
 (`Session._on_usage` → `Budget.record(thread_key, cost, squad)`). `SquadService.charged_to`
 names the squad: a member's calls always; a leader's only in a turn that mail from a
 member, from `chief` or from the owner opened, so its ordinary chat is not charged. A
-member whose chat has others in it (a stranger's) is charged to nothing, and neither is a
-leader turn its mail opened, so a stranger cannot spend the limit and halt the squad. The
-instance budget still counts those calls. A stop notice and a finished member's result
+member whose chat has others in it (a stranger's) is charged to nothing, and its mail does
+not make a leader turn charged, so a stranger cannot spend the limit and halt the squad. A
+turn that other mail opened too is charged as if the stranger's were not there. The
+instance budget still counts a stranger's calls. A stop notice and a finished member's result
 carry their squad's key (`peer_messages.squad_key`), so the turn they open is charged
-too, unless that squad is gone or the member is a stranger's. A held call of such a member
-reaches its leader as `member (gated call #N)`, so the leader's turn over it is not
-charged either. A subagent of a member is charged to its squad (unless that member is a
-stranger's), but a leader's subagents are not.
+too, unless that squad is gone or the member is a stranger's and no other mail counts.
+A held call of such a member reaches its leader as `member (gated call #N)`, so it does
+not make the leader's turn charged either. A subagent of a member is charged to its squad
+(unless that member is a stranger's), but a leader's subagents are not.
 A compaction's calls are charged like the turn's it runs in; `/compact` and idle
 compaction like a typed turn's, so a member's count and a leader's do not. Spend is
 keyed by the squad's id and creation time, so a squad deleted and made again starts

@@ -9,7 +9,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from chief.agent.inbox import one_each
+from chief.agent.inbox import WokenBy, one_each
 from chief.gate_cards import AskApproval
 from chief.hooks.context import SquadSeat
 from chief.persistence.models import PeerMessageRow
@@ -157,14 +157,14 @@ class SquadLink(Protocol):
         ...
 
     async def charged_to(
-        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+        self, thread_key: str, woken_by: WokenBy = frozenset()
     ) -> str | None:
         """Name the squad a model call by this thread is charged to; None for none.
 
         Args:
             thread_key: The thread making the call.
-            woken_by: The senders of the mail that opened the turn and the squad
-                keys it carries; empty for a typed turn.
+            woken_by: Each sender of the mail that opened the turn, with the squad
+                key that mail carries; empty for a typed turn.
         """
         ...
 
@@ -290,7 +290,7 @@ class NoSquads:
         return False
 
     async def charged_to(
-        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+        self, thread_key: str, woken_by: WokenBy = frozenset()
     ) -> str | None:
         """Charge no squad."""
         return None

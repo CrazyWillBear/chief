@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from chief.agent.inbox import one_each
+from chief.agent.inbox import WokenBy, one_each
 from chief.agent.squad_link import FINISHED_TEXT, STOPPED_TEXT
 from chief.hooks.context import SquadSeat
 from chief.peers.envelope import CHIEF
@@ -116,7 +116,7 @@ class SquadView(HeldSquads):
         return FINISHED_TEXT if await self._store.finished.get(thread_key) else None
 
     async def charged_to(
-        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+        self, thread_key: str, woken_by: WokenBy = frozenset()
     ) -> str | None:
         """Name the squad a model call by a thread is charged to, if any.
 
@@ -128,8 +128,8 @@ class SquadView(HeldSquads):
 
         Args:
             thread_key: The thread making the call.
-            woken_by: The senders of the mail that opened the turn and the squad
-                keys it carries; empty for a typed turn.
+            woken_by: Each sender of the mail that opened the turn, with the squad
+                key that mail carries; empty for a typed turn.
 
         Returns:
             The squad's key, or None when the call is charged to no squad.
@@ -139,9 +139,9 @@ class SquadView(HeldSquads):
             return None
         if thread_key != squad.leader:
             return squad.key
-        if woken_by & {CHIEF, "", squad.key, *squad.members}:
-            return squad.key
-        return None
+        senders = {CHIEF, "", *squad.members}
+        charged = any(sender in senders or key == squad.key for sender, key in woken_by)
+        return squad.key if charged else None
 
     async def block(self, thread_key: str) -> str:
         """Describe a thread's squad and proxy for its system prompt.
