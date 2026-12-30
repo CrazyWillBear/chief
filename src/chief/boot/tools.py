@@ -139,7 +139,9 @@ def register_native_tools(
     shell_service: ShellService,
     agents_dir: Path,
     root: Path,
+    tool_sets: ToolSets,
     tool_profiles: Mapping[str, ToolProfile],
+    mcp_servers: Mapping[str, str],
     shell_guards: Sequence[ShellGuard] = (),
     channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
     blocked: Sequence[Path] = (),
@@ -169,7 +171,9 @@ def register_native_tools(
         shell_service: Owns the host shells the ``shell`` tool drives.
         agents_dir: Seeds the subagent registry for ``spawn_agent``.
         root: Repo root the file tools resolve relative paths against.
+        tool_sets: Answers which tools each session is offered.
         tool_profiles: Configured ``tool_profiles`` for ``spawn_agent``.
+        mcp_servers: Each MCP tool's server name (live), for ``spawn_agent``.
         blocked: ``shell.blocked_paths`` dirs the file tools refuse too.
         sealed: Folders the file tools neither read nor write.
         shell_guards: Guards the ``shell`` tool consults.
@@ -204,7 +208,7 @@ def register_native_tools(
         on_tools_changed=(
             None if router is None else partial(_tell_tools_changed, router)
         ),
-        tool_sets=ToolSets(manager.files, tool_profiles),
+        tool_sets=tool_sets,
         channel_defaults=channel_defaults,
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
@@ -253,4 +257,5 @@ def register_native_tools(
             model_aliases=model_aliases,
             default_model=lambda: manager.default_model,
             tool_profiles=tool_profiles,
+            mcp_servers=mcp_servers,
         )

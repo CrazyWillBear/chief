@@ -42,6 +42,7 @@ LISTS = {
     "research": ToolProfile(allow=("read_file",)),
     "wide": ToolProfile(allow=("read_file", "web_fetch")),
     "all": ToolProfile(allow=("*",)),
+    "mail": ToolProfile(allow=("read_file", "server:mail")),
     "no-mail": ToolProfile(allow=("*",), deny=("mcp_mail_*",)),
 }
 EVERY_RUN = WipeCard(EVERY_RUN_RULE, EVERY_RUN_REASON)
@@ -205,6 +206,7 @@ async def test_a_chat_with_a_limit_the_agent_lacks_is_carded(
         ("tools: {set: [wide, research]}\n", "tools: {set: wide}\n", False),
         ("tools: {set: nosuch}\n", "tools: {set: research}\n", True),
         # No server registers mcp_mail_* now; one may later.
+        ("tools: {set: research}\n", "tools: {set: mail}\n", True),
         ("tools: {set: no-mail}\n", "tools: {set: all}\n", True),
         (
             "tools: {set: research}\n",
@@ -232,6 +234,7 @@ async def test_a_chat_with_a_limit_the_agent_lacks_is_carded(
         "agent-narrower-list",
         "chat-lists-add-up",
         "chat-unknown-list",
+        "server-entry",
         "server-down",
         "server-down-on",
         "taken-off-the-list",

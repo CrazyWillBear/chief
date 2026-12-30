@@ -126,6 +126,30 @@ def test_the_owner_is_told_once_of_a_list_that_is_skipped(tmp_path: Path) -> Non
     assert files.take_problem("cli:t") is None
 
 
+SERVERS = {"mcp_mail_send": "mail", "mcp_mail_box_read": "mail_box"}
+
+
+@pytest.mark.parametrize(
+    ("profile", "offered"),
+    [
+        (ToolProfile(allow=("server:mail",)), {"mcp_mail_send"}),
+        (ToolProfile(allow=("*",), deny=("server:mail",)), {"mcp_mail_box_read"}),
+        (ToolProfile(allow=("mcp_mail_*",)), set(SERVERS)),
+    ],
+    ids=["allow", "deny", "glob"],
+)
+def test_a_server_entry_matches_that_servers_tools_and_no_others(
+    tmp_path: Path, profile: ToolProfile, offered: set[str]
+) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["one"])
+    servers: dict[str, str] = {}
+    sets = ToolSets(files, {"one": profile}, servers)
+    servers.update(SERVERS)  # a server may connect after boot
+    got = {n for n in SERVERS if sets.admits("cli:t", n, other_people=False)}
+    assert got == offered
+
+
 def test_an_on_name_is_an_extra_on_top_of_the_list(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: {set: research, on: [write_file]}\n")
     assert sets.admits("cli:t", "write_file", other_people=False)

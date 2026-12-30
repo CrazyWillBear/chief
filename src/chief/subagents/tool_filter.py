@@ -93,6 +93,7 @@ def resolve_tool_filter(
     allow: Sequence[str],
     deny: Sequence[str],
     profiles: Mapping[str, ToolProfile],
+    servers: Mapping[str, str] | None = None,
 ) -> ToolFilter:
     """Build the predicate for one layer: a profile plus allow and deny lists.
 
@@ -101,6 +102,7 @@ def resolve_tool_filter(
         allow: Allow globs; empty admits every tool.
         deny: Deny globs.
         profiles: The configured ``tool_profiles`` (already validated).
+        servers: Each MCP tool's server name (live), for ``server:`` entries.
 
     Returns:
         Whether a tool spec is admitted.
@@ -122,11 +124,11 @@ def resolve_tool_filter(
         if readonly:
             in_profile = spec.read_only
         else:
-            in_profile = not named.allow or matches(spec.name, named.allow)
+            in_profile = not named.allow or matches(spec.name, named.allow, servers)
         return (
             in_profile
-            and (not allow or matches(spec.name, allow))
-            and not matches(spec.name, denied)
+            and (not allow or matches(spec.name, allow, servers))
+            and not matches(spec.name, denied, servers)
         )
 
     return admits

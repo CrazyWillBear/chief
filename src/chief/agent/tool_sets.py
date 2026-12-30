@@ -3,6 +3,7 @@
 A chat with no ``tools`` block is offered every tool. ``set`` names a tool list,
 or several (``tool_profiles``, or the built-in ``texting``), which add up: a tool is
 offered if any of them admits it, and a list's ``deny`` counts only inside that list.
+An entry is a tool name, a glob, or ``server:<name>`` for one MCP server's tools.
 ``on`` adds extra names on top of the lists, and ``off`` takes names away whatever the
 lists say, each marked with the session that took it. A list that is unknown, or has
 no ``allow``, is skipped and the owner told once; with none left, only the reporting
@@ -80,6 +81,7 @@ class ToolSets:
         self,
         files: SessionFiles,
         profiles: Mapping[str, ToolProfile] | None = None,
+        servers: Mapping[str, str] | None = None,
     ) -> None:
         """Create the answerer over a chat's settings.
 
@@ -87,8 +89,10 @@ class ToolSets:
             files: The per-chat settings store the ``tools`` block lives in.
             profiles: The configured ``tool_profiles``; the built-in lists are
                 kept under names they do not redefine.
+            servers: Each MCP tool's server name (live), for ``server:`` entries.
         """
         self._files = files
+        self._servers = {} if servers is None else servers
         self._lists = {**BUILT_IN_LISTS, **(profiles or {})}
         # The (session, list) pairs the owner has been told are skipped.
         self._told: set[tuple[str, str]] = set()
@@ -117,7 +121,7 @@ class ToolSets:
         self._tell_skipped(thread_key, other_people=other_people)
         profiles = self._usable(names)
         return bool(profiles) and (
-            name in self._on(thread_key) or any(_admits(p, name) for p in profiles)
+            name in self._on(thread_key) or any(self._admits(p, name) for p in profiles)
         )
 
     def _tell_skipped(self, thread_key: str, *, other_people: bool) -> None:
@@ -168,7 +172,9 @@ class ToolSets:
         for profile in self._usable(names):
             globbed = _has_glob(profile.allow)
             tools = _STEERS if globbed else profile.allow
-            words += [steer_words(tool) for tool in tools if _admits(profile, tool)]
+            words += [
+                steer_words(tool) for tool in tools if self._admits(profile, tool)
+            ]
             if globbed:
                 # A pattern also offers tools that are not registered yet.
                 words.append(STEERS_OTHER)
@@ -245,12 +251,13 @@ class ToolSets:
         found = [self._lists.get(name) for name in names]
         return [profile for profile in found if profile is not None and profile.allow]
 
+    def _admits(self, profile: ToolProfile, name: str) -> bool:
+        """Whether a list offers ``name``."""
+        return matches(name, profile.allow, self._servers) and not matches(
+            name, profile.deny, self._servers
+        )
+
 
 def _has_glob(patterns: tuple[str, ...]) -> bool:
     """Whether any pattern is more than one tool's name."""
     return any(char in pattern for pattern in patterns for char in "*?[")
-
-
-def _admits(profile: ToolProfile, name: str) -> bool:
-    """Whether a list offers ``name``."""
-    return matches(name, profile.allow) and not matches(name, profile.deny)

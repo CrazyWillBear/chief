@@ -144,7 +144,7 @@ async def _build_agent_core(
         return [mail_message(row) for row in rows]
 
     files = SessionFiles()
-    tool_sets = ToolSets(files, config.tool_profiles)
+    tool_sets = ToolSets(files, config.tool_profiles, gate.policy.rules.mcp_servers)
     hooks, classifier, screen = build_hooks(
         config,
         provider,
@@ -338,6 +338,7 @@ async def _build_agent_core(
         skills_poller,
         hooks,
         cards,
+        tool_sets,
         post_tool,
         ask,
         tools_factory,
@@ -419,7 +420,9 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         shell_service=shell_service,
         agents_dir=config.agents_dir,
         root=root,
+        tool_sets=core.tool_sets,
         tool_profiles=config.tool_profiles,
+        mcp_servers=mcp_servers,
         channel_defaults=config.stream_channel_defaults,
         shell_guards=shell_guards,
         blocked=blocked,

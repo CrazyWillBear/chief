@@ -83,16 +83,22 @@ class ToolDispatcher(Protocol):
         ...
 
 
-def matches(tool: str, patterns: tuple[str, ...]) -> bool:
+def matches(
+    tool: str, patterns: tuple[str, ...], servers: Mapping[str, str] | None = None
+) -> bool:
     """Whether a tool name matches any fnmatch glob (case-sensitive).
 
     Args:
         tool: The tool's name.
-        patterns: The globs.
+        patterns: The globs. ``server:<name>`` stands for that MCP server's tools.
+        servers: Each MCP tool's server name, for the ``server:`` patterns.
 
     Returns:
-        True when any glob matches.
+        True when any pattern matches.
     """
+    server = (servers or {}).get(tool)
+    if server is not None and f"server:{server}" in patterns:
+        return True
     return any(fnmatch.fnmatchcase(tool, pattern) for pattern in patterns)
 
 
