@@ -86,7 +86,7 @@ class SessionSettings:
         await self._set_row_value(thread_key, SessionRow.stream_policy, policy)
 
     async def shielded(self, thread_key: str) -> bool:
-        """Tell whether a thread is guarded: only the owner may delete or clear it.
+        """Tell whether a thread is guarded: not deleted, and cleared only by the owner.
 
         Args:
             thread_key: The thread's key.
@@ -202,6 +202,26 @@ class SessionSettings:
                 the global setting.
         """
         await self._set_row_value(thread_key, SessionRow.idle_compact_s, seconds)
+
+    async def set_error(self, thread_key: str, text: str | None) -> None:
+        """Keep the error that ended a thread's turn, or clear it with None.
+
+        Args:
+            thread_key: The thread's key; a thread with no row is ignored.
+            text: The owner-visible error text, or None once a turn has run.
+        """
+        await self._set_row_value(thread_key, SessionRow.error, text)
+
+    async def error_of(self, thread_key: str) -> str | None:
+        """Read the error a thread's last turn ended with, if any.
+
+        Args:
+            thread_key: The thread's key.
+
+        Returns:
+            The error text, or None for no error or no session row.
+        """
+        return await self._row_value(thread_key, SessionRow.error)
 
     async def mark_turn_ended(self, thread_key: str, at: datetime) -> None:
         """Start a thread's idle timer over: a turn just ended.

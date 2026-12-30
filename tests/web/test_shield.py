@@ -48,11 +48,16 @@ async def test_guarding_refuses_an_unknown_chat_or_a_bad_value(web: WebParts) ->
     assert await manager.channel("web:nope") is None
 
 
-async def test_the_owner_deletes_a_guarded_chat_from_the_page(web: WebParts) -> None:
+async def test_a_guarded_chat_is_refused_until_it_is_unguarded(web: WebParts) -> None:
     client, _, _, store, _, _, _ = web
     await login(client)
     await store.ensure_session("web:a", "web")
     await _shield(web, "web:a")
+    reply = await client.post("/delete", json={"thread": "web:a"})
+    assert (reply.status_code, reply.text) == (409, "it is guarded; unguard it first")
+    assert await store.channel("web:a") == "web"
+
+    await _shield(web, "web:a", False)
     reply = await client.post("/delete", json={"thread": "web:a"})
     assert reply.status_code == 200
     assert await store.channel("web:a") is None

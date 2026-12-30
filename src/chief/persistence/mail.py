@@ -132,9 +132,9 @@ class MailStore(SessionSettings):
 
         It does when the member has read something from the leader since the
         leader last heard from it, and since it joined the squad. Mail from the
-        leader counts once read, and so does a board post of the leader's that
+        leader counts once read, and so does a group chat post of the leader's that
         woke the member. The leader hears from the member by a message, a notice
-        under ``report_as``, or a board post, which every post of the member's is.
+        under ``report_as``, or a group chat post of the member's that woke it.
 
         Args:
             member: The member's thread key.
@@ -167,8 +167,11 @@ class MailStore(SessionSettings):
                 )
             )
             posted = await db.scalar(
-                select(func.max(SquadPostRow.created_at)).where(
-                    SquadPostRow.author == member
+                select(func.max(SquadPostRow.created_at))
+                .join(SquadWakeRow, SquadWakeRow.post_id == SquadPostRow.id)
+                .where(
+                    SquadPostRow.author == member,
+                    SquadWakeRow.thread_key == leader,
                 )
             )
             joined = await db.scalar(

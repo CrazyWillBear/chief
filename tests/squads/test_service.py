@@ -464,7 +464,7 @@ async def test_web_main_is_never_counted_as_made_for_a_squad(
 ) -> None:
     # With an iMessage primary, web:main is an ordinary chat that may not exist yet.
     squads = make_service(engine, manager, told, [], primary=HANDLE)
-    assert await manager.delete("web:main")
+    await manager._store.delete_session("web:main")  # as if never opened
     await squads.create("site", "lead")
     await squads.add("site", "main")
     assert (await squads.delete("site", sessions=True)).sessions == []
@@ -497,9 +497,11 @@ async def test_the_block_names_the_squad_role_leader_and_members(
     [squad] = await squads.all()
     for block in (leader, member):
         assert f"Shared folder: {shared_dir(squad.key)}." in block
-        assert "squad_post" in block
-    assert "Waking members is your job" in leader
-    assert "Waking members" not in member
+        assert "group_chat" in block
+        assert "only what the whole squad needs" in block
+        assert "@everyone" in block and "No acknowledgements" in block
+    assert "names no one wakes you" in leader and "answer it" not in leader
+    assert "names no one wakes you" not in member
     assert await squads.grouped() == {"web:lead", "web:a", "web:b"}
 
 

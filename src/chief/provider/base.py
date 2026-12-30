@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from chief.provider.images import (
+    GROUP_KEY,
     HOOK_KEY,
     IMAGES_KEY,
     STORED_ONLY_KEYS,
@@ -170,8 +171,11 @@ STAMP_KEY = "stamp"
 SENDER_KEY = "sender"
 
 
-# The system message's section tags and the <hook> block's
-# (``chief.hooks.runner``): trusted structure no untrusted text may forge.
+# The tags of the blocks code adds beside a turn's own text: a <hook> block
+# (``chief.hooks.runner``) and a squad's group chat (``chief.squads.group_text``).
+BLOCK_TAGS = ("hook", "group_chat")  # prefixes, so <group_chat_earlier> too
+# Those and the system message's section tags: trusted structure no untrusted text
+# may forge.
 SECTION_TAGS = (
     "soul",
     "instructions",
@@ -179,7 +183,7 @@ SECTION_TAGS = (
     "skills",
     "squad",  # a prefix, so <squad_tasks> too
     "proxy",
-    "hook",
+    *BLOCK_TAGS,
 )
 
 
@@ -213,8 +217,8 @@ def for_model(
     """Return ``messages`` as a model may see them; the stored dicts are untouched.
 
     Display-only keys are dropped and each stored stamp is moved in front of its
-    content. A user message not from the owner has its section and ``<hook``
-    tags escaped (:func:`neutralize_tags`): real hook blocks share its turn.
+    content. A user message not from the owner has its section and block tags
+    escaped (:func:`neutralize_tags`): real blocks share its turn.
 
     Args:
         messages: Stored transcript.
@@ -240,9 +244,11 @@ def _for_model(message: dict[str, Any], images: int | None) -> dict[str, Any]:
     hidden = (*DISPLAY_ONLY_KEYS, STAMP_KEY, SENDER_KEY, *STORED_ONLY_KEYS)
     untrusted = (
         message.get("role") == "user"
-        # ``adapters.base.OWNER``; a hook block is trusted structure.
+        # ``adapters.base.OWNER``. A block is trusted structure, whose text was
+        # escaped as it was rendered.
         and message.get(SENDER_KEY) != "owner"
         and HOOK_KEY not in message
+        and GROUP_KEY not in message
         and isinstance(message.get("content"), str)
     )
     if not untrusted and not any(k in message for k in hidden):

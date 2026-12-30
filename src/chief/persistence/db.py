@@ -5,8 +5,10 @@ one transaction) across concurrent sessions, which masked a real concurrency
 bug (#134). Production and tests run the same engine configuration.
 """
 
+import asyncio
 import logging
 from pathlib import Path
+from typing import Any, Self
 
 from sqlalchemy import Connection, inspect, text
 from sqlalchemy.ext.asyncio import (
@@ -41,6 +43,53 @@ def make_engine(db_path: Path) -> AsyncEngine:
     return create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
 
 
+# The tasks inside a session, counted: nested sessions in one task add up.
+_inside: dict[asyncio.Task[Any], int] = {}
+
+
+def in_database(task: asyncio.Task[Any]) -> bool:
+    """Whether ``task`` is inside a session, so a database call may be running.
+
+    Args:
+        task: The task to check.
+
+    Returns:
+        True from a session's ``__aenter__`` until its ``__aexit__`` returns.
+    """
+    return task in _inside
+
+
+class _TrackedSession(AsyncSession):
+    """An AsyncSession that notes the task inside it, for ``in_database``."""
+
+    _task: asyncio.Task[Any] | None = None
+
+    async def __aenter__(self) -> Self:
+        task = asyncio.current_task()
+        assert task is not None  # a session is always opened inside a task
+        _inside[task] = _inside.get(task, 0) + 1
+        self._task = task
+        try:
+            return await super().__aenter__()
+        except BaseException:
+            _leave(task)
+            raise
+
+    async def __aexit__(self, *exc: object) -> None:
+        try:
+            await super().__aexit__(*exc)
+        finally:
+            if self._task is not None:
+                _leave(self._task)
+
+
+def _leave(task: asyncio.Task[Any]) -> None:
+    if _inside[task] == 1:
+        del _inside[task]
+    else:
+        _inside[task] -= 1
+
+
 def make_session_factory(engine: AsyncEngine) -> SessionFactory:
     """Build a session factory bound to an engine.
 
@@ -51,7 +100,7 @@ def make_session_factory(engine: AsyncEngine) -> SessionFactory:
         A factory whose sessions keep their objects after commit
         (``expire_on_commit`` off, as asyncio needs).
     """
-    return async_sessionmaker(engine, expire_on_commit=False)
+    return async_sessionmaker(engine, class_=_TrackedSession, expire_on_commit=False)
 
 
 def _reconcile_columns(conn: Connection) -> list[str]:

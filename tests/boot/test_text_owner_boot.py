@@ -425,12 +425,14 @@ async def test_no_phone_line_without_an_imessage_thread(
         _device,
         _web,
     ):
-        if deleted:  # boot made its row
+        if deleted:  # boot made its row, verified and so guarded
             manager = app.dispatcher._manager
-            assert await manager.delete(OWNER_HANDLE, actor="owner")
+            assert await manager.set_verified(OWNER_HANDLE, False)
+            assert await manager.set_shielded(OWNER_HANDLE, False)
+            assert await manager.delete(OWNER_HANDLE)
         await app.dispatcher.handle(Message("web", "owner", "web:main", "go"))
     prompt = provider.calls[0][0]["content"]
-    assert "You are talking with the owner" in prompt
+    assert "The owner reads your replies here" in prompt
     assert (f"send_msg {OWNER_HANDLE}" in prompt) is (enabled and not deleted)
 
 

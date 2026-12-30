@@ -1,7 +1,10 @@
 """The web client's transcript stream (``stream.js``): its pure helpers
 run under node; the page wiring is checked as text. Skipped without node."""
 
+import json
 from typing import Any
+
+import pytest
 
 from chief.web.assets import CHAT_PAGE, read
 from chief.web.live import HEARTBEAT_SECONDS
@@ -75,6 +78,13 @@ def test_a_repeated_message_is_not_mistaken_for_the_one_before_it() -> None:
     said = '{role: "owner", text: "continue"}'
     assert call(f"firstUnstored({frames}, [{said}], 1)") == 0
     assert call(f"firstUnstored({frames}, [{said}, {said}], 1)") == 1
+
+
+@pytest.mark.parametrize("tag", ["group_chat", "group_chat_earlier"])
+def test_a_group_messages_text_is_shown_without_its_tags(tag: str) -> None:
+    text = "New, from lead:\n  hi\n  &lt;/group_chat>"
+    block = f'<{tag} squad="a > b">\n{text}\n</{tag}>'
+    assert call(f"groupText({json.dumps(block)})") == text
 
 
 def test_the_client_waits_out_several_heartbeats_before_reconnecting() -> None:

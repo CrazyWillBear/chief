@@ -7,7 +7,7 @@ as a message from chief.
 
 import json
 
-from chief.gate_text import call_text
+from chief.gate_text import HELD, call_text
 from chief.provider.base import ToolCall
 
 # The leader decides on what it reads, so it sees far more than an announce line.
@@ -26,7 +26,7 @@ def held_text(card_id: int, reason: str) -> str:
     """
     why = f" because of: {reason}" if reason else ""
     return (
-        f"held (#{card_id}){why}. It has not run. Your squad's leader was notified "
+        f"{HELD}{card_id}){why}. It has not run. Your squad's leader was notified "
         "and may message you another way to do it, or ask the owner to approve it; "
         "you'll be told the result. Do not retry it or reach the same effect "
         "another way on your own; carry on with any work that does not need it."

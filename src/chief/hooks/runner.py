@@ -15,7 +15,7 @@ from typing import Any
 
 from chief.hooks.context import TurnContext, TurnResult
 from chief.pkg import sanitize_package_name
-from chief.provider.base import SECTION_TAGS, neutralize_tags
+from chief.provider.base import BLOCK_TAGS, SECTION_TAGS, neutralize_tags
 
 ContextEntry = tuple[str, Callable[[TurnContext], Awaitable[str | None]]]
 PostEntry = tuple[str, Callable[[TurnResult, list[dict[str, Any]]], Awaitable[None]]]
@@ -99,23 +99,23 @@ SKILLS_INTRO = (
 )
 
 
-def neutralize_hook_tags(text: str) -> str:
-    """Entity-escape ``<hook`` and ``</hook`` sequences in untrusted text.
+def neutralize_block_tags(text: str) -> str:
+    """Entity-escape the tags of the blocks code writes, in untrusted text.
 
     Args:
         text: Text that may be attacker-influenced.
 
     Returns:
-        ``text`` with only those sequences escaped, so it cannot forge or
+        ``text`` with only :data:`BLOCK_TAGS` escaped, so it cannot forge or
         close a delimiter; everything else is verbatim.
     """
-    return neutralize_tags(text, ("hook",))
+    return neutralize_tags(text, BLOCK_TAGS)
 
 
 def render_section(tag: str, intro: str, text: str) -> str:
     """Render one section: an intro line, then a tagged body.
 
-    The body has every section tag and ``hook`` escaped, so a file can neither
+    The body has every section and block tag escaped, so a file can neither
     close its own section early nor forge another section.
 
     Args:
@@ -145,7 +145,7 @@ def render_block(package: str, text: str, *, header: str | None = None) -> str:
         The ``<hook source="...">`` block.
     """
     source = sanitize_package_name(package)
-    body = neutralize_hook_tags(text)
+    body = neutralize_block_tags(text)
     if header is not None:
         body = f"{header}\n{body}"
     return f'<hook source="{source}">\n{body}\n</hook>'

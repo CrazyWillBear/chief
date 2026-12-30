@@ -117,7 +117,7 @@ async def test_new_with_a_message_replies_before_its_turn_ends(
     assert turns.handled == [(message, ticket)]
 
 
-async def test_a_turn_still_running_at_shutdown_is_cancelled(
+async def test_shutdown_leaves_a_running_turn_to_the_dispatcher(
     command: SessionCommand, turns: Turns
 ) -> None:
     turns.release.clear()
@@ -125,7 +125,8 @@ async def test_a_turn_still_running_at_shutdown_is_cancelled(
     await asyncio.sleep(0)  # let the turn start and wait on ``release``
     assert len(turns.handled) == 1
     await asyncio.wait_for(command.aclose(), timeout=2)
-    assert turns.cancelled
+    assert not turns.cancelled  # Dispatcher.aclose ends it, not this
+    turns.release.set()
 
 
 async def test_a_message_after_shutdown_is_tracked_but_no_turn_starts(
@@ -198,6 +199,7 @@ async def test_a_bad_squad_new_creates_nothing_and_moves_nobody(
     [
         ("new", "usage: /session new <name>"),
         ('new "-x"', "can't be a new name"),
+        ("new Everyone", "chief uses that name itself"),
         ("new bob --model nope", "error: "),
         ("new a", "error: session 'a' already exists"),
         (
@@ -205,7 +207,6 @@ async def test_a_bad_squad_new_creates_nothing_and_moves_nobody(
             "the valid ones are --squad, --model, --effort, --message",
         ),
         ("delete nobody", "error: no session called 'nobody'"),
-        ("delete main", "error: this chat can't be deleted"),
         ("delete a --model opus", "it takes no flags"),
         ("list --json=yes", "--json takes no value"),
         ("dance", "usage: one of"),
@@ -320,12 +321,37 @@ async def test_a_name_that_could_mean_two_sessions_is_refused_by_every_verb(
     assert not await manager._store.shielded("dup")
 
 
-async def test_the_owner_deletes_a_guarded_session_by_hand(
+async def test_a_guarded_session_is_deleted_only_once_unguarded(
     command: SessionCommand, manager: SessionManager
 ) -> None:
     await run(command, "guard a")
+    refused = "error: it is guarded; unguard it first"
+    assert await run(command, "delete a") == refused
+    assert await manager.channel("web:a") == "web"
+
+    await run(command, "unguard a")
     assert await run(command, "delete a") == "session a deleted"
     assert await manager.channel("web:a") is None
+
+
+async def test_main_is_never_deleted_guarded_or_not(
+    command: SessionCommand, manager: SessionManager
+) -> None:
+    for verb in ("guard", "unguard"):
+        await run(command, f"{verb} main")
+        assert await run(command, "delete main") == "error: Main can never be deleted"
+    assert await manager.channel("web:main") == "web"
+
+
+@pytest.mark.parametrize(
+    ("thread", "channel"), [(HANDLE, "imessage"), ("cli:t", "cli")]
+)
+async def test_delete_takes_an_imessage_and_a_terminal_session(
+    command: SessionCommand, manager: SessionManager, thread: str, channel: str
+) -> None:
+    await manager._store.ensure_session(thread, channel)
+    assert await run(command, f"delete {thread}") == f"session {thread} deleted"
+    assert await manager.channel(thread) is None
 
 
 async def test_the_owner_verifies_a_session_and_that_guards_it_too(

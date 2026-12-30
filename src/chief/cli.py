@@ -7,9 +7,17 @@ import argparse
 import asyncio
 import json
 import sys
+from typing import NoReturn
 
 from chief.home import chief_home
 from chief.socket_client import FRAME_LIMIT, encode
+
+DAEMON_GONE = "connection closed by daemon"
+
+
+def _daemon_gone() -> NoReturn:
+    print(f"\n{DAEMON_GONE}")
+    sys.exit(1)
 
 
 def main() -> None:
@@ -41,9 +49,12 @@ async def _repl(socket_path: str, thread: str) -> None:
         text = await loop.run_in_executor(None, lambda: input("> "))
         if not text.strip():
             continue
-        writer.write(encode(thread, text))
-        await writer.drain()
-        await _print_reply(reader)
+        try:
+            writer.write(encode(thread, text))
+            await writer.drain()
+            await _print_reply(reader)
+        except ConnectionError:  # the daemon went away before or during the reply
+            _daemon_gone()
 
 
 async def _print_reply(reader: asyncio.StreamReader) -> None:
@@ -60,5 +71,4 @@ async def _print_reply(reader: asyncio.StreamReader) -> None:
                 print(frame["text"], end="")
             print()
             return
-    print("\nconnection closed by daemon")
-    sys.exit(1)
+    _daemon_gone()

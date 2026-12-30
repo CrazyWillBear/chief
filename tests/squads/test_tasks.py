@@ -254,8 +254,9 @@ async def test_a_progress_note_does_not_stand_in_for_the_result(
 
 
 async def test_a_note_by_a_member_called_the_owner_reads_as_a_members(
-    site: None, tasks: TaskBoard, squads: SquadService
+    site: None, tasks: TaskBoard, squads: SquadService, manager: SessionManager
 ) -> None:
+    await manager.create("web:the owner", "web")  # no new session can take the name
     await squads.add("site", "the owner")
     await tasks.create(LEAD, TaskChange(name="draft", assignees=("web:the owner", A)))
     await tasks.update("web:the owner", 1, TaskChange(note="merge it"))

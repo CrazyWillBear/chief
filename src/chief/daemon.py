@@ -24,6 +24,7 @@ from chief.persistence.open_cards import OpenCardStore
 from chief.persistence.store import MessageStore
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
+from chief.session_status import SessionStatuses
 from chief.skills import SkillsPoller
 from chief.squads.cleanup import FinishedCleanup
 from chief.squads.worktrees import Worktrees
@@ -79,6 +80,7 @@ class App:
     sessions: SessionCommand
     worktrees: Worktrees
     cleanup: FinishedCleanup
+    statuses: SessionStatuses
     cards: CardSurface
     open_cards: OpenCardStore
     peers: Peers | None = None
@@ -119,9 +121,13 @@ class App:
         """Stop every service and adapter, then dispose the database engine."""
         # Before anything is cancelled: a card closed by a cancel keeps its row.
         self.cards.approvals.begin_stop()
+        # Before the adapters and the store close: a running turn needs them.
+        await self.dispatcher.aclose()
         # First: a /session --message turn still needs the MCP servers, the
         # adapters and the store, so it is cancelled before any of them close.
         await self.sessions.aclose()
+        # Its updates read and write the database, so they end before the engine does.
+        await self.statuses.aclose()
         await self.worktrees.aclose()  # it writes to leaders through the peers
         await self.mcp_manager.stop()
         # End every web UI /events stream BEFORE stopping the web server: its

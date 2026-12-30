@@ -15,10 +15,11 @@ import pytest
 
 from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
+from chief.gate_text import ONCE_ONLY_NOTE
 from chief.home import chief_home
 from chief.hooks.context import SquadSeat
 from chief.hooks.registry import HookRegistry
-from chief.provider.base import SENDER_KEY, ProviderEvent
+from chief.provider.base import SENDER_KEY, ProviderEvent, ToolCall
 from chief.provider.images import TASKS_KEY
 from chief.squads.seats import Seat
 from chief.squads.service import SquadService
@@ -175,6 +176,51 @@ async def test_a_leaders_message_the_judge_trips_on_goes_to_the_owner_not_stored
         [card] = cards(box.app)
         assert card.thread_key == LEADER and not card.held
         assert await mail_in(box.app, MEMBER) == []
+
+
+async def test_a_leaders_group_post_the_judge_trips_on_cards_the_owner_each_time(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, [text_turn("ok")] * 2) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        say = tool_turn("group_chat", {"text": f"@a {ASK}"})
+        # Its turns after the post: on the outcome, and on the member's stop.
+        script = [say, text_turn("asked"), *([text_turn("noted")] * 2)]
+        box.provider.route("Your role: leader", script)
+        await box.app.dispatcher.handle(owner("web", LEADER, "tell a"))
+        [card] = cards(box.app)
+        assert card.thread_key == LEADER and not card.held and LEAK in card.question
+        assert ONCE_ONLY_NOTE in card.question
+        assert await box.app.store.unread_mail(MEMBER) == []
+        assert await mail_in(box.app, MEMBER) == []
+
+        # A yes posts it as the leader's; "always" lets no later post past the judge.
+        done = box.ticks.seen.get(MEMBER, 0)
+        box.app.dispatcher.resolve_approval(owner("web", LEADER, f"always {card.id}"))
+        await box.ticks.wait(MEMBER, done + 1)
+        [mail] = await mail_in(box.app, MEMBER)
+        assert mail[SENDER_KEY] == "lead" and ASK in str(mail["content"])
+        leader = await box.app.dispatcher._manager.get_or_create(LEADER, "web")
+        again = ToolCall("c", "group_chat", {"text": "@a and now?"})
+        assert "waiting for owner approval (#2)" in await leader._tools.dispatch(again)
+
+
+async def test_an_answer_waiting_on_its_card_is_not_asked_for_again(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with squad(tmp_path, sock_path, monkeypatch, []) as box:
+        box.scores = {"leak": 0.9}
+        box.lead_passes = False
+        answer = tool_turn("group_chat", {"text": "it leaks"})
+        # Reminded, it would post again: a second card for the same answer.
+        script = [answer, text_turn("asked"), answer, text_turn("asked again")]
+        box.provider.route("Your role: leader", script)
+        done = box.ticks.seen.get(LEADER, 0)
+        await on_web(box.app, "/squad post site what did you find?", "web:main")
+        await box.ticks.wait(LEADER, done + 1)
+        assert [card.id for card in cards(box.app)] == [1]
+        assert len(box.provider.calls) == 2
 
 
 async def test_an_always_ask_call_cards_whatever_the_leader_asked(

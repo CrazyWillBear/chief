@@ -93,10 +93,9 @@ async def test_system_wake_into_a_stranger_thread_sends_nothing(
     async with running(tmp_path, sock_path, provider) as (app, device, _web):
         ticks = app.hub.listen()
         await app.dispatcher.handle(wake(STRANGER))
-        tick = await next_frame(ticks, "tick", STRANGER)
+        await next_frame(ticks, "tick", STRANGER)
         assert device.sent == []
         assert device.deltas == []
-        assert tick["preview"] == "noted, nothing to do"
         assert await assistant_texts(app, STRANGER) == ["noted, nothing to do"]
 
 
@@ -106,8 +105,7 @@ async def test_failed_turn_in_a_stranger_thread_sends_no_error(
     async with running(tmp_path, sock_path, FakeProvider([])) as (app, device, _w):
         ticks = app.hub.listen()
         await app.dispatcher.handle(wake(STRANGER))
-        tick = await next_frame(ticks, "tick", STRANGER)
-        assert tick["preview"].startswith("error:")
+        await next_frame(ticks, "tick", STRANGER)
         assert device.sent == []
 
 

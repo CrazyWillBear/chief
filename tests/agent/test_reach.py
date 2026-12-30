@@ -7,6 +7,11 @@ from chief.agent.text_owner import TEXT_OWNER_RULE
 
 PHONE = "+15550000001"
 TALKING = "You are talking with the owner"
+READS_HERE = "The owner reads your replies here when they type in this chat."
+GROUP = (
+    "A <group_chat> block is answered with the group_chat tool; nobody in the group "
+    "sees a normal reply. "
+)
 
 
 def _reach(
@@ -17,6 +22,7 @@ def _reach(
     proxied: bool = False,
     is_proxy: bool = False,
     phone: str | None = PHONE,
+    in_squad: bool = False,
 ) -> str:
     return reach_text(
         channel,
@@ -25,13 +31,18 @@ def _reach(
         proxied=proxied,
         is_proxy=is_proxy,
         phone=phone,
+        in_squad=in_squad,
     )
 
 
 def test_a_member_is_told_its_leader_talks_to_the_owner() -> None:
     text = _reach(member=True)
-    assert "do not talk to the owner; your leader does" in text
-    assert "overrides any instruction about reaching the owner" in text
+    assert text == (
+        "Outside the group chat you do not talk to the owner; your leader does. This "
+        "overrides any instruction about reaching the owner outside the group chat; "
+        "all others still apply. In the group chat you answer whoever wrote to you, "
+        "the owner included."
+    )
     assert TALKING not in text and PHONE not in text
 
 
@@ -59,13 +70,13 @@ def test_a_web_or_terminal_chat_reaches_the_phone_through_the_imessage_thread(
     channel: str,
 ) -> None:
     text = _reach(channel)
-    assert f"{TALKING}; they read your replies here." in text
+    assert READS_HERE in text
     assert f"send_msg {PHONE}" in text
     assert TEXT_OWNER_RULE not in text and PASS_ON not in text
 
 
 def test_no_phone_line_without_an_imessage_thread() -> None:
-    assert _reach(phone=None) == f"{TALKING}; they read your replies here."
+    assert _reach(phone=None) == READS_HERE
 
 
 def test_a_web_chat_that_is_a_proxy_passes_news_on() -> None:
@@ -74,3 +85,22 @@ def test_a_web_chat_that_is_a_proxy_passes_news_on() -> None:
 
 def test_another_channel_is_named() -> None:
     assert _reach("signal") == f"{TALKING} over the 'signal' channel."
+
+
+@pytest.mark.parametrize(
+    ("member", "proxied"), [(False, False), (False, True), (True, False)]
+)
+def test_a_squad_session_is_told_its_two_channels_apart_once(
+    member: bool, proxied: bool
+) -> None:
+    text = _reach(in_squad=True, member=member, proxied=proxied)
+    rule = f"{GROUP}Text typed in your own chat is answered by replying here."
+    assert text.endswith(rule) and text.count("<group_chat>") == 1
+    assert "Messages from the group chat" not in text
+    assert GROUP not in _reach(member=member, proxied=proxied)
+
+
+def test_an_imessage_leaders_own_chat_is_still_answered_by_text() -> None:
+    text = _reach("imessage", in_squad=True)
+    assert f"{GROUP}Text typed in your own chat is answered with text_owner." in text
+    assert TEXT_OWNER_RULE in text

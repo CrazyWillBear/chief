@@ -11,6 +11,7 @@ from typing import Any
 from chief.agent.manager import SessionManager
 from chief.agent.session_spec import SESSION_SPEC
 from chief.gate import WipeCard, WipeRule
+from chief.owner import deletable
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 
@@ -72,12 +73,13 @@ def session_wipe_rule(manager: SessionManager, is_fresh: IsFresh) -> WipeRule:
             return await _schedule_card(manager, is_fresh, call, context.thread_key)
         if call.name != SESSION_SPEC.name:
             return None
-        if call.arguments.get("action") not in ("delete", "clear"):
-            return None
+        action = call.arguments.get("action")
         thread_key = call.arguments.get("thread_key")
-        if isinstance(thread_key, str) and await _wipe_needs_card(
-            manager, context.thread_key, thread_key
-        ):
+        if action not in ("delete", "clear") or not isinstance(thread_key, str):
+            return None
+        if action == "delete" and not deletable(thread_key):
+            return None  # the tool refuses it
+        if await _wipe_needs_card(manager, context.thread_key, thread_key):
             return WipeCard(WIPE_RULE)
         return None
 
