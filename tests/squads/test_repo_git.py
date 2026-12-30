@@ -530,7 +530,8 @@ def test_a_remake_refuses_a_ref_table_that_git_cannot_read(
     assert tables
     for table in tables:
         os.truncate(table, 0)  # not chmod, which root reads past
-    with pytest.raises(SquadError, match="failed to look up reference"):
+    # Apple's git crashes on such a table instead.
+    with pytest.raises(SquadError, match="failed to look up reference|exit code -11"):
         boxed.remake(reftable_tree)
     assert all(table.exists() for table in tables), "the record was deleted"
     assert not folder.exists()
