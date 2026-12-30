@@ -8,6 +8,7 @@ dicts) — that dict shape is part of this seam's contract.
 """
 
 import json
+import logging
 import re
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
@@ -26,6 +27,32 @@ from chief.provider.markers import mark
 
 class ProviderError(RuntimeError):
     """A model call failed (HTTP error, malformed stream, refused request)."""
+
+
+logger = logging.getLogger(__name__)
+
+CUT_OFF = "the model's reply was cut off before it finished; send your message again"
+
+
+class StreamCut(ProviderError):
+    """The stream ended before its finish signal, so the reply is incomplete."""
+
+
+def parse_chunk(data: str, *, finished: bool) -> dict[str, Any] | None:
+    """Parse one SSE data payload from a stream.
+
+    Garbled data before the finish signal means the stream was cut. Garbled data
+    after it is trailing noise (such as a usage chunk): the reply is whole, so it
+    is logged and None tells the caller to stop reading.
+    """
+    try:
+        parsed: dict[str, Any] = json.loads(data)
+    except json.JSONDecodeError:
+        if not finished:
+            raise StreamCut(CUT_OFF) from None
+        logger.warning("dropped garbled stream data after the finish signal")
+        return None
+    return parsed
 
 
 # Backends share no error code for a request longer than the model's context

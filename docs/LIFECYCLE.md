@@ -350,7 +350,9 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    one later in the turn is stored as `EMPTY_TURN`. Where a tool
    answer is still owed (step 3) an empty first one is silence, not an error: it is
    reminded and not stored, and only an empty answer to that raises. An `error` chunk in an
-   OpenAI-compatible stream raises too.
+   OpenAI-compatible stream raises too. A stream that closes before its finish signal
+   (`[DONE]` or a non-null `finish_reason`; Anthropic's `message_stop` or `stop_reason`)
+   raises as cut off, and its partial text is not stored.
 2. Appends the assistant message — with its `reasoning`, display-only, when
    the model sent any, and marked `unsent` on the owner's own iMessage threads.
 3. **No tool calls, and no owner message injected mid-turn waiting → return

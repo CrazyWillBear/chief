@@ -25,6 +25,8 @@ models:
 # OpenAI-compatible endpoint the DEFAULT/legacy backend streams from. Default =
 # OpenRouter; leave it unless pointing chief's fallback backend at another
 # OpenAI-compat host. Env: CHIEF_PROVIDER_BASE_URL.
+# A backend must end its stream with `[DONE]` or a finish_reason; one that sends
+# neither (Ollama, LM Studio and vLLM are unconfirmed) is refused as cut off.
 provider_base_url: https://openrouter.ai/api/v1
 
 # Per-model routing (optional; empty = one backend, the default above). Name
