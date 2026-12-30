@@ -602,6 +602,20 @@ commands. On a channel with a serialized per-thread worker (iMessage), it must
 additionally happen at poll stage **before enqueuing the row**, or the answer
 queues behind the very turn it would unblock.
 
+## Chats with other people — tools (`tool_sets.py`, `settings_routes.py`)
+
+A chat whose audience is not the owner has no owner-only floor on its tools. Its tool
+list is the chat's `tools` block: `set` names a list (`texting` unless the owner
+names another), `on` adds tools to it and `off` removes them. `texting` is `reply`
+only, and `send_msg` stays on. A list may give such a chat any tool, so the panel asks
+once before it saves a list or a tool that could let the other people steer it
+(`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad_task`).
+
+The file tools are held to the chat's own folder, and refuse a symlinked folder or
+`Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
+which is why its row warns. Someone else's message is logged and published, never
+dispatched; a monitor wakes the chat's session, and the session answers through `reply`.
+
 ## Strangers — `strangers.py`
 
 The stranger policy is binary and lives in the dispatcher: sender is not

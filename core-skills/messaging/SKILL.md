@@ -114,8 +114,10 @@ one itself.
 A thread whose surface reaches someone other than the owner (a stranger's 1:1,
 a group chat) never auto-sends anything — not your reply text, not a notice.
 Messaging such a session runs a turn there, but its output stays in the
-transcript and the web cockpit. Reaching that person always takes a deliberate,
-gated tool call, which the owner approves.
+transcript and the web cockpit. To answer the person there, use `reply` (offered
+only in an iMessage chat with other people, and in the tool list the owner gave
+that chat). Its list decides what else you may do; a list that lets you steer
+the chat is one the owner was asked to approve.
 
 ## spawn_agent — background subagents
 

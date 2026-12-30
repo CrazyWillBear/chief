@@ -164,6 +164,8 @@ Notes on specific keys:
   MCP tools carry no flag, so they are out) and can't be redefined. A profile
   named `readonly`, a non-list, a key other than `allow`/`deny`, a pattern in
   both lists, or a `deny` matching `send_msg` fails boot with `ConfigError`.
+  `texting` is built in (`allow: [reply]`), the list a chat with other people
+  is given by default; an entry named `texting` must have an `allow`.
   Read at boot only.
 - **Secrets never come from YAML.** `openrouter_api_key`, `typesafe_api_key`,
   and `web_password` read env first, then `secrets/<name>`. No TypeSafe key is
