@@ -233,7 +233,11 @@ async def test_a_reply_card_from_a_stranger_chat_goes_to_the_cockpit_only(
     provider = FakeProvider(
         [tool_turn("reply", {"text": "hello"}), text_turn("sent"), text_turn("ok")]
     )
-    async with running(tmp_path, sock_path, provider) as (app, device, web):
+    async with running(tmp_path, sock_path, provider, gate_approved=("*",)) as (
+        app,
+        device,
+        web,
+    ):
         assert app.web_server is not None
         watcher = app.hub.listen(STRANGER)
         turn = asyncio.create_task(app.dispatcher.handle(wake(STRANGER)))
