@@ -1077,7 +1077,8 @@ async def test_the_owner_adds_a_note_on_the_page(
     assert provider.calls == []
 
     await page.evaluate("() => refreshPage()")
-    await expect(card).to_contain_text("shipped")
+    # The card already says "shipped", so wait for the read that holds the note.
+    await page.wait_for_function("() => pageView.tasks[0].notes.length === 2")
     await card.get_by_role("button").click()
     await expect(notes).to_have_text(
         ["member alpha, just nowshipped", "the owner, just nowTell sales <b>too</b>"]
