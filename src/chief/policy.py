@@ -84,16 +84,27 @@ class StreamPolicy:
         )
 
 
+_SWITCH_WORDS = {
+    "on": True,
+    "true": True,
+    "yes": True,
+    "off": False,
+    "false": False,
+    "no": False,
+}
+
+
 def _switch(field: str, value: object) -> bool:
-    """Read an on/off field: a bool, or the quoted word ``on`` or ``off``.
+    """Read an on/off field: a bool, or a quoted on/off word in any case.
 
     ``bool("off")`` is True, so a quoted switch must be read by its word.
     """
     if not isinstance(value, str):
         return bool(value)
-    if value in ("on", "off"):
-        return value == "on"
-    raise ValueError(f"stream policy {field} must be on or off, got {value!r}")
+    word = _SWITCH_WORDS.get(value.lower())
+    if word is None:
+        raise ValueError(f"stream policy {field} must be on or off, got {value!r}")
+    return word
 
 
 RICH = StreamPolicy(deltas=True, tools=True, results="lazy", send_guard=True)

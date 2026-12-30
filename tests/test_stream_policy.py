@@ -91,9 +91,22 @@ def test_coerce_rejects_a_bad_results_mode_naming_the_channel() -> None:
         coerce.stream_channel_defaults({"cli": {"results": "nope"}})
 
 
-def test_a_quoted_on_off_switch_is_read_as_on_or_off() -> None:
-    assert StreamPolicy.from_dict({"deltas": "off"}).deltas is False
-    assert StreamPolicy.from_dict({"tools": "on"}).tools is True
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [
+        ("on", True),
+        ("true", True),
+        ("yes", True),
+        ("ON", True),
+        ("Yes", True),
+        ("off", False),
+        ("false", False),
+        ("no", False),
+        ("NO", False),
+    ],
+)
+def test_a_quoted_switch_word_is_read_as_on_or_off(word: str, expected: bool) -> None:
+    assert StreamPolicy.from_dict({"deltas": word}).deltas is expected
 
 
 def test_a_numeric_switch_keeps_reading_as_a_bool() -> None:
