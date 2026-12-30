@@ -12,6 +12,7 @@ from chief.policy import (
     RICH,
     StreamPolicy,
     guard_audience,
+    is_address,
     owner_audience,
     partial_base,
     resolve,
@@ -23,6 +24,25 @@ _OWNER = ("+15550009999",)
 
 def _guard(channel: str, thread: str, override: dict[str, object] | None) -> bool:
     return guard_audience(channel, thread, override, _DEFAULTS, _OWNER)
+
+
+@pytest.mark.parametrize(
+    ("key", "address"),
+    [
+        ("+15550009999", True),
+        ("(555) 000-9999", True),
+        ("262966", True),  # a short code
+        ("someone@example.com", True),
+        ("0123456789abcdef0123456789ABCDEF", True),
+        ("chat123456789", True),
+        ("research", False),
+        ("research 2", False),
+        ("chat about 5", False),
+        ("web:notes@home", False),
+    ],
+)
+def test_which_keys_are_an_address(key: str, address: bool) -> None:
+    assert is_address(key) is address
 
 
 _CLEARED: dict[str, object] = {"send_guard": False}

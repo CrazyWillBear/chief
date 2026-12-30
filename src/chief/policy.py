@@ -171,6 +171,22 @@ Audience = Callable[[str, str], bool]
 GROUP_THREAD = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
 
 
+# A phone number (a short code included), an email address, or a group's id in
+# either form Messages uses.
+_ADDRESS = re.compile(r"\+?\d{3,}|[^@\s:]+@[^@\s:]+|chat\d+", re.IGNORECASE)
+_PHONE_PUNCTUATION = re.compile(r"[\s().-]")
+
+
+def is_address(thread_key: str) -> bool:
+    """Tell whether a thread key is a phone number, an email or a group id.
+
+    Args:
+        thread_key: The thread key.
+    """
+    bare = _PHONE_PUNCTUATION.sub("", thread_key)
+    return bool(_ADDRESS.fullmatch(bare) or GROUP_THREAD.match(thread_key))
+
+
 def owner_audience(channel: str, thread: str, owner_handles: tuple[str, ...]) -> bool:
     """Tell whether a thread's surface reaches only the owner.
 

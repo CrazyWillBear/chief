@@ -293,6 +293,52 @@ async def make_owner_maker(
     return make_registry(store, owner_handles=(OWNER,), audience=audience)
 
 
+async def test_a_named_chat_made_from_the_owners_texts_is_a_web_chat(
+    store: MessageStore,
+) -> None:
+    registry, manager = await make_owner_maker(store, "")
+    maker = ToolContext(OWNER, "imessage")
+    await registry.dispatch(call("create", thread_key="research"), context=maker)
+    assert await store.channel("research") == "web"
+    assert ToolSets(manager.files).chosen("research", other_people=False) == ["full"]
+
+
+@pytest.mark.parametrize(
+    "key", ["+15558888", "someone@example.com", "0123456789abcdef" * 2]
+)
+async def test_an_address_made_from_the_owners_texts_stays_on_imessage(
+    store: MessageStore, key: str
+) -> None:
+    registry, _ = await make_owner_maker(store, "")
+    maker = ToolContext(OWNER, "imessage")
+    await registry.dispatch(call("create", thread_key=key), context=maker)
+    assert await store.channel(key) == "imessage"
+
+
+async def test_a_named_channel_wins_over_the_default_one(store: MessageStore) -> None:
+    registry, _ = await make_owner_maker(store, "")
+    maker = ToolContext(OWNER, "imessage")
+    for key, channel in (("research", "imessage"), ("+15558888", "web")):
+        await registry.dispatch(
+            call("create", thread_key=key, channel=channel), context=maker
+        )
+        assert await store.channel(key) == channel
+
+
+async def test_a_partial_policy_on_a_known_thread_fills_from_its_own_channel(
+    store: MessageStore,
+) -> None:
+    await store.ensure_session("research", "imessage")
+    registry, _ = await make_owner_maker(store, "")
+    await registry.dispatch(
+        call("create", thread_key="research", policy={"tools": True}),
+        context=ToolContext(OWNER, "imessage"),
+    )
+    base = DEFAULT_CHANNEL_DEFAULTS["imessage"]
+    expected = StreamPolicy.from_dict({"tools": True}, base).to_dict()
+    assert await store.stream_policy("research") == expected
+
+
 @pytest.mark.parametrize(
     "block",
     [

@@ -388,7 +388,8 @@ whose file cannot be read, holds a bad limit, or a limits copy that cannot be sa
 never written into). A maker with other people in its chat makes only chats with other
 people, and its tool lists, even the default, are written into the new chat's `set`.
 An owner's chat makes one with other people on `texting` alone, with only `off` from its
-block.
+block. `session create` with no `channel`, asked in an iMessage chat, makes a web chat
+unless the key is a phone number, an email address or a group id (`policy.is_address`).
 A `session` delete of a chat that has `ask` rules or owner-held tools, or a tool list,
 that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
 chats' offers are compared through the configured lists. A clear is not. Any delete
