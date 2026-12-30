@@ -206,6 +206,40 @@ async def test_with_typesafe_down_the_model_decides_and_junk_cards(
         assert len(cards) == (note is not None)
 
 
+@pytest.mark.parametrize("reply", ["NONE", "leak"])
+async def test_a_model_named_for_the_judge_decides_instead_of_jev(
+    tmp_path: Path,
+    sock_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reply: str,
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn(reply), text_turn("a")]
+    own = {"classifiers": {"tool-approval": "haiku"}}
+    async with cockpit(tmp_path, sock_path, monkeypatch, script, **own) as box:
+        cards = await box.say()
+        assert box.asked == [] and box.provider.models.count("haiku") == 1
+        assert box.target.exists() is (reply == "NONE")
+        assert len(cards) == (reply == "leak")
+
+
+async def test_a_judge_nothing_can_answer_cards(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [write(tmp_path / "out.txt"), text_turn("a")]
+    setup = {
+        "typesafe_api_key": "",
+        "models": {
+            "default": "test-model",
+            "classifier": "jev",
+            "classifier_backup": "jev",
+        },
+    }
+    async with cockpit(tmp_path, sock_path, monkeypatch, script, **setup) as box:
+        [card] = await box.say()
+        assert "the risk check could not run" in card["note"]
+        assert not box.target.exists() and box.asked == []
+
+
 async def test_a_call_too_long_to_show_whole_cards_unjudged(
     tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

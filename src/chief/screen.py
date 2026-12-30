@@ -2,18 +2,17 @@
 
 One :class:`Screen` serves both entry points: monitor event payloads (see
 ``chief.monitors.gate``) and external-sourcing tool results (the core
-``post_tool`` hook below). Order of resort:
+``post_tool`` hook below). The ``injection-screen`` classifier's first model
+looks, then its backup (``chief.classifier_models``):
 
-1. **TypeSafe** — a Noul question per ~60k-char chunk; the highest score wins
-   and ``>= threshold`` flags. Extra questions (monitor judges) ride on the
-   first chunk, so one event costs one request.
-2. **Fallback** — on no key or a :class:`TypeSafeError`, the
-   ``injection-screen`` classifier on the ``screen_fallback`` model role, never
-   via TypeSafe. Weaker (it reads attacker text and answers in words), so it is
-   a fallback only.
-3. **Unavailable** — both failed. Callers fail closed: monitors withhold, and a
-   tool result is replaced by :data:`SCREEN_WITHHELD`, as it also is when its
-   screen errors or runs out of time.
+- **jev** — a Noul question per ~60k-char chunk; the highest score wins and
+  ``>= threshold`` flags. Extra questions (monitor judges) ride on the first
+  chunk, so one event costs one request.
+- **Any other model** — picks a label per chunk. Weaker: it reads attacker text
+  and answers in words.
+- **Unavailable** — no model could look. Callers fail closed: monitors withhold,
+  and a tool result is replaced by :data:`SCREEN_WITHHELD`, as it also is when
+  its screen errors or runs out of time.
 
 The audit log records verdict, score, source, and where — never content.
 """
@@ -23,19 +22,20 @@ import fnmatch
 import logging
 import math
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from chief.audit import AuditLog
+from chief.classifier_defs import ClassifierDef, ClassifierError
+from chief.classifier_models import SCREEN_CLASSIFIER
 from chief.classifiers import Classifier
 from chief.hooks.posttool import PostToolHook, PostToolVerdict, Veto
 from chief.provider.base import ToolCall
 from chief.screen_outage import ScreenOutage
-from chief.typesafe import Answer, TypeSafeError, noul
+from chief.typesafe import Answer, Asker, TypeSafeError, noul
 
 logger = logging.getLogger(__name__)
 
-SCREEN_CLASSIFIER = "injection-screen"
 CHUNK_CHARS = 60_000
 # Chunks overlap so a directive padded onto a boundary is never split in two.
 CHUNK_OVERLAP = 2_000
@@ -54,14 +54,16 @@ SCREEN_WITHHELD = "result withheld: injection screen unavailable; retry later."
 class Verdict:
     """The outcome of one injection screen.
 
-    ``source`` is ``typesafe``, ``fallback``, or ``unavailable``; ``answers``
-    holds the extra questions' answers (TypeSafe only).
+    ``source`` is ``typesafe``, ``model``, or ``unavailable``; ``answers`` holds
+    the extra questions' answers (TypeSafe only). ``jev_failed`` says TypeSafe was
+    asked and could not answer, whoever did in the end.
     """
 
     flagged: bool
     score: float | None
     source: str
     answers: dict[str, Answer] = field(default_factory=dict)
+    jev_failed: bool = False
 
     @property
     def withhold(self) -> bool:
@@ -78,7 +80,7 @@ class Verdict:
             return "screen unavailable"
         if self.score is not None:
             return f"injection p={self.score:.2f}"
-        return f"flagged by {self.source} screen"
+        return "flagged by the injection screen"
 
 
 UNAVAILABLE = Verdict(False, None, "unavailable")
@@ -129,21 +131,18 @@ class Screen:
         classifier: Classifier,
         *,
         threshold: float = 0.5,
-        fallback_model: str | None = None,
         audit: AuditLog | None = None,
     ) -> None:
         """Create a screen over a classifier.
 
         Args:
-            classifier: Supplies the ``injection-screen`` definition, the
-                TypeSafe client, and the fallback model turn.
+            classifier: Supplies the ``injection-screen`` definition and the
+                models that answer it.
             threshold: TypeSafe score at or above which text is flagged.
-            fallback_model: Model for the fallback classifier turn.
             audit: Log the verdict is recorded in; never the content.
         """
         self.classifier = classifier
         self._threshold = threshold
-        self._fallback_model = fallback_model
         self._audit = audit
         self.outage = ScreenOutage(audit)
 
@@ -154,12 +153,12 @@ class Screen:
         spend_key: str,
         extra: dict[str, dict[str, Any]] | None = None,
     ) -> Verdict:
-        """Screen text for prompt injection, TypeSafe first, then the fallback.
+        """Screen text for prompt injection with the first model that can look.
 
         Args:
             text: The untrusted text, screened in overlapping chunks.
             spend_key: Label for the spend and the audit record.
-            extra: Additional TypeSafe questions, asked with the first chunk.
+            extra: Questions asked with the first chunk whenever ``jev`` is asked.
 
         Returns:
             The verdict; ``unavailable`` when no screen could look.
@@ -174,9 +173,7 @@ class Screen:
             logger.error("screen: no '%s' classifier definition", SCREEN_CLASSIFIER)
             verdict = UNAVAILABLE
         else:
-            verdict = await self._typesafe(
-                chunks or [""], definition.prompt, spend_key, extra or {}
-            ) or await self._fallback(chunks)
+            verdict = await self._look(chunks, definition, spend_key, extra or {})
         try:
             if self._audit is not None:
                 self._audit.record(
@@ -190,17 +187,43 @@ class Screen:
             logger.exception("screen: audit write failed")
         return verdict
 
+    async def _look(
+        self,
+        chunks: list[str],
+        definition: ClassifierDef,
+        spend_key: str,
+        extra: dict[str, dict[str, Any]],
+    ) -> Verdict:
+        jev_failed = False
+
+        async def typesafe(client: Asker) -> Verdict:
+            nonlocal jev_failed
+            try:
+                return await self._typesafe(
+                    client, chunks or [""], definition.prompt, spend_key, extra
+                )
+            except Exception:
+                jev_failed = True
+                raise
+
+        async def model(name: str, timeout_s: float | None) -> Verdict:
+            return await self._model(chunks, definition, name, timeout_s)
+
+        try:
+            verdict = await self.classifier.first_answer(definition, typesafe, model)
+        except ClassifierError:
+            logger.warning("screen: no model could look; unavailable", exc_info=True)
+            verdict = UNAVAILABLE
+        return replace(verdict, jev_failed=jev_failed)
+
     async def _typesafe(
         self,
+        client: Asker,
         chunks: list[str],
         instructions: str,
         spend_key: str,
         extra: dict[str, dict[str, Any]],
-    ) -> Verdict | None:
-        client = self.classifier.typesafe
-        if client is None:
-            return None
-
+    ) -> Verdict:
         async def ask(index: int, chunk: str) -> tuple[float, dict[str, Answer]]:
             questions = {"injection": noul(instructions)}
             if index == 0:
@@ -213,28 +236,31 @@ class Screen:
 
         score, answers = 0.0, {}
         for index, got in enumerate(await _in_parallel(chunks, ask)):
-            if isinstance(got, BaseException):  # any failure here means: fall back
-                logger.warning("screen: TypeSafe failed (%r); falling back", got)
-                return None
+            if isinstance(got, BaseException):
+                raise got
             score = max(score, got[0])
             if index == 0:
                 answers = got[1]
         return Verdict(score >= self._threshold, score, "typesafe", answers)
 
-    async def _fallback(self, chunks: list[str]) -> Verdict:
-        async def ask(index: int, chunk: str) -> str | None:
-            return await self.classifier.classify(
-                SCREEN_CLASSIFIER, chunk, model=self._fallback_model, typesafe=False
-            )
+    async def _model(
+        self,
+        chunks: list[str],
+        definition: ClassifierDef,
+        model: str,
+        timeout_s: float | None,
+    ) -> Verdict:
+        async def ask(index: int, chunk: str) -> str:
+            return await self.classifier.label(definition, chunk, model, timeout_s)
 
         labels = await _in_parallel(chunks, ask)
+        # One flagged chunk is enough, whatever became of the others.
         if "INJECTION" in labels:
-            return Verdict(True, None, "fallback")
+            return Verdict(True, None, "model")
         for label in labels:
             if isinstance(label, BaseException):
-                logger.warning("screen: fallback failed; unavailable", exc_info=label)
-                return UNAVAILABLE
-        return Verdict(False, None, "fallback")
+                raise label
+        return Verdict(False, None, "model")
 
 
 def _screens_tool(name: str, patterns: tuple[str, ...] = SCREENED_TOOLS) -> bool:

@@ -348,7 +348,6 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
     """
     modes = Modes(context.data_dir / "modes.json", context.sessions)
     modes.copy_pins()
-    model = context.models.get("approval")
     records = DecisionRecords(context.data_dir / Path(DECISIONS_DIR).name)
 
     async def seat_of(thread_key: str, made_now: bool = False) -> SquadSeat | None:
@@ -415,7 +414,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         text = judge_input(call, thread_key, turn)
         checked = None
         try:
-            checked = await context.classifier.check(CLASSIFIER, text, model=model)
+            checked = await context.classifier.check(CLASSIFIER, text)
         except ClassifierError:
             context.logger.warning("tool-approval judge failed; asking the owner")
             return Ruling(Verdict.ASK, JUDGE_FAILED)
