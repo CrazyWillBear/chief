@@ -5,7 +5,7 @@ from typing import Any
 
 from chief.agent.text_owner import TEXT_OWNER, TEXTED
 from chief.provider.base import EMPTY_TURN
-from chief.provider.images import GROUP_EARLIER, GROUP_KEY, MAIL_ID_KEY
+from chief.provider.images import GROUP_EARLIER, GROUP_KEY, MAIL_ID_KEY, UNSENT_KEY
 from chief.web.view import find_tool_call, has_news, render_transcript
 
 
@@ -200,7 +200,16 @@ def test_a_turn_that_ended_with_no_text_is_not_news() -> None:
     assert not has_news(messages)
 
 
-def test_mail_and_notices_are_news() -> None:
+def test_a_chief_text_sent_nowhere_is_not_news() -> None:
+    # the owner's iMessage thread stores the closing text after the send, and no
+    # send carried it, so the owner never saw it there
+    messages: list[dict[str, Any]] = [
+        {"role": "assistant", "content": "done", UNSENT_KEY: True},
+    ]
+    assert not has_news(messages)
+
+
+def test_mail_and_notices_alone_are_not_news() -> None:
     messages: list[dict[str, Any]] = [
         {
             "role": "user",
@@ -208,7 +217,7 @@ def test_mail_and_notices_are_news() -> None:
             MAIL_ID_KEY: "m-1",
         },
     ]
-    assert has_news(messages)
+    assert not has_news(messages)
 
 
 def test_squad_group_context_is_not_news() -> None:
