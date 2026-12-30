@@ -151,6 +151,30 @@ def part_key(words: list[str]) -> str:
     return program
 
 
+def ask_keys(words: list[str]) -> list[str]:
+    """Every name an "ask" rule could match a command part by, as a superset.
+
+    Each word counts as a program, and as a program with any later subcommand-like
+    word, so ``git -C . push`` and ``timeout 9 git push`` match ``git push``. It
+    may match more than the command runs, which only ever cards it.
+
+    Args:
+        words: One part's words, as :func:`command_parts` gives them.
+
+    Returns:
+        The names, with repeats.
+    """
+    keys: list[str] = []
+    for index, program in enumerate(words):
+        keys.append(program)
+        keys.extend(
+            f"{program} {word}"
+            for word in words[index + 1 :]
+            if _SUBCOMMAND.fullmatch(word)
+        )
+    return keys
+
+
 def _segments(command: str) -> list[list[str]] | None:
     """Lex a command line into the words between separators; None if unlexable."""
     lines = _COMMENT.sub("", command).replace("\n", ";")

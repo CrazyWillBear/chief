@@ -280,6 +280,7 @@ class SessionFiles:
         Raises:
             OSError: The write failed; the old file and the cache are kept.
         """
+        self._extendable(thread_key, which)
         current = self.rules(thread_key, which)
         if rule not in current:
             self._store(thread_key, which, [*current, rule])
@@ -300,6 +301,7 @@ class SessionFiles:
         Raises:
             OSError: The write failed; the old file and the cache are kept.
         """
+        self._extendable(thread_key, "mcp")
         current = self._settings(thread_key).get("mcp")
         block = dict(current) if isinstance(current, dict) else {}
         if globs:
@@ -328,13 +330,11 @@ class SessionFiles:
             off: Tool name to the session that took it.
 
         Raises:
-            ValueError: The chat's ``tools`` block is bad; it is fixed by hand first.
-            OSError: The write failed; the old file and the cache are kept.
+            OSError: The chat's ``tools`` block is bad, or the write failed; the
+                old file and the cache are kept.
         """
-        current = self.tools(thread_key)
-        if current is LOCKED_TOOLS:
-            raise ValueError("this chat's 'tools' setting is invalid; fix it first")
-        block = dict(current or {})
+        self._extendable(thread_key, "tools")
+        block = dict(self.tools(thread_key) or {})
         if off:
             block["off"] = dict(off)
         else:
@@ -495,7 +495,23 @@ class SessionFiles:
 
     def _string(self, thread_key: str, key: str) -> str | None:
         value = self._settings(thread_key).get(key)
-        return value if isinstance(value, str) else None
+        return (
+            value if isinstance(value, str) and _invalid(key, value) is None else None
+        )
+
+    def _extendable(self, thread_key: str, key: str) -> None:
+        """Refuse a write that extends ``key`` while its value in the file is bad.
+
+        Extending would drop the bad value; the owner fixes it by hand first.
+
+        Raises:
+            OSError: The key is bad, and nothing is written.
+        """
+        settings = self._settings(thread_key)
+        reason = _invalid(key, settings[key]) if key in settings else None
+        if reason is not None:
+            path = session_dir(thread_key, self._root) / SETTINGS_FILE
+            raise OSError(f"{path}: {reason}; not saved, fix the file first")
 
     def _settings(self, thread_key: str) -> dict[str, object]:
         """Return the thread's keys as its file last read; see ``_loaded``."""

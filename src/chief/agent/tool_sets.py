@@ -70,7 +70,6 @@ class ToolSets:
             off: Tool name to the session that took it.
 
         Raises:
-            ValueError: The session's ``tools`` block is bad.
-            OSError: The write failed.
+            OSError: The session's ``tools`` block is bad, or the write failed.
         """
         self._files.set_tools_off(thread_key, off)

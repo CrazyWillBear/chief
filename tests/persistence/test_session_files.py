@@ -6,6 +6,7 @@ session instructions reader (cap, marker, one notice).
 
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -773,7 +774,7 @@ def test_a_bad_tools_value_locks_the_thread_until_it_is_fixed(tmp_path: Path) ->
     assert files.tools("cli:t") is LOCKED_TOOLS
     problem = files.take_problem("cli:t")
     assert problem is not None and "'tools'" in problem
-    with pytest.raises(ValueError, match="tools"):
+    with pytest.raises(OSError, match="not saved, fix the file first"):
         files.set_tools_off("cli:t", {"shell": "cli:lead"})
     assert path.read_text() == "tools: {off: 3}\n"
 
@@ -899,3 +900,42 @@ def test_the_owner_can_hold_a_tool_it_switched_off(tmp_path: Path) -> None:
 def test_a_file_naming_owner_as_a_holder_keeps_its_tools(tmp_path: Path) -> None:
     _write_settings(tmp_path, "tools: {off: {shell: owner}}\n")
     assert SessionFiles(tmp_path).tools("cli:t") == {"off": {"shell": "owner"}}
+
+
+@pytest.mark.parametrize(
+    ("text", "read", "expected"),
+    [
+        ('model: ""\n', lambda f: f.model("cli:t"), None),
+        ('effort: ""\n', lambda f: f.effort("cli:t"), None),
+        ("pinned: 'yes'\n", lambda f: f.pinned("cli:t"), False),
+        ("auto: maybe\n", lambda f: f.auto("cli:t"), False),
+        ("mcp:\n  shown: 3\n", lambda f: f.mcp("cli:t", "shown"), ()),
+        ("allow: shell\n", lambda f: f.rules("cli:t", "allow"), ()),
+        ("tools: {off: 3}\n", lambda f: f.tools("cli:t"), LOCKED_TOOLS),
+    ],
+)
+def test_a_bad_value_is_never_read_back_as_itself(
+    tmp_path: Path, text: str, read: Callable[[SessionFiles], object], expected: object
+) -> None:
+    _write_settings(tmp_path, text)
+    assert read(SessionFiles(tmp_path)) == expected
+
+
+def test_add_rule_refuses_to_extend_a_bad_rule_list(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "allow: shell\n")
+    with pytest.raises(OSError, match="not saved, fix the file first"):
+        SessionFiles(tmp_path).add_rule("cli:t", "allow", "shell: git")
+    assert path.read_text() == "allow: shell\n"
+
+
+def test_set_mcp_refuses_to_extend_a_bad_mcp_block(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "mcp:\n  shown: 3\n")
+    with pytest.raises(OSError, match="not saved, fix the file first"):
+        SessionFiles(tmp_path).set_mcp("cli:t", "hidden", ("mcp_x_*",))
+    assert path.read_text() == "mcp:\n  shown: 3\n"
+
+
+def test_a_plain_write_replaces_a_bad_value_of_its_own_key(tmp_path: Path) -> None:
+    _write_settings(tmp_path, 'model: ""\n')
+    SessionFiles(tmp_path).set("cli:t", "model", "opus")
+    assert SessionFiles(tmp_path).model("cli:t") == "opus"

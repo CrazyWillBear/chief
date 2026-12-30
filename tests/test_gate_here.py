@@ -313,3 +313,67 @@ async def test_a_bad_ask_list_cards_every_call_even_an_approved_one(
     await gated.dispatch(_echo())
     assert len(questions) == 1
     assert "'ask' must be a list of rule strings" in questions[0]
+
+
+async def test_an_ask_rule_for_one_recipient_cards_a_send_that_copies_it(
+    tmp_path: Path,
+) -> None:
+    here = _here(tmp_path, ask=('send_msg(to="web:b")',))
+    gated, questions = make_gated(
+        tmp_path, Approval.ONCE, approved={"send_msg"}, here=here, settled=[]
+    )
+    await gated.dispatch(_send(to="web:a", cc=["web:b"]))
+    assert len(questions) == 1
+    assert 'This chat always asks for send_msg(to="web:b").' in questions[0]
+
+
+async def test_an_ask_rule_for_one_recipient_leaves_a_send_that_misses_it(
+    tmp_path: Path,
+) -> None:
+    here = _here(tmp_path, ask=('send_msg(to="web:b")',))
+    gated, questions = make_gated(
+        tmp_path, Approval.ONCE, approved={"send_msg"}, here=here, settled=[]
+    )
+    await gated.dispatch(_send(to="web:a", cc=["web:c"]))
+    assert questions == []
+
+
+async def test_a_scoped_ask_rule_cards_a_call_whose_scope_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    here = _here(tmp_path, ask=("mcp_exa_search(https://a.example)",))
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        approved={"mcp_exa_search"},
+        here=here,
+        settled=[],
+        always_scope={"mcp_exa_search": AlwaysScope(hook="playwright")},
+    )
+    await gated.dispatch(ToolCall(id="1", name="mcp_exa_search", arguments={}))
+    assert len(questions) == 1
+    assert "can't be read" in questions[0]
+
+
+@pytest.mark.parametrize(
+    "command", ["git -C . push", "git --no-pager push", "timeout 9 git push"]
+)
+async def test_an_ask_shell_rule_cards_a_command_that_wraps_the_program(
+    tmp_path: Path, command: str
+) -> None:
+    net = _Net(tmp_path, here=_here(tmp_path, ask=("shell: git push",)))
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": command})
+    )
+    assert len(net.questions) == 1
+    assert "This chat always asks for shell: git push." in net.questions[0]
+
+
+async def test_an_allow_shell_rule_does_not_clear_a_command_that_wraps_the_program(
+    tmp_path: Path,
+) -> None:
+    net = _Net(tmp_path, here=_here(tmp_path, allow=("shell: git push",)))
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": "git -C . push"})
+    )
+    assert len(net.questions) == 1

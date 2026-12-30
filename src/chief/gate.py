@@ -35,7 +35,13 @@ from chief.gate_cards import (
     ParkApproval,
     Settle,
 )
-from chief.gate_policy import ASK_HERE, SHELL_PREFIX, Decision, GatePolicy
+from chief.gate_policy import (
+    ASK_HERE,
+    SHELL_PREFIX,
+    Decision,
+    GatePolicy,
+    recipient_rules,
+)
 from chief.gate_text import (
     announce_text,
     hook_denied,
@@ -205,8 +211,7 @@ class GatedTools:
         scope = await self._scope_value(call)
         rule = self._policy.rule_for(call, scope)
         # An "ask" rule for this chat cards the call even when the lists approve it.
-        if asked := self._asked_here(call, rule):
-            reason = f"This chat always asks for {asked}."
+        if reason := self._asked_here(call, rule):
             carded = Carded(call, scope=scope, reason=reason, rule=ASK_HERE)
             return await self._cards.raise_card(carded)
         # A lead message is judged by the hooks first; outright only clears it
@@ -259,11 +264,28 @@ class GatedTools:
         return frozenset(self._here.rules(self._context.thread_key, which))
 
     def _asked_here(self, call: ToolCall, rule: str | None) -> str | None:
-        """The ``ask`` rule of this chat that names the call, if any."""
+        """Why this chat's "ask" rules card the call, if they do.
+
+        A send is named by each recipient's rule, so a rule for one recipient
+        cards any send that copies it. A scoped call whose value can't be read
+        has no rule to name, so any of its "ask" rules cards it.
+        """
         asked = self._here_rules("ask")
-        return next(
-            (name for name in (call.name, rule) if name and name in asked), None
-        )
+        names = (call.name, rule, *recipient_rules(call))
+        if name := next((n for n in names if n and n in asked), None):
+            return f"This chat always asks for {name}."
+        entry = self._policy.always_scope.get(call.name)
+        if (
+            rule is None
+            and entry is not None
+            and entry.hook
+            and any(a.startswith(f"{call.name}(") for a in asked)
+        ):
+            return (
+                f"This chat asks for {call.name}(…), and this call's value can't "
+                "be read, so none can be checked."
+            )
+        return None
 
     async def _is_outright(self, call: ToolCall) -> bool:
         """Whether the app's outright rule clears this call without a card."""
@@ -330,7 +352,7 @@ class GatedTools:
         cards it: the card cannot be skipped by a hook either.
         """
         asked = self._here_rules("ask")
-        rules = self._policy.shell_rules(command)
+        rules = self._policy.shell_rules(command, asks=True)
         if rules is None:
             if any(a.startswith(SHELL_PREFIX) for a in asked):
                 return (
