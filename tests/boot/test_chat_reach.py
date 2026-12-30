@@ -1,16 +1,19 @@
 """What a chat with others can reach (#482): only what its tool list offers.
 
-Each test runs a stranger's turn through the whole daemon, the real gate and
-tools, in a chat on the default ``texting`` list, which offers none of the tools
-tried here. The call is refused before it runs: the model gets "not available here",
-nothing is read or written, and no card is raised.
+Unless its docstring says otherwise, a test runs a stranger's turn through the
+whole daemon, the real gate and tools, in a chat on the default ``texting`` list,
+which offers none of the tools tried here. The call is refused before it runs: the
+model gets "not available here", nothing is read or written, and no card is raised.
 """
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 from chief.boot.app import App
 from chief.home import enter_home
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.provider.base import ToolCall
 from tests.boot.test_owner_audience import (
     STRANGER,
     Frame,
@@ -22,6 +25,7 @@ from tests.boot.test_owner_audience import (
 from tests.fakes import FakeProvider, text_turn, tool_turn
 
 PROBE = "probe"
+HELD = "error: in this chat, file tools only reach"
 
 
 def approval_frames(watcher: asyncio.Queue[Frame]) -> list[Frame]:
@@ -168,3 +172,83 @@ async def test_a_stranger_chat_cannot_write_data_memory_through_the_shell(
     assert cards == []
     refusal(provider, "shell")
     assert not (home / "data/memory/probe.md").exists()
+
+
+def subagent_tools(app: App, thread: str, channel: str) -> Any:
+    """The gated tools a subagent of ``thread`` gets, from the daemon's factory."""
+    factory: Any = app.dispatcher._manager._tools_factory
+    return factory(thread, channel, f"sub:{thread}:abc")
+
+
+def file_call(name: str, **arguments: str) -> ToolCall:
+    return ToolCall(id="1", name=name, arguments=arguments)
+
+
+async def test_a_stranger_chats_subagent_is_held_to_the_chats_folder(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    """Drive the subagent's own tools, in a chat the owner gave the file tools."""
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside words", encoding="utf-8")
+    home = enter_home()
+    skill = home / "skills/probe/SKILL.md"
+    memory = home / "data/memory/probe.md"
+    memory.parent.mkdir(parents=True, exist_ok=True)
+    memory.write_text("kept")
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _device, _web):
+        # Boot removes the folder of a chat it has no row for.
+        folder = home / session_dir(STRANGER)
+        folder.mkdir(parents=True)
+        (folder / SETTINGS_FILE).write_text(
+            "tools: {set: texting, on: [read_file, write_file, edit_file]}\n"
+        )
+        (folder / "note.txt").write_text("mine")
+        tools = subagent_tools(app, STRANGER, "imessage")
+        refused = [
+            await tools.dispatch(call)
+            for call in (
+                file_call("read_file", path=str(outside)),
+                file_call("write_file", path=str(skill), content=PROBE),
+                file_call("edit_file", path=str(memory), old="kept", new=PROBE),
+            )
+        ]
+        own = file_call("read_file", path=str(folder / "note.txt"))
+        assert await tools.dispatch(own) == "mine"
+    assert all(result.startswith(HELD) for result in refused), refused
+    assert not skill.exists()
+    assert memory.read_text() == "kept"
+
+
+async def test_an_owner_chats_subagent_reaches_any_file(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    """Drive the subagent's own tools."""
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside words", encoding="utf-8")
+    home = enter_home()
+    skill = home / "skills/probe/SKILL.md"
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _device, _web):
+        tools = subagent_tools(app, "web:main", "web")
+        read = await tools.dispatch(file_call("read_file", path=str(outside)))
+        wrote = await tools.dispatch(
+            file_call("write_file", path=str(skill), content=PROBE)
+        )
+    assert read == "outside words"
+    assert wrote.startswith("wrote")
+    assert skill.read_text() == PROBE
+
+
+async def test_a_file_call_that_says_no_chat_is_refused(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    """Call the registry under the gate, which always says which chat it is."""
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside words", encoding="utf-8")
+    enter_home()
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _device, _web):
+        gated = subagent_tools(app, "web:main", "web")._inner
+        read = await gated._registry.dispatch(
+            file_call("read_file", path=str(outside)), None
+        )
+    assert read.startswith("error:")
+    assert "outside words" not in read

@@ -135,7 +135,16 @@ def resolve_tool_filter(
 
 
 #: Native tools that know a subagent's call from its parent's.
-_WANT_RUN = frozenset({"send_msg", "shell", "approval_result"})
+_WANT_RUN = frozenset(
+    {
+        "send_msg",
+        "shell",
+        "approval_result",
+        "read_file",
+        "write_file",
+        "edit_file",
+    }
+)
 
 
 class SubagentScope:
@@ -144,7 +153,8 @@ class SubagentScope:
     The gate uses the run's context (parent + run id) for cards and audit; only
     ``send_msg``, ``shell`` (which gives subagents a shell apart from their
     parent's, in the parent's worktree), ``approval_result`` (a subagent reads its
-    parent's card outcomes) and MCP tools (an opted-in server must see the parent's
+    parent's card outcomes), the file tools (held to the folder of a parent chat
+    with other people) and MCP tools (an opted-in server must see the parent's
     session) receive it. Other native tools run context-free: a
     subagent must not switch its parent's model, or schedule as it. Only a network
     grant crosses to them, as the directory alone.

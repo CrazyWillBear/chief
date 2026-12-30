@@ -1,16 +1,17 @@
 """The agent's file tools: read_file (read-only) and write/edit (gated).
 
-``read_file`` is ``read_only`` so the gate auto-approves it; it reaches the
-**full filesystem** the OS user can see, not just the repo. There is no grep
-tool: searching goes through the gated ``shell``. ``write_file`` and
-``edit_file`` mutate any path the user can write — no repo confinement
-(``.git``/``data``/off-repo all included). Edits to config, packages and
-prompts are inert until a ``restart`` loads them; the approval gate is the only
-guard on where writes land (guardrails: #197).
+A chat with other people, and its subagents, reach only that chat's own folder
+(``confine``), and may not write the setup files in it (``kept``). In the owner's
+chats the tools reach every path the OS user can, not just the repo, and the
+approval gate is the only guard on where writes land (guardrails: #197).
 
-The one hard carve-out is on *reading*: nothing under the instance's ``secrets/``
-or a ``shell.blocked_paths`` dir comes back through read_file or edit_file —
-the same paths the shell sandbox hides. The check is by file identity
+``read_file`` is ``read_only`` so the gate auto-approves it. There is no grep
+tool: searching goes through the gated ``shell``. Edits to config, packages and
+prompts are inert until a ``restart`` loads them.
+
+In every chat, nothing under the instance's ``secrets/`` or a
+``shell.blocked_paths`` dir comes back through read_file or edit_file — the
+same paths the shell sandbox hides. The check is by file identity
 (device + inode), not path text, so symlinks, ``..``, a different letter case
 on macOS, firmlinks, and hardlinks all land on the refusal. write_file may
 still store a new secret there. A ``sealed`` folder (auto mode's decision
@@ -81,7 +82,8 @@ _EDIT_SPEC = ToolSpec(
 )
 
 
-# The folder a call is held to; None for a chat that may reach any path.
+# The folder a call is held to; None for a chat that may reach any path. It raises
+# to refuse the call.
 Confine = Callable[[ToolContext | None], Path | None]
 
 

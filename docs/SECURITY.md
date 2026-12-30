@@ -640,7 +640,7 @@ own (`shell`, the file tools, `session`, `squad`, `group_chat`, `finish`, `squad
 `load_skill`); the rest share one general warning, as does any list with a pattern
 (`mcp_*`) in it. A chat with several lists shows what they let people steer together.
 
-The file tools are held to the chat's own folder, and refuse a symlinked folder or
+The file tools, a subagent's included, are held to the chat's own folder, and refuse a symlinked folder or
 `Settings.yaml`. The shell is not: a shell in such a chat reaches past the folder,
 which is why its row warns. Someone else's message is logged and published, never
 dispatched; a monitor wakes the chat's session, and the session answers through `reply`.

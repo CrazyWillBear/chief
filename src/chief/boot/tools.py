@@ -221,9 +221,9 @@ def register_native_tools(
 
     def own_folder(context: ToolContext | None) -> Path | None:
         """The folder a chat with other people is held to."""
-        if context is None or owner_audience(
-            context.channel, context.thread_key, owner_handles
-        ):
+        if context is None:
+            raise PermissionError("file tools need to know which chat is calling")
+        if owner_audience(context.channel, context.thread_key, owner_handles):
             return None
         return root / session_dir(context.thread_key)
 
