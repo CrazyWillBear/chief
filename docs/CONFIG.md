@@ -461,6 +461,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `squads/<squad key>/` | a squad's shared files, kept when the squad is deleted; tracked by the instance history, so `/rollback` covers them |
 | `chief.sock` | unix socket for `chief cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
+| `stale-copies.json` | what the owner was told once at boot: edited copies of shipped files, and named iMessage chats that now start on `texting` |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
 | `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |
 | `installed.yaml` | package install registry |

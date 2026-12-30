@@ -121,7 +121,9 @@ async def tell_after_resumes(
     kept: Sequence[tuple[str, Path | None]],
     resuming: list[asyncio.Task[None]],
 ) -> None:
-    """Tell the owner about edited copies of shipped files once the resumes are done.
+    """Tell the owner what this release left to settle once the resumes are done.
+
+    That is the edited copies of shipped files, and the chats now on ``texting``.
 
     A resumed turn answers an outcome or mail the last process died holding, so
     the notice must not land before it. ``wait`` rather than ``gather``: a
@@ -129,13 +131,13 @@ async def tell_after_resumes(
 
     Args:
         app: The running daemon.
-        data_dir: Directory holding the stale-copy marker.
+        data_dir: Directory holding the marker of what was told.
         kept: ``(instance-relative path, shipped copy)`` for each edited copy, and
             ``(instance-relative path, None)`` for each edited core file no longer
             shipped.
         resuming: The resume tasks from ``resume_messages``.
     """
-    from chief.stale_copies import report_stale_copies
+    from chief.stale_copies import report_stale_copies, report_texting_chats
 
     if resuming:
         await asyncio.wait(resuming)
@@ -143,6 +145,10 @@ async def tell_after_resumes(
         await report_stale_copies(app, data_dir, kept)
     except Exception:
         logger.exception("could not report the edited copies")
+    try:
+        await report_texting_chats(app, data_dir)
+    except Exception:
+        logger.exception("could not report the chats now on the texting list")
 
 
 def record_config(config_path: Path, data_dir: Path) -> None:
