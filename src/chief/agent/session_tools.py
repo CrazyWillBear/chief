@@ -256,9 +256,9 @@ def register_session_tools(
         A squad member's tools are its leader's to change; any other session's
         are its maker's. Neither may do it from outside the target's squad.
         """
-        if await manager.squads.reach_problem(caller, target, wipes=True):
-            return False
         leaders = await manager.squads.leaders()
+        if await manager.squads.reach_problem(caller, target, wipes=target in leaders):
+            return False
         if target in leaders:
             return leaders[target] == caller
         return await manager.made_by(target) == caller

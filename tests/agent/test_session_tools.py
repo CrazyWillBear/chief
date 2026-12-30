@@ -204,7 +204,9 @@ async def test_create_copies_the_makers_hidden_mcp_tools(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     registry, manager = make_registry(store)
-    write_settings("cli:self", "mcp:\n  hidden:\n    - 'fs_*'\n  shown:\n    - 'db_*'\n")
+    write_settings(
+        "cli:self", "mcp:\n  hidden:\n    - 'fs_*'\n  shown:\n    - 'db_*'\n"
+    )
     await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
     assert manager.files.mcp("cli:new", "hidden") == ("fs_*",)
     assert manager.files.mcp("cli:new", "shown") == ()
@@ -871,6 +873,15 @@ class _Leads(NoSquads):
         return "refused" if (caller, target) in self._refused else None
 
 
+class _WipeRefusing(_Leads):
+    """Refuses every wipe, as the squads refuse one of a squad's sessions."""
+
+    async def reach_problem(
+        self, caller: str, target: str, *, wipes: bool = False
+    ) -> str | None:
+        return "wipe refused" if wipes else None
+
+
 class _Notes:
     """Records the notes a change hands its session."""
 
@@ -1196,6 +1207,24 @@ async def test_a_session_cannot_give_back_a_lapsed_hold_to_its_maker(
     )
     assert "not yours to give back" in result
     assert ToolSets(manager.files).off("cli:x") == {"shell": "cli:a"}
+
+
+async def test_a_maker_may_change_the_tools_of_a_chat_that_leads_a_squad(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    # L leads a squad of its own and M made L; a squad's wipe refusal does not reach
+    # L's tools, since only a squad member's are its leader's to change.
+    squads = _WipeRefusing({"cli:member": "cli:l"})
+    registry, manager = make_registry(store, squads=squads)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:l", "cli")
+    await store.ensure_session("cli:m", "cli")
+    await manager.set_made_by("cli:l", "cli:m")
+    await registry.dispatch(
+        call("tools", thread_key="cli:l", take=["shell"]),
+        context=ToolContext(thread_key="cli:m", channel="cli"),
+    )
+    assert ToolSets(manager.files).off("cli:l") == {"shell": "cli:m"}
 
 
 async def test_a_session_cannot_change_its_own_tools(

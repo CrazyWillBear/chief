@@ -78,8 +78,8 @@ A leader's post in the group chat is `lead` only for the members it mentions
   `squad create` with `lead_self=true` makes the caller its own leader and sends no
   message, so no judge sees that step; its later messages are judged under the squad's
   setting.
-- **Only a squad's leader, or the session that made a chat outside any squad, can change
-  its tools.** `session action=tools` (`agent/session_tools.py`) refuses a guarded chat
+- **Only a squad's leader, or the session that made a chat that is not a squad member,
+  can change its tools.** `session action=tools` (`agent/session_tools.py`) refuses a guarded chat
   and the reporting tools (`finish`, `squad_task`, `group_chat`, `send_msg`), which every
   session keeps. Each change is audited (`session_tools`) and the chat is told once.
   A give-back of a tool whose taker has lost its hold needs the caller to be offered
