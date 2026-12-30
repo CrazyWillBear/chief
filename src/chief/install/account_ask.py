@@ -77,7 +77,7 @@ def unusable_reason(user: str, owner: str) -> str | None:
 
 
 def ask_auto_login(io: WizardIO, user: str, desktop: Desktop | None) -> bool:
-    """Decide whether macOS is to log chief in at boot, asking if that takes a place.
+    """Ask whether macOS is to log chief in at boot, if chief needs a desktop.
 
     Args:
         io: The wizard's terminal surface.
@@ -85,14 +85,29 @@ def ask_auto_login(io: WizardIO, user: str, desktop: Desktop | None) -> bool:
         desktop: What the Mac has for chief's desktop, if chief needs one.
 
     Returns:
-        True unless another account has that place and the owner keeps it there.
+        Whether the owner said yes.
     """
-    if desktop is None or desktop.auto_login in (None, user):
-        return True
-    answer = io.prompt(
-        f"  This Mac logs {desktop.auto_login} in by itself when it starts. Only one "
-        f"account can have that. Give it to {user} instead? [y/N]: "
+    if desktop is None:
+        return False
+    io.say(
+        "After every restart, power cut and macOS update, all of chief is off until "
+        "its desktop is open: no texts, no schedules, no web page."
     )
+    io.say(
+        "  no:  chief stays off until you log in to this Mac as yourself. A window to "
+        f"{user}'s desktop then opens: log in there and close it."
+    )
+    io.say(
+        f"  yes: macOS logs {user} in by itself, so chief comes back alone. This Mac's "
+        f"own screen then shows {user}'s desktop, not yours, and {user}'s password is "
+        "stored on the disk."
+    )
+    if desktop.auto_login not in (None, user):
+        io.say(
+            f"       It logs {desktop.auto_login} in today. Only one account can have "
+            f"that, so {user} would take its place."
+        )
+    answer = io.prompt(f"  Should macOS log {user} in by itself? [y/N]: ")
     return answer.strip().lower() in ("y", "yes")
 
 
@@ -102,7 +117,7 @@ def ask_password(
     *,
     platform: str,
     desktop: Desktop | None,
-    auto_login: bool = True,
+    auto_login: bool = False,
 ) -> str | None:
     """Ask for chief's login password, where something needs it.
 

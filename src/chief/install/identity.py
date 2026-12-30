@@ -38,6 +38,7 @@ __all__ = [
     "UntrustedRecord",
     "account_home",
     "admin_reason",
+    "auto_login_wanted",
     "boot_refusal",
     "chief_account",
     "record_path",
@@ -203,6 +204,21 @@ def recorded_account(report: Path, *, sealed: bool = False) -> tuple[str, int] |
         # A same-named account made after the record is not the one it names.
         raise UntrustedRecord(f"{report} names uid {uid}, not {now}")
     return user, uid
+
+
+def auto_login_wanted(report: Path) -> bool:
+    """Say whether the owner asked macOS to log chief in by itself.
+
+    Args:
+        report: The ``key=value`` record the installer sealed.
+
+    Returns:
+        Whether it says so; False when an older installer wrote it, or there is none.
+    """
+    try:
+        return "auto_login=yes" in report.read_text().splitlines()
+    except OSError:
+        return False
 
 
 def _uid(user: str) -> int | None:

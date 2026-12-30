@@ -460,6 +460,7 @@ def test_a_rerun_without_browser_and_imessage_undoes_the_desktop_setup(
     io, _ = _io("n", "n", "", "", "")
     assert not _setup(machine, io, runner, platform="darwin").desktop
     assert any("autoLoginUser" in c and "defaults delete" in c for c in runner.ran)
+    assert any("launchctl bootout" in c and "com.chief.relay" in c for c in runner.ran)
 
 
 def test_the_git_identity_chief_has_is_kept(tmp_path: Path) -> None:
@@ -520,20 +521,40 @@ def test_a_mac_needs_chiefs_desktop_for_either_a_browser_or_imessage(
     desktop: bool,
 ) -> None:
     runner = Machine(monkeypatch, tmp_path)
-    io, _ = _io("c", "", browser, imessage, "", "", "")
+    auto_login = ("",) if desktop else ()
+    io, _ = _io("c", "", browser, imessage, "", "", *auto_login, "")
     setup = _setup(machine, io, runner, platform="darwin")
     assert setup.desktop is desktop
-    assert any("-secureTokenOn" in command for command in runner.ran) is desktop
+    window = f"{tmp_path}/Library/LaunchAgents/com.chief.window.plist"
+    assert any(c.endswith(window) for c in runner.ran) is desktop
+
+
+@pytest.mark.parametrize(("typed", "wanted"), [("y", True), ("", False)])
+def test_the_record_keeps_the_answer_about_automatic_login(
+    machine: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typed: str,
+    wanted: bool,
+) -> None:
+    runner = Machine(monkeypatch, tmp_path)
+    io, _ = _io("c", "", "y", "n", "", "", typed, "")
+    _setup(machine, io, runner, platform="darwin")
+    record = tmp_path / "record"
+    record.write_text(runner.sealed[0])
+    assert identity.recorded_account(record) == ("chief", FAKE_CHIEF_UID)
+    assert identity.auto_login_wanted(record) is wanted
+    assert any("autoLoginUser" in command for command in runner.ran) is wanted
 
 
 def test_a_step_with_a_fallback_does_not_end_the_install(
     machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runner = Machine(monkeypatch, tmp_path, fail="-secureTokenOn")
-    io, said = _io("c", "", "n", "y", "", "", "")
+    io, said = _io("c", "", "n", "y", "", "", "y", "")
     setup = _setup(machine, io, runner, platform="darwin")
     assert setup.desktop
-    assert any("failed (1). Instead: after a reboot" in line for line in said)
+    assert any("failed (1). Instead: after a restart" in line for line in said)
 
 
 def test_an_existing_accounts_real_home_is_read_not_guessed() -> None:

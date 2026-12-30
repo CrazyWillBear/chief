@@ -1,8 +1,9 @@
 """How chief gets the desktop login that iMessage and a visible browser need.
 
 Only a Mac needs one, and only when chief uses either. Nothing can open a
-desktop session from a script, so somebody logs in as chief once: at install
-time over Screen Sharing to this same Mac. After a reboot macOS logs chief in by
+desktop session from a script, so somebody logs in as chief: at install time over
+Screen Sharing to this same Mac, and after a restart in a window that opens when the
+owner logs in (:mod:`.window`). Or, if the owner wants that, macOS logs chief in by
 itself. On an encrypted disk that waits for somebody to unlock it: over SSH, or on
 the Mac's own screen by picking chief, as macOS opens the desktop of whoever
 unlocks it there.
@@ -28,6 +29,7 @@ _SHARING_GROUP = "com.apple.access_screensharing"
 __all__ = [
     "Desktop",
     "SessionPlan",
+    "auto_login_removal",
     "auto_login_user",
     "desktop_removal_steps",
     "disk_encrypted",
@@ -182,7 +184,7 @@ def session_plan(
     user: str,
     owner: str,
     password: str | None = None,
-    auto_login: bool = True,
+    auto_login: bool = False,
 ) -> SessionPlan:
     """Choose how chief's desktop comes up on this machine.
 
@@ -201,11 +203,17 @@ def session_plan(
     """
     if desktop is None:
         return SessionPlan()
-    by_hand = f"open Screen Sharing to vnc://127.0.0.1 and log in as {user}"
+    window = (
+        f'a window to {user}\'s desktop opens. Choose "Log in as yourself: {user}" '
+        "and Connect, then close it"
+    )
     steps = _sharing_steps(desktop, user)
     weaker = [
         "Screen Sharing is on for this whole Mac, not only for chief: anybody on "
-        "your network can reach its login window"
+        "your network can reach its login window",
+        "two small jobs go in your own login: they open a Screen Sharing window to "
+        f"{user}'s desktop when it isn't open. They run only macOS's own programs, "
+        'and macOS may tell you that "nc" and "sh" can run in the background',
     ]
     if auto_login:
         steps += _auto_login_steps(desktop, user, password)
@@ -224,8 +232,13 @@ def session_plan(
             "says so"
         )
     else:
-        note = f"after a reboot chief stays down until you {by_hand}"
-    if desktop.encrypted is False:
+        if desktop.auto_login == user:
+            steps += (auto_login_removal(user),)
+        note = (
+            f"after a restart chief is off until {user}'s desktop is open: log in to "
+            f"this Mac as yourself, and {window}"
+        )
+    if desktop.encrypted is False or not auto_login:
         return SessionPlan(steps, tuple(weaker), (note,))
     weaker.append(f"{user}'s password unlocks this Mac's encrypted disk, as yours does")
     return SessionPlan(
@@ -235,11 +248,35 @@ def session_plan(
             note,
             "the disk is encrypted, so somebody has to unlock it first. On this "
             f"Mac's own screen, pick {user}: macOS opens the desktop of whoever "
-            f"unlocks it. If you picked yourself, {by_hand}",
+            f"unlocks it. If you picked yourself, {window}",
             "Screen Sharing can't reach that screen. From another computer, ssh to "
             "this Mac and type your password there (macOS 26 or later, with Remote "
-            "Login on)" + (f"; macOS then logs {user} in" if auto_login else ""),
+            f"Login on); macOS then logs {user} in",
         ),
+    )
+
+
+def auto_login_removal(user: str) -> Step:
+    """Plan ending chief's automatic login; does nothing if it has none.
+
+    Args:
+        user: Chief's account name.
+
+    Returns:
+        The step.
+    """
+    auto = f'"$(defaults read {LOGIN_WINDOW} autoLoginUser 2>/dev/null)"'
+    return Step(
+        f"stop logging {user} in at boot",
+        (
+            "sh",
+            "-c",
+            f'[ {auto} != "$0" ] || '
+            f"{{ defaults delete {LOGIN_WINDOW} autoLoginUser && "
+            f"rm -f {_KCPASSWORD}; }}",
+            user,
+        ),
+        run_as="root",
     )
 
 
@@ -255,21 +292,9 @@ def desktop_removal_steps(user: str) -> tuple[Step, ...]:
     Returns:
         The steps, in order.
     """
-    auto = f'"$(defaults read {LOGIN_WINDOW} autoLoginUser 2>/dev/null)"'
     member = f'dseditgroup -o checkmember -m "$0" {_SHARING_GROUP} >/dev/null 2>&1'
     return (
-        Step(
-            f"stop logging {user} in at boot",
-            (
-                "sh",
-                "-c",
-                f'[ {auto} != "$0" ] || '
-                f"{{ defaults delete {LOGIN_WINDOW} autoLoginUser && "
-                f"rm -f {_KCPASSWORD}; }}",
-                user,
-            ),
-            run_as="root",
-        ),
+        auto_login_removal(user),
         Step(
             f"take {user} off the screen sharing list",
             (
@@ -356,8 +381,8 @@ def _disk_unlock_steps(desktop: Desktop, user: str, owner: str) -> tuple[Step, .
     if desktop.unlocks_disk:
         return ()
     fallback = (
-        "after a reboot, unlock the disk as yourself, then open Screen Sharing to "
-        f"vnc://127.0.0.1 and log in as {user}"
+        "after a restart, unlock the disk as yourself, and log in as "
+        f"{user} in the window that opens"
     )
     return (
         Step(

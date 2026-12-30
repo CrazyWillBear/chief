@@ -25,6 +25,7 @@ from chief.install.identity import (
 )
 from chief.install.service import ServiceManager
 from chief.install.session import desktop_removal_steps
+from chief.install.window import window_removal_steps
 from chief.install.wizard_io import WizardIO
 
 
@@ -144,7 +145,14 @@ def uninstall(
     try:
         run_steps(
             (
-                *(desktop_removal_steps(service.user) if mac else ()),
+                *(
+                    (
+                        *window_removal_steps(Path.home(), os.getuid()),
+                        *desktop_removal_steps(service.user),
+                    )
+                    if mac
+                    else ()
+                ),
                 *((purge,) if purge_data and not gone else ()),
                 *removal,
                 launcher_step,

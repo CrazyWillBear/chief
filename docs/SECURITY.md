@@ -1295,18 +1295,24 @@ request from a stranger.
 **A Mac chief with a desktop makes the Mac itself weaker.** The installer says so
 before it asks to go on (`install/session.py`, `SessionPlan.weaker`):
 
-- macOS logs chief in at boot, so its desktop is open on the Mac's own screen for
-  anybody standing at it. Its login password is in `/etc/kcpassword`, scrambled but
-  not encrypted, mode 0600 and root's. On a disk that isn't encrypted, whoever takes
-  the Mac can read it.
-- On an encrypted disk, chief's password can unlock it, as the owner's can.
 - Screen Sharing is on for the whole Mac, not only for chief.
+- A relay in the owner's login passes a second port, on 127.0.0.1 only, on to Screen
+  Sharing (`install/window.py`). Any account on the Mac can connect to it, as it can to
+  Screen Sharing's own port 5900, and needs a password on either. The window that opens
+  at the owner's login goes there only while macOS itself listens on that port, so
+  another program can't collect chief's password.
+- Chief's password is in the owner's keychain, if the owner ticks "Remember password".
+- Only if the owner says yes to automatic login: chief's desktop is open on the Mac's
+  own screen after a restart, for anybody standing at it. Its login password is in
+  `/etc/kcpassword`, scrambled but not encrypted, mode 0600 and root's. On a disk that
+  isn't encrypted, whoever takes the Mac can read it. On an encrypted disk, chief's
+  password can unlock it, as the owner's can.
 - `/bin/bash` has Full Disk Access when chief uses iMessage. That is per program, not
   per account.
 
-Taking automatic login from another account is its own question, and defaults to no.
-Uninstalling undoes the automatic login, the stored password and chief's place on the
-Screen Sharing list, with or without the account. It leaves Screen Sharing and Full
+Automatic login is its own question, and defaults to no. Uninstalling undoes it, the
+stored password, the relay and chief's place on the Screen Sharing list, with or without
+the account. It leaves Screen Sharing and Full
 Disk Access on.
 
 - **Chief gets no privilege escalation. None, not deferred.** When it needs a
