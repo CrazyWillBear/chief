@@ -3,8 +3,9 @@
 A restart replaces the process mid-conversation, and the owner had no way to
 tell when chief was serving again short of poking the thread. The controller
 writes the requesting thread here in the breath before ``os.execv``; the fresh
-daemon consumes the file once its adapters are up, and posts the outcome there
-once that thread's boot resume has answered (``entrypoint.report_restart``).
+daemon consumes the file once its adapters are up and sends the outcome there
+live, then records it in the thread once that thread's boot resume is done
+(``entrypoint.report_restart``).
 
 Two rules keep the report honest, because a notice on disk is claimed by
 whatever boots next — not necessarily the restart that wrote it:

@@ -45,11 +45,11 @@ DAEMON_PROGRAMS = ("git",)
 async def report_restart(app: "App", instance_dir: Path) -> None:
     """Tell the thread that asked for the restart that chief is back.
 
-    The notice waits for that thread's boot resume, so it follows the reply to
-    the turn the restart cut short: recorded before that reply, it was refused
-    and sent live only, and lost on reload. A thread whose surface reaches a
-    non-owner never gets the notice; the owner's primary surface does instead,
-    naming the thread. Best effort: a send failure is logged, never raised.
+    The notice is sent live at once, and recorded in the thread once its boot
+    resume is done: a session refuses a record over a turn it still owes. A
+    thread whose surface reaches a non-owner never gets the notice; the owner's
+    primary surface does instead, naming the thread. Best effort: a failure is
+    logged, never raised.
 
     The resume only starts after the boot goes on, so the caller runs this as a
     task rather than awaiting it.
@@ -70,8 +70,12 @@ async def report_restart(app: "App", instance_dir: Path) -> None:
     if not owner_audience(channel, thread, owner_handles=handles):
         channel, thread = primary_target(app.config)
         text = f"{text} [asked in thread {notice.thread_key}]"
+    await app.dispatcher.send_notice(channel, thread, text)
     await app.dispatcher.after_resume(thread)
-    await app.dispatcher.keep_notice(channel, thread, text)
+    if await app.dispatcher.record_notice(channel, thread, text):
+        # Open pages re-read the history on a tick, so one that reconnected
+        # after the live send shows the notice too.
+        app.hub.tick(thread, channel)
 
 
 async def deliver_subagent_notices(app: "App", data_dir: Path) -> None:
@@ -308,7 +312,7 @@ async def amain() -> None:
     # The notices go first, so neither can follow a resumed turn that stops early.
     # A resumed turn still running is cut off by app.stop like any other; its
     # record survives, and the next boot gives up on it (one retry). A restart
-    # notice still waiting on its resume is dropped: its file was taken at boot.
+    # notice still waiting on its resume was sent live, but is never recorded.
     telling.cancel()
     dropping.cancel()
     reporting.cancel()

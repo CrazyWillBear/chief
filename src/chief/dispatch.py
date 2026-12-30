@@ -657,10 +657,21 @@ class Dispatcher:
             text: The notice's text.
 
         Returns:
-            True once recorded; False when a call or message is still unanswered.
+            True once recorded. False when a call or message is still unanswered,
+            or the write fails; both are logged, never raised.
         """
-        session = await self._manager.get_or_create(thread_key, channel)
-        return await session.record_notice(text)
+        try:
+            session = await self._manager.get_or_create(thread_key, channel)
+            recorded = await session.record_notice(text)
+        except Exception:
+            logger.exception("could not record a notice in %s", thread_key)
+            return False
+        if not recorded:
+            logger.info(
+                "%s has an unanswered call or message; the notice is not recorded",
+                thread_key,
+            )
+        return recorded
 
     async def post_notice(self, channel: str, thread_key: str, text: str) -> bool:
         """Record a notice from chief in a thread, then send it live, best effort.
@@ -672,17 +683,9 @@ class Dispatcher:
 
         Returns:
             True once recorded; a live send that fails is logged only. False when
-            the thread's session refuses (a call or message is unanswered) or the
-            record fails.
+            it was not recorded (see ``record_notice``), and so not sent.
         """
-        try:
-            if not await self.record_notice(channel, thread_key, text):
-                logger.info(
-                    "%s has an unanswered call or message; the notice waits", thread_key
-                )
-                return False
-        except Exception:
-            logger.exception("could not record a notice in %s", thread_key)
+        if not await self.record_notice(channel, thread_key, text):
             return False
         await self.send_notice(channel, thread_key, text)
         return True
