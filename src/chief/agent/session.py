@@ -56,6 +56,7 @@ from chief.persistence.store import MessageStore
 from chief.provider.base import Provider, ToolCall, Usage, for_model
 from chief.provider.images import HOOK_KEY, INJECTED_KEY, TASKS_KEY
 from chief.provider.markers import unstreamed
+from chief.skills import LOAD_SKILL
 from chief.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
@@ -867,11 +868,16 @@ class Session:
             soul_reader=self._read_soul,
             instructions_reader=self._read_instructions,
             session_instructions_reader=self._read_session_instructions,
-            skills_reader=self._read_skills,
+            skills_reader=self._offered_skills,
             turn=turn,
             timeout=self._hooks_timeout_seconds,
             logger=logger,
         )
+
+    def _offered_skills(self) -> str:
+        """List the skills, unless this chat can't load one."""
+        offered = any(spec.name == LOAD_SKILL for spec in self._tools.specs())
+        return self._read_skills() if offered else ""
 
     def _base_system(self) -> str:
         """Add what is true of this thread alone to the base prompt."""

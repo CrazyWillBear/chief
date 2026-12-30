@@ -21,6 +21,7 @@ from chief.config.schema import FULL, TEXTING, ToolProfile
 from chief.gate_rules import EXA_SERVER
 from chief.persistence.session_files import LOCKED_TOOLS, SessionFiles
 from chief.recipients import REPLY
+from chief.skills import LOAD_SKILL
 from chief.tools.registry import matches
 
 # The squad tools' names. They live here, not in squads, because agent cannot
@@ -48,13 +49,13 @@ _STEERS = {
     FINISH: "squad reports",
     SQUAD_TASK: "squad reports",
     GROUP_CHAT: "group chats",
-    "load_skill": "reading your skills",
+    LOAD_SKILL: "reading your skills",
 }
 STEERS_OTHER = "running actions on this machine or in your chats"
 
 _BASIC = (
     _EXA,
-    "load_skill",
+    LOAD_SKILL,
     "text_owner",
     "withdraw_approval",
     *sorted(REPORTING_TOOLS),

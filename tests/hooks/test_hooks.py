@@ -46,6 +46,7 @@ from chief.provider.base import SECTION_TAGS, ToolCall, for_model
 from chief.screen import SCREEN_WITHHELD
 from chief.tools import ToolRegistry
 from tests.agent.test_loop import echo_registry
+from tests.agent.test_session import skill_registry
 from tests.fakes import FakeProvider, text_turn, tool_turn
 
 
@@ -847,6 +848,7 @@ async def test_context_hooks_run_only_in_the_owners_own_chat(
         provider,
         store,
         hooks,
+        tools=skill_registry(),
         skills_reader=lambda: "- a: b",
         audience=partial(owner_audience, owner_handles=("+15550009999",)),
     )

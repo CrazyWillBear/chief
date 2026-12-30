@@ -50,6 +50,20 @@ def refusal(provider: FakeProvider, name: str) -> None:
     assert results[-1]["content"] == f"error: tool '{name}' is not available here"
 
 
+async def test_a_stranger_chat_is_offered_the_texting_list_and_no_skills(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    home = enter_home()
+    skill = home / "skills/probe/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(f"---\nname: {PROBE}\ndescription: d\n---\nbody\n")
+    provider = FakeProvider([text_turn("hi")])
+    async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        await stranger_turn(app, expect="hi")
+    assert {spec.name for spec in provider.tool_specs[0]} == {"reply", "send_msg"}
+    assert "<skills>" not in provider.calls[0][0]["content"]
+
+
 async def test_a_stranger_chat_cannot_read_a_file_outside_its_folder(
     tmp_path: Path, sock_path: Path
 ) -> None:
