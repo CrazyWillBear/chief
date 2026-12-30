@@ -24,7 +24,7 @@ from chief.hooks import (
 from chief.hooks.context import NO_SQUADS, SessionFacts, SquadFacts, SquadSeat
 from chief.hooks.pretool import Turn, run_pre_tool
 from chief.persistence.db import make_session_factory
-from chief.persistence.session_files import SessionFiles, session_dir
+from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
 from chief.persistence.store import MessageStore
 from chief.pkg import PackageLibrary
 from chief.provider.base import ToolCall
@@ -51,7 +51,7 @@ hooks = load()
 
 def chats(files: SessionFiles) -> SessionFacts:
     """The chats as core shows them, on real files."""
-    return SessionFacts(files.auto, files.set_auto, files.with_auto)
+    return SessionFacts(files.auto, files.set_auto, files.with_auto, files.unusable)
 
 
 def modes_at(tmp_path: Path, files: SessionFiles | None = None) -> Any:
@@ -802,6 +802,24 @@ async def test_a_pin_that_cannot_be_copied_is_off_until_a_later_boot(
     # Fixed by hand: the next boot copies the pin.
     session_dir("web:a", root).unlink()
     session_dir("web:a", root).mkdir()
+    wire(tmp_path, [])
+    assert modes_at(tmp_path).pin("web:a") is True
+
+
+async def test_a_pin_for_a_chat_with_a_broken_file_waits_for_the_fix(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "sessions"
+    folder = session_dir("web:a", root)
+    folder.mkdir(parents=True)
+    (folder / SETTINGS_FILE).write_text("model: [\n")
+    old_modes(tmp_path, {"web:a": True})
+    files = SessionFiles(root)
+    wire(tmp_path, [], files=files)
+    assert modes_at(tmp_path, files).pin("web:a") is False
+    problem = files.take_problem("web:a")
+    assert problem is not None and "could not be saved" in problem
+    (folder / SETTINGS_FILE).write_text("")
     wire(tmp_path, [])
     assert modes_at(tmp_path).pin("web:a") is True
 

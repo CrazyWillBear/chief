@@ -43,6 +43,17 @@ ONCE_WEB_NOTE = "This can only be allowed once at a time."
 TAPBACK_NOTE = "❤️ is “always”: only in the chat that asked"
 # Said on a card a subagent asked for: "always" then saves to its parent chat.
 SUBAGENT_WHERE = " from a subagent of this chat"
+
+
+# Said on every call of a chat whose settings file cannot be used.
+def unusable_text(reason: str) -> str:
+    """Say why every call in the chat asks until its settings are fixed."""
+    return (
+        f"This chat's settings can't be used ({reason}), "
+        "so every call asks until they are fixed."
+    )
+
+
 # Said when "always" could not save its rule: the call ran, but only this once.
 RULE_UNSAVED = (
     "The rule was not saved, so this allowed the call once only. Tell the owner.\n"

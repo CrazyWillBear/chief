@@ -36,7 +36,12 @@ from chief.gate_cards import (
     Settle,
 )
 from chief.gate_policy import ASK_HERE, SHELL_PREFIX, Decision, GatePolicy
-from chief.gate_text import announce_text, hook_denied, never_denied
+from chief.gate_text import (
+    announce_text,
+    hook_denied,
+    never_denied,
+    unusable_text,
+)
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.hooks.scope import ScopeReader
@@ -193,6 +198,10 @@ class GatedTools:
             return await self._cards.raise_card(
                 Carded(call, rule=wipe.rule, reason=wipe.reason)
             )
+        if reason := self._blocked_here():
+            return await self._cards.raise_card(
+                Carded(call, rule=ASK_HERE, reason=unusable_text(reason))
+            )
         scope = await self._scope_value(call)
         rule = self._policy.rule_for(call, scope)
         # An "ask" rule for this chat cards the call even when the lists approve it.
@@ -236,6 +245,12 @@ class GatedTools:
         if denied:
             return hook_denied(call.name, package, ruling.reason)
         return await self._run(call, judged=judged)
+
+    def _blocked_here(self) -> str | None:
+        """Why every call in this chat asks, when its settings cannot be used."""
+        if self._here is None:
+            return None
+        return self._here.blocked(self._context.thread_key)
 
     def _here_rules(self, which: RuleList) -> frozenset[str]:
         """This chat's ``allow`` or ``ask`` rules; none without a session store."""

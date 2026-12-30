@@ -4,7 +4,7 @@ styleguide: file-length — one cohesive per-thread file store.
 
 ``Settings.yaml`` holds the thread's settings, cached until the file's mtime or
 size changes, so a write never reverts a hand edit; one over
-``SETTINGS_MAX_CHARS`` is ignored whole.
+``SETTINGS_MAX_CHARS`` cannot be used (see below).
 ``Instructions.md`` holds the session's own instructions and is read fresh on
 every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``.
 
@@ -19,10 +19,14 @@ switch) and ``tools`` (which tools the chat is offered; see
 ``chief.agent.tool_sets``). The thread key is
 percent-encoded into the directory name so no key can name a path outside the
 root; capitals are escaped as well so keys that differ only by case stay
-distinct on a case-insensitive disk. A bad file never breaks a thread: it is
-ignored or cut, and the owner is told once (``take_problem``). A symlinked thread
-folder is never followed either: its files are ignored the same way, and removal
-and the orphan sweep unlink the link rather than delete through it.
+distinct on a case-insensitive disk. A settings file that cannot be used (YAML
+that does not parse, over the cap, not a mapping, unreadable, or in a symlinked
+folder, which is never followed) makes every call in its chat ask the owner,
+turns auto mode off, and refuses writes until it is fixed. A bad single key is
+kept as written and reported; ``_EFFECT`` says what it does. A write of any key
+keeps the rest of the file as it is. The owner is told once (``take_problem``).
+Removal and the orphan sweep unlink a symlinked folder rather than delete
+through it.
 """
 
 import logging
@@ -31,7 +35,7 @@ import shutil
 import urllib.parse
 from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import Final, Literal, TypeGuard
+from typing import Final, Literal, NamedTuple, TypeGuard
 
 import yaml
 
@@ -45,9 +49,9 @@ SETTINGS_FILE = "Settings.yaml"
 INSTRUCTIONS_FILE = "Instructions.md"
 # The most of a session's Instructions.md that reaches the prompt.
 SESSION_INSTRUCTIONS_MAX_CHARS = 8000
-# A longer Settings.yaml is ignored whole: YAML cut short is not YAML.
+# A longer Settings.yaml cannot be used: YAML cut short is not YAML.
 SETTINGS_MAX_CHARS = 8000
-# _invalid says what each may hold; _load ignores any other value.
+# _invalid says what each may hold; _load reports any other value.
 KNOWN_KEYS = frozenset(
     {"model", "effort", "mcp", "pinned", "allow", "ask", "auto", "tools"}
 )
@@ -65,12 +69,29 @@ OWN_WRITER_KEYS = frozenset({*RULE_LISTS, "auto", "tools"})
 # The holder of a tool the owner switched off in the settings panel; no session
 # may give it back, and no session may be named this (see session action=tools).
 OWNER_HOLDER = "owner"
-_LOCKED_NOTE = "'tools' is locked to reporting tools until the file is fixed"
-# A line that starts a tools block; checked on the raw text, which may not parse.
-_TOOLS_LINE = re.compile(r"^tools:", re.MULTILINE)
+# What a bad known key does, said to the owner; any other is ignored.
+_EFFECT: Final = {
+    "ask": "every call in this chat asks until it is fixed",
+    "auto": "auto mode is off for this chat until it is fixed",
+    "tools": "locked to reporting tools until the file is fixed",
+}
+# Said with a file that cannot be used: its chat's calls ask, nothing is saved.
+_UNUSABLE_EFFECT = (
+    "every call in this chat asks the owner, auto mode is off, "
+    "and nothing is saved until the file is fixed"
+)
 
 # A file's (mtime_ns, size), or None when it is absent.
 _Stamp = tuple[int, int] | None
+
+
+class _Loaded(NamedTuple):
+    """A thread's settings as its file read: the keys, and why it cannot be used."""
+
+    settings: dict[str, object]
+    # Why the whole file cannot be used, or None; see the module docstring.
+    unusable: str | None = None
+
 
 # A percent escape (always upper-case hex) or a bare ASCII capital.
 _ESCAPE_OR_CAPITAL = re.compile(r"%[0-9A-F]{2}|[A-Z]")
@@ -152,7 +173,7 @@ class SessionFiles:
         """
         self._root = root
         # Each thread's settings and the file's (mtime, size) when they were read.
-        self._cache: dict[str, tuple[_Stamp, dict[str, object]]] = {}
+        self._cache: dict[str, tuple[_Stamp, _Loaded]] = {}
         # Pending owner notices, one string per thread; several are joined.
         self._problems: dict[str, str] = {}
         # Threads whose Instructions.md notice is out until the file reads clean.
@@ -171,9 +192,37 @@ class SessionFiles:
         return self._settings(thread_key).get("pinned") is True
 
     def auto(self, thread_key: str) -> bool | None:
-        """Return the chat's auto-mode setting, or None to follow the global one."""
-        value = self._settings(thread_key).get("auto")
-        return value if isinstance(value, bool) else None
+        """Return the chat's auto-mode setting, or None to follow the global one.
+
+        Off when the chat's file cannot be used, or its setting is bad.
+        """
+        loaded = self._loaded(thread_key)
+        if loaded.unusable is not None:
+            return False
+        if "auto" not in loaded.settings:
+            return None
+        return loaded.settings["auto"] is True
+
+    def unusable(self, thread_key: str) -> str | None:
+        """Return why the chat's settings file cannot be used, or None.
+
+        Args:
+            thread_key: The chat.
+        """
+        return self._loaded(thread_key).unusable
+
+    def blocked(self, thread_key: str) -> str | None:
+        """Return why every call in the chat asks the owner, or None.
+
+        That is a file that cannot be used, or an ``ask`` list that is bad.
+
+        Args:
+            thread_key: The chat.
+        """
+        loaded = self._loaded(thread_key)
+        if loaded.unusable is not None:
+            return loaded.unusable
+        return _invalid("ask", loaded.settings.get("ask", []))
 
     def set_auto(self, thread_key: str, value: bool | None) -> None:
         """Set the chat's auto-mode setting (None clears it) and persist it.
@@ -210,14 +259,14 @@ class SessionFiles:
     ) -> tuple[str, ...]:
         """Return one of the thread's MCP glob lists, or () when unset."""
         block = self._settings(thread_key).get("mcp")
-        if not isinstance(block, dict):
+        if not isinstance(block, dict) or not _valid_mcp(block):
             return ()
         return tuple(block.get(which, ()))
 
     def rules(self, thread_key: str, which: RuleList) -> tuple[str, ...]:
         """Return one of the chat's gate rule lists, or () when unset."""
         value = self._settings(thread_key).get(which)
-        return tuple(value) if isinstance(value, list) else ()
+        return tuple(value) if _valid_rules(value) else ()
 
     def add_rule(self, thread_key: str, which: RuleList, rule: str) -> None:
         """Add a rule to one of the chat's gate lists and persist it; once only.
@@ -265,9 +314,10 @@ class SessionFiles:
         Args:
             thread_key: The chat.
         """
-        value = self._settings(thread_key).get("tools")
-        if value is None:
+        settings = self._settings(thread_key)
+        if "tools" not in settings:
             return None
+        value = settings["tools"]
         return value if _valid_tools(value) else LOCKED_TOOLS
 
     def set_tools_off(self, thread_key: str, off: Mapping[str, str]) -> None:
@@ -313,9 +363,10 @@ class SessionFiles:
         """Write one key of the thread's file; see ``set``."""
         folder = session_dir(thread_key, self._root)
         path = folder / SETTINGS_FILE
-        settings = dict(self._settings(thread_key))
-        if folder.is_symlink() or path.is_symlink():
-            raise OSError(f"{path} is behind a symlink; not written")
+        loaded = self._loaded(thread_key)
+        if loaded.unusable is not None:
+            raise OSError(f"{path}: {loaded.unusable}; not saved, fix the file first")
+        settings = dict(loaded.settings)
         if value is None:
             settings.pop(key, None)
         else:
@@ -323,11 +374,11 @@ class SessionFiles:
         if settings or path.exists():
             text = yaml.safe_dump(settings, sort_keys=True)
             if len(text) > SETTINGS_MAX_CHARS:
-                # _load would ignore this file whole, dropping every setting in it.
+                # _load would refuse this file, cutting every setting in it.
                 raise OSError(f"{path} would be over {SETTINGS_MAX_CHARS} chars")
             # A link planted after the check is replaced, its target untouched.
             write_private(path, text.encode(), 0o600, follow_link=False)
-        self._cache[thread_key] = (_stamp(path), settings)
+        self._cache[thread_key] = (_stamp(path), _Loaded(settings))
 
     def take_problem(self, thread_key: str) -> str | None:
         """Return the thread's pending file problems once, then None."""
@@ -447,7 +498,11 @@ class SessionFiles:
         return value if isinstance(value, str) else None
 
     def _settings(self, thread_key: str) -> dict[str, object]:
-        """Return the cached settings, reloaded when the file changed on disk."""
+        """Return the thread's keys as its file last read; see ``_loaded``."""
+        return self._loaded(thread_key).settings
+
+    def _loaded(self, thread_key: str) -> _Loaded:
+        """Return the cached reading, reloaded when the file changed on disk."""
         folder = session_dir(thread_key, self._root)
         # A linked folder is not followed, so its own (link) stamp is the one kept.
         stamp = _stamp(folder if folder.is_symlink() else folder / SETTINGS_FILE)
@@ -457,76 +512,50 @@ class SessionFiles:
             self._cache[thread_key] = cached
         return cached[1]
 
-    def _load(self, thread_key: str) -> dict[str, object]:
+    def _load(self, thread_key: str) -> _Loaded:
         folder = session_dir(thread_key, self._root)
         path = folder / SETTINGS_FILE
         if folder.is_symlink():
-            self._add_problem(
-                thread_key, f"{folder}: {_LINKED} — ignored, defaults apply"
-            )
-            return {}
+            return self._unusable(thread_key, folder, _LINKED)
         try:
             data = read_no_link(path).decode("utf-8")
         except FileNotFoundError:
-            return {}
+            return _Loaded({})
         except (OSError, UnicodeDecodeError) as error:
-            # Unknown whether it holds a tools block, so the limit holds.
-            return self._unusable(thread_key, path, [_unreadable(error)], True)
-        holds_tools = _TOOLS_LINE.search(data) is not None
+            return self._unusable(thread_key, path, _unreadable(error))
         if len(data) > SETTINGS_MAX_CHARS:
             cap = f"over the {SETTINGS_MAX_CHARS}-char cap"
-            return self._unusable(thread_key, path, [cap], holds_tools)
+            return self._unusable(thread_key, path, cap)
         try:
             raw = yaml.safe_load(data)
         except yaml.YAMLError:
-            return self._unusable(thread_key, path, ["not valid YAML"], holds_tools)
+            return self._unusable(thread_key, path, "not valid YAML")
         if raw is not None and not isinstance(raw, dict):
-            return self._unusable(thread_key, path, ["not a mapping"], holds_tools)
+            return self._unusable(thread_key, path, "not a mapping")
         reasons: list[str] = []
         loaded: dict[str, object] = {}
         for key, value in (raw or {}).items():
             if key == "tools":
                 value = _tools_names(value)
+            elif key in RULE_LISTS:
+                value = _rule_texts(value)
             if key not in KNOWN_KEYS:
-                reasons.append(f"unknown key {key!r}")
-            elif reason := _invalid(key, value):
-                reasons.append(reason)
-                if key == "tools":
-                    # Kept, so a write of another key does not clear the lock.
-                    loaded[key] = value
-            else:
-                loaded[key] = value
+                reasons.append(f"unknown key {key!r} — ignored")
+                continue
+            # Kept even when bad, so a write of another key does not drop it.
+            loaded[key] = value
+            if reason := _invalid(key, value):
+                reasons.append(
+                    f"{reason} — {_EFFECT.get(key, 'ignored, defaults apply')}"
+                )
         if reasons:
-            self._add_problem(
-                thread_key, f"{path}: {'; '.join(reasons)} — ignored, defaults apply"
-            )
-        return loaded
+            self._add_problem(thread_key, f"{path}: {'; '.join(reasons)}")
+        return _Loaded(loaded)
 
-    def _unusable(
-        self, thread_key: str, path: Path, reasons: list[str], holds_tools: bool
-    ) -> dict[str, object]:
-        """Ignore a whole settings file, locking tools when it may hold a block.
-
-        Args:
-            thread_key: The chat.
-            path: The settings file.
-            reasons: Why the file cannot be used.
-            holds_tools: Whether the raw text has a ``tools:`` line, or the file
-                could not be read to tell.
-
-        Returns:
-            The settings to use: none, or only the tools lock.
-        """
-        if not holds_tools:
-            self._add_problem(
-                thread_key, f"{path}: {'; '.join(reasons)} — ignored, defaults apply"
-            )
-            return {}
-        self._add_problem(
-            thread_key,
-            f"{path}: {'; '.join([*reasons, _LOCKED_NOTE])} — other settings ignored",
-        )
-        return {"tools": LOCKED_TOOLS}
+    def _unusable(self, thread_key: str, where: Path, reason: str) -> _Loaded:
+        """Say a settings file cannot be used; its calls ask until it is fixed."""
+        self._add_problem(thread_key, f"{where}: {reason} — {_UNUSABLE_EFFECT}")
+        return _Loaded({}, reason)
 
 
 def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]:
@@ -588,11 +617,10 @@ def _invalid(key: str, value: object) -> str | None:
         return None if _valid_mcp(value) else _MCP_REASON
     if key in ("pinned", "auto"):
         return None if isinstance(value, bool) else f"{key!r} must be true or false"
-    if key in ("allow", "ask"):
-        valid = isinstance(value, list) and all(
-            isinstance(rule, str) and rule for rule in value
+    if key in RULE_LISTS:
+        return (
+            None if _valid_rules(value) else f"{key!r} must be a list of rule strings"
         )
-        return None if valid else f"{key!r} must be a list of rule strings"
     if isinstance(value, str) and value:
         return None
     return f"{key!r} must be a non-empty string"
@@ -609,6 +637,28 @@ def _tools_names(value: object) -> object:
         (_BOOL_KEY_NAMES[key] if isinstance(key, bool) else key): item
         for key, item in value.items()
     }
+
+
+def _rule_texts(value: object) -> object:
+    """Read a hand-typed ``- shell: git push`` item, a one-key mapping, as its rule."""
+    if not isinstance(value, list):
+        return value
+    return [
+        f"{key}: {text}"
+        if isinstance(item, dict)
+        and len(item) == 1
+        and isinstance(key := next(iter(item)), str)
+        and isinstance(text := item[key], str)
+        else item
+        for item in value
+    ]
+
+
+def _valid_rules(value: object) -> TypeGuard[list[str]]:
+    """Whether ``value`` is a list of non-empty rule strings."""
+    return isinstance(value, list) and all(
+        isinstance(rule, str) and rule for rule in value
+    )
 
 
 def _valid_tools(value: object) -> TypeGuard[dict[str, object]]:

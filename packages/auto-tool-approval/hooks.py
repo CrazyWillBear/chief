@@ -169,7 +169,9 @@ class Modes:
         pending = sorted(self.sessions.keys() - self.moved)
         for thread_key in pending:
             try:
-                if self._chats.auto(thread_key) is None:
+                # An unusable file reads as off, so its write is tried anyway.
+                unusable = self._chats.unusable(thread_key) is not None
+                if unusable or self._chats.auto(thread_key) is None:
                     self._chats.set_auto(thread_key, self.sessions[thread_key])
             except OSError:
                 continue

@@ -14,7 +14,12 @@ from chief.config import AlwaysScope
 from chief.gate_cards import RuleNotSaved
 from chief.gate_outcomes import Outcome
 from chief.hooks.pretool import Verdict
-from chief.persistence.session_files import SETTINGS_MAX_CHARS, SessionFiles
+from chief.persistence.session_files import (
+    SETTINGS_FILE,
+    SETTINGS_MAX_CHARS,
+    SessionFiles,
+    session_dir,
+)
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
 from tests.test_gate import CONTEXT, _Net, fixed_decider, make_gated
@@ -261,3 +266,50 @@ async def test_a_shell_ask_rule_cards_a_command_that_cannot_be_read(
     assert len(net.questions) == 1
     assert "can't be read" in net.questions[0]
     assert "this chat asks for shell" in net.questions[0].lower()
+
+
+def _chat_file(tmp_path: Path, text: str) -> SessionFiles:
+    """A chat whose Settings.yaml holds ``text``, as the owner left it."""
+    root = tmp_path / "sessions"
+    folder = session_dir(CONTEXT.thread_key, root)
+    folder.mkdir(parents=True)
+    (folder / SETTINGS_FILE).write_text(text)
+    return SessionFiles(root)
+
+
+async def test_a_chat_whose_settings_cannot_be_read_cards_every_call(
+    tmp_path: Path,
+) -> None:
+    here = _chat_file(tmp_path, "model: [\n")
+    gated, questions = make_gated(
+        tmp_path, Approval.ONCE, approved={"echo"}, here=here, settled=[]
+    )
+    await gated.dispatch(_echo())
+    assert len(questions) == 1
+    assert "so every call asks until they are fixed" in questions[0]
+
+
+async def test_always_on_a_card_for_an_unreadable_chat_saves_nothing(
+    tmp_path: Path,
+) -> None:
+    here = _chat_file(tmp_path, "model: [\n")
+    gated, questions = make_gated(
+        tmp_path, Approval.HERE, approved={"echo"}, here=here, settled=[]
+    )
+    await gated.dispatch(_echo())
+    await gated.dispatch(_echo())
+    assert len(questions) == 2
+    path = session_dir(CONTEXT.thread_key, tmp_path / "sessions") / SETTINGS_FILE
+    assert path.read_text() == "model: [\n"
+
+
+async def test_a_bad_ask_list_cards_every_call_even_an_approved_one(
+    tmp_path: Path,
+) -> None:
+    here = _chat_file(tmp_path, "ask: shell\n")
+    gated, questions = make_gated(
+        tmp_path, Approval.ONCE, approved={"echo"}, here=here, settled=[]
+    )
+    await gated.dispatch(_echo())
+    assert len(questions) == 1
+    assert "'ask' must be a list of rule strings" in questions[0]
