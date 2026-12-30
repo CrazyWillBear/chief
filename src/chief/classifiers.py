@@ -222,9 +222,8 @@ class Classifier:
             ``jev`` if there is a TypeSafe key, else the backup alone.
         """
         backup = backup or self._models.backup(definition.name) or self._default_model()
-        first = self._models.first(definition)
-        if first is None:
-            first = backup if self.typesafe is None else JEV
+        keyed = self.typesafe is not None
+        first = self._models.first(definition, keyed=keyed) or backup
         return (first,) if first == backup else (first, backup)
 
     async def first_answer[T](

@@ -166,6 +166,11 @@ Notes on specific keys:
   3. `models.classifier`
   4. `jev` if there is a TypeSafe key, else the backup
 
+  Without a TypeSafe key, and while neither `models.classifier` nor
+  `models.classifier_backup` is set, the older roles below still beat the file's
+  `model:`, as they always did: `models.approval` for `tool-approval`, and
+  `models.screen_fallback`, else `models.default_classifier`, for `injection-screen`.
+
   When that model errors, stalls past 40% of `hooks.timeout_seconds` (`jev`:
   `typesafe.timeout_s` if that is shorter) or gives no usable answer, the backup is
   asked. The backup is, in order:

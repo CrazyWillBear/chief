@@ -166,7 +166,7 @@ def _jev_without_a_key(config: Config) -> str | None:
     dead = [
         f"`{d.name}`"
         for d in definitions
-        if models.first(d) in (None, JEV) and models.backup(d.name) == JEV
+        if models.first(d, keyed=False) in (None, JEV) and models.backup(d.name) == JEV
     ]
     if dead:
         text += (
