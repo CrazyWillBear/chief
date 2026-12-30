@@ -357,6 +357,10 @@ A package can also add owner slash commands: `@hooks.command("name")` on an
 package) is refused and logged, never replaced. Commands only ever reach the
 owner — strangers never get past the dispatcher.
 
+A package can also offer a tool list a chat may be given (CONFIG.md, "Tool lists"):
+`hooks.tool_list("name", allow=("tool", "server:name"), deny=())`. A built-in or
+configured list of the same name wins.
+
 `HookContext` gives a package `provider`, `models`, `config` (**sliced to just
 that package's `config_keys`**), `data_dir` (`data/hooks/<name>/`), `logger`,
 `budget`, `classifier`, and `squads`. Deliberately **no** sessions, gate, or restart.

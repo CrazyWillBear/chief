@@ -144,7 +144,6 @@ async def _build_agent_core(
         return [mail_message(row) for row in rows]
 
     files = SessionFiles()
-    tool_sets = ToolSets(files, config.tool_profiles, gate.policy.rules.mcp_servers)
     hooks, classifier, screen = build_hooks(
         config,
         provider,
@@ -158,6 +157,12 @@ async def _build_agent_core(
             with_auto=files.with_auto,
             unusable=files.unusable,
         ),
+    )
+    tool_sets = ToolSets(
+        files,
+        config.tool_profiles,
+        gate.policy.rules.mcp_servers,
+        hooks.tool_lists,
     )
 
     audience = partial(owner_audience, owner_handles=config.imessage_owner_handles)

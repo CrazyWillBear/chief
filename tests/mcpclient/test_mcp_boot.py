@@ -40,6 +40,8 @@ HOOK_MODULE = (
     "    @hooks.post_tool\n"
     "    async def screen(call, result):\n"
     "        return Annotate(f'screened {call.name}')\n"
+    "\n"
+    "    hooks.tool_list('adding', allow=('mcp_testsrv_add',))\n"
 )
 
 
@@ -130,6 +132,29 @@ async def test_booted_app_registers_a_manifest_declared_servers_tools(
             "mcp_testsrv_env_var",
             "mcp_testsrv_cwd",
         } <= offered
+    finally:
+        await shutdown(app, streams)
+
+
+async def test_a_chat_may_take_a_tool_list_a_package_registers(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = write_server(tmp_path)
+    config = make_config(
+        tmp_path,
+        sock_path,
+        packages_dir=install_mcp_package(tmp_path, command, monkeypatch),
+        mcp_servers={"testsrv": {"command": list(command)}},
+    )
+    provider = FakeProvider([text_turn("ok")])
+    app, streams = await boot(config, provider)
+    try:
+        settings = session_dir("cli:t1") / SETTINGS_FILE
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("tools: {set: adding}\n")
+        send_frame(streams, "hi")
+        await read_finals(streams, 1)
+        assert offered(provider, 0) == {"group_chat", "send_msg", "mcp_testsrv_add"}
     finally:
         await shutdown(app, streams)
 

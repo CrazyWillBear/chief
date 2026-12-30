@@ -222,6 +222,13 @@ async def test_create_copies_the_makers_tool_list(
     }
 
 
+async def test_create_copies_each_of_the_makers_tool_lists(store: MessageStore) -> None:
+    registry, manager = make_registry(store)
+    write_settings("cli:self", "tools: {set: [basic, file-ops]}\n")
+    await registry.dispatch(call("create", thread_key="cli:new"), context=CTX)
+    assert manager.files.tools("cli:new") == {"set": ["basic", "file-ops"]}
+
+
 OWNER = "+15550001"
 SHARED = ToolContext(thread_key="+15559999", channel="imessage")
 

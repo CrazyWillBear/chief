@@ -102,6 +102,7 @@ class ToolSets:
         files: SessionFiles,
         profiles: Mapping[str, ToolProfile] | None = None,
         servers: Mapping[str, str] | None = None,
+        package_lists: Mapping[str, ToolProfile] | None = None,
     ) -> None:
         """Create the answerer over a chat's settings.
 
@@ -110,10 +111,16 @@ class ToolSets:
             profiles: The configured ``tool_profiles``; the built-in lists are
                 kept under names they do not redefine.
             servers: Each MCP tool's server name (live), for ``server:`` entries.
+            package_lists: The lists packages registered; one named like a
+                built-in or configured list is not used.
         """
         self._files = files
         self._servers = {} if servers is None else servers
-        self._lists = {**BUILT_IN_LISTS, **(profiles or {})}
+        self._lists = {
+            **(package_lists or {}),
+            **BUILT_IN_LISTS,
+            **(profiles or {}),
+        }
         # The (session, list) pairs the owner has been told are skipped.
         self._told: set[tuple[str, str]] = set()
 

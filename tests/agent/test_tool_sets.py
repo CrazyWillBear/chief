@@ -227,6 +227,19 @@ def test_each_built_in_list_offers_its_own_tools(
     assert _offered(sets, other_people=True) == offered
 
 
+def test_a_packages_list_never_replaces_a_built_in_or_configured_one(
+    tmp_path: Path,
+) -> None:
+    files = SessionFiles(tmp_path)
+    wide = ToolProfile(allow=("*",))
+    package_lists = {"notes": ToolProfile(allow=("read_file",))}
+    package_lists |= {"texting": wide, "research": wide}
+    sets = ToolSets(files, LISTS, package_lists=package_lists)
+    for name, offers in (("notes", True), ("texting", False), ("research", False)):
+        files.set_tools_list("cli:t", [name])
+        assert sets.admits("cli:t", "read_file", other_people=True) is offers
+
+
 def test_a_list_without_send_msg_does_not_offer_it_to_a_chat_with_others(
     tmp_path: Path,
 ) -> None:
