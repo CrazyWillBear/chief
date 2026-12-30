@@ -73,6 +73,15 @@ def test_frames_held_during_a_load_replay_only_past_what_history_shows() -> None
     assert call(f"firstUnstored({frames}, [{owner}, {tool}], 0)") == 2
 
 
+def test_a_text_history_already_shows_is_not_replayed() -> None:
+    frames = (
+        '[{type: "text", call_id: "t1", text: "on it"}, {type: "delta", text: "new"}]'
+    )
+    shown = '{role: "chief", text: "on it", call_id: "t1"}'
+    assert call(f"firstUnstored({frames}, [], 0)") == 0
+    assert call(f"firstUnstored({frames}, [{shown}], 0)") == 1
+
+
 def test_a_repeated_message_is_not_mistaken_for_the_one_before_it() -> None:
     frames = '[{type: "inbound", text: "continue"}]'
     said = '{role: "owner", text: "continue"}'

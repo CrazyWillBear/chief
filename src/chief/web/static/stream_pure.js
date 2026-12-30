@@ -50,10 +50,11 @@ function firstUnstored(frames, rows, shown){
   let fresh = rows.filter((r) => r.role === "owner").length - shown;
   const last = (role) => rows.filter((r) => r.role === role).at(-1)?.text;
   const owner = last("owner"), chief = last("chief");
-  const calls = new Set(rows.filter((r) => r.role === "tool").map((r) => r.call_id));
+  /* a tool step, or a text the owner got, that history has under its call id */
+  const calls = new Set(rows.filter((r) => r.call_id).map((r) => r.call_id));
   const isNew = new Set(frames.filter((f) => f.type === "inbound" && fresh-- > 0));
   return 1 + frames.findLastIndex((f) =>
     (isNew.has(f) && owner != null && squash(f.text) === squash(owner)) ||
     (f.type === "final" && chief != null && squash(f.text) === squash(chief)) ||
-    (f.type === "tool" && !!f.call_id && calls.has(f.call_id)));
+    ((f.type === "tool" || f.type === "text") && !!f.call_id && calls.has(f.call_id)));
 }
