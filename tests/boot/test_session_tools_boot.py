@@ -54,17 +54,13 @@ async def test_a_leader_takes_a_tool_from_its_member_until_it_is_given_back(
             text_turn("gave it back"),
         ],
     )
-    # Each change to the member's tools starts a member turn telling it so,
-    # so the member's script has one turn for each of those notes.
     provider.route(
         "MEMBER",
         [
             text_turn("hello"),
-            text_turn("noted the take"),
             spawn("SUB-TASK", wait=True),
             tool_turn("shell", {"command": "echo hi"}, "m1"),
             text_turn("done"),
-            text_turn("noted the give back"),
             text_turn("again"),
         ],
     )
@@ -89,12 +85,16 @@ async def test_a_leader_takes_a_tool_from_its_member_until_it_is_given_back(
         await ticks.wait(MEMBER)
         assert "shell" in names(provider.tool_specs[-1])
 
+        # The note leaves no turn for the member: only the leader's two calls.
+        before = len(provider.calls)
         await app.dispatcher.handle(turn(LEADER, "LEADER take shell"))
         await ticks.wait(LEADER, 2)
-        await ticks.wait(MEMBER, 2)  # the note that its tools changed
+        assert len(provider.calls) == before + 2
+
         mark = len(provider.tool_specs)
         await app.dispatcher.handle(turn(MEMBER, "MEMBER second"))
-        await ticks.wait(MEMBER, 3)
+        await ticks.wait(MEMBER, 2)
+        assert any("took shell" in str(m) for m in provider.calls[mark])
         during = provider.tool_specs[mark:]
         assert len(during) >= 4  # the member, its subagent and the member again
         assert all("shell" not in names(specs) for specs in during)
@@ -106,11 +106,12 @@ async def test_a_leader_takes_a_tool_from_its_member_until_it_is_given_back(
         ]
         assert any("'shell' is not available here" in r for r in results)
 
+        before = len(provider.calls)
         await app.dispatcher.handle(turn(LEADER, "LEADER give shell back"))
         await ticks.wait(LEADER, 3)
-        await ticks.wait(MEMBER, 4)  # the note that its tools changed back
+        assert len(provider.calls) == before + 2
         await app.dispatcher.handle(turn(MEMBER, "MEMBER third"))
-        await ticks.wait(MEMBER, 5)
+        await ticks.wait(MEMBER, 3)
         assert "shell" in names(provider.tool_specs[-1])
     finally:
         await shutdown(app, streams)

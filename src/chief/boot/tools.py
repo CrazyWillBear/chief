@@ -36,12 +36,12 @@ from chief.hooks.pretool import SessionMadeHook
 from chief.install.update_tool import register_update_tool
 from chief.monitors.service import MonitorService
 from chief.monitors.tools import register_monitor_tools
+from chief.peers.envelope import PeerMessage, new_id
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
 from chief.restart.notice import RestartNotice
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
-from chief.squads.notices import send_notice
 from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolRegistry
@@ -112,10 +112,13 @@ def network_rules(config: Config) -> NetworkRules:
 
 
 async def _tell_tools_changed(
-    router: PeerRouter, manager: SessionManager, hearer: str, by: str, body: str
+    router: PeerRouter, hearer: str, by: str, body: str
 ) -> None:
-    """Send a session the note that its tools changed, from the session that did it."""
-    await send_notice(router, manager, hearer, None, by, body)
+    """Leave a session the note that its tools changed, from the session that did it.
+
+    The note is read at the session's next turn; it wakes nothing.
+    """
+    await router.leave_note(PeerMessage(new_id(), by, hearer, body))
 
 
 def register_native_tools(
@@ -191,7 +194,7 @@ def register_native_tools(
         on_made=on_made,
         audit=audit,
         on_tools_changed=(
-            None if router is None else partial(_tell_tools_changed, router, manager)
+            None if router is None else partial(_tell_tools_changed, router)
         ),
         tool_sets=ToolSets(manager.files),
     )
