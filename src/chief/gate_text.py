@@ -178,6 +178,7 @@ def card_question(
     *,
     once_only: bool = False,
     saves: str | None = None,
+    covers: str | None = None,
     no_scope: bool = False,
     unnamed_copy: bool = False,
     reason: str = "",
@@ -190,6 +191,8 @@ def card_question(
         card_id: The card's number; None leaves it and the answers unnumbered.
         once_only: Whether the call is owner-only, so no answer saves a rule.
         saves: The rule "always" records; shown when narrower than the tool.
+        covers: For a send, the sessions "always" covers, in words; shown instead
+            of the rule.
         no_scope: Whether the call is scoped by a hook that gave no value, so
             "always" records nothing.
         unnamed_copy: Whether a send's scoped rule would leave out its copies,
@@ -213,12 +216,18 @@ def card_question(
         narrower = saves is not None and saves != call.name
         here = HERE
         everywhere = EVERYWHERE
-        if narrower:
+        if narrower and covers:
+            here = ("always", f" (only in the chat that asked; only sends to {covers})")
+            everywhere = ("always everywhere", f" (only sends to {covers})")
+            note = f"Either always answer will cover only sends to {covers}."
+        elif narrower:
             here = ("always", f" (only in the chat that asked; saves {saves!r})")
             everywhere = ("always everywhere", f" (saves {saves!r})")
+            note = f"Either always answer will cover {saves!r}."
+        else:
+            here, everywhere, note = HERE, EVERYWHERE, ""
         answers = numbered_answers(card_id, (YES, here, everywhere, NO))
         answers = f"{answers} ({TAPBACK_NOTE})"
-        note = f"Either always answer will cover {saves!r}." if narrower else ""
     text, note = _with_reason(
         f"approve tool call {call.name}({call.arguments}){number}{where}? {answers}",
         note,

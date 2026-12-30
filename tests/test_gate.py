@@ -1810,6 +1810,7 @@ class _Scoped:
         parks: bool = True,
         moves_to: str | None = None,
         pre_tool: PreTool | None = None,
+        approved: set[str] | None = None,
     ) -> None:
         """``moves_to`` is where the page goes while a blocking card is open."""
         self.ran: list[str] = []
@@ -1831,7 +1832,7 @@ class _Scoped:
             registry.register(
                 Tool(ToolSpec(name=name, description=".", parameters={}), run)
             )
-        policy = GatePolicy(always_scope=scope)
+        policy = GatePolicy(approved=approved or set(), always_scope=scope)
 
         def on_always(rule: str) -> None:
             self.promoted.append(rule)
@@ -1941,6 +1942,52 @@ async def test_always_on_a_send_with_a_copy_saves_no_rule(tmp_path: Path) -> Non
     assert len(box.questions) == 2 and box.ran == ["send_msg"]
     assert UNNAMED_COPY_NOTE in box.questions[0]
     assert NO_SCOPE_NOTE not in box.questions[0]
+
+
+async def test_always_on_a_send_with_no_config_covers_only_its_recipients(
+    tmp_path: Path,
+) -> None:
+    box = _Scoped(tmp_path, scope={})
+    await box.gate.dispatch(_call("send_msg", to="web:a"))
+    await box.settle()
+    assert box.promoted == ['send_msg(to="web:a", cc=null, bcc=null)']
+    assert await box.gate.dispatch(_call("send_msg", to="web:a")) == "ok"
+    await box.gate.dispatch(_call("send_msg", to="web:a", cc=["web:b"]))
+    await box.gate.dispatch(_call("send_msg", to="web:a", bcc=["web:b"]))
+    assert len(box.questions) == 3
+
+
+async def test_the_card_names_who_an_always_on_a_send_covers(tmp_path: Path) -> None:
+    box = _Scoped(tmp_path, scope={})
+    await box.gate.dispatch(_call("send_msg", to="web:a", cc=["web:b"]))
+    question = box.questions[0]
+    assert "always 1 (only in the chat that asked; only sends to web:a, cc web:b)" in (
+        question
+    )
+    assert "always everywhere 1 (only sends to web:a, cc web:b)" in question
+    note = card_question(
+        _call("send_msg", to="web:a", cc=["web:b"]),
+        covers="web:a, cc web:b",
+        saves='send_msg(to="web:a", cc=["web:b"], bcc=null)',
+    ).parts["note"]
+    assert note == "Either always answer will cover only sends to web:a, cc web:b."
+
+
+async def test_a_plain_send_msg_rule_still_approves_sends(tmp_path: Path) -> None:
+    for approved in ({"send_msg"}, {"*"}):
+        box = _Scoped(tmp_path, scope={}, approved=approved)
+        assert await box.gate.dispatch(_call("send_msg", to="web:a", cc=["web:b"])) == (
+            "ok"
+        )
+        assert box.questions == []
+
+
+async def test_a_configured_send_scope_still_asks_over_a_plain_send_rule(
+    tmp_path: Path,
+) -> None:
+    box = _Scoped(tmp_path, scope=_TO_ONLY, approved={"send_msg"})
+    await box.gate.dispatch(_call("send_msg", to="web:a"))
+    assert box.ran == [] and len(box.questions) == 1
 
 
 async def test_a_hook_scoped_rule_follows_the_hooks_value(tmp_path: Path) -> None:

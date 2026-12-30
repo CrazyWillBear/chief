@@ -447,7 +447,9 @@ boundary.
   written, no rule is added to the live set; the call still runs once, and its
   result says the rule was not saved.
 - **Scoped tools** (`gate.always_scope`) save the named arguments' values, or
-  what a package's `scope` hook answers. A hook that fails, times out or gives
+  what a package's `scope` hook answers. Core scopes `send_msg` to `to`, `cc`
+  and `bcc` unless config names it, so "always" covers only the recipients the
+  send names, copies included, and the card says so. A hook that fails, times out or gives
   no value matches nothing and saves nothing. The hook is read again after the
   card: if the value moved (the page navigated), the call does not run, a new
   card is raised, and the audit records `scope:changed`.
