@@ -98,6 +98,25 @@ def render_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+def has_news(messages: list[dict[str, Any]]) -> bool:
+    """Tell whether unseen messages hold something the owner should look at.
+
+    That is a chief reply or a mail row (a direct message or a notice). Owner text,
+    tool calls, a failed text and squad group context do not count.
+
+    Args:
+        messages: A chat's unseen wire messages, oldest first.
+
+    Returns:
+        True when one of them renders as chief text or as mail.
+    """
+    # ponytail: renders the whole unseen tail on every /sessions; fine while unread
+    # tails stay short, cache per thread if they grow.
+    return any(
+        row["role"] == "chief" or "mail" in row for row in render_transcript(messages)
+    )
+
+
 def find_tool_call(
     messages: list[dict[str, Any]], call_id: str
 ) -> tuple[str, dict[str, Any], str | None] | None:
