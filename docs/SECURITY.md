@@ -183,7 +183,7 @@ path the shell can write and then opens it must do the same, resolving with
      the classifiers, the package dirs, `packages_dir`, the "always" file, the
      config history, the audit log, `data/installed.yaml`, auto mode's state,
      the instance's whole `.git` (#372), each session's `Settings.yaml` and
-     `Instructions.md` under `data/sessions/`, `data/state/` (the database and
+     `Instructions.md` under `data/sessions/`, each squad's `Instructions.md` under `squads/`, `data/state/` (the database and
      the in-flight record), and the code the daemon runs
      from the instance. The paths are the shell's read-only list
      (`boot/walls.py`), compared by identity as well as by text, so the
@@ -1075,7 +1075,7 @@ does not keep the model out, so two mechanisms do:
   `data/chief.lock` (hidden too), `data/config-history/` (the snapshots the owner restores config from),
   `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load),
   `data/hooks/auto-tool-approval/` (auto mode's on/off), `data/sessions/`
-  (each thread's `Settings.yaml` and `Instructions.md`) and `data/state/` (the
+  (each thread's `Settings.yaml` and `Instructions.md`), `squads/` (each squad's `Instructions.md`) and `data/state/` (the
   database and the in-flight message record, so a shell can't plant a message
   labelled as the owner's; the whole folder, since sqlite replays a journal
   planted beside its file). The shell can still read them. An older release

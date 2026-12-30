@@ -292,7 +292,7 @@ as its `<proxy>` section says it), the owner's iMessage thread (`TEXT_OWNER_RULE
 `text_owner` reaches them), or another of the owner's threads, and for a squad's
 session how its own chat and the group chat are each answered; its `<squad>` and
 `<proxy>` sections, if any; then the sections `<soul>` (`data/memory/Soul.md`),
-`<instructions>` (`data/memory/Instructions.md`), `<session_instructions>` (the
+`<instructions>` (`data/memory/Instructions.md`), `<squad_instructions>` (a squad's leader and members only: the squad's `Instructions.md`, read the same way from `squads/<folder>/`), `<session_instructions>` (the
 thread's own `Instructions.md`) and `<skills>` (the skills index, read from the
 cache that the skills poller keeps current; see ARCHITECTURE). Each section is a
 one-line intro and a tagged body built by `render_section`, and an empty or
@@ -300,7 +300,7 @@ missing one is omitted. Each owner file is read by `read_owner_file`, which neve
 raises. The session file is read by `SessionFiles.instructions` on every turn,
 with no cache. It is stripped and cut at 8000 chars, the cut ending with a marker
 line. The iMessage plain-text style note is not in the base prompt: a new iMessage
-thread's file is seeded with it when the thread's row is created, and it is
+thread's file is seeded with it when the thread's row is created (any other new thread's file starts empty), and it is
 never re-seeded after that. An over-cap, unreadable or non-UTF-8 file gives the thread one owner
 notice, on the turn that first reads it, and no repeat until the file reads clean
 again. Agent writes under `data/sessions/` are judged rather than housekeeping, and a
