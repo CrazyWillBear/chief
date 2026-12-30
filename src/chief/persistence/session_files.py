@@ -10,8 +10,10 @@ every turn, capped at ``SESSION_INSTRUCTIONS_MAX_CHARS``.
 
 Keys (``KNOWN_KEYS``): ``model`` (a model override), ``effort`` (the ``/effort``
 level), ``mcp`` (``shown`` and ``hidden`` glob lists, read when the session is
-created, so a hand edit applies after a restart) and ``pinned`` (``true`` keeps
-the chat at the top of the web sidebar; display only). The thread key is
+created, so a hand edit applies after a restart), ``pinned`` (``true`` keeps
+the chat at the top of the web sidebar; display only) and ``allow`` / ``ask``
+(gate rules for this chat only: ``allow`` clears a call here without a card,
+``ask`` cards it here even when the lists approve it). The thread key is
 percent-encoded into the directory name so no key can name a path outside the
 root; capitals are escaped as well so keys that differ only by case stay
 distinct on a case-insensitive disk. A bad file never breaks a thread: it is
@@ -43,9 +45,11 @@ SESSION_INSTRUCTIONS_MAX_CHARS = 8000
 # A longer Settings.yaml is ignored whole: YAML cut short is not YAML.
 SETTINGS_MAX_CHARS = 8000
 # _invalid says what each may hold; _load ignores any other value.
-KNOWN_KEYS = frozenset({"model", "effort", "mcp", "pinned"})
+KNOWN_KEYS = frozenset({"model", "effort", "mcp", "pinned", "allow", "ask"})
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
+# The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
+RuleList = Literal["allow", "ask"]
 
 # A file's (mtime_ns, size), or None when it is absent.
 _Stamp = tuple[int, int] | None
@@ -156,6 +160,27 @@ class SessionFiles:
         if not isinstance(block, dict):
             return ()
         return tuple(block.get(which, ()))
+
+    def rules(self, thread_key: str, which: RuleList) -> tuple[str, ...]:
+        """Return one of the chat's gate rule lists, or () when unset."""
+        value = self._settings(thread_key).get(which)
+        return tuple(value) if isinstance(value, list) else ()
+
+    def add_rule(self, thread_key: str, which: RuleList, rule: str) -> None:
+        """Add a rule to one of the chat's gate lists and persist it; once only.
+
+        Args:
+            thread_key: The chat.
+            which: ``"allow"`` or ``"ask"``.
+            rule: The rule, in the gate's own form (a tool name, ``shell: <part>``
+                or ``<tool>(<scope>)``).
+
+        Raises:
+            OSError: The write failed; the old file and the cache are kept.
+        """
+        current = self.rules(thread_key, which)
+        if rule not in current:
+            self.set(thread_key, which, [*current, rule])
 
     def set_mcp(
         self,
@@ -435,6 +460,11 @@ def _invalid(key: str, value: object) -> str | None:
         return None if _valid_mcp(value) else _MCP_REASON
     if key == "pinned":
         return None if isinstance(value, bool) else "'pinned' must be true or false"
+    if key in ("allow", "ask"):
+        valid = isinstance(value, list) and all(
+            isinstance(rule, str) and rule for rule in value
+        )
+        return None if valid else f"{key!r} must be a list of rule strings"
     if isinstance(value, str) and value:
         return None
     return f"{key!r} must be a non-empty string"

@@ -26,8 +26,10 @@ async def send(card: Card) -> None:
 
 def test_parse_answer_maps_verdicts() -> None:
     assert parse_answer(" YES ") is Approval.ONCE
-    assert parse_answer("always allow") is Approval.ALWAYS
-    assert parse_answer("a") is Approval.ALWAYS
+    assert parse_answer("always allow") is Approval.HERE
+    assert parse_answer("a") is Approval.HERE
+    assert parse_answer("always everywhere") is Approval.EVERYWHERE
+    assert parse_answer("here") is Approval.DENY
     assert parse_answer("hmm let me think") is Approval.DENY
 
 
@@ -35,7 +37,8 @@ def test_parse_answer_maps_verdicts() -> None:
     ("text", "verdict"),
     [
         (" YES 1 ", Approval.ONCE),
-        ("always 1", Approval.ALWAYS),
+        ("always 1", Approval.HERE),
+        ("always everywhere 1", Approval.EVERYWHERE),
         ("no 1", Approval.DENY),
     ],
 )
@@ -64,7 +67,7 @@ async def test_a_burst_of_cards_each_gets_its_own_answer() -> None:
     words = ["yes", "no", "always"]
     for card in random.Random(7).sample(broker.open_cards(), len(asks)):
         assert broker.resolve(card.thread_key, f"{words[card.id % 3]} {card.id}")
-    verdicts = [Approval.ONCE, Approval.DENY, Approval.ALWAYS]
+    verdicts = [Approval.ONCE, Approval.DENY, Approval.HERE]
     # Cards are numbered from 1 in the order they were asked.
     expected = [verdicts[n % 3] for n in range(1, 13)]
     assert await asyncio.gather(*asks) == expected
@@ -81,7 +84,7 @@ async def test_ordinary_text_never_resolves_a_card() -> None:
 
 @pytest.mark.parametrize(
     ("text", "verdict"),
-    [("yes 1", Approval.ONCE), ("always #1", Approval.ALWAYS), ("NO 1", Approval.DENY)],
+    [("yes 1", Approval.ONCE), ("always #1", Approval.HERE), ("NO 1", Approval.DENY)],
 )
 async def test_numbered_answer_resolves_that_card(text: str, verdict: Approval) -> None:
     broker = ApprovalBroker()
@@ -96,7 +99,7 @@ async def test_numbered_answer_resolves_that_card(text: str, verdict: Approval) 
     ("text", "expected"),
     [
         ("yes", Answer(Approval.ONCE)),
-        ("always", Answer(Approval.ALWAYS)),
+        ("always", Answer(Approval.HERE)),
         ("no", Answer(Approval.DENY)),
         (" not now ", Answer(Approval.DENY, "not now")),
     ],

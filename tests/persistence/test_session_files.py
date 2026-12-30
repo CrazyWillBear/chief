@@ -254,6 +254,30 @@ def test_mcp_lists_are_set_and_cleared_one_at_a_time(tmp_path: Path) -> None:
     assert files.mcp("cli:t", "hidden") == ()
 
 
+def test_allow_and_ask_rules_are_added_once_per_chat(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    files.add_rule("cli:t", "allow", "shell: git push")
+    files.add_rule("cli:t", "allow", "shell: git push")
+    files.add_rule("cli:t", "ask", "shell")
+    assert files.rules("cli:t", "allow") == ("shell: git push",)
+    assert files.rules("cli:t", "ask") == ("shell",)
+    assert files.rules("cli:other", "allow") == ()
+    assert yaml.safe_load(path.read_bytes()) == {
+        "allow": ["shell: git push"],
+        "ask": ["shell"],
+    }
+
+
+def test_a_hand_written_rule_that_is_not_a_list_is_ignored(tmp_path: Path) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_bytes(b"allow: shell\n")
+    files = SessionFiles(tmp_path)
+    assert files.rules("cli:t", "allow") == ()
+    assert files.take_problem("cli:t")
+
+
 def test_a_hand_written_mcp_block_reads_back_through_a_fresh_store(
     tmp_path: Path,
 ) -> None:

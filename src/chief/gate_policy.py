@@ -10,6 +10,9 @@ from chief.gate_rules import CoreRules
 from chief.provider.base import ToolCall
 from chief.tools.shell.network import command_parts, part_key
 
+# The rule a card carries when this chat's "ask" rule raised it: once only, no "always".
+ASK_HERE = "here:ask"
+
 
 class Decision(Enum):
     """What the gate does with a tool call."""
@@ -124,17 +127,20 @@ class GatePolicy:
             return None
         return list(dict.fromkeys(f"shell: {part_key(words)}" for words in parts))
 
-    def shell_allowed(self, command: str) -> bool:
+    def shell_allowed(self, command: str, here: frozenset[str] = frozenset()) -> bool:
         """Say whether saved rules give a command the network.
 
         Args:
             command: The command line.
+            here: The chat's own "allow" rules, which count as saved here.
 
         Returns:
-            True when every part has its rule.
+            True when every part has its rule, saved or from this chat.
         """
         rules = self.shell_rules(command)
-        return rules is not None and all(rule in self.approved for rule in rules)
+        return rules is not None and all(
+            rule in self.approved or rule in here for rule in rules
+        )
 
     def allow_always(self, rule: str) -> None:
         """Add a rule to the approved set for the rest of the process.

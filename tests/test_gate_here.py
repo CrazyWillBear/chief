@@ -1,0 +1,186 @@
+"""The gate's per-chat rules: ``allow`` and ``ask`` in a session's Settings.yaml.
+
+An ``ask`` rule cards a call here even when the lists approve it, and offers only
+once or no. An ``allow`` rule clears a call here without a card. "Always" on a card
+saves to this chat; "always everywhere" saves to the config.
+"""
+
+from pathlib import Path
+
+from chief.approval_answers import Approval
+from chief.gate_cards import RuleNotSaved
+from chief.hooks.pretool import Verdict
+from chief.persistence.session_files import SessionFiles
+from chief.provider.base import ToolCall
+from chief.tools import ToolContext
+from tests.test_gate import CONTEXT, _Net, fixed_decider, make_gated
+
+OTHER = ToolContext("cli:other", "cli")
+
+
+def _here(tmp_path: Path, *, allow: tuple[str, ...] = (), ask: tuple[str, ...] = ()):
+    sessions = SessionFiles(tmp_path / "sessions")
+    for rule in allow:
+        sessions.add_rule(CONTEXT.thread_key, "allow", rule)
+    for rule in ask:
+        sessions.add_rule(CONTEXT.thread_key, "ask", rule)
+    return sessions
+
+
+def _echo(text: str = "x") -> ToolCall:
+    return ToolCall(id="1", name="echo", arguments={"text": text})
+
+
+def _gray() -> ToolCall:
+    return ToolCall(id="1", name="gray", arguments={"text": "x"})
+
+
+async def test_an_ask_here_tool_cards_though_the_list_approves_it(
+    tmp_path: Path,
+) -> None:
+    here = _here(tmp_path, ask=("echo",))
+    gated, questions = make_gated(
+        tmp_path, Approval.ONCE, approved={"echo"}, here=here, settled=[]
+    )
+    await gated.dispatch(_echo())
+    assert len(questions) == 1
+    assert "This chat always asks for echo." in questions[0]
+
+
+async def test_always_on_an_ask_here_card_saves_no_rule(tmp_path: Path) -> None:
+    here = _here(tmp_path, ask=("echo",))
+    gated, questions = make_gated(
+        tmp_path, Approval.HERE, approved={"echo"}, here=here, settled=[]
+    )
+    await gated.dispatch(_echo())
+    assert len(questions) == 1
+    assert set(here.rules(CONTEXT.thread_key, "allow")) == set()
+
+
+async def test_an_allow_here_rule_clears_a_call_in_its_chat(tmp_path: Path) -> None:
+    here = _here(tmp_path, allow=("gray",))
+    gated, questions = make_gated(tmp_path, Approval.ONCE, here=here, settled=[])
+    result = await gated.dispatch(_gray())
+    assert questions == []
+    assert result == "ran:x"
+
+
+async def test_an_allow_here_rule_does_not_clear_a_call_in_another_chat(
+    tmp_path: Path,
+) -> None:
+    here = SessionFiles(tmp_path / "sessions")
+    here.add_rule(OTHER.thread_key, "allow", "gray")
+    gated, questions = make_gated(tmp_path, Approval.ONCE, here=here, settled=[])
+    await gated.dispatch(_gray())
+    assert len(questions) == 1
+
+
+async def test_a_leader_call_with_an_allow_here_rule_still_goes_to_the_hooks(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+
+    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
+        return "lead message" if call.name == "gray" else None
+
+    here = _here(tmp_path, allow=("gray",))
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.ONCE,
+        here=here,
+        lead_rule=judged_lead,
+        pre_tool=fixed_decider(Verdict.DENY, seen),
+    )
+    result = await gated.dispatch(_gray())
+    assert seen == ["gray"]
+    assert questions == []
+    assert "ran:" not in result
+
+
+async def test_always_here_saves_the_rule_to_this_chat_only(tmp_path: Path) -> None:
+    here = _here(tmp_path)
+    promoted: list[str] = []
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.HERE,
+        here=here,
+        on_always=promoted.append,
+        settled=[],
+    )
+    await gated.dispatch(_gray())
+    assert len(questions) == 1
+    assert set(here.rules(CONTEXT.thread_key, "allow")) == {"gray"}
+    assert promoted == []
+
+
+async def test_always_everywhere_saves_to_the_config_not_the_chat(
+    tmp_path: Path,
+) -> None:
+    here = _here(tmp_path)
+    promoted: list[str] = []
+    gated, _ = make_gated(
+        tmp_path,
+        Approval.EVERYWHERE,
+        here=here,
+        on_always=promoted.append,
+        settled=[],
+    )
+    await gated.dispatch(_gray())
+    assert promoted == ["gray"]
+    assert set(here.rules(CONTEXT.thread_key, "allow")) == set()
+
+
+async def test_a_rule_the_config_cannot_save_still_runs_once_and_says_so(
+    tmp_path: Path,
+) -> None:
+    settled: list = []
+
+    def refuse(rule: str) -> None:
+        raise RuleNotSaved("disk full")
+
+    gated, _ = make_gated(
+        tmp_path,
+        Approval.EVERYWHERE,
+        here=_here(tmp_path),
+        on_always=refuse,
+        settled=settled,
+    )
+    await gated.dispatch(_gray())
+    assert "ran:x" in settled[0].text
+    assert "not saved" in settled[0].text
+
+
+async def test_a_rule_this_chat_cannot_save_still_runs_once_and_says_so(
+    tmp_path: Path,
+) -> None:
+    settled: list = []
+    here = _here(tmp_path)
+
+    def refuse(thread: str, which: str, rule: str) -> None:
+        raise OSError("read-only")
+
+    here.add_rule = refuse  # type: ignore[method-assign]
+    gated, _ = make_gated(tmp_path, Approval.HERE, here=here, settled=settled)
+    await gated.dispatch(_gray())
+    assert "ran:x" in settled[0].text
+    assert "not saved" in settled[0].text
+
+
+_PUSH = ToolCall(id="1", name="shell", arguments={"command": "git push"})
+
+
+async def test_an_allow_here_network_part_gets_the_network_without_a_card(
+    tmp_path: Path,
+) -> None:
+    net = _Net(tmp_path, here=_here(tmp_path, allow=("shell: git push",)))
+    assert await net.gate.dispatch(_PUSH) == "net:/w"
+    assert net.questions == []
+
+
+async def test_an_ask_here_network_part_cards_though_the_list_approves_it(
+    tmp_path: Path,
+) -> None:
+    net = _Net(tmp_path, here=_here(tmp_path, ask=("shell: git push",)))
+    await net.gate.dispatch(_PUSH)
+    assert len(net.questions) == 1
+    assert "This chat always asks for shell: git push." in net.questions[0]

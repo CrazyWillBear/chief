@@ -35,11 +35,12 @@ from chief.gate_cards import (
     ParkApproval,
     Settle,
 )
-from chief.gate_policy import Decision, GatePolicy
+from chief.gate_policy import ASK_HERE, Decision, GatePolicy
 from chief.gate_text import announce_text, hook_denied, never_denied
 from chief.hooks.posttool import PostTool
 from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.hooks.scope import ScopeReader
+from chief.persistence.session_files import RuleList, SessionFiles
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
 
@@ -99,6 +100,7 @@ class GatedTools:
         outright: Outright | None = None,
         wipe_rule: WipeRule | None = None,
         lead_rule: LeadRule | None = None,
+        here: SessionFiles | None = None,
     ) -> None:
         """Wrap a shared registry for one session.
 
@@ -123,6 +125,8 @@ class GatedTools:
                 owner-only call does; None names none.
             lead_rule: Names a call whose hook-asked card counts "always" as
                 once and saves nothing; None names none.
+            here: The session store whose ``allow`` and ``ask`` rules apply to
+                this chat; None means the chat has none.
         """
         self._registry = registry
         self._policy = policy
@@ -134,6 +138,7 @@ class GatedTools:
         self._outright = outright
         self._wipe_rule = wipe_rule
         self._lead_rule = lead_rule
+        self._here = here
         self._cards = CardFlow(
             policy=policy,
             context=context,
@@ -145,6 +150,7 @@ class GatedTools:
             run=partial(self._run, owner=True),
             run_networked=self._run_networked,
             scope_value=self._scope_value,
+            here=here,
         )
 
     def specs(self) -> list[ToolSpec]:
@@ -187,24 +193,34 @@ class GatedTools:
             return await self._cards.raise_card(
                 Carded(call, rule=wipe.rule, reason=wipe.reason)
             )
+        scope = await self._scope_value(call)
+        rule = self._policy.rule_for(call, scope)
+        # An "ask" rule for this chat cards the call even when the lists approve it.
+        if asked := self._asked_here(call, rule):
+            reason = f"This chat always asks for {asked}."
+            carded = Carded(call, scope=scope, reason=reason, rule=ASK_HERE)
+            return await self._cards.raise_card(carded)
         # A lead message is judged by the hooks first; outright only clears it
         # once they stay silent. Any other call is cleared before them.
         lead = await self._lead_rule(call, self._context) if self._lead_rule else None
+        judged = lead is not None
         if rules.allowed_outright(call) or (
             lead is None and await self._is_outright(call)
         ):
-            return await self._clear(call, "core:allow")
+            return await self._clear(call, "core:allow", judged=judged)
         if decision is Decision.APPROVED:
-            return await self._clear(call, "list:approved")
+            return await self._clear(call, "list:approved", judged=judged)
         if call.name in self._read_only():
-            return await self._clear(call, "read_only")
-        scope = await self._scope_value(call)
+            return await self._clear(call, "read_only", judged=judged)
         if saved := self._policy.saved_rule(call, scope):
-            return await self._clear(call, f"rule:{saved}")
+            return await self._clear(call, f"rule:{saved}", judged=judged)
+        # A judged (lead) call never skips the hooks on an "allow" rule of this chat.
+        if rule is not None and not judged and rule in self._here_rules("allow"):
+            return await self._clear(call, f"here:{rule}")
         hooked = await self._ask_hooks(call)
         if hooked is None:
-            if lead is not None and await self._is_outright(call):
-                return await self._clear(call, "core:allow")
+            if judged and await self._is_outright(call):
+                return await self._clear(call, "core:allow", judged=True)
             # The card already shows the call; a second line would double it.
             return await self._cards.raise_card(Carded(call, scope=scope))
         package, ruling = hooked
@@ -219,23 +235,41 @@ class GatedTools:
         await self._announce_call(call, denied=denied, by=package)
         if denied:
             return hook_denied(call.name, package, ruling.reason)
-        return await self._run(call)
+        return await self._run(call, judged=judged)
+
+    def _here_rules(self, which: RuleList) -> frozenset[str]:
+        """This chat's ``allow`` or ``ask`` rules; none without a session store."""
+        if self._here is None:
+            return frozenset()
+        return frozenset(self._here.rules(self._context.thread_key, which))
+
+    def _asked_here(self, call: ToolCall, rule: str | None) -> str | None:
+        """The ``ask`` rule of this chat that names the call, if any."""
+        asked = self._here_rules("ask")
+        return next(
+            (name for name in (call.name, rule) if name and name in asked), None
+        )
 
     async def _is_outright(self, call: ToolCall) -> bool:
         """Whether the app's outright rule clears this call without a card."""
         return self._outright is not None and await self._outright(call, self._context)
 
-    async def _clear(self, call: ToolCall, outcome: str) -> str:
+    async def _clear(
+        self, call: ToolCall, outcome: str, *, judged: bool = False
+    ) -> str:
         """Run a call that needs no card: record it, announce it, run it."""
         self._record(call, outcome)
         await self._announce_call(call, denied=False)
-        return await self._run(call)
+        return await self._run(call, judged=judged)
 
-    async def _run(self, call: ToolCall, *, owner: bool = False) -> str:
+    async def _run(
+        self, call: ToolCall, *, owner: bool = False, judged: bool = False
+    ) -> str:
         """Run a cleared call; one that turns out to need network is gated for it.
 
         ``owner`` says the owner approved this very call on its card, which
-        covers the network too.
+        covers the network too. ``judged`` says a lead rule judged the call, so
+        this chat's "allow" rules do not clear its network either.
         """
         result = await self._registry.dispatch(call, self._context)
         if not isinstance(result, NeedsNetwork):
@@ -243,16 +277,25 @@ class GatedTools:
         if owner:
             self._record(call, "network:owner-card")
             return await self._run_networked(call, result.cwd)
-        return await self._gate_network(call, result.cwd)
+        return await self._gate_network(call, result.cwd, judged=judged)
 
     async def _run_networked(self, call: ToolCall, cwd: str) -> str:
         """Run a call with network, in the directory it was made in."""
         context = replace(self._context, network_cwd=cwd)
         return await self._registry.dispatch(call, context)
 
-    async def _gate_network(self, call: ToolCall, cwd: str) -> str:
-        """Decide a network grant: saved rules, the hooks, else a card."""
-        if self._policy.shell_allowed(call.arguments.get("command", "")):
+    async def _gate_network(self, call: ToolCall, cwd: str, *, judged: bool) -> str:
+        """Decide a network grant: this chat's ask, saved rules, the hooks, a card."""
+        command = call.arguments.get("command", "")
+        asked = self._here_rules("ask")
+        if part := next(
+            (p for p in self._policy.shell_rules(command) or () if p in asked), None
+        ):
+            reason = f"This chat always asks for {part}."
+            carded = Carded(call, network=cwd, reason=reason, rule=ASK_HERE)
+            return await self._cards.raise_card(carded)
+        here = frozenset() if judged else self._here_rules("allow")
+        if self._policy.shell_allowed(command, here):
             self._record(call, "network:rule")
             await self._announce_call(call, denied=False)
             return await self._run_networked(call, cwd)
