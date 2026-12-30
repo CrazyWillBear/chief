@@ -53,6 +53,7 @@ from chief.boot.wiring import (
 from chief.budget import Budget
 from chief.bus import EventBus
 from chief.card_surface import CardSurface, card_pointer
+from chief.chat_history import ChatHistory
 from chief.commands import CommandSet
 from chief.config import Config
 from chief.cron.service import CronService
@@ -291,6 +292,18 @@ async def _build_agent_core(
         audience=audience,
         phone=primary[1] if primary[0] == IMESSAGE_CHANNEL else None,
     )
+
+    async def reads_all_chats(thread_key: str) -> bool | None:
+        channel = await manager.channel(thread_key)
+        if channel is None:
+            return None
+        return tool_sets.reads_all_chats(
+            thread_key,
+            other_people=not audience(channel, thread_key),
+            cut_off=manager.squads.cut_off(thread_key),
+        )
+
+    shell_service.answer = ChatHistory(factory, reads_all_chats).answer
     dispatcher = Dispatcher(
         manager,
         bus=bus,
@@ -383,7 +396,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
     # Built before the core: cron runs command schedules on these shells.
     root = Path.cwd()
     read_only = prepare_read_only(config, root)
-    sealed = prepare_hidden(root)
+    sealed = prepare_hidden(config, root)
     blocked, sandbox, shell_service = await build_shell(config, root, read_only, sealed)
     offline = sandbox.problem is None
     mcp_servers: dict[str, str] = {}  # tool name -> server, filled by build_mcp's

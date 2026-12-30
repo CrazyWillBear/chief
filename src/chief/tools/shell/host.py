@@ -19,11 +19,14 @@ import os
 import secrets
 import shutil
 import signal
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from chief.handover import JOB_ENVS
+from chief.tools.shell.line import Answer, Line
 
 logger = logging.getLogger(__name__)
 
@@ -175,8 +178,16 @@ def _identity(folder: str) -> tuple[int, int] | None:
 class _Shell:
     """One thread's persistent shell subprocess, driven over its stdin pipe."""
 
-    def __init__(self, argv: tuple[str, ...], sentinel: str, workdir: str) -> None:
+    def __init__(
+        self,
+        argv: tuple[str, ...],
+        sentinel: str,
+        workdir: str,
+        open_line: Callable[[], Line] | None = None,
+    ) -> None:
         self._argv = argv
+        self._open_line = open_line
+        self._line: Line | None = None
         self._sentinel = sentinel
         self._workdir = workdir
         #: The start dir a live shell was spawned in.
@@ -186,12 +197,16 @@ class _Shell:
 
     async def _ensure(self) -> asyncio.subprocess.Process:
         if self._proc is None or self._proc.returncode is not None:
+            await self._hang_up()  # a shell that ended by itself left its line
             self._started_in = _identity(self._workdir)
             # Env inheritance is deliberate (host-native, owner-accepted), minus
             # chief's own venv: a command's uv or python must not land in it. Nor is
             # another chief started there one of this one's two jobs.
             own = ("VIRTUAL_ENV", *JOB_ENVS)
             env = {k: v for k, v in os.environ.items() if k not in own}
+            if self._open_line is not None:
+                self._line = self._open_line()
+                env |= self._line.env
             self._proc = await asyncio.create_subprocess_exec(
                 *self._argv,
                 cwd=self._workdir,
@@ -201,8 +216,17 @@ class _Shell:
                 stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,  # own group so a timeout kills the whole tree
                 limit=STREAM_LIMIT,
+                pass_fds=() if self._line is None else (self._line.fd,),
             )
+            if self._line is not None:
+                self._line.serve()
         return self._proc
+
+    async def _hang_up(self) -> None:
+        """Close the shell's line, if it has one."""
+        line, self._line = self._line, None
+        if line is not None:
+            await line.close()
 
     async def run(
         self, command: str, *, timeout: float, output_limit: int
@@ -315,6 +339,7 @@ class _Shell:
         """SIGINT the hung command, then hard-kill its process group; await the exit."""
         proc = self._proc
         if proc is None:
+            await self._hang_up()
             return
         with contextlib.suppress(ProcessLookupError):
             pgid = os.getpgid(proc.pid)
@@ -325,6 +350,7 @@ class _Shell:
         with contextlib.suppress(Exception):
             await proc.wait()
         self._proc = None  # forces a fresh shell on the next command
+        await self._hang_up()
 
     async def close(self) -> None:
         await self._terminate()
@@ -342,6 +368,7 @@ class ShellHost:
         argv: tuple[str, ...] | None = None,
         sentinel: str | None = None,
         network_argv: tuple[str, ...] | None = None,
+        answer: Answer | None = None,
     ) -> None:
         """Configure the host; no shell is spawned until a command runs.
 
@@ -353,12 +380,15 @@ class ShellHost:
             sentinel: Output-boundary marker; random per process by default.
             network_argv: Shell argv for a run granted network; defaults to
                 ``argv``.
+            answer: Answers what a thread's shell asks over its line; None gives
+                no shell a line. A run granted network never has one.
         """
         self._workdir = workdir
         self._timeout = timeout
         self._output_limit = output_limit
         self._argv = argv or resolve_shell()
         self._network_argv = network_argv
+        self._answer = answer
         #: Random per-process marker so a command's output can't spoof the boundary.
         self._sentinel = sentinel or f"__CHIEF_SENTINEL_{secrets.token_hex(12)}__"
         self._shells: dict[str, _Shell] = {}
@@ -410,8 +440,10 @@ class ShellHost:
             )
         else:
             start = start or self._workdir
+            answer = self._answer
+            open_line = None if answer is None else partial(Line, thread_key, answer)
             shell = self._shells.setdefault(
-                thread_key, _Shell(self._argv, self._sentinel, start)
+                thread_key, _Shell(self._argv, self._sentinel, start, open_line)
             )
             await shell.move(start)
         try:

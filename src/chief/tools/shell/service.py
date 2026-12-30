@@ -21,6 +21,7 @@ from chief.home import chief_home
 from chief.provider.base import ToolSpec
 from chief.tools import NeedsNetwork, Tool, ToolContext, ToolRegistry
 from chief.tools.shell.host import ShellHost
+from chief.tools.shell.line import Answer
 from chief.tools.shell.network import NetworkRules, network_needed
 from chief.tools.shell.prompt import HOST_SHELL_CONTRACT
 
@@ -47,6 +48,8 @@ class ShellService:
     network_argv: tuple[str, ...] | None = None
     #: Where a thread's shell starts, asked on every call; None = the workspace.
     start_dir: Callable[[str], Awaitable[Path | None]] | None = None
+    #: Answers what a thread's own shell asks over its line; set before the first run.
+    answer: Answer | None = None
     _host: ShellHost | None = field(default=None, init=False, repr=False)
 
     def _ensure_host(self) -> ShellHost:
@@ -57,8 +60,16 @@ class ShellService:
                 output_limit=self.output_limit,
                 argv=self.argv,
                 network_argv=self.network_argv,
+                answer=self._answer if self.answer else None,
             )
         return self._host
+
+    async def _answer(self, key: str, ask: dict[str, Any]) -> dict[str, Any]:
+        """Answer a thread's shell; one that subagents use speaks for no thread."""
+        if key == _SHARED or key.startswith(_SUBAGENTS_OF):
+            return {"error": "a subagent can't ask chief this; its parent can"}
+        assert self.answer is not None
+        return await self.answer(key, ask)
 
     @property
     def offline(self) -> bool:

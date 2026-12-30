@@ -99,23 +99,29 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
     return tuple(paths)
 
 
-def prepare_hidden(root: Path) -> tuple[Path, ...]:
+def prepare_hidden(config: Config, root: Path) -> tuple[Path, ...]:
     """Make what neither the shell nor the file tools may read or write.
 
     Args:
+        config: Supplies the database path.
         root: The instance dir.
 
     Returns:
-        auto mode's decision records folder, closed to other users, and chief's and
-        the update's lock: whoever can open one can take it, and keep chief from
-        starting.
+        auto mode's decision records folder, closed to other users; the state dir,
+        since a query left open there holds up the daemon's saves, and a chat's
+        permissions say whose messages it may read (``chief.chat_history``); and
+        chief's and the update's lock: whoever can open one can take it, and keep
+        chief from starting.
     """
     # Made now: only an existing folder can be masked.
     records = root / DECISIONS_DIR
     records.mkdir(mode=0o700, parents=True, exist_ok=True)
     records.chmod(0o700)
+    states = dict.fromkeys((root / state_dir(config.db_path), root / STATE))
+    for folder in states:
+        folder.mkdir(parents=True, exist_ok=True)
     locks = (root / LOCK, update_lock_file(code_dir()))
-    return (records, *(lock for lock in locks if lock and lock.exists()))
+    return (records, *states, *(lock for lock in locks if lock and lock.exists()))
 
 
 def _unsandboxed_code(config: Config, root: Path) -> list[Path]:

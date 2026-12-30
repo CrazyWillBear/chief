@@ -664,6 +664,28 @@ that chat's `off`, `ask` rules and hidden MCP globs, never its lists or its `on`
 adds a list to a chat: the owner does it in the panel or the file, and an agent's write
 to that file is always the owner's card.
 
+### Reading chats — `permissions.py`, `chat_history.py`
+
+Whose messages a chat may read is a permission of its own: `own` or `all`. The chat's
+own `permissions: {chats: …}` decides, else `all` if any of its permission groups (the
+tool lists) says so (built in, only `full`), else `own`. Groups only add: `own` in one
+takes nothing away that another gives. A member of a squad with members' talk off, and
+a chat with other people, get `all` only from their own setting. Only the owner changes
+it, in the panel or the files: no tool does, and an agent's write to them is always the
+owner's card. A chat an agent makes never gets more than its maker, and an explicit
+`all` is not copied. A bad `permissions` block counts as `own`. The panel warns before
+it gives `all` to a chat with other people, who could then have chief read them the
+owner's other chats.
+
+The messages are asked for over a private line (`tools/shell/line.py`): each chat's
+shell starts with one end of a socket pair, so chief knows who asks by the end it
+holds, never by what the question says. No other shell can open that end. The questions
+are three fixed ones (list, search, read), never SQL, and the permission is read again
+for each. A subagent's shell, a scheduled command's and a granted network run get no
+answers. The line is no wall between a chat and what it runs: any program in its shell
+may ask what the chat itself may. With `shell.sandbox: false` the shell can read the
+database file directly, so the permission then holds nothing back.
+
 No `pre_turn` or `session_start` hook runs in such a chat, so nothing a package recalls
 (the owner's notes) reaches it. `TurnContext.owner_only` says so, and is False unless set.
 
@@ -1078,7 +1100,10 @@ does not keep the model out, so two mechanisms do:
   (each thread's `Settings.yaml` and `Instructions.md`) and `data/state/` (the
   database and the in-flight message record, so a shell can't plant a message
   labelled as the owner's; the whole folder, since sqlite replays a journal
-  planted beside its file). The shell can still read them. An older release
+  planted beside its file). The shell can still read them, except `data/state/`,
+  which is hidden: a chat may read only the messages its permissions allow ("Reading
+  chats", below), and a query left open there would hold up the daemon's saves. An
+  older release
   kept both in `data/` itself: boot moves them while `data/state/` has no
   database, and never reads the old paths after that, since the shell can
   write there. The one exception is the in-flight record after a failed update
