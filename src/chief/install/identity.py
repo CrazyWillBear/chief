@@ -12,13 +12,18 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from chief.install.grant_check import trusted_inode
+from chief.install.units import Runner
 
 #: Lets a developer run chief from a clone as themselves. Never for real use: chief
 #: then has every right the developer has.
 DEV_ENV = "CHIEF_DEV"
 
-#: Groups whose members can become root through sudo.
-_ADMIN_GROUPS = frozenset({"admin", "sudo", "wheel", "root"})
+#: Groups whose members can become root: through sudo, or by starting a container or
+#: a virtual machine that holds the whole disk.
+_ADMIN_GROUPS = frozenset(
+    {"admin", "sudo", "wheel", "root"}
+    | {"docker", "lxd", "incus", "incus-admin", "libvirt"}
+)
 
 # Root-owned and outside the tree chief owns: this record decides which account
 # the owner's sudo deletes on uninstall, so chief must not be able to touch it
@@ -36,6 +41,8 @@ __all__ = [
     "boot_refusal",
     "chief_account",
     "record_path",
+    "recorded_account",
+    "sudo_reason",
     "tree_owner",
 ]
 
@@ -98,7 +105,24 @@ def admin_reason(user: str) -> str | None:
         except KeyError:
             continue
         if name in _ADMIN_GROUPS:
-            return f"{user} is an admin (it is in the {name} group)"
+            return f"{user} is as good as an admin (it is in the {name} group)"
+    return None
+
+
+def sudo_reason(user: str, runner: Runner) -> str | None:
+    """Say so when sudo's own rules let an account run something as root.
+
+    Args:
+        user: An account that exists.
+        runner: Runs sudo, which may ask the owner for a password.
+
+    Returns:
+        The reason, or ``None`` when sudo allows it nothing.
+    """
+    # In English, whatever the owner's language.
+    rules = runner(["env", "LC_ALL=C", "sudo", "-l", "-U", user])
+    if "may run the following commands" in rules.stdout:
+        return f"{user} may use sudo (see `sudo -l -U {user}`)"
     return None
 
 
@@ -133,8 +157,28 @@ class UntrustedRecord(Exception):
     """The account report exists but another account could have written it."""
 
 
-def chief_account(report: Path, *, sealed: bool = False) -> tuple[str, int] | None:
+def chief_account(report: Path) -> tuple[str, int] | None:
     """Look up chief's own account from the installer's report.
+
+    Args:
+        report: The ``key=value`` record the installer sealed.
+
+    Returns:
+        Chief's user name and uid, or ``None`` when no account is recorded, or it
+        is gone.
+    """
+    recorded = recorded_account(report)
+    if recorded is None:
+        return None
+    try:
+        entry = pwd.getpwnam(recorded[0])
+    except KeyError:
+        return None
+    return entry.pw_name, entry.pw_uid
+
+
+def recorded_account(report: Path, *, sealed: bool = False) -> tuple[str, int] | None:
+    """Read which account the record names, whether or not it still exists.
 
     Args:
         report: The ``key=value`` record the installer sealed.
@@ -142,7 +186,7 @@ def chief_account(report: Path, *, sealed: bool = False) -> tuple[str, int] | No
             swapped, whose recorded ``uid`` matches the passwd entry.
 
     Returns:
-        Chief's user name and uid, or ``None`` when no account is recorded.
+        The recorded name and uid, or ``None`` when no account is recorded.
 
     Raises:
         UntrustedRecord: ``sealed`` was asked for and the report fails it.
@@ -152,15 +196,20 @@ def chief_account(report: Path, *, sealed: bool = False) -> tuple[str, int] | No
         fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
         if fields.get("mode") not in ("create", "existing"):
             return None
-        entry = pwd.getpwnam(fields["user"])
-    except (OSError, KeyError):
+        user, uid = fields["user"], int(fields["uid"])
+    except (OSError, KeyError, ValueError):
         return None
-    if sealed and fields.get("uid") != str(entry.pw_uid):
+    if sealed and (now := _uid(user)) not in (None, uid):
         # A same-named account made after the record is not the one it names.
-        raise UntrustedRecord(
-            f"{report} names uid {fields.get('uid')}, not {entry.pw_uid}"
-        )
-    return entry.pw_name, entry.pw_uid
+        raise UntrustedRecord(f"{report} names uid {uid}, not {now}")
+    return user, uid
+
+
+def _uid(user: str) -> int | None:
+    try:
+        return pwd.getpwnam(user).pw_uid
+    except KeyError:
+        return None
 
 
 def _read_sealed(report: Path) -> str:

@@ -15,7 +15,9 @@ expect() {
 there() { if sudo test -e "$1"; then echo there; else echo absent; fi; }
 status_of() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
-chief status
+state=$(chief status)
+echo "$state"
+expect "chief status finds chief's own web UI" 1 "$(grep -c '(responding)' <<< "$state")"
 # "USER PROGRAM", one line for each daemon process.
 daemons=$(ps -axo user=,command= | awk '/python3? .*-m chief[.]entrypoint/ { print $1, $2 }')
 echo "$daemons"

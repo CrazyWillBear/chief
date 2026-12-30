@@ -7,11 +7,12 @@ from pathlib import Path
 import pytest
 
 from chief.install import posture
-from chief.install.account_ask import Answers, ask_password
+from chief.install.account_ask import Answers, ask_auto_login, ask_password
 from chief.install.posture import read_posture
 from chief.install.session import (
     Desktop,
     SessionPlan,
+    auto_login_user,
     desktop_removal_steps,
     disk_encrypted,
     password_conflict,
@@ -47,7 +48,7 @@ def test_filevault_state_is_read_with_one_probe() -> None:
 
 
 def test_no_desktop_needs_no_steps() -> None:
-    assert _plan(None) == SessionPlan((), ())
+    assert _plan(None) == SessionPlan()
 
 
 def test_an_unencrypted_mac_logs_chief_in_by_itself() -> None:
@@ -90,10 +91,47 @@ def test_an_encrypted_mac_lets_chief_unlock_the_disk(encrypted: bool | None) -> 
 
 
 def test_what_a_mac_already_has_is_not_set_up_again() -> None:
-    done = Desktop(True, logs_in_alone=True, unlocks_disk=True, sharing=True)
+    done = Desktop(True, auto_login="chief", unlocks_disk=True, sharing=True)
     assert _plan(done).steps == ()
-    done = Desktop(False, logs_in_alone=True, sharing=True)
+    done = Desktop(False, auto_login="chief", sharing=True)
     assert _plan(done).steps == ()
+
+
+def test_the_owner_is_told_what_gets_weaker() -> None:
+    encrypted = " ".join(_plan(Desktop(encrypted=True), password="pw").weaker)
+    assert "Screen Sharing is on for this whole Mac" in encrypted
+    assert "chief's desktop is open on this Mac's own screen" in encrypted
+    assert "only root can read it" in encrypted
+    assert "chief's password unlocks this Mac's encrypted disk" in encrypted
+    plain = " ".join(_plan(Desktop(encrypted=False), password="pw").weaker)
+    assert "whoever takes the Mac can read it" in plain and "unlocks" not in plain
+
+
+@pytest.mark.parametrize(("typed", "taken"), [("", False), ("n", False), ("y", True)])
+def test_another_accounts_automatic_login_is_only_replaced_on_a_yes(
+    typed: str, taken: bool
+) -> None:
+    asked: list[str] = []
+
+    def prompt(question: str) -> str:
+        asked.append(question)
+        return typed
+
+    io = WizardIO(prompt=prompt)
+    theirs = Desktop(encrypted=False, auto_login="alice")
+    assert ask_auto_login(io, "chief", theirs) is taken
+    assert "logs alice in by itself" in asked[0]
+    for free in (None, Desktop(False), Desktop(False, auto_login="chief")):
+        assert ask_auto_login(io, "chief", free)
+    assert len(asked) == 1
+
+
+def test_without_automatic_login_the_owner_opens_the_desktop() -> None:
+    desktop = Desktop(encrypted=False, auto_login="alice", sharing=True)
+    plan = session_plan(desktop=desktop, user="chief", owner="alice", auto_login=False)
+    assert plan.steps == ()
+    assert "log in as chief" in plan.manual[0]
+    assert not any("own screen" in line for line in plan.weaker)
 
 
 def test_the_macs_state_is_read_from_its_own_tools() -> None:
@@ -105,12 +143,23 @@ def test_the_macs_state_is_read_from_its_own_tools() -> None:
         },
         fails={"dscl": "no such group"},
     )
-    assert read_desktop("chief", encrypted) == Desktop(True, True, True, True)
+    assert read_desktop("chief", encrypted) == Desktop(True, "chief", True, True)
     plain = FakeRunner(
         stdout={"fdesetup": "FileVault is Off.\n", "autoLoginUser": "alice\n"},
         fails={"launchctl print": "no such service"},
     )
-    assert read_desktop("chief", plain) == Desktop(False, sharing_restricted=True)
+    assert read_desktop("chief", plain) == Desktop(
+        False, auto_login="alice", sharing_restricted=True
+    )
+
+
+def test_an_account_named_for_automatic_login_needs_its_password_stored() -> None:
+    """Without it the Mac stops at its login window."""
+    named = {"autoLoginUser": "chief\n"}
+    assert auto_login_user(FakeRunner(stdout=named)) == "chief"
+    unstored = FakeRunner(stdout=named, fails={"/etc/kcpassword": "no such file"})
+    assert auto_login_user(unstored) is None
+    assert read_desktop("chief", unstored).auto_login is None
 
 
 def _password(answers: Answers, desktop: Desktop | None, *typed: str) -> str | None:
@@ -138,7 +187,7 @@ def test_an_existing_accounts_password_is_asked_only_for_automatic_login(
     )
     answers = Answers("existing", imessage=True)
     assert _password(answers, None) is None
-    assert _password(answers, Desktop(True, logs_in_alone=True)) is None
+    assert _password(answers, Desktop(True, auto_login="chief")) is None
     for encrypted in (True, False):
         assert _password(answers, Desktop(encrypted), "typo", "theirs") == "theirs"
 

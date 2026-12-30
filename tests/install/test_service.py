@@ -3,6 +3,7 @@
 import os
 import plistlib
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -10,9 +11,15 @@ from typing import Any
 import pytest
 
 from chief.install import service
+from chief.install.identity import record_path
 from chief.install.service import ServiceManager
 from chief.install.units import default_path_env, launchd_plist, systemd_unit
-from tests.install.fakes import FakeRunner
+from tests.install.fakes import (
+    FAKE_CHIEF_UID,
+    FakeRunner,
+    fake_passwd,
+    write_record,
+)
 
 LAUNCHER = Path("/usr/local/bin/chief")
 UID = os.getuid() + 1  # chief is never whoever runs the installer
@@ -79,9 +86,10 @@ def test_the_definitions_run_the_launcher_as_chief() -> None:
     assert job["EnvironmentVariables"] == {
         "PATH": path_env,
         "CHIEF_HOME": str(instance),
+        "CHIEF_LOG": str(instance / "data/chief.log"),
     }
-    assert job["StandardOutPath"] == job["StandardErrorPath"]
-    assert job["StandardOutPath"] == str(instance / "data/chief.log")
+    # The launcher opens it, as chief: launchd may do that as root.
+    assert not any(key.startswith("Standard") for key in job)
     # Apple's bash runs the launcher: its Full Disk Access grant survives a
     # Homebrew upgrade, which renames the Cellar path of brew's bash or uv.
     assert job["ProgramArguments"] == ["/bin/bash", str(LAUNCHER), "run"]
@@ -150,8 +158,30 @@ def test_wanting_the_desktop_later_removes_the_system_job(daemon_plist: Path) ->
 
 def test_chief_needs_no_sudo_for_its_own_login() -> None:
     runner = FakeRunner()
-    _manager("darwin", runner, desktop=True, uid=os.getuid()).start()
+    _manager("darwin", runner, desktop=True, uid=os.getuid()).uninstall()
     assert not any("sudo" in command for command in runner.ran)
+
+
+def test_the_state_of_a_service_in_a_closed_home_is_unknown(tmp_path: Path) -> None:
+    """An older `chief` command runs `status` as the owner, who can't look there."""
+    manager = _manager("darwin", FakeRunner(), desktop=True, home=tmp_path)
+    assert manager.status() == "not installed"
+    closed = tmp_path / "Library"
+    closed.mkdir(mode=0o000)
+    assert manager.status() == "unknown"
+    closed.chmod(0o700)
+
+
+def test_the_recorded_account_is_the_services_whoever_owns_this_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_passwd(monkeypatch, tmp_path, "chief")
+    platform = "darwin" if sys.platform == "darwin" else "linux"
+    write_record(record_path(platform), "chief", FAKE_CHIEF_UID)
+    assert ServiceManager.detect().home == tmp_path / "chief"
+    fake_passwd(monkeypatch, tmp_path)  # an uninstall stopped after deleting it
+    gone = ServiceManager.detect()
+    assert (gone.user, gone.uid, gone.desktop) == ("chief", FAKE_CHIEF_UID, False)
 
 
 @pytest.mark.parametrize(
@@ -213,14 +243,6 @@ def test_a_mac_reinstall_waits_for_bootout_before_bootstrapping() -> None:
     boot = next(i for i, c in enumerate(runner.calls) if "bootstrap" in c)
     assert len(prints) == 3 and boot > prints[-1]
     assert "kickstart" in runner.calls[-1]
-
-
-def test_a_mac_stop_returns_once_the_job_is_gone() -> None:
-    """Or `chief stop && chief start` bootstraps onto the draining job."""
-    runner = ScriptedRunner({JOB: [0, 0, 113]})
-    _manager("darwin", runner).stop()
-    assert "bootout" in runner.calls[0]
-    assert sum(JOB in call for call in runner.calls) == 3
 
 
 def test_a_mac_reinstall_retries_a_transient_bootstrap_failure() -> None:

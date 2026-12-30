@@ -9,7 +9,7 @@ loop: none of these probes is expensive and there is no state worth holding.
 
 from dataclasses import dataclass
 
-from chief.install.session import LOGIN_WINDOW, disk_encrypted
+from chief.install.session import auto_login_user, disk_encrypted
 from chief.install.units import LAUNCHD_DAEMON, Runner, default_runner
 
 NOT_APPLICABLE = "n/a"
@@ -29,7 +29,7 @@ class Posture:
     Attributes:
         user: The account the posture is for.
         encryption: ``on``, ``off``, ``unknown`` or ``n/a``.
-        auto_login: The auto-login user, ``off``, or ``n/a``.
+        auto_login: The account macOS logs in at boot, ``off``, or ``n/a``.
         session: ``present``, ``absent`` or ``n/a``.
     """
 
@@ -83,12 +83,11 @@ def read_posture(
     if platform != "darwin" or LAUNCHD_DAEMON.exists():
         return Posture(user, NOT_APPLICABLE, NOT_APPLICABLE, NOT_APPLICABLE)
     encrypted = disk_encrypted(platform, runner)
-    auto = runner(["defaults", "read", LOGIN_WINDOW, "autoLoginUser"])
     # A GUI domain only exists once someone has actually logged in as that uid.
     session = runner(["launchctl", "print", f"gui/{uid}"])
     return Posture(
         user=user,
         encryption=UNKNOWN if encrypted is None else (ON if encrypted else OFF),
-        auto_login=(auto.stdout.strip() if auto.returncode == 0 else "") or OFF,
+        auto_login=auto_login_user(runner) or OFF,
         session=PRESENT if session.returncode == 0 else ABSENT,
     )

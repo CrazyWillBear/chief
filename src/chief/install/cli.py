@@ -15,7 +15,7 @@ DEFAULT_LAUNCHER = Path("/usr/local/bin/chief")
 
 #: Commands the owner runs as themselves, for the sudo they need. Everything else
 #: runs as chief, in its instance (launcher.sh).
-AS_OWNER = frozenset({"account", "service-install", "start", "stop", "uninstall"})
+AS_OWNER = frozenset({"account", "service-install", "uninstall"})
 
 # Owner commands the running daemon answers. Their words are forwarded exactly
 # as typed, so argparse never reads a dash in a name or message as its own flag.
@@ -70,8 +70,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="leave starting it to the next boot or login",
     )
-    sub.add_parser("start", help="start the daemon via the service")
-    sub.add_parser("stop", help="stop the daemon via the service")
     status = sub.add_parser("status", help="service + web UI state")
     status.add_argument("--port", type=int, default=None)
     update_cmd = sub.add_parser("update", help="switch to the newest release tag")

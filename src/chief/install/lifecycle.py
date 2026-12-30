@@ -12,11 +12,17 @@ from pathlib import Path
 import httpx
 
 from chief.config import load_config
-from chief.home import code_dir
+from chief.home import chief_home, code_dir, instance_id
 from chief.install.account import DEFAULT_GROUP, DEFAULT_USER
 from chief.install.account_setup import StepRunner, default_step_runner, run_steps
 from chief.install.account_steps import Step, remove_steps
-from chief.install.identity import UntrustedRecord, chief_account, record_path
+from chief.install.identity import (
+    UntrustedRecord,
+    chief_account,
+    record_path,
+    recorded_account,
+    tree_owner,
+)
 from chief.install.service import ServiceManager
 from chief.install.session import desktop_removal_steps
 from chief.install.wizard_io import WizardIO
@@ -36,7 +42,7 @@ def web_url(port: int | None = None) -> str:
 
 
 def wait_for_health(url: str, *, timeout: float, interval: float = 0.25) -> bool:
-    """Poll until the web UI answers; a login redirect counts.
+    """Poll until this chief's web UI answers, not another one on its port.
 
     Args:
         url: The URL to poll.
@@ -44,17 +50,17 @@ def wait_for_health(url: str, *, timeout: float, interval: float = 0.25) -> bool
         interval: Seconds between attempts.
 
     Returns:
-        ``True`` once any answer below 500 arrives, ``False`` on timeout.
+        ``True`` once it names this instance, ``False`` on timeout.
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             response = httpx.get(
-                url,
+                f"{url}instance",
                 timeout=min(2.0, max(0.1, deadline - time.monotonic())),
                 follow_redirects=False,
             )
-            if response.status_code < 500:
+            if response.text == instance_id(chief_home()):
                 return True
         except httpx.HTTPError:
             pass
@@ -109,67 +115,95 @@ def uninstall(
             return 1
     service.uninstall()
     io = WizardIO(say=say)
-    remove = Step("remove the launcher", ("rm", "-f", str(launcher)), run_as="root")
+    # Last of all, whatever stays: until then this can be run again.
+    launcher_step = Step(
+        "remove the launcher", ("rm", "-f", str(launcher)), run_as="root"
+    )
     # As chief, never root: chief owns the way there, and could have linked it
     # to somebody else's files.
     purge = Step("delete data and secrets", ("rm", "-rf", *data), run_as=service.user)
-    try:
-        run_steps((remove, *((purge,) if purge_data else ())), io, execute)
-    except RuntimeError as exc:
-        say(f"stopped: {exc}.")
-        return 1
-    say("service + launcher removed.")
-    if not purge_data:
-        say("data + secrets kept (pass --purge-data to remove them).")
+    mac = service.platform == "darwin"
     # Only the sealed record names the account chief was set up with; a bare
     # `chief` in passwd may be someone else's, and userdel --remove takes the
     # home with it. No record, no question and no steps.
     record = record_path(service.platform)
     account, refusal = _recorded(record)
+    removal: tuple[Step, ...] = ()
+    if account is not None and not keep_account:
+        # Chief's code goes too, or it would belong to the next account that gets
+        # this uid. A clone that isn't the account's stays.
+        code = code_dir() if tree_owner(code_dir())[1] == account[1] else None
+        if _account_wanted(remove_account, assume_yes, account[0], code, confirm):
+            removal = _account_steps(service.platform, account, group, code, record)
+    try:
+        run_steps(
+            (
+                *(desktop_removal_steps(service.user) if mac else ()),
+                *((purge,) if purge_data else ()),
+                *removal,
+                launcher_step,
+            ),
+            io,
+            execute,
+        )
+    except RuntimeError as exc:
+        say(f"stopped: {exc}. Run this again once that is fixed.")
+        return 1
+    say("service + launcher removed.")
+    if service.desktop:
+        say(
+            "Screen Sharing is still on for this Mac: turn it off in System Settings > "
+            "General > Sharing if you don't use it."
+        )
+    if removal and account is not None:
+        say(f"account {account[0]} removed.")
+        return 0
+    if not purge_data:
+        say("data + secrets kept (pass --purge-data to remove them).")
     if refusal is not None:
         say(f"account left alone: {refusal}. Remove it by hand if you meant to.")
         return 1 if remove_account else 0
     if account is None:
         say(f"no account is recorded for this install, so {service.user} was kept.")
         return 0
-    user = account[0]
-    steps = (
-        *(desktop_removal_steps(user) if service.platform == "darwin" else ()),
-        *remove_steps(service.platform, user, group),
-        Step(
-            # Or the next account made with this uid would own chief's code.
-            f"give {code_dir()} to root",
-            ("chown", "-R", "0:0", str(code_dir())),
-            run_as="root",
+    say(f"account kept (run the installer, then uninstall, to delete {account[0]}).")
+    if remove_account and assume_yes and account[0] != DEFAULT_USER:
+        say(f"  {account[0]} is not the default name: run without --yes and type it.")
+    return 0
+
+
+def _account_steps(
+    platform: str,
+    account: tuple[str, int],
+    group: str,
+    code: Path | None,
+    record: Path,
+) -> tuple[Step, ...]:
+    """Plan deleting the account, its code and at last the record that names it."""
+    user, uid = account
+    return (
+        *remove_steps(platform, user, uid, group, gone=chief_account(record) is None),
+        *(
+            (Step(f"delete {code}", ("rm", "-rf", str(code)), run_as="root"),)
+            if code
+            else ()
         ),
-        # Last, once the account it names is gone; the run stops before it if not.
         Step(
             "forget the sealed account record",
             ("rm", "-f", str(record)),
             run_as="root",
         ),
     )
-    if keep_account or not _account_wanted(remove_account, assume_yes, user, confirm):
-        say(f"account kept (pass --remove-account to delete {user}).")
-        if remove_account and assume_yes and user != DEFAULT_USER:
-            say(f"  {user} is not the default name: run without --yes and type it.")
-        return 0
-    try:
-        run_steps(steps, io, execute)
-    except RuntimeError as exc:
-        say(f"account {user} not removed: {exc}.")
-        return 1
-    say(f"account {user} removed.")
-    return 0
 
 
 def _recorded(record: Path) -> tuple[tuple[str, int] | None, str | None]:
     """Read the sealed record: the account it names, or why it is refused."""
     try:
-        account = chief_account(record, sealed=True)
+        account = recorded_account(record, sealed=True)
     except UntrustedRecord as exc:
         return None, str(exc)
-    return account, _refusal(account)
+    refusal = _refusal(account)
+    return (None if refusal else account), refusal
 
 
 def _refusal(account: tuple[str, int] | None) -> str | None:
@@ -183,8 +217,10 @@ def _account_wanted(
     remove_account: bool,
     assume_yes: bool,
     user: str,
+    code: Path | None,
     confirm: Callable[[str], str],
 ) -> bool:
+    also = f", and chief's code in {code}," if code else ""
     if user != DEFAULT_USER:
         # A custom name came from a file on disk, so the owner types it back
         # rather than a flag or a "y" sending userdel at it.
@@ -192,7 +228,7 @@ def _account_wanted(
             return False
         answer = confirm(
             f"Type {user} to delete that account and its home, chief's instance and "
-            "message store included (anything else keeps it): "
+            f"message store included{also} (anything else keeps it): "
         )
         return answer.strip() == user
     if remove_account:
@@ -200,7 +236,7 @@ def _account_wanted(
     if assume_yes:
         return False
     answer = confirm(
-        f"Delete the {user} account and its home (instance and message store) too? "
-        "[y/N] "
+        f"Delete the {user} account and its home (instance and message store){also} "
+        "too? [y/N] "
     )
     return answer.strip().lower() in ("y", "yes")

@@ -105,7 +105,8 @@ def launchd_plist(
 
     Args:
         launcher: The launcher script the job executes.
-        instance: The instance directory: working directory, and home of the log.
+        instance: The instance directory: working directory, and home of the log,
+            which the launcher opens itself: launchd may do that as root.
         path_env: The ``PATH`` the service runs with.
         user: The account a system-level job runs as; ``None`` for a job that
             loads in that account's own login.
@@ -118,11 +119,13 @@ def launchd_plist(
         **({"UserName": user} if user else {}),
         "ProgramArguments": [LAUNCHD_SHELL, str(launcher), "run"],
         "WorkingDirectory": str(instance),
-        "EnvironmentVariables": {"PATH": path_env, "CHIEF_HOME": str(instance)},
+        "EnvironmentVariables": {
+            "PATH": path_env,
+            "CHIEF_HOME": str(instance),
+            "CHIEF_LOG": str(instance / "data" / "chief.log"),
+        },
         "RunAtLoad": True,
         # Restart crashes, but let `chief stop` (bootout) actually stop it.
         "KeepAlive": {"SuccessfulExit": False},
-        "StandardOutPath": str(instance / "data" / "chief.log"),
-        "StandardErrorPath": str(instance / "data" / "chief.log"),
     }
     return plistlib.dumps(payload, sort_keys=False).decode()

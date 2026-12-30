@@ -4,9 +4,10 @@ Linux gets a system-level systemd unit. A Mac gets a system-level launchd job
 too, unless chief uses iMessage or a browser: those need its desktop, so the
 job then lives in chief's own login and starts when chief logs in.
 
-Only root may change any of these, so commands go through ``sudo`` unless the
-caller already has the right. Definitions come from :mod:`.units`, and all work
-goes through one injected ``runner``, so tests never touch the machine.
+The ``chief`` command (command.sh) starts and stops it. Only root may change any of
+these, so commands go through ``sudo`` unless the caller already has the right.
+Definitions come from :mod:`.units`, and all work goes through one injected
+``runner``, so tests never touch the machine.
 """
 
 import os
@@ -19,7 +20,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from chief.home import INSTANCE_DIRNAME, code_dir
-from chief.install.identity import account_home, tree_owner
+from chief.install.account import default_home
+from chief.install.identity import (
+    account_home,
+    record_path,
+    recorded_account,
+    tree_owner,
+)
 from chief.install.units import (
     LAUNCHD_DAEMON,
     LAUNCHD_LABEL,
@@ -33,11 +40,12 @@ from chief.install.units import (
 )
 
 NOT_INSTALLED = "not installed"
+UNKNOWN = "unknown"
 
 
 @dataclass
 class ServiceManager:
-    """Install/uninstall/start/stop/status for the autostart service.
+    """Install/uninstall/status for the autostart service.
 
     Attributes:
         platform: ``"darwin"`` or ``"linux"``.
@@ -69,22 +77,28 @@ class ServiceManager:
 
     @classmethod
     def detect(cls, runner: Runner = default_runner) -> "ServiceManager":
-        """Build a manager for the chief whose code this is.
+        """Build a manager for the chief on this machine.
 
         Args:
             runner: Runs every command.
 
         Returns:
-            A manager for the account that owns the checkout.
+            A manager for the recorded account, or without a record for the one that
+            owns this checkout. Either may be gone, after half an uninstall.
         """
         platform = "darwin" if sys.platform == "darwin" else "linux"
-        user, uid = tree_owner(code_dir())
+        recorded = recorded_account(record_path(platform))
+        user, uid = recorded or tree_owner(code_dir())
+        try:
+            home, there = account_home(user), True
+        except KeyError:
+            home, there = default_home(platform, user), False
         return cls(
             platform=platform,
             user=user,
             uid=uid,
-            home=account_home(user),
-            desktop=platform == "darwin" and not LAUNCHD_DAEMON.exists(),
+            home=home,
+            desktop=platform == "darwin" and there and not LAUNCHD_DAEMON.exists(),
             runner=runner,
         )
 
@@ -156,38 +170,19 @@ class ServiceManager:
         if self.platform == "linux":
             self._root("systemctl", "daemon-reload")
 
-    def start(self) -> None:
-        """Start the service.
-
-        Raises:
-            RuntimeError: The start command failed.
-        """
-        if self.platform == "darwin":
-            # Bootstrap covers the post-`chief stop` state; kickstart starts.
-            self._bootstrap()
-            self._checked("launchctl", "kickstart", self._job)
-        else:
-            self._checked("systemctl", "start", SYSTEMD_UNIT_NAME)
-
-    def stop(self) -> None:
-        """Stop the service.
-
-        Raises:
-            RuntimeError: The stop command failed.
-        """
-        if self.platform == "darwin":
-            self._succeeded(self._bootout(), "launchctl bootout")
-        else:
-            self._checked("systemctl", "stop", SYSTEMD_UNIT_NAME)
-
     def status(self) -> str:
         """Report the service state; needs no rights when chief itself asks.
 
         Returns:
             ``"not installed"``, ``"stopped"``, ``"running"`` or ``"loaded"`` on
-            macOS; ``systemctl``'s state (or ``"unknown"``) on Linux.
+            macOS; ``systemctl``'s state on Linux; ``"unknown"`` when it can't be
+            read, as from another account when the definition is in chief's home.
         """
-        if not self.definition_path.is_file():
+        try:
+            self.definition_path.stat()
+        except PermissionError:
+            return UNKNOWN
+        except OSError:
             return NOT_INSTALLED
         if self.platform == "darwin":
             result = self.runner(["launchctl", "print", self._job])
@@ -195,7 +190,7 @@ class ServiceManager:
                 return "stopped"
             return "running" if "state = running" in result.stdout else "loaded"
         result = self.runner(["systemctl", "is-active", SYSTEMD_UNIT_NAME])
-        return result.stdout.strip() or "unknown"
+        return result.stdout.strip() or UNKNOWN
 
     def _write(self, launcher: Path) -> None:
         """Put the definition in place, owned by whoever launchd or systemd expects."""
@@ -245,16 +240,15 @@ class ServiceManager:
         argv = ("launchctl", "bootstrap", self._domain, str(self.definition_path))
         return self._root(*argv).returncode == 0
 
-    def _bootout(self, attempts: int = 20) -> subprocess.CompletedProcess[str]:
+    def _bootout(self, attempts: int = 20) -> None:
         """Unload the job, and wait until it is gone."""
         # ``bootout`` returns while the old job drains, and a bootstrap then
         # fails ``5: Input/output error``.
-        result = self._root("launchctl", "bootout", self._job)
+        self._root("launchctl", "bootout", self._job)
         for _ in range(attempts):
             if self._root("launchctl", "print", self._job).returncode:
                 break
             self.sleep(0.5)
-        return result
 
     def _bootstrap_retrying(self, attempts: int = 20) -> None:
         for _ in range(attempts - 1):
@@ -275,10 +269,8 @@ class ServiceManager:
             result = self.runner([*(() if mine else ("sudo", "-u", self.user)), *argv])
         else:
             result = self._root(*argv)
-        self._succeeded(result, " ".join(argv))
-
-    def _succeeded(self, result: subprocess.CompletedProcess[str], what: str) -> None:
         if result.returncode != 0:
             raise RuntimeError(
-                f"{what} failed ({result.returncode}): {result.stderr.strip()}"
+                f"{' '.join(argv)} failed ({result.returncode}): "
+                f"{result.stderr.strip()}"
             )

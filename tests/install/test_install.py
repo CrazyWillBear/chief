@@ -10,7 +10,9 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,7 @@ from typing import Any
 import pytest
 
 from chief.config import load_config
-from chief.home import chief_home, code_dir
+from chief.home import chief_home, code_dir, instance_id
 from chief.hooks.context import TurnContext
 from chief.install import (
     updatecheck,
@@ -26,6 +28,7 @@ from chief.install import (
 )
 from chief.install.cli import build_parser, parse_args
 from chief.install.commands import ensure_config, main
+from chief.install.lifecycle import wait_for_health
 from chief.install.updatecheck import UpdateStatus
 from chief.install.wizard import WizardIO, WizardResult, run_wizard
 
@@ -636,3 +639,50 @@ def test_install_sh_without_a_terminal_stops_when_sudo_wants_a_password(
     assert "in a terminal" in result.stderr
     # Nothing was set up: sudo was only asked whether it needs a password.
     assert (tmp_path / "calls").read_text() == "sudo\n"
+
+
+class _Page(BaseHTTPRequestHandler):
+    """A web UI that names the instance in ``serves`` when asked."""
+
+    serves = ""
+
+    def do_GET(self) -> None:
+        self.send_response(200 if self.path == "/instance" else 303)
+        self.end_headers()
+        self.wfile.write(self.serves.encode())
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+def test_only_this_chiefs_web_ui_counts_as_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another chief on the same port once answered for one that never started."""
+    with HTTPServer(("127.0.0.1", 0), _Page) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/"
+        monkeypatch.setattr(_Page, "serves", instance_id(Path("/home/other/.chief")))
+        assert not wait_for_health(url, timeout=0.3, interval=0.05)
+        monkeypatch.setattr(_Page, "serves", instance_id(chief_home()))
+        assert wait_for_health(url, timeout=5)
+        server.shutdown()
+
+
+@pytest.mark.parametrize("owner", ["root", "4242", "somebody"])
+def test_bootstrap_only_reuses_a_clone_that_has_an_account(
+    tmp_path: Path, owner: str
+) -> None:
+    clone = tmp_path / "chief"
+    (clone / ".git").mkdir(parents=True)
+    script = f"""
+        source {code_dir() / "bootstrap.sh"}
+        owner_of() {{ echo {owner}; }}
+        id() {{ [ "$1" = somebody ]; }}
+        sudo() {{ "$@"; }}
+        set_aside {clone}
+    """
+    subprocess.run(["bash", "-c", script], check=True, capture_output=True)
+    left = sorted(path.name for path in tmp_path.iterdir())
+    if owner == "somebody":
+        assert left == ["chief"]
+    else:
+        assert len(left) == 1 and left[0].startswith("chief.old-")

@@ -68,6 +68,11 @@ def _tree_steps(tree: Path, user: str, group: str) -> tuple[Step, ...]:
     # recursive pass is about to touch.
     return (
         Step(
+            "delete the Python environment your account made there, if any",
+            ("rm", "-rf", str(tree / ".venv")),
+            run_as="root",
+        ),
+        Step(
             f"let everyone read {tree}, and only its owner change it",
             ("chmod", "-R", "u+rwX,go+rX,go-w", str(tree)),
             run_as="root",

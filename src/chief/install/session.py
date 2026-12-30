@@ -26,9 +26,9 @@ _KC_KEY = bytes.fromhex("7d895223d2bcddeaa3b91f")
 _SHARING_GROUP = "com.apple.access_screensharing"
 
 __all__ = [
-    "LOGIN_WINDOW",
     "Desktop",
     "SessionPlan",
+    "auto_login_user",
     "desktop_removal_steps",
     "disk_encrypted",
     "password_conflict",
@@ -44,11 +44,13 @@ class SessionPlan:
 
     Attributes:
         steps: Commands the installer runs.
+        weaker: What this makes less safe on the Mac, said before anything runs.
         manual: Notes on what the human must still do.
     """
 
-    steps: tuple[Step, ...]
-    manual: tuple[str, ...]
+    steps: tuple[Step, ...] = ()
+    weaker: tuple[str, ...] = ()
+    manual: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -57,14 +59,14 @@ class Desktop:
 
     Attributes:
         encrypted: Whether the disk is; ``None`` when unknown.
-        logs_in_alone: Whether macOS already logs chief in at boot.
+        auto_login: The account macOS logs in by itself at boot, if any.
         unlocks_disk: Whether chief may already unlock an encrypted disk.
         sharing: Whether Screen Sharing is running.
         sharing_restricted: Whether only listed accounts may use it.
     """
 
     encrypted: bool | None
-    logs_in_alone: bool = False
+    auto_login: str | None = None
     unlocks_disk: bool = False
     sharing: bool = False
     sharing_restricted: bool = False
@@ -92,6 +94,23 @@ def disk_encrypted(platform: str, runner: Runner = default_runner) -> bool | Non
     if "FileVault is Off" in result.stdout:
         return False
     return None
+
+
+def auto_login_user(runner: Runner = default_runner) -> str | None:
+    """Read which account macOS logs in by itself at boot.
+
+    Args:
+        runner: Runs the probe commands; replaceable in tests.
+
+    Returns:
+        Its name; ``None`` when there is none, or one is named with no password
+        stored, which leaves the Mac at its login window.
+    """
+    named = runner(["defaults", "read", LOGIN_WINDOW, "autoLoginUser"])
+    stored = runner(["test", "-e", _KCPASSWORD])
+    if named.returncode != 0 or stored.returncode != 0:
+        return None
+    return named.stdout.strip() or None
 
 
 def password_conflict(login_password: str, apple_id_password: str) -> str | None:
@@ -144,13 +163,12 @@ def read_desktop(user: str, runner: Runner = default_runner) -> Desktop:
     Returns:
         The state as read.
     """
-    auto = runner(["defaults", "read", LOGIN_WINDOW, "autoLoginUser"])
     token = runner(["sysadminctl", "-secureTokenStatus", user])
     sharing = runner(["launchctl", "print", "system/com.apple.screensharing"])
     group = runner(["dscl", ".", "-read", f"/Groups/{_SHARING_GROUP}"])
     return Desktop(
         encrypted=disk_encrypted("darwin", runner),
-        logs_in_alone=auto.returncode == 0 and auto.stdout.strip() == user,
+        auto_login=auto_login_user(runner),
         # It reports on stderr.
         unlocks_disk="ENABLED" in token.stdout + token.stderr,
         sharing=sharing.returncode == 0,
@@ -159,7 +177,12 @@ def read_desktop(user: str, runner: Runner = default_runner) -> Desktop:
 
 
 def session_plan(
-    *, desktop: Desktop | None, user: str, owner: str, password: str | None = None
+    *,
+    desktop: Desktop | None,
+    user: str,
+    owner: str,
+    password: str | None = None,
+    auto_login: bool = True,
 ) -> SessionPlan:
     """Choose how chief's desktop comes up on this machine.
 
@@ -168,36 +191,54 @@ def session_plan(
         user: Chief's account name.
         owner: The installing owner, an admin of this Mac.
         password: Chief's login password; required to set up automatic login.
+        auto_login: Whether macOS is to log chief in at boot.
 
     Returns:
-        The steps, and notes for the human.
+        The steps, what they make weaker, and notes for the human.
 
     Raises:
         ValueError: Automatic login is to be set up without a password.
     """
     if desktop is None:
-        return SessionPlan((), ())
-    steps = (
-        *_sharing_steps(desktop, user),
-        *_auto_login_steps(desktop, user, password),
-    )
-    note = (
-        f"after a reboot macOS logs {user} in by itself; switch to your own account "
-        "from there. A macOS update can turn this off: `chief status` says so"
-    )
+        return SessionPlan()
+    by_hand = f"open Screen Sharing to vnc://127.0.0.1 and log in as {user}"
+    steps = _sharing_steps(desktop, user)
+    weaker = [
+        "Screen Sharing is on for this whole Mac, not only for chief: anybody on "
+        "your network can reach its login window"
+    ]
+    if auto_login:
+        steps += _auto_login_steps(desktop, user, password)
+        weaker.append(
+            f"{user}'s desktop is open on this Mac's own screen after a restart, for "
+            f"anybody standing at it. {user}'s password is stored on the disk"
+            + (
+                ", which isn't encrypted: whoever takes the Mac can read it"
+                if desktop.encrypted is False
+                else " for that, where only root can read it"
+            )
+        )
+        note = (
+            f"after a reboot macOS logs {user} in by itself; switch to your own "
+            "account from there. A macOS update can turn this off: `chief status` "
+            "says so"
+        )
+    else:
+        note = f"after a reboot chief stays down until you {by_hand}"
     if desktop.encrypted is False:
-        return SessionPlan(steps, (note,))
+        return SessionPlan(steps, tuple(weaker), (note,))
+    weaker.append(f"{user}'s password unlocks this Mac's encrypted disk, as yours does")
     return SessionPlan(
         (*steps, *_disk_unlock_steps(desktop, user, owner)),
+        tuple(weaker),
         (
             note,
             "the disk is encrypted, so somebody has to unlock it first. On this "
             f"Mac's own screen, pick {user}: macOS opens the desktop of whoever "
-            "unlocks it. If you picked yourself, open Screen Sharing to "
-            f"vnc://127.0.0.1 and log in as {user}",
+            f"unlocks it. If you picked yourself, {by_hand}",
             "Screen Sharing can't reach that screen. From another computer, ssh to "
             "this Mac and type your password there (macOS 26 or later, with Remote "
-            f"Login on); macOS then logs {user} in",
+            "Login on)" + (f"; macOS then logs {user} in" if auto_login else ""),
         ),
     )
 
@@ -278,7 +319,7 @@ def _sharing_steps(desktop: Desktop, user: str) -> tuple[Step, ...]:
 def _auto_login_steps(
     desktop: Desktop, user: str, password: str | None
 ) -> tuple[Step, ...]:
-    if desktop.logs_in_alone:
+    if desktop.auto_login == user:
         return ()
     if not password:
         raise ValueError("automatic login needs chief's login password")

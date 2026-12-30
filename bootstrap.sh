@@ -153,20 +153,31 @@ ensure_uv() {
   ok "uv"
 }
 
+# shellcheck disable=SC2012  # stat has no spelling both macOS and Linux take
+owner_of() { ls -ld "$1" | awk '{print $3}'; }
+
 # Run git as whoever owns the clone: chief, once it is installed.
 repo_git() {
   local dir="$1" owner
   shift
-  # shellcheck disable=SC2012  # stat has no spelling both macOS and Linux take
-  owner="$(ls -ld "$dir" | awk '{print $3}')"
+  owner="$(owner_of "$dir")"
   if [ "$owner" = "$(id -un)" ]; then
     git -C "$dir" "$@"
-  elif ! id "$owner" >/dev/null 2>&1; then
-    # Its account was deleted; install.sh gives the clone to the next one.
-    sudo git -c safe.directory="$dir" -C "$dir" "$@"
   else
     sudo -H -u "$owner" git -C "$dir" "$@"
   fi
+}
+
+# A clone left without an account of its own is not picked up again: chief's was
+# deleted, or an install stopped halfway.
+set_aside() {
+  local dir="$1" owner aside
+  [ -e "$dir/.git" ] || return 0
+  owner="$(owner_of "$dir")"
+  if [ "$owner" != root ] && id "$owner" >/dev/null 2>&1; then return 0; fi
+  aside="$dir.old-$(date +%Y%m%d-%H%M%S)"
+  sudo mv "$dir" "$aside"
+  miss "$dir was left by an earlier install: moved to $aside, delete it when you like"
 }
 
 # Clone (or update) the repo. Fresh clones pin to a release tag on a real
@@ -177,6 +188,7 @@ repo_git() {
 # adopted onto `main` in place without moving the working tree.
 fetch_repo() {
   local dir="$1" ref="${2:-}" fresh=""
+  set_aside "$dir"
   if [ -d "$dir/.git" ]; then
     say "existing install found at $dir — updating"
     repo_git "$dir" fetch --tags --force origin

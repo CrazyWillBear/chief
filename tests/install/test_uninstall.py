@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from chief.home import code_dir
+from chief.install import lifecycle
 from chief.install.lifecycle import uninstall
 from chief.install.service import ServiceManager
 from tests.install.fakes import (
@@ -65,8 +66,9 @@ def test_a_purge_deletes_data_as_chief_never_as_root(tmp_path: Path) -> None:
     """Chief owns the way there: root would follow a link it planted."""
     _, _, steps = _remove(tmp_path, purge_data=True, remove_account=False)
     instance = tmp_path / "chief" / ".chief"
-    assert steps.ran[1:] == [
-        f"sudo -H -u chief rm -rf {instance / 'data'} {instance / 'secrets'}"
+    assert steps.ran == [
+        f"sudo -H -u chief rm -rf {instance / 'data'} {instance / 'secrets'}",
+        LAUNCHER_GONE,
     ]
 
 
@@ -82,15 +84,66 @@ def test_the_account_is_removed_when_asked(tmp_path: Path, record: Path) -> None
     write_record(record, "chief", FAKE_CHIEF_UID)
     code, said, steps = _remove(tmp_path)
     assert code == 0 and "account chief removed." in said
-    # The record goes last, once the account it names is gone: a stale one
-    # would name a uid a later account could be given.
-    assert steps.ran == [
-        LAUNCHER_GONE,
+    # The record goes once the account it names is gone, and the command last: until
+    # then the uninstall can be run again.
+    assert steps.ran[0].endswith(str(FAKE_CHIEF_UID)) and "pkill" in steps.ran[0]
+    assert steps.ran[1:] == [
         "sudo userdel --remove chief",
         "sudo groupdel --force chief",
-        f"sudo chown -R 0:0 {code_dir()}",
         f"sudo rm -f {record}",
+        LAUNCHER_GONE,
     ]
+
+
+def test_the_accounts_code_goes_with_it_and_the_question_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: Path
+) -> None:
+    """Anybody else's clone, as in the test above, stays."""
+    write_record(record, "chief", FAKE_CHIEF_UID)
+    monkeypatch.setattr(lifecycle, "tree_owner", lambda tree: ("chief", FAKE_CHIEF_UID))
+    asked: list[str] = []
+
+    def confirm(question: str) -> str:
+        asked.append(question)
+        return "y"
+
+    code, _, steps = _remove(
+        tmp_path, assume_yes=False, remove_account=False, confirm=confirm
+    )
+    assert code == 0 and f"chief's code in {code_dir()}" in asked[0]
+    assert f"sudo rm -rf {code_dir()}" in steps.ran
+
+
+def test_an_uninstall_that_stopped_after_the_account_can_be_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: Path
+) -> None:
+    write_record(record, "chief", FAKE_CHIEF_UID)
+    fake_passwd(monkeypatch, tmp_path)  # chief is gone
+    code, _, steps = _remove(tmp_path)
+    assert code == 0
+    assert steps.ran == [
+        "sudo groupdel --force chief",
+        f"sudo rm -f {record}",
+        LAUNCHER_GONE,
+    ]
+
+
+@pytest.mark.parametrize("desktop", [True, False])
+def test_a_mac_loses_its_desktop_setup_even_when_the_account_stays(
+    tmp_path: Path, desktop: bool
+) -> None:
+    service = ServiceManager(
+        platform="darwin",
+        user="chief",
+        uid=FAKE_CHIEF_UID,
+        home=tmp_path / "chief",
+        desktop=desktop,
+        runner=FakeRunner(fails={"launchctl print": "gone"}),
+    )
+    code, said, steps = _remove(tmp_path, service=service, remove_account=False)
+    assert code == 0 and steps.ran[-1] == LAUNCHER_GONE
+    assert "/etc/kcpassword" in steps.ran[0] and "dseditgroup" in steps.ran[1]
+    assert any("Screen Sharing is still on" in line for line in said) is desktop
 
 
 def test_keep_account_answers_the_question(tmp_path: Path, record: Path) -> None:
@@ -117,7 +170,7 @@ def test_a_failed_removal_stops_and_fails(tmp_path: Path, record: Path) -> None:
     write_record(record, "chief", FAKE_CHIEF_UID)
     code, said, steps = _remove(tmp_path, execute=RecordingRunner(fail="userdel"))
     assert code == 1
-    assert "userdel" in steps.ran[-1]
+    assert "userdel" in steps.ran[-1]  # the command stays, to run this again
     assert "account chief removed." not in said
     assert any("userdel" in line and "failed" in line for line in said)
 

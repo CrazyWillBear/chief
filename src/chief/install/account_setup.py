@@ -6,6 +6,7 @@ optional: chief never runs as its owner, so declining ends the install.
 """
 
 import grp
+import os
 import pwd
 import shlex
 import subprocess
@@ -29,13 +30,26 @@ from chief.install.account_ask import (
     Answers,
     account_exists,
     ask,
+    ask_auto_login,
     ask_password,
     unusable_reason,
 )
 from chief.install.account_steps import record_steps
 from chief.install.browser import browser_steps
-from chief.install.identity import account_home, chief_account, record_path, tree_owner
-from chief.install.session import Desktop, read_desktop, session_plan
+from chief.install.identity import (
+    account_home,
+    chief_account,
+    record_path,
+    sudo_reason,
+    tree_owner,
+)
+from chief.install.old_install import old_command_steps, old_service_steps
+from chief.install.session import (
+    SessionPlan,
+    desktop_removal_steps,
+    read_desktop,
+    session_plan,
+)
 from chief.install.units import Runner, default_runner
 from chief.install.wizard_io import WizardIO
 
@@ -155,9 +169,39 @@ def setup_account(
         )
     else:
         answers = _scripted_answers(platform, recorded)
+    if answers.choice == EXISTING and (reason := sudo_reason(answers.user, probe)):
+        raise RuntimeError(f"chief can't have that account: {reason}")
+    old_service = old_service_steps(platform, home, os.getuid())
+    if old_service and not interactive:
+        raise RuntimeError(
+            "an older chief runs as you on this machine, and would keep chief's port: "
+            "run the installer in a terminal, and it asks to stop that one"
+        )
     needs_desktop = platform == "darwin" and (answers.browser or answers.imessage)
     desktop = read_desktop(answers.user, probe) if needs_desktop else None
-    password = ask_password(io, answers, platform=platform, desktop=desktop)
+    auto_login = ask_auto_login(io, answers.user, desktop)
+    password = ask_password(
+        io, answers, platform=platform, desktop=desktop, auto_login=auto_login
+    )
+    session = session_plan(
+        desktop=desktop,
+        user=answers.user,
+        owner=owner,
+        password=password,
+        auto_login=auto_login,
+    )
+    if platform == "darwin" and not needs_desktop and recorded is not None:
+        # An earlier install may have set it up, for answers that were yes then.
+        session = SessionPlan(desktop_removal_steps(recorded))
+    old = (
+        *old_service,
+        *old_command_steps(home),
+        *(
+            old_command_steps(account_home(answers.user), answers.user)
+            if answers.choice == EXISTING
+            else ()
+        ),
+    )
     take_tree = tree_owner(tree)[0] != answers.user
     if take_tree and (closed := _closed_parent(tree)):
         # Before the tree changes hands, not after.
@@ -184,9 +228,10 @@ def setup_account(
             plan,
             answers,
             platform=platform,
-            owner=owner,
-            password=password,
-            desktop=desktop,
+            session=session,
+            desktop=desktop is not None,
+            old=old,
+            replaces=bool(old_service),
             scratch=scratch,
             io=io,
             confirm=interactive,
@@ -216,9 +261,10 @@ def _build(
     answers: Answers,
     *,
     platform: str,
-    owner: str,
-    password: str | None,
-    desktop: Desktop | None,
+    session: SessionPlan,
+    desktop: bool,
+    old: tuple[Step, ...],
+    replaces: bool,
     scratch: Path,
     io: WizardIO,
     confirm: bool,
@@ -226,9 +272,6 @@ def _build(
     execute: StepRunner,
 ) -> Setup:
     """Show every step, and on a yes run them and seal the account record."""
-    session = session_plan(
-        desktop=desktop, user=plan.user, owner=owner, password=password
-    )
     browser, by_hand = (
         browser_steps(platform, scratch) if answers.browser else ((), None)
     )
@@ -240,8 +283,32 @@ def _build(
         *_reach_checks(plan.user, (*answers.read, *answers.write)),
         *browser,
         *session.steps,
+        *old,
     )
     _show((*plan.account, *seal, *rest), io)
+    changes = [
+        *(
+            (
+                "the older chief that runs as you is stopped for good; its files stay "
+                "in ~/.chief (docs/OPERATIONS.md says how to move them over)",
+            )
+            if replaces
+            else ()
+        ),
+        *session.weaker,
+        *(
+            (
+                "you give /bin/bash Full Disk Access, for iMessage: that counts for "
+                "every account on this Mac, not only chief's",
+            )
+            if answers.imessage
+            else ()
+        ),
+    ]
+    if changes:
+        io.say("Before you say yes, know that this also means:")
+    for change in changes:
+        io.say(f"  - {change}")
     if confirm and io.prompt("  run them? [Y/n]: ").strip().lower() in ("n", "no"):
         raise RuntimeError(
             "stopped, and nothing was changed. Chief always runs as its own account, "
@@ -257,7 +324,7 @@ def _build(
     run_steps(rest, io, execute)
     setup = Setup(
         user=plan.user,
-        desktop=desktop is not None,
+        desktop=desktop,
         imessage=answers.imessage,
         manual=(
             *((by_hand,) if by_hand else ()),

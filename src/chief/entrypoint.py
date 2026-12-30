@@ -20,6 +20,7 @@ from chief.install.update import sync_deps
 from chief.install.update_guard import (
     check_pending,
     mark_healthy,
+    note_failure,
     old_layout_note,
 )
 from chief.instance_lock import AlreadyRunning, acquire_instance_lock
@@ -205,6 +206,7 @@ def refuse_wrong_account() -> None:
     refusal = boot_refusal(sys.platform, os.environ)
     if refusal is not None:
         logger.error("refusing to start: %s", refusal)
+        note_failure(code_dir(), refusal)
         raise SystemExit(1)
     if os.environ.get(DEV_ENV) == "1":
         logger.warning("%s=1: chief runs as you and can do anything you can", DEV_ENV)
@@ -266,6 +268,9 @@ async def amain() -> None:
     except AlreadyRunning:
         logger.error("another chief instance is already running — refusing to start")
         raise SystemExit(1) from None
+    except Exception as exc:
+        note_failure(code_dir(), f"{type(exc).__name__}: {exc}")
+        raise
     record_config(instance_dir / "config.yaml", config.db_path.parent)
     # Held on to until shutdown.
     packing = accept_boot(app, instance_dir)  # noqa: F841

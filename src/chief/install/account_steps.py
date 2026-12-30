@@ -31,7 +31,7 @@ class Step:
         run_as: Account to run as; ``None`` is the installing owner.
         stdin: Text piped to the command, if any.
         fallback: What the owner does instead if the step fails; ``None`` when
-            the install can't go on without it.
+            the rest can't go on without it.
     """
 
     description: str
@@ -157,7 +157,21 @@ def group_steps(
     )
 
 
-def remove_steps(platform: str, user: str, group: str) -> tuple[Step, ...]:
+# On a Mac first its login, whose programs would come back. A little patience, as
+# an account with a program still running can't be deleted on Linux.
+_END_PROGRAMS = """
+[ "$(uname -s)" != Darwin ] || launchctl bootout "gui/$0" 2>/dev/null
+pkill -KILL -u "$0"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  pgrep -u "$0" >/dev/null || break
+  sleep 0.5
+done
+"""
+
+
+def remove_steps(
+    platform: str, user: str, uid: int, group: str, *, gone: bool = False
+) -> tuple[Step, ...]:
     """Plan the steps that delete chief's account, its home and the shared group.
 
     Destructive and never the default: chief's home holds its message store.
@@ -165,34 +179,36 @@ def remove_steps(platform: str, user: str, group: str) -> tuple[Step, ...]:
     Args:
         platform: ``sys.platform`` value; ``"darwin"`` selects the macOS commands.
         user: Name of the account to delete.
+        uid: Its user id.
         group: Name of the shared group to delete.
+        gone: The account is deleted already, by an uninstall that stopped there.
 
     Returns:
         The steps, in order.
     """
+    delete: tuple[str, ...]
+    ungroup: tuple[str, ...]
     if platform == "darwin":
-        return (
-            Step(
-                f"delete the {user} account and its home",
-                ("sysadminctl", "-deleteUser", user, "-secure"),
-                run_as="root",
-            ),
-            Step(
-                "delete the shared group",
-                ("dseditgroup", "-o", "delete", group),
-                run_as="root",
-            ),
-        )
-    return (
+        delete = ("sysadminctl", "-deleteUser", user, "-secure")
+        ungroup = ("dseditgroup", "-o", "delete", group)
+    else:
+        delete = ("userdel", "--remove", user)
+        ungroup = ("groupdel", "--force", group)
+    account = (
         Step(
-            f"delete the {user} account and its home",
-            ("userdel", "--remove", user),
+            f"end every program {user} still runs",
+            ("sh", "-c", _END_PROGRAMS, str(uid)),
             run_as="root",
         ),
+        Step(f"delete the {user} account and its home", delete, run_as="root"),
+    )
+    return (
+        *(() if gone else account),
         Step(
             "delete the shared group",
-            ("groupdel", "--force", group),
+            ungroup,
             run_as="root",
+            fallback=f"nothing, if the {group} group is gone already",
         ),
     )
 

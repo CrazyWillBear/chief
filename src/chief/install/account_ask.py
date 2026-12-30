@@ -26,6 +26,7 @@ __all__ = [
     "Answers",
     "account_exists",
     "ask",
+    "ask_auto_login",
     "ask_password",
     "unusable_reason",
 ]
@@ -75,8 +76,33 @@ def unusable_reason(user: str, owner: str) -> str | None:
     return admin_reason(user)
 
 
+def ask_auto_login(io: WizardIO, user: str, desktop: Desktop | None) -> bool:
+    """Decide whether macOS is to log chief in at boot, asking if that takes a place.
+
+    Args:
+        io: The wizard's terminal surface.
+        user: Chief's account name.
+        desktop: What the Mac has for chief's desktop, if chief needs one.
+
+    Returns:
+        True unless another account has that place and the owner keeps it there.
+    """
+    if desktop is None or desktop.auto_login in (None, user):
+        return True
+    answer = io.prompt(
+        f"  This Mac logs {desktop.auto_login} in by itself when it starts. Only one "
+        f"account can have that. Give it to {user} instead? [y/N]: "
+    )
+    return answer.strip().lower() in ("y", "yes")
+
+
 def ask_password(
-    io: WizardIO, answers: Answers, *, platform: str, desktop: Desktop | None
+    io: WizardIO,
+    answers: Answers,
+    *,
+    platform: str,
+    desktop: Desktop | None,
+    auto_login: bool = True,
 ) -> str | None:
     """Ask for chief's login password, where something needs it.
 
@@ -85,12 +111,14 @@ def ask_password(
         answers: What the owner chose.
         platform: ``sys.platform`` value; Linux accounts get no password.
         desktop: What the Mac has for chief's desktop, if chief needs one.
+        auto_login: Whether macOS is to log chief in at boot.
 
     Returns:
         The password, or ``None`` when nothing needs it.
     """
+    auto_login = auto_login and desktop is not None
     if answers.choice == EXISTING:
-        if desktop is None or desktop.logs_in_alone:
+        if not auto_login or (desktop and desktop.auto_login == answers.user):
             return None
         while True:
             password = io.prompt_secret(f"  {answers.user}'s login password: ")
@@ -100,7 +128,7 @@ def ask_password(
     if platform != "darwin":
         return None
     return _new_password(
-        io, answers.user, check_apple_id=desktop is not None and answers.imessage
+        io, answers.user, check_apple_id=auto_login and answers.imessage
     )
 
 

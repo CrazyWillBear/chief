@@ -14,6 +14,7 @@ from chief.agent.manager import SessionManager
 from chief.approvals import Answer, Approval, ApprovalBroker, Card
 from chief.bus import EventBus
 from chief.classifiers import Classifier, ClassifierRegistry
+from chief.home import chief_home, instance_id
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.service import MonitorService
@@ -157,6 +158,15 @@ async def test_wrong_password_is_rejected(web: WebParts) -> None:
     response = await client.post("/login", data={"password": "nope"})
     assert response.status_code == 401
     assert "Wrong password" in response.text
+
+
+async def test_the_page_says_which_instance_it_serves_before_any_login(
+    web: WebParts,
+) -> None:
+    """`chief status` and the installer ask, to tell two chiefs on a machine apart."""
+    client, *_ = web
+    response = await client.get("/instance")
+    assert (response.status_code, response.text) == (200, instance_id(chief_home()))
 
 
 async def test_login_then_chat_page(web: WebParts) -> None:

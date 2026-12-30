@@ -59,6 +59,7 @@ def _update(repo_dir: Path) -> int:
         repo_dir=repo_dir,
         source=load_config().update_source,
         on_switched=switched.append,
+        retry_reverted=True,
     )
     if switched:
         print(
@@ -139,11 +140,6 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
             else "autostart service installed, not started yet."
         )
         return 0
-    if command in ("start", "stop"):
-        service = ServiceManager.detect()
-        (service.start if command == "start" else service.stop)()
-        print("started." if command == "start" else "stopped.")
-        return 0
     if command == "status":
         service = ServiceManager.detect()
         print(f"service: {service.status()}")
@@ -194,7 +190,10 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         if wait_for_health(url, timeout=args.timeout):
             print(f"web UI is up: {url}")
             return 0
-        print(f"web UI did not answer within {args.timeout:.0f}s: {url}")
+        print(
+            f"chief's web UI did not answer within {args.timeout:.0f}s: {url} "
+            "(if something else does, it holds chief's port)"
+        )
         return 1
     if command == "web-url":
         print(web_url())
