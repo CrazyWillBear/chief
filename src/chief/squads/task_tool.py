@@ -2,14 +2,13 @@
 
 from typing import TypeGuard
 
+from chief.agent.tool_sets import SQUAD_TASK
 from chief.provider.base import ToolSpec
 from chief.squads.task_notes import NOTE_CHARS, RESULT_CHARS
 from chief.squads.task_rules import TaskChange
 from chief.squads.tasks import TaskBoard
 from chief.squads.text import SquadError
 from chief.tools import Tool, ToolContext, ToolRegistry
-
-SQUAD_TASK = "squad_task"
 
 _SPEC = ToolSpec(
     name=SQUAD_TASK,

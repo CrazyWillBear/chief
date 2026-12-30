@@ -15,7 +15,8 @@ the chat at the top of the web sidebar; display only) and ``allow`` / ``ask``
 (gate rules for this chat only: ``allow`` clears a call here without a card,
 ``ask`` cards it here even when the lists approve it) and ``auto`` (the
 chat's own auto-mode setting, true or false; absent means it follows the global
-switch). The thread key is
+switch) and ``tools`` (which tools the chat is offered; see
+``chief.agent.tool_sets``). The thread key is
 percent-encoded into the directory name so no key can name a path outside the
 root; capitals are escaped as well so keys that differ only by case stay
 distinct on a case-insensitive disk. A bad file never breaks a thread: it is
@@ -28,9 +29,9 @@ import logging
 import re
 import shutil
 import urllib.parse
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal, TypeGuard
 
 import yaml
 
@@ -47,9 +48,14 @@ SESSION_INSTRUCTIONS_MAX_CHARS = 8000
 # A longer Settings.yaml is ignored whole: YAML cut short is not YAML.
 SETTINGS_MAX_CHARS = 8000
 # _invalid says what each may hold; _load ignores any other value.
-KNOWN_KEYS = frozenset({"model", "effort", "mcp", "pinned", "allow", "ask", "auto"})
+KNOWN_KEYS = frozenset(
+    {"model", "effort", "mcp", "pinned", "allow", "ask", "auto", "tools"}
+)
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
+_TOOLS_REASON = "'tools' must map set to a name, on to tool names, off to {tool: who}"
+# What tools() returns for a bad block: only the reporting tools stay open.
+LOCKED_TOOLS: Final[dict[str, object]] = {"locked": True}
 # The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
 RuleList = Literal["allow", "ask"]
 RULE_LISTS = frozenset({"allow", "ask"})
@@ -244,6 +250,38 @@ class SessionFiles:
             block.pop(which, None)
         self.set(thread_key, "mcp", block or None)
 
+    def tools(self, thread_key: str) -> dict[str, object] | None:
+        """Return the chat's ``tools`` block, None when unset, LOCKED_TOOLS when bad.
+
+        Args:
+            thread_key: The chat.
+        """
+        value = self._settings(thread_key).get("tools")
+        if value is None:
+            return None
+        return value if _valid_tools(value) else LOCKED_TOOLS
+
+    def set_tools_off(self, thread_key: str, off: Mapping[str, str]) -> None:
+        """Set which tools are taken from the chat and who took each; {} clears it.
+
+        Args:
+            thread_key: The chat.
+            off: Tool name to the session that took it.
+
+        Raises:
+            ValueError: The chat's ``tools`` block is bad; it is fixed by hand first.
+            OSError: The write failed; the old file and the cache are kept.
+        """
+        current = self.tools(thread_key)
+        if current is LOCKED_TOOLS:
+            raise ValueError("this chat's 'tools' setting is invalid; fix it first")
+        block = dict(current or {})
+        if off:
+            block["off"] = dict(off)
+        else:
+            block.pop("off", None)
+        self.set(thread_key, "tools", block or None)
+
     def set(self, thread_key: str, key: str, value: object | None) -> None:
         """Set a key (None clears it) and persist atomically.
 
@@ -436,10 +474,15 @@ class SessionFiles:
             reasons.append("not a mapping")
         elif raw is not None:
             for key, value in raw.items():
+                if key == "tools":
+                    value = _tools_names(value)
                 if key not in KNOWN_KEYS:
                     reasons.append(f"unknown key {key!r}")
                 elif reason := _invalid(key, value):
                     reasons.append(reason)
+                    if key == "tools":
+                        # Kept, so a write of another key does not clear the lock.
+                        loaded[key] = value
                 else:
                     loaded[key] = value
         if reasons:
@@ -502,6 +545,8 @@ def _unreadable(error: OSError | UnicodeDecodeError) -> str:
 
 def _invalid(key: str, value: object) -> str | None:
     """Say why a known key's value is unusable, or None when it is fine."""
+    if key == "tools":
+        return None if _valid_tools(value) else _TOOLS_REASON
     if key == "mcp":
         return None if _valid_mcp(value) else _MCP_REASON
     if key in ("pinned", "auto"):
@@ -514,6 +559,36 @@ def _invalid(key: str, value: object) -> str | None:
     if isinstance(value, str) and value:
         return None
     return f"{key!r} must be a non-empty string"
+
+
+_BOOL_KEY_NAMES: Final = {True: "on", False: "off"}
+
+
+def _tools_names(value: object) -> object:
+    """Read hand-typed ``on:``/``off:`` keys as names; YAML 1.1 makes them booleans."""
+    if not isinstance(value, dict):
+        return value
+    return {
+        (_BOOL_KEY_NAMES[key] if isinstance(key, bool) else key): item
+        for key, item in value.items()
+    }
+
+
+def _valid_tools(value: object) -> TypeGuard[dict[str, object]]:
+    """Whether ``value`` maps only set, on and off, each to its shape."""
+    if not isinstance(value, dict) or not set(value) <= {"set", "on", "off"}:
+        return False
+    if "set" in value and not _text(value["set"]):
+        return False
+    on, off = value.get("on", []), value.get("off", {})
+    if not isinstance(on, list) or not all(_text(name) for name in on):
+        return False
+    return isinstance(off, dict) and all(_text(k) and _text(v) for k, v in off.items())
+
+
+def _text(value: object) -> bool:
+    """Whether ``value`` is a non-empty string."""
+    return isinstance(value, str) and bool(value)
 
 
 def _valid_mcp(value: object) -> bool:

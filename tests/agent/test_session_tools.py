@@ -1,19 +1,23 @@
 """The `session` native tool: the agent listing/creating/deleting its threads."""
 
 from collections.abc import Callable
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager, ToolsFactory
-from chief.agent.session_tools import register_session_tools
+from chief.agent.session_tools import ToolsChangedHook, register_session_tools
+from chief.agent.squad_link import NoSquads
+from chief.agent.tool_sets import ToolSets
 from chief.approvals import Approval
+from chief.audit import AuditLog
 from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
-from chief.provider.base import ToolCall
-from chief.tools import ToolContext, ToolRegistry
+from chief.provider.base import ToolCall, ToolSpec
+from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
 
 
@@ -25,6 +29,9 @@ def make_registry(
     ask: AskApproval | None = None,
     audience: Audience | None = None,
     on_made: SessionMadeHook | None = None,
+    squads: NoSquads | None = None,
+    on_tools_changed: ToolsChangedHook | None = None,
+    audit: AuditLog | None = None,
 ) -> tuple[ToolRegistry, SessionManager]:
     manager = SessionManager(
         provider=FakeProvider([]),
@@ -35,6 +42,8 @@ def make_registry(
         max_concurrent=4,
         audience=audience,
     )
+    if squads is not None:
+        manager.set_squads(squads)
     registry = ToolRegistry()
     register_session_tools(
         registry,
@@ -44,6 +53,9 @@ def make_registry(
         model_aliases=frozenset({"opus"}),
         ask=ask,
         on_made=on_made,
+        tool_sets=ToolSets(manager.files),
+        audit=audit,
+        on_tools_changed=on_tools_changed,
     )
     return registry, manager
 
@@ -435,17 +447,31 @@ async def test_mcp_sets_this_threads_opt_in_globs_live_and_persisted(
     assert disk_settings("cli:self") == {"mcp": {"shown": ["mcp_big_*"]}}
 
 
-async def test_mcp_targets_another_thread_and_an_empty_list_clears_it(
+async def test_mcp_refuses_to_change_another_threads_shown_globs(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     registry, manager = make_registry(store)
     await store.ensure_session("cli:other", "cli")
-    await registry.dispatch(
-        call("mcp", thread_key="cli:other", mcp=["mcp_big_*"]), context=CTX
-    )
-    await registry.dispatch(call("mcp", thread_key="cli:other", mcp=[]), context=CTX)
+    stranger = ToolContext(thread_key="imessage:+15550001", channel="imessage")
+    for mcp in (["mcp_big_*"], []):
+        result = await registry.dispatch(
+            call("mcp", thread_key="cli:other", mcp=mcp), context=stranger
+        )
+        assert result.startswith("error:") and "owner" in result
     assert manager.mcp.shown("cli:other") == ()
     assert disk_settings("cli:other") == {}
+
+
+async def test_the_owner_can_show_mcp_tools_in_another_session(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    await store.ensure_session("cli:other", "cli")
+    result = await registry.dispatch(
+        call("mcp", thread_key="cli:other", mcp=["mcp_big_*"]), context=CTX
+    )
+    assert "mcp_big_*" in result
+    assert manager.mcp.shown("cli:other") == ("mcp_big_*",)
 
 
 async def test_mcp_without_a_list_reports_the_threads_globs(
@@ -683,3 +709,186 @@ async def test_proxy_without_squads_attached_is_an_error(
     registry, _ = make_registry(store)
     result = await registry.dispatch(call("proxy", proxy="on"), context=CTX)
     assert result.startswith("error:")
+
+
+class _Leads(NoSquads):
+    """A squad link where each member maps to its leader; nothing else is squadded."""
+
+    def __init__(self, leaders: dict[str, str]) -> None:
+        self._leaders = leaders
+
+    async def leaders(self) -> dict[str, str]:
+        return dict(self._leaders)
+
+
+class _Notes:
+    """Records the notes a change hands its session."""
+
+    def __init__(self) -> None:
+        self.told: list[tuple[str, str, str]] = []
+
+    async def tell(self, hearer: str, by: str, body: str) -> None:
+        self.told.append((hearer, by, body))
+
+
+async def _ran(**_: object) -> str:
+    return "ran"
+
+
+def _with_tools(registry: ToolRegistry, *names: str) -> None:
+    for name in names:
+        spec = ToolSpec(name=name, description=".", parameters={})
+        registry.register(Tool(spec=spec, handler=_ran))
+
+
+async def test_a_leader_takes_a_tool_off_its_member_until_given_back(
+    engine: AsyncEngine, store: MessageStore, tmp_path: Path
+) -> None:
+    registry, manager = make_registry(
+        store,
+        squads=_Leads({"cli:member": "cli:self"}),
+        audit=AuditLog(tmp_path / "audit.jsonl"),
+    )
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    taken = await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["shell"]), context=CTX
+    )
+    assert "took shell" in taken
+    assert ToolSets(manager.files).off("cli:member") == {"shell": "cli:self"}
+    assert "session_tools" in (tmp_path / "audit.jsonl").read_text()
+    given = await registry.dispatch(
+        call("tools", thread_key="cli:member", give_back=["shell"]), context=CTX
+    )
+    assert "gave back shell" in given
+    assert ToolSets(manager.files).off("cli:member") == {}
+
+
+async def test_a_session_that_made_a_thread_may_take_a_tool_from_it(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    await manager.set_made_by("cli:member", "cli:self")
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["shell"]), context=CTX
+    )
+    assert "took shell" in result
+    assert ToolSets(manager.files).off("cli:member") == {"shell": "cli:self"}
+
+
+async def test_someone_else_cannot_change_a_threads_tools(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["shell"]), context=CTX
+    )
+    assert result.startswith("error:")
+    assert ToolSets(manager.files).off("cli:member") == {}
+
+
+async def test_a_guarded_thread_keeps_its_tools_even_from_its_maker(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    await manager.set_made_by("cli:member", "cli:self")
+    await store.set_shielded("cli:member", True)
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["shell"]), context=CTX
+    )
+    assert result.startswith("error:")
+    assert ToolSets(manager.files).off("cli:member") == {}
+
+
+async def test_the_reporting_tools_cannot_be_taken(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:self"}))
+    await store.ensure_session("cli:member", "cli")
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["finish", "send_msg"]),
+        context=CTX,
+    )
+    assert result.startswith("error:") and "finish" in result
+    assert ToolSets(manager.files).off("cli:member") == {}
+
+
+async def test_an_unknown_tool_name_is_an_error(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:self"}))
+    await store.ensure_session("cli:member", "cli")
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["nope"]), context=CTX
+    )
+    assert result.startswith("error:") and "nope" in result
+    assert ToolSets(manager.files).off("cli:member") == {}
+
+
+async def test_a_tool_taken_by_someone_else_stays_theirs(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:self"}))
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    ToolSets(manager.files).set_off("cli:member", {"shell": "owner"})
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["shell"]), context=CTX
+    )
+    assert "already taken by owner" in result
+    assert ToolSets(manager.files).off("cli:member") == {"shell": "owner"}
+
+
+async def test_give_back_returns_only_what_the_caller_took(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:self"}))
+    _with_tools(registry, "shell", "web_fetch")
+    await store.ensure_session("cli:member", "cli")
+    ToolSets(manager.files).set_off(
+        "cli:member", {"shell": "cli:self", "web_fetch": "owner"}
+    )
+    result = await registry.dispatch(
+        call(
+            "tools",
+            thread_key="cli:member",
+            give_back=["shell", "web_fetch"],
+        ),
+        context=CTX,
+    )
+    assert "gave back shell" in result and "web_fetch" in result
+    assert ToolSets(manager.files).off("cli:member") == {"web_fetch": "owner"}
+
+
+async def test_a_session_cannot_change_its_own_tools(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, _ = make_registry(store)
+    await store.ensure_session("cli:self", "cli")
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:self", take=["shell"]), context=CTX
+    )
+    assert result.startswith("error:") and "own tools" in result
+
+
+async def test_a_change_tells_the_member_once(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    notes = _Notes()
+    registry, _ = make_registry(
+        store,
+        squads=_Leads({"cli:member": "cli:self"}),
+        on_tools_changed=notes.tell,
+    )
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:member", "cli")
+    await registry.dispatch(
+        call("tools", thread_key="cli:member", take=["shell"]), context=CTX
+    )
+    assert [hearer for hearer, _, _ in notes.told] == ["cli:member"]

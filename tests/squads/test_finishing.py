@@ -5,12 +5,13 @@ from dataclasses import dataclass, field, replace
 
 import pytest
 
+from chief.agent.tool_sets import FINISH
 from chief.approvals import Card
 from chief.hooks.pretool import CURRENT_TURN, Turn
 from chief.persistence.store import MessageStore
 from chief.persistence.tasks import TaskNote
 from chief.provider.base import ToolCall
-from chief.squads.finish_tool import FINISH, register_finish_tool
+from chief.squads.finish_tool import register_finish_tool
 from chief.squads.finishing import Finishing
 from chief.squads.service import SquadService
 from chief.squads.task_notes import RESULT_CHARS

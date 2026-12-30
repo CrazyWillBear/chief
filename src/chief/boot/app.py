@@ -28,6 +28,7 @@ from chief.agent.text_owner import (
     only_text_owner,
     register_text_owner_tool,
 )
+from chief.agent.tool_sets import FINISH, SQUAD_TASK, ToolSets
 from chief.agent.wipe_card import session_wipe_rule
 from chief.approval_tools import PENDING_NOTE
 from chief.approvals_command import approvals_command
@@ -92,10 +93,8 @@ from chief.restart.controller import RestartController
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
-from chief.squads.finish_tool import FINISH
 from chief.squads.repo_git import RepoGit
 from chief.squads.shared import in_shared_folder
-from chief.squads.task_tool import SQUAD_TASK
 from chief.strangers import StrangerLog
 from chief.subagents import SubagentScope
 from chief.tools import OfferScope, ToolContext, ToolDispatcher, ToolRegistry
@@ -141,6 +140,7 @@ async def _build_agent_core(
         return [mail_message(row) for row in rows]
 
     files = SessionFiles()
+    tool_sets = ToolSets(files)
     hooks, classifier, screen = build_hooks(
         config,
         provider,
@@ -189,7 +189,9 @@ async def _build_agent_core(
             TEXT_OWNER: lambda: only_text_owner(channel, thread_key, audience),
         }
         # A subagent takes its parent's offers too, then its own narrower filter.
-        offered = OfferScope(registry, offers)
+        offered = OfferScope(
+            registry, offers, admits=partial(tool_sets.admits, thread_key)
+        )
         gated = GatedTools(
             registry=SubagentScope(offered) if subagent else offered,
             policy=gate.policy,

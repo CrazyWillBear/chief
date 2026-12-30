@@ -111,6 +111,14 @@ class SessionSettings:
         """
         await self._set_row_value(thread_key, SessionRow.made_by, creator)
 
+    async def made_by(self, thread_key: str) -> str | None:
+        """Return the agent thread that created a session, or None.
+
+        Args:
+            thread_key: The session's key.
+        """
+        return await self._row_value(thread_key, SessionRow.made_by)
+
     async def made_unasked(self, thread_key: str, creator: str) -> bool:
         """Tell whether this agent made a session and the owner never typed in it.
 

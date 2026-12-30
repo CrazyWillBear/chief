@@ -11,12 +11,14 @@ beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from chief.agent.manager import SessionManager
 from chief.agent.model_tools import register_switch_model_tool
 from chief.agent.session_tools import register_session_tools
 from chief.agent.squad_link import SquadLink
+from chief.agent.tool_sets import ToolSets
 from chief.approval_tools import (
     CardOutcomes,
     register_approval_result_tool,
@@ -39,6 +41,7 @@ from chief.peers.tools import register_send_msg_tool
 from chief.restart.notice import RestartNotice
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
+from chief.squads.notices import send_notice
 from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.pool import SubagentPool
 from chief.tools import ToolRegistry
@@ -106,6 +109,13 @@ def network_rules(config: Config) -> NetworkRules:
         commands=(*CORE_NETWORK_COMMANDS, *config.shell_network_commands),
         errors=(*CORE_NETWORK_ERRORS, *config.shell_network_errors),
     )
+
+
+async def _tell_tools_changed(
+    router: PeerRouter, manager: SessionManager, hearer: str, by: str, body: str
+) -> None:
+    """Send a session the note that its tools changed, from the session that did it."""
+    await send_notice(router, manager, hearer, None, by, body)
 
 
 def register_native_tools(
@@ -179,6 +189,11 @@ def register_native_tools(
         model_aliases=model_aliases,
         ask=ask,
         on_made=on_made,
+        audit=audit,
+        on_tools_changed=(
+            None if router is None else partial(_tell_tools_changed, router, manager)
+        ),
+        tool_sets=ToolSets(manager.files),
     )
     register_switch_model_tool(registry, manager, model_aliases=model_aliases)
 

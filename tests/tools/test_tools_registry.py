@@ -98,7 +98,7 @@ async def test_offer_scope_hides_a_tool_outside_the_session_set() -> None:
             handler=shell,
         )
     )
-    scoped = OfferScope(registry, {}, {"echo"})
+    scoped = OfferScope(registry, {}, lambda name: name == "echo")
     assert [s.name for s in scoped.specs()] == ["echo"]
     refused = await scoped.dispatch(
         ToolCall(id="1", name="shell", arguments={"command": "ls"})
@@ -109,5 +109,16 @@ async def test_offer_scope_hides_a_tool_outside_the_session_set() -> None:
 
 async def test_offer_scope_needs_the_set_and_the_offer() -> None:
     registry = make_registry()
-    scoped = OfferScope(registry, {"echo": lambda: False}, {"echo"})
+    scoped = OfferScope(registry, {"echo": lambda: False}, lambda name: name == "echo")
     assert scoped.specs() == []
+
+
+async def test_offer_scope_asks_its_set_at_each_call() -> None:
+    registry = make_registry()
+    admitted = {"echo": True}
+    scoped = OfferScope(registry, {}, lambda name: admitted[name])
+    assert [s.name for s in scoped.specs()] == ["echo"]
+    admitted["echo"] = False
+    assert scoped.specs() == []
+    refused = await scoped.dispatch(ToolCall(id="1", name="echo", arguments={}))
+    assert refused == "error: tool 'echo' is not available here"

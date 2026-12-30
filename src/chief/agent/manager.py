@@ -348,6 +348,10 @@ class SessionManager:
         """Record which agent thread created a session."""
         await self._store.set_made_by(thread_key, creator)
 
+    async def made_by(self, thread_key: str) -> str | None:
+        """Return the agent thread that created a session, or None."""
+        return await self._store.made_by(thread_key)
+
     async def made_unasked(self, thread_key: str, creator: str) -> bool:
         """Tell whether this agent made a session and the owner never typed in it."""
         return await self._store.made_unasked(thread_key, creator)
@@ -553,6 +557,11 @@ class SessionManager:
     def squads(self) -> SquadLink:
         """The squad rules; read per use, as the service is attached late."""
         return self._squads
+
+    @property
+    def files(self) -> SessionFiles:
+        """The per-chat settings store; shared, so a bad file is reported once."""
+        return self._files
 
     async def grouped(self) -> set[str]:
         """List every thread that leads or belongs to a squad."""

@@ -7,7 +7,7 @@ errors come back as model-visible result strings so the loop can self-correct.
 
 import fnmatch
 import logging
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -154,7 +154,7 @@ class OfferScope(FilteredDispatcher):
         self,
         inner: ToolDispatcher,
         offers: Mapping[str, Callable[[], bool]],
-        session_tools: Collection[str] | None = None,
+        admits: Callable[[str], bool] | None = None,
     ) -> None:
         """Wrap a session's tools.
 
@@ -162,12 +162,12 @@ class OfferScope(FilteredDispatcher):
             inner: The tools being filtered.
             offers: Maps a tool's name to whether the session is offered it now;
                 a tool not named always is.
-            session_tools: The names the session's own set holds; None holds
-                every tool.
+            admits: Asked each time whether the session's tool set holds a name;
+                None holds every tool.
         """
         super().__init__(inner)
         self._offers = offers
-        self._session_tools = session_tools
+        self._admits = admits
 
     def allowed(self, name: str) -> bool:
         """Whether a tool is shown and runnable now.
@@ -175,7 +175,7 @@ class OfferScope(FilteredDispatcher):
         Args:
             name: The tool's name.
         """
-        in_set = self._session_tools is None or name in self._session_tools
+        in_set = self._admits is None or self._admits(name)
         return in_set and (name not in self._offers or self._offers[name]())
 
 

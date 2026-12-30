@@ -14,6 +14,7 @@ import yaml
 
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
+    LOCKED_TOOLS,
     SESSION_INSTRUCTIONS_MAX_CHARS,
     SETTINGS_FILE,
     SETTINGS_MAX_CHARS,
@@ -742,3 +743,39 @@ def test_with_auto_lists_the_chats_that_have_their_own_setting(tmp_path: Path) -
         (path / SETTINGS_FILE).write_text(text)
     files = SessionFiles(tmp_path)
     assert files.with_auto() == ["cli:hand", "cli:panel"]
+
+
+def _write_settings(root: Path, text: str) -> Path:
+    path = session_dir("cli:t", root)
+    path.mkdir(parents=True, exist_ok=True)
+    (path / SETTINGS_FILE).write_text(text)
+    return path / SETTINGS_FILE
+
+
+def test_set_tools_off_round_trips_and_clears_when_no_name_is_off(
+    tmp_path: Path,
+) -> None:
+    SessionFiles(tmp_path).set_tools_off("cli:t", {"shell": "cli:lead"})
+    assert SessionFiles(tmp_path).tools("cli:t") == {"off": {"shell": "cli:lead"}}
+    files = SessionFiles(tmp_path)
+    files.set_tools_off("cli:t", {})
+    assert files.tools("cli:t") is None
+    text = (session_dir("cli:t", tmp_path) / SETTINGS_FILE).read_text()
+    assert yaml.safe_load(text) == {}
+
+
+def test_a_bad_tools_value_locks_the_thread_until_it_is_fixed(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "tools: {off: 3}\n")
+    files = SessionFiles(tmp_path)
+    assert files.tools("cli:t") is LOCKED_TOOLS
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "'tools'" in problem
+    with pytest.raises(ValueError, match="tools"):
+        files.set_tools_off("cli:t", {"shell": "cli:lead"})
+    assert path.read_text() == "tools: {off: 3}\n"
+
+
+def test_a_write_of_another_key_keeps_a_bad_tools_value(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, "tools: {off: 3}\n")
+    SessionFiles(tmp_path).set("cli:t", "pinned", True)
+    assert yaml.safe_load(path.read_text()) == {"pinned": True, "tools": {"off": 3}}

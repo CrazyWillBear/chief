@@ -36,6 +36,13 @@ SESSION_SPEC = ToolSpec(
         "names (any server) that thread never sees, winning over action=mcp; "
         "same [] / omitted / `thread_key` rules. Changing the list asks the "
         "owner on an approval card first; reporting it does not. "
+        "action=tools takes tools away from a session you lead or made "
+        "(`thread_key` required): `take` names tools to take from it, each "
+        "marked as yours, and `give_back` names tools you took to return. "
+        "Only you can give back what you took; the reporting tools (finish, "
+        "squad_task, group_chat, send_msg) and a guarded session can't be "
+        "changed. The session is told once, and the change applies to its "
+        "next model call. "
         "action=proxy sets which session speaks to the owner for a web chat: "
         "`proxy` is on (the owner's primary thread), off (the chat itself) or a "
         "thread_key; omitted reports it; `thread_key` defaults to this thread. "
@@ -53,6 +60,7 @@ SESSION_SPEC = ToolSpec(
                     "clear",
                     "mcp",
                     "mcp_hide",
+                    "tools",
                     "proxy",
                 ],
             },
@@ -86,6 +94,16 @@ SESSION_SPEC = ToolSpec(
                     "mcp: globs of opt-in MCP tools to show; "
                     "mcp_hide: globs of MCP tools to hide"
                 ),
+            },
+            "take": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "tools-only: tool names to take from the session",
+            },
+            "give_back": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "tools-only: tool names you took, to return",
             },
             "proxy": {
                 "type": "string",

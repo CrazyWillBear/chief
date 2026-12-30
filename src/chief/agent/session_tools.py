@@ -1,5 +1,6 @@
 """Native tool for the agent to manage its own sessions (threads)."""
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from chief.agent.manager import SessionManager
@@ -7,7 +8,9 @@ from chief.agent.mcp_hide import approve_hide, parse_globs, unmatched_note
 from chief.agent.seeding import create_seeded
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.tool_sets import REPORTING_TOOLS, ToolSets
 from chief.agent.wipe import ShieldedError
+from chief.audit import AuditLog
 from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.owner import deletable
@@ -15,6 +18,9 @@ from chief.persistence.session_files import tidy_key
 from chief.policy import StreamPolicy, owner_audience
 from chief.provider.model_names import UnknownModelError
 from chief.tools import Tool, ToolContext, ToolRegistry
+
+# Told once per ``tools`` change: the session changed, who changed it, the note.
+ToolsChangedHook = Callable[[str, str, str], Awaitable[None]]
 
 
 def busy_error(thread_key: str) -> str:
@@ -35,6 +41,14 @@ def session_line(row: dict[str, Any], tag: str = "") -> str:
     )
 
 
+def _names(value: list[object] | None) -> list[str] | None:
+    """The tool names in a list argument, or None when one is not a string."""
+    if value is None:
+        return []
+    names = [item for item in value if isinstance(item, str)]
+    return names if len(names) == len(value) else None
+
+
 def register_session_tools(
     registry: ToolRegistry,
     manager: SessionManager,
@@ -44,8 +58,11 @@ def register_session_tools(
     model_aliases: frozenset[str] = frozenset(),
     ask: AskApproval | None = None,
     on_made: SessionMadeHook | None = None,
+    tool_sets: ToolSets,
+    audit: AuditLog | None = None,
+    on_tools_changed: ToolsChangedHook | None = None,
 ) -> None:
-    """Register the session tool (list/create/delete/clear/mcp/mcp_hide/proxy).
+    """Register the session tool (list/create/delete/clear/mcp/mcp_hide/tools/proxy).
 
     Args:
         registry: Registry to add the tool to.
@@ -57,6 +74,10 @@ def register_session_tools(
         ask: Approval-card path a hide-list or proxy change raises; without it,
             ``mcp_hide`` and ``proxy`` can only report.
         on_made: Told each time ``create`` makes a new thread, with its maker.
+        tool_sets: The per-session tool offers ``tools`` changes.
+        audit: Where each ``tools`` change is recorded.
+        on_tools_changed: Hears of each ``tools`` change; absent in unit wiring,
+            so no note is sent.
     """
 
     def _tag(channel: str, thread: str) -> str:
@@ -189,6 +210,9 @@ def register_session_tools(
         globs = parse_globs(mcp)
         if isinstance(globs, str):
             return globs
+        if globs is not None and not hide and target != context.thread_key:
+            if not owner_audience(context.channel, context.thread_key, owner_handles):
+                return "error: only the owner can show MCP tools in another session"
         await manager.get_or_create(target, channel)  # loads its stored globs
         state = manager.mcp
         if hide:
@@ -208,6 +232,84 @@ def register_session_tools(
         shown = f"session '{target}' {label} MCP tools: {', '.join(current) or 'none'}"
         return shown + unmatched_note(current, names, kind)
 
+    async def _tools(
+        context: ToolContext,
+        thread_key: str | None,
+        take: list[object] | None,
+        give_back: list[object] | None,
+    ) -> str:
+        if not thread_key:
+            return "error: tools needs thread_key"
+        if thread_key == context.thread_key:
+            return "error: a session can't change its own tools"
+        if await manager.channel(thread_key) is None:
+            return f"error: no session '{thread_key}'"
+        leaders = await manager.squads.leaders()
+        if context.thread_key not in (
+            leaders.get(thread_key),
+            await manager.made_by(thread_key),
+        ):
+            return (
+                "error: only the leader of this session's squad, or the session "
+                "that made it, can change its tools"
+            )
+        if await manager.shielded(thread_key):
+            return f"error: '{thread_key}' is guarded; only the owner can change it"
+        taking, returning = _names(take), _names(give_back)
+        if taking is None or returning is None:
+            return "error: take and give_back are lists of tool names"
+        if kept := [name for name in taking if name in REPORTING_TOOLS]:
+            return f"error: {', '.join(kept)} can't be taken; it reports back"
+        known = {spec.name for spec in registry.specs()}
+        if unknown := [name for name in taking if name not in known]:
+            return f"error: no tool named {', '.join(unknown)}"
+        off = dict(tool_sets.off(thread_key))
+        took: list[str] = []
+        given: list[str] = []
+        refused: list[str] = []
+        for name in taking:
+            holder = off.get(name)
+            if holder is None:
+                off[name] = context.thread_key
+                took.append(name)
+            elif holder != context.thread_key:
+                refused.append(f"{name} is already taken by {holder}")
+        for name in returning:
+            holder = off.get(name)
+            if holder == context.thread_key:
+                del off[name]
+                given.append(name)
+            elif holder is not None:
+                refused.append(f"{name} is not yours to give back")
+        if not (took or given):
+            if refused:
+                return f"error: {'; '.join(refused)}"
+            return f"session '{thread_key}' tools: no change"
+        try:
+            tool_sets.set_off(thread_key, off)
+        except (ValueError, OSError) as error:
+            return f"error: {error}"
+        if audit is not None:
+            audit.record(
+                "session_tools",
+                by=context.thread_key,
+                thread=thread_key,
+                took=took,
+                gave_back=given,
+            )
+        parts = []
+        if took:
+            parts.append(f"took {', '.join(took)}")
+        if given:
+            parts.append(f"gave back {', '.join(given)}")
+        summary = "; ".join([*parts, *refused])
+        if on_tools_changed is not None:
+            # One note, from the session that changed the tools, to the one changed.
+            await on_tools_changed(
+                thread_key, context.thread_key, f"your tools changed: {summary}"
+            )
+        return f"session '{thread_key}' tools: {summary}"
+
     async def session(
         action: str,
         context: ToolContext | None = None,
@@ -218,6 +320,8 @@ def register_session_tools(
         effort: str | None = None,
         mcp: list[object] | None = None,
         proxy: str = "",
+        take: list[object] | None = None,
+        give_back: list[object] | None = None,
     ) -> str:
         if context is None:
             return "error: session needs a session context"
@@ -225,6 +329,8 @@ def register_session_tools(
             return await _list()
         if action in ("mcp", "mcp_hide"):
             return await _mcp(context, thread_key, mcp, hide=action == "mcp_hide")
+        if action == "tools":
+            return await _tools(context, thread_key, take, give_back)
         if action == "proxy":
             target = thread_key or context.thread_key
             try:

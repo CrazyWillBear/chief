@@ -120,7 +120,7 @@ async def test_a_subagent_never_gets_a_tool_its_parent_lacks() -> None:
     registry = ToolRegistry()
     for name in ("read_file", "shell"):
         registry.register(Tool(spec=spec(name), handler=run))
-    subagent = SubagentScope(OfferScope(registry, {}, {"read_file"}))
+    subagent = SubagentScope(OfferScope(registry, {}, lambda name: name == "read_file"))
     assert [s.name for s in subagent.specs()] == ["read_file"]
     refused = await subagent.dispatch(ToolCall(id="1", name="shell", arguments={}))
     assert refused == "error: tool 'shell' is not available here"

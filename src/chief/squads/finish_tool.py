@@ -1,12 +1,11 @@
 """The ``finish`` native tool, offered to temporary squad members only."""
 
+from chief.agent.tool_sets import FINISH
 from chief.hooks.pretool import CURRENT_TURN
 from chief.provider.base import ToolSpec
 from chief.squads.finishing import Finishing
 from chief.squads.text import SquadError
 from chief.tools import Tool, ToolContext, ToolRegistry
-
-FINISH = "finish"
 
 _SPEC = ToolSpec(
     name=FINISH,
