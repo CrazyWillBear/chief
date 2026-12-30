@@ -78,7 +78,8 @@ No status pings or acknowledgements.
 the squad has no group chat, and a member reaches only its leader: it sees only its own
 tasks, is not told of the shared folder, and sets schedules and monitors only for itself
 or the leader. A task's result is not passed to the tasks that waited on it. As leader,
-pass nothing from one member to another.
+pass nothing from one member to another. An iMessage chat with someone else can be a
+member only while this is off.
 
 ## Temporary sessions
 

@@ -899,7 +899,8 @@ whether a session was made for the squad.
 
 `SquadService` (`service.py`) holds every rule; `/squad` (`command.py`) only parses
 and replies, and any other surface calls the same service. Members are `web` threads
-other than the owner's primary one; a leader is an owner-only `web` or `imessage`
+other than the owner's primary one, or an iMessage chat with someone else while
+[members talk](#members-talk) is off; a leader is an owner-only `web` or `imessage`
 thread (`seats.py`). A name that matches no session creates one, with an optional
 model and effort. Only an owner's message may change a squad through `/squad`: a
 schedule's or a peer's text can reach a command too, and gets `list` alone. Agents
@@ -956,8 +957,9 @@ calls" in [SECURITY.md](./SECURITY.md#approvals--approvalspy).
 in `boot/squads.py`, runs `StopNotices` (`notices.py`), then the stall reminder's check
 (see "The stall reminder" below). `StopNotices` sends the leader one message from
 `chief`, saved as peer mail with the member's final text (cut at 2,000
-characters). It is owed only when the member has read something from the leader since
-the leader last heard from it: mail, or a group chat post of the leader's that woke
+characters), framed as untrusted text and stored as `system` when the member's
+chat has someone other than the owner in it. It is owed only when the member has read
+something from the leader since the leader last heard from it: mail, or a group chat post of the leader's that woke
 the member. The leader hears from the member by a message or a post of the member's that
 woke it, or by a notice for the same open work. It is not sent while an outcome is queued or the
 member has unread mail, or while its squad is stopped. A session with no squad but a
@@ -1245,6 +1247,16 @@ members alone. With it off:
   no other recipient.
 - The leader's section tells it to pass nothing from one member to another. That is a
   rule, not a lock ([SECURITY.md](./SECURITY.md)).
+
+An iMessage chat with someone other than the owner can join a squad only while the
+switch is off: `member_problem` and `joining` (`seats.py`) refuse it while the switch
+is on, and turning the switch on is refused while such a chat is a member, naming it
+and changing nothing. A new squad talks, so none can be created with one. Its first
+message runs on its own channel (`tell_as_owner`, `boot/squads.py`); its `send_msg`
+reaches only its leader; its stop notice reaches the leader as untrusted text (the
+`label` of `send_notice`, from `PeerRouter.label`). Removing it, or deleting its squad,
+leaves the chat with its transcript and channel, and no `<squad>` section. The owner's
+own iMessage thread can lead or proxy a squad, never join one.
 
 Turning it off moves every session's place on the board to the end, deletes the wakes
 posts still owed and the unread mail that carries a member's words or news to another
