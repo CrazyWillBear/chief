@@ -274,7 +274,8 @@ class QuietNotices(Periodic):
     leader never heard of. The notice is sent once per quiet spell: the next one
     waits until the member acts again. Nothing is sent for a member of a stopped
     squad, for a turn the owner typed to it (unless it runs and its member owes
-    the leader a report), for a turn not yet begun, for a stopped leader while its
+    the leader a report), for a stopped member whose chat has others in it unless it
+    owes the leader a report, for a turn not yet begun, for a stopped leader while its
     members work, or when the leader was already told of a call the member waits
     on.
     """
@@ -377,6 +378,12 @@ class QuietNotices(Periodic):
             if self._told.get(member) == activity.seen:
                 return
         else:
+            # An outsider's talk with it is work too, but not its leader's to hear of.
+            label = await self._router.label(member, hearer)
+            if label == SYSTEM and not await self._store.owes_report(
+                member, hearer, f"{member} (quiet)"
+            ):
+                return
             # Stopped: its leader has heard of the work since it began (our own
             # notices count, as "<member> (...)" mail), so there is nothing new.
             heard = await self._store.heard_from(member, hearer)

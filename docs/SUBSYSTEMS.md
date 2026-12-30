@@ -1005,8 +1005,9 @@ yet begun (waiting for a free member slot) is not quiet. The notice comes from
 `"<member> (quiet)"`, names what it does and any call or approval the leader was not
 already told of (a card told of another leader still counts as untold). It is not sent
 for a turn the owner typed to the member (its `@name` group post included), for a
-member of a stopped squad, for a stopped leader while a member of its squad is at
-work, or for a member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied
+stopped member whose chat has someone else in it and that owes its leader no report (an
+outsider's talk with it is not the leader's work), for a member of a stopped squad, for a
+stopped leader while a member of its squad is at work, or for a member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied
 session's notices go to its proxy the same way, once it has one, and say `Session X`.
 
 **A sender can ask to be told once when a session stops.** `send_msg` with `tell_on_stop`

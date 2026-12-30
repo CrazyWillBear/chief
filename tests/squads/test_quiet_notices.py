@@ -74,6 +74,7 @@ class Outbox:
         self.store = store
         self.sent: list[PeerMessage] = []
         self.announced: list[tuple[str, str, list[str]]] = []
+        self.outside: set[str] = set()  # the sessions whose chat has others in it
 
     async def deliver(
         self, message: PeerMessage, channel: str, rendered: str, label: str
@@ -82,8 +83,8 @@ class Outbox:
         await self.store.save_mail(mail_row(message, rendered, label))
 
     async def label(self, sender: str, to: str) -> str:
-        """The label a web session's words get: these sessions are the owner's."""
-        return PEER
+        """The label a session's words get: an outsider may be behind some."""
+        return SYSTEM if sender in self.outside else PEER
 
     async def announce(self, sender: str, post_id: str, to: Sequence[str]) -> list[str]:
         """Record a wake for a row the caller has already saved."""
@@ -420,6 +421,30 @@ async def test_an_output_seen_just_before_sending_cancels_the_notice(
     ]
     await scene.tick()
     assert scene.outbox.sent == []
+
+
+async def test_a_stopped_chat_with_others_is_reported_only_when_it_owes_its_leader(
+    scene: Scene,
+) -> None:
+    # An outsider's own talk with the member is work, but not the leader's.
+    scene.outbox.outside.add(A)
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    await scene.tick()
+    assert scene.outbox.sent == []
+
+    # The leader's task was read after the member joined the squad.
+    await scene.mail(LEAD, A, time.time())
+    await scene.tick()
+    [sent] = scene.outbox.sent
+    assert "stopped without a word" in sent.text
+
+
+async def test_a_running_chat_with_others_that_hangs_is_reported(scene: Scene) -> None:
+    scene.outbox.outside.add(A)
+    scene.session.running = True
+    scene.session.seen = scene.session.worked = scene.now - 11 * MIN
+    await scene.tick()
+    assert len(scene.outbox.sent) == 1
 
 
 async def test_a_quiet_notice_leaves_the_stop_notice_owed(scene: Scene) -> None:
