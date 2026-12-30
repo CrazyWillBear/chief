@@ -228,6 +228,22 @@ async def test_a_chat_with_others_joins_only_once_members_cannot_talk(
     assert (await state(squads))["site"] == ("web:lead", [thread])
 
 
+@pytest.mark.parametrize("thread", [STRANGER, GROUP])
+async def test_members_talk_stays_off_while_a_chat_with_others_is_a_member(
+    squads: SquadService, thread: str
+) -> None:
+    await squads.create("site", "lead", member="a")
+    await squads.set_members_talk("site", False)
+    await squads.add("site", thread)
+    with pytest.raises(SquadError) as caught:
+        await squads.set_members_talk("site", True)
+    assert f"take {thread} out of squad site first" in str(caught.value)
+    assert [s.members_talk for s in await squads.all()] == [False]
+    await squads.remove("site", thread)
+    await squads.set_members_talk("site", True)
+    assert [s.members_talk for s in await squads.all()] == [True]
+
+
 async def test_a_new_squad_talks_so_it_takes_no_chat_with_others(
     squads: SquadService,
 ) -> None:

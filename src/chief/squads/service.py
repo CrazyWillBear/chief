@@ -8,6 +8,7 @@ through :class:`SquadService`, and every route that deletes a session passes
 from collections.abc import Awaitable, Callable, Collection, Sequence
 
 from chief.agent.manager import SessionManager
+from chief.agent.text_owner import IMESSAGE_CHANNEL
 from chief.card_surface import Tell
 from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
@@ -31,6 +32,7 @@ from chief.squads.text import (
     cut_text,
     leader_choices,
     short_name,
+    short_names,
     summary,
 )
 from chief.squads.wake import Wake
@@ -174,8 +176,23 @@ class SquadService(SquadCreation):
 
         Returns:
             The squad as stored.
+
+        Raises:
+            SquadError: If members may talk while an iMessage chat with others is one.
         """
         async with self.changing(squad) as (_, found):
+            if talk:
+                texting = [
+                    key
+                    for key in found.members
+                    if await self._manager.channel(key) == IMESSAGE_CHANNEL
+                ]
+                if texting:
+                    raise SquadError(
+                        f"take {short_names(texting)} out of squad {found.name} first: "
+                        "an iMessage chat can be a member only while members "
+                        "can't talk to each other"
+                    )
             await self._store.set_members_talk(found.id, talk)
         return find(await self._store.all(), found.name)
 
