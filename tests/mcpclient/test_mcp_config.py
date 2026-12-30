@@ -41,7 +41,14 @@ def test_session_context_rides_along_with_the_oauth_and_header_keys() -> None:
 
 @pytest.mark.parametrize(
     "bad",
-    [{"timeout": "soon"}, {"timeout": 0}, {"headers": ["x"]}, {"auth": "bearer"}],
+    [
+        {"timeout": "soon"},
+        {"timeout": 0},
+        {"timeout": "nan"},
+        {"timeout": "inf"},
+        {"headers": ["x"]},
+        {"auth": "bearer"},
+    ],
 )
 def test_a_bad_key_skips_the_server_even_when_it_opts_in_to_session_context(
     bad: dict[str, object],

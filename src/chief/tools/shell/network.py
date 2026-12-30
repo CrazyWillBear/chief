@@ -57,6 +57,9 @@ CORE_NETWORK_ERRORS = (
     "unable to resolve host",
     "enotfound",
     "eai_again",
+    # The sandbox refuses DNS with "Operation not permitted", the same text a
+    # refused file write gives, so match the error type, not the errno.
+    "dnserror",
     "application isn’t running. (-600)",
     "_lsopenurlswithcompletionhandler() failed",
 )

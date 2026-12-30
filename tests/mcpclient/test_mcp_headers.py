@@ -227,3 +227,20 @@ async def test_a_server_that_wants_a_header_we_did_not_send_fails_to_start(
             await manager.connect(ServerConfig(name="svc", url=fake.mcp_url))
     finally:
         await manager.stop()
+
+
+async def test_a_server_that_failed_to_start_can_be_retried_without_restart(
+    fake: FakeOAuth,
+) -> None:
+    registry = ToolRegistry()
+    manager = McpManager(registry)
+    try:
+        with pytest.raises(RuntimeError, match="failed to start"):
+            await manager.connect(ServerConfig(name="svc", url=fake.mcp_url))
+        count = await manager.connect(
+            ServerConfig(name="svc", url=fake.mcp_url, headers={"X-Api-Key": "s3cret"})
+        )
+        assert count == 1
+        assert any(s.name == "mcp_svc_ping" for s in registry.specs())
+    finally:
+        await manager.stop()

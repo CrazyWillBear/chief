@@ -106,6 +106,18 @@ def test_macos_refusing_an_apple_event_is_not_a_network_failure() -> None:
     assert not NetworkRules().failed(_result(1, f"execution error: {denied}"))
 
 
+def test_the_sandbox_refusing_dns_is_a_network_failure() -> None:
+    # ddgs' Rust HTTP client, run offline in the shell sandbox (issue #384).
+    dns = "DNSError: failed to lookup address: Operation not permitted (os error 1)"
+    assert NetworkRules().failed(_result(1, stderr=dns))
+
+
+def test_a_refused_file_write_is_not_a_network_failure() -> None:
+    write = "cp: cannot create regular file 'out': Operation not permitted"
+    assert not NetworkRules().failed(_result(1, write))
+    assert not NetworkRules().failed(_result(1, "Operation not permitted (os error 1)"))
+
+
 def test_command_parts_strips_keywords() -> None:
     assert command_parts("git push origin x") == [["git", "push", "origin", "x"]]
     assert command_parts("cd r && git push; gh pr view | cat") == [

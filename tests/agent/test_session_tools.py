@@ -1,8 +1,9 @@
 """The `session` native tool: the agent listing/creating/deleting its threads."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.agent.manager import SessionManager, ToolsFactory
@@ -15,7 +16,7 @@ from chief.gate import AskApproval
 from chief.hooks.pretool import SessionMadeHook
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
-from chief.policy import Audience
+from chief.policy import DEFAULT_CHANNEL_DEFAULTS, RICH, Audience, StreamPolicy
 from chief.provider.base import ToolCall, ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
 from tests.fakes import FakeProvider, disk_settings
@@ -32,6 +33,7 @@ def make_registry(
     squads: NoSquads | None = None,
     on_tools_changed: ToolsChangedHook | None = None,
     audit: AuditLog | None = None,
+    channel_defaults: Mapping[str, StreamPolicy] = DEFAULT_CHANNEL_DEFAULTS,
 ) -> tuple[ToolRegistry, SessionManager]:
     manager = SessionManager(
         provider=FakeProvider([]),
@@ -56,6 +58,7 @@ def make_registry(
         tool_sets=ToolSets(manager.files),
         audit=audit,
         on_tools_changed=on_tools_changed,
+        channel_defaults=channel_defaults,
     )
     return registry, manager
 
@@ -260,6 +263,49 @@ async def test_create_with_policy_on_existing_thread_updates_override(
         "results": "inline",
         "send_guard": False,
     }
+
+
+async def test_a_partial_policy_fills_from_the_channel_default(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, _ = make_registry(store, channel_defaults={"cli": RICH})
+    await registry.dispatch(
+        call("create", thread_key="cli:new", policy={"tools": False}), context=CTX
+    )
+    assert await store.stream_policy("cli:new") == {**RICH.to_dict(), "tools": False}
+
+
+async def test_a_partial_policy_on_an_existing_thread_fills_from_its_override(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    await store.ensure_session("cli:new", "cli", {"results": "inline"})
+    registry, _ = make_registry(store, channel_defaults={"cli": RICH})
+    await registry.dispatch(
+        call("create", thread_key="cli:new", policy={"tools": True}), context=CTX
+    )
+    assert await store.stream_policy("cli:new") == {
+        "deltas": False,
+        "tools": True,
+        "results": "inline",
+        "send_guard": False,
+    }
+
+
+async def test_a_policy_that_saves_nothing_is_reported_not_claimed(
+    engine: AsyncEngine, store: MessageStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await store.ensure_session("cli:new", "cli")
+
+    async def saves_nothing(thread_key: str, policy: object) -> None:
+        return None
+
+    monkeypatch.setattr(store, "set_stream_policy", saves_nothing)
+    registry, _ = make_registry(store)
+    result = await registry.dispatch(
+        call("create", thread_key="cli:new", policy={"tools": True}), context=CTX
+    )
+    assert result.startswith("error:")
+    assert "updated" not in result
 
 
 async def test_create_with_a_bad_policy_errors_and_creates_no_override(

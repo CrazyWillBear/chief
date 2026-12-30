@@ -81,6 +81,13 @@ class Ticks:
         await asyncio.wait_for(until(), timeout=5)
 
 
+async def settled(app: App) -> None:
+    """Wait out every wake, and whatever those wakes set off."""
+    assert app.peers is not None
+    while tasks := app.peers.router._tasks:
+        await asyncio.wait_for(asyncio.gather(*tasks), 5)
+
+
 def said(adapter: CapturingAdapter) -> list[tuple[str, str]]:
     """Outbound sends minus the gate's "⚙ tool" announcements."""
     return [(t, text) for t, text in adapter.sent if not text.startswith("⚙")]
@@ -506,7 +513,7 @@ async def test_ten_empty_rounds_pause_the_pair_until_the_owner_resumes(
                 await asyncio.sleep(0.01)
 
         await asyncio.wait_for(paused(), timeout=10)
-        await asyncio.sleep(0.2)  # the pair's last turns settle
+        await settled(app)  # the pair's last turns end
         at_pause = len(provider.calls)
         await asyncio.sleep(0.2)
         assert len(provider.calls) == at_pause  # nothing wakes a paused pair
@@ -544,7 +551,7 @@ async def test_a_pause_notice_resumes_a_session_whose_name_has_spaces(
                 await asyncio.sleep(0.01)
 
         await asyncio.wait_for(paused(), timeout=10)
-        await asyncio.sleep(0.2)  # the notice is saved after the pause
+        await settled(app)  # the notice is saved after the pause
         [notice] = await paused_notices(app)
         command = notice.rsplit("To let them go on: ", 1)[1]
         assert '"cli:my b"' in command
@@ -577,7 +584,7 @@ async def test_a_third_session_working_does_not_keep_a_chatting_pair_going(
                 await asyncio.sleep(0.01)
 
         await asyncio.wait_for(paused(), timeout=10)
-        await asyncio.sleep(0.2)  # the pair's last turns settle
+        await settled(app)  # the pair's last turns end
         at_pause = len(pair_calls())
 
         ticks = Ticks(app)

@@ -60,10 +60,13 @@ class _Shell:
     async def _ensure(self) -> asyncio.subprocess.Process:
         if self._proc is None or self._proc.returncode is not None:
             self._started_in = _identity(self._workdir)
-            # Full env inheritance is deliberate (host-native, owner-accepted).
+            # Env inheritance is deliberate (host-native, owner-accepted), minus
+            # chief's own venv: a command's uv or python must not land in it.
+            env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
             self._proc = await asyncio.create_subprocess_exec(
                 *self._argv,
                 cwd=self._workdir,
+                env=env,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

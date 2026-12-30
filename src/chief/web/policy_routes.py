@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.persistence.store import MessageStore
-from chief.policy import COARSE, StreamPolicy, resolve
+from chief.policy import COARSE, StreamPolicy, partial_base, resolve
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,13 @@ def build_policy_routes(
             await store.set_stream_policy(thread, None)
             return PlainTextResponse("", status_code=200)
         try:
-            validated = StreamPolicy.from_dict(policy).to_dict()
+            channel = await store.channel(thread) or ""
+            try:
+                current = await store.stream_policy(thread)
+            except ValueError:
+                current = None  # not JSON: the owner is replacing it
+            base = partial_base(channel, current, channel_defaults)
+            validated = StreamPolicy.from_dict(policy, base).to_dict()
         except ValueError as exc:
             return PlainTextResponse(str(exc), status_code=400)
         await store.set_stream_policy(thread, validated)

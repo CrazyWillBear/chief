@@ -72,8 +72,8 @@ class MemorySettings:
     an ``exclude`` entry with ``*``, ``?`` or ``[`` is a glob matched against the
     whole path and the file name (the defaults ``*.bak`` and ``*.bak.*`` skip
     backup files).
-    ``vault_paths`` — the vault root; only the first entry is used (the code
-    is single-vault end-to-end). ``writable_paths`` — where the agent
+    ``vault_paths`` — the vault roots: the hook reads the first that exists, and
+    the CLI uses the first entry. ``writable_paths`` — where the agent
     may save notes (capability follows config; empty means read-only).
 
     ``ambient_threads`` — thread_keys (e.g. a group chat the owner is in) where

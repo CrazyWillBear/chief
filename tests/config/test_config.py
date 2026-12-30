@@ -783,6 +783,7 @@ def test_every_default_is_written_once(
         ("imessage.mode", "self"),
         ("imessage.mode", "dedicted"),
         ("stream.channel_defaults", "rich"),
+        ("stream.channel_defaults", "{cli: {bogus: true}}"),
         ("typesafe.screen_threshold", "0"),
         ("typesafe.screen_threshold", "1.01"),
         ("compaction.ratio", "0"),
