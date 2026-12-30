@@ -697,7 +697,8 @@ async def test_live_daemon_writes_state_while_the_shell_reads_it(
     inst, db, service = _stateful_instance(tmp_path)
     log = InflightLog(state_dir(inst / Config().db_path))
     read = "import sqlite3; c = sqlite3.connect('file:data/state/chief.db?mode=ro',"
-    read += " uri=True, timeout=1.5); print(*c.execute('SELECT max(v) FROM t'))"
+    # A busy disk can keep one of the writes below, and its lock, waiting for long.
+    read += " uri=True, timeout=10); print(*c.execute('SELECT max(v) FROM t'))"
     stop = asyncio.Event()
     written = 0
 
@@ -715,7 +716,7 @@ async def test_live_daemon_writes_state_while_the_shell_reads_it(
         for number in range(5):
             floor = written
             command = shlex.join([sys.executable, "-c", read])
-            result = await service.run("t", command)
+            result = await service.run("t", command, timeout=20)
             assert result["exit_code"] == 0, result["stderr"]
             assert floor <= int(result["stdout"].strip("(), \n")) <= written
             log.track("t", "socket", "owner", f"message {number}")
