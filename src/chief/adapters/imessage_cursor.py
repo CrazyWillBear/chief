@@ -100,9 +100,6 @@ class Store:
             saved = self.cursor.load()
         except ValueError as exc:
             saved = self._resume_point(exc)
-        if saved is None:
-            self.position = self.base = head
-            self.cursor.start().save(self.base)
         if saved is not None and saved > head:
             # Saved against another chat.db (data/ moved to chief's own
             # account, or the db rebuilt): trusted here it would hide every
