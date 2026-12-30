@@ -1,4 +1,4 @@
-"""Browser e2e for a chat's status over its life (#495): turns, cards, helpers, a
+"""Browser e2e for a chat's status over its life (#495): turns, cards, subagents, a
 stopped squad, a clear and a restart, with the open page's status compared with the
 server's at every step. Only the LLM is stubbed. Opt-in: marked ``browser`` like the
 other e2e tests.
@@ -251,7 +251,7 @@ async def test_a_squad_read_held_across_a_status_push_does_not_undo_it(
     await expect(state).to_have_text("Error: proxy down")
 
 
-async def test_a_chat_waits_while_its_helper_runs(
+async def test_a_chat_waits_while_its_subagent_runs(
     tmp_path: Path, sock_path: Path, browser: Browser, provider: FakeProvider
 ) -> None:
     agents = tmp_path / "agents"
@@ -268,7 +268,7 @@ async def test_a_chat_waits_while_its_helper_runs(
         page = await signed_in(browser, base_url)
         await _agrees_on(page, base_url, "idle")
         await _send(page, base_url, "PING")
-        await _agrees_on(page, base_url, "waiting", "its helpers are running")
+        await _agrees_on(page, base_url, "waiting", "its subagents are running")
         hold.set()
         await _called(provider, 3)  # the result wakes alpha for one more turn
         await _agrees_on(page, base_url, "idle")

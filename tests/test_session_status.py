@@ -46,9 +46,9 @@ def _board(
     squads: list[Squad] | None = None,
     cards: list[Card] | None = None,
     busy: frozenset[str] = frozenset(),
-    helpers: frozenset[str] = frozenset(),
+    subagents: frozenset[str] = frozenset(),
 ) -> Board:
-    return Board(squads or [], cards or [], busy, helpers)
+    return Board(squads or [], cards or [], busy, subagents)
 
 
 async def test_an_idle_chat_with_nothing_going_on_is_idle() -> None:
@@ -75,7 +75,7 @@ async def test_working_beats_stopped_and_waiting() -> None:
 
 
 async def test_a_stopped_member_beats_waiting() -> None:
-    board = _board(squads=[_squad(stopped=True)], helpers=frozenset({MEMBER}))
+    board = _board(squads=[_squad(stopped=True)], subagents=frozenset({MEMBER}))
     assert status_of(MEMBER, board, None) == (STOPPED, "")
 
 
@@ -99,9 +99,9 @@ async def test_a_held_card_waits_for_the_leader_to_decide() -> None:
     assert status_of(MEMBER, board, None) == (WAITING, "its leader decides")
 
 
-async def test_a_chat_with_helpers_running_waits_for_them() -> None:
-    board = _board(helpers=frozenset({LEAD}))
-    assert status_of(LEAD, board, None) == (WAITING, "its helpers are running")
+async def test_a_chat_with_subagents_running_waits_for_them() -> None:
+    board = _board(subagents=frozenset({LEAD}))
+    assert status_of(LEAD, board, None) == (WAITING, "its subagents are running")
 
 
 async def test_a_reason_is_one_line_and_cut_to_the_cap() -> None:

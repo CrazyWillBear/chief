@@ -875,7 +875,10 @@ class Session:
         if self._session_instructions_path:
             prompt = (
                 f"{prompt}\n\nThis session's instructions file: "
-                f"{self._session_instructions_path}"
+                f"{self._session_instructions_path}\n"
+                "It is separate from the global data/memory/Instructions.md. Empty "
+                "files are not shown to you; if it is missing, create it with "
+                "write_file."
             )
         return prompt
 
