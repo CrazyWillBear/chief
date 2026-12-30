@@ -216,6 +216,54 @@ async def test_the_owners_imessage_thread_leads_but_never_joins(
     assert (await state(squads))["site"] == (HANDLE, [])
 
 
+@pytest.mark.parametrize("thread", [STRANGER, GROUP])
+async def test_a_chat_with_others_joins_only_once_members_cannot_talk(
+    squads: SquadService, thread: str
+) -> None:
+    await squads.create("site", "lead")
+    with pytest.raises(SquadError, match="can't be a member while"):
+        await squads.add("site", thread)
+    await squads.set_members_talk("site", False)
+    await squads.add("site", thread)
+    assert (await state(squads))["site"] == ("web:lead", [thread])
+
+
+async def test_a_new_squad_talks_so_it_takes_no_chat_with_others(
+    squads: SquadService,
+) -> None:
+    with pytest.raises(SquadError, match="can't be a member while"):
+        await squads.create("site", "lead", member=STRANGER)
+    assert await state(squads) == {}
+
+
+@pytest.mark.parametrize("thread", [HANDLE, "cli:t"])
+async def test_the_owners_thread_and_a_terminal_never_join_even_unisolated(
+    squads: SquadService, thread: str
+) -> None:
+    await squads.create("site", "lead")
+    await squads.set_members_talk("site", False)
+    with pytest.raises(SquadError, match="can't be a member"):
+        await squads.add("site", thread)
+    assert (await state(squads))["site"] == ("web:lead", [])
+
+
+async def test_a_chat_with_others_leaves_a_squad_as_it_was(
+    squads: SquadService, manager: SessionManager
+) -> None:
+    await squads.create("site", "lead", member="a")  # a leftover member keeps it
+    await squads.set_members_talk("site", False)
+    await squads.add("site", STRANGER)
+    await squads.remove("site", STRANGER)
+    assert await manager.channel(STRANGER) == "imessage"
+    assert await squads.block(STRANGER) == ""
+    await squads.add("site", STRANGER)
+    deletion = await squads.delete("site", sessions=True)
+    assert (deletion.sessions, deletion.kept) == ([], [])
+    assert await state(squads) == {}
+    assert await manager.channel(STRANGER) == "imessage"
+    assert await squads.block(STRANGER) == ""
+
+
 async def test_the_primary_thread_leads_but_never_joins(squads: SquadService) -> None:
     await squads.create("site", "lead")
     with pytest.raises(SquadError, match="main chat"):

@@ -19,7 +19,7 @@ from chief.squads.tasks import TaskBoard
 from chief.squads.text import CARD_WARNING, SquadError
 from tests.fakes import disk_settings
 from tests.squads.test_board import FakeRouter
-from tests.squads.test_service import HANDLE, manager, squads, state, told
+from tests.squads.test_service import HANDLE, STRANGER, manager, squads, state, told
 from tests.squads.test_stopping import alerts, budget, stops, woken
 from tests.squads.test_tasks import site, task_store, tasks
 
@@ -267,6 +267,17 @@ async def test_an_imessage_thread_leads_the_squad_it_makes(
     command: SquadCommand,
 ) -> None:
     assert f"led by {HANDLE}" in await run(command, "new site", HANDLE, "imessage")
+
+
+async def test_a_chat_with_others_joins_and_leaves_by_command_once_members_cannot_talk(
+    command: SquadCommand, squads: SquadService, manager: SessionManager
+) -> None:
+    await run(command, "new site")
+    assert "can't be a member while" in await run(command, f"add site {STRANGER}")
+    await squads.set_members_talk("site", False)
+    assert "joined squad site" in await run(command, f"add site {STRANGER}")
+    assert "left squad site" in await run(command, f"remove site {STRANGER}")
+    assert await manager.channel(STRANGER) == "imessage"
 
 
 @pytest.mark.parametrize(

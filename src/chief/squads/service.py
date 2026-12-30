@@ -214,7 +214,9 @@ class SquadService(SquadCreation):
             check_free([s for s in squads if s.id != found.id], key)
             self._seats.check_leader(seat)
             old_channel = await self._manager.channel(old) or ""
-            problem = await self._seats.member_problem(old, old_channel)
+            problem = await self._seats.member_problem(
+                old, old_channel, talks=found.members_talk
+            )
             stays = not leaving and problem is None
             emptied = found.members and not stays and not set(found.members) - {key}
             if emptied and not leaving:

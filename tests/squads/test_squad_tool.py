@@ -230,6 +230,26 @@ async def test_a_helper_a_leader_adds_is_one_the_leader_made(
         assert await app.store.made_unasked("web:d", "web:lead")
 
 
+async def test_a_leader_adds_a_chat_with_others_only_once_members_cannot_talk(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    add = {"action": "add", "name": "site", "session": STRANGER}
+    # The first matching route wins, and the second turn's history holds both markers.
+    provider.route("LEAD-JOINS", [tool_turn("squad", add), text_turn("joined")])
+    provider.route("LEAD-REFUSED", [tool_turn("squad", add), text_turn("tried")])
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-REFUSED add"))
+        [refused] = await results(app, "web:lead")
+        assert "can't be a member while" in refused
+        assert await state(app) == {"site": ("web:lead", ["web:a"])}
+        squads = app.dispatcher._manager.squads
+        assert isinstance(squads, SquadService)
+        await squads.set_members_talk("site", False)
+        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-JOINS add"))
+        assert await state(app) == {"site": ("web:lead", ["web:a", STRANGER])}
+
+
 async def test_a_recruit_runs_on_the_model_and_effort_it_was_given(
     tmp_path: Path, sock_path: Path
 ) -> None:
