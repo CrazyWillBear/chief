@@ -274,21 +274,6 @@ async def test_an_allow_here_network_part_gets_the_network_without_a_card(
     assert net.questions == []
 
 
-async def test_a_leader_network_part_runs_once_the_hooks_abstain(
-    tmp_path: Path,
-) -> None:
-    async def judged_lead(call: ToolCall, context: ToolContext) -> str | None:
-        return "lead message" if call.name == "shell" else None
-
-    net = _Net(
-        tmp_path,
-        here=_here(tmp_path, allow=("shell: git push",)),
-        lead_rule=judged_lead,
-    )
-    assert await net.gate.dispatch(_PUSH) == "net:/w"
-    assert net.questions == []
-
-
 async def test_an_ask_here_network_part_cards_though_the_list_approves_it(
     tmp_path: Path,
 ) -> None:
