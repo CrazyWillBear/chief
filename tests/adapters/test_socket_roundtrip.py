@@ -155,6 +155,21 @@ async def test_malformed_frame_is_dropped_and_connection_survives(
     assert frames[-1]["text"] == "hello owner"
 
 
+@pytest.mark.parametrize(
+    "frame",
+    [b"5\n", b"[]\n", b'"x"\n', b"null\n", b"\xff\xfe\n", b"[" * 100_000 + b"\n"],
+    ids=["number", "list", "string", "null", "bad-bytes", "too-deep"],
+)
+async def test_a_frame_that_is_not_a_json_object_is_dropped_and_connection_survives(
+    connection: Streams, frame: bytes
+) -> None:
+    _, writer = connection
+    writer.write(frame)
+    await writer.drain()
+    frames = await ask(connection, "hi")
+    assert frames[-1]["text"] == "hello owner"
+
+
 async def test_send_once_read_timeout_raises_connection_error(
     sock_path: Path,
 ) -> None:
