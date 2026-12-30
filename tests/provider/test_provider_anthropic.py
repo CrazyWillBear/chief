@@ -94,7 +94,7 @@ async def test_streams_text_and_prices_known_model() -> None:
     provider = make_provider(
         text_events("Hel", "lo", input_tokens=1_000_000, output_tokens=1_000_000)
     )
-    events = await collect(provider, model="claude-sonnet-5-5")
+    events = await collect(provider, model="claude-sonnet-5-6")
     assert events[:2] == [TextDelta("Hel"), TextDelta("lo")]
     final = events[-1]
     assert isinstance(final, Completion)
