@@ -313,3 +313,23 @@ async def test_auto_mode_is_set_per_chat_or_back_to_the_default(
     assert await set_auto(None) == 200
     assert (await _panel(panel))["auto"] is None
     assert await set_auto("yes") == 400
+
+
+async def test_an_unusable_settings_file_names_its_path_and_locks_auto_mode(
+    panel: WebParts, tmp_path: Path
+) -> None:
+    await _signed_in(panel)
+    path = session_dir("web:a", tmp_path) / SETTINGS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text("ask: [shell\nauto: yes: no\n")
+
+    body = await _panel(panel)
+
+    assert body["auto_locked"] is True
+    assert str(path) in body["notices"][0]
+
+
+async def test_a_usable_chat_leaves_auto_mode_open(panel: WebParts) -> None:
+    await _signed_in(panel)
+
+    assert (await _panel(panel))["auto_locked"] is False

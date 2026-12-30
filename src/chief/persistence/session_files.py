@@ -204,6 +204,10 @@ class SessionFiles:
             return None
         return loaded.settings["auto"] is True
 
+    def settings_path(self, thread_key: str) -> Path:
+        """Return where the thread's ``Settings.yaml`` lives; it may not exist."""
+        return session_dir(thread_key, self._root) / SETTINGS_FILE
+
     def unusable(self, thread_key: str) -> str | None:
         """Return why the chat's settings file cannot be used, or None.
 
@@ -376,7 +380,7 @@ class SessionFiles:
             OSError: If ``source``'s file cannot be used, or holds a bad limit.
         """
         loaded = self._loaded(source)
-        path = session_dir(source, self._root) / SETTINGS_FILE
+        path = self.settings_path(source)
         if loaded.unusable is not None:
             raise OSError(f"{source}'s settings: {loaded.unusable}; not copied")
         limits: dict[str, object] = {}
@@ -614,7 +618,7 @@ class SessionFiles:
         settings = self._settings(thread_key)
         reason = _invalid(key, settings[key]) if key in settings else None
         if reason is not None:
-            path = session_dir(thread_key, self._root) / SETTINGS_FILE
+            path = self.settings_path(thread_key)
             raise OSError(f"{path}: {reason}; not saved, fix the file first")
 
     def _settings(self, thread_key: str) -> dict[str, object]:

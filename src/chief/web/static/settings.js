@@ -1,24 +1,28 @@
-/* The chat's tools-and-rules panel: each tool On, Ask me each time or Off; the
-   always-here rules to forget; the ask rules that take arguments; auto mode.
-   The panel is for the chat it was opened for, whatever is selected later. */
-const setPanel = el("tools-panel"), setTools = el("set-tools"),
-  setFilter = el("set-filter"), setAlways = el("set-always"),
+/* The chat's tools-and-rules panel: each tool On, Ask or Off; the always-here rules
+   to forget; the ask rules that take arguments; auto mode. Ask is "Ask me each
+   time" to a screen reader. The panel is for the chat it was opened for, whatever
+   is selected later. */
+const setPanel = el("tools-panel"), setPane = el("set-body"),
+  setTools = el("set-tools"), setFilter = el("set-filter"),
+  setAlwaysBlock = el("set-always-block"), setAlways = el("set-always"),
   setAskBlock = el("set-ask-block"), setAskRules = el("set-ask-rules"),
   setAuto = el("set-auto"), setNotices = el("set-notices");
-const SET_STATES = [["on", "On"], ["ask", "Ask me each time"], ["off", "Off"]];
-const STATE_TEXT = Object.fromEntries(SET_STATES);
+const SET_STATES = [["on", "On", "On"], ["ask", "Ask", "Ask me each time"],
+  ["off", "Off", "Off"]];
+const STATE_TEXT = Object.fromEntries(SET_STATES.map(([value, short]) => [value, short]));
 let setThread = "";
 
 function toolStates(tool){
   if (tool.fixed) return make("span", "set-fixed", STATE_TEXT[tool.state]);
   const states = make("div", "set-states");
-  for (const [value, text] of SET_STATES){
+  for (const [value, short, full] of SET_STATES){
     const label = make("label", "set-state"), input = make("input");
     input.type = "radio"; input.name = "set-" + tool.name; input.value = value;
+    input.setAttribute("aria-label", full);
     input.checked = tool.state === value;
     input.disabled = !tool.editable;
     input.onchange = () => saveSetting("/settings/tool", {tool: tool.name, state: value});
-    label.append(input, make("span", null, text));
+    label.append(input, make("span", null, short));
     states.append(label);
   }
   return states;
@@ -71,10 +75,11 @@ function renderNotices(notices){
 
 function renderRules(p){
   setAlways.replaceChildren(...p.always_here.map((rule) => ruleItem(rule, "allow")));
-  if (!p.always_here.length) setAlways.append(make("li", "set-help", "Nothing saved yet."));
+  setAlwaysBlock.hidden = !p.always_here.length;
   setAskRules.replaceChildren(...p.ask_rules.map((rule) => ruleItem(rule, "ask")));
   setAskBlock.hidden = !p.ask_rules.length;
   setAuto.value = p.auto === null ? "" : String(p.auto);
+  setAuto.disabled = p.auto_locked;
 }
 
 async function loadTools(){
@@ -88,11 +93,11 @@ async function loadTools(){
 /* a change is saved for the chat the panel was opened for; the panel is then
    redrawn in place, keeping its scroll position and the control that was used */
 async function saveSetting(url, body){
-  const scroll = setTools.scrollTop, used = document.activeElement;
+  const scroll = setPane.scrollTop, used = document.activeElement;
   const reason = await postJSON(url, {thread: setThread, ...body});
   if (reason) notice(reason, "bad");
   await loadTools();
-  setTools.scrollTop = scroll;
+  setPane.scrollTop = scroll;
   if (used?.type === "radio")
     [...setTools.querySelectorAll("input")].find((input) =>
       input.name === used.name && input.value === used.value)?.focus();
@@ -102,8 +107,10 @@ el("set-open").onclick = () => {
   el("policy").hidePopover();
   setThread = state.current;
   el("tools-title").textContent = "Tools and rules: " + threadTitle(setThread);
-  loadTools();
+  setFilter.value = "";
   setPanel.showModal();
+  setPane.scrollTop = 0;
+  loadTools();
 };
 el("set-close").onclick = () => setPanel.close();
 setFilter.oninput = applyFilter;

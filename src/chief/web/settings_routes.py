@@ -49,15 +49,17 @@ def build_settings_routes(
     def notices(thread: str) -> list[str]:
         """Say why a chat's tools cannot be changed here, one line each."""
         messages = []
+        path = files.settings_path(thread)
         if (reason := files.blocked(thread)) is not None:
             messages.append(
-                f"Every call asks until this chat's settings are fixed: {reason}."
+                f"Every call asks until this chat's settings are fixed: {reason}. "
+                f"The file is {path}."
             )
         block = files.tools(thread)
         if block is LOCKED_TOOLS:
             messages.append(
                 "This chat's tools setting is bad, so only the reporting tools are "
-                "offered. Fix its settings file to change its tools here."
+                f"offered. Fix {path} to change its tools here."
             )
         elif block is not None and "set" in block:
             messages.append(
@@ -119,6 +121,7 @@ def build_settings_routes(
                 "always_here": list(files.rules(thread, "allow")),
                 "ask_rules": [r for r in files.rules(thread, "ask") if not _is_name(r)],
                 "auto": files.auto(thread),
+                "auto_locked": files.unusable(thread) is not None,
             }
         )
 

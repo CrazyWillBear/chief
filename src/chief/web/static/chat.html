@@ -63,20 +63,22 @@
     </div>
     <dialog id="tools-panel" aria-labelledby="tools-title">
       <h2 id="tools-title">Tools and rules</h2>
-      <p class="set-help">What chief may use in this chat. "Ask me each time" asks before every call.</p>
-      <div id="set-notices"></div>
-      <label class="set-auto-row">Auto mode for this chat
-        <select id="set-auto">
-          <option value="">Follow the default</option>
-          <option value="true">On</option>
-          <option value="false">Off</option>
-        </select></label>
-      <input id="set-filter" type="search" placeholder="Filter tools" aria-label="Filter tools">
-      <div id="set-tools"></div>
-      <h3>Always here</h3>
-      <ul id="set-always" class="set-list"></ul>
-      <div id="set-ask-block" hidden><h3>Ask before these</h3>
-        <ul id="set-ask-rules" class="set-list"></ul></div>
+      <div id="set-body">
+        <div id="set-notices"></div>
+        <label class="set-auto-row">Auto mode for this chat
+          <select id="set-auto">
+            <option value="">Follow the default</option>
+            <option value="true">On</option>
+            <option value="false">Off</option>
+          </select></label>
+        <div id="set-always-block" hidden><h3>Always here</h3>
+          <ul id="set-always" class="set-list"></ul></div>
+        <div id="set-ask-block" hidden><h3>Ask before these</h3>
+          <ul id="set-ask-rules" class="set-list"></ul></div>
+        <p class="set-help">What chief may use in this chat. "Ask" asks before every call.</p>
+        <input id="set-filter" type="search" placeholder="Filter tools" aria-label="Filter tools">
+        <div id="set-tools"></div>
+      </div>
       <div class="row"><button id="set-close" class="box" type="button">Close</button></div>
     </dialog>
     <div id="scroll">

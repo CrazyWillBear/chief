@@ -1,7 +1,9 @@
 /* The tools-and-rules panel's pure helpers: a tool's plain title, the order its
    groups show in, the filter, and who took a tool. Run under node with
    buffers_pure.js and tools_pure.js. */
-const toolTitle = (name) => capital(doneLabel(name, 1));
+/* a built-in tool's title, or an MCP tool's plain name: "mcp_google_list_events" ->
+   "Google list events" */
+const toolTitle = (name) => TOOL_TITLES[name] ?? capital(plainName(name));
 
 /* Built in first, then each MCP server by name */
 function groupOrder(tools){

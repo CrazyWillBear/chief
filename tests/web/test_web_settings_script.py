@@ -18,9 +18,15 @@ def call(expr: str) -> Any:
     return run_js(source + program)
 
 
-def test_a_tool_is_titled_from_its_words_not_its_raw_name() -> None:
-    assert call('toolTitle("read_file")') == "Read a file"
-    assert call('toolTitle("mcp_google_list_events")') == "Used google list events"
+def test_a_built_in_tool_is_titled_by_what_it_does() -> None:
+    assert call('toolTitle("read_file")') == "Read files"
+    assert call('toolTitle("shell")') == "Run commands"
+    assert call('toolTitle("restart")') == "Restart chief"
+    assert call('toolTitle("text_owner")') == "Text you"
+
+
+def test_an_mcp_tool_is_titled_by_its_plain_name_without_a_verb() -> None:
+    assert call('toolTitle("mcp_google_list_events")') == "Google list events"
 
 
 def test_built_in_tools_group_first_then_each_server_by_name() -> None:
@@ -36,7 +42,7 @@ def test_built_in_tools_group_first_then_each_server_by_name() -> None:
 def test_the_filter_matches_a_title_or_a_raw_name_whatever_the_case() -> None:
     assert call('matchesFilter("read_file", "FILE")') is True
     assert call('matchesFilter("read_file", "  read ")') is True
-    assert call('matchesFilter("read_file", "a file")') is True
+    assert call('matchesFilter("read_file", "read files")') is True
     assert call('matchesFilter("shell", "file")') is False
     assert call('matchesFilter("shell", "")') is True
 
