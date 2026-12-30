@@ -265,19 +265,33 @@ async def test_approvals_command_says_where_a_card_shown_elsewhere_is_answered()
     assert "#1 web:a (answer in web:lead) · 0m · Run it?" in out
 
 
-async def test_approvals_lists_saved_shell_rules_and_marks_the_broad_ones() -> None:
+async def test_saved_shell_rules_are_listed_only_by_approvals_rules() -> None:
     from chief.adapters.base import Message
     from chief.approvals_command import approvals_command
 
     policy = GatePolicy(
-        approved={"shell: uv run", "shell: uv run pytest tests", "web_search"}
+        approved={"shell: curl", "shell: uv run", "shell: git push", "web_search"}
     )
     owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
-    out = await approvals_command(ApprovalBroker(), policy)("", owner)
-    assert "shell: uv run pytest tests" in out
-    assert "shell: uv run — broad: covers every `uv run` command" in out
+    command = approvals_command(ApprovalBroker(), policy)
+    assert await command("", owner) == "no approvals waiting"
+
+    out = await command("rules", owner)
+    assert "  shell: curl — broad: covers every `curl` command" in out
+    assert "  shell: uv run — broad: covers every `uv run` command" in out
+    assert "  shell: git push\n" in out, "a named subcommand is not broad"
     assert "web_search" not in out, "only shell rules are listed"
     assert "gate.approved in config.yaml" in out, "it says how to remove one"
+    assert await command("rules", owner) == out
+
+
+async def test_approvals_rules_says_when_there_are_no_saved_shell_rules() -> None:
+    from chief.adapters.base import Message
+    from chief.approvals_command import approvals_command
+
+    owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
+    command = approvals_command(ApprovalBroker(), GatePolicy())
+    assert await command("rules", owner) == "no saved shell rules"
 
 
 async def holding(card: Card) -> None:

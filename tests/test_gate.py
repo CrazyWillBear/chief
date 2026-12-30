@@ -1708,7 +1708,27 @@ _NEVER_CLEARS_MORE = [
     "echo x > /dev/tcp/h/80",
     "sh -c 'curl x'",
     "npx --package=evil eslint",
+    "uv --project x run pytest",
+    "npm --prefix x run y",
+    "git -C x push",
+    "doas x",
+    "setsid x",
+    "caffeinate -i x",
+    "watch -n 5 x",
+    "parallel x ::: y",
 ]
+
+
+def test_an_option_before_the_subcommand_saves_no_always() -> None:
+    policy = GatePolicy()
+    for command in (
+        "uv --project x run pytest",
+        "npm --prefix x run y",
+        "git -C x push",
+    ):
+        assert policy.shell_rules(command) == [], command
+    # A rule saved before, under the program's name, still covers it.
+    assert GatePolicy(approved={"shell: git"}).shell_allowed("git -C x push")
 
 
 def test_a_new_rule_never_clears_more_than_the_old_one_did() -> None:

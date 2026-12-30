@@ -99,9 +99,11 @@ _BUILTINS = frozenset(
 _WRAPPERS = frozenset(
     (
         "env", "nice", "nohup", "timeout", "command", "builtin", "exec", "xargs",
-        "sudo", "stdbuf", "ionice",
+        "sudo", "stdbuf", "ionice", "doas", "setsid", "caffeinate", "watch", "parallel",
     )
 )  # fmt: skip
+# Programs whose option, put before the subcommand, hides which subcommand runs.
+_OPTION_FIRST = frozenset(("uv", "npm", "git"))
 _PYTHON = re.compile(r"python3?(\.\d+)?")
 # Interpreters other than python: only a script path is named, no option is skipped.
 _SCRIPTS = frozenset(("node", "ruby", "perl", "bash", "sh", "zsh"))
@@ -239,6 +241,8 @@ def rule_key(words: list[str]) -> str | None:
 def _key_tokens(words: list[str]) -> list[str] | None:
     """The key's words for a part, or None (see :func:`rule_key`)."""
     program, args = words[0], words[1:]
+    if program in _OPTION_FIRST and args[:1] and args[0].startswith("-"):
+        return None
     if program == "uv" and args[:1] == ["run"]:
         return _run(["uv", "run"], _UV, args[1:])
     if program in ("uvx", "npx"):

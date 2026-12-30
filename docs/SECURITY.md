@@ -246,6 +246,19 @@ path the shell can write and then opens it must do the same, resolving with
    matches a `shell:` rule, so it gets a hook or card only. That holds for a
    shell allowed outright (step 4) too. Saved `shell:` rules for **every** part
    of the command grant it (`network:rule`).
+   A saved rule names what a part runs, with the runner's own options left out:
+   `uv run pytest` for `uv run --frozen pytest -x`, `uv run --project x pytest`
+   keeps the project, and `npx`, `uvx`, `npm exec`, `npm run <script>`,
+   `python -m <module>` and a script path name what they run. No "always" is
+   offered, so the card allows that one run only, for a part that is a wrapper
+   (`env`, `timeout`, `sudo`, `doas`, `xargs`…); `uv`, `npm` or `git` followed by
+   an option (`uv --project x run`, `git -C x push`); any option of `npx`, `uvx`,
+   `npm exec` or an interpreter; code given to `sh -c`, `python -c` and the like;
+   `npm run` with no script; or a part the shell cannot read. A builtin (`cd`,
+   `echo`, `true`…) needs no rule unless a `<` or `>` is in it. Rules saved before
+   this change still count: an old `shell: uv` still covers its commands.
+   `/approvals rules` lists the saved shell rules and marks the broad ones, a
+   single word or a runner with nothing after it (`shell: uv run`).
    Otherwise the gate asks the `pre_tool` hooks
    (`network:hook:<pkg>:<verdict>`), else raises a network card
    (`network:card:<answer>`). **Tool names in `approved`, `"*"` included, never
