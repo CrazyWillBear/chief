@@ -2,11 +2,11 @@
 
 import asyncio
 import logging
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from chief.handover import desktop_wants_chief
-from chief.home import code_dir
-from chief.install.update_guard import switching
 from chief.periodic import Periodic
 from chief.restart.controller import DRAIN_TIMEOUT_SECONDS, RestartController
 from chief.restart.inflight import InflightLog
@@ -14,6 +14,8 @@ from chief.restart.inflight import InflightLog
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 2.0
+#: How long a move waits for work outside a turn: commands can run back to back.
+OUTSIDE_SECONDS = 600.0
 
 
 class GiveWay(Periodic):
@@ -26,7 +28,11 @@ class GiveWay(Periodic):
     """
 
     def __init__(
-        self, restart: RestartController, inflight: InflightLog, instance: Path
+        self,
+        restart: RestartController,
+        inflight: InflightLog,
+        instance: Path,
+        updating: Callable[[], bool],
     ) -> None:
         """Set up the check; nothing runs until ``start``.
 
@@ -34,17 +40,23 @@ class GiveWay(Periodic):
             restart: Holds new turns, and restarts.
             inflight: Knows which messages still wait for their answer.
             instance: The instance directory.
+            updating: Says whether an update is moving the code.
         """
         super().__init__(POLL_SECONDS)
         self._restart = restart
         self._inflight = inflight
         self._instance = instance
+        self._updating = updating
+        self._due_since: float | None = None
 
     async def tick(self) -> None:
         """Restart if chief's desktop is ready for it."""
-        if self._restart.works_outside():
+        if not await asyncio.to_thread(self._due):
+            self._due_since = None
             return
-        if await asyncio.to_thread(self._due):
+        now = time.monotonic()
+        self._due_since = since = self._due_since or now
+        if not self._restart.works_outside() or now - since > OUTSIDE_SECONDS:
             logger.info("chief's desktop is open: handing over to the chief there")
             self._restart.request()
             try:
@@ -57,4 +69,4 @@ class GiveWay(Periodic):
             await self._restart.fire_if_requested(drain=1.0)
 
     def _due(self) -> bool:
-        return desktop_wants_chief(self._instance) and not switching(code_dir())
+        return desktop_wants_chief(self._instance) and not self._updating()

@@ -56,7 +56,10 @@ with open("log", "a") as log:
 async def main():
     if handover.desktop_closed():
         GiveWay(
-            RestartController(again), InflightLog(Path("data")), Path(".")
+            RestartController(again),
+            InflightLog(Path("data")),
+            Path("."),
+            lambda: False,
         ).start()
     await asyncio.sleep(60)
 

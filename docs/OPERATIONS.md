@@ -356,7 +356,8 @@ minute once that wait should have ended.
   and then does an ordinary restart: turns get 30 seconds to end and send their answer,
   and a longer one is resumed. The restarted process asks launchd, sees the desktop's
   job running, and waits, so the lock is free for that one. The move comes after what a
-  restart would cut for good: an update, an approved call, a scheduled command.
+  restart would cut for good: an update, or an approved call or scheduled command, for
+  which it waits 10 minutes at most.
 - **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
   takes over in a second or two, without iMessage and the browser.
 - **After a wait** a job loads its code again, since an update may have replaced it. The

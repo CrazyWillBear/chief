@@ -66,13 +66,14 @@ from chief.gate_surface import (
     owner_notifier,
 )
 from chief.handover import desktop_closed, desktop_note
-from chief.home import chief_home
+from chief.home import chief_home, code_dir
 from chief.hooks.context import SessionFacts, SquadFacts, SquadSeat
 from chief.hooks.posttool import tool_screener
 from chief.hooks.pretool import made_session, tool_decider
 from chief.hooks.scope import scope_reader
 from chief.hub import ObserverHub
 from chief.idle_commands import IdleCompactCommand
+from chief.install.update_guard import switching
 from chief.instance_git import InstanceHistory
 from chief.instance_tools import register_rollback_tool, rollback_command
 from chief.mcpclient.manager import McpVisibility
@@ -530,7 +531,12 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         history=history,
         inflight=core.inflight,
         give_way=(
-            GiveWay(core.restart, core.inflight, Path.cwd())
+            GiveWay(
+                core.restart,
+                core.inflight,
+                Path.cwd(),
+                partial(switching, code_dir()),
+            )
             if desktop_closed() and core.inflight
             else None
         ),
