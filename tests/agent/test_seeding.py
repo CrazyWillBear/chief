@@ -3,7 +3,8 @@
 import pytest
 
 from chief.agent.manager import SessionManager
-from chief.agent.seeding import create_seeded
+from chief.agent.seeding import create_made, create_seeded
+from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
 from chief.provider.model_names import UnknownModelError
 from chief.tools import ToolRegistry
@@ -56,3 +57,46 @@ async def test_new_tells_open_pages_after_the_model_is_set(
     await create_seeded(manager, ALIASES, "web:a", "web", model="opus", effort="high")
     await create_seeded(manager, ALIASES, "web:a", "web")  # not new: tells nobody
     assert seen == [{"model": "opus", "effort": "high"}]
+
+
+def write_maker(text: str) -> None:
+    session_dir("web:maker").mkdir(parents=True, exist_ok=True)
+    (session_dir("web:maker") / SETTINGS_FILE).write_text(text)
+
+
+async def test_a_made_session_whose_limits_cannot_be_saved_is_not_made(
+    manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_maker("ask:\n  - web_fetch\n")
+
+    def refuse(thread_key: str, limits: dict[str, object]) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(manager.files, "set_limits", refuse)
+    with pytest.raises(OSError):
+        await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
+    assert await manager.channel("web:a") is None
+    assert not session_dir("web:a").exists()
+
+
+async def test_a_made_session_whose_row_cannot_be_created_leaves_no_folder(
+    manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_maker("ask:\n  - web_fetch\n")
+
+    async def refuse(*args: object, **kwargs: object) -> bool:
+        raise OSError("database locked")
+
+    monkeypatch.setattr(manager, "create", refuse)
+    with pytest.raises(OSError):
+        await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
+    assert not session_dir("web:a").exists()
+
+
+async def test_a_made_session_never_writes_into_an_existing_session(
+    manager: SessionManager,
+) -> None:
+    write_maker("ask:\n  - web_fetch\n")
+    await manager.set_model("web:a", "web", "opus")
+    assert not await create_made(manager, ALIASES, "web:a", "web", "web:maker", None)
+    assert disk_settings("web:a") == {"model": "opus"}

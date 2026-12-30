@@ -84,22 +84,37 @@ async def create_made(
 
     Raises:
         UnknownModelError: If ``model`` could not run; nothing is created.
-        OSError: If the maker's limits cannot be read, nothing is created; if they
-            cannot be saved, the new session exists without them.
+        OSError: If the maker's limits cannot be read or saved; nothing is created.
     """
     limits = {} if maker is None else manager.files.limits_of(maker)
-    created = await create_seeded(
-        manager,
-        aliases,
-        thread_key,
-        channel,
-        model=model,
-        effort=effort,
-        stream_policy=stream_policy,
-    )
-    if not created or maker is None:
-        return created
-    manager.files.set_limits(thread_key, limits)
+    if maker is None or await manager.channel(thread_key) is not None:
+        return await create_seeded(
+            manager,
+            aliases,
+            thread_key,
+            channel,
+            model=model,
+            effort=effort,
+            stream_policy=stream_policy,
+        )
+    # The limits go in before the row, so a chat that exists always has them.
+    try:
+        manager.files.set_limits(thread_key, limits)
+        created = await create_seeded(
+            manager,
+            aliases,
+            thread_key,
+            channel,
+            model=model,
+            effort=effort,
+            stream_policy=stream_policy,
+        )
+    except Exception:
+        if await manager.channel(thread_key) is None:
+            manager.files.remove(thread_key)
+        raise
+    if not created:
+        return False
     await manager.set_made_by(thread_key, maker)
     if on_made is not None:
         await on_made(thread_key, maker)
