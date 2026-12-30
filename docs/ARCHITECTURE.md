@@ -134,7 +134,7 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
   columns on the session row, and `/idle-compact` (`src/chief/idle_commands.py`)
   sets it.
 - **Agent-loop hooks** — `src/chief/hooks/`: `registry.py` (the store),
-  `runner.py` (timeout-bounded execution, `<hook>` rendering, system assembly),
+  `runner.py` (timeout-bounded execution, `<hook>` rendering),
   `context.py` (`HookContext` and the per-turn `TurnContext`), `loader.py` (the
   boot importer), `posttool.py` (the post_tool screen: annotate or veto a tool
   result before the model reads it), `pretool.py` (the pre_tool seam: a
