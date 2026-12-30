@@ -709,6 +709,8 @@ class Session:
                 injections=self._inbox,
                 on_interim=on_interim,
                 on_reasoning=self._streamed(on_reasoning),
+                # Not output for the page: only moves the quiet check's stamp.
+                on_progress=self._stamp,
                 stop=stop,
                 on_usage=on_usage,
                 effort=self.effort,

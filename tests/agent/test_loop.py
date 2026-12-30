@@ -15,6 +15,7 @@ from chief.agent.text_owner import (
 from chief.hooks.context import TurnResult
 from chief.provider.base import (
     Completion,
+    Progress,
     ProviderError,
     ProviderEvent,
     ReasoningDelta,
@@ -622,3 +623,22 @@ async def test_sampling_notes_from_every_call_reach_the_turn_result() -> None:
     assert result.rejected_effort == "max"
     # A level the provider refused is not asked for again within the turn.
     assert [sampling.effort for sampling in provider.samplings] == ["max", None]
+
+
+async def test_a_tool_call_being_written_is_progress_not_output() -> None:
+    # A long tool call streams its arguments with no text: each chunk proves
+    # the model is alive, and reaches the seen stamp only, never the page.
+    provider = FakeProvider([[Progress(), Progress(), Completion(text="done")]])
+    sink = DeltaSink()
+    beats: list[None] = []
+    result = await run_turn(
+        provider=provider,
+        model="test-model",
+        messages=[{"role": "user", "content": "hi"}],
+        tools=ToolRegistry(),
+        on_delta=sink,
+        on_progress=lambda: beats.append(None),
+    )
+    assert result.text == "done"
+    assert len(beats) == 2
+    assert sink.chunks == []
