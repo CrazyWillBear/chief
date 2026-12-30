@@ -193,13 +193,15 @@ class PeerRouter:
             )
             paused = self._pauses.paused(sender, thread)
             copies.append((message, channel, rendered, label, paused))
+        untrusted = any(label == SYSTEM for _, _, _, label, _ in copies)
         notes = await self._manager.squads.outside_notes(
-            sender, targets, recipients.visible, text
+            sender, targets, recipients.visible, text, untrusted=untrusted
         )
         rows: list[Base] = [
             mail_row(m, rendered, label) for m, _, rendered, label, _ in copies
         ]
-        rows.extend(mail_row(n, n.text, PEER, note=True) for n in notes)
+        note_label = SYSTEM if untrusted else PEER
+        rows.extend(mail_row(n, n.text, note_label, note=True) for n in notes)
         squad_keys = await self._manager.squads.squad_keys_of(sender, *targets)
         rows.extend(
             direct_row(shared, sender, recipients, text, key) for key in squad_keys

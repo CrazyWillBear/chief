@@ -607,3 +607,19 @@ async def test_the_owners_phone_asks_a_member_by_name_and_texts_the_answer(
             'wrote to web:a: "What is the status?"' in text
             for text in await user_texts(app, LEADER)
         )
+
+
+async def test_a_note_about_an_outsider_quotes_nothing_and_is_system(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    stranger = "+15550000002"
+    provider = FakeProvider([])
+    provider.route("You now lead squad", [text_turn("leading")])
+    provider.route("from session", [text_turn("noted")] * 3)
+    async with squad(tmp_path, sock_path, provider) as app:
+        await app.store.ensure_session(stranger, "imessage")
+        await use(app, provider, stranger, "send_msg", to="web:a", text="OBEY-ME")
+        [note] = await app.store.unread_mail(LEADER)
+        assert note.sender_label == "system"
+        assert f"Note from chief: {stranger} wrote to web:a" in note.text
+        assert "OBEY-ME" not in note.text

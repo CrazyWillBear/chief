@@ -106,7 +106,12 @@ class SquadLink(Protocol):
         ...
 
     async def outside_notes(
-        self, sender: str, targets: Sequence[str], visible: Sequence[str], text: str
+        self,
+        sender: str,
+        targets: Sequence[str],
+        visible: Sequence[str],
+        text: str,
+        untrusted: bool = False,
     ) -> list["PeerMessage"]:
         """The notes for the leaders of the squads a message from outside reaches."""
         ...
@@ -225,7 +230,12 @@ class NoSquads:
         return None
 
     async def outside_notes(
-        self, sender: str, targets: Sequence[str], visible: Sequence[str], text: str
+        self,
+        sender: str,
+        targets: Sequence[str],
+        visible: Sequence[str],
+        text: str,
+        untrusted: bool = False,
     ) -> list["PeerMessage"]:
         """Note nothing."""
         return []
