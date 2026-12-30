@@ -87,8 +87,23 @@ def test_failed() -> None:
 
 
 def test_failed_when_the_wall_stops_an_apple_event() -> None:
-    denied = "Not authorized to send Apple events to Messages. (-1743)"
-    assert NetworkRules().failed(_result(1, f"execution error: {denied}"))
+    # The offline wall's refusal shows as Finder not running (-600), not as
+    # macOS's own permission error.
+    refused = "execution error: Finder got an error: Application isn’t running. (-600)"
+    assert NetworkRules().failed(_result(1, refused))
+
+
+def test_failed_when_the_wall_stops_an_open() -> None:
+    refused = (
+        "_LSOpenURLsWithCompletionHandler() failed for the application "
+        "/System/Applications/Calculator.app with error -54."
+    )
+    assert NetworkRules().failed(_result(1, refused))
+
+
+def test_macos_refusing_an_apple_event_is_not_a_network_failure() -> None:
+    denied = "Not authorized to send Apple events to Finder. (-1743)"
+    assert not NetworkRules().failed(_result(1, f"execution error: {denied}"))
 
 
 def test_command_parts_strips_keywords() -> None:

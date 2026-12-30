@@ -426,8 +426,8 @@ async def test_an_apple_event_the_wall_stops_is_held_for_the_network(
 ) -> None:
     # A script the list does not catch: the wall's refusal is the only signal.
     denied = (
-        "(echo 'execution error: Not authorized to send Apple events to "
-        "Messages. (-1743)' >&2; exit 1)"
+        "(echo 'execution error: Finder got an error: Application isn’t "
+        "running. (-600)' >&2; exit 1)"
     )
     registry, service = _networked(tmp_path, network_argv=resolve_shell())
     held = await registry.dispatch(_call(denied), ToolContext("t", "cli"))

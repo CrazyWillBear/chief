@@ -58,7 +58,7 @@ imsg send --chat-id 42 --text "running late"          # a group thread
 - Prefer an explicit `+E.164` number or email over a display name — names depend
   on Contacts and resolve ambiguously (the failure mode behind the old broken
   `osascript ... to buddy "Name"` attempts).
-- A send may come back held for Will's approval on a card rather than failed, so wait for that answer instead of trying another route; "always" on that card saves the `shell: imsg send` rule.
+- A send may come back held for the owner's approval on a card rather than failed, so wait for that answer instead of trying another route; "always" on that card saves the `shell: imsg send` rule.
 - Quote `--text` as one argv token; the shell tool passes it verbatim (no
   injection risk). Do **not** add a 🤖 prefix — that guard is for the owner's
   self-chat only; a third-party text should look normal.

@@ -219,9 +219,13 @@ path the shell can write and then opens it must do the same, resolving with
    `osascript`, `open`, `shortcuts run` and `automator`; `imsg chats`, `history`
    and `search` are not listed. `launchctl` is not listed either: the wall
    refuses job creation in every profile, so a grant could not help.
-   Whether those reads need an Apple event is not yet checked on a Mac. If they
-   do, the offline wall refuses them, and the error signature (Apple event error
-   `-1743`) holds them for the gate. A known command is matched by its program's
+   On macOS 26.5.2, `imsg chats` reads offline without a refusal, so reads stay
+   card-free. An offline Apple event is refused as Finder not running (`-600`),
+   and an offline `open` fails with LaunchServices error `-54`; both signatures
+   hold the call for the gate. macOS's own Apple event permission refusal
+   (`-1743`) is not a network signature, since a network grant cannot fix it. A
+   granted Apple event has not been seen to work: Terminal on the test Mac has no
+   Automation permission. A known command is matched by its program's
    name, so `/usr/bin/osascript` is recognised, but a path-form program never
    matches a `shell:` rule, so it gets a hook or card only. That holds for a
    shell allowed outright (step 4) too. Saved `shell:` rules for **every** part
@@ -1050,8 +1054,11 @@ Limits:
   directly (`process-exec`), so a command that makes an app act without an
   Apple event or an open is not caught by the wall; the gate's command list and
   error signature are the rest of the defence. These operation names come from
-  a public list of macOS sandbox operations, not Apple's documentation, and are
-  not yet checked on a Mac. A git worktree's config lives outside the code dir, so
+  a public list of macOS sandbox operations, not Apple's documentation. On macOS
+  26.5.2, `appleevent-send`, `lsopen` and `job-creation` compile, and both whole
+  profiles compile; `launchctl submit` is refused under both. A granted Apple
+  event was not seen to work (see the Apple event note in the gate's list), so
+  that path is unverified. A git worktree's config lives outside the code dir, so
   only a plain clone's `.git/config` is protected (the daemon's isolated git
   follows such a worktree's `.git` file to its common dir).
 - **Code outside the walls that runs unsandboxed.** The shell can edit what

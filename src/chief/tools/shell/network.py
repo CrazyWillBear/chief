@@ -43,7 +43,10 @@ CORE_NETWORK_COMMANDS = (
 )
 
 #: Lower-case output of a command that failed for want of a network, or that
-#: the offline wall stopped from making another app act (Apple event error -1743).
+#: the offline wall stopped from making another app act. An Apple event refused
+#: by the wall reads as Finder not running (-600); an open as LaunchServices
+#: failing (-54). macOS's own Apple event permission refusal (-1743) is not
+#: listed: a network grant cannot fix it.
 CORE_NETWORK_ERRORS = (
     "could not resolve host",
     "name or service not known",
@@ -54,8 +57,8 @@ CORE_NETWORK_ERRORS = (
     "unable to resolve host",
     "enotfound",
     "eai_again",
-    "(-1743)",
-    "not authorized to send apple events",
+    "application isn’t running. (-600)",
+    "_lsopenurlswithcompletionhandler() failed",
 )
 
 # Lines are joined with ";" to lex them, so a comment would swallow the rest of
