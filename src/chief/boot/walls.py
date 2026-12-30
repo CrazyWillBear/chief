@@ -23,6 +23,7 @@ from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, save_approved
 from chief.handover import LOCK, STATE
 from chief.home import code_dir
+from chief.install.update_guard import update_lock_file
 from chief.persistence.session_files import SESSIONS_DIR
 from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
@@ -105,15 +106,16 @@ def prepare_hidden(root: Path) -> tuple[Path, ...]:
         root: The instance dir.
 
     Returns:
-        auto mode's decision records folder, closed to other users, and the lock:
-        whoever can open it can take it, and keep chief from starting.
+        auto mode's decision records folder, closed to other users, and chief's and
+        the update's lock: whoever can open one can take it, and keep chief from
+        starting.
     """
     # Made now: only an existing folder can be masked.
     records = root / DECISIONS_DIR
     records.mkdir(mode=0o700, parents=True, exist_ok=True)
     records.chmod(0o700)
-    lock = root / LOCK
-    return (records, lock) if lock.exists() else (records,)
+    locks = (root / LOCK, update_lock_file(code_dir()))
+    return (records, *(lock for lock in locks if lock and lock.exists()))
 
 
 def _unsandboxed_code(config: Config, root: Path) -> list[Path]:

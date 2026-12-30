@@ -1,10 +1,12 @@
 """The ``update`` tool, against real git: switch to a tag and ask for a restart."""
 
+from contextlib import nullcontext
 from pathlib import Path
 
 from chief.install import update_guard
 from chief.install.update_tool import register_update_tool
 from chief.provider.base import ToolCall
+from chief.restart.controller import RestartController
 from chief.restart.notice import RestartNotice
 from chief.tools import ToolContext, ToolRegistry
 from tests.install.test_update import SyncSpy, _head, _release, box, upstream
@@ -20,6 +22,7 @@ async def _call_update(
         registry,
         repo_dir=box,
         request=requests.append,
+        outside_turn=nullcontext,
         load_source=lambda: str(upstream),
         sync=SyncSpy(),
     )
@@ -40,6 +43,33 @@ async def test_update_tool_switches_and_requests_a_restart(
     assert "updated to v0.4.0" in result and "restarting" in result
     pending = update_guard.read_pending(update_guard.marker_path(box))
     assert pending is not None and pending.target_commit == release
+
+
+async def test_chief_does_not_move_in_the_middle_of_its_own_update(
+    box: Path, upstream: Path
+) -> None:
+    """Its restart left the new release without all its dependencies."""
+    _release(upstream, "0.4.0", upstream / "README.md", "four\n")
+    restart = RestartController(lambda: None, instance_dir=box)
+    restart.request(can_wait=True)
+    during: list[bool] = []
+
+    def sync(repo: Path) -> str | None:
+        during.append(restart.requested())
+        return None
+
+    registry = ToolRegistry()
+    register_update_tool(
+        registry,
+        repo_dir=box,
+        request=restart.request,
+        outside_turn=restart.outside_turn,
+        load_source=lambda: str(upstream),
+        sync=sync,
+    )
+    await registry.dispatch(ToolCall(id="1", name="update", arguments={}))
+    assert during == [False]
+    assert restart.requested()  # its own, into the new release
 
 
 async def test_update_tool_up_to_date_requests_no_restart(
@@ -64,6 +94,7 @@ async def test_update_tool_reports_a_bad_config_and_moves_nothing(
         registry,
         repo_dir=box,
         request=requests.append,
+        outside_turn=nullcontext,
         load_source=broken,
     )
     before = _head(box)

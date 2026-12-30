@@ -15,7 +15,6 @@ Exit codes: ``0`` updated or nothing to do, ``1`` refused or failed.
 
 import subprocess
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 from chief.install import checkout, releases
@@ -24,12 +23,15 @@ from chief.install.update_guard import (
     marker_path,
     read_pending,
     reverted_reason,
+    update_lock,
     write_pending,
 )
 from chief.safebin import NoSafeBinary, exe
 
 #: A cold sync downloads wheels, so it gets minutes.
 SYNC_TIMEOUT_SECONDS = 600.0
+#: How long to wait for a boot that only looks at the marker.
+_LOCK_SECONDS = 5.0
 
 
 def sync_deps(repo_dir: Path) -> str | None:
@@ -81,18 +83,25 @@ def update(
         release = _fetch_newest(repo_dir, source, say)
         if release is None:
             return 1
-        if checkout.contains(repo_dir, release.commit):
-            say(f"already up to date ({release.tag}).")
-            return 0
-        reason = reverted_reason(repo_dir, release.commit)
-        if reason is not None and not retry_reverted:
-            say(
-                f"refused: {release.tag} was tried here and reverted ({reason}). "
-                "The owner can try it again with `chief update` in a terminal."
-            )
-            return 1
-        if not _switch(repo_dir, release, say, sync):
-            return 1
+        with update_lock(marker_path(repo_dir), _LOCK_SECONDS) as free:
+            if not free:
+                say(
+                    "refused: another update, or the way back from one, is running. "
+                    "Try again once it is over."
+                )
+                return 1
+            if checkout.contains(repo_dir, release.commit):
+                say(f"already up to date ({release.tag}).")
+                return 0
+            reason = reverted_reason(repo_dir, release.commit)
+            if reason is not None and not retry_reverted:
+                say(
+                    f"refused: {release.tag} was tried here and reverted ({reason}). "
+                    "The owner can try it again with `chief update` in a terminal."
+                )
+                return 1
+            if not _switch(repo_dir, release, say, sync):
+                return 1
     except checkout.GitError as exc:
         say(f"error: {exc}")
         return 1
@@ -147,17 +156,29 @@ def _switch(
         return False
     previous = checkout.head(repo_dir)
     label = releases.tag_at(repo_dir, previous) or previous[:12]
-    # An earlier switch that never booted is not somewhere to revert to.
     marker = marker_path(repo_dir)
     earlier = read_pending(marker)
-    if earlier is not None and earlier.boots == 0:
+    if earlier is not None and earlier.boots:
+        # Otherwise the checkout was moved by hand since, and the marker is stale.
+        if earlier.target_commit == previous:
+            say(
+                f"refused: {earlier.target} is still being tried out, which takes a "
+                "few minutes from its first start. Update again once chief is up."
+            )
+            return False
+    elif earlier is not None and checkout.is_ancestor(
+        repo_dir, earlier.previous, previous
+    ):
+        # A switch that never booted is not somewhere to revert to.
         previous, label = earlier.previous, earlier.previous_label
     # Before anything moves: whatever boots from now on is this release on trial.
-    pending = PendingUpdate(previous, label, release.tag, release.commit, synced=False)
-    write_pending(marker, pending)
+    write_pending(marker, PendingUpdate(previous, label, release.tag, release.commit))
     failure = checkout.fast_forward(repo_dir, release.commit)
     if failure is not None:
-        _put_back(marker, earlier)
+        if earlier is None:
+            marker.unlink(missing_ok=True)
+        else:
+            write_pending(marker, earlier)
         say(
             f"this checkout carries local commits not in {release.tag}; code is "
             "read-only now — move them out by hand (docs/OPERATIONS.md)\n"
@@ -167,19 +188,9 @@ def _switch(
     failure = sync(repo_dir)
     if failure is not None:
         if _back_out(repo_dir, release.tag, previous, label, failure, say, sync):
-            back = earlier is not None and earlier.target_commit == previous
-            _put_back(marker, earlier if back else None)
+            marker.unlink(missing_ok=True)
         return False
-    write_pending(marker, replace(pending, synced=True))
     return True
-
-
-def _put_back(marker: Path, earlier: PendingUpdate | None) -> None:
-    """Leave the marker as it was before a switch that did not happen."""
-    if earlier is None:
-        marker.unlink(missing_ok=True)
-    else:
-        write_pending(marker, earlier)
 
 
 def _back_out(

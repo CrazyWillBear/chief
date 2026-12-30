@@ -257,8 +257,9 @@ def test_core_rules_cover_safety_files_and_private_dirs(tmp_path: Path) -> None:
 
 
 def test_prepare_hidden_makes_the_decision_records_folder_private(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("chief.boot.walls.code_dir", lambda: tmp_path)  # no git here
     records = tmp_path / DECISIONS_DIR
     records.mkdir(parents=True, mode=0o755)
     assert prepare_hidden(tmp_path) == (records,)

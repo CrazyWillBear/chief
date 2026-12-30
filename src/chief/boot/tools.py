@@ -11,6 +11,7 @@ beside the dispatcher it sends through; this is only the always-on core set.
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from functools import partial
 from pathlib import Path
 
@@ -129,6 +130,7 @@ def register_native_tools(
     monitor_service: MonitorService,
     cron_service: CronService,
     restart_request: Callable[[RestartNotice | None], None],
+    outside_turn: Callable[[], AbstractContextManager[None]],
     audit: AuditLog,
     skills: SkillLibrary,
     shell_service: ShellService,
@@ -159,6 +161,7 @@ def register_native_tools(
         cron_service: Backs the ``schedule`` tool.
         restart_request: Asks for the deferred restart ``restart`` and ``update``
             want.
+        outside_turn: Keeps a restart that can wait from cutting ``update``.
         audit: Where ``restart`` records itself.
         skills: Library the skill tools load from.
         shell_service: Owns the host shells the ``shell`` tool drives.
@@ -216,6 +219,7 @@ def register_native_tools(
         registry,
         repo_dir=code_dir(),
         request=restart_request,
+        outside_turn=outside_turn,
     )
     register_skill_tools(registry, skills)
     if approvals is not None:

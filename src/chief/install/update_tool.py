@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from chief.config import load_config
@@ -31,6 +32,7 @@ def register_update_tool(
     *,
     repo_dir: Path,
     request: Callable[[RestartNotice | None], None],
+    outside_turn: Callable[[], AbstractContextManager[None]],
     load_source: Callable[[], str] = _configured_source,
     sync: Callable[[Path], str | None] = sync_deps,
 ) -> None:
@@ -40,6 +42,7 @@ def register_update_tool(
         registry: The tool registry to add it to.
         repo_dir: The box's git checkout.
         request: Asks for the deferred restart, reporting back per the notice.
+        outside_turn: Keeps a restart that can wait from cutting the update.
         load_source: Reads the release source; may raise on a bad config.
         sync: Installs the dependencies; returns an error message or ``None``.
     """
@@ -54,14 +57,15 @@ def register_update_tool(
             )
         said: list[str] = []
         switched: list[str] = []
-        await asyncio.to_thread(
-            update,
-            repo_dir=repo_dir,
-            source=source,
-            say=said.append,
-            sync=sync,
-            on_switched=switched.append,
-        )
+        with outside_turn():
+            await asyncio.to_thread(
+                update,
+                repo_dir=repo_dir,
+                source=source,
+                say=said.append,
+                sync=sync,
+                on_switched=switched.append,
+            )
         if switched:
             reason = f"update to {switched[0]}"
             request(

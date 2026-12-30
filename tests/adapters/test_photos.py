@@ -60,7 +60,7 @@ MARK = "￼"
 JPEG = b"\xff\xd8\xff\xe0fakejpeg"
 
 
-async def _tell_nobody(text: str) -> None:
+async def _tell_nobody(text: str) -> bool:
     raise AssertionError(text)
 
 

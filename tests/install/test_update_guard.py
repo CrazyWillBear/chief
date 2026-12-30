@@ -1,6 +1,8 @@
 """The boot guard: a release that never gets healthy is backed out, for real."""
 
 import json
+import stat
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -115,6 +117,60 @@ def test_a_boot_that_never_got_healthy_reverts_to_the_previous_tag(
     assert not switched.marker.exists()
     # Cancels the first boot's timer.
     update_guard.mark_healthy(switched.instance, switched.box)
+
+
+def test_a_boot_during_an_update_waits_and_then_loads_the_new_code(
+    switched: Switched,
+) -> None:
+    """It once dropped the marker, as the checkout had not moved yet."""
+    git(switched.box, "reset", "-q", "--hard", switched.previous)
+    before = update_guard.read_pending(switched.marker)
+    booting = threading.Thread(target=switched.boot)
+    with update_guard.update_lock(switched.marker, 0) as free:
+        assert free
+        # Any account that can open it could hold it.
+        lock = switched.marker.with_suffix(".lock")
+        assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+        booting.start()
+        booting.join(0.5)
+        assert booting.is_alive() and not switched.restarts
+        git(switched.box, "merge", "-q", "--ff-only", switched.target)
+    booting.join(5)
+    assert switched.restarts == [True]
+    assert update_guard.read_pending(switched.marker) == before  # not a boot yet
+
+
+def test_a_boot_does_not_wait_forever_for_an_update(
+    switched: Switched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(update_guard, "SWITCH_SECONDS", 0.2)
+    with update_guard.update_lock(switched.marker, 0):
+        switched.boot()
+    assert not switched.restarts
+
+
+def test_no_update_starts_while_chief_goes_back(
+    switched: Switched, upstream: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end of the revert would delete the new release's marker."""
+    monkeypatch.setattr("chief.install.update._LOCK_SECONDS", 0.1)
+    _release(upstream, "0.5.0", upstream / "README.md", "five\n")
+    said: list[str] = []
+    codes: list[int] = []
+
+    def sync(repo: Path) -> str | None:
+        codes.append(
+            update(repo_dir=repo, source=str(upstream), say=said.append, sync=SyncSpy())
+        )
+        return None
+
+    switched.boot()
+    update_guard.check_pending(
+        switched.instance, switched.box, sync=sync, restart=lambda: None
+    )
+    update_guard.mark_healthy(switched.instance, switched.box)  # stops the timer
+    assert codes == [1] and "refused" in said[-1]
+    assert _head(switched.box) == switched.previous
 
 
 def _fail_twice(switched: Switched) -> None:

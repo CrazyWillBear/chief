@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from chief import handover
+from chief.agent.restart_gate import RestartAfter
 from chief.handover import WAITING
 from chief.restart import give_way
 from chief.restart.controller import RestartController
@@ -97,7 +98,7 @@ async def test_commands_back_to_back_do_not_keep_chief_from_its_desktop(
 
 
 async def test_chief_moves_only_after_an_update(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The desktop's chief would load new code without its dependencies."""
     _desktop_waits(tmp_path, monkeypatch)
@@ -107,5 +108,33 @@ async def test_chief_moves_only_after_an_update(
     move = GiveWay(restart, InflightLog(tmp_path), tmp_path, lambda: updating.pop(0))
     await move.tick()
     assert not restarts
+    await move.tick()
+    assert restarts == [True]
+    assert "timed out" not in caplog.text  # nothing was running
+
+
+async def test_a_command_that_starts_while_turns_end_puts_the_move_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end of the turn restarts chief too, and must not cut the command."""
+    _desktop_waits(tmp_path, monkeypatch)
+    restarts: list[bool] = []
+    restart = RestartController(
+        lambda: restarts.append(True), drain_timeout=0.1, instance_dir=tmp_path
+    )
+    move = GiveWay(restart, InflightLog(tmp_path), tmp_path, _no_update)
+    async with RestartAfter(restart):
+        await restart.enter_turn()
+        moving = asyncio.create_task(move.tick())
+        await asyncio.sleep(0.1)
+        command = restart.outside_turn()
+        command.__enter__()
+        restart.leave_turn()
+    await asyncio.wait_for(moving, 1)
+    await asyncio.wait_for(restart.enter_turn(), 1)  # and holds nothing up
+    restart.leave_turn()
+    await asyncio.sleep(0.3)
+    assert not restarts
+    command.__exit__(None, None, None)
     await move.tick()
     assert restarts == [True]

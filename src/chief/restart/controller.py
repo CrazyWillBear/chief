@@ -51,6 +51,7 @@ class RestartController:
         self._instance_dir = instance_dir
         self._notice: RestartNotice | None = None
         self._requested = False
+        self._can_wait = False
         self._active = 0
         self._outside = 0
         self._admitting = asyncio.Event()
@@ -71,12 +72,18 @@ class RestartController:
         """
         self._pre_restart.append(callback)
 
-    def request(self, notice: RestartNotice | None = None) -> None:
+    def request(
+        self, notice: RestartNotice | None = None, *, can_wait: bool = False
+    ) -> None:
         """Mark a restart due and stop admitting new turns (tool side).
 
         Args:
             notice: The thread to report back to once the daemon is back up.
+            can_wait: Whether work outside a turn that starts before the restart
+                takes the request back. One that can't wait stays, whatever is
+                asked for after it.
         """
+        self._can_wait = can_wait and (self._can_wait or not self._requested)
         # The notice is held in memory and only written at the exec: the request
         # and the exec are a whole turn plus the drain apart, and a notice on
         # disk in between would be claimed by any unrelated reboot first.
@@ -104,16 +111,25 @@ class RestartController:
     def outside_turn(self) -> Iterator[None]:
         """Count work no turn waits for, so a restart lets it end like a turn.
 
-        It is never held back: an approved call has its answer already.
+        It is never held back: an approved call has its answer already. A restart
+        that can wait is taken back instead, so no turn waits for this work either.
         """
         self._active += 1
         self._outside += 1
+        if self._requested and self._can_wait:
+            self._requested = False
+            self._admitting.set()
+            self._idle.set()  # wakes who waits to restart, and finds none is due
         self._idle.clear()
         try:
             yield
         finally:
             self._outside -= 1
             self.leave_turn()
+
+    def requested(self) -> bool:
+        """Say whether a restart is due."""
+        return self._requested
 
     def busy(self) -> bool:
         """Say whether a turn, or work outside one, is running."""
@@ -142,7 +158,8 @@ class RestartController:
             # this one there, before whoever catches the error can log it.
             logger.exception("the turn failed; restarting anyway")
         try:
-            await asyncio.wait_for(self._idle.wait(), drain)
+            if self.busy():
+                await asyncio.wait_for(self._idle.wait(), drain)
         except TimeoutError:
             logger.warning(
                 "restart drain timed out after %.0fs; %d turn(s) still in flight",

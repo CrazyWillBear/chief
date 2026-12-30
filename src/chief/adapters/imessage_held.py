@@ -54,13 +54,14 @@ class HeldTexts:
     async def send_all(
         self,
         send: Callable[[str, str], Awaitable[None]],
-        give_up: Callable[[HeldText], Awaitable[None]],
+        give_up: Callable[[HeldText], Awaitable[bool]],
     ) -> bool:
         """Try every text once, forgetting each that is out.
 
         Args:
             send: Sends ``(thread_key, text)``.
-            give_up: Told of a text that failed for too long, before it is forgotten.
+            give_up: Told of a text that failed for too long; the text is kept until
+                this says the owner knows.
 
         Returns:
             Whether none is left.
@@ -74,10 +75,9 @@ class HeldTexts:
             except Exception:
                 logger.exception("could not send a held text")
                 since = text.failing_since or time.time()
-                if time.time() - since < GIVE_UP_SECONDS:
+                too_long = time.time() - since >= GIVE_UP_SECONDS
+                if not (too_long and await give_up(text)):
                     left.append(replace(text, failing_since=since))
-                else:
-                    await give_up(text)
             self._save([*left, *held])
         return not left
 
