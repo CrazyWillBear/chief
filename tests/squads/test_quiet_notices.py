@@ -47,6 +47,7 @@ class FakeSession:
     worked: float | None = None
     typed: bool = False
     outcome_queued: bool = False
+    stamped: bool = True  # a turn of its own has stamped it: its reads are live
     # Answers for the next reads, in order; after them, the fields above.
     reads: list[Activity] = field(default_factory=list)
 
@@ -563,6 +564,40 @@ async def test_a_transcript_is_read_again_only_when_it_has_grown(
     await restarted.store.append(A, [_calls("shell"), TOOL_RESULT])
     await restarted.tick(after=13 * MIN)
     assert reads == [A, A]
+
+
+@dataclass
+class Unstamped:
+    """A loaded session that no turn of its own has stamped, as after ``/model``."""
+
+    stamped: bool = False
+    busy: bool = False
+    outcome_queued: bool = False
+
+    async def activity(self) -> Activity:
+        raise AssertionError("an unstamped session is read through the transcript")
+
+
+async def test_a_loaded_unstamped_session_reads_its_transcript_once_not_every_tick(
+    restarted: Scene, manager: SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[str] = []
+
+    async def counting(store: MessageStore, thread: str) -> Activity:
+        reads.append(thread)
+        return await read_activity(store, thread)
+
+    monkeypatch.setattr("chief.squads.notices.read_activity", counting)
+    monkeypatch.setattr(
+        manager, "peek", lambda thread: Unstamped() if thread == A else None
+    )
+    await restarted.store.append(A, [_mail_opener(LEAD), _calls("shell"), TOOL_RESULT])
+    await restarted.tick(after=11 * MIN)
+    await restarted.tick(after=12 * MIN)
+    assert reads == [A]
+    assert len(restarted.outbox.sent) == 1
+    await restarted.tick(after=25 * 60 * MIN)
+    assert reads == [A]
 
 
 async def test_a_member_that_left_its_squad_is_dropped_from_the_quiet_check(

@@ -338,9 +338,9 @@ class QuietNotices(Periodic):
         if await self._manager.stopped(member):
             return
         session = self._manager.peek(member)
-        if session is None:
-            # Nothing live: a session is not loaded just to look, so judge the
-            # transcript, and only for a member due a notice.
+        if session is None or not session.stamped:
+            # Nothing live of its own: a session is not loaded just to look, so judge
+            # the transcript, and only for a member due a notice.
             newest = await self._store.last_message_at(member)
             if newest is None or not self._due(newest, now):
                 return
@@ -405,11 +405,11 @@ class QuietNotices(Periodic):
         return self._quiet_seconds <= now - seen <= QUIET_CUTOFF_SECONDS
 
     async def _activity(self, member: str, session: Session | None) -> Activity:
-        """Read a member's activity from its live session, else its transcript.
+        """Read a member's activity from its stamped session, else its transcript.
 
         A transcript is read again only once it has grown since the last read.
         """
-        if session is not None:
+        if session is not None and session.stamped:
             return await session.activity()
         newest = await self._store.last_message_at(member)
         known = self._transcripts.get(member)

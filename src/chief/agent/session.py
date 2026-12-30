@@ -797,6 +797,11 @@ class Session:
         if work:
             self._worked_at = now
 
+    @property
+    def stamped(self) -> bool:
+        """Whether this process has stamped a turn, so ``activity`` is live."""
+        return self._seen_at is not None
+
     async def activity(self) -> Activity:
         """Read how this thread has been going; see :class:`Activity`.
 
@@ -806,7 +811,7 @@ class Session:
         Returns:
             The thread's activity.
         """
-        if self._seen_at is None:
+        if not self.stamped:
             return await read_activity(self._store, self.thread_key)
         return Activity(
             seen=self._seen_at,
