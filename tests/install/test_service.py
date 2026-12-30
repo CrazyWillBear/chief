@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from chief.install import units
-from chief.install.identity import record_path
+from chief.install.record import record_path
 from chief.install.service import ServiceManager
 from chief.install.units import default_path_env, launchd_plist, systemd_unit
 from tests.install.fakes import (
