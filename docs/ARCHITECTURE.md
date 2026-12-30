@@ -220,8 +220,8 @@ iMessage threads only `text_owner` sends the agent's words; see LIFECYCLE.md §7
 - **Updating yourself** — `src/chief/install/`: `releases.py` (version + tag
   resolution), `checkout.py` (the git operations), `update.py` (switch to the
   source's newest tag), `update_tool.py` (the `update` tool: that plus the
-  restart), `update_guard.py` (revert a release that fails to boot),
-  `release.py` (`chief release`). Judgment lives in the `self-update` skill.
+  restart), `update_guard.py` (revert a release that fails to boot).
+  `scripts/release.py` cuts the releases. Judgment lives in the `self-update` skill.
 - **Boot wiring** — `src/chief/boot/app.py` (`build_app`, the table of contents) with
   infrastructure phases in `src/chief/boot/wiring.py` (MCP's in
   `src/chief/boot/mcp.py`). The entrypoint
