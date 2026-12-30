@@ -21,7 +21,8 @@ ALL_TOOLS = (
     "reply",
     "send_msg",
 )
-FLOOR_TOOLS = (
+# The tools that reach past a chat: the built-in texting list offers none of them.
+NOT_IN_TEXTING = (
     "shell",
     "write_file",
     "edit_file",
@@ -128,14 +129,34 @@ def test_a_chat_with_other_people_is_offered_only_reply_and_send_msg(
     assert _offered(sets, other_people=True) == {"reply", "send_msg"}
 
 
-def test_a_chat_with_other_people_never_offers_a_floor_tool(tmp_path: Path) -> None:
-    sets = _sets(
-        tmp_path,
-        "tools: {set: all-but-shell, on: [shell, write_file, edit_file, read_file,"
-        " group_chat, squad_task, finish, session, squad, text_owner]}\n",
-    )
+def test_texting_leaves_out_every_tool_that_reaches_past_the_chat(
+    tmp_path: Path,
+) -> None:
+    offered = _offered(_sets(tmp_path), other_people=True)
+    assert not offered & set(NOT_IN_TEXTING)
+
+
+def test_a_list_the_owner_names_gives_a_chat_with_others_what_it_says(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path, "tools: {set: all-but-shell}\n")
     offered = _offered(sets, other_people=True)
-    assert not offered & set(FLOOR_TOOLS)
+    assert {"write_file", "session", "squad"} <= offered
+    assert "shell" not in offered
+    sets = _sets(tmp_path, "tools: {set: all-but-shell, on: [shell]}\n")
+    assert sets.admits("cli:t", "shell", other_people=True)
+
+
+def test_a_choice_of_lists_is_described_by_what_its_people_could_steer(
+    tmp_path: Path,
+) -> None:
+    sets = _sets(tmp_path)
+    assert sets.steerable(["texting"]) == []
+    assert sets.steerable(["research"]) == []
+    words = sets.steerable(["all-but-shell"])
+    assert "writing files in its own folder" in words
+    assert not any("terminal" in word for word in words)
+    assert len(words) == len(set(words))
 
 
 def test_a_chat_with_other_people_takes_its_list_by_name(tmp_path: Path) -> None:
@@ -160,13 +181,6 @@ def test_a_chat_with_other_people_refuses_reply_once_it_is_off(tmp_path: Path) -
 def test_a_locked_chat_with_other_people_offers_nothing(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: 3\n")
     assert _offered(sets, other_people=True) == set()
-
-
-def test_auto_mode_does_not_open_a_floor_tool_in_a_chat_with_other_people(
-    tmp_path: Path,
-) -> None:
-    sets = _sets(tmp_path, "auto: yes\ntools: {set: all-but-shell, on: [shell]}\n")
-    assert not sets.admits("cli:t", "shell", other_people=True)
 
 
 def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:

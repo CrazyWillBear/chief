@@ -18,7 +18,12 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
-from chief.agent.tool_sets import OWNER_TOOLS, REPORTING_TOOLS, ToolSets
+from chief.agent.tool_sets import (
+    REPORTING_TOOLS,
+    SEND_MSG,
+    STEERABLE,
+    ToolSets,
+)
 from chief.mcpclient.manager import mcp_offered
 from chief.persistence.session_files import LOCKED_TOOLS, RULE_LISTS
 from chief.policy import Audience
@@ -26,13 +31,10 @@ from chief.policy import Audience
 STATES = ("on", "ask", "off")
 REPORTS_BACK = "Reports back, so it stays on."
 NOT_OFFERED = "Not offered in this chat: its MCP settings leave it out."
-NOT_WITH_OTHERS = "Not available in chats with other people."
 
 
-def _note(refused: bool, fixed: bool, offered: bool) -> str | None:
+def _note(fixed: bool, offered: bool) -> str | None:
     """Say why a tool's row reads as it does, if it needs saying."""
-    if refused:
-        return NOT_WITH_OTHERS
     if fixed:
         return REPORTS_BACK
     return None if offered else NOT_OFFERED
@@ -95,8 +97,14 @@ def build_settings_routes(
     def list_options(thread: str, other_people: bool) -> dict[str, object]:
         """The Tool list select: its options, and the one the chat is on."""
         chosen = tool_sets.chosen(thread, other_people=other_people) or []
-        options = [] if other_people else [{"value": "", "label": "Everything"}]
-        options += [{"value": n, "label": n} for n in tool_sets.list_names()]
+        options: list[dict[str, object]] = []
+        if not other_people:
+            options.append({"value": "", "label": "Everything"})
+        for name in tool_sets.list_names():
+            option: dict[str, object] = {"value": name, "label": name}
+            if other_people and (words := tool_sets.steerable([name])):
+                option["warn"] = words
+            options.append(option)
         return {"options": options, "current": " and ".join(chosen)}
 
     async def others(thread: str) -> bool:
@@ -113,8 +121,8 @@ def build_settings_routes(
         asked = files.rules(thread, "ask")
         out: list[dict[str, object]] = []
         for name in listed(thread):
-            fixed = name in REPORTING_TOOLS
-            refused = other_people and name in OWNER_TOOLS
+            # With other people only send_msg is always on; the list says the rest.
+            fixed = name in REPORTING_TOOLS and (not other_people or name == SEND_MSG)
             offered = fixed or mcp_offered(
                 name,
                 opt_in=mcp.opt_in,
@@ -123,7 +131,7 @@ def build_settings_routes(
                 hidden=mcp.hidden(thread),
             )
             admitted = tool_sets.admits(thread, name, other_people=other_people)
-            if refused or not (offered and admitted):
+            if not (offered and admitted):
                 state = "off"
             elif blocked or name in asked:
                 state = "ask"
@@ -136,11 +144,13 @@ def build_settings_routes(
                     or ("MCP tools" if name.startswith("mcp_") else "Built in"),
                     "state": state,
                     "holder": off.get(name),
-                    "editable": not (frozen or fixed or not offered or refused),
+                    "editable": not (frozen or fixed or not offered),
                     "fixed": fixed,
-                    "note": _note(refused, fixed, offered),
+                    "note": _note(fixed, offered),
                 }
             )
+            if other_people and name in STEERABLE:
+                out[-1]["warn"] = [STEERABLE[name]]
         return out
 
     async def get_settings(request: Request) -> Response:
@@ -186,8 +196,9 @@ def build_settings_routes(
         tool, state = body.get("tool"), body.get("state")
         if await manager.channel(thread) is None:
             return PlainTextResponse("unknown chat", status_code=404)
+        other_people = await others(thread)
         row = next(
-            (row for row in rows(thread, await others(thread)) if row["name"] == tool),
+            (row for row in rows(thread, other_people) if row["name"] == tool),
             None,
         )
         if row is None:
@@ -198,7 +209,9 @@ def build_settings_routes(
             return PlainTextResponse(f"{tool} is always on", status_code=400)
         if not row["editable"]:
             return PlainTextResponse("this tool can't be changed here", status_code=409)
-        return await saved(thread, lambda: files.set_tool(thread, tool, state))
+        return await saved(
+            thread, lambda: files.set_tool(thread, tool, state, extra=other_people)
+        )
 
     async def forget(request: Request) -> Response:
         body = await request.json()

@@ -5,10 +5,11 @@ or several (``tool_profiles``, or the built-in ``texting``): a tool is offered
 only if every named list admits it. ``on`` adds extra names on top of the list,
 and ``off`` takes names away, each marked with the session that took it. An
 unknown list, or one with no ``allow``, offers only the reporting tools. A chat
-with other people (anyone but the owner) takes ``texting`` when it names no list,
-and no list or switch can offer it a tool in ``OWNER_TOOLS``. A bad block offers
-only the reporting tools. The block is read live, so an edit applies to the next
-model call.
+with other people (anyone but the owner) takes ``texting`` when it names no list, is
+offered nothing for an unknown list, and keeps ``send_msg``. Only the owner picks a
+chat's list, so a list may offer it anything; ``STEERABLE`` says what the panel
+warns about. A bad block offers only the reporting tools. The block is read live,
+so an edit applies to the next model call.
 """
 
 from collections.abc import Mapping
@@ -29,22 +30,19 @@ SEND_MSG = "send_msg"
 # peer. Taking one away would leave a session unable to report.
 REPORTING_TOOLS = frozenset({FINISH, SQUAD_TASK, GROUP_CHAT, SEND_MSG})
 
-# Tools no list and no switch offers a chat with other people: they read or write
-# the owner's machine or data, reach other chats, or report to the owner.
-OWNER_TOOLS = frozenset(
-    {
-        "shell",
-        "write_file",
-        "edit_file",
-        "read_file",
-        "session",
-        "squad",
-        "text_owner",
-        FINISH,
-        SQUAD_TASK,
-        GROUP_CHAT,
-    }
-)
+# What a list may offer that lets the people in a chat steer the owner's machine,
+# chats or squads, in the words the panel warns with. texting offers none of these.
+STEERABLE = {
+    "shell": "terminal commands, which reach past this chat",
+    "write_file": "writing files in its own folder",
+    "edit_file": "writing files in its own folder",
+    "read_file": "reading files in its own folder",
+    "session": "managing your chats",
+    "squad": "running squads",
+    FINISH: "squad reports",
+    SQUAD_TASK: "squad reports",
+    GROUP_CHAT: "group chats",
+}
 
 # The built-in lists. config's tool_profiles may redefine texting, and must then
 # give it an allow (config/coerce_profiles.py).
@@ -88,19 +86,22 @@ class ToolSets:
         profiles = self._profiles(names)
         if profiles is None:
             return False
-        if other_people:
-            if name == SEND_MSG:
-                return True
-            if name in OWNER_TOOLS:
-                return False
+        if other_people and name == SEND_MSG:
+            return True
         if name in self.off(thread_key):
             return False
         on = block.get("on") if isinstance(block, dict) else None
         if isinstance(on, list) and name in on:
             return True
-        return all(
-            matches(name, p.allow) and not matches(name, p.deny) for p in profiles
-        )
+        return _admitted(name, profiles)
+
+    def steerable(self, names: list[str]) -> list[str]:
+        """Say in words what a choice of lists would let a chat's people steer."""
+        profiles = self._profiles(names)
+        if profiles is None:
+            return []
+        words = (w for tool, w in STEERABLE.items() if _admitted(tool, profiles))
+        return list(dict.fromkeys(words))
 
     def chosen(self, thread_key: str, *, other_people: bool) -> list[str] | None:
         """Return the list names a session is offered from, None for every tool.
@@ -175,3 +176,8 @@ class ToolSets:
         found = [self._lists.get(name) for name in names]
         usable = [p for p in found if p is not None and p.allow]
         return usable if len(usable) == len(names) and usable else None
+
+
+def _admitted(name: str, profiles: list[ToolProfile]) -> bool:
+    """Whether every one of the lists offers ``name``."""
+    return all(matches(name, p.allow) and not matches(name, p.deny) for p in profiles)

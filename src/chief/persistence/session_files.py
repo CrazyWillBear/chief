@@ -445,7 +445,12 @@ class SessionFiles:
         self._store(thread_key, key, value)
 
     def set_tool(
-        self, thread_key: str, tool: str, state: Literal["on", "ask", "off"]
+        self,
+        thread_key: str,
+        tool: str,
+        state: Literal["on", "ask", "off"],
+        *,
+        extra: bool = False,
     ) -> None:
         """Set one tool to On, Ask me each time or Off, in one write.
 
@@ -455,6 +460,8 @@ class SessionFiles:
             thread_key: The chat.
             tool: The tool's name.
             state: ``"on"``, ``"ask"`` or ``"off"``.
+            extra: Whether "on" adds the tool on top of a list even when the chat
+                names none, as a chat with other people's default list needs.
 
         Raises:
             OSError: The chat's ``tools`` or ``ask`` value is bad, or the write
@@ -477,7 +484,7 @@ class SessionFiles:
             block["off"] = off
         else:
             block.pop("off", None)
-        if "set" in block:
+        if extra or "set" in block:
             on = block.get("on")
             extras = (
                 [name for name in on if name != tool] if isinstance(on, list) else []

@@ -215,7 +215,17 @@ async def test_a_chat_with_other_people_is_offered_texting_and_nothing_else(
         "current": "texting",
     }
     assert _states(body) == {"read_file": "off", "shell": "off", MCP_TOOL: "off"}
-    assert _rows(body)["shell"]["note"] == "Not available in chats with other people."
+    assert _rows(body)["shell"]["warn"] == [
+        "terminal commands, which reach past this chat"
+    ]
+    assert "warn" not in _rows(body)[MCP_TOOL]
+
+    turned_on = await parts[0].post(
+        "/settings/tool", json={"thread": STRANGER, "tool": "shell", "state": "on"}
+    )
+
+    assert turned_on.status_code == 200
+    assert _states((await _get(parts, STRANGER)).json())["shell"] == "on"
 
 
 async def test_choosing_a_tool_list_writes_the_set_and_refuses_an_unknown_one(

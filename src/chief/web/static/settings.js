@@ -21,7 +21,8 @@ function toolStates(tool){
     input.setAttribute("aria-label", full);
     input.checked = tool.state === value;
     input.disabled = !tool.editable;
-    input.onchange = () => saveSetting("/settings/tool", {tool: tool.name, state: value});
+    input.onchange = () => value === "off" || agreed(tool.warn)
+      ? saveSetting("/settings/tool", {tool: tool.name, state: value}) : loadTools();
     label.append(input, make("span", null, short));
     states.append(label);
   }
@@ -91,8 +92,13 @@ async function loadTools(){
   renderRules(p);
 }
 
+/* a chat with other people: say what they could steer and ask once before saving */
+const agreed = (warn) => !warn || confirm(
+  `People in this chat could steer these tools: ${warn.join(", ")}. Allow it?`);
+
 function renderList({options, current}){
-  setList.replaceChildren(...options.map(({value, label}) => new Option(label, value)));
+  setList.replaceChildren(...options.map(({value, label, warn}) =>
+    Object.assign(new Option(label, value), {warn})));
   if (!options.some(({value}) => value === current)) setList.append(new Option(current, current));
   setList.value = current;
 }
@@ -121,6 +127,7 @@ el("set-open").onclick = () => {
 };
 el("set-close").onclick = () => setPanel.close();
 setFilter.oninput = applyFilter;
-setList.onchange = () => saveSetting("/settings/list", {list: setList.value});
+setList.onchange = () => agreed(setList.selectedOptions[0].warn)
+  ? saveSetting("/settings/list", {list: setList.value}) : loadTools();
 setAuto.onchange = () => saveSetting("/settings/auto",
   {auto: setAuto.value === "" ? null : setAuto.value === "true"});
