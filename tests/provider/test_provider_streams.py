@@ -199,7 +199,7 @@ async def test_a_finish_signal_completes_a_stream_without_its_end_marker(
     events, error, calls = await _collect(backend, [_Body(pieces)])
     assert (error, calls) == (None, 1)
     final = events.pop()
-    assert events == [TextDelta(TEXT)]
+    assert [e for e in events if not isinstance(e, Progress)] == [TextDelta(TEXT)]
     assert isinstance(final, Completion) and final.text == TEXT
 
 
