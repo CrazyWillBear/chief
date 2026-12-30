@@ -8,6 +8,7 @@ import pytest
 
 from chief.agent.manager import SessionManager
 from chief.approval_tools import CardOutcomes
+from chief.approvals import Card
 from chief.peers.envelope import new_id
 from chief.peers.router import PeerRouter
 from chief.persistence.models import PeerMessageRow
@@ -75,6 +76,7 @@ async def test_a_proxied_session_that_stops_is_reported_to_its_proxy(
         cast(PeerRouter, outbox),
         cast(SubagentPool, FakeSubagents()),
         cast(CardOutcomes, FakeOutcomes()),
+        lambda _: [],
     )
     await notices.stopped(PLAIN, "all done", False)
     [sent] = outbox.sent
@@ -103,11 +105,45 @@ async def test_a_leader_that_stops_while_its_members_work_is_not_finished(
         cast(PeerRouter, outbox),
         cast(SubagentPool, FakeSubagents()),
         cast(CardOutcomes, FakeOutcomes()),
+        lambda _: [],
     )
     await notices.stopped(LEAD, "I gave A the job", False)
     [sent] = outbox.sent
     assert (sent.sender, sent.to) == (f"{LEAD} (members still working)", PROXY)
     assert f"Session {LEAD} stopped: members still working." in sent.text
+
+
+@pytest.mark.parametrize("waits_on", ["subagents", "held card"])
+async def test_a_leader_is_not_finished_while_a_member_waits_on_subagents_or_a_card(
+    store: MessageStore,
+    squad_store: SquadStore,
+    manager: SessionManager,
+    waits_on: str,
+) -> None:
+    await store.ensure_session(PROXY, "web")
+    await squad_store.set_proxy(LEAD, PROXY)
+    await _read_from_proxy(store, LEAD)
+    outbox = Outbox(store)
+    subagents = SimpleNamespace(
+        live=lambda key, ending=False: waits_on == "subagents" and key == A
+    )
+    held: list[Card] = (
+        [cast(Card, SimpleNamespace(id=7, held=True))]
+        if waits_on == "held card"
+        else []
+    )
+    notices = StopNotices(
+        squad_store,
+        store,
+        manager,
+        cast(PeerRouter, outbox),
+        cast(SubagentPool, subagents),
+        cast(CardOutcomes, FakeOutcomes()),
+        lambda key: held if key == A else [],
+    )
+    await notices.stopped(LEAD, "I gave A the job", False)
+    [sent] = outbox.sent
+    assert (sent.sender, sent.to) == (f"{LEAD} (members still working)", PROXY)
 
 
 async def test_once_the_proxy_is_off_a_stop_is_not_reported(
@@ -126,6 +162,7 @@ async def test_once_the_proxy_is_off_a_stop_is_not_reported(
         cast(PeerRouter, outbox),
         cast(SubagentPool, FakeSubagents()),
         cast(CardOutcomes, FakeOutcomes()),
+        lambda _: [],
     )
     await notices.stopped(PLAIN, "all done", False)
     assert outbox.sent == []

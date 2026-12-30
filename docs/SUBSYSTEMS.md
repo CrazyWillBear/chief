@@ -862,8 +862,10 @@ member has unread mail, or while its squad is stopped. A session with no squad b
 proxy (`hearer_of`) sends its stop to the proxy instead, and nothing once the proxy is off.
 A stop with work still open says what it waits on: `held call #N` for a call the
 check held (no card yet), `waiting for approval #N` for a card the owner has not
-answered, `subagents still running`. A leader is not finished while a member is at work: its
-stop says `members still working`. It is not the final report, which is `finished` or
+answered, `subagents still running`. A leader is not finished while a member is at work (in a turn, with mail
+unread, with subagents running, or with a card open, held or not): its stop says
+`members still working`. The check is `busy` (`stall.py`), which the stall reminder
+also uses. It is not the final report, which is `finished` or
 `error` and comes when that work clears. The notice says `Member X` for a squad member
 and `Session X` for a session a proxy hears of.
 

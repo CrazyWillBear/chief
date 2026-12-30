@@ -23,6 +23,32 @@ from chief.squads.text import CHIEF
 from chief.squads.view import SquadView
 
 
+def busy(
+    manager: SessionManager,
+    has_subagents: Callable[[str], bool],
+    cards: Callable[[str], Sequence[Card]],
+    thread_key: str,
+    *,
+    held: bool,
+) -> bool:
+    """Whether a thread is in a turn, or waits on its subagents or on a card.
+
+    Args:
+        manager: Says whether the thread's turn is running or ending.
+        has_subagents: Says whether the thread has subagents running.
+        cards: Lists the thread's open cards.
+        thread_key: The thread asked about.
+        held: Whether a held card counts too. A held card is one the leader was
+            told of and must act on, so the stall reminder leaves it out, but a
+            member waiting on one is not finished.
+    """
+    return (
+        manager.in_turn(thread_key)
+        or has_subagents(thread_key)
+        or any(held or not card.held for card in cards(thread_key))
+    )
+
+
 class StallReminder:
     """Tells a squad's leader, once, that its open tasks have stopped moving."""
 
@@ -116,8 +142,6 @@ class StallReminder:
         """Whether a thread is running, stopping, or waits on subagents or a card."""
         return any(
             key in self._stopping
-            or self._manager.in_turn(key)
-            or self._has_subagents(key)
-            or any(not card.held for card in self._cards(key))
+            or busy(self._manager, self._has_subagents, self._cards, key, held=False)
             for key in keys
         )
