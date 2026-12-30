@@ -217,11 +217,17 @@ Notes on specific keys:
   `Settings.yaml` instead (below). Each is one string, matched by equality
   (nothing is parsed back):
   - `send_email`: every call of that tool.
-  - `shell: git push`: one part of a networked command, the program plus its
-    second word when that reads as a subcommand (`shell: curl` for a URL,
-    `shell: cd repo` for a plain word). It grants network only, and every part
-    of a compound command needs its own rule. A command with a program path or
-    a variable assignment matches none (docs/SECURITY.md).
+  - `shell: git push`: one part of a networked command, named by what it runs:
+    the program plus its second word when that reads as a subcommand (`shell:
+    curl` for a URL, `shell: git push`), or a runner's program (`shell: uv run
+    pytest`, `shell: npx eslint`, `shell: python -m http.server`). It grants
+    network only, and every part of a compound command needs its own rule. A
+    command with a program path or a variable assignment matches none, and one
+    with an option before the subcommand or a wrapper saves none
+    (docs/SECURITY.md). Rules saved before that naming still count.
+    `/approvals rules` lists them and marks the broad ones (`shell: curl`,
+    `shell: uv run`), which cover every run of that program. To remove one,
+    delete its line here and restart chief.
   - `t(item="A", command="x")`: a tool with an argument scope, the arguments in
     the scope's order, each JSON-encoded; a missing one is `null`.
   - `t(site=github.com)`: a tool with a hook scope, whatever its hook answered.
