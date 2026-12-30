@@ -39,13 +39,18 @@ from chief.monitors.tools import register_monitor_tools
 from chief.peers.envelope import PeerMessage, new_id
 from chief.peers.router import PeerRouter
 from chief.peers.tools import register_send_msg_tool
-from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy
+from chief.persistence.session_files import (
+    INSTRUCTIONS_FILE,
+    SETTINGS_FILE,
+    session_dir,
+)
+from chief.policy import DEFAULT_CHANNEL_DEFAULTS, StreamPolicy, owner_audience
 from chief.restart.notice import RestartNotice
 from chief.restart.tool import register_restart_tool
 from chief.skills import SkillLibrary, register_skill_tools
 from chief.subagents import AgentRegistry, register_spawn_tool
 from chief.subagents.pool import SubagentPool
-from chief.tools import ToolRegistry
+from chief.tools import ToolContext, ToolRegistry
 from chief.tools.files import register_file_tools
 from chief.tools.shell.network import (
     CORE_NETWORK_COMMANDS,
@@ -209,7 +214,23 @@ def register_native_tools(
 
     register_monitor_tools(registry, monitor_service, squads)
     register_cron_tools(registry, cron_service, ask=ask, squads=squads)
-    register_file_tools(registry, root, blocked, sealed)
+
+    def own_folder(context: ToolContext | None) -> Path | None:
+        """The folder a chat with other people is held to."""
+        if context is None or owner_audience(
+            context.channel, context.thread_key, owner_handles
+        ):
+            return None
+        return root / session_dir(context.thread_key)
+
+    register_file_tools(
+        registry,
+        root,
+        blocked,
+        sealed,
+        confine=own_folder,
+        kept=(SETTINGS_FILE, INSTRUCTIONS_FILE),
+    )
     register_shell_tool(registry, shell_service, guards=shell_guards, network=network)
     register_restart_tool(registry, restart_request, audit)
     register_update_tool(

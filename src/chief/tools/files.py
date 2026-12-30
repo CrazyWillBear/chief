@@ -22,13 +22,13 @@ was checked is the one opened, even with the shell swapping links meanwhile.
 """
 
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 from chief.home import chief_home
 from chief.provider.base import ToolSpec
-from chief.tools import Tool, ToolRegistry
+from chief.tools import Tool, ToolContext, ToolRegistry
 from chief.tools.nofollow import open_resolved, real_path
 
 _READ_SPEC = ToolSpec(
@@ -36,7 +36,8 @@ _READ_SPEC = ToolSpec(
     description=(
         "Read any file the OS user can — your own source, a package manifest, "
         "anything on the machine except the instance's secrets/ and the owner's "
-        "blocked paths. Path is absolute or relative to the instance dir (`{home}`)."
+        "blocked paths. Path is absolute or relative to the instance dir (`{home}`). "
+        "A chat with other people reaches only its own folder."
     ),
     parameters={
         "type": "object",
@@ -50,8 +51,9 @@ _WRITE_SPEC = ToolSpec(
     name="write_file",
     description=(
         "Write `content` to `path`, replacing it whole and creating parent "
-        "dirs. Writes anywhere you have permission. Config, package and prompt "
-        "changes are inert until you `restart`."
+        "dirs. Writes anywhere you have permission (a chat with other people: only "
+        "in its own folder). Config, package and prompt changes are inert until you "
+        "`restart`."
     ),
     parameters={
         "type": "object",
@@ -77,6 +79,10 @@ _EDIT_SPEC = ToolSpec(
         "required": ["path", "old", "new"],
     },
 )
+
+
+# The folder a call is held to; None for a chat that may reach any path.
+Confine = Callable[[ToolContext | None], Path | None]
 
 
 def is_within(path: Path, roots: Sequence[Path]) -> bool:
@@ -146,6 +152,8 @@ def register_file_tools(
     root: Path,
     blocked: Sequence[Path] = (),
     sealed: Sequence[Path] = (),
+    confine: Confine = lambda _context: None,
+    kept: Sequence[str] = (),
 ) -> None:
     """Register read_file (read-only) and write_file/edit_file.
 
@@ -156,12 +164,29 @@ def register_file_tools(
         root: Directory relative paths resolve against.
         blocked: Directories refused like ``secrets/`` (``shell.blocked_paths``).
         sealed: Directories no tool reads or writes.
+        confine: Says which folder holds a call's chat, if one does.
+        kept: File names a held chat may read but not write.
     """
     hidden = (root / "secrets", *blocked)
+    kept_names = {name.casefold() for name in kept}
 
     def resolve(path: str) -> Path:
         p = Path(path)
         return p if p.is_absolute() else root / p
+
+    def reach(path: str, context: ToolContext | None, *, writing: bool) -> Path | str:
+        """The file a call opens, or why its chat may not."""
+        folder = confine(context)
+        if folder is None:
+            return resolve(path)
+        target = real_path(resolve(path))
+        if folder.is_symlink() or not target.is_relative_to(real_path(folder)):
+            return f"error: in this chat, file tools only reach {folder}"
+        if writing and target.name.casefold() in kept_names:
+            return (
+                f"error: {target.name} is this chat's own setup; you may not write it"
+            )
+        return target
 
     def refused(path: str, verb: str = "read") -> str:
         return f"error: {path} is in secrets/ or a blocked path; you may not {verb} it"
@@ -170,8 +195,11 @@ def register_file_tools(
     def unreadable(target: Path) -> bool:
         return is_within(target, sealed) or _is_hidden(target, hidden)
 
-    async def read_file(path: str) -> str:
-        target = real_path(resolve(path))
+    async def read_file(path: str, context: ToolContext | None = None) -> str:
+        found = reach(path, context, writing=False)
+        if isinstance(found, str):
+            return found
+        target = real_path(found)
         if unreadable(target):
             return refused(path)
         if not target.is_file():
@@ -181,8 +209,12 @@ def register_file_tools(
         except (OSError, UnicodeDecodeError) as exc:
             return f"error: cannot read {path}: {exc}"
 
-    async def write_file(path: str, content: str) -> str:
-        target = resolve(path)
+    async def write_file(
+        path: str, content: str, context: ToolContext | None = None
+    ) -> str:
+        target = reach(path, context, writing=True)
+        if isinstance(target, str):
+            return target
         if is_within(target, sealed):
             return refused(path, "write")
         try:
@@ -191,8 +223,12 @@ def register_file_tools(
             return f"error: cannot write {path}: {exc}"
         return f"wrote {path} ({len(content)} bytes)"
 
-    async def edit_file(path: str, old: str, new: str) -> str:
-        target = resolve(path)
+    async def edit_file(
+        path: str, old: str, new: str, context: ToolContext | None = None
+    ) -> str:
+        target = reach(path, context, writing=True)
+        if isinstance(target, str):
+            return target
         if unreadable(target):
             return refused(path)
         if not target.is_file():
@@ -212,6 +248,7 @@ def register_file_tools(
 
     home = str(chief_home())
     described = _READ_SPEC.description.replace("{home}", home)
-    registry.register(Tool(replace(_READ_SPEC, description=described), read_file))
-    registry.register(Tool(_WRITE_SPEC, write_file))
-    registry.register(Tool(_EDIT_SPEC, edit_file))
+    spec = replace(_READ_SPEC, description=described)
+    registry.register(Tool(spec, read_file, wants_context=True))
+    registry.register(Tool(_WRITE_SPEC, write_file, wants_context=True))
+    registry.register(Tool(_EDIT_SPEC, edit_file, wants_context=True))
