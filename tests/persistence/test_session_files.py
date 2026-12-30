@@ -103,6 +103,37 @@ def test_a_bad_effort_is_ignored_with_one_problem(tmp_path: Path) -> None:
     assert files.take_problem("cli:t") is None
 
 
+def test_autocompact_round_trips_and_clears(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set("cli:t", "autocompact", 100_000)
+    path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
+    assert yaml.safe_load(path.read_bytes()) == {"autocompact": 100_000}
+    assert files.autocompact("cli:t") == 100_000
+    files.set("cli:t", "autocompact", None)
+    assert files.autocompact("cli:t") is None
+
+
+@pytest.mark.parametrize("text", ["100k", "true", "0", "-1"])
+def test_a_bad_autocompact_is_ignored_with_one_problem(
+    tmp_path: Path, text: str
+) -> None:
+    path = session_dir("cli:t", tmp_path)
+    path.mkdir(parents=True)
+    (path / SETTINGS_FILE).write_bytes(f"autocompact: {text}\n".encode())
+    files = SessionFiles(tmp_path)
+    assert files.autocompact("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None
+    assert "'autocompact' must be a number of tokens above 0" in problem
+    assert files.take_problem("cli:t") is None
+
+
+def test_autocompact_is_not_copied_to_a_chat_an_agent_makes(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set("cli:src", "autocompact", 100_000)
+    assert files.limits_of("cli:src") == {}
+
+
 def test_clearing_with_no_file_creates_no_directory(tmp_path: Path) -> None:
     SessionFiles(tmp_path).set("cli:t", "model", None)
     assert not session_dir("cli:t", tmp_path).exists()
