@@ -80,7 +80,9 @@ All converge on `Dispatcher.handle` (`dispatch.py`).
     send time, in `texted`). `_check_read` takes the later of that and what
     `read_up_to` (`imessage_store.py`) finds: the newest of the last `READ_SCAN_LIMIT`
     sends to the owner's chat that carry a `date_read` stamp. `mark_chat_read` then
-    moves the mark there (see [Read marks](SUBSYSTEMS.md#read-marks)). It runs after
+    moves the mark there (see [Read marks](SUBSYSTEMS.md#read-marks)). A text held while
+    the desktop was closed keeps the mark where it is until that text has gone out, and
+    nothing dated before it went out moves the mark then. The check runs after
     the rows are queued, so a failure here never holds a message back; a poll that
     fails before this step leaves that poll's text marks unset.
 

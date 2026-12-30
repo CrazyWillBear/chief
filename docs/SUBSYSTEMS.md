@@ -195,6 +195,8 @@ tab sent it. A mark that moves sends a `read` frame, and every open tab refetche
 `GET /sessions` and takes its `unread`. On the phone, iMessage moves the mark two ways
 (see [LIFECYCLE](LIFECYCLE.md), the iMessage steps): the `date_read` stamp on chief's
 texts, and the owner's own text to chief, which counts as read up to when it was sent.
+Neither moves it past a text chief still holds for a closed desktop; that text is news
+from when it was held, and reading the chat on the page clears it.
 The page never guesses the dot from a `tick` or a `read` frame: it refetches
 `GET /sessions` and uses its `unread`.
 

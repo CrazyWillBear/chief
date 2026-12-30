@@ -13,6 +13,7 @@ reads. It can also poll the owner's store, read-only, for monitors.
 import asyncio
 import logging
 import sqlite3
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
@@ -109,6 +110,10 @@ class IMessageAdapter(Adapter):
         self._db_path = db_path
         self._mark_read = mark_read
         self._marked: dict[str, float] = {}  # per owner handle, the last mark sent
+        # Per owner handle, when the last held text's send began.
+        # ponytail: lost on restart, so an older read can then hide that text; keep
+        # it beside the held texts if that ever shows.
+        self._held_out: dict[str, float] = {}
         self._owner_handles = frozenset(owner_handles)
         self._self_handles = frozenset(self_handles)
         self._stash = stash  # the owner's photos, for a model to see
@@ -219,6 +224,7 @@ class IMessageAdapter(Adapter):
         # Nothing is auto-sent to anyone else (docs/SECURITY.md), and whose handle it
         # is may have changed since it was written.
         if self._is_owner(thread_key):
+            self._held_out[thread_key] = time.time()
             await self.send(thread_key, text)
         else:
             logger.warning("dropped a held text: %s isn't the owner's", thread_key)
@@ -334,9 +340,15 @@ class IMessageAdapter(Adapter):
             marks = [at for at in (read, texted.get(handle)) if at is not None]
             at = max(marks, default=0.0)
             # A mark is a database write: a poll that finds nothing newer skips it.
-            if at > self._marked.get(handle, 0.0):
+            if at > self._marked.get(handle, 0.0) and self._saw_held(handle, at):
                 await self._mark_read(handle, at)
                 self._marked[handle] = at
+
+    def _saw_held(self, handle: str, at: float) -> bool:
+        """Whether every held text to a handle was on its way out by ``at``."""
+        # The page dates a held text from when it was held: a mark between that and
+        # its send would hide a text that never reached the phone.
+        return at >= self._held_out.get(handle, 0.0) and not self._held.waiting(handle)
 
     def _message(
         self, sender: str, text: str, group_chat: str | None, date: int

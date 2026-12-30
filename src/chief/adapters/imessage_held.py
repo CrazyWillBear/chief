@@ -54,6 +54,17 @@ class HeldTexts:
         written = time.strftime("%b %d, %H:%M")
         self._save([*self._load(), HeldText(thread_key, f"[{written}] {text}")])
 
+    def waiting(self, thread_key: str) -> bool:
+        """Say whether a text to a handle is still kept.
+
+        Args:
+            thread_key: The handle.
+
+        Returns:
+            True until its last text is out or given up on.
+        """
+        return any(text.thread_key == thread_key for text in self._load())
+
     async def send_all(
         self,
         send: Callable[[str, str], Awaitable[None]],

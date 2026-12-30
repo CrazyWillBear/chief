@@ -1622,6 +1622,55 @@ async def test_a_mark_is_sent_again_only_once_it_moves_or_failed(
     assert len(harness.marks) == 2
 
 
+async def test_nothing_from_before_a_held_text_went_out_marks_the_chat_read(
+    tmp_path: Path,
+) -> None:
+    harness = Harness(tmp_path)
+    harness.closed = True
+    await harness.adapter().send(OWNER, "the backup failed")
+    harness.closed = False
+    adapter = await _primed(harness)
+    harness.store.add_message(OWNER, "good morning", date=_sent(time.time()))
+    await _tick(adapter)
+    assert harness.marks == []  # the text is still waiting
+
+    harness.store.add_message(OWNER, "you there?", date=_sent(time.time()))
+    await adapter._send_held()
+    await _tick(adapter)
+    assert harness.marks == []  # written before the text went out
+
+    read = time.time()
+    harness.store.add_message(
+        OWNER,
+        "the backup failed",
+        from_me=1,
+        chat=OWNER,
+        date=_sent(read),
+        date_read=_sent(read),
+    )
+    await _tick(adapter)
+    [(thread, at)] = harness.marks
+    assert thread == OWNER
+    assert at == pytest.approx(read, abs=1e-3)
+    assert len(harness.delivered) == 2
+
+
+async def test_a_text_held_for_one_owner_handle_leaves_the_others_mark_free(
+    tmp_path: Path,
+) -> None:
+    other = "owner@example.com"
+    harness = Harness(tmp_path)
+    harness.owner_handles = (OWNER, other)
+    harness.closed = True
+    await harness.adapter().send(OWNER, "the backup failed")
+    harness.closed = False
+    adapter = await _primed(harness)
+    harness.store.add_message(OWNER, "good morning")
+    harness.store.add_message(other, "good morning")
+    await _tick(adapter)
+    assert [thread for thread, _ in harness.marks] == [other]
+
+
 async def test_a_read_stamp_in_the_owners_copy_or_a_group_marks_nothing(
     tmp_path: Path,
 ) -> None:
