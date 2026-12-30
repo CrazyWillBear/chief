@@ -24,6 +24,14 @@ RESERVED = frozenset({"main", "new chat"})  # labels the page gives its own chat
 ZWJ = "\u200d"  # kept, so emoji sequences such as family emoji stay whole
 
 
+def _seen(text: str) -> str:
+    """The text as a reader sees it: no joiners, marks or controls, one line."""
+    kept = "".join(
+        c for c in text if c.isspace() or unicodedata.category(c)[0] not in "CM"
+    )
+    return " ".join(kept.split())
+
+
 def _clean(raw: str, limit: int) -> str:
     """Drop invisible and control characters, then make one line cut to the limit.
 
@@ -37,13 +45,14 @@ def _clean(raw: str, limit: int) -> str:
     kept = "".join(
         c for c in raw if c.isspace() or c == ZWJ or unicodedata.category(c)[0] != "C"
     )
-    return cut_line(kept, limit)
+    line = cut_line(kept, limit)
+    return line if _seen(line) else ""
 
 
 def _contact(raw: str | None, limit: int) -> str | None:
     """A contact's name cleaned and cut; None when blank or a name the page reserves."""
     name = _clean(raw or "", limit)
-    return None if not name or name.casefold() in RESERVED else name
+    return None if not name or _seen(name).casefold() in RESERVED else name
 
 
 def _people(handles: Sequence[str], contacts: dict[str, str]) -> list[str]:

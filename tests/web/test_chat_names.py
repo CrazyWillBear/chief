@@ -106,6 +106,22 @@ def test_a_contact_named_blank_or_main_counts_as_absent(tmp_path: Path) -> None:
     assert cn.names([ANA, BEN, "Amazon"]) == {"Amazon": "Amazon (SMS)"}
 
 
+def test_a_contact_named_main_behind_a_joiner_or_a_mark_counts_as_absent(
+    tmp_path: Path,
+) -> None:
+    text = f'"{ANA}": "Ma\u200din"\n"{BEN}": "Ma\ufe0fin"\n'
+    assert ChatNames([], roster(tmp_path, text)).names([ANA, BEN]) == {}
+
+
+def test_a_group_named_only_a_joiner_falls_back_to_its_people(
+    tmp_path: Path, db: FakeStore
+) -> None:
+    db.add_group("chat15", "\u200d", [ANA, BEN])
+    assert ChatNames([db.path], roster(tmp_path)).names(["chat15"]) == {
+        "chat15": "Ana and Ben"
+    }
+
+
 def test_a_missing_chat_db_still_gives_contact_names(tmp_path: Path) -> None:
     cn = ChatNames([tmp_path / "missing.db"], roster(tmp_path))
     assert cn.names([GROUP, ANA]) == {ANA: "Ana"}
