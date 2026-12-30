@@ -18,9 +18,9 @@ production motivated the guard.
 
 Precedence per key: `CHIEF_<KEY>` env var → `config.yaml` → the default on the
 `Config` dataclass. A key written with an empty value (`web_port:` or `""`)
-counts as unset, as does an empty env var. Three keys are refused when blank
+counts as unset, as does an empty env var. Two keys are refused when blank
 rather than defaulted, because a wrong reading would fail silently:
-`imessage.mode`, `update.autonomy` and `provider_backends`.
+`update.autonomy` and `provider_backends`.
 
 ### Defaults live on the schema
 
@@ -115,7 +115,6 @@ so is the opposite, a thread hiding any server's tools from itself with
 | `imessage.owner_handles` | `imessage_owner_handles` | `tuple` | `()` | — |
 | `imessage.db_path` | `imessage_db_path` | `Path` | `~/Library/Messages/chat.db` | — |
 | `imessage.poll_seconds` | `imessage_poll_seconds` | `float` | `2.0` | — |
-| `imessage.mode` | `imessage_mode` | `str` | `self` | — |
 | `imessage.owner_db_path` | `imessage_owner_db_path` | `Path \| None` | `None` | — |
 | `imessage.self_handles` | `imessage_self_handles` | `tuple` | `()` | — |
 | `compaction.ratio` | `compaction_ratio` | `float` | `0.40` | — |
@@ -231,26 +230,21 @@ Notes on specific keys:
 - **`gate.always_ask` tools card every call**, over `"*"` and saved rules; a yes
   or "always" runs that one call. Packages add their own tools here at install.
 - **`imessage.enabled` also requires `sys.platform == "darwin"`.**
-- **`imessage.mode` picks which Apple ID chief speaks as** — `self` (default,
-  today's install: the owner's own, chief texted through the self-chat) or
-  `dedicated` (chief's own Apple ID in its own user session). `dedicated` turns
-  off all four self-DM compensations at once: the self-chat query scope, the
-  🤖 prefix on replies and its inbound filter, the twin-row dedup, and the
-  out-of-band `imsg`/`osascript` send guard. A typo is refused at boot, not read
-  as `self`. `owner_handles` keeps its meaning in both modes — it is still who
-  chief answers as the owner.
-- **`imessage.owner_db_path` + `imessage.self_handles` are the dedicated-mode
-  dual-store reach.** With its own Apple ID chief has its own `chat.db`, so the
-  owner's conversations — and the monitors on them — live in a store chief no
-  longer owns. Setting `owner_db_path` makes chief poll that store read-only
-  alongside its own; each store carries its own cursor, because rowids are
-  per-store and one shared cursor swallows everything below the higher rowid.
-  `self_handles` is the matching safety catch: **chief's own replies land in the
-  owner's store as ordinary `is_from_me = 0` rows from chief's handle**, and
-  dedicated mode has already turned off the 🤖 prefix that used to catch them,
-  so rows from these handles are dropped when read from the owner's store. Set
-  both or neither. This reach is a deliberate exception to the account boundary
-  — see docs/SECURITY.md.
+- **`imessage.mode` is gone.** Chief always has its own Apple ID, in its own
+  user session. A leftover `mode: dedicated` is ignored; any other value is
+  refused at boot, since a chief sharing the owner's Apple ID is no longer
+  supported (docs/OPERATIONS.md has the account setup).
+- **`imessage.owner_db_path` + `imessage.self_handles` are the dual-store
+  reach.** Chief has its own `chat.db`, so the owner's conversations — and the
+  monitors on them — live in a store chief does not own. Setting
+  `owner_db_path` makes chief poll that store read-only alongside its own; each
+  store carries its own cursor, because rowids are per-store and one shared
+  cursor swallows everything below the higher rowid. `self_handles` is the
+  matching safety catch: **chief's own replies land in the owner's store as
+  ordinary `is_from_me = 0` rows from chief's handle**, so rows from these
+  handles are dropped when read from the owner's store. Set both or neither:
+  `owner_db_path` alone is refused at boot. This reach is a deliberate exception
+  to the account boundary — see docs/SECURITY.md.
 - **`quiet_hours` is `"HH:MM-HH:MM"`** and may span midnight; prompt-waking
   schedule fires inside the window defer to its end (command schedules run
   silently and are never deferred).
@@ -392,11 +386,10 @@ leaves the service manager relaunching a daemon that keeps failing until
 
 chief is two directories:
 
-- **The code dir** — the git checkout (`~/.local/share/chief` from the
-  one-liner). It holds only code: `src/`, the bundled `packages/`, `prompts/`,
+- **The code dir** — the git checkout (`/opt/chief` from the one-liner). It holds only code: `src/`, the bundled `packages/`, `prompts/`,
   `core-skills/`, `core-classifiers/`, `core-agents/`, `core-sessions/`,
   `config.default.yaml` and these docs.
-- **The instance dir** — `~/.chief`, or `CHIEF_HOME` when set (created mode
+- **The instance dir** — `~/.chief` in chief's own home, or `CHIEF_HOME` when set (created mode
   0700). It holds everything that makes this install itself: `config.yaml`,
   `secrets/`, `data/`, `skills/`, `agents/`, `classifiers/`, `worktrees/<squad>/<name>`
   (a squad member's git worktree, kept out of the instance history), `packages/` (one
@@ -426,7 +419,7 @@ a new iMessage thread is created (see `sessions/<thread>/` under `data/`).
 | `chief.db`, `inflight_turns.json` | links into `state/`, so a reverted update still finds its data. Chief never reads them; boot moves an older release's real files into `state/` once |
 | `sessions/<thread>/` | per-thread files. `Settings.yaml` holds the thread's `model` and `effort` (`/effort`) overrides and its `mcp` globs (`shown`: opt-in tools it sees; `hidden`: MCP tools it never sees), and `pinned: true` keeps the chat at the top of the web sidebar (display only). Hand edits are read on the thread's first use after a restart, since the session reads them when it is created; a bad file, or one over 8000 chars, is ignored and the owner is told once. The daemon rereads the file when its mtime or size changes, so its own writes keep a hand edit rather than revert it. `Instructions.md` (`data/sessions/<thread>/Instructions.md`) holds the session's own instructions: read fresh every turn, placed after the global instructions, and cut at 8000 chars with a visible marker. The sandboxed shell cannot write either file (`data/sessions/` is read-only to it). An agent file-tool write to either file is on the safety floor: always an owner-only approval card, which no saved rule, auto mode or approval hook can clear. The owner is told once about a bad or oversize file. A new iMessage thread's `Instructions.md` is seeded when its row is created, from `core-sessions/imessage/Instructions.md` (the plain-text style note, which the owner may edit per thread); an existing file is never overwritten, a deleted one is not re-created, and threads that already existed are not seeded. `/clear` keeps the directory; deleting the thread (`session` delete, `/prune`, web ×) removes it; boot removes directories with no session row. A symlinked thread folder is never followed: its files are ignored (defaults apply, owner told once), and deleting the thread unlinks the link, leaving its target alone |
 | `squads/<squad key>/` | a squad's shared files, kept when the squad is deleted; tracked by the instance history, so `/rollback` covers them |
-| `chief.sock` | unix socket for `chief-cli` |
+| `chief.sock` | unix socket for `chief cli` |
 | `audit.jsonl` | every gated tool call, and each MCP login step (`mcp_auth_*`: server + reason only) |
 | `mcp-oauth-notified.json` | MCP servers the owner has already been told need a login (cleared by a successful login). Best effort: when it cannot be written the daemon logs that and remembers only until the next restart |
 | `gate_approved.json` | legacy "always allow" names, read but no longer written: "always" now adds to `gate.approved` in `config.yaml` |

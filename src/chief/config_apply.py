@@ -25,8 +25,8 @@ from chief.home import enter_home
 def main(argv: list[str]) -> None:
     """Merge every ``dotted.key=value`` argument into config.yaml in one write.
 
-    One write, so settings only valid together (dedicated mode's
-    ``imessage.owner_db_path`` and ``imessage.self_handles``) pass together.
+    One write, so settings only valid together (``imessage.owner_db_path``
+    and ``imessage.self_handles``) pass together.
 
     Args:
         argv: Settings whose value parses as YAML.

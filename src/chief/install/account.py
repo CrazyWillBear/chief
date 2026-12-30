@@ -13,14 +13,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from chief.home import INSTANCE_DIRNAME
-from chief.install.account_steps import Step, create_steps, group_steps, move_steps
+from chief.install.account_steps import Step, create_steps, group_steps
 
 DEFAULT_USER = "chief"
 DEFAULT_GROUP = "chief"
 DEFAULT_TREE = Path("/opt/chief")
 DEFAULT_EMAIL = "chief@localhost"
-SECRETS_DIRNAME = "secrets"
 
 __all__ = [
     "DEFAULT_EMAIL",
@@ -40,17 +38,16 @@ class AccountPlan:
     """The account chief will run as, and every step to get there.
 
     Attributes:
-        tree: The chief checkout the permission steps cover.
-        instance: Where the instance is once the steps have run, if any.
-        steps: Every command to run, in order.
+        account: The commands that make the account; none for an existing one. The
+            account record is sealed right after them, once the uid is known.
+        rest: Every other command, in order.
     """
 
     user: str
     group: str
     home: Path
-    tree: Path
-    instance: Path | None
-    steps: tuple[Step, ...]
+    account: tuple[Step, ...]
+    rest: tuple[Step, ...]
 
 
 def default_home(platform: str, user: str) -> Path:
@@ -66,73 +63,39 @@ def default_home(platform: str, user: str) -> Path:
     return Path("/Users" if platform == "darwin" else "/home") / user
 
 
-def _permission_steps(path: Path, user: str, group: str) -> tuple[Step, ...]:
+def _tree_steps(tree: Path, user: str, group: str) -> tuple[Step, ...]:
+    # The owner changes hands last: from then on chief could swap what root's
+    # recursive pass is about to touch.
     return (
         Step(
-            f"give {path} to chief, shared with the group",
-            ("chown", "-R", f"{user}:{group}", str(path)),
+            "delete the Python environment your account made there, if any",
+            ("rm", "-rf", str(tree / ".venv")),
             run_as="root",
         ),
         Step(
-            f"let the group read and edit {path}",
-            ("chmod", "-R", "g+rwX", str(path)),
+            f"let everyone read {tree}, and only its owner change it",
+            ("chmod", "-R", "u+rwX,go+rX,go-w", str(tree)),
             run_as="root",
         ),
         Step(
-            f"make new files under {path} inherit the shared group",
-            ("find", str(path), "-type", "d", "-exec", "chmod", "g+s", "{}", "+"),
+            f"give {tree} to chief",
+            ("chown", "-R", f"{user}:{group}", str(tree)),
             run_as="root",
         ),
     )
 
 
-def _secrets_step(instance: Path) -> Step:
-    # After the sweep above, or it would re-open what it just closed.
-    return Step(
-        "carve out secrets — readable by chief only",
-        ("chmod", "-R", "go-rwx", str(instance / SECRETS_DIRNAME)),
-        run_as="root",
+def _git_steps(user: str, email: str) -> tuple[Step, ...]:
+    set_if_unset = (
+        'git config --global "$0" >/dev/null || git config --global "$0" "$1"'
     )
-
-
-def _handover_steps(
-    platform: str, instance: Path, moved: Path, user: str, group: str
-) -> tuple[Step, ...]:
-    # The recursive passes run while the instance is still under the owner:
-    # nothing of chief's can have planted a link in it (#323).
-    return (
-        *_permission_steps(instance, user, group),
-        _secrets_step(instance),
-        *move_steps(platform, instance, moved, group),
-    )
-
-
-def _vacant_step(moved: Path) -> Step:
-    return Step(
-        f"check chief has no instance at {moved} yet (if it does, set CHIEF_HOME "
-        "to it and re-run)",
-        ("test", "!", "-e", str(moved)),
-        run_as="root",
-    )
-
-
-def _git_steps(tree: Path, user: str, email: str) -> tuple[Step, ...]:
-    return (
+    return tuple(
         Step(
-            "give chief a git identity (git commits fail without one)",
-            ("git", "config", "--global", "user.name", user),
+            f"give chief a git {key}, if it has none (git commits fail without one)",
+            ("sh", "-c", set_if_unset, f"user.{key}", value),
             run_as=user,
-        ),
-        Step(
-            "give chief a git email",
-            ("git", "config", "--global", "user.email", email),
-            run_as=user,
-        ),
-        Step(
-            # git refuses to operate on a tree owned by another user.
-            "trust the tree in your own git config",
-            ("git", "config", "--global", "--add", "safe.directory", str(tree)),
-        ),
+        )
+        for key, value in (("name", user), ("email", email))
     )
 
 
@@ -213,6 +176,7 @@ def account_plan(
     platform: str,
     owner: str,
     create: bool = True,
+    create_group: bool = True,
     password: str | None = None,
     user: str = DEFAULT_USER,
     group: str = DEFAULT_GROUP,
@@ -220,8 +184,6 @@ def account_plan(
     home: Path | None = None,
     email: str = DEFAULT_EMAIL,
     take_tree: bool = True,
-    instance: Path | None = None,
-    take_instance: bool = True,
 ) -> AccountPlan:
     """Plan every step to stand chief up as its own user.
 
@@ -229,9 +191,12 @@ def account_plan(
         platform: ``sys.platform`` value: ``"darwin"`` or ``"linux"``.
         owner: The installing owner's account name.
         create: Create the account; ``False`` installs into one that exists.
-        password: Login password for the new account; required when creating.
+        create_group: Create the group; ``False`` when it exists already.
+        password: Login password for the new account; required to create one on
+            a Mac.
         user: Chief's account name.
-        group: The shared group.
+        group: The group chief shares with the owner, for the owner's directories
+            it may reach.
         tree: The chief checkout the account takes over.
         home: The account's home; defaults to the platform's usual place.
         email: Git email for chief's commits.
@@ -239,57 +204,31 @@ def account_plan(
             ``False`` when chief already owns it: there is nothing to hand
             over, and chief could have planted a hard link or symlink for the
             recursive pass to follow (#323).
-        instance: The instance directory, moved into the account's home.
-        take_instance: Hand it over and move it. ``False`` when chief already
-            owns it; it then stays where it is.
 
     Returns:
         The plan, with its steps in order.
 
     Raises:
-        ValueError: The platform is unsupported, or creating with no password.
+        ValueError: The platform is unsupported, or a Mac's account has no
+            password.
     """
     if platform not in ("darwin", "linux"):
         raise ValueError(f"unsupported platform: {platform!r}")
-    if create and not password:
-        raise ValueError("creating an account needs a password")
+    if create and platform == "darwin" and not password:
+        raise ValueError("creating an account on a Mac needs a password")
     resolved_home = home or default_home(platform, user)
-    handover: tuple[Step, ...] = ()
-    vacant: tuple[Step, ...] = ()
-    if instance is not None and take_instance:
-        moved = resolved_home / INSTANCE_DIRNAME
-        vacant = (_vacant_step(moved),)
-        handover = _handover_steps(platform, instance, moved, user, group)
-        instance = moved
-    steps = (
-        *(
-            create_steps(platform, user, resolved_home, password or "")
-            if create
-            else ()
-        ),
-        *group_steps(platform, user, group, owner),
-        # Before anything changes hands: chief's own instance is never clobbered.
-        *vacant,
-        *(_permission_steps(tree, user, group) if take_tree else ()),
-        *handover,
-        *_git_steps(tree, user, email),
-        *(
-            (
-                Step(
-                    "keep chief running without an interactive login",
-                    ("loginctl", "enable-linger", user),
-                    run_as="root",
-                ),
-            )
-            if platform == "linux"
-            else ()
-        ),
-    )
     return AccountPlan(
         user=user,
         group=group,
         home=resolved_home,
-        tree=tree,
-        instance=instance,
-        steps=steps,
+        account=(
+            create_steps(platform, user, resolved_home, password or "")
+            if create
+            else ()
+        ),
+        rest=(
+            *group_steps(platform, user, group, owner, create=create_group),
+            *(_tree_steps(tree, user, group) if take_tree else ()),
+            *_git_steps(user, email),
+        ),
     )

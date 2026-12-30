@@ -1,204 +1,220 @@
 #!/usr/bin/env bash
 # chief installer — host-native.
 #
-# Core runs natively on this machine. This script checks prerequisites,
-# scaffolds the config/secrets/data layout in the instance directory
-# (~/.chief, or CHIEF_HOME — the checkout holds only code), installs Python
-# deps, walks the first-run wizard (owner password → the web UI login, OpenRouter API key,
-# monthly budget cap), offers chief its own system account, installs the
-# `chief` launcher and the autostart service, then starts the daemon, waits
-# for health, and opens the web UI. A dedicated-account install ends WITHOUT
-# starting the daemon — chief has no graphical session until its first login.
+# Chief always runs as its own account on this machine, never as you. This
+# script checks prerequisites, gives chief that account (asking what chief will
+# use and which of your directories it may reach), then sets chief up inside
+# it: Python deps, the first-run wizard (web password, OpenRouter API key,
+# monthly budget cap), the `chief` command and the autostart service. It ends
+# with chief running and the web UI open. On a Mac whose chief uses iMessage or
+# a browser, that takes one login as chief first, which it walks you through.
 # There are no migrations — the daemon creates its schema at boot. Everything
 # beyond core (channels, Google, memory, …) installs later as packages, from
 # inside the chat. Normally invoked by bootstrap.sh (the curl|bash one-liner);
-# running it from a clone works too. Re-runs are idempotent — existing
-# secrets, data, and services are kept. macOS (bash 3.2) and Linux compatible.
+# running it from a clone works too, if chief's account can read the clone.
+# Re-runs are safe: the account, secrets and data are kept. macOS (bash 3.2) and
+# Linux compatible.
 #
 # Usage:
-#   ./install.sh [--no-service] [--no-launch] [--non-interactive] [--single-user]
+#   ./install.sh [--no-service] [--no-launch] [--non-interactive]
 #
-#   --no-service       skip the autostart service (launchd agent / systemd user unit)
+#   --no-service       skip the autostart service (launchd / systemd)
 #   --no-launch        do not start the daemon or open the browser at the end
-#   --non-interactive  no wizard prompts (env: CHIEF_OWNER_PASSWORD,
-#                      CHIEF_OPENROUTER_KEY, CHIEF_BUDGET_CAP). Never creates a
-#                      system account — chief runs as you.
-#   --single-user      skip the dedicated-account offer outright
+#   --non-interactive  no prompts, Linux only (env: CHIEF_OWNER_PASSWORD,
+#                      CHIEF_OPENROUTER_KEY, CHIEF_BUDGET_CAP). Needs root, or
+#                      sudo without a password, to create chief's account.
 
 set -euo pipefail
 
 REPO_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cd "$REPO_DIR"
-export CHIEF_HOME="${CHIEF_HOME:-$HOME/.chief}"
+
+say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
+miss() { printf '  \033[33m✗\033[0m %s\n' "$*"; }
+fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 NO_SERVICE=0
 NO_LAUNCH=0
 NON_INTERACTIVE=0
-SINGLE_USER=0
 for arg in "$@"; do
   case "$arg" in
     --no-service) NO_SERVICE=1 ;;
     --no-launch) NO_LAUNCH=1 ;;
     --non-interactive) NON_INTERACTIVE=1 ;;
-    --single-user) SINGLE_USER=1 ;;
+    --single-user)
+      fail "--single-user is gone: chief always runs as its own account. Leave the flag out"
+      ;;
     -h|--help)
-      sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) echo "unknown flag: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
-
-say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
-ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
-miss() { printf '  \033[33m✗\033[0m %s\n' "$*"; }
-
-fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+# Opened, not tested with -r: without a terminal the file is there but dead.
+if ! { : < /dev/tty; } 2>/dev/null; then
+  NON_INTERACTIVE=1
+fi
 
 # ---- prerequisites -----------------------------------------------------------
 say "checking prerequisites"
-command -v git >/dev/null 2>&1 \
-  || fail "git is required — bootstrap.sh (the curl one-liner) auto-installs it (https://git-scm.com)"
-ok "git"
-command -v uv >/dev/null 2>&1 \
-  || fail "uv is required — bootstrap.sh (the curl one-liner) auto-installs it (https://docs.astral.sh/uv/)"
-ok "uv"
-
-# ---- instance layout ---------------------------------------------------------
-say "scaffolding $CHIEF_HOME"
-mkdir -p "$CHIEF_HOME/data" "$CHIEF_HOME/secrets"
-# Not on a re-run onto an instance chief's own account has taken over: only
-# its owner may chmod it, and 700 would lock the shared group out.
-[ ! -O "$CHIEF_HOME" ] || chmod 700 "$CHIEF_HOME"
-ok "data/ (sqlite, audit log, cloned packages)"
-ok "secrets/ (one file per secret)"
-
-# ---- python deps ---------------------------------------------------------------
-say "installing python dependencies (uv sync)"
-uv sync
-
-# ---- first-run wizard -----------------------------------------------------------
-# Owner password (the web UI credential), OpenRouter API key (validated), and
-# the monthly budget cap. No platform bot tokens — the web UI is the day-one
-# channel; other channels are built later by packages, from inside the chat.
-if [ "$NON_INTERACTIVE" = 1 ]; then
-  say "first-run wizard (non-interactive)"
-  uv run python -m chief.install wizard --non-interactive
-elif [ -r /dev/tty ]; then
-  say "first-run wizard"
-  uv run python -m chief.install wizard < /dev/tty
-else
-  say "first-run wizard (no terminal — non-interactive)"
-  uv run python -m chief.install wizard --non-interactive
-fi
-
-# ---- dedicated account -----------------------------------------------------------
-# After the wizard on purpose: on a first run the account plan chowns the tree
-# and what the wizard wrote, locks down secrets/, and moves the instance into
-# chief's ~/.chief. A re-run onto ones chief already owns skips that (#323).
-CHIEF_USER=""
-CHIEF_USER_HOME=""
-if [ "$SINGLE_USER" = 1 ]; then
-  say "skipping the dedicated-account offer (--single-user)"
-elif [ "$NON_INTERACTIVE" = 1 ] || [ ! -r /dev/tty ]; then
-  say "dedicated account: not offered (no terminal) — chief runs as you"
-else
-  say "dedicated system account"
-  # A throwaway report for this script's own two facts. The record uninstall
-  # trusts is sealed by root outside the tree (`chief.install.account_steps`),
-  # so nothing here touches it, and a skipped or declined re-run leaves it be.
-  # With a template, not bare: BSD mktemp (macOS — the platform this targets)
-  # requires one, and this line is only reached on an interactive run, which
-  # no CI job makes.
-  FRESH_REPORT=$(mktemp "${TMPDIR:-/tmp}/chief-account.XXXXXX")
-  uv run python -m chief.install account \
-    --tree "$REPO_DIR" --report "$FRESH_REPORT" < /dev/tty
-  # -E, not BRE alternation: BSD grep (macOS — the platform this targets) does
-  # not understand \(a\|b\), and a silent no-match installs the wrong mode.
-  if grep -qE '^mode=(create|existing)$' "$FRESH_REPORT" 2>/dev/null; then
-    CHIEF_USER=$(sed -n 's/^user=//p' "$FRESH_REPORT")
-    CHIEF_USER_HOME=$(sed -n 's/^home=//p' "$FRESH_REPORT")
-    # Where the instance is now; the launcher and service below point there.
-    CHIEF_HOME=$(sed -n 's/^instance=//p' "$FRESH_REPORT")
-  fi
-  rm -f "$FRESH_REPORT"
-fi
-
-# ---- launcher -------------------------------------------------------------------
-say "installing the 'chief' launcher"
-BIN_DIR="${HOME}/.local/bin"
-mkdir -p "$BIN_DIR"
+for tool in git uv sudo; do
+  command -v "$tool" >/dev/null 2>&1 \
+    || fail "$tool is required — bootstrap.sh (the curl one-liner) installs it"
+  ok "$tool"
+done
 UV_BIN="$(command -v uv)"
-cat > "$BIN_DIR/chief" <<EOF
-#!/usr/bin/env bash
-# chief launcher (generated by install.sh) — dispatches to the repo's tooling.
-set -euo pipefail
-REPO_DIR="$REPO_DIR"
-UV_BIN="$UV_BIN"
-export CHIEF_HOME="\${CHIEF_HOME:-$CHIEF_HOME}"
-if [ ! -x "\$UV_BIN" ]; then
-  UV_BIN="\$(command -v uv)" || { echo "uv not found" >&2; exit 1; }
+if [ "$NON_INTERACTIVE" = 1 ]; then
+  [ "$(uname -s)" != Darwin ] \
+    || fail "setting chief up on a Mac needs your answers and your password: run this in a terminal, without --non-interactive"
+  sudo -n true 2>/dev/null \
+    || fail "the installer needs sudo to create chief's account, and sudo wants a password: run this in a terminal, or as root"
 fi
-EOF
-# The body comes from the checkout; `chief update` and the daemon keep it current.
-cat "$REPO_DIR/src/chief/install/launcher.sh" >> "$BIN_DIR/chief"
-chmod +x "$BIN_DIR/chief"
-ok "$BIN_DIR/chief"
-case ":$PATH:" in
-  *":$BIN_DIR:"*) : ;;
-  *) miss "$BIN_DIR is not on your PATH — add it, or run: uv run python -m chief.entrypoint" ;;
-esac
 
-# ---- autostart service ------------------------------------------------------------
+# ---- chief's account ---------------------------------------------------------
+# These steps run as you, for your sudo, in an environment of your own: chief's
+# (.venv in the checkout) is built further down, by chief.
+say "chief's own account"
+export UV_PROJECT_ENVIRONMENT="${XDG_CACHE_HOME:-$HOME/.cache}/chief/venv"
+as_you() { "$UV_BIN" run --frozen --quiet python -m chief.install "$@"; }
+
+REPORT=$(mktemp "${TMPDIR:-/tmp}/chief-account.XXXXXX")
+trap 'rm -f "$REPORT"' EXIT
+if [ "$NON_INTERACTIVE" = 1 ]; then
+  as_you account --non-interactive --report "$REPORT"
+else
+  as_you account --report "$REPORT" < /dev/tty
+fi
+fact() { sed -n "s/^$1=//p" "$REPORT"; }
+CHIEF_USER=$(fact user)
+DESKTOP=$(fact desktop)
+IMESSAGE=$(fact imessage)
+ok "chief runs as $CHIEF_USER"
+
+# Chief needs a uv it can reach that isn't in somebody's home directory. On Linux it
+# also has to be root's: chief won't update itself with one another account could change.
+uv_file=$(readlink -f "$UV_BIN")
+if case "$(uname -s):$uv_file" in
+     Linux:/usr/*) false ;;
+     Linux:*|Darwin:/Users/*|Darwin:"$HOME"/*) true ;;
+     *) false ;;
+   esac \
+  || ! sudo -u "$CHIEF_USER" test -x "$UV_BIN"; then
+  sudo mkdir -p /usr/local/bin
+  [ "$uv_file" = /usr/local/bin/uv ] || sudo rm -f /usr/local/bin/uv
+  [ "$uv_file" = /usr/local/bin/uv ] || sudo install -m 0755 "$uv_file" /usr/local/bin/uv
+  UV_BIN=/usr/local/bin/uv
+fi
+sudo -u "$CHIEF_USER" test -r "$REPO_DIR/pyproject.toml" \
+  || fail "$CHIEF_USER can't read $REPO_DIR: move it out of your home directory (the one-liner uses /opt/chief) and run this again"
+
+# ---- chief's side ------------------------------------------------------------
+say "setting up chief's home"
+# chmod, not a umask: a default ACL on the home directory overrides a umask.
+# shellcheck disable=SC2016  # chief's shell expands $HOME, not this one
+sudo -H -u "$CHIEF_USER" sh -c 'mkdir -p "$HOME/.chief" && chmod 700 "$HOME/.chief" \
+  && mkdir -p "$HOME/.chief/data" "$HOME/.chief/secrets" \
+  && chmod 700 "$HOME/.chief/data" "$HOME/.chief/secrets"'
+ok "~$CHIEF_USER/.chief"
+
+say "installing python dependencies (uv sync)"
+sudo -H -u "$CHIEF_USER" "$UV_BIN" sync --frozen
+
+as_chief() { sudo -H -u "$CHIEF_USER" "$UV_BIN" run --frozen python -m chief.install "$@"; }
+say "first-run wizard"
+# Answers given in the environment go in on stdin: sudo writes the variables it is
+# asked to keep into the system log, passwords and all.
+given=$(env | grep -E '^CHIEF_(OWNER_PASSWORD|OPENROUTER_KEY|TYPESAFE_KEY|BUDGET_CAP|UPDATE_SCHEDULE)=' || true)
+if [ -n "$given" ] || [ "$NON_INTERACTIVE" = 1 ]; then
+  printf '%s\n' "$given" | as_chief wizard --non-interactive --env-stdin
+fi
+[ "$NON_INTERACTIVE" = 1 ] || as_chief wizard < /dev/tty
+
+# ---- the chief command -------------------------------------------------------
+say "installing the 'chief' command"
+LAUNCHER=/usr/local/bin/chief
+sudo mkdir -p /usr/local/bin
+{
+  echo '#!/bin/bash'
+  printf '%s=%q\n' CHIEF_USER "$CHIEF_USER" REPO_DIR "$REPO_DIR" UV_BIN "$UV_BIN" \
+    MAC_JOB /Library/LaunchDaemons/com.chief.daemon.plist
+  cat src/chief/install/command.sh
+} | sudo tee "$LAUNCHER" >/dev/null
+sudo chmod 0755 "$LAUNCHER"
+ok "$LAUNCHER"
+
+# ---- autostart service -------------------------------------------------------
 if [ "$NO_SERVICE" = 1 ]; then
   say "skipping the autostart service (--no-service)"
-elif [ -n "$CHIEF_USER" ]; then
-  # A launchd agent cannot be bootstrapped into a session that does not exist
-  # yet: write the definition into chief's home and let its first login load it.
-  say "writing the autostart service into $CHIEF_USER's account (not started)"
-  # The tree and the launcher both sit under the owner's home, which chief has
-  # to traverse. macOS homes are 0755; distros that honour HOME_MODE=0700 are
-  # not, and the service would fail at first login with an opaque exec error.
-  sudo -u "$CHIEF_USER" test -r "$REPO_DIR/pyproject.toml" \
-    || fail "$CHIEF_USER cannot read $REPO_DIR — grant it traversal (chmod o+x on the parents) or move the tree, then re-run"
-  sudo -u "$CHIEF_USER" test -x "$BIN_DIR/chief" \
-    || fail "$CHIEF_USER cannot run $BIN_DIR/chief — grant traversal or move the launcher somewhere shared, then re-run"
-  sudo -u "$CHIEF_USER" test -r "$CHIEF_HOME/config.yaml" \
-    || fail "$CHIEF_USER cannot read $CHIEF_HOME — grant it traversal (chmod o+x on the parents), then re-run"
-  # Written BY chief: the definition lands in chief's home, which the owner
-  # cannot write (macOS ~/Library is 0700), and a chown afterwards is too late.
-  sudo -u "$CHIEF_USER" -H env CHIEF_HOME="$CHIEF_HOME" \
-    "$UV_BIN" run python -m chief.install service-install \
-    --launcher "$BIN_DIR/chief" \
-    --home "$CHIEF_USER_HOME" --uid "$(id -u "$CHIEF_USER")" --no-start
 else
-  say "installing the autostart service (launchd agent / systemd user unit)"
-  uv run python -m chief.install service-install --launcher "$BIN_DIR/chief"
+  say "installing the autostart service"
+  # bash 3.2 takes an empty array for an unset one, so the flags are words.
+  flags=""
+  [ "$DESKTOP" = no ] || flags="$flags --desktop"
+  [ "$NO_LAUNCH" = 0 ] || flags="$flags --no-start"
+  # shellcheck disable=SC2086  # split on purpose
+  as_you service-install --launcher "$LAUNCHER" $flags
 fi
 
-# ---- launch -----------------------------------------------------------------------
-if [ -n "$CHIEF_USER" ]; then
-  say "not starting the daemon — $CHIEF_USER has no login session yet"
-  echo "  remaining steps were printed above; chief starts at ${CHIEF_USER}'s first login."
-elif [ "$NO_LAUNCH" = 1 ]; then
+# ---- launch ------------------------------------------------------------------
+# A first desktop login can't be scripted: open it, and say what to do in it.
+first_login() {
+  if [ "$IMESSAGE" = yes ]; then
+    say "let chief read its messages"
+    echo "  From your own desktop, not chief's: in System Settings > Privacy & Security >"
+    echo "  Full Disk Access, add /bin/bash (press Cmd-Shift-G in the file window to type"
+    echo "  it). That counts for every account on this Mac."
+  fi
+  say "log in as $CHIEF_USER once, so chief can use the desktop"
+  echo "  A Screen Sharing window opens to this same Mac. In it:"
+  echo "    1. Log in as $CHIEF_USER, with the password you just chose for it."
+  echo "    2. Skip the setup questions macOS asks a new account."
+  if [ "$IMESSAGE" = yes ]; then
+    echo "    3. Open Messages and sign in with chief's own Apple ID."
+  fi
+  echo "  When macOS asks whether bash or uv may do something, allow it."
+  echo "  Chief starts by itself once you are logged in. Keep that login open."
+  open "vnc://$CHIEF_USER@127.0.0.1" \
+    || miss "could not open Screen Sharing: open it and connect to 127.0.0.1"
+}
+
+open_url() {
+  # By system, not by name: some Linux machines have an `open` for the terminal.
+  if [ "$(uname -s)" = Darwin ]; then
+    open "$1" && return
+  elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$1" >/dev/null 2>&1 && return
+  fi
+  echo "  open $1 in your browser"
+}
+
+if [ "$NO_LAUNCH" = 1 ]; then
   say "skipping launch (--no-launch)"
   echo "  start chief with: chief start (service) or chief run (foreground)"
 else
+  wait_seconds=120
   if [ "$NO_SERVICE" = 1 ]; then
     say "starting the daemon in the background (no service installed)"
-    nohup "$BIN_DIR/chief" run >> "$CHIEF_HOME/data/chief.log" 2>&1 &
+    # shellcheck disable=SC2016  # chief's shell expands $HOME, not this one
+    sudo -H -u "$CHIEF_USER" sh -c \
+      'exec nohup "$0" run >> "$HOME/.chief/data/chief.log" 2>&1' "$LAUNCHER" < /dev/null &
+  elif [ "$DESKTOP" = yes ] \
+    && ! sudo launchctl print "gui/$(id -u "$CHIEF_USER")" >/dev/null 2>&1; then
+    first_login
+    wait_seconds=3600
   fi
   say "waiting for the web UI"
-  if uv run python -m chief.install await-health --timeout 120; then
-    uv run python -m chief.install open-browser
+  if as_chief await-health --timeout "$wait_seconds"; then
+    open_url "$(as_chief web-url)"
   else
-    miss "the web UI did not come up — check $CHIEF_HOME/data/chief.log (or: journalctl --user -u chief)"
+    miss "the web UI did not come up — check ~$CHIEF_USER/.chief/data/chief.log (or: sudo journalctl -u chief)"
   fi
 fi
 
-# ---- summary ----------------------------------------------------------------------
+# ---- summary -----------------------------------------------------------------
 say "done"
 echo "  chat in the browser — the first conversation is onboarding: chief"
 echo "  introduces itself and offers packages (iMessage on macOS, Google, memory)."
 echo "  lifecycle: chief start | stop | status | update | uninstall"
-echo "  config: $CHIEF_HOME/config.yaml (models, gate lists, budget, quiet hours)"
+echo "  chief's files (config, data, secrets) are in its own home: ~$CHIEF_USER/.chief"

@@ -22,12 +22,14 @@ fails to boot is reverted to the one you were on.
    - **`already up to date (vX.Y.Z)`** — stop here. Nothing to do.
    - **`updated to vX.Y.Z` … `restarting`** — do nothing more. Do not call
      `restart`.
+   - **`was tried here and reverted`** — stop. Tell the owner why, unless you have
+     already told them about that release.
    - **`reverted`**, **`local commits`**, or any other error — stop and tell the
      owner what it said. Do not try to force the checkout; do not restart.
 
 3. After the reboot, the restart notice on the thread reads either success or
-   `failed its health check; reverted to …`. Tell the owner when it reverted,
-   and do not retry that release on your own.
+   `failed its health check (…); reverted to …`. Tell the owner when it reverted
+   and why, and do not retry that release on your own.
 
 ## When you may do this unattended
 

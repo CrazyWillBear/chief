@@ -11,8 +11,8 @@ from chief_obsidian_memory.judge import turn_header
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
-from chief.adapters.imessage_map import map_row
 from chief.hooks import TurnContext
+from tests.adapters.test_imessage import Harness
 from tests.fakes import FakeProvider, text_turn
 from tests.packages.test_obsidian_memory_ambient import _context, _hook
 
@@ -49,11 +49,15 @@ def test_turn_context_defaults_to_unknown() -> None:
     assert TurnContext("x", [], "owner", "web:main", "web").is_group is None
 
 
-def test_imessage_rows_carry_the_group_flag() -> None:
-    group = map_row("imessage", "+1555", "hi", 0, "chat123", 0, 0, frozenset(), False)
-    direct = map_row("imessage", "+1555", "hi", 0, None, 0, 0, frozenset(), False)
-    assert group is not None and group.is_group is True
-    assert direct is not None and direct.is_group is False
+async def test_imessage_rows_carry_the_group_flag(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    harness.store.add_message("+1555", "to all", group=True)
+    harness.store.add_message("+1555", "to chief")
+    adapter = harness.adapter()
+    await adapter.poll_once()
+    await adapter.drain()
+    flags = {m.text: m.is_group for m in harness.delivered}
+    assert flags == {"to all": True, "to chief": False}
 
 
 def test_other_adapters_messages_default_unknown() -> None:

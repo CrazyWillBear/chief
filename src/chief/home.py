@@ -7,6 +7,7 @@ checkout.
 """
 
 import contextlib
+import hashlib
 import os
 import re
 import shutil
@@ -50,6 +51,18 @@ def chief_home(environ: Mapping[str, str] = os.environ) -> Path:
     return (
         Path(environ.get(HOME_ENV) or f"~/{INSTANCE_DIRNAME}").expanduser().absolute()
     )
+
+
+def instance_id(home: Path) -> str:
+    """Name an instance without saying where it is, to tell two on one machine apart.
+
+    Args:
+        home: The instance directory.
+
+    Returns:
+        A short hash of its real path.
+    """
+    return hashlib.sha256(str(home.resolve()).encode()).hexdigest()[:16]
 
 
 def code_dir() -> Path:

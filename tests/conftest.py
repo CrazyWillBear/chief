@@ -85,14 +85,9 @@ def _isolate_update_marker(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_launcher(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Keep every test off the operator's real ``~/.local/bin/chief``."""
-    monkeypatch.setattr(
-        "chief.install.launcher.DEFAULT_LAUNCHER",
-        tmp_path_factory.mktemp("bin") / "chief",
-    )
+def _run_as_developer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a booted ``amain`` run as whoever runs the tests, not chief's account."""
+    monkeypatch.setenv("CHIEF_DEV", "1")
 
 
 @pytest.fixture(autouse=True)

@@ -157,8 +157,6 @@ def render(
     for line in lines:
         new = new_after is not None and line.id > new_after and not line.mine
         who = "you" if line.mine else labels[line.sender]
-        if line.shared:  # a send from the account chief shares with the owner
-            who = f"{who} or you"
         text = _quote(line.text)
         if withhold and not namer.trusted(line):
             text = WITHHELD

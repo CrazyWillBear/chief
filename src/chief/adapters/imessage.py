@@ -5,18 +5,9 @@ tests drive it with a fake chat.db and send runner. Inbound is a poll loop with
 a persisted rowid cursor advanced at read, each row onto its thread's FIFO
 worker, turns at most once (docs/LIFECYCLE.md).
 
-Two postures, per config ``imessage.mode``. ``self`` (default): chief shares
-the owner's Apple ID, so the owner's texts to it are ``is_from_me = 1`` rows in
-the self-chat, and four mechanisms compensate — the self-chat query scope
-(``imessage_store``) and twin-row dedup (``imessage_dedup``), the BOT_PREFIX
-stamped on replies and filtered on the way back, the out-of-band send guard
-(``imessage_send``).
-``dedicated``: chief holds its own Apple ID in its own user session, the owner
-is an ordinary correspondent, and all four switch off (the guard, in
-``boot/app.py``; see :func:`.imessage_map.map_row` for delivery). The scope is
-turned *off*, never repointed at the owner's handle — that chat is now chief's
-real conversation with them, so scoping it would poll chief's own replies back
-as owner input.
+Chief holds its own Apple ID, so the owner is an ordinary correspondent: their
+texts are inbound rows, chief's replies are its own sends, which the poll never
+reads. It can also poll the owner's store, read-only, for monitors.
 """
 
 import asyncio
@@ -26,24 +17,25 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from chief.adapters.base import OWNER, Adapter, Inject, Message
+from chief.adapters.base import LEAD, OWNER, TURN_SENDERS, Adapter, Inject, Message
 from chief.adapters.imessage_attachments import ImageStash, Labelled
-from chief.adapters.imessage_cards import card_text
 from chief.adapters.imessage_cursor import RowCursor, Store
-from chief.adapters.imessage_dedup import RecentDedup, has_guid
 from chief.adapters.imessage_fifo import HandleTicketed, ThreadFifo, Track
-from chief.adapters.imessage_map import BOT_PREFIX, map_row
 from chief.adapters.imessage_send import (
     SEND_TEXT_SCRIPT,
     RunJxa,
     run_jxa_subprocess,
 )
-from chief.adapters.imessage_store import TAPBACK_ANSWERS, target_guid
+from chief.adapters.imessage_store import (
+    TAPBACK_ANSWERS,
+    has_guid,
+    own_text,
+    sent_at,
+    target_guid,
+)
 from chief.agent.restart_gate import RestartBoundary, TurnTicket
 
 logger = logging.getLogger(__name__)
-
-__all__ = ["BOT_PREFIX", "IMessageAdapter"]
 
 
 class IMessageAdapter(Adapter):
@@ -63,7 +55,6 @@ class IMessageAdapter(Adapter):
         restart: RestartBoundary | None = None,
         resolve_approval: Callable[[Message], bool] | None = None,
         inject: Inject | None = None,
-        dedicated: bool = False,
         owner_db_path: Path | None = None,
         self_handles: tuple[str, ...] = (),
         track: Track | None = None,
@@ -82,8 +73,6 @@ class IMessageAdapter(Adapter):
             resolve_approval: Returns True when a message answers a pending
                 approval card, consuming it.
             inject: Offers a message to its thread's running turn.
-            dedicated: Whether chief has its own Apple ID rather than the
-                owner's.
             owner_db_path: The owner's ``chat.db``, polled read-only so their
                 monitors keep working; None to skip it.
             self_handles: Chief's own handles, to drop its replies seen from the
@@ -94,7 +83,6 @@ class IMessageAdapter(Adapter):
         self._on_message = on_message
         self._owner_handles = frozenset(owner_handles)
         self._self_handles = frozenset(self_handles)
-        self._dedicated = dedicated
         self._stash = stash  # the owner's photos, for a model to see
         self._photo_rows: set[tuple[str, int]] = set()  # owner photo turns queued
         self._poll_seconds = poll_seconds
@@ -106,7 +94,6 @@ class IMessageAdapter(Adapter):
         # Same bypass for texting's interrupt-by-default: an owner text landing
         # mid-turn goes to that turn, its leftover back through the FIFO.
         self._inject = inject
-        self._dedup = RecentDedup()
         self._task: asyncio.Task[None] | None = None
         # The worker stashes a photo turn's photos as it starts: a photo still
         # downloading then holds up only its own thread, never the poll loop.
@@ -154,14 +141,12 @@ class IMessageAdapter(Adapter):
         await self._fifo.stop()
 
     async def send(self, thread_key: str, text: str) -> None:
-        """Send a message to a handle, prefixing replies into the owner's self-chat.
+        """Send a message to a handle.
 
         Args:
             thread_key: Handle to send to.
             text: Message body.
         """
-        if not self._dedicated and thread_key in self._owner_handles:
-            text = BOT_PREFIX + text
         await self._run_jxa(SEND_TEXT_SCRIPT, (thread_key, text))
 
     async def _poll_loop(self) -> None:
@@ -179,15 +164,11 @@ class IMessageAdapter(Adapter):
         """
         # The cursor is persisted at READ, before the turn runs: a crash drops
         # that row rather than answering it twice (at-most-once); graceful
-        # restarts drain instead. Dedicated mode polls with an EMPTY
-        # scope, so the self-chat clause matches nothing and only real inbound
-        # rows qualify.
-        scope = frozenset() if self._dedicated else self._owner_handles
+        # restarts drain instead.
         for store in self._stores:
-            rows = await asyncio.to_thread(store.fetch, scope)
+            rows = await asyncio.to_thread(store.fetch)
             for row in rows:
-                rowid, sender, text, from_me, group_chat, in_self, date = row[:7]
-                guid, kind, target, origin = row[7:]
+                rowid, sender, text, group_chat, date, guid, kind, target, origin = row
                 store.advance(rowid)
                 if not store.mine and sender in self._self_handles:
                     # Chief's own reply, seen from the owner's side as an
@@ -198,54 +179,27 @@ class IMessageAdapter(Adapter):
                     answer = TAPBACK_ANSWERS.get(kind)
                     if not store.mine or answer is None:
                         continue
-                    card = await card_text(store.db_path, target_guid(target))
-                    reaction = map_row(
-                        self.name,
-                        sender,
-                        answer,
-                        from_me,
-                        group_chat,
-                        in_self,
-                        date,
-                        self._owner_handles,
-                        self._dedicated,
-                    )
-                    if card and reaction and self._resolve_approval is not None:
+                    card = await _card_text(store.db_path, target_guid(target))
+                    reaction = self._message(sender, answer, group_chat, date)
+                    if card and self._resolve_approval is not None:
                         self._resolve_approval(replace(reaction, replying_to=card))
                     continue
-                owner = bool(in_self) or sender in self._owner_handles
                 labelled = Labelled(text)
                 if self._stash is not None:
+                    owner = sender in self._owner_handles
                     labelled = await asyncio.to_thread(
                         self._stash.label, store.db_path, rowid, text, owner
                     )
-                message = map_row(
-                    self.name,
-                    sender,
-                    labelled.text,
-                    from_me,
-                    group_chat,
-                    in_self,
-                    date,
-                    self._owner_handles,
-                    self._dedicated,
-                )
-                if message is None:
-                    continue
+                if not labelled.text:
+                    continue  # attachment-only row: attributedBody held no text
                 if guid and await self._read_before(store, guid):
                     continue
-                if not self._dedicated and self._dedup.is_duplicate(
-                    (
-                        message.thread_key,
-                        message.sender,
-                        message.text,
-                        labelled.fingerprint,
-                    ),
-                    message.at,
-                ):
-                    continue  # twin rows are a self-DM artefact only
-                message = replace(message, store=str(store.db_path), rowid=rowid)
-                if origin and (card := await card_text(store.db_path, origin)):
+                message = replace(
+                    self._message(sender, labelled.text, group_chat, date),
+                    store=str(store.db_path),
+                    rowid=rowid,
+                )
+                if origin and (card := await _card_text(store.db_path, origin)):
                     message = replace(message, replying_to=card)
                 photo = labelled.owner_photos and message.sender == OWNER
                 if photo:
@@ -263,11 +217,32 @@ class IMessageAdapter(Adapter):
                     continue  # taken by the thread's running turn
                 self._fifo.put(message)
 
+    def _message(
+        self, sender: str, text: str, group_chat: str | None, date: int
+    ) -> Message:
+        """Build the message a row delivers."""
+        # An SMS alphanumeric sender ID can spell "owner"; it must never be read so.
+        raw = f"handle:{sender}" if sender in (*TURN_SENDERS, LEAD) else sender
+        # A group threads on its chat, not on whoever spoke, and keeps the raw
+        # sender even for an owner handle: "owner" would take the dispatcher's
+        # owner path, replying to a group thread_key the one-to-one send path
+        # cannot address — and would let anyone in the group present as the
+        # owner (docs/SECURITY.md).
+        is_group = group_chat is not None
+        return Message(
+            channel=self.name,
+            sender=OWNER if sender in self._owner_handles and not is_group else raw,
+            thread_key=raw if group_chat is None else group_chat,
+            text=text,
+            at=sent_at(date),  # when it was sent, not polled: a backlog is old news
+            is_group=is_group,
+        )
+
     async def _read_before(self, store: Store, guid: str) -> bool:
         """Say whether the other store's poll already read this message."""
         # A group chat both accounts are in holds every message once per store,
-        # under different rowids but one guid — which the text key cannot tell
-        # apart from two people typing "ok". Whichever copy is read first wins;
+        # under different rowids but one guid (matching on text would also drop
+        # a second person typing "ok"). Whichever copy is read first wins;
         # saved positions outlive a restart, so the check does too.
         for other in self._stores:
             if other is store:
@@ -294,3 +269,12 @@ class IMessageAdapter(Adapter):
     async def drain(self) -> None:
         """Block until every per-thread queue is empty (test seam)."""
         await self._fifo.drain()
+
+
+async def _card_text(db_path: Path, guid: str) -> str | None:
+    """Read the message chief sent that a row reacts or replies to, if it did."""
+    try:
+        return await asyncio.to_thread(own_text, db_path, guid)
+    except sqlite3.Error:
+        logger.exception("imessage: card lookup in %s failed", db_path)
+        return None

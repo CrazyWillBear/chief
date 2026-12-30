@@ -1,31 +1,29 @@
-cd "$REPO_DIR"
-CMD="${1:-help}"
+#!/usr/bin/env bash
+# What each `chief` command runs. The command itself (command.sh, in /usr/local/bin)
+# belongs to root and starts this as chief, so a new one arrives with an update.
+# `uninstall` alone runs as the owner, for their sudo.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+UV_BIN="${UV_BIN:-$(command -v uv)}" || { echo "uv not found" >&2; exit 1; }
+
+CMD="${1:-}"
 case "$CMD" in
   run)
+    # The Mac's service names a log. Opened here, as chief: its folder is chief's.
+    [ -z "${CHIEF_LOG:-}" ] || exec >>"$CHIEF_LOG" 2>&1
     exec "$UV_BIN" run --frozen python -m chief.entrypoint
     ;;
-  start|stop|status|update|check-updates|release|wizard|uninstall|compact|account|squad|session)
+  cli)
     shift
-    exec "$UV_BIN" run --frozen python -m chief.install "$CMD" "$@"
+    exec "$UV_BIN" run --frozen python -m chief.cli "$@"
     ;;
-  help|-h|--help)
-    cat <<'USAGE'
-chief — personal AI agent
-  chief run        run the daemon in the foreground
-  chief start      start the daemon (autostart service)
-  chief stop       stop the daemon
-  chief status     service + web UI state
-  chief update     switch to the newest release (reverts if it fails to boot)
-  chief check-updates  is a newer core release out? (no changes)
-  chief release <major|minor|patch>  cut a release (upstream repo only)
-  chief wizard     re-run the first-run wizard (password / key / budget cap)
-  chief account    give chief its own system user (interactive only)
-  chief compact <thread> [focus]  force-compact a thread's history now (via the
-                          daemon), optionally steering what the note keeps
-  chief squad ...  manage squads, as /squad in chat (e.g. squad list --json)
-  chief session ...  manage web sessions, as /session in chat (list, new, delete)
-  chief uninstall  remove service + launcher (--purge-data removes data too)
-USAGE
+  uninstall)
+    # Your own environment for chief's code: chief's is inside its home.
+    [ -O . ] || export UV_PROJECT_ENVIRONMENT="${XDG_CACHE_HOME:-$HOME/.cache}/chief/venv"
+    exec "$UV_BIN" run --frozen python -m chief.install "$@"
+    ;;
+  status|update|check-updates|release|wizard|compact|squad|session)
+    exec "$UV_BIN" run --frozen python -m chief.install "$@"
     ;;
   *)
     echo "unknown command: $CMD (try: chief help)" >&2

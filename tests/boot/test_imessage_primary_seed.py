@@ -26,7 +26,6 @@ async def test_boot_seeds_the_owners_imessage_primary_thread(
         imessage_owner_handles=(OWNER,),
         imessage_db_path=store.path,
         imessage_poll_seconds=0.05,
-        imessage_mode="dedicated",
     )
     app, streams = await boot(config, FakeProvider([]))
     try:

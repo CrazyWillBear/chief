@@ -161,7 +161,6 @@ async def test_an_imessage_leader_answers_a_members_card(
         imessage_owner_handles=(OWNER,),
         imessage_db_path=store.path,
         imessage_poll_seconds=0.05,
-        imessage_mode="dedicated",
     )
     app, streams = await boot(config, carding())
     try:

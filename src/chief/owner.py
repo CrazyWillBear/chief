@@ -31,7 +31,7 @@ def deletable(thread: str) -> bool:
 
 
 def primary_target(config: Config) -> tuple[str, str]:
-    """Pick the owner's primary channel: the iMessage self-chat, else the web UI.
+    """Pick the owner's primary channel: their iMessage thread, else the web UI.
 
     Args:
         config: Settings naming whether iMessage is on and the owner's handles.
