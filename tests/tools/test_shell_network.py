@@ -8,7 +8,9 @@ from chief.tools.shell.network import (
     CORE_NETWORK_COMMANDS,
     NetworkRules,
     command_parts,
+    is_quiet_builtin,
     part_key,
+    rule_key,
 )
 
 
@@ -203,3 +205,91 @@ def test_command_parts_reads_plain_redirects_and_comments() -> None:
     assert command_parts("git push 2>&1  # publish") == [
         ["git", "push", "2", ">&", "1"]
     ]
+
+
+@pytest.mark.parametrize(
+    ("command", "key"),
+    [
+        ("uv run pytest", "uv run pytest"),
+        ("uv run --frozen pytest -k x", "uv run pytest"),
+        ("uv run --locked -- pytest", "uv run pytest"),
+        ("uv run --no-dev --all-extras pytest", "uv run pytest"),
+        ("uv run --project backend pytest", "uv run --project backend pytest"),
+        ("uv run --project=backend pytest", "uv run --project=backend pytest"),
+        ("uv run --directory 'my dir' pytest", "uv run --directory 'my dir' pytest"),
+        ("uv run -p 3.13 pytest", "uv run -p 3.13 pytest"),
+        ("uv run --extra dev --group t pytest", "uv run --extra dev --group t pytest"),
+        ("uv run python -m http.server", "uv run python -m http.server"),
+        ("uv run python x.py", "uv run python x.py"),
+        ("uv run pip install x", "uv run pip install"),
+        ("uvx ruff check", "uvx ruff check"),
+        ("npx eslint .", "npx eslint"),
+        ("npm exec -- eslint", "npm exec eslint"),
+        ("npm run test", "npm run test"),
+        ("npm install x", "npm install"),
+        ("python -m http.server 8000", "python -m http.server"),
+        ("python x.py --flag", "python x.py"),
+        ("python ./scripts/x.py", "python ./scripts/x.py"),
+        ("python3.13 y.py", "python3.13 y.py"),
+        ("bash script.sh", "bash script.sh"),
+        ("node app.js", "node app.js"),
+        ("git push origin main", "git push"),
+        ("curl https://x", "curl"),
+        ("echo x > /dev/tcp/h/80", "echo x"),
+        # Options that change what runs, a value the shell would expand, or a
+        # wrapper: no "always" offered.
+        ("uv run --with evil pytest", None),
+        ("uv run --env-file .env pytest", None),
+        ("uv run --from x pytest", None),
+        ("uv run --package x pytest", None),
+        ("uv run --project $X pytest", None),
+        ("uv run -m http.server", None),
+        ("uv run sh -c 'curl x'", None),
+        ("uv run", None),
+        ("uv run --project backend", None),
+        ("uv run --frozen", None),
+        ("npx -y eslint", None),
+        ("npx -p evil eslint", None),
+        ("uvx -q ruff check", None),
+        ("python -B x.py", None),
+        ("npx --package=evil eslint", None),
+        ("npx -c 'curl x'", None),
+        ("npm run", None),
+        ("npm run --silent test", None),
+        ("python -m", None),
+        ("python -c 'import os'", None),
+        ("python -X dev x.py", None),
+        ("python -", None),
+        ("python", None),
+        ("python3.13 -c 'x'", None),
+        ("bash -c 'x'", None),
+        ("sh -c 'x'", None),
+        ("zsh -c x", None),
+        ("node -e 'x'", None),
+        ("ruby -e x", None),
+        ("perl -e x", None),
+        ("timeout 5 uv run pytest", None),
+        ("nice -n 5 curl x", None),
+        ("env X=1 pytest", None),
+    ],
+)
+def test_rule_key(command: str, key: str | None) -> None:
+    parts = command_parts(command)
+    assert parts is not None
+    assert rule_key(parts[-1]) == key
+
+
+@pytest.mark.parametrize(
+    ("command", "quiet"),
+    [
+        ("cd x", True),
+        ("echo x", True),
+        ("echo x > /dev/tcp/h/80", False),
+        ("cd x < y", False),
+        ("curl x", False),
+    ],
+)
+def test_is_quiet_builtin(command: str, quiet: bool) -> None:
+    parts = command_parts(command)
+    assert parts is not None
+    assert is_quiet_builtin(parts[0]) is quiet

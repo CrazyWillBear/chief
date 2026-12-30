@@ -16,6 +16,7 @@ from chief.approvals import (
     MemoryLedger,
     Settled,
 )
+from chief.gate_policy import GatePolicy
 from chief.persistence.db import make_session_factory
 from chief.persistence.open_cards import OpenCardStore
 
@@ -216,7 +217,7 @@ async def test_approvals_command_lists_every_open_card_with_its_age() -> None:
     from chief.approvals_command import approvals_command
 
     broker = ApprovalBroker()
-    command = approvals_command(broker)
+    command = approvals_command(broker, GatePolicy())
     owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
     assert await command("", owner) == "no approvals waiting"
     card = await broker.park("web:my-portfolio", lambda n: f"Run trade #{n}?\nx", send)
@@ -260,8 +261,23 @@ async def test_approvals_command_says_where_a_card_shown_elsewhere_is_answered()
     card = await broker.park("web:a", lambda n: "Run it?", send)
     card.shown_in = "web:lead"
     owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
-    out = await approvals_command(broker)("", owner)
+    out = await approvals_command(broker, GatePolicy())("", owner)
     assert "#1 web:a (answer in web:lead) · 0m · Run it?" in out
+
+
+async def test_approvals_lists_saved_shell_rules_and_marks_the_broad_ones() -> None:
+    from chief.adapters.base import Message
+    from chief.approvals_command import approvals_command
+
+    policy = GatePolicy(
+        approved={"shell: uv run", "shell: uv run pytest tests", "web_search"}
+    )
+    owner = Message(channel="web", sender="owner", thread_key="web:main", text="")
+    out = await approvals_command(ApprovalBroker(), policy)("", owner)
+    assert "shell: uv run pytest tests" in out
+    assert "shell: uv run — broad: covers every `uv run` command" in out
+    assert "web_search" not in out, "only shell rules are listed"
+    assert "gate.approved in config.yaml" in out, "it says how to remove one"
 
 
 async def holding(card: Card) -> None:

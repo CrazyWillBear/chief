@@ -11,7 +11,12 @@ from chief.config import AlwaysScope
 from chief.gate_rules import CoreRules
 from chief.provider.base import ToolCall
 from chief.recipients import recipients_of
-from chief.tools.shell.network import command_parts, part_key
+from chief.tools.shell.network import (
+    command_parts,
+    is_quiet_builtin,
+    part_key,
+    rule_key,
+)
 
 # The rule a card carries when this chat's "ask" rule raised it: once only, no "always".
 ASK_HERE = "here:ask"
@@ -135,6 +140,30 @@ def shell_rule_matches(rule: str, command: str) -> bool:
     return False
 
 
+def _shell_parts(command: str) -> list[tuple[str | None, str]] | None:
+    """Each part that needs a rule, as (its rule or None, its legacy rule).
+
+    Args:
+        command: The command line.
+
+    Returns:
+        The parts; None for a command that can't be read or has no program.
+    """
+    parts = command_parts(command)
+    if not parts:
+        return None
+    return [
+        (_named(words), f"{SHELL_PREFIX}{part_key(words)}")
+        for words in parts
+        if not is_quiet_builtin(words)
+    ]
+
+
+def _named(words: list[str]) -> str | None:
+    key = rule_key(words)
+    return None if key is None else f"{SHELL_PREFIX}{key}"
+
+
 @dataclass
 class GatePolicy:
     """The code-enforced lists and core rules; anything they don't settle asks.
@@ -235,28 +264,38 @@ class GatePolicy:
             command: The command line.
 
         Returns:
-            The rules without repeats; None for a command that can't be read.
+            The rules without repeats; [] when a part can't be named, so no
+            "always" is offered; None for a command that can't be read.
         """
-        parts = command_parts(command)
-        if not parts:
+        parts = _shell_parts(command)
+        if parts is None:
             return None
-        return list(
-            dict.fromkeys(f"{SHELL_PREFIX}{part_key(words)}" for words in parts)
-        )
+        named = [rule for rule, _ in parts if rule is not None]
+        if len(named) < len(parts):
+            return []
+        return list(dict.fromkeys(named))
 
     def shell_allowed(self, command: str, here: frozenset[str] = frozenset()) -> bool:
         """Say whether saved rules give a command the network.
+
+        A part is covered by its rule, or by the rule it saved before runners were
+        named, which still counts. A command with no part to check is not allowed.
 
         Args:
             command: The command line.
             here: The chat's own "allow" rules, which count as saved here.
 
         Returns:
-            True when every part has its rule, saved or from this chat.
+            True when every part is covered, saved or from this chat.
         """
-        rules = self.shell_rules(command)
-        return rules is not None and all(
-            rule in self.approved or rule in here for rule in rules
+        parts = _shell_parts(command) or []
+        return bool(parts) and all(
+            any(
+                rule in self.approved or rule in here
+                for rule in (named, legacy)
+                if rule
+            )
+            for named, legacy in parts
         )
 
     def allow_always(self, rule: str) -> None:
