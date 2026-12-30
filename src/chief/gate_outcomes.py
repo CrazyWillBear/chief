@@ -5,7 +5,7 @@ remember which one it was. These texts reach the model only as the result of an
 ``approval_result`` call (``approval_tools``), never as a user message.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from chief.approval_answers import Approval
 from chief.gate_text import call_text
@@ -20,28 +20,35 @@ class Outcome:
         verdict: One of approved, denied, expired, restarted, unsaved, withdrawn,
             scope changed.
         text: What the model is told.
+        sent_at: When the approved call began to send the owner a text, in epoch
+            seconds; None if it sent none.
     """
 
     verdict: str
     text: str
+    sent_at: float | None = None
 
 
 def _outcome(verdict: str, card_id: int, call: ToolCall, detail: str) -> Outcome:
     return Outcome(verdict, f"{verdict} #{card_id}: {call_text(call)} {detail}")
 
 
-def pending_approved(card_id: int, call: ToolCall, result: str) -> Outcome:
+def pending_approved(
+    card_id: int, call: ToolCall, result: str, sent_at: float | None = None
+) -> Outcome:
     """Build the outcome of an approved call.
 
     Args:
         card_id: The card's number.
         call: The call that ran.
         result: What it returned, already screened.
+        sent_at: When it began to send the owner a text, if it sent one.
 
     Returns:
         The outcome.
     """
-    return _outcome("approved", card_id, call, f"returned:\n{result}")
+    outcome = _outcome("approved", card_id, call, f"returned:\n{result}")
+    return replace(outcome, sent_at=sent_at)
 
 
 def pending_denied(card_id: int, call: ToolCall, reason: str) -> Outcome:

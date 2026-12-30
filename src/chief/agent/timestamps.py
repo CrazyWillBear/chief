@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from chief.provider.base import SENDER_KEY, STAMP_KEY
-from chief.provider.images import IMAGES_KEY, INJECTED_KEY
+from chief.provider.images import IMAGES_KEY, INJECTED_KEY, SENT_AT_KEY
 
 # How long a message may wait between arriving and being built into the
 # transcript before its stamp also says when it was read. Within a minute the
@@ -168,7 +168,9 @@ def user_message(
     return stamped(message, at, now if waited else None)
 
 
-def tool_message(call_id: str, result: str) -> dict[str, Any]:
+def tool_message(
+    call_id: str, result: str, sent_at: float | None = None
+) -> dict[str, Any]:
     """Build a tool result with ``result`` raw, stamped with when it landed.
 
     It is built the moment it lands, so that is already now and it has no read
@@ -177,8 +179,17 @@ def tool_message(call_id: str, result: str) -> dict[str, Any]:
     Args:
         call_id: Id of the tool call it answers.
         result: The tool's result text.
+        sent_at: When the call began to send the owner a text, if it sent one;
+            stored under ``SENT_AT_KEY``.
 
     Returns:
         The stamped tool message.
     """
-    return stamped({"role": "tool", "tool_call_id": call_id, "content": result})
+    message: dict[str, Any] = {
+        "role": "tool",
+        "tool_call_id": call_id,
+        "content": result,
+    }
+    if sent_at is not None:
+        message[SENT_AT_KEY] = sent_at
+    return stamped(message)

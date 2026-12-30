@@ -144,7 +144,7 @@ def outcome_pair(card_id: int, outcome: Outcome) -> list[dict[str, Any]]:
     )
     asked = assistant_message(Completion(text="", tool_calls=(call,)))
     asked[SYNTHETIC_KEY] = f"approval #{card_id} → {outcome.verdict}"
-    result = tool_message(call.id, outcome.text)
+    result = tool_message(call.id, outcome.text, outcome.sent_at)
     result[CARD_ID_KEY] = card_id
     return [asked, result]
 

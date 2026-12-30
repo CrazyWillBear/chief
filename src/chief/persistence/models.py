@@ -66,6 +66,12 @@ class SessionRow(_Stamped, Base):
     # Verified: the owner vouches for it, so its messages to others are the lead's
     # (verifying also guards it). None = not verified. Nullable likewise.
     verified: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # How far the owner has read: messages newer than this are unread. None counts as
+    # read (a chat from before the mark existed; start_read_marks sets it at boot).
+    # Nullable for the same reason.
+    read_to: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
 
 
 class MessageRow(_Stamped, Base):

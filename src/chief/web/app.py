@@ -33,7 +33,7 @@ from chief.web.oauth_routes import build_oauth_routes
 from chief.web.policy_routes import build_policy_routes, readable_override
 from chief.web.send_route import build_send_routes
 from chief.web.status_routes import build_status_routes
-from chief.web.view import render_transcript, tool_call_response
+from chief.web.view import has_news, render_transcript, tool_call_response
 
 _WRONG_PASSWORD = '<p class="err" role="alert">Wrong password. Try again.</p>'
 
@@ -116,11 +116,13 @@ def build_web_app(
         rows = await manager.list_sessions()
         errors = {str(r["thread"]): r.pop("error") for r in rows}
         now = await statuses.listing(errors)
+        unseen = await store.unseen()
         for row in rows:
             row["status"], row["reason"] = now[str(row["thread"])]
             # ponytail: one stream_policy query per row; fine at LAN single-owner
             # scale (a handful of threads). Fold into list_sessions if it grows.
             thread, channel = str(row["thread"]), str(row["channel"])
+            row["unread"] = has_news(unseen.get(thread, []))
             override = await readable_override(store, thread, channel, channel_defaults)
             row["send_guard"] = guard_audience(
                 channel, thread, override, channel_defaults, owner_handles
@@ -250,7 +252,7 @@ def build_web_app(
                     Route("/history", history),
                     Route("/history/tool", history_tool),
                     Route("/commands", commands),
-                    *build_live_routes(hub, approvals, busy),
+                    *build_live_routes(hub, approvals, busy, store),
                     *build_policy_routes(store, channel_defaults, adapter.name),
                     *build_status_routes(monitors, shell_problem),
                     *squad_routes,
