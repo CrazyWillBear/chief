@@ -44,11 +44,22 @@ def _format(n: int) -> str:
     return f"{n // 1000}k" if n and n % 1000 == 0 else f"{n:,}"
 
 
-def _clamp_note(asked: int | None, safe: int) -> str:
-    """Say so when the window caps the asked limit at 80%; otherwise nothing."""
-    if asked is None or asked <= safe:
+def _explain(asked: int | None, limit: Limit) -> str:
+    """Say why the asked number is not the one used; nothing when it is."""
+    if asked is None:
         return ""
-    return f" {_format(asked)} is above 80% of the window, so {_format(safe)} is used."
+    note = ""
+    if asked < limit.floor:
+        note = (
+            f" {_format(asked)} is too small: this chat's instructions, tools and "
+            f"kept messages need at least {_format(limit.floor)}."
+        )
+    if (raised := max(asked, limit.floor)) > limit.safe:
+        note += (
+            f" {_format(raised)} is above 80% of the window, "
+            f"so {_format(limit.safe)} is used."
+        )
+    return note
 
 
 class AutocompactCommand:
@@ -89,7 +100,7 @@ class AutocompactCommand:
         return (
             f"Compacts at {_format(limit.tokens)} tokens, {SOURCES[limit.source]}. "
             f"This chat is at {_format(used)}."
-        ) + _clamp_note(limit.asked, limit.safe)
+        ) + _explain(limit.asked, limit)
 
     async def _chat(self, tokens: int | None, message: Message) -> str:
         """Set this chat's limit, or with None let it follow the default again."""
@@ -154,7 +165,7 @@ class AutocompactCommand:
     async def _confirm(
         self, message: Message, lead: str, new_default: int | None = None
     ) -> str:
-        """Confirm a change, adding the note when the window caps the limit it names.
+        """Confirm a change, adding why the number it names is not the one used.
 
         ``new_default`` is set when the reply is about the default. The note then
         names the default, since this chat's own limit may hide it.
@@ -169,7 +180,7 @@ class AutocompactCommand:
             asked = new_default
         else:  # cleared: the built-in default applies, unless a ratio decides
             asked = limit.asked if limit.source == "default" else None
-        return lead + _clamp_note(asked, limit.safe)
+        return lead + _explain(asked, limit)
 
     async def _usage(self, message: Message) -> tuple[int, Limit] | None:
         session = await self._manager.get_or_create(message.thread_key, message.channel)

@@ -135,6 +135,36 @@ async def test_zero_is_refused_naming_the_smallest_that_works(
     assert not (home / "config.yaml").exists()
 
 
+@pytest.mark.parametrize(
+    ("window", "ending"),
+    [
+        (10_000_000, "need at least {floor}."),
+        # A floor above the cap: the cap still decides, so both are said.
+        (
+            5000,
+            "need at least {floor}. {floor} is above 80% of the window, so 4k is used.",
+        ),
+    ],
+)
+async def test_a_default_too_small_for_this_chat_is_raised_and_says_why(
+    store: MessageStore, home: Path, window: int, ending: str
+) -> None:
+    await store.ensure_session("web:a", "web")
+    await store.append("web:a", chat(200))
+    manager = manager_for(store, home, window=window)
+    manager.set_default_autocompact(1000)
+    session = await manager.get_or_create("web:a", "web")
+    measured = await session.usage()
+    assert measured is not None
+    why = (
+        " 1k is too small: this chat's instructions, tools and kept messages "
+        + ending.format(floor=f"{measured[1].floor // 1000}k")
+    )
+
+    assert (await say(manager, "")).endswith(why)
+    assert await say(manager, "default") == "This chat now follows the default." + why
+
+
 async def test_bare_autocompact_shows_the_limit_its_source_and_the_amount_used(
     store: MessageStore, home: Path
 ) -> None:
