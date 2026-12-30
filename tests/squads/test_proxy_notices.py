@@ -92,11 +92,17 @@ async def test_a_proxied_session_that_stops_is_reported_to_its_proxy(
     assert sent.text.startswith(f"Session {PLAIN} stopped")
 
 
-async def test_a_leader_that_stops_while_its_members_work_is_not_finished(
+@pytest.mark.parametrize(
+    ("failed", "told"),
+    [(False, None), (True, "error; members still working")],
+)
+async def test_a_leader_stopping_while_its_members_work_is_told_only_if_it_errored(
     store: MessageStore,
     squad_store: SquadStore,
     manager: SessionManager,
     monkeypatch: pytest.MonkeyPatch,
+    failed: bool,
+    told: str | None,
 ) -> None:
     await store.ensure_session(PROXY, "web")
     await squad_store.set_proxy(LEAD, PROXY)
@@ -116,10 +122,13 @@ async def test_a_leader_that_stops_while_its_members_work_is_not_finished(
         lambda _: [],
         everything_idle,
     )
-    await notices.stopped(LEAD, "I gave A the job", False)
-    [sent] = outbox.sent
-    assert (sent.sender, sent.to) == (f"{LEAD} (members still working)", PROXY)
-    assert f"Session {LEAD} stopped: members still working." in sent.text
+    await notices.stopped(LEAD, "I gave A the job", failed)
+    if told is None:
+        assert outbox.sent == []  # settled() reports the finish once they are done
+    else:
+        [sent] = outbox.sent
+        assert (sent.sender, sent.to) == (f"{LEAD} ({told})", PROXY)
+        assert f"Session {LEAD} stopped: {told}." in sent.text
 
 
 @pytest.mark.parametrize("waits_on", ["subagents", "held card"])
@@ -152,8 +161,7 @@ async def test_a_leader_is_not_finished_while_a_member_waits_on_subagents_or_a_c
         everything_idle,
     )
     await notices.stopped(LEAD, "I gave A the job", False)
-    [sent] = outbox.sent
-    assert (sent.sender, sent.to) == (f"{LEAD} (members still working)", PROXY)
+    assert outbox.sent == []
 
 
 async def test_once_the_proxy_is_off_a_stop_is_not_reported(
@@ -291,15 +299,13 @@ async def test_an_asker_of_a_leader_stopped_mid_work_is_told_once_it_finishes(
         cast(Callable[[Sequence[str]], Awaitable[bool]], idle),
     )
     await notices.stopped(LEAD, "I gave A the job", False)
-    assert outbox.announced == []
-    [held] = outbox.sent
-    assert f"Session {LEAD} stopped: members still working." in held.text
+    assert outbox.announced == [] and outbox.sent == []
     working.clear()
     await notices.stopped(A, "done", False)
     await notices.settled(A)
     await notices.settled(A)
     assert [to for *_, to in outbox.announced] == [[ASKER]]
-    [_, finished] = outbox.sent
+    [finished] = outbox.sent
     assert (finished.sender, finished.to) == (LEAD, PROXY)
     assert f"Session {LEAD} stopped: finished." in finished.text
 
@@ -339,6 +345,5 @@ async def test_two_members_stopping_together_tell_the_proxy_finished_once(
     await notices.stopped(LEAD, "I gave A and B the job", False)
     working.clear()
     await asyncio.gather(notices.settled(A), notices.settled(B))
-    [_, finished] = outbox.sent
+    [finished] = outbox.sent
     assert f"Session {LEAD} stopped: finished." in finished.text
-    assert len(outbox.sent) == 2

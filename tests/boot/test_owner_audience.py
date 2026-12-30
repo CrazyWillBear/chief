@@ -19,9 +19,12 @@ from chief.adapters.base import Message
 from chief.boot.app import App, build_app
 from chief.entrypoint import report_restart
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
+from chief.provider.images import NOTICE_KEY
 from chief.restart.notice import RestartNotice, write_restart_notice
+from chief.web.view import render_transcript
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
+from tests.squads.test_held_calls import eventually
 
 STRANGER = "+15559990000"
 OWNER_HANDLE = "+15550000001"
@@ -270,6 +273,48 @@ async def test_a_reply_on_the_owners_web_thread_is_sent(
         )
         assert web.sent == [("web:main", "morning")]
         assert web.deltas
+
+
+async def test_restart_notice_is_kept_in_the_web_thread(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # Live only, the notice vanished on a page reload: it is recorded in the thread.
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _device, web):
+        write_restart_notice(tmp_path, RestartNotice("web", "web:main"))
+        await report_restart(app, tmp_path)
+        rows = render_transcript(await app.store.load("web:main"))
+        assert [row["text"] for row in rows if row["role"] == "chief"] == [
+            "✅ restart success — back up"
+        ]
+        assert web.sent == [("web:main", "✅ restart success — back up")]
+
+
+async def test_restart_notice_is_live_at_once_and_kept_after_the_resume(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # A resumed turn can run for long, and chief can stop meanwhile: the owner is
+    # told at once, and only the record waits for the reply it must follow.
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _device, web):
+        ticks = app.hub.listen()
+        app.dispatcher.hold(["web:main"])
+        write_restart_notice(tmp_path, RestartNotice("web", "web:main"))
+        reporting = asyncio.create_task(report_restart(app, tmp_path))
+
+        async def told() -> bool:
+            return bool(web.sent)
+
+        await eventually(told)
+        assert not reporting.done()
+        assert await app.store.load("web:main") == []
+
+        app.dispatcher.release("web:main")
+        await reporting
+        [recorded] = await app.store.load("web:main")
+        assert recorded["content"] == "✅ restart success — back up"
+        assert recorded[NOTICE_KEY] is True
+        assert web.sent == [("web:main", "✅ restart success — back up")]
+        # Open pages re-read the history on this.
+        await next_frame(ticks, "tick", "web:main")
 
 
 async def test_restart_notice_for_a_stranger_thread_goes_to_the_owner_instead(

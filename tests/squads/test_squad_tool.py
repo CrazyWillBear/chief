@@ -20,6 +20,7 @@ from chief.peers.envelope import CHIEF
 from chief.provider.base import Completion, Usage
 from chief.socket_client import send_once
 from chief.squads.service import SquadService
+from chief.squads.tool_spec import SQUAD_SPEC
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks, owner, running
 from tests.squads.test_squad_daemon import (
@@ -173,7 +174,10 @@ async def test_a_session_in_a_squad_cannot_create_another(
     async with squad_of_two(tmp_path, sock_path, provider) as app:
         before = await threads(app)
         await wake(app, caller, "MORE-GO")
-        refused = "error: this session is already in squad site"
+        refused = (
+            "error: this session is already in squad site; "
+            "for the task board, use the squad_task tool"
+        )
         assert await results(app, caller) == [refused, refused]
         assert await state(app) == {"site": ("web:lead", ["web:a"])}
         assert await threads(app) == before
@@ -293,6 +297,38 @@ async def test_add_and_remove_need_a_session_and_change_nothing(
         assert added == "error: add needs a session"
         assert removed == "error: remove needs a session"
         assert await state(app) == {"site": ("web:lead", ["web:a"])}
+
+
+async def test_task_actions_and_arguments_point_to_the_task_tool(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route(
+        "LEAD-TASKS",
+        [
+            tool_turn("squad", {"action": "list", "name": "site"}),
+            tool_turn("squad", {"action": "update", "name": "site", "id": 1}),
+            tool_turn(
+                "squad",
+                {"action": "add", "name": "site", "session": "web:a", "assignees": []},
+            ),
+            text_turn("done"),
+        ],
+    )
+    async with squad_of_two(tmp_path, sock_path, provider) as app:
+        await app.dispatcher.handle(owner("web", "web:lead", "LEAD-TASKS"))
+        listed, updated, assigned = await results(app, "web:lead")
+        assert await state(app) == {"site": ("web:lead", ["web:a"])}
+    assert listed.startswith("error: unknown action 'list'")
+    assert updated.startswith("error: unknown action 'update'")
+    assert "squad_task" in listed and "squad_task" in updated
+    assert assigned == (
+        "error: squad takes no assignees; for the task board, use the squad_task tool"
+    )
+
+
+def test_the_squad_schema_offers_no_task_arguments() -> None:
+    assert "task_args" not in SQUAD_SPEC.parameters["properties"]
 
 
 async def test_a_terminal_session_cannot_create_a_squad(
