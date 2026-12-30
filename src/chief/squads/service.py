@@ -11,12 +11,15 @@ from chief.agent.manager import SessionManager
 from chief.card_surface import Tell
 from chief.hooks.pretool import SessionMadeHook
 from chief.peers.envelope import CHIEF, PeerMessage, new_id
-from chief.persistence.session_files import SESSION_INSTRUCTIONS_MAX_CHARS
+from chief.persistence.session_files import (
+    SESSION_INSTRUCTIONS_MAX_CHARS,
+    read_instructions,
+)
 from chief.persistence.squads import Squad, SquadStore
 from chief.policy import Audience
 from chief.squads.changes import ChangeLock
 from chief.squads.creation import SquadCreation
-from chief.squads.instructions import save_instructions
+from chief.squads.instructions import save_instructions, squad_instructions_file
 from chief.squads.outcomes import Deletion, LeaderChange
 from chief.squads.roster import (
     check_free,
@@ -181,16 +184,17 @@ class SquadService(SquadCreation):
             await self._store.set_members_talk(found.id, talk)
         return find(await self._store.all(), found.name)
 
-    async def set_instructions(self, squad: str, text: str) -> None:
+    async def set_instructions(self, squad: str, text: str, before: str) -> None:
         """Save a squad's Instructions.md, which its leader and members read each turn.
 
         Args:
             squad: The squad's name.
             text: The new instructions; blank clears them.
+            before: The file's text as last read, which the new text replaces.
 
         Raises:
-            SquadError: If the text is over the cap, or the squad's folder is a
-                symlink or cannot be written.
+            SquadError: If the text is over the cap, the file no longer reads as
+                ``before``, or the squad's folder is a symlink or cannot be written.
         """
         text = text.strip()
         if len(text) > SESSION_INSTRUCTIONS_MAX_CHARS:
@@ -200,6 +204,12 @@ class SquadService(SquadCreation):
             )
         async with self.holding() as squads:
             found = find(squads, squad)
+            now, _ = read_instructions(squad_instructions_file(found.key))
+            if now != before.strip():
+                raise SquadError(
+                    f"{found.name}'s instructions changed since you opened them, so "
+                    "nothing was saved; copy your text, then reload the page"
+                )
             try:
                 save_instructions(found.key, text)
             except OSError as error:

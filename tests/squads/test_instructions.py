@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import httpx
+
 from chief.adapters.base import SYSTEM, Message
 from chief.agent.prompt import INSTRUCTIONS_PATH, SQUAD_INSTRUCTIONS_INTRO
 from chief.boot.app import App
@@ -48,6 +50,15 @@ async def speak(app: App, thread: str, marker: str) -> None:
     """Send a turn to a thread, as the web does, and wait for it to finish."""
     await app.dispatcher.handle(Message("web", SYSTEM, thread, marker))
     await wakes_done(app)
+
+
+async def save(
+    client: httpx.AsyncClient, text: str, before: str = "", squad: str = "squad-1"
+) -> httpx.Response:
+    """Save as the page does: the new text, and the text it last read."""
+    return await client.post(
+        "/squads/instructions", json={"squad": squad, "text": text, "before": before}
+    )
 
 
 def squad_section(text: str) -> str:
@@ -253,10 +264,7 @@ async def test_the_page_saves_the_instructions_and_shows_them_back(
         await made_squad(client)
         path = squad_instructions_file(await squad_key(app))
 
-        saved = await client.post(
-            "/squads/instructions",
-            json={"squad": "squad-1", "text": "  Ship Fridays.  "},
-        )
+        saved = await save(client, "  Ship Fridays.  ")
 
         assert saved.status_code == 200
         assert path.read_text() == "Ship Fridays.\n"
@@ -273,20 +281,55 @@ async def test_a_refused_save_changes_nothing_and_says_why(
         await made_squad(client)
         path = write_text(squad_instructions_file(await squad_key(app)), "Keep.")
 
-        over = await client.post(
-            "/squads/instructions", json={"squad": "squad-1", "text": too_long}
-        )
-        unknown = await client.post(
-            "/squads/instructions", json={"squad": "nobody", "text": "New."}
-        )
+        over = await save(client, too_long, "Keep.")
+        unknown = await save(client, "New.", "Keep.", squad="nobody")
         # No text at all must not be read as a blank that clears the file.
-        unsaid = await client.post("/squads/instructions", json={"squad": "squad-1"})
+        unsaid = await client.post(
+            "/squads/instructions", json={"squad": "squad-1", "before": "Keep."}
+        )
 
         assert over.status_code == 409
         assert str(SESSION_INSTRUCTIONS_MAX_CHARS) in over.text
         assert unknown.status_code == 409
         assert unsaid.status_code == 409
         assert path.read_text() == "Keep."
+
+
+async def test_a_save_over_a_file_changed_since_it_was_read_is_refused(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        path = write_text(squad_instructions_file(await squad_key(app)), "Theirs.")
+
+        stale = await save(client, "Mine.", "Old.")
+        # A page that does not say what it read may not have read it at all.
+        unsaid = await client.post(
+            "/squads/instructions", json={"squad": "squad-1", "text": "Mine."}
+        )
+
+        assert stale.status_code == 409
+        assert "changed" in stale.text
+        assert unsaid.status_code == 409
+        assert path.read_text() == "Theirs."
+
+
+async def test_a_save_replaces_a_file_over_the_cap_or_unreadable_as_the_page_read_it(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # Hand-written with Windows line ends, which the page must send back as they are.
+    long = b"x\r\n" * SESSION_INSTRUCTIONS_MAX_CHARS
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        path = write_text(squad_instructions_file(await squad_key(app)), "")
+        for data in (long, b"\xff not utf-8"):
+            path.write_bytes(data)
+            read = (await page_of(client))["instructions"]
+
+            saved = await save(client, "Short.", read)
+
+            assert saved.status_code == 200
+            assert path.read_text() == "Short.\n"
 
 
 async def test_a_symlinked_squad_file_is_a_problem_that_a_save_replaces(
@@ -300,9 +343,7 @@ async def test_a_symlinked_squad_file_is_a_problem_that_a_save_replaces(
         path.symlink_to(elsewhere)
 
         page = await page_of(client)
-        saved = await client.post(
-            "/squads/instructions", json={"squad": "squad-1", "text": "New."}
-        )
+        saved = await save(client, "New.")
 
         assert page["instructions"] == ""
         assert page["instructions_problem"]
@@ -323,9 +364,7 @@ async def test_a_symlinked_squad_folder_refuses_a_save(
         folder.symlink_to(elsewhere.parent, target_is_directory=True)
 
         page = await page_of(client)
-        saved = await client.post(
-            "/squads/instructions", json={"squad": "squad-1", "text": "New."}
-        )
+        saved = await save(client, "New.")
 
         assert page["instructions_problem"]
         assert saved.status_code == 409

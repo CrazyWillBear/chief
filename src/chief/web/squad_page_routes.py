@@ -161,10 +161,11 @@ def build_squad_page_routes(
         await squads.set_members_talk(text_of(body, "squad"), talk)
 
     async def instructions(body: Body) -> None:
-        text = body.get("text")
-        if not isinstance(text, str):  # never guess: a missing text would clear it
-            raise SquadError("say the instructions as text")
-        await squads.set_instructions(text_of(body, "squad"), text)
+        text, before = body.get("text"), body.get("before")
+        # Never guess: a missing one would clear the file, or overwrite it unseen.
+        if not isinstance(text, str) or not isinstance(before, str):
+            raise SquadError("give the instructions, and those they replace, as text")
+        await squads.set_instructions(text_of(body, "squad"), text, before)
 
     async def limit(body: Body) -> str:
         value = text_of(body, "limit") or "off"

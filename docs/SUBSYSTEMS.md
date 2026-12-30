@@ -61,7 +61,7 @@ file-length cap):
 | `POST /squads/members-talk` | `{squad, talk}`: turn [members talk](#members-talk) on or off; `talk` must be true or false |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
-| `POST /squads/instructions` | `{squad, text}`: save the squad's Instructions.md; an empty `text` empties it; 409 with the reason when refused (over 8000 chars, a symlinked folder) |
+| `POST /squads/instructions` | `{squad, text, before}`: save the squad's Instructions.md; an empty `text` empties it; `before` is the text the page last read; 409 with the reason when refused (the file no longer reads as `before`, over 8000 chars, a symlinked folder) |
 | `POST /squads/stop`, `POST /squads/resume` | `{squad}`: stop the squad's turns, or resume them |
 | `GET /proxy` | `?thread=`: `{proxy, choices}`, who speaks to the owner for a chat and who may; no choices when it can't have a proxy |
 | `POST /proxy` | `{thread, proxy}`: set the chat's proxy, empty for none; 409 with the reason when refused |
@@ -1222,7 +1222,7 @@ too long to post. Each squad session's `<squad>` section names it. It is named b
 squad's `key`, so a rename leaves it alone, and it stays when the squad is deleted. A
 squad session writes there with no card and no judge ([SECURITY.md](./SECURITY.md)).
 
-**The squad's Instructions.md**, `squads/<folder>/Instructions.md` (`squads/instructions.py`), sits beside the shared folder rather than in it, so members can't write it through the shared folder. The leader and members get it on every turn as `<squad_instructions>`, after the global `<instructions>` and before the session's own, cut at 8000 chars with a marker. The owner saves it from the Settings tab (a refused save keeps the typed text and says why). An agent's file-tool write to it is an owner-only card, and the shell can't write it. Deleting the squad deletes it, and the boot sweep removes the folder of any squad that is gone. A symlinked file or folder is never read or written through.
+**The squad's Instructions.md**, `squads/<folder>/Instructions.md` (`squads/instructions.py`), sits beside the shared folder rather than in it, so members can't write it through the shared folder. The leader and members get it on every turn as `<squad_instructions>`, after the global `<instructions>` and before the session's own, cut at 8000 chars with a marker. The owner saves it from the Settings tab (a refused save keeps the typed text and says why; one is refused when the file changed since the box was loaded). An agent's file-tool write to it is an owner-only card, and the shell can't write it. Deleting the squad deletes it, and the boot sweep removes the folder of any squad that is gone. A symlinked file or folder is never read or written through.
 
 ### Members talk
 

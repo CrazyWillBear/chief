@@ -3,6 +3,7 @@ first, then tasks, then tabs. Chromium against a real daemon; only the LLM is
 stubbed. Opt-in: marked ``browser`` like the other squad tests.
 """
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Literal
@@ -505,7 +506,6 @@ async def test_settings_save_the_instructions_and_a_refusal_keeps_the_typed_text
     save = page.locator("#sp-instructions-form button")
 
     async def save_and_repaint() -> None:
-        # A save resets the box; the page's refetch after it puts the saved text back.
         async with page.expect_response("**/squads/instructions"):
             async with page.expect_response(lambda r: "/squads/page" in r.url):
                 await save.click()
@@ -527,3 +527,76 @@ async def test_settings_save_the_instructions_and_a_refusal_keeps_the_typed_text
         str(SESSION_INSTRUCTIONS_MAX_CHARS)
     )
     await expect(box).to_have_value(too_long)
+
+
+async def test_a_save_is_refused_when_the_file_changed_while_the_owner_typed(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _crew_with_tasks(app)
+    [crew] = await _squads(app).all()
+    path = squad_instructions_file(crew.key)
+    path.parent.mkdir(parents=True)
+    # Windows line ends, which a textarea's value would not give back.
+    path.write_bytes(b"First.\r\nSecond.\r\n")
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    await page.get_by_role("tab", name="Settings").click()
+    box = page.locator("#sp-instructions")
+    await expect(box).to_have_value("First.\nSecond.")
+
+    await box.fill("Mine.")
+    path.write_text("Theirs.\n")
+    await page.evaluate("refreshPage()")  # a live refresh must not hide the change
+    await page.locator("#sp-instructions-form button").click()
+
+    await expect(page.locator("#toast")).to_contain_text("changed since")
+    await expect(box).to_have_value("Mine.")
+    assert path.read_text() == "Theirs.\n"
+
+    # Back to the text it was loaded with, the box holds no draft: it follows the file.
+    await box.fill("First.\nSecond.")
+    await page.evaluate("refreshPage()")
+    await expect(box).to_have_value("Theirs.")
+
+
+async def test_a_late_or_failed_read_does_not_undo_a_save_of_the_instructions(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _crew_with_tasks(app)
+    page = await signed_in(browser, base_url)
+    await _open_crew(page)
+    await page.get_by_role("tab", name="Settings").click()
+    box = page.locator("#sp-instructions")
+    save = page.locator("#sp-instructions-form button")
+    await expect(save).to_be_enabled()
+    fetched, release = asyncio.Event(), asyncio.Event()
+
+    async def hold_one_then_fail(route: Route) -> None:
+        if fetched.is_set():
+            await route.abort()
+            return
+        answer = await route.fetch()  # from before the save
+        fetched.set()
+        await release.wait()
+        await route.fulfill(response=answer)
+
+    await page.route("**/squads/page?*", hold_one_then_fail)
+    await page.evaluate("void (window.read = refreshPage())")
+    await fetched.wait()
+    await box.fill("Ship on Fridays.")
+    async with page.expect_response("**/squads/instructions"):
+        await save.click()
+    await expect(box).to_have_value("Ship on Fridays.")
+    release.set()
+    await page.evaluate("window.read")
+    await expect(box).to_have_value("Ship on Fridays.")
+
+    # The saved text is what the next save says it replaces.
+    await box.fill("Ship on Mondays.")
+    async with page.expect_response("**/squads/instructions") as saved:
+        await save.click()
+    assert (await saved.value).status == 200
+    [crew] = await _squads(app).all()
+    assert squad_instructions_file(crew.key).read_text() == "Ship on Mondays.\n"
