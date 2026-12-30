@@ -1,5 +1,6 @@
 """auto-tool-approval: mode commands, the judge's input, and its rulings."""
 
+import asyncio
 import importlib.util
 import json
 import logging
@@ -905,6 +906,20 @@ async def test_a_squad_that_cannot_be_read_starts_the_new_chat_off(
     registry, _ = wire(tmp_path, [], squads=SquadFacts(broken))
     await command(registry, "auto-mode", "on", "web:z")
     await made(registry, "web:new", "web:maker")
+    assert modes_at(tmp_path).pin("web:new") is False
+
+
+async def test_a_squad_lookup_that_never_returns_leaves_the_new_chat_off(
+    tmp_path: Path,
+) -> None:
+    async def hangs(thread: str) -> SquadSeat | None:
+        await asyncio.Event().wait()
+        return None
+
+    registry, _ = wire(tmp_path, [], squads=SquadFacts(hangs))
+    await command(registry, "auto-mode", "on", "web:z")
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(made(registry, "web:new", "web:maker"), 0.05)
     assert modes_at(tmp_path).pin("web:new") is False
 
 

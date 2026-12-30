@@ -378,6 +378,12 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
         # A new chat copies what its maker's setting gives now: a squad's current
         # setting, else the maker's own pin. With neither, it follows the global.
         # A squad that cannot be read starts the new chat off, not on the global.
+        # Off first, so a lookup that hangs or a crash leaves the chat off. A chat
+        # that cannot be written is pended off until a later boot.
+        try:
+            modes.set_chat(new_thread, False)
+        except OSError:
+            modes.pend(new_thread, False)
         choice: bool | None
         try:
             seat = await seat_of(maker_thread)
@@ -389,10 +395,7 @@ def register(context: HookContext, hooks: PackageHookRegistrar) -> None:
                 choice = modes.pin(maker_thread)
             else:
                 choice = modes.on(maker_thread, seat)
-        # Off first, so a crash between the two writes leaves the chat off. A chat
-        # that cannot be written is pended off, or on if its maker is pinned on.
         try:
-            modes.set_chat(new_thread, False)
             modes.set_chat(new_thread, choice)
         except OSError:
             modes.pend(new_thread, bool(choice))
