@@ -259,3 +259,19 @@ async def test_opening_a_chat_marks_it_read_only_once_its_history_shows(
         answer.set()
     await expect(page.locator("#log")).to_contain_text("the answer")
     await expect(_row(page, "alpha")).not_to_have_class(UNREAD)
+
+
+async def test_a_chat_whose_history_failed_is_read_only_after_a_later_load(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    page = await _alpha_open(app, browser, base_url)
+    await page.route("**/history?*", lambda route: route.fulfill(status=500))
+    await page.evaluate("connect('web:alpha')")
+    await expect(page.locator("#toast")).to_contain_text("load this chat")
+    assert await _read_by_leaving(page) == []
+
+    await page.unroute("**/history?*")
+    await _row(page, "alpha").locator(".open").click()
+    await page.wait_for_function("held === null")
+    assert await _read_by_leaving(page) == ["web:alpha"]

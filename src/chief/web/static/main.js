@@ -6,9 +6,10 @@ const state = {current: null, sessions: [], squads: [], models: [], finished: []
 const unread = new Set();
 /* the chat the owner is looking at: open, in a visible tab, with no squad page over it */
 const onScreen = (tk) => !!tk && tk === state.current && !state.page && !document.hidden;
-/* the page has shown all the server has sent: its stream is open, no frame waits for
-   history, and the last one is recent */
-const isCurrent = () => es?.readyState === EventSource.OPEN && !held && !isStale();
+/* the page has shown all the server has sent: its stream is open, its history loaded,
+   no frame waits for history, and the last one is recent */
+const isCurrent = () =>
+  es?.readyState === EventSource.OPEN && loaded && !held && !isStale();
 /* the owner has seen the chat: the server keeps the mark, and every tab hears of it */
 function seen(tk){
   unread.delete(tk); renderBuffers();

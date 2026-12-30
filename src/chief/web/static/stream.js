@@ -4,6 +4,7 @@
    every (re)connect, and after each turn, so a frame lost on the way costs
    nothing. While history loads, frames wait in `held`. */
 let es = null, lastFrame = 0, held = null, resyncSeq = 0, retry = null;
+let loaded = false;    /* whether the last history load worked */
 let live = null, liveThink = null, pinned = true;
 let finals = [];       /* rows made by final frames since the last resync */
 const ephemeral = {};  /* thread -> [{after, role, text, node}] never stored */
@@ -105,6 +106,7 @@ async function resync(tk, repaint){
   const seq = ++resyncSeq; held ||= [];
   const rows = await getJSON("/history?thread=" + encodeURIComponent(tk));
   if (seq !== resyncSeq) return;
+  loaded = !!rows;
   const frames = held, shown = ownerRows().length; held = null;
   if (rows){
     keepUnstored(tk, rows);
@@ -126,7 +128,7 @@ function connect(tk){
   if (es) es.close();
   clearTimeout(retry); lastFrame = Date.now(); resyncSeq++;
   const draft = !!sessionOf(tk)?.draft;  /* nothing stored, but other chats move */
-  held = draft ? null : [];
+  held = draft ? null : []; loaded = draft;
   const src = es = new EventSource(
     "/events" + (draft ? "" : "?thread=" + encodeURIComponent(tk)));
   src.onopen = () => {
