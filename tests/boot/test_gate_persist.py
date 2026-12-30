@@ -6,6 +6,7 @@ import pytest
 
 from chief.boot.wiring import build_gate
 from chief.config import load_config
+from chief.gate_cards import RuleNotSaved
 from chief.gate_store import APPROVED_NAME
 
 CONFIG = """\
@@ -34,7 +35,7 @@ def test_allow_always_adds_the_rule_to_config_yaml(
     assert not (load_config(path).db_path.parent / APPROVED_NAME).exists()
 
 
-def test_a_config_that_cannot_be_written_keeps_the_rule_in_memory(
+def test_a_config_that_cannot_be_written_applies_no_rule(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -42,8 +43,9 @@ def test_a_config_that_cannot_be_written_keeps_the_rule_in_memory(
     config = load_config(path)
     path.write_text("gate: {}\ngate: {}\n")
     gate = build_gate(config, config_path=path)
-    gate.allow_always("send_email")
-    assert "send_email" in gate.policy.approved
+    with pytest.raises(RuleNotSaved):
+        gate.allow_always("send_email")
+    assert "send_email" not in gate.policy.approved
     assert "could not save" in caplog.text
     assert path.read_text() == "gate: {}\ngate: {}\n"
 

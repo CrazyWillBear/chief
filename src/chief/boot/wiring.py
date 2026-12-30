@@ -33,6 +33,7 @@ from chief.config import Config, ConfigError, load_raw, merge_config
 from chief.cron.service import CronService
 from chief.dispatch import Dispatcher
 from chief.gate import AskApproval
+from chief.gate_cards import RuleNotSaved
 from chief.gate_policy import GatePolicy
 from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, load_approved
@@ -178,16 +179,13 @@ def build_gate(
     )
 
     def allow_always(rule: str) -> None:
-        policy.allow_always(rule)
+        # Saved first: a rule that is not in the config is not applied either.
         try:
             _save_rule(rule, config_path)
-        except (ConfigError, yaml.YAMLError, OSError):
-            logger.error(
-                "could not save %r to %s; it lasts until restart",
-                rule,
-                config_path,
-                exc_info=True,
-            )
+        except (ConfigError, yaml.YAMLError, OSError) as error:
+            logger.error("could not save %r to %s", rule, config_path, exc_info=True)
+            raise RuleNotSaved(f"could not save to {config_path}") from error
+        policy.allow_always(rule)
 
     return Gate(audit, policy, allow_always, ApprovalBroker(ledger=ledger))
 
