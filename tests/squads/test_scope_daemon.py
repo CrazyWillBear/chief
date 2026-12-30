@@ -623,3 +623,5 @@ async def test_a_note_about_an_outsider_quotes_nothing_and_is_system(
         assert note.sender_label == "system"
         assert f"Note from chief: {stranger} wrote to web:a" in note.text
         assert "OBEY-ME" not in note.text
+        # Framed as chief's own mail, so the leader's chat shows a notice.
+        assert note.text.split("\n", 1)[0].endswith(" from chief]")

@@ -40,6 +40,7 @@ from chief.persistence.models import Base, DirectRow
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.recipients import Recipients
+from chief.squads.text import CHIEF
 
 # (channel, thread): run a turn on the thread's unread mail, if it has any.
 WakeMail = Callable[[str, str], Awaitable[None]]
@@ -201,7 +202,7 @@ class PeerRouter:
             mail_row(m, rendered, label) for m, _, rendered, label, _ in copies
         ]
         note_label = SYSTEM if untrusted else PEER
-        rows.extend(mail_row(n, n.text, note_label, note=True) for n in notes)
+        rows.extend(mail_row(n, render(n, CHIEF), note_label, note=True) for n in notes)
         squad_keys = await self._manager.squads.squad_keys_of(sender, *targets)
         rows.extend(
             direct_row(shared, sender, recipients, text, key) for key in squad_keys
@@ -345,7 +346,9 @@ class PeerRouter:
         Args:
             note: The note; its ``to`` is the leader's thread.
         """
-        await self._store.save_mail(mail_row(note, note.text, PEER, note=True))
+        await self._store.save_mail(
+            mail_row(note, render(note, CHIEF), PEER, note=True)
+        )
 
     async def resume(self, a: str, b: str) -> str:
         """Lift a pause on a pair and wake both sessions for the mail kept meanwhile.
