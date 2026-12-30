@@ -755,6 +755,12 @@ belongs to its squad, so it outlives both and goes with the squad. The label is
 only as trustworthy as the database, which is read-only to the shell (see the
 shell's walls below).
 
+**The direct log keeps what a clear or delete removes.** A send that touches a squad
+also writes its `squad_direct_log` rows, for the owner's Direct messages tab: the
+message text and every recipient's name, `bcc` included. Clearing or deleting a session
+does not remove them. They go only when their squad is deleted (`squad_key`), so
+anyone who can read the database can read the blind copies until then.
+
 **Subagent tool calls are gated.** They go through `GatedTools` like any session's
 (NEVER/APPROVED lists, cards, audit with a `subagent` field), never announced —
 approving the spawn can't stand in for authorizing every call of a long detached
