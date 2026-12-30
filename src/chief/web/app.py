@@ -45,6 +45,7 @@ def build_web_app(
     handle: HandleMessage,
     inject: Inject,
     send_now: SendNow,
+    routable: Callable[[str], bool],
     monitors: MonitorService,
     store: MessageStore,
     palette: Callable[[], list[str]],
@@ -69,6 +70,8 @@ def build_web_app(
             (``Dispatcher.try_inject``).
         send_now: Moves a queued message into the running turn
             (``Dispatcher.send_now``).
+        routable: Says whether a channel has an adapter to send on
+            (``Dispatcher.routable``).
         monitors: Source of the sidebar monitor list.
         store: Backs the session list and per-thread transcript history.
         palette: Yields the current ``/command`` names for input completion.
@@ -221,7 +224,13 @@ def build_web_app(
             *auth.guard(
                 [
                     *build_send_routes(
-                        store, adapter.name, handle, inject, send_now, typing_refusal
+                        store,
+                        adapter.name,
+                        handle,
+                        inject,
+                        send_now,
+                        routable,
+                        typing_refusal,
                     ),
                     Route("/sessions", sessions),
                     Route("/delete", delete, methods=["POST"]),

@@ -293,9 +293,10 @@ async def test_an_outcome_turns_pre_turn_block_follows_the_tool_result(
     stored = await store.load("cli:t")
     assert not any("<hook" in str(m.get("content")) for m in stored)
     assert [m["role"] for m in stored] == ["assistant", "tool", "assistant"]
-    # On the Anthropic wire: one user turn, the tool_result first, then the hook.
+    # On the Anthropic wire: a user line opens it (the outcome is the first turn
+    # after a clear), then one user turn: the tool_result first, then the hook.
     turns = to_anthropic_request("m", sent, [], max_tokens=10)["messages"]
-    assert [turn["role"] for turn in turns] == ["assistant", "user"]
+    assert [turn["role"] for turn in turns] == ["user", "assistant", "user"]
     blocks = turns[-1]["content"]
     assert [block["type"] for block in blocks] == ["tool_result", "text"]
     assert blocks[0]["tool_use_id"] == "approval_1_x"
