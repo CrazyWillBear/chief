@@ -217,7 +217,12 @@ async def _build_agent_core(
             post_tool=post_tool,
             scope=scope,
             outright=outright,
-            wipe_rule=session_wipe_rule(manager, fresh_schedule),
+            wipe_rule=session_wipe_rule(
+                manager,
+                fresh_schedule,
+                tool_sets,
+                lambda: [spec.name for spec in registry.specs()],
+            ),
             lead_rule=judged_lead,
         )
         # A subagent's thread_key is its parent's, so it inherits the globs.

@@ -382,8 +382,9 @@ block and hidden MCP globs (`limits_of`, `set_limits`): a maker whose file canno
 holds a bad limit, or a limits copy that cannot be saved, makes no session (the new folder is removed; an existing chat is
 never written into). A maker with other people in its chat makes only chats with other
 people, and its tool list, even the default, is written into the new chat's `set`.
-A `session` delete of a chat that has `ask` rules or owner-held tools, which a chat
-its maker makes again would lack, is carded (`agent/wipe_card.py`); a clear is not. Any delete withdraws the chat's open approval cards without a message
+A `session` delete of a chat that has `ask` rules or owner-held tools, or a tool list,
+that a chat its maker makes again would lack is carded (`agent/wipe_card.py`): the two
+chats' offers are compared through the configured lists. A clear is not. Any delete withdraws the chat's open approval cards without a message
 and saves nothing from them (`approvals.drop`); an answer already in flight can still
 save its rule.
 `OfferScope` (`tools/registry.py`)

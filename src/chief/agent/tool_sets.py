@@ -105,8 +105,7 @@ class ToolSets:
 
     def _listed(self, thread_key: str, name: str, *, other_people: bool) -> bool:
         """Whether a session's lists and ``on`` offer a tool, whatever is off."""
-        block = self._files.tools(thread_key)
-        if block is LOCKED_TOOLS:
+        if self._files.tools(thread_key) is LOCKED_TOOLS:
             return False
         names = self.chosen(thread_key, other_people=other_people)
         if names is None:
@@ -114,10 +113,38 @@ class ToolSets:
         profiles = self._profiles(names)
         if profiles is None:
             return False
-        on = block.get("on") if isinstance(block, dict) else None
-        if isinstance(on, list) and name in on:
-            return True
-        return _admitted(name, profiles)
+        return name in self._on(thread_key) or _admitted(name, profiles)
+
+    def _on(self, thread_key: str) -> list[str]:
+        """The tool names a session's ``on`` adds to its lists."""
+        on = (self._files.tools(thread_key) or {}).get("on")
+        return list(on) if isinstance(on, list) else []
+
+    def offers_more(
+        self, source: str, target: str, tool_names: list[str], *, other_people: bool
+    ) -> bool:
+        """Tell whether ``source``'s settings offer a tool ``target``'s lists leave out.
+
+        A tool only switched off in ``target`` does not count.
+
+        Args:
+            source: The session whose settings a new chat would copy.
+            target: The session to compare it with.
+            tool_names: Every registered tool's name.
+            other_people: Whether ``target``'s chat reaches anyone but the owner.
+        """
+        # Patterns and `on` names stand for tools no server registers now but may later.
+        patterns = [
+            pattern
+            for profile in self._lists.values()
+            for pattern in (*profile.allow, *profile.deny)
+        ]
+        return any(
+            self.admits(source, name, other_people=other_people)
+            and not always_offered(name, other_people=other_people)
+            and not self._listed(target, name, other_people=other_people)
+            for name in ("*", *tool_names, *patterns, *self._on(source))
+        )
 
     def steerable(self, names: list[str]) -> list[str]:
         """Say in words what a choice of lists would let a chat's people steer."""

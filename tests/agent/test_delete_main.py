@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from chief.agent.squad_link import DeleteRefusedError
+from chief.agent.tool_sets import ToolSets
 from chief.agent.wipe_card import WIPE_RULE, session_wipe_rule
 from chief.gate import WipeCard
 from chief.owner import deletable
@@ -65,7 +66,7 @@ async def test_a_delete_of_main_is_never_carded_but_a_clear_still_is(
 ) -> None:
     await _main(store, guarded=False)
     _, manager = make_registry(store)
-    rule = session_wipe_rule(manager, no_fresh_schedules)
+    rule = session_wipe_rule(manager, no_fresh_schedules, ToolSets(manager.files), list)
     assert await rule(call("delete", thread_key=MAIN), CTX) is None
     assert await rule(call("clear", thread_key=MAIN), CTX) == WipeCard(WIPE_RULE)
 
