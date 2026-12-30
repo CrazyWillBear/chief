@@ -110,6 +110,7 @@ function addTool(callId, name){
       const r = await fetchCall(tk, callId);
       if (r?.status === "ok") d.querySelector(".hint").textContent = callHint(r.args);
     };
+    d.dataset.callId = callId;
     d.ontoggle = () => {
       if (!d.open){ openCalls.delete(callId); return; }
       openCalls.add(callId); loadCall(tk, callId, body);
@@ -119,6 +120,17 @@ function addTool(callId, name){
   g.lastChild.appendChild(d); setLabel(g, groupLabel(g.tools));
   if (g.open) d.showHint?.(); else if (g.key && openGroups.has(g.key)) g.open = true;
   follow();
+}
+
+/* a text the owner got takes its tool step's place: the step goes, and so does its
+   group when that was the only step in it */
+function dropTool(callId){
+  const d = log.querySelector(`.step[data-call-id="${CSS.escape(callId)}"]`);
+  if (!d) return;
+  const list = d.parentElement, g = list.parentElement;
+  g.tools.splice([...list.children].indexOf(d), 1);
+  d.remove();
+  if (list.children.length) setLabel(g, groupLabel(g.tools)); else g.remove();
 }
 
 async function fetchCall(tk, callId){

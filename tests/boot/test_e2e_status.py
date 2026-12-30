@@ -4,6 +4,7 @@ and the words that say it. Through Chromium against a real daemon. Opt-in: marke
 """
 
 import asyncio
+from datetime import datetime, timedelta
 
 import pytest
 from playwright.async_api import APIResponse, Browser, Locator, Page, Route, expect
@@ -36,6 +37,9 @@ STATUSES = {
 }
 
 
+_FAKE_NOW = datetime(2030, 1, 1, 9, 0)
+
+
 def _icon(page: Page, title: str) -> Locator:
     return _row(page, title).locator(".icon")
 
@@ -44,6 +48,12 @@ async def _scripted(page: Page) -> None:
     """Leave the page's statuses to ``_say``: no later list says the real ones."""
     await _settled(page)
     await page.route("**/sessions", lambda route: route.fulfill(status=500))
+
+
+async def _frozen_clock(page: Page) -> None:
+    """Fake timers that move only with ``run_for``: real time must not count too."""
+    await page.clock.install(time=_FAKE_NOW)
+    await page.clock.pause_at(_FAKE_NOW + timedelta(seconds=1))
 
 
 async def _say(page: Page, thread: str, status: str, reason: str = "") -> None:
@@ -303,7 +313,7 @@ async def test_a_short_turn_does_not_flash_working(
     await _seed(app, "web:alpha")
     page = await signed_in(browser, base_url)
     await _settled(page)
-    await page.clock.install()
+    await _frozen_clock(page)
     icon = _icon(page, "alpha")
     session = await app.cleanup._manager.get_or_create("web:alpha", "web")
 
@@ -331,7 +341,7 @@ async def test_a_deleted_chat_does_not_start_working_later(
     _, base_url = live
     page = await signed_in(browser, base_url)
     await _scripted(page)
-    await page.clock.install()
+    await _frozen_clock(page)
     await _say(page, "web:gone", "working")
     await page.evaluate("forgetChat('web:gone')")
     await page.clock.run_for(2000)
