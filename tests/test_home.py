@@ -5,10 +5,12 @@ import re
 import stat
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from chief.classifier_defs import ClassifierRegistry
 from chief.home import chief_home, code_dir, enter_home, seed_instance
 from chief.pkg import cli as pkg_cli
 from chief.subagents import AgentRegistry
@@ -186,6 +188,47 @@ def test_a_pinned_copy_of_a_file_shipped_without_a_model_is_no_edit(
 
     assert seed_instance(code, home, packages=("p",), kept=kept) == []
     assert kept == []
+
+
+@pytest.mark.parametrize("source", ["core-classifiers", "packages/p/classifiers"])
+def test_an_unedited_copy_keeps_the_model_the_new_version_no_longer_names(
+    tmp_path: Path, source: str
+) -> None:
+    code, home = tmp_path / "code", tmp_path / "home"
+    code.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=code, check=True)
+    pinned, unpinned = "---\nname: j\nmodel: nano\n---\n", "---\nname: j\n---\n"
+    _commit(code, f"{source}/j.md", f"{pinned}older\n")
+    _commit(code, f"{source}/j.md", f"{unpinned}current\n---\nmore\n")
+    copy = home / "classifiers/j.md"
+    _write(copy, f"{pinned}older\n")
+    kept: list[tuple[str, Path | None]] = []
+
+    assert seed_instance(code, home, ("p",), kept) == ["classifiers/j.md"]
+    assert copy.read_text() == f"{pinned}current\n---\nmore\n"
+    assert seed_instance(code, home, ("p",), kept) == []
+    assert copy.read_text() == f"{pinned}current\n---\nmore\n"
+    assert kept == []
+
+
+def test_the_recommended_gate_model_survives_the_update(tmp_path: Path) -> None:
+    """The old install wrote the owner's choice where core shipped the same line."""
+    path = "packages/obsidian-memory/classifiers/memory-relevance.md"
+    older = [b for b in _versions(path) if b"\nmodel: openai/gpt-4.1-nano\n" in b]
+    if not older:
+        pytest.skip("this checkout's history has no older gate file (shallow?)")
+    for number, blob in enumerate(older):
+        home = tmp_path / f"home{number}"
+        target = home / "classifiers/memory-relevance.md"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(blob)
+
+        seed_instance(code_dir(), home, packages=("obsidian-memory",))
+
+        gate = ClassifierRegistry(home / "classifiers").get("memory-relevance")
+        shipped = ClassifierRegistry((code_dir() / path).parent).get("memory-relevance")
+        assert gate is not None and shipped is not None, number
+        assert gate == replace(shipped, model="openai/gpt-4.1-nano"), number
 
 
 def test_packages_not_listed_or_without_classifiers_seed_nothing(

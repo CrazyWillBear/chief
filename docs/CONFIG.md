@@ -486,7 +486,8 @@ point into the code dir. What chief spawns inherits `CHIEF_HOME` and
 the code dir (`uv run --project "$CHIEF_CODE" python -m chief.…`). Boot seeds
 `skills/`, `classifiers/` and `agents/` from `core-skills/`, `core-classifiers/`
 and `core-agents/`, and each installed bundled package's `classifiers/`: where a
-file is missing, or is still an unedited older version of its source's. A core file
+file is missing, or is still an unedited older version of its source's. A classifier copy
+that names a `model:` keeps that line when the new version names none. A core file
 listed in `_RETIRED` in `home.py` (the `swarm` skill, now `squads`) is removed when it
 is still an unedited copy; an edited one is kept, and the owner is told once. Any other
 core file no longer shipped stays. `core-sessions/` is not boot-seeded: it is read when
