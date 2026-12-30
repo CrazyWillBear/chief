@@ -138,26 +138,52 @@ its own Messages history. Delete `~/.chief` and `~chief/.chief.new` once you are
 
 iMessage and a visible browser need a **real desktop session**, and nothing can open
 one for another account from a script. A chief that uses neither runs as a
-system-level service and starts at once, with no login. Otherwise:
+system-level service and starts at once, with no login. Otherwise all of chief runs
+inside its own desktop, and is off until that is open: no texts, no schedules, no web
+page.
 
-- **The first time**, the installer opens Screen Sharing to this same Mac
-  (`vnc://127.0.0.1`) and says what to do there: log in as chief, sign in to
-  Messages with chief's Apple ID, and allow what macOS asks about. Chief starts by
-  itself at that login, and the installer then opens the web UI. Give `/bin/bash`
-  Full Disk Access (iMessage needs it) from **your own** desktop: it counts for every
-  account, and your admin password then never goes into chief's desktop.
-- **Keep chief's desktop off the Mac's own screen.** It is open to whoever sits
-  there. Chief, iMessage and the browser keep working with its desktop in the
-  background, behind yours or the login window: log in to it over Screen Sharing, or
-  switch users once it is open. Lock Screen does nothing on a desktop in the
-  background, and chief behind a locked screen has not been tested.
-- **After a reboot** macOS logs chief in by itself (System Settings' automatic
-  login), and chief starts. Its desktop is then on the Mac's own screen, unlocked:
-  switch to your own account. Its password is in `/etc/kcpassword`, scrambled but not
-  encrypted, which only root can read. macOS refuses when the account's password
-  matches its Apple ID password, so the installer checks and asks again. Only one
-  account can log in by itself: if another one does already, the installer asks before
-  it takes that place, and otherwise you open chief's desktop yourself after a reboot.
+**After a restart**, a power cut or a macOS update:
+
+1. Log in to the Mac as yourself, at the Mac or over VNC. A window to chief's desktop
+   opens by itself if that desktop isn't open.
+2. Choose **Log in as yourself: "chief"**, not "Ask for permission", and click Connect.
+   macOS asks this every time.
+3. Close the window. Chief, iMessage and the browser keep working in the background.
+   Don't log out in it: that ends chief.
+
+**The first time**, the installer opens that window. Type chief's login password there
+and tick "Remember password", so your own keychain keeps it. Then skip the setup
+questions macOS asks a new account, sign in to Messages with chief's Apple ID, and
+allow what macOS asks about. Chief starts, and the installer opens the web UI. Give
+`/bin/bash` Full Disk Access (iMessage needs it) from **your own** desktop: it counts
+for every account, and your admin password then never goes into chief's desktop.
+
+**If no window opens**, connect to the Mac over Screen Sharing from another computer and
+log in as chief, or log in as chief on the Mac's own screen. `chief status` says whether
+its desktop is open.
+
+How the window works (`install/window.py`): Screen Sharing refuses the Mac's own address
+("You cannot control your own screen"), but accepts another port. So two launchd jobs go
+in *your* `~/Library/LaunchAgents`: `com.chief.relay` passes a port on 127.0.0.1 (5901,
+or the next free one) on to Screen Sharing's, and `com.chief.window` opens the window at
+your login. Both run only macOS's own programs, and macOS may tell you that "nc" and "sh"
+can run in the background. If another program has the port, no window opens and a message
+says so. To open the window yourself:
+`launchctl kickstart gui/$(id -u)/com.chief.window`.
+
+#### Automatic login instead
+
+For a Mac nobody logs in to, answer yes when the installer asks whether macOS should log
+chief in by itself. Chief then comes back alone after a restart, and:
+
+- Its desktop is on the Mac's **own screen**, open to whoever sits there. Switch to your
+  own account: chief keeps working behind it. Lock Screen does nothing on a desktop in
+  the background, and chief behind a locked screen has not been tested.
+- Its password is in `/etc/kcpassword`, scrambled but not encrypted, which only root can
+  read. macOS refuses when it matches the account's Apple ID password, so the installer
+  checks and asks again.
+- Only one account can log in by itself. If another one does, the installer says that
+  chief would take its place.
 - **If the disk is encrypted (FileVault)**, somebody has to unlock it first: until
   then nothing on the Mac runs, and Screen Sharing can't reach it.
   - From another computer, `ssh` to the Mac and type your password (macOS 26 or
@@ -167,20 +193,21 @@ system-level service and starts at once, with no login. Otherwise:
   - On the Mac's own screen, pick chief, because macOS opens the desktop of whoever
     unlocks the disk. The installer gives chief the right to
     (`sysadminctl -secureTokenOn`, which asks for your password itself). This way has
-    not been tested. If you unlocked it as yourself, log in as chief over Screen
-    Sharing.
-- **To undo it**, run the installer again and answer no to both questions, or
-  uninstall. Automatic login, its stored password and chief's place on the Screen
-  Sharing list go. Screen Sharing itself stays on, and so does chief's right to unlock
-  the disk while its account exists.
+    not been tested. If you unlocked it as yourself, the window opens as above.
+
+Run the installer again to change the answer: a no ends automatic login and deletes the
+stored password. Answering no to both the browser and iMessage, or uninstalling, also
+removes the two jobs and chief's place on the Screen Sharing list. Screen Sharing itself
+stays on, and so does a right to unlock the disk while chief's account exists.
 
 ### The boot check
 
-A Mac chief that needs its desktop goes quiet without it, and automatic login is
-documented to break silently after an OS update. So the state is reported rather than inferred from chief going quiet. `read_posture()`
-(`install/posture.py`) probes the encryption setting, the automatic-login
-setting and whether a GUI domain exists for the uid, and names the failure
-modes. It surfaces in exactly two places, both required and neither a push
+A Mac chief that needs its desktop goes quiet without it, and an OS update can turn
+automatic login off without a word. So the state is reported rather than inferred from
+chief going quiet. `read_posture()` (`install/posture.py`) probes the encryption
+setting, the automatic-login setting and whether a GUI domain exists for the uid. A
+closed desktop is a problem; missing automatic login is one only if the owner asked for
+it, which the account record keeps (`auto_login=yes`). It surfaces in exactly two places, both required and neither a push
 channel: `chief status`, and the web sidebar (polling `/posture` every 10s,
 red when not `ok`).
 

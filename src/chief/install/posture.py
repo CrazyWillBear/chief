@@ -9,6 +9,7 @@ loop: none of these probes is expensive and there is no state worth holding.
 
 from dataclasses import dataclass
 
+from chief.install.identity import auto_login_wanted, record_path
 from chief.install.session import auto_login_user, disk_encrypted
 from chief.install.units import LAUNCHD_DAEMON, Runner, default_runner
 
@@ -31,12 +32,14 @@ class Posture:
         encryption: ``on``, ``off``, ``unknown`` or ``n/a``.
         auto_login: The account macOS logs in at boot, ``off``, or ``n/a``.
         session: ``present``, ``absent`` or ``n/a``.
+        wants_auto_login: Whether the owner asked macOS to log chief in at boot.
     """
 
     user: str
     encryption: str
     auto_login: str
     session: str
+    wants_auto_login: bool = False
 
     def problems(self) -> tuple[str, ...]:
         """List everything about this posture that will cost chief its session.
@@ -47,13 +50,15 @@ class Posture:
         found = []
         if self.session == ABSENT:
             found.append(
-                f"{self.user} is not logged in to its desktop — iMessage and the "
-                "browser need it"
+                f"{self.user}'s desktop isn't open, and chief is off until it is: log "
+                f"in to this Mac as yourself, and log in as {self.user} in the window "
+                "that opens. If none opens, connect to this Mac over Screen Sharing "
+                f"from another computer and log in as {self.user}"
             )
-        if self.auto_login not in (self.user, NOT_APPLICABLE):
+        if self.wants_auto_login and self.auto_login != self.user:
             found.append(
-                f"automatic login is not set to {self.user} — a reboot leaves "
-                "chief with no session"
+                f"macOS no longer logs {self.user} in by itself, as you asked it to "
+                "(an update can turn that off) — run the installer again to set it"
             )
         return tuple(found)
 
@@ -90,4 +95,5 @@ def read_posture(
         encryption=UNKNOWN if encrypted is None else (ON if encrypted else OFF),
         auto_login=auto_login_user(runner) or OFF,
         session=PRESENT if session.returncode == 0 else ABSENT,
+        wants_auto_login=auto_login_wanted(record_path(platform)),
     )

@@ -6,8 +6,8 @@
    the /squad command refuses. */
 
 const POST_STEP = 50;  /* posts per read; "Show older posts" adds this many */
-const spForm = {post: el("sp-post-form"), repo: el("sp-repo-form"),
-  limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
+const spForm = {post: el("sp-post-form"), talk: el("sp-talk-form"),
+  repo: el("sp-repo-form"), limit: el("sp-limit-form"), proxy: el("sp-proxy-form")};
 let pageView = null;     /* the open squad as the server last read it */
 let pageSig = {};        /* section -> the JSON it last painted */
 let pagePosts = POST_STEP;
@@ -37,7 +37,7 @@ function clearPage(){
   for (const box of [el("sp-waiting"), el("sp-cards"), el("sp-finished"), el("sp-paused"),
     el("sp-older"), el("sp-direct-older"), el("sp-direct-empty"), spForm.proxy])
     box.hidden = true;
-  setSettings("", "", "");  /* before the reset, which goes back to these */
+  setSettings("", "", "", true);  /* before the reset, which goes back to these */
   Object.values(spForm).forEach((f) => f.reset());
   lockPage(true);
 }
@@ -48,7 +48,9 @@ function lockPage(locked){
 }
 
 /* the values the settings forms show until the owner types, and go back to on a reset */
-function setSettings(repo, landing, limit){
+function setSettings(repo, landing, limit, talk){
+  el("sp-talk").defaultChecked = talk;
+  el("sp-tab-posts").hidden = !talk;  /* no group chat, so no tab for it */
   el("sp-repo").defaultValue = repo;
   el("sp-landing").defaultValue = landing;
   el("sp-limit").defaultValue = limit;
@@ -126,7 +128,8 @@ function paintPage(view){
     paintPosts(view, numbers);
   showWakes();
   setSettings(view.repo || "", view.landing || "",
-    view.limit == null ? "" : String(view.limit));
+    view.limit == null ? "" : String(view.limit), view.members_talk);
+  showTab(pageTab);
   if (sectionChanged("proxy", [view.leader, view.proxy])) fillPageProxy(view.leader);
   lockPage(false); renderBuffers();  /* the statuses, here and in the sidebar */
 }
@@ -205,11 +208,13 @@ function paintPaused(pairs){
   }));
 }
 
-/* shows one tab's panel and marks its tab. The open tab is kept across a live refresh */
+/* shows one tab's panel and marks its tab. The open tab is kept across a live refresh;
+   where that one is hidden, the next shows in its place */
 function showTab(name){
   pageTab = name;
+  const shown = el("sp-tab-" + name).hidden ? "direct" : name;
   for (const tab of el("sp-tabs").children){
-    const on = tab.dataset.tab === name;
+    const on = tab.dataset.tab === shown;
     tab.setAttribute("aria-selected", on); tab.tabIndex = on ? 0 : -1;
     el("sp-panel-" + tab.dataset.tab).hidden = !on;
   }
@@ -221,7 +226,8 @@ el("sp-tabs").onclick = (e) => {
 };
 /* arrow keys and Home/End move between the tabs, as the ARIA tabs pattern expects */
 el("sp-tabs").onkeydown = (e) => {
-  const tabs = [...el("sp-tabs").children], at = tabs.findIndex((t) => t.dataset.tab === pageTab);
+  const tabs = [...el("sp-tabs").children].filter((t) => !t.hidden);
+  const at = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
   const to = {ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1}[e.key];
   if (to === undefined) return;
   e.preventDefault();
@@ -297,6 +303,13 @@ el("sp-direct-older").onclick = showOlder;
 spForm.post.onsubmit = (e) => {
   e.preventDefault();
   savePage(spForm.post, "/squads/post", {squad: state.page, text: el("sp-post").value});
+};
+/* a switch saves as it is flipped, and a refusal flips it back */
+spForm.talk.onchange = async () => {
+  const box = el("sp-talk"), talk = box.checked, open = pageOpens;
+  const saved = await savePage(spForm.talk, "/squads/members-talk",
+    {squad: state.page, talk});
+  if (!saved && open === pageOpens) box.checked = !talk;
 };
 spForm.repo.onsubmit = (e) => {
   e.preventDefault();

@@ -3,12 +3,20 @@
 from typing import Any
 
 from chief.agent.squad_link import NoSquads
+from chief.dispatch import WEB_CHANNEL
 from chief.monitors.predicate import MATCHABLE_FIELDS, build_predicate, scope_values
 from chief.monitors.service import MonitorService
 from chief.persistence.models import MonitorRow
 from chief.provider.base import ToolSpec
 from chief.tools import Tool, ToolContext, ToolRegistry
-from chief.wake_target import Squads, delete_reply, retarget_reply, unknown_session
+from chief.wake_target import (
+    Squads,
+    closed_row,
+    delete_reply,
+    own_rows,
+    retarget_reply,
+    unknown_session,
+)
 
 _SPEC = ToolSpec(
     name="monitor",
@@ -127,17 +135,23 @@ def register_monitor_tools(
         )
         if isinstance(predicate, str):
             return predicate  # a validation error
+        # Before the lookup, whose answer would show which sessions exist.
+        target = target_session or context.thread_key
+        if problem := await squads().reach_problem(context.thread_key, target):
+            return f"error: {problem}"
+        watched = watch_channel or context.channel
+        # A web chat's events carry what the owner types into any of them.
+        if watched == WEB_CHANNEL and squads().cut_off(context.thread_key):
+            return "error: a member of this squad can't watch web chats"
         resolved = await service.store.resolve_wake_target(
             target_session, context.channel, context.thread_key
         )
         if resolved is None:
             return unknown_session(target_session)
         wake_channel, wake_thread = resolved
-        if problem := await squads().reach_problem(context.thread_key, wake_thread):
-            return f"error: {problem}"
         monitor_id = await service.create(
             description=description,
-            watch_channel=watch_channel or context.channel,
+            watch_channel=watched,
             wake_channel=wake_channel,
             wake_thread=wake_thread,
             predicate=predicate,
@@ -156,8 +170,9 @@ def register_monitor_tools(
             f"-> wakes {row.wake_thread}{suffix}"
         )
 
-    async def _list() -> str:
-        rows = await service.list_monitors(include_disabled=True)
+    async def _list(context: ToolContext | None) -> str:
+        every = await service.list_monitors(include_disabled=True)
+        rows = own_rows(every, context, squads)
         return "\n".join(_describe(r) for r in rows) if rows else "no monitors"
 
     async def monitor(
@@ -189,12 +204,16 @@ def register_monitor_tools(
                 scope_sender,
                 scope_thread,
             )
+        if action in ("retarget", "delete"):
+            rows = await service.list_monitors(include_disabled=True)
+            if closed := closed_row("monitor", rows, monitor_id, context, squads):
+                return closed
         if action == "retarget":
             return await retarget_reply(
                 "monitor", context, monitor_id, target_session, service.retarget, squads
             )
         if action == "list":
-            return await _list()
+            return await _list(context)
         if action == "delete":
             return await delete_reply("monitor", monitor_id, service.delete)
         return f"error: unknown action '{action}'"

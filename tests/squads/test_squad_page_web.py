@@ -452,6 +452,29 @@ async def test_the_owner_sets_and_clears_a_spend_limit(
         assert (await page_of(client))["limit"] is None
 
 
+async def test_the_owner_turns_members_talk_off_and_on(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (_, client, _frames):
+        await made_squad(client)
+        assert (await page_of(client))["members_talk"] is True
+
+        off = {"squad": "squad-1", "talk": False}
+        assert (await client.post("/squads/members-talk", json=off)).status_code == 200
+        assert (await page_of(client))["members_talk"] is False
+        said = {"squad": "squad-1", "text": "hi"}
+        refused = await client.post("/squads/post", json=said)
+        assert refused.status_code == 409 and "members talk is off" in refused.text
+
+        unsaid = await client.post("/squads/members-talk", json={"squad": "squad-1"})
+        assert unsaid.status_code == 409
+        assert (await page_of(client))["members_talk"] is False
+
+        on = {"squad": "squad-1", "talk": True}
+        await client.post("/squads/members-talk", json=on)
+        assert (await page_of(client))["members_talk"] is True
+
+
 async def test_the_owner_stops_and_resumes_a_squad_from_the_page(
     tmp_path: Path, sock_path: Path
 ) -> None:

@@ -49,7 +49,7 @@ file-length cap):
 | `POST /settings/forget` | `{thread, rule, list}`: take a rule out of `list` (`allow` for "Always here" ×, `ask` for an ask rule with args); 200; 400 for any other `list`; 404 for an unknown chat. Counts as the owner typing |
 | `POST /settings/auto` | `{thread, auto}`: the chat's auto mode, true, false, or null for the default; 200/400/404/409. Counts as the owner typing |
 | `GET /squads` | the squads, the model list and the finished sessions: `{models, squads: [{key, name, leader, members, made, stopped, waiting}], finished: [{thread, squad, at, shielded}]}`, `at` in epoch seconds; `key` stays the same through a rename, `stopped` is the stop flag, `waiting` the count of the squad's cards waiting on the owner |
-| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
+| `GET /squads/page` | `?squad=&posts=`: one squad for its [page](#squad-page): name, leader, `stopped`, `members_talk`, repo, landing, limit, `spent`, proxy, members (each `{thread, name, role, status, reason}`, as in `GET /sessions`), tasks, posts, finished sessions; `posts` sets how many posts show, up to 1000. A post is `{id, author, owner, at, text, answering}`: `owner` says the owner wrote it, and `answering` names the sessions it woke whose running turn has read it and that have not posted since |
 | `POST /squads/create` | `{leader, member?}`: a new squad led by `leader`, with `member` seated in it; the reply warns when auto mode does not cover it |
 | `POST /squads/add` | `{squad, session, model?, effort?, temporary?, message?}`: add a session as a member, creating it if new; `message` starts its first turn, and a `temporary` one needs it |
 | `POST /squads/remove` | `{squad, session}`: take a member out; the session stays |
@@ -57,6 +57,7 @@ file-length cap):
 | `POST /squads/delete` | `{squad, sessions?}`: delete the squad; `sessions` also deletes the chats made for it, except guarded ones, which the reply names |
 | `POST /squads/post` | `{squad, text}`: the owner's post to the group chat; it wakes the sessions it names, or the leader when it names none |
 | `POST /squads/tasks` | `{squad, number?, …}`: create a task, or change the task `number`; 409 with the reason when refused |
+| `POST /squads/members-talk` | `{squad, talk}`: turn [members talk](#members-talk) on or off; `talk` must be true or false |
 | `POST /squads/repo` | `{squad, path?, landing?}`: the squad's repo and how-work-lands note; an empty `landing` clears the note |
 | `POST /squads/limit` | `{squad, limit}`: the spending limit in dollars, or `off` |
 | `POST /squads/stop`, `POST /squads/resume` | `{squad}`: stop the squad's turns, or resume them |
@@ -203,7 +204,8 @@ Members (each with the status and reason its sidebar row has; each links to its 
 finished temporary sessions are folded below, read-only); Tasks
 (columns by status, Waiting shown once there are tasks, Cancelled only when one exists;
 a task opens to its result and notes, newest last, and its form adds a note);
-Group chat (posts, the owner's post form, older posts 50 at a time); Settings (repo,
+Group chat (posts, the owner's post form, older posts 50 at a time; no tab while members
+talk is off); Settings (the [members talk](#members-talk) switch, repo,
 how-work-lands note, spending limit, and the leader's proxy). The sidebar shows a
 "Stopped" tag on the squad.
 
@@ -1176,6 +1178,41 @@ group chat and what is unread; deleting the squad deletes the posts.
 too long to post. Each squad session's `<squad>` section names it. It is named by the
 squad's `key`, so a rename leaves it alone, and it stays when the squad is deleted. A
 squad session writes there with no card and no judge ([SECURITY.md](./SECURITY.md)).
+
+### Members talk
+
+A squad's members talk to each other unless the owner turns it off, on the squad page
+(`SquadRow.members_talk`; NULL means on). `Squad.members_isolated` says it is off.
+`SquadView.isolated` covers such a squad's leader and members, `SquadView.cut_off` its
+members alone. With it off:
+
+- A cut-off member messages only its leader, or a session outside the squad that wrote
+  first; every other name gets one refusal, whether or not such a session exists
+  (`message_problem`, `peers/router.py`). The approval gate lets such a send through to
+  that refusal, so no card shows which names exist. The `session` tool refuses it the
+  same way, `create` included, and leaves its siblings out of `list`; `squad
+  action=members` lists only it and the leader.
+- It lists, moves and deletes only the schedules and monitors that wake itself, and
+  can't watch web chats. Its subagents, which run `session`, `schedule` and `monitor`
+  without saying who asks, are offered none of them.
+- Nobody in the squad has a group chat: `group_chat` is not offered, `Board` refuses
+  every post, the owner's too, and the page has no tab for it.
+- A cut-off member sees only its own tasks, and on a shared one no other assignee, their
+  notes or their result (`task_rules.seen_by`). Its `<squad>` section names no other
+  member and no shared folder, its writes there are judged, and a copy sent to it names
+  no other recipient.
+- The leader's section tells it to pass nothing from one member to another. That is a
+  rule, not a lock ([SECURITY.md](./SECURITY.md)).
+
+Turning it off moves every session's place on the board to the end, deletes the wakes
+posts still owed and the unread mail that carries a member's words or news to another
+member (`persistence/mail.py`, `drop_between`), and drops their asks to hear of each
+other's stops, all in one commit. A session that becomes a member while it is off (added,
+or a leader demoted) is cleared the same way. Sends hold the squads still from the reach
+check to the save, so none slips past the switch. Turning it back on delivers nothing
+old, though `group_chat` pages back through the history again. What a session has already
+read stays in its chat. Schedules and monitors record no maker, so one a member aimed at
+another, or set on web chats, before the switch keeps firing.
 
 ### Temporary sessions
 

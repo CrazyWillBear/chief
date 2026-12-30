@@ -38,6 +38,10 @@ class SquadLink(Protocol):
         """
         ...
 
+    def holding(self) -> AbstractAsyncContextManager[Sequence[Any]]:
+        """Hold squads still, handing out every squad."""
+        ...
+
     async def block(self, thread_key: str) -> str:
         """Describe a thread's squad and proxy for its system prompt."""
         ...
@@ -144,6 +148,14 @@ class SquadLink(Protocol):
         """Tell whether a thread led or was in a squad when squads were last read."""
         ...
 
+    def isolated(self, thread_key: str) -> bool:
+        """Tell whether a thread leads or is in a squad with members talk off."""
+        ...
+
+    def cut_off(self, thread_key: str) -> bool:
+        """Tell whether a thread is a member of a squad with members talk off."""
+        ...
+
     async def charged_to(
         self, thread_key: str, woken_by: frozenset[str] = frozenset()
     ) -> str | None:
@@ -164,6 +176,11 @@ class NoSquads:
     async def deleting(self, thread_key: str) -> AsyncIterator[None]:
         """Allow every delete."""
         yield
+
+    @asynccontextmanager
+    async def holding(self) -> AsyncIterator[Sequence[Any]]:
+        """Hold nothing: there are no squads."""
+        yield ()
 
     async def block(self, thread_key: str) -> str:
         """Return no text."""
@@ -262,6 +279,14 @@ class NoSquads:
 
     def in_squad(self, thread_key: str) -> bool:
         """Return False: no thread is in a squad."""
+        return False
+
+    def isolated(self, thread_key: str) -> bool:
+        """Return False: no thread is isolated."""
+        return False
+
+    def cut_off(self, thread_key: str) -> bool:
+        """Return False: no thread is cut off."""
         return False
 
     async def charged_to(

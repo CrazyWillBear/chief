@@ -15,7 +15,7 @@ from chief.persistence.models import PeerMessageRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.squads.board import Messenger
-from chief.squads.task_rules import live
+from chief.squads.task_rules import live, seen_by, sees_only_own
 from chief.squads.task_text import go_text, results_text
 
 
@@ -39,10 +39,13 @@ async def go_mail(
     stored: list[PeerMessageRow] = []
     wakes: list[PeerMessageRow] = []
     for task, key in _woken(before, after):
-        if results := results_text(task, after):
+        # A sibling's result is member-to-member talk, which an isolated squad forbids.
+        results = "" if sees_only_own(squad, key) else results_text(task, after)
+        if results:
             stored.append(board_row(CHIEF, key, results, PEER))
         label = await messenger.label(squad.leader, key)
-        text = go_text(task, temporary=key in squad.temporary)
+        seen = seen_by(squad, key, after)[task.number]
+        text = go_text(seen, temporary=key in squad.temporary)
         go = board_row(squad.leader, key, text, label)
         stored.append(go)
         wakes.append(go)

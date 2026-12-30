@@ -7,10 +7,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, literal_column, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from chief.persistence.board import drop_orphans, give_up_seat, posts_among, take_seat
 from chief.persistence.db import SessionFactory
 from chief.persistence.finished import FinishedStore
+from chief.persistence.mail import drop_between
 from chief.persistence.membership import join, leave
 from chief.persistence.models import (
     DirectRow,
@@ -43,6 +45,8 @@ class Squad:
         limit_usd: Dollars its members may spend before it stops; None for none.
         temporary: The members that do one job, then finish.
         origin: The chat or leader whose auto-mode setting the squad was made with.
+        members_talk: Whether its members may talk to each other; see
+            :attr:`members_isolated`.
     """
 
     id: int
@@ -58,6 +62,15 @@ class Squad:
     limit_usd: float | None = None
     temporary: set[str] = field(default_factory=set)
     origin: str | None = None
+    members_talk: bool = True
+
+    @property
+    def members_isolated(self) -> bool:
+        """Whether its members may not talk to each other or read the group chat.
+
+        The leader is not cut off: it still talks to each member.
+        """
+        return not self.members_talk
 
 
 def _squad(row: SquadRow) -> Squad:
@@ -74,7 +87,15 @@ def _squad(row: SquadRow) -> Squad:
         landing=row.landing,
         limit_usd=row.limit_usd,
         origin=row.origin,
+        members_talk=row.members_talk is not False,
     )
+
+
+async def _close_off(db: AsyncSession, squad_id: int, thread_key: str) -> None:
+    """Drop what a session becoming a member of a closed squad may not get."""
+    talk = select(SquadRow.members_talk).where(SquadRow.id == squad_id)
+    if await db.scalar(talk) is False:
+        await drop_between(db, squad_id, to=thread_key)
 
 
 class SquadStore(SquadSettings):
@@ -98,6 +119,9 @@ class SquadStore(SquadSettings):
         self.temporary: frozenset[str] = frozenset()
         # Likewise: every squad's sessions, for the page's updates as well.
         self.inside: frozenset[str] = frozenset()
+        # And, where members talk is off, those squads' members, then with leaders.
+        self.cut_off: frozenset[str] = frozenset()
+        self.isolated: frozenset[str] = frozenset()
 
     async def all(self) -> list[Squad]:
         """List every squad with its members, oldest squad first."""
@@ -127,6 +151,9 @@ class SquadStore(SquadSettings):
         self.inside = frozenset(
             thread for s in squads.values() for thread in (s.leader, *s.members)
         )
+        closed = [s for s in squads.values() if s.members_isolated]
+        self.cut_off = frozenset(thread for s in closed for thread in s.members)
+        self.isolated = self.cut_off.union(s.leader for s in closed)
         return list(squads.values())
 
     async def posts_among(self, thread_key: str, ids: Sequence[str]) -> dict[str, bool]:
@@ -191,6 +218,7 @@ class SquadStore(SquadSettings):
         async with self._factory() as db:
             await join(db, squad_id, thread_key, made, temporary)
             await take_seat(db, squad_id, thread_key)
+            await _close_off(db, squad_id, thread_key)
             await db.commit()
         self._changed()
 
@@ -224,6 +252,7 @@ class SquadStore(SquadSettings):
             )
             if demote:
                 await join(db, squad.id, squad.leader, squad.leader_made)
+                await _close_off(db, squad.id, squad.leader)
             else:
                 await give_up_seat(db, squad.leader)
             if was_member is None:

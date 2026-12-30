@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from chief.agent.restart_gate import TurnTicket
+from chief.persistence.models import PEER as PEER
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,6 @@ class Message:
 # ``peer`` means "not an outsider", never the owner's authority.
 OWNER = "owner"
 SYSTEM = "system"
-PEER = "peer"
 TURN_SENDERS = (OWNER, SYSTEM, PEER)
 # The label of saved mail from whoever directs the receiving session (its squad's
 # leader, its proxy, or a session the owner verified). It runs no turn itself: the

@@ -24,10 +24,12 @@ from chief.squads.proxy_text import proxy_section
 from chief.squads.roster import squad_of
 from chief.squads.seats import new_key_problem
 from chief.squads.task_notes import prompt_notes
+from chief.squads.task_rules import seen_by
 from chief.squads.task_text import open_section, shown_tasks
 from chief.squads.text import (
     finished_only,
     inside_only,
+    isolated_only,
     leader_only,
     wipe_refusal,
 )
@@ -81,6 +83,25 @@ class SquadView(HeldSquads):
             thread_key: The thread.
         """
         return thread_key in self._store.inside
+
+    def isolated(self, thread_key: str) -> bool:
+        """Tell whether a thread leads or is in a squad with members talk off.
+
+        Args:
+            thread_key: The thread.
+        """
+        return thread_key in self._store.isolated
+
+    def cut_off(self, thread_key: str) -> bool:
+        """Tell whether a thread is a member of a squad with members talk off.
+
+        It deals with its leader alone, so nothing it is told may show who else
+        there is.
+
+        Args:
+            thread_key: The thread.
+        """
+        return thread_key in self._store.cut_off
 
     async def stop_text(self, thread_key: str) -> str | None:
         """Say why a thread takes no model call; None when it may.
@@ -175,7 +196,8 @@ class SquadView(HeldSquads):
         squad = squad_of(await self._store.all(), thread_key)
         if squad is None:
             return ""
-        by_number = {task.number: task for task in await self.tasks(squad)}
+        board = {task.number: task for task in await self.tasks(squad)}
+        by_number = seen_by(squad, thread_key, board)
         section = open_section(squad, thread_key, by_number)
         shown = shown_tasks(squad, thread_key, by_number)
         notes = prompt_notes(squad, thread_key, shown)
@@ -286,13 +308,17 @@ class SquadView(HeldSquads):
         Returns:
             The refusal, naming a leader or a finished session; None when it may.
         """
+        squads = await self._store.all()
+        ours, theirs = squad_of(squads, caller), squad_of(squads, target)
+        leads = ours is not None and caller == ours.leader
+        # Before any other check: naming a sibling's state would show it exists.
+        if ours and not leads and ours.members_isolated:
+            if target not in (caller, ours.leader):
+                return isolated_only(ours)
         if problem := await self._finished_problem(caller, target):
             return problem
         if caller == target:
             return None
-        squads = await self._store.all()
-        ours, theirs = squad_of(squads, caller), squad_of(squads, target)
-        leads = ours is not None and caller == ours.leader
         if ours and not leads and theirs != ours:
             return inside_only(ours)
         if theirs is None or (leads and theirs == ours):
@@ -319,13 +345,20 @@ class SquadView(HeldSquads):
         Returns:
             The refusal, naming a leader or a finished session; None when it may.
         """
+        squads = await self._store.all()
+        ours, theirs = squad_of(squads, caller), squad_of(squads, target)
+        leads = ours is not None and caller == ours.leader
+        # Before any other check, as in ``reach_problem``. An answer to a session
+        # outside the squad that wrote first still goes.
+        if ours and not leads and ours.members_isolated:
+            if target not in (caller, ours.leader):
+                done = target in await self.finished()
+                if theirs == ours or not answering or done:
+                    return isolated_only(ours)
         if problem := await self._finished_problem(caller, target):
             return problem
         if caller == target:
             return None
-        squads = await self._store.all()
-        ours, theirs = squad_of(squads, caller), squad_of(squads, target)
-        leads = ours is not None and caller == ours.leader
         if ours and not leads and theirs != ours and not answering:
             return inside_only(ours)
         return None

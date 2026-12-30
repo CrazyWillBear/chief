@@ -1,6 +1,6 @@
 """Wake-target plumbing shared by the schedule and monitor services and tools."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -186,6 +186,47 @@ async def retarget_reply(
     if status == "unknown-target":
         return unknown_session(target)
     return f"{noun} #{row_id} now wakes {wake_thread}"
+
+
+def own_rows[R: (MonitorRow, ScheduleRow)](
+    rows: Sequence[R], context: ToolContext | None, squads: Squads
+) -> list[R]:
+    """Keep the rows a session may see: all, but a cut-off member only its own.
+
+    Args:
+        rows: Schedules or monitors.
+        context: The calling session.
+        squads: The squad rules.
+    """
+    if context is None or not squads().cut_off(context.thread_key):
+        return list(rows)
+    return [row for row in rows if row.wake_thread == context.thread_key]
+
+
+def closed_row[R: (MonitorRow, ScheduleRow)](
+    noun: str,
+    rows: Sequence[R],
+    row_id: Any,
+    context: ToolContext | None,
+    squads: Squads,
+) -> str | None:
+    """Answer a cut-off member naming a row not its own as if there were none.
+
+    Args:
+        noun: What the tool manages, ``"schedule"`` or ``"monitor"``.
+        rows: Every row of that kind.
+        row_id: The id the model passed, unchecked.
+        context: The calling session.
+        squads: The squad rules.
+
+    Returns:
+        The refusal; None when the caller may act on the id.
+    """
+    if context is None or not squads().cut_off(context.thread_key):
+        return None
+    if any(row.id == row_id for row in own_rows(rows, context, squads)):
+        return None
+    return f"error: no such {noun}"
 
 
 async def delete_reply(

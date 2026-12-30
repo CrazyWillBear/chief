@@ -165,6 +165,20 @@ class SquadService(SquadCreation):
                 self._worktrees.retry(found.key)
         return find(await self._store.all(), found.name)
 
+    async def set_members_talk(self, squad: str, talk: bool) -> Squad:
+        """Turn the members' talk with each other and the group chat on or off.
+
+        Args:
+            squad: The squad's name.
+            talk: Whether its members may talk to one another.
+
+        Returns:
+            The squad as stored.
+        """
+        async with self.changing(squad) as (_, found):
+            await self._store.set_members_talk(found.id, talk)
+        return find(await self._store.all(), found.name)
+
     async def set_leader(
         self,
         squad: str,

@@ -150,7 +150,9 @@ def test_a_mac_loses_its_desktop_setup_even_when_the_account_stays(
     )
     code, said, steps = _remove(tmp_path, service=service, remove_account=False)
     assert code == 0 and steps.ran[-1] == LAUNCHER_GONE
-    assert "/etc/kcpassword" in steps.ran[0] and "dseditgroup" in steps.ran[1]
+    window, relay, auto_login, sharing = steps.ran[:4]
+    assert "com.chief.window" in window and "com.chief.relay" in relay
+    assert "/etc/kcpassword" in auto_login and "dseditgroup" in sharing
     assert any("Screen Sharing is still on" in line for line in said) is desktop
 
 

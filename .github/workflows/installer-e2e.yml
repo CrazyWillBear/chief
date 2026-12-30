@@ -204,12 +204,28 @@ jobs:
             expect tests/install/answer.exp y "" \
               bash -c 'curl -fsSL "$CHIEF_REPO_URL/bootstrap.sh" | bash -s -- --no-launch'
           }
+          relay="$HOME/Library/LaunchAgents/com.chief.relay.plist"
+          opener="$HOME/Library/LaunchAgents/com.chief.window.plist"
+          relay_port() { netstat -an -p tcp | grep -c '127\.0\.0\.1\.5901 .*LISTEN' || true; }
           desktop_undone() {
+            test ! -e "$relay" && test ! -e "$opener" || return 1
+            test "$(relay_port)" = 0 || return 1
             if defaults read "$window" autoLoginUser; then return 1; fi
             if sudo test -e /etc/kcpassword; then return 1; fi
           }
           fdesetup status
+          # A no leaves automatic login off, and the window opens at your login.
           with_desktop
+          if test "$(defaults read "$window" autoLoginUser)" = chief; then exit 1; fi
+          plutil -lint "$relay" "$opener"
+          # The port leads to Screen Sharing, which speaks first.
+          launchctl bootstrap "gui/$(id -u)" "$relay"
+          test "$(relay_port)" = 1
+          nc -w 5 127.0.0.1 5901 < /dev/null | head -c 3 | grep RFB
+          # With a yes, macOS logs chief in by itself.
+          export E2E_AUTO_LOGIN=y
+          with_desktop
+          grep -x auto_login=yes "/Library/Application Support/chief/account"
           dscl . -authonly chief e2e-login-pass1
           test "$(defaults read "$window" autoLoginUser)" = chief
           # 15 characters and an end, in blocks of 12: not the runner's own password.
