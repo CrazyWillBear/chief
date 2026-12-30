@@ -12,7 +12,7 @@ by the daemon at shutdown; the prompt-side labels live in
 :mod:`chief.tools.shell.prompt`.
 """
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -168,63 +168,6 @@ _SHELL_SPEC = ToolSpec(
 )
 
 
-#: A pre-flight over the raw command string: return a refusal message to block
-#: the command, or ``None`` to let it run. Guards are mechanical seatbelts for
-#: hazards prompts alone can't be trusted to prevent — keep them few and specific.
-ShellGuard = Callable[[str], str | None]
-
-#: Exit code reported for a command a guard refused — nothing ran.
-GUARD_REFUSED_EXIT_CODE = 126
-
-
-def refuse(guards: Sequence[ShellGuard], command: str) -> str | None:
-    """Find the first guard that refuses a command.
-
-    Args:
-        guards: The guards to consult, in order.
-        command: The raw command string.
-
-    Returns:
-        The first refusal message, or None when every guard passes.
-    """
-    for guard in guards:
-        refusal = guard(command)
-        if refusal is not None:
-            return refusal
-    return None
-
-
-def guarded_runner(
-    service: "ShellService", guards: Sequence[ShellGuard] = ()
-) -> Callable[[str, str], Awaitable[dict[str, Any]]]:
-    """Wrap :meth:`ShellService.run` so an unattended caller gets the guards too.
-
-    Args:
-        service: The shell service to run commands on.
-        guards: The guards a command must pass first.
-
-    Returns:
-        A ``(thread_key, command)`` runner whose refusal is a normal result dict
-        (exit code 126), never a raise.
-    """
-
-    # The guards are wired into the shell tool only, so a caller reaching
-    # ShellService.run directly (cron's command schedules) would otherwise bypass
-    # them, with nobody watching.
-    async def run(thread_key: str, command: str) -> dict[str, Any]:
-        refusal = refuse(guards, command)
-        if refusal is not None:
-            return {
-                "stdout": "",
-                "stderr": refusal,
-                "exit_code": GUARD_REFUSED_EXIT_CODE,
-                "truncated": False,
-            }
-        return await service.run(thread_key, command)
-
-    return run
-
-
 async def _run_offline(
     service: ShellService,
     network: NetworkRules,
@@ -248,7 +191,6 @@ async def _run_offline(
 def register_shell_tool(
     registry: ToolRegistry,
     service: ShellService,
-    guards: Sequence[ShellGuard] = (),
     network: NetworkRules | None = None,
 ) -> None:
     """Register the single ``shell`` tool, routing each call to its thread's shell.
@@ -258,7 +200,6 @@ def register_shell_tool(
     Args:
         registry: The registry to add the tool to.
         service: Owns the persistent shells.
-        guards: Guards a command must pass before it runs.
         network: Which calls to hold for a network grant; None holds none.
     """
 
@@ -269,9 +210,6 @@ def register_shell_tool(
         timeout: float | None = None,
         context: ToolContext | None = None,
     ) -> str:
-        refusal = refuse(guards, command)
-        if refusal is not None:
-            return refusal
         thread_key = await service.key_for(context)
         granted = None if context is None else context.network_cwd
         try:

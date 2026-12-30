@@ -2,8 +2,6 @@
 
 import logging
 
-from sqlalchemy import select
-
 from chief.adapters.base import Message
 from chief.persistence.db import SessionFactory
 from chief.persistence.models import StrangerRow
@@ -42,18 +40,3 @@ class StrangerLog:
                 )
             )
             await db.commit()
-
-    async def list_recent(self, limit: int = 50) -> list[StrangerRow]:
-        """Fetch the most recently logged strangers.
-
-        Args:
-            limit: Maximum rows to return.
-
-        Returns:
-            The rows, newest first.
-        """
-        async with self._factory() as db:
-            rows = await db.scalars(
-                select(StrangerRow).order_by(StrangerRow.id.desc()).limit(limit)
-            )
-            return list(rows)

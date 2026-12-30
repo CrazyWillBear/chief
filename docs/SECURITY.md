@@ -1285,12 +1285,6 @@ skipped per schedule, so it cannot starve the schedules after it.
 **A command schedule has no network** and is never rerun with it: it calls the
 shell service directly, past the gate.
 
-**Both shell paths carry the same guards.** `shell_guards` (none ship today) are
-wired into the `shell` tool *and*, via `guarded_runner`, into the unattended
-runner cron fires. A refused command never reaches the shell; the runner returns
-exit code 126 and logs it. Reaching
-`ShellService.run` directly bypasses the guards — always wrap it.
-
 ## The account boundary — chief as its own system user (#286)
 
 Chief always runs as its **own system account**, never as the owner, root or an
