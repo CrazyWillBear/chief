@@ -78,7 +78,9 @@ class Auth:
         Returns:
             True when login is enabled and the attempt matches.
         """
-        return self.enabled and hmac.compare_digest(attempt, self._password)
+        return self.enabled and hmac.compare_digest(
+            attempt.encode(), self._password.encode()
+        )
 
     def cookie_value(self) -> str:
         """Return the session cookie value to set after a successful login."""
@@ -95,7 +97,9 @@ class Auth:
         """
         cookie = request.cookies.get(COOKIE_NAME, "")
         return (
-            self.enabled and bool(cookie) and hmac.compare_digest(cookie, self._token)
+            self.enabled
+            and bool(cookie)
+            and hmac.compare_digest(cookie.encode(), self._token.encode())
         )
 
     def guard(self, routes: list[Route]) -> list[Route]:
