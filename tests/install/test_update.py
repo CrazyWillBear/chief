@@ -5,7 +5,6 @@ would assert nothing — the pattern the old ``install/update.py`` tests used an
 the reason they missed everything. Only the dependency sync is stood in for.
 """
 
-import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import replace
@@ -18,7 +17,6 @@ from chief.gitrun import run_git
 from chief.home import chief_home
 from chief.install import checkout, releases, update_guard, updatecheck
 from chief.install.commands import main
-from chief.install.release import cut_release
 from chief.install.update import update
 
 
@@ -114,35 +112,20 @@ def test_versions_order_numerically_not_lexically() -> None:
     assert releases.Version(0, 3, 0) < releases.Version(1, 0, 0)
 
 
-def test_bump_resets_the_lesser_parts() -> None:
-    version = releases.Version(0, 3, 4)
-    assert str(version.bump("patch")) == "v0.3.5"
-    assert str(version.bump("minor")) == "v0.4.0"
-    assert str(version.bump("major")) == "v1.0.0"
-
-
-def test_newest_release_reads_real_tags(upstream: Path) -> None:
-    _release(upstream, "0.10.0", upstream / "README.md", "ten\n")
+def test_all_releases_reads_real_tags_oldest_first(upstream: Path) -> None:
+    ten = _release(upstream, "0.10.0", upstream / "README.md", "ten\n")
     _release(upstream, "0.4.0", upstream / "README.md", "four\n")
-    newest = releases.newest_release(upstream)
-    assert newest is not None
-    assert newest.tag == "v0.10.0"  # numeric, not lexical
-    assert newest.commit == git(upstream, "rev-parse", "v0.10.0^{commit}").strip()
+    found = releases.all_releases(upstream)
+    # Numeric, not lexical.
+    assert [r.tag for r in found] == ["v0.3.0", "v0.4.0", "v0.10.0"]
+    assert found[-1].commit == ten
 
 
-def test_newest_release_is_none_without_tags(tmp_path: Path) -> None:
+def test_all_releases_is_empty_without_tags(tmp_path: Path) -> None:
     repo = tmp_path / "bare"
     repo.mkdir()
     git(repo, "init", "-q")
-    assert releases.newest_release(repo) is None
-
-
-def test_project_version_round_trips(upstream: Path) -> None:
-    pyproject = upstream / "pyproject.toml"
-    assert releases.read_project_version(pyproject) == releases.Version(0, 3, 0)
-    releases.write_project_version(pyproject, releases.Version(1, 2, 3))
-    assert releases.read_project_version(pyproject) == releases.Version(1, 2, 3)
-    assert 'name = "chief"' in pyproject.read_text()
+    assert releases.all_releases(repo) == []
 
 
 # --- updating: switching to a release tag -----------------------------------
@@ -445,180 +428,6 @@ def test_a_second_update_before_boot_keeps_the_original_previous(
     pending = update_guard.read_pending(update_guard.marker_path(box))
     assert pending is not None
     assert (pending.previous, pending.target) == (before, "v0.5.0")
-
-
-# --- cutting a release ------------------------------------------------------
-
-
-def _push_target(tmp_path: Path, upstream: Path) -> Path:
-    """Give the upstream repo a real remote to push into."""
-    remote = tmp_path / "remote.git"
-    git(tmp_path, "init", "-q", "--bare", str(remote))
-    git(upstream, "remote", "add", "origin", str(remote))
-    git(upstream, "push", "-q", "-u", "origin", "main")
-    return remote
-
-
-def test_release_bumps_tags_and_pushes(tmp_path: Path, upstream: Path) -> None:
-    remote = _push_target(tmp_path, upstream)
-    published: list[str] = []
-    said: list[str] = []
-    assert (
-        cut_release(
-            repo_dir=upstream,
-            part="minor",
-            checks=(("true",),),
-            publish=lambda tag, notes: published.append(tag),
-            say=said.append,
-        )
-        == 0
-    )
-    assert releases.read_project_version(upstream / "pyproject.toml") == (
-        releases.Version(0, 4, 0)
-    )
-    assert git(upstream, "rev-parse", "v0.4.0^{commit}").strip()
-    assert "v0.4.0" in git(remote, "tag", "--list")
-    assert published == ["v0.4.0"]
-    assert not git(upstream, "status", "--porcelain").strip()
-
-
-@pytest.mark.parametrize("gh", ["works", "fails", "missing"])
-def test_release_creates_the_github_release_from_any_directory(
-    tmp_path: Path, upstream: Path, monkeypatch: pytest.MonkeyPatch, gh: str
-) -> None:
-    """`chief` runs in the instance directory, where gh finds no repository."""
-    remote = _push_target(tmp_path, upstream)
-    programs, elsewhere = tmp_path / "bin", tmp_path / "elsewhere"
-    programs.mkdir()
-    elsewhere.mkdir()
-    for name in ("git", "true"):
-        (programs / name).symlink_to(shutil.which(name) or name)
-    if gh != "missing":
-        code = 0 if gh == "works" else 1
-        body = f'pwd -P > {tmp_path}/ran\nprintf "%s\\n" "$@" >> {tmp_path}/ran\n'
-        (programs / "gh").write_text(
-            f"#!/bin/sh\n{body}echo no such repo >&2\nexit {code}\n"
-        )
-        (programs / "gh").chmod(0o755)
-    monkeypatch.setenv("PATH", str(programs))
-    monkeypatch.chdir(elsewhere)
-    said: list[str] = []
-    assert (
-        cut_release(
-            repo_dir=upstream, part="minor", checks=(("true",),), say=said.append
-        )
-        == 0
-    )
-    assert "v0.4.0" in git(remote, "tag", "--list")
-    if gh != "missing":
-        where, *words = (tmp_path / "ran").read_text().splitlines()
-        assert where == str(upstream.resolve())
-        assert words[:3] == ["release", "create", "v0.4.0"]
-        assert "--verify-tag" in words
-    warnings = [line for line in said if line.startswith("warning")]
-    assert len(warnings) == (gh != "works")
-    if warnings:
-        # A command that works as printed, from wherever it is pasted.
-        assert (
-            f"cd {upstream} && gh release create v0.4.0 --verify-tag "
-            "--title v0.4.0 --generate-notes"
-        ) in warnings[0]
-
-
-def test_release_bumps_the_lockfile_copy_of_the_version_too(
-    tmp_path: Path, upstream: Path
-) -> None:
-    """A stale lock version makes every `uv run` rewrite uv.lock (#157)."""
-    lock = 'version = 1\n\n[[package]]\nname = "chief"\nversion = "0.3.0"\n'
-    _write(
-        upstream / "uv.lock", lock + '\n[[package]]\nname = "x"\nversion = "0.3.0"\n'
-    )
-    _commit(upstream, "add a lock")
-    _push_target(tmp_path, upstream)
-    cut_release(
-        repo_dir=upstream,
-        part="patch",
-        checks=(("true",),),
-        publish=lambda tag, notes: None,
-        say=lambda _: None,
-    )
-    text = (upstream / "uv.lock").read_text()
-    assert 'name = "chief"\nversion = "0.3.1"' in text
-    assert 'name = "x"\nversion = "0.3.0"' in text
-    assert not git(upstream, "status", "--porcelain").strip()
-
-
-def test_release_refuses_a_detached_head(tmp_path: Path, upstream: Path) -> None:
-    _push_target(tmp_path, upstream)
-    git(upstream, "checkout", "-q", "--detach")
-    said: list[str] = []
-    assert (
-        cut_release(
-            repo_dir=upstream,
-            part="patch",
-            checks=(("true",),),
-            publish=lambda tag, notes: None,
-            say=said.append,
-        )
-        == 1
-    )
-    assert not git(upstream, "tag", "--list", "v0.3.1").strip()
-    assert any("branch" in line for line in said)
-
-
-def test_release_refuses_a_dirty_tree(tmp_path: Path, upstream: Path) -> None:
-    _push_target(tmp_path, upstream)
-    (upstream / "README.md").write_text("uncommitted\n")
-    said: list[str] = []
-    assert (
-        cut_release(
-            repo_dir=upstream,
-            part="patch",
-            checks=(("true",),),
-            publish=lambda tag, notes: None,
-            say=said.append,
-        )
-        == 1
-    )
-    assert not git(upstream, "tag", "--list", "v0.3.1").strip()
-    assert any("uncommitted" in line for line in said)
-
-
-def test_release_refuses_a_red_done_check(tmp_path: Path, upstream: Path) -> None:
-    _push_target(tmp_path, upstream)
-    said: list[str] = []
-    assert (
-        cut_release(
-            repo_dir=upstream,
-            part="patch",
-            checks=(("false",),),
-            publish=lambda tag, notes: None,
-            say=said.append,
-        )
-        == 1
-    )
-    assert not git(upstream, "tag", "--list", "v0.3.1").strip()
-    assert releases.read_project_version(upstream / "pyproject.toml") == (
-        releases.Version(0, 3, 0)
-    )
-    assert any("done-check" in line for line in said)
-
-
-def test_release_notes_list_the_commits_since_the_last_tag(
-    tmp_path: Path, upstream: Path
-) -> None:
-    _push_target(tmp_path, upstream)
-    _write(upstream / "src/chief/new.py", "feature\n")
-    _commit(upstream, "feat: a new thing")
-    notes: list[str] = []
-    cut_release(
-        repo_dir=upstream,
-        part="patch",
-        checks=(("true",),),
-        publish=lambda tag, body: notes.append(body),
-        say=lambda _: None,
-    )
-    assert "feat: a new thing" in notes[0]
 
 
 # --- the cached "is there a newer release?" verdict -------------------------

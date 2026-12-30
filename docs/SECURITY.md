@@ -1378,7 +1378,7 @@ What the boundary buys:
   chief's account is sealed by root outside the tree, in a directory chief
   cannot write, and uninstall re-checks its ownership, mode, link count, every
   directory above it and the recorded uid before handing a name to `sudo
-  userdel` (`install/account_steps.py`, `install/identity.py`). The account's checkout
+  userdel` (`install/record.py`). The account's checkout
   goes with it, and `bootstrap.sh` never picks up a clone that has no account.
 
 ### What the boundary does not cover

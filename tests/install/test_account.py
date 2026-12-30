@@ -15,8 +15,14 @@ from chief.install.account import account_plan
 from chief.install.account_ask import ask, unusable_reason
 from chief.install.account_setup import Setup, setup_account
 from chief.install.account_steps import Step
-from chief.install.identity import admin_reason, boot_refusal, chief_account
+from chief.install.identity import admin_reason, boot_refusal
 from chief.install.old_install import old_command_steps
+from chief.install.record import (
+    auto_login_wanted,
+    chief_account,
+    record_path,
+    recorded_account,
+)
 from chief.install.wizard_io import WizardIO
 from tests.install.fakes import (
     FAKE_CHIEF_UID,
@@ -454,7 +460,7 @@ def test_a_rerun_without_browser_and_imessage_undoes_the_desktop_setup(
     machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: Path
 ) -> None:
     fake_passwd(monkeypatch, tmp_path, "chief")
-    darwin = identity.record_path("darwin")
+    darwin = record_path("darwin")
     write_record(darwin, "chief", FAKE_CHIEF_UID)
     runner = Machine(monkeypatch, tmp_path)
     io, _ = _io("n", "n", "", "", "")
@@ -542,8 +548,8 @@ def test_the_record_keeps_the_answer_about_automatic_login(
     _setup(machine, io, runner, platform="darwin")
     record = tmp_path / "record"
     record.write_text(runner.sealed[0])
-    assert identity.recorded_account(record) == ("chief", FAKE_CHIEF_UID)
-    assert identity.auto_login_wanted(record) is wanted
+    assert recorded_account(record) == ("chief", FAKE_CHIEF_UID)
+    assert auto_login_wanted(record) is wanted
     assert any("autoLoginUser" in command for command in runner.ran) is wanted
 
 
