@@ -7,7 +7,7 @@ schedule aimed at such a session, since it clears that session before every run.
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, cast
 
 from chief.agent.manager import SessionManager
 from chief.agent.session_spec import SESSION_SPEC
@@ -34,20 +34,37 @@ def _owner_held(off: dict[str, str]) -> set[str]:
     return {tool for tool, holder in off.items() if holder == OWNER_HOLDER}
 
 
+def _limits(files: SessionFiles, thread: str) -> set[tuple[str, str]] | None:
+    """The limits a chat made from ``thread`` copies, one (kind, value) each.
+
+    Auto mode is left out: the package that copies a maker's pin sets it on the new
+    chat. None when the chat's settings cannot be used or hold a bad limit, since a
+    copy of them is refused.
+    """
+    try:
+        files.limits_of(thread)
+    except OSError:
+        return None
+    block = files.tools(thread) or {}
+    items = {("ask", rule) for rule in files.rules(thread, "ask")}
+    items |= {("hidden", glob) for glob in files.mcp(thread, "hidden")}
+    items |= {("off", tool) for tool in _owner_held(ToolSets(files).off(thread))}
+    if "set" in block:
+        items.add(("set", str(block["set"])))
+    items |= {("on", name) for name in cast(list[str], block.get("on", []))}
+    return items
+
+
 def _loses_limits(files: SessionFiles, caller: str, target: str) -> bool:
     """Say whether a chat ``caller`` makes again would lack ``target``'s limits.
 
-    A chat made by ``caller`` copies ``caller``'s ask rules and owner-held tools, so
-    only those ``caller`` lacks count. Auto mode is left out: the package that
-    copies a maker's pin sets it on the new chat. A file that cannot be read
-    counts as holding limits.
+    A chat made by ``caller`` copies ``caller``'s limits, so only the ones ``caller``
+    lacks count. A ``target`` whose settings cannot be used counts as holding limits.
     """
-    if files.unusable(target) is not None:
+    held = _limits(files, target)
+    if held is None:
         return True
-    tools = ToolSets(files)
-    ask_lost = set(files.rules(target, "ask")) - set(files.rules(caller, "ask"))
-    owner_lost = _owner_held(tools.off(target)) - _owner_held(tools.off(caller))
-    return bool(ask_lost or owner_lost)
+    return bool(held - (_limits(files, caller) or set()))
 
 
 async def _wipe_card(

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from chief.adapters.base import Message
@@ -136,6 +137,36 @@ async def test_owner_held_tools_the_agent_lacks_are_carded(
     for thread in ("web:held",):
         wipe = session_call("delete", thread)
         assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        "tools:\n  set: research\n",
+        "tools:\n  on:\n    - shell\n",
+        "mcp:\n  hidden:\n    - 'github_*'\n",
+        "ask: web_fetch\n",
+    ],
+    ids=["tools-set", "tools-on", "mcp-hidden", "bad-ask"],
+)
+async def test_a_chat_with_a_limit_the_agent_lacks_is_carded(
+    store: MessageStore, settings: str
+) -> None:
+    manager = make_manager(store)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    await made_by_agent(store, manager, "web:limited")
+    write_settings("web:limited", settings)
+    wipe = session_call("delete", "web:limited")
+    assert await rule(wipe, AGENT) == WipeCard(WIPE_RULE, LIMITS_REASON)
+
+
+async def test_a_limit_the_agent_also_has_is_not_carded(store: MessageStore) -> None:
+    manager = make_manager(store)
+    rule = session_wipe_rule(manager, no_fresh_schedules)
+    await made_by_agent(store, manager, "web:same")
+    write_settings("web:agent", "mcp:\n  hidden:\n    - 'github_*'\n")
+    write_settings("web:same", "mcp:\n  hidden:\n    - 'github_*'\n")
+    assert await rule(session_call("delete", "web:same"), AGENT) is None
 
 
 async def test_auto_mode_off_gets_no_card_when_the_agent_made_it_unasked(
