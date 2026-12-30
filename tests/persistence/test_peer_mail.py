@@ -68,6 +68,15 @@ async def test_a_thread_has_messaged_only_the_thread_it_sent_to(
     assert not await store.messaged("cli:b", "cli:a")
 
 
+async def test_a_field_name_is_never_a_recipient(store: MessageStore) -> None:
+    await store.save_mails(
+        [direct_row("m-1", "cli:a", Recipients(("cli:b",)), "hi", "sq@1")]
+    )
+
+    for name in ("to", "cc", "bcc"):
+        assert not await store.messaged("cli:a", name)
+
+
 async def test_the_direct_log_outlives_clearing_either_thread(
     store: MessageStore,
 ) -> None:

@@ -4,7 +4,6 @@ Mail is a ``peer_messages`` row per receiver; a post is one row for the whole
 squad (``chief.persistence.board``). A reader sees both as mail.
 """
 
-import json
 import time
 from collections.abc import Sequence
 from datetime import UTC
@@ -19,6 +18,7 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
+    text,
     update,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -188,9 +188,12 @@ class MailStore(SessionSettings):
             recipient: The session it may have written to, under any of ``to``,
                 ``cc`` or ``bcc``.
         """
+        # Each name under a send's to, cc or bcc list, matched as a whole value.
+        named = text(
+            "EXISTS (SELECT 1 FROM json_each(squad_direct_log.recipients) AS field,"
+            " json_each(field.value) AS name WHERE name.value = :recipient)"
+        ).bindparams(recipient=recipient)
         async with self._factory() as db:
-            # Quoted, the key matches a whole recipient, never part of another.
-            named = func.instr(DirectRow.recipients, json.dumps(recipient)) > 0
             sent = select(DirectRow.id).where(DirectRow.sender == sender, named)
             return await db.scalar(sent.limit(1)) is not None
 
