@@ -1000,7 +1000,7 @@ a member with no live session, as after a restart, is read from its transcript
 loaded just to look. A member that runs a tool or waits on the model is quiet since its
 last output, and gets one notice per quiet spell: output starts the next one. A stopped
 member is reported when it has not told its leader since its last work (its turn's start,
-or its last tool call other than a talk call), or it stopped without a word. A turn not
+or its last tool call other than a talk call; a held-call notice from a stranger member does not count), or it stopped without a word. A turn not
 yet begun (waiting for a free member slot) is not quiet. The notice comes from
 `"<member> (quiet)"`, names what it does and any call or approval the leader was not
 already told of (a card told of another leader still counts as untold). It is not sent
