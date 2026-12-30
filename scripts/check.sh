@@ -24,8 +24,9 @@ done
 shift $((OPTIND - 1))
 [ $# -eq 0 ] || { usage; exit 2; }
 case $slots in
-  ''|*[!0-9]*|0) usage; exit 2 ;;
+  ''|*[!0-9]*) usage; exit 2 ;;
 esac
+[ "$slots" -gt 0 ] || { usage; exit 2; }
 
 # Each pytest run and the probe write a lot of small files; refuse to start when
 # the filesystem is nearly out of inodes. Filesystems that report no inode counts

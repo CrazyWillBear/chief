@@ -258,7 +258,7 @@ def test_skipped_browser_tests_are_named(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("args", [["-j", "0"], ["-j", "x"], ["extra"]])
+@pytest.mark.parametrize("args", [["-j", "0"], ["-j", "00"], ["-j", "x"], ["extra"]])
 def test_bad_arguments_print_usage_and_exit_two(
     tmp_path: Path, args: list[str]
 ) -> None:
