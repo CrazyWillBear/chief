@@ -29,6 +29,7 @@ from chief.persistence.state_dir import state_dir
 from chief.pkg import CLONED_PACKAGES_DIR, is_safe_package_name
 from chief.policy import normalize_handle
 from chief.registry_apply import INSTALLED_REGISTRY, load_installed
+from chief.squads.instructions import SQUADS_DIR
 from chief.tools.files import is_within
 from chief.tools.nofollow import real_path
 
@@ -65,6 +66,8 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         root / _AUTO_MODE_STATE,
         # Each thread's Settings.yaml and Instructions.md: owner-only to the shell.
         root / SESSIONS_DIR,
+        # Each squad's Instructions.md, which its members' prompts carry.
+        root / SQUADS_DIR,
         # The whole folder: sqlite would replay a journal planted beside the db.
         root / state_dir(config.db_path),
         # The same one, unless ``db_path`` is elsewhere.
