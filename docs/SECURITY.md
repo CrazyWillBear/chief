@@ -886,8 +886,9 @@ Two real limits worth knowing:
 
 ## Single-instance lock — `instance_lock.py`
 
-Advisory non-blocking `flock` on `<data_dir>/chief.lock`. Prevents two daemons on
-one data dir double-polling `chat.db` and answering every iMessage twice.
+Advisory `flock` on the instance's `data/chief.lock`, taken first thing at boot. A Mac's
+two jobs wait for it in turn (`handover.py`); anywhere else a second daemon refuses to
+start. Prevents two daemons on one instance double-polling `chat.db` and answering every iMessage twice.
 
 `flock` was chosen over a PID file because the OS releases it when the holder
 exits — SIGKILL, crash, or the restart `execv` that replaces the image — so a

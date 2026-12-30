@@ -63,12 +63,12 @@ def build_parser() -> argparse.ArgumentParser:
     service_install.add_argument(
         "--desktop",
         action="store_true",
-        help="on a Mac: start with chief's desktop login, not with the machine",
+        help="on a Mac: move chief into its own desktop once that is open",
     )
     service_install.add_argument(
         "--no-start",
         action="store_true",
-        help="leave starting it to the next boot or login",
+        help="leave starting it to the next boot",
     )
     status = sub.add_parser("status", help="service + web UI state")
     status.add_argument("--port", type=int, default=None)
@@ -96,6 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
     health = sub.add_parser("await-health", help="wait until the web UI answers")
     health.add_argument("--timeout", type=float, default=120.0)
     health.add_argument("--port", type=int, default=None)
+    health.add_argument(
+        "--desktop",
+        action="store_true",
+        help="wait until chief runs in its own desktop (a Mac)",
+    )
     sub.add_parser("web-url", help="print the web UI's address")
     compact_cmd = sub.add_parser(
         "compact", help="force-compact a thread's history via the running daemon"

@@ -17,8 +17,8 @@ created at boot). Fresh-machine setup is the one-liner (`bootstrap.sh` →
 the last Linux only; reruns are safe). Chief **always** runs as its own system
 account, with its own Apple ID if it uses iMessage: the installer creates the
 account, then does everything else as chief (deps, wizard, instance in chief's
-`~/.chief`), and starts it as a system-level service. A Mac chief that uses iMessage
-or a browser needs a desktop session, so its service lives in chief's own login.
+`~/.chief`), and starts it as a system-level service. iMessage and a browser need
+chief's desktop on a Mac, so a second job there takes chief over once somebody opens it.
 The daemon refuses to boot as anyone else; **to run it from a clone, set
 `CHIEF_DEV=1`** (`CHIEF_DEV=1 CHIEF_HOME=/some/dir uv run python -m chief.entrypoint`;
 tests set it themselves). `docs/OPERATIONS.md` has the account, the desktop login

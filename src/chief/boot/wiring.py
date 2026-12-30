@@ -17,6 +17,7 @@ import yaml
 from starlette.routing import Route
 
 from chief.adapters.imessage import IMessageAdapter
+from chief.adapters.imessage_held import HeldTexts
 from chief.adapters.socket import SocketAdapter
 from chief.agent.compaction import Compactor
 from chief.agent.idle_compact import IdleCompactService
@@ -38,12 +39,14 @@ from chief.gate_cards import RuleNotSaved
 from chief.gate_policy import GatePolicy
 from chief.gate_rules import CoreRules
 from chief.gate_store import APPROVED_NAME, load_approved
+from chief.handover import desktop_closed
 from chief.hooks.posttool import PostTool
 from chief.hooks.registry import HookRegistry
 from chief.hub import ObserverHub
 from chief.mcpclient.oauth import OAuthBroker
 from chief.monitors.build import photo_stash
 from chief.monitors.service import MonitorService
+from chief.persistence.state_dir import state_dir
 from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider
@@ -249,6 +252,8 @@ def build_adapters(
             inject=dispatcher.try_inject,
             track=dispatcher.track,  # at enqueue: the cursor is already saved
             stash=photo_stash(config),  # the owner's photos, for a model to see
+            held=HeldTexts(state_dir(config.db_path) / "imessage_held.json"),
+            closed=desktop_closed(),
         )
         dispatcher.register(imessage_adapter)
 

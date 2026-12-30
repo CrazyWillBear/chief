@@ -1,0 +1,164 @@
+"""A Mac chief's two jobs take turns: never two at once, never none for long."""
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+from chief import handover
+from chief.handover import (
+    BOOT,
+    DESKTOP,
+    FAILURE,
+    JOB_ENV,
+    LOCK,
+    RETRY_SECONDS,
+    desktop_note,
+    desktop_wants_chief,
+    note_desktop_failure,
+    running_job,
+    take_turn,
+)
+from chief.instance_lock import AlreadyRunning, acquire_instance_lock
+
+#: Stands in for the daemon: takes its turn, says so, and gives way like the real one.
+#: launchd's answer is whether the file "desktop" holds the pid of a live process.
+JOB = """
+import asyncio, os, sys
+from pathlib import Path
+from chief import handover
+from chief.restart.controller import RestartController
+from chief.restart.give_way import GiveWay
+
+def runs():
+    try:
+        os.kill(int(Path("desktop").read_text()), 0)
+    except (FileNotFoundError, ValueError, ProcessLookupError):
+        return False
+    return True
+
+def again():
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+handover.desktop_job_runs = runs
+from chief.restart import give_way
+give_way.POLL_SECONDS = 0.1
+if os.environ["CHIEF_JOB"] == "desktop":
+    Path("desktop").write_text(str(os.getpid()))
+lock = handover.take_turn(Path("."), again)
+with open("log", "a") as log:
+    log.write(os.environ["CHIEF_JOB"] + "\\n")
+
+async def main():
+    if handover.desktop_closed():
+        GiveWay(RestartController(again), Path(".")).start()
+    await asyncio.sleep(60)
+
+asyncio.run(main())
+"""
+
+
+@pytest.fixture
+def start(tmp_path: Path) -> Iterator[Callable[[str], "subprocess.Popen[bytes]"]]:
+    """Start one of the two jobs as a real process in ``tmp_path``."""
+    (tmp_path / "job.py").write_text(JOB)
+    started: list[subprocess.Popen[bytes]] = []
+
+    def job(name: str) -> "subprocess.Popen[bytes]":
+        env = {**os.environ, JOB_ENV: name}
+        started.append(
+            subprocess.Popen([sys.executable, "job.py"], cwd=tmp_path, env=env)
+        )
+        return started[-1]
+
+    yield job
+    for process in started:
+        process.kill()
+        process.wait()
+
+
+def _until(happened: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 15
+    while not happened():
+        assert time.monotonic() < deadline, "it never happened"
+        time.sleep(0.02)
+
+
+def test_the_desktops_job_takes_over_and_the_first_one_comes_back(
+    tmp_path: Path, start: Callable[[str], "subprocess.Popen[bytes]"]
+) -> None:
+    def ran() -> list[str]:
+        log = tmp_path / "log"
+        return log.read_text().split() if log.exists() else []
+
+    first = start(BOOT)
+    _until(lambda: ran() == [BOOT])
+    desktop = start(DESKTOP)
+    _until(lambda: ran() == [BOOT, DESKTOP])
+    assert running_job(tmp_path) == DESKTOP
+    assert first.poll() is None  # it waits in the same process launchd watches
+    desktop.send_signal(signal.SIGKILL)
+    desktop.wait()
+    _until(lambda: ran() == [BOOT, DESKTOP, BOOT])
+    start(DESKTOP)
+    _until(lambda: ran() == [BOOT, DESKTOP, BOOT, DESKTOP])
+    assert running_job(tmp_path) == DESKTOP
+    first.send_signal(signal.SIGKILL)  # the lock is not its to lose
+    first.wait()
+    start(BOOT)
+    time.sleep(1)
+    assert ran()[-1] == DESKTOP and len(ran()) == 4
+
+
+def test_a_chief_with_one_job_refuses_instead_of_waiting(tmp_path: Path) -> None:
+    held = acquire_instance_lock(tmp_path / LOCK)
+    with pytest.raises(AlreadyRunning):
+        take_turn(tmp_path, lambda: pytest.fail("restarted"))
+    held.close()
+    take_turn(tmp_path, lambda: pytest.fail("restarted")).close()
+
+
+def test_after_a_wait_the_code_is_loaded_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An update may have replaced it: the waiting job can be days old."""
+    monkeypatch.setenv(JOB_ENV, DESKTOP)
+    held = acquire_instance_lock(tmp_path / LOCK)
+    restarts: list[bool] = []
+    lock = take_turn(
+        tmp_path, lambda: restarts.append(True), sleep=lambda _: held.close()
+    )
+    assert restarts == [True]
+    lock.close()
+
+
+def test_a_desktop_that_just_failed_is_left_alone_for_a_while(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Or the two would swap for as long as it keeps failing."""
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr(handover, "desktop_job_runs", lambda: True)
+    monkeypatch.setenv(JOB_ENV, BOOT)
+    note_desktop_failure(tmp_path, "not the desktop's failure")
+    assert desktop_wants_chief(tmp_path)
+    monkeypatch.setenv(JOB_ENV, DESKTOP)
+    note_desktop_failure(tmp_path, "no Full Disk Access")
+    assert not desktop_wants_chief(tmp_path)
+    long_ago = time.time() - RETRY_SECONDS - 1
+    os.utime(tmp_path / FAILURE, (long_ago, long_ago))
+    assert desktop_wants_chief(tmp_path)
+
+
+def test_the_model_hears_of_a_closed_desktop_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for job in ("", DESKTOP):
+        monkeypatch.setenv(JOB_ENV, job)
+        assert desktop_note() == ""
+    monkeypatch.setenv(JOB_ENV, BOOT)
+    assert "can't use a browser or iMessage" in desktop_note()

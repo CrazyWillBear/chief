@@ -49,6 +49,9 @@ class ServerConfig:
     session sees them only once its own ``session action=mcp`` globs list them
     (its Settings.yaml ``mcp.shown``). For one large server that a single thread
     needs, so the rest don't pay for its specs on every call.
+
+    ``needs_desktop`` is for a server that opens windows: on a Mac whose chief runs
+    without its desktop it is not started, and calls to its tools say why.
     """
 
     name: str
@@ -64,6 +67,7 @@ class ServerConfig:
     include_tools: tuple[str, ...] | None = None
     exclude_tools: tuple[str, ...] = ()
     opt_in: bool = False
+    needs_desktop: bool = False
 
     def tool_enabled(self, tool: str) -> bool:
         """Whether this server's tool passes the include/exclude filters."""
@@ -115,6 +119,7 @@ def server_config_from_entry(name: str, entry: dict[str, Any]) -> ServerConfig |
         include_tools=include,
         exclude_tools=exclude,
         opt_in=entry.get("opt_in") is True,
+        needs_desktop=entry.get("needs_desktop") is True,
     )
 
 

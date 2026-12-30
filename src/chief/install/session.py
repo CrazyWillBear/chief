@@ -235,8 +235,8 @@ def session_plan(
         if desktop.auto_login == user:
             steps += (auto_login_removal(user),)
         note = (
-            f"after a restart chief is off until {user}'s desktop is open: log in to "
-            f"this Mac as yourself, and {window}"
+            f"after a restart chief can't use a browser or iMessage until {user}'s "
+            f"desktop is open: log in to this Mac as yourself, and {window}"
         )
     if desktop.encrypted is False or not auto_login:
         return SessionPlan(steps, tuple(weaker), (note,))

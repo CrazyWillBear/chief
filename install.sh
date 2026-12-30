@@ -166,7 +166,9 @@ first_login() {
     echo "  Full Disk Access, add /bin/bash (press Cmd-Shift-G in the file window to type"
     echo "  it). That counts for every account on this Mac."
   fi
-  say "open $CHIEF_USER's desktop, so chief can start"
+  say "open $CHIEF_USER's desktop, for iMessage and the browser"
+  echo "  Chief runs already, at $(as_chief web-url), but without those two. You can stop"
+  echo "  here (Ctrl-C) and do this later."
   echo "  A Screen Sharing window opens to this same Mac. In it:"
   echo "    1. Type $CHIEF_USER's password, tick \"Remember password\" and click Sign In."
   echo "    2. Choose \"Log in as yourself: $CHIEF_USER\" (not \"Ask for permission\") and"
@@ -175,8 +177,8 @@ first_login() {
   if [ "$IMESSAGE" = yes ]; then
     echo "    4. The first time, open Messages and sign in with chief's own Apple ID."
   fi
-  echo "  When macOS asks whether bash or uv may do something, allow it. Chief then starts"
-  echo "  by itself. Close the window, but don't log out in it."
+  echo "  When macOS asks whether bash or uv may do something, allow it. Chief then moves"
+  echo "  there by itself. Close the window, but don't log out in it."
   echo "  After a restart the window opens when you log in, and only step 2 is left."
   echo "  More: docs/OPERATIONS.md, \"Chief's desktop, on a Mac\""
   echo "  https://github.com/Wilcus-Industries/chief/blob/main/docs/OPERATIONS.md"
@@ -192,15 +194,14 @@ first_login() {
   done
 }
 
-# Chief runs inside its own desktop, so its web UI answering proves that desktop is
-# open, and not a view of yours.
+# Chief moving there proves that its desktop is open, and not a view of yours.
 await_desktop() {
   local answer
-  answer=$(as_chief await-health --timeout 300) && { echo "$answer"; return; }
+  answer=$(as_chief await-health --desktop --timeout 300) && { echo "$answer"; return; }
   echo "  Still waiting for chief's desktop. If macOS is asking its setup questions there,"
   echo "  go on with them. If the window shows your own desktop, or is gone, open it again:"
   echo "    launchctl kickstart gui/$(id -u)/com.chief.window"
-  as_chief await-health --timeout 3300
+  as_chief await-health --desktop --timeout 3300
 }
 
 open_url() {
@@ -217,19 +218,19 @@ if [ "$NO_LAUNCH" = 1 ]; then
   say "skipping launch (--no-launch)"
   echo "  start chief with: chief start (service) or chief run (foreground)"
 else
-  wait_for_chief() { as_chief await-health --timeout 120; }
   if [ "$NO_SERVICE" = 1 ]; then
     say "starting the daemon in the background (no service installed)"
     # shellcheck disable=SC2016  # chief's shell expands $HOME, not this one
     sudo -H -u "$CHIEF_USER" sh -c \
       'exec nohup "$0" run >> "$HOME/.chief/data/chief.log" 2>&1' "$LAUNCHER" < /dev/null &
-  elif [ "$DESKTOP" = yes ] \
-    && ! sudo launchctl print "gui/$(id -u "$CHIEF_USER")" >/dev/null 2>&1; then
-    first_login
-    wait_for_chief() { await_desktop; }
   fi
   say "waiting for the web UI"
-  if wait_for_chief; then
+  if as_chief await-health --timeout 120; then
+    if [ "$NO_SERVICE" = 0 ] && [ "$DESKTOP" = yes ] \
+      && ! sudo launchctl print "gui/$(id -u "$CHIEF_USER")" >/dev/null 2>&1; then
+      first_login
+      await_desktop || miss "chief's desktop is not open yet: \`chief status\` says what to do"
+    fi
     open_url "$(as_chief web-url)"
   else
     miss "the web UI did not come up — check ~$CHIEF_USER/.chief/data/chief.log (or: sudo journalctl -u chief)"

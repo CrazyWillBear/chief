@@ -89,6 +89,7 @@ async def test_private_and_noisy_files_are_never_tracked(tmp_path: Path) -> None
         "data/chief.log",
         "data/audit.jsonl",
         "data/chief.lock",
+        "data/desktop_failure",
         "data/update_status.json",  # written by a background check, at any time
         "lib/__pycache__/a.pyc",
         ".venv/pyvenv.cfg",

@@ -15,6 +15,7 @@ import pytest
 from chief.adapters import imessage, imessage_store
 from chief.adapters.base import Inject, Message, Requeue
 from chief.adapters.imessage import IMessageAdapter
+from chief.adapters.imessage_held import HeldTexts
 from chief.adapters.imessage_store import open_ro
 from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
 from chief.agent.squad_link import NoSquads
@@ -169,6 +170,7 @@ class Harness:
         # The owner's own chat.db, polled alongside chief's.
         self.owner_store: FakeStore | None = None
         self.self_handles: tuple[str, ...] = ()
+        self.closed = False
 
     def adapter(self) -> IMessageAdapter:
         async def on_message(message: Message, ticket: TurnTicket) -> None:
@@ -191,7 +193,59 @@ class Harness:
             inject=self.inject,
             owner_db_path=(None if self.owner_store is None else self.owner_store.path),
             self_handles=self.self_handles,
+            closed=self.closed,
         )
+
+
+async def test_with_the_desktop_closed_texts_wait_both_ways(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    first = harness.adapter()
+    await first.start()
+    await first.stop()
+    harness.closed = True
+    closed = harness.adapter()
+    await closed.start()
+    harness.store.add_message(OWNER, "are you there?")
+    await closed.send(OWNER, "good morning")
+    await closed.send(OWNER, "the backup failed")
+    await closed.stop()
+    assert (harness.delivered, harness.jxa_calls) == ([], [])
+    harness.closed = False
+    adapter = harness.adapter()
+    await adapter.start()
+    for _ in range(250):
+        if harness.delivered and len(harness.jxa_calls) == 2:
+            break
+        await asyncio.sleep(0.02)
+    await adapter.stop()
+    assert [m.text for m in harness.delivered] == ["are you there?"]
+    # Each says when chief wrote it: a reminder may come hours late.
+    sent = [argv[1].split("] ") for _, argv in harness.jxa_calls]
+    assert [text for _, text in sent] == ["good morning", "the backup failed"]
+    assert all(when.startswith("[") for when, _ in sent)
+    again = harness.adapter()
+    await again.start()
+    await asyncio.sleep(0.05)
+    await again.stop()
+    assert len(harness.jxa_calls) == 2
+
+
+async def test_a_held_text_that_fails_to_send_is_kept(tmp_path: Path) -> None:
+    held = HeldTexts(tmp_path / "held.json")
+    held.add(OWNER, "one")
+    held.add(OWNER, "two")
+    sent: list[str] = []
+
+    async def send(thread: str, text: str) -> None:
+        if len(sent) == 1:
+            raise RuntimeError("Messages is not ready")
+        sent.append(text)
+
+    with pytest.raises(RuntimeError):
+        await held.send_all(send)
+    sent.clear()
+    await HeldTexts(tmp_path / "held.json").send_all(send)
+    assert [text.split("] ")[1] for text in sent] == ["two"]
 
 
 async def test_first_boot_starts_at_head_no_replay(tmp_path: Path) -> None:

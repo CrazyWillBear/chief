@@ -31,10 +31,11 @@ def acquire_instance_lock(lock_path: Path) -> TextIO:
         AlreadyRunning: If another process already holds the lock.
     """
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    handle = lock_path.open("w")
+    handle = lock_path.open("a")  # not "w": the holder's words stay
     try:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         handle.close()
         raise AlreadyRunning(f"another chief instance holds {lock_path}") from exc
+    handle.truncate(0)
     return handle

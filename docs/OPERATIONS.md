@@ -137,10 +137,18 @@ its own Messages history. Delete `~/.chief` and `~chief/.chief.new` once you are
 ### Chief's desktop, on a Mac
 
 iMessage and a visible browser need a **real desktop session**, and nothing can open
-one for another account from a script. A chief that uses neither runs as a
-system-level service and starts at once, with no login. Otherwise all of chief runs
-inside its own desktop, and is off until that is open: no texts, no schedules, no web
-page.
+one for another account from a script. So chief starts with the Mac, with no login, and
+does everything but those two: the web page, schedules, monitors, other tools. Once its
+desktop opens, chief moves there within seconds, and iMessage and the browser work.
+
+Until then:
+
+- a call to the browser fails with "Chief can't use a browser or iMessage until chief's
+  desktop is logged in, at the Mac or over VNC", and `chief status` and the web sidebar
+  say the same;
+- texts people send to chief are read when its desktop opens;
+- texts chief sends are kept (`data/state/imessage_held.json`) and go out then, each
+  with the time chief wrote it.
 
 **After a restart**, a power cut or a macOS update:
 
@@ -149,12 +157,12 @@ page.
 2. Choose **Log in as yourself: "chief"**, not "Ask for permission", and click Connect.
    macOS asks this every time.
 3. Close the window. Chief, iMessage and the browser keep working in the background.
-   Don't log out in it: that ends chief.
+   Don't log out in it: chief then goes on without those two.
 
 **The first time**, the installer opens that window. Type chief's login password there
 and tick "Remember password", so your own keychain keeps it. Then skip the setup
 questions macOS asks a new account, sign in to Messages with chief's Apple ID, and
-allow what macOS asks about. Chief starts, and the installer opens the web UI. Give
+allow what macOS asks about. Chief moves there, and the installer opens the web UI. Give
 `/bin/bash` Full Disk Access (iMessage needs it) from **your own** desktop: it counts
 for every account, and your admin password then never goes into chief's desktop.
 
@@ -174,7 +182,7 @@ says so. To open the window yourself:
 #### Automatic login instead
 
 For a Mac nobody logs in to, answer yes when the installer asks whether macOS should log
-chief in by itself. Chief then comes back alone after a restart, and:
+chief in by itself. iMessage and the browser then come back alone after a restart, and:
 
 - Its desktop is on the Mac's **own screen**, open to whoever sits there. Switch to your
   own account: chief keeps working behind it. Lock Screen does nothing on a desktop in
@@ -202,11 +210,11 @@ stays on, and so does a right to unlock the disk while chief's account exists.
 
 ### The boot check
 
-A Mac chief that needs its desktop goes quiet without it, and an OS update can turn
+A Mac chief has no iMessage and no browser without its desktop, and an OS update can turn
 automatic login off without a word. So the state is reported rather than inferred from
-chief going quiet. `read_posture()` (`install/posture.py`) probes the encryption
+missing texts. `read_posture()` (`install/posture.py`) probes the encryption
 setting, the automatic-login setting and whether a GUI domain exists for the uid. A
-closed desktop is a problem; missing automatic login is one only if the owner asked for
+closed desktop is a problem, and so is an open one chief could not start in; missing automatic login is one only if the owner asked for
 it, which the account record keeps (`auto_login=yes`). It surfaces in exactly two places, both required and neither a push
 channel: `chief status`, and the web sidebar (polling `/posture` every 10s,
 red when not `ok`).
@@ -313,10 +321,11 @@ restore.
 
 Chief's service is `chief.service` on Linux, a **system-level** systemd unit
 (`/etc/systemd/system`) that runs as chief. On a Mac it is the launchd job
-`com.chief.daemon`: system-level too (`/Library/LaunchDaemons`), unless chief uses
-iMessage or a browser. Then it is an agent in chief's own login
-(`~/Library/LaunchAgents` in its home) and starts when chief's desktop does.
-Running the installer again with other answers moves it. Each runs in the instance
+`com.chief.daemon`, system-level too (`/Library/LaunchDaemons`). If chief uses iMessage
+or a browser, a second job with the same name is in chief's own login
+(`~/Library/LaunchAgents` in its home) and starts when chief's desktop does ("Two jobs,
+one chief" below). Running the installer again with other answers adds or removes it.
+Each runs in the instance
 dir and sets `CHIEF_HOME` to it, and an explicit `PATH` so chief can reach `uv`;
 the launchd job names `data/chief.log` there in `CHIEF_LOG`, which the launcher opens
 as chief, and the systemd one logs to `journalctl -u chief`. Only root may start or
@@ -333,6 +342,28 @@ open database file`.
 
 launchd uses `KeepAlive={"SuccessfulExit": False}` — restart on crash, but let
 `chief stop` actually stop it.
+
+### Two jobs, one chief
+
+`CHIEF_JOB` in each job's plist says which one it is: `boot` or `desktop`
+(`chief/handover.py`). Whichever holds the lock `data/chief.lock` runs chief, and the
+file names it. The other one waits as a small idle process.
+
+- **The desktop opens:** its job starts and waits for the lock. The running chief asks
+  launchd every 2 seconds whether that job runs, and then does an ordinary restart:
+  turns get 30 seconds to end, and a longer one is resumed. The restarted process sees
+  the desktop's job and waits, so the lock is free for that one.
+- **The desktop closes, or chief dies there:** the lock falls free, and the `boot` job
+  takes over in a second or two, without iMessage and the browser.
+- **After a wait** a job loads its code again, since an update may have replaced it. The
+  lock is taken before the update check, so waiting is no failed boot of a release, and
+  nothing is handed over before a new release has come up.
+- **Chief can't start in its desktop** (say `/bin/bash` lost Full Disk Access): the
+  reason goes to `data/desktop_failure` and into `chief status`, and `boot` keeps chief
+  for 10 minutes before the next try.
+
+An MCP server that opens windows says so with `needs_desktop: true` in `config.yaml`; it
+is not started while the desktop is closed.
 
 ### Restarting a Mac's job by hand: `kickstart -k`, never stop-then-start
 

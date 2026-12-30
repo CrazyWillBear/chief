@@ -64,6 +64,7 @@ from chief.gate_surface import (
     channel_announcer,
     owner_notifier,
 )
+from chief.handover import desktop_closed, desktop_note
 from chief.home import chief_home
 from chief.hooks.context import SessionFacts, SquadFacts, SquadSeat
 from chief.hooks.posttool import tool_screener
@@ -89,6 +90,7 @@ from chief.persistence.store import MessageStore
 from chief.policy import owner_audience
 from chief.provider.base import Provider, ToolCall
 from chief.restart.controller import RestartController
+from chief.restart.give_way import GiveWay
 from chief.restart.inflight import InflightLog
 from chief.session_command import SessionCommand
 from chief.skills import SkillLibrary, SkillsPoller
@@ -230,7 +232,9 @@ async def _build_agent_core(
         store=store,
         files=files,
         default_model=config.default_model,
-        system_prompt=await boot_prompt(store, shell_prompt_line() + PENDING_NOTE),
+        system_prompt=await boot_prompt(
+            store, shell_prompt_line() + PENDING_NOTE + desktop_note()
+        ),
         skills_reader=skills.prompt_lines,
         max_concurrent=config.max_concurrent_sessions,
         max_concurrent_members=config.squads_max_concurrent,
@@ -492,6 +496,7 @@ async def build_app(config: Config, provider: Provider | None = None) -> App:
         peers=peers,
         history=history,
         inflight=core.inflight,
+        give_way=GiveWay(core.restart, Path.cwd()) if desktop_closed() else None,
         boot_checks=(
             lambda: sandbox_notice.check(sandbox.problem),
             lambda: history.notify(tell_owner),

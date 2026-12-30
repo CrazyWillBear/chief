@@ -14,23 +14,28 @@ service() {
     as_root systemctl "$1" chief.service
     return
   fi
-  local plist="$MAC_JOB" domain=system home
-  if [ ! -e "$plist" ]; then
-    # Chief uses iMessage or a browser, so its job is in its own login.
-    eval "home=~$CHIEF_USER" # an account name is letters, digits, _ and -
-    plist="$home/Library/LaunchAgents/com.chief.daemon.plist"
-    domain="gui/$(id -u "$CHIEF_USER")"
-  fi
+  # A chief that uses iMessage or a browser has a second job, in its own login.
+  local name=com.chief.daemon home login job
+  eval "home=~$CHIEF_USER" # an account name is letters, digits, _ and -
+  login="gui/$(id -u "$CHIEF_USER")"
   if [ "$1" = start ]; then
-    as_root launchctl bootstrap "$domain" "$plist" 2>/dev/null || true # loaded already
-    as_root launchctl kickstart "$domain/com.chief.daemon"
+    # That one first: the other then leaves chief to it. Without that login, or that
+    # job, both fail. A loaded job can't be loaded again.
+    as_root launchctl bootstrap "$login" "$home/Library/LaunchAgents/$name.plist" 2>/dev/null || true
+    as_root launchctl kickstart "$login/$name" 2>/dev/null || true
+    as_root launchctl bootstrap system "$MAC_JOB" 2>/dev/null || true
+    as_root launchctl kickstart "system/$name"
     return
   fi
-  as_root launchctl bootout "$domain/com.chief.daemon"
+  # That one last: once it ends, the other would start chief again.
+  as_root launchctl bootout "system/$name"
+  as_root launchctl bootout "$login/$name" 2>/dev/null || true
   # It returns while the job is still ending, and a start then fails.
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    as_root launchctl print "$domain/com.chief.daemon" >/dev/null 2>&1 || return 0
-    sleep 0.5
+    for job in "system/$name" "$login/$name"; do
+      as_root launchctl print "$job" >/dev/null 2>&1 && sleep 0.5 && continue 2
+    done
+    return 0
   done
   echo "chief is still stopping" >&2
   return 1

@@ -4,6 +4,7 @@ from chief.audit import AuditLog
 from chief.boot.wiring import Core
 from chief.commands import CommandSet
 from chief.config import Config
+from chief.handover import DESKTOP_CLOSED, desktop_closed
 from chief.mcpclient.auth_tools import build_broker, register_auth_surface
 from chief.mcpclient.config import ServerConfig, server_config_from_entry
 from chief.mcpclient.manager import McpManager
@@ -57,6 +58,11 @@ def build_mcp(
     """
     broker = build_broker(config, core.dispatcher, audit)
     mcp_configs = build_mcp_configs(config)
+    if desktop_closed():
+        for server in mcp_configs:
+            if server.needs_desktop:
+                core.registry.turn_off(f"mcp_{server.name}_", DESKTOP_CLOSED)
+        mcp_configs = tuple(sc for sc in mcp_configs if not sc.needs_desktop)
     if any(sc.auth == "oauth" for sc in mcp_configs):
         register_auth_surface(broker, core.registry, commands, core.hooks)
     return (
