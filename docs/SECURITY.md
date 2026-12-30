@@ -1075,7 +1075,7 @@ does not keep the model out, so two mechanisms do:
   `data/chief.lock` (hidden too), `data/config-history/` (the snapshots the owner restores config from),
   `data/audit.jsonl`, `data/installed.yaml` (which packages' hooks load),
   `data/hooks/auto-tool-approval/` (auto mode's on/off), `data/sessions/`
-  (each thread's `Settings.yaml` and `Instructions.md`), `squads/` (each squad's `Instructions.md`) and `data/state/` (the
+  (each thread's `Settings.yaml` and `Instructions.md`), `squads/` (each squad's `Instructions.md`; a symlink in its place is unlinked at boot, its target kept) and `data/state/` (the
   database and the in-flight message record, so a shell can't plant a message
   labelled as the owner's; the whole folder, since sqlite replays a journal
   planted beside its file). The shell can still read them. An older release

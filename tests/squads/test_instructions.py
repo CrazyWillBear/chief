@@ -4,11 +4,13 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 
 from chief.adapters.base import SYSTEM, Message
 from chief.agent.prompt import INSTRUCTIONS_PATH, SQUAD_INSTRUCTIONS_INTRO
 from chief.boot.app import App
 from chief.card_frame import CallQuestion
+from chief.home import chief_home
 from chief.persistence.db import make_session_factory
 from chief.persistence.session_files import (
     INSTRUCTIONS_FILE,
@@ -17,7 +19,7 @@ from chief.persistence.session_files import (
 )
 from chief.persistence.squads import Squad, SquadStore
 from chief.squads import cards
-from chief.squads.instructions import squad_instructions_file
+from chief.squads.instructions import SQUADS_DIR, squad_instructions_file
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn
 from tests.squads.test_squad_daemon import wakes_done
@@ -330,6 +332,29 @@ async def test_a_save_replaces_a_file_over_the_cap_or_unreadable_as_the_page_rea
 
             assert saved.status_code == 200
             assert path.read_text() == "Short.\n"
+
+
+async def test_a_link_planted_at_squads_before_boot_is_not_followed(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(chief_home())  # the daemon runs inside its instance
+    # An older release's shell could make one: it had no squads/ to wall off.
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    SQUADS_DIR.symlink_to(elsewhere, target_is_directory=True)
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        path = squad_instructions_file(await squad_key(app))
+        planted = write_text(elsewhere / path.parent.name / path.name, "hunter2")
+
+        page = await page_of(client)
+        saved = await save(client, "New.")
+
+        assert page["instructions"] == ""
+        assert saved.status_code == 200
+        assert path.read_text() == "New.\n"
+        assert planted.read_text() == "hunter2"
+        assert not SQUADS_DIR.is_symlink()
 
 
 async def test_a_symlinked_squad_file_is_a_problem_that_a_save_replaces(

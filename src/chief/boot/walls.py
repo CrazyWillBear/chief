@@ -53,8 +53,14 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         install registry, auto mode's state, the sessions dir, the state dir
         (database and in-flight record), the instance's git repo (only the
         daemon writes it), and the code the daemon runs unsandboxed, each one
-        existing.
+        existing. A symlink at ``squads/`` is removed, its target left as it is.
     """
+    squads = root / SQUADS_DIR
+    if squads.is_symlink():
+        # A release without this folder left the name to the shell, so a link may be
+        # planted. Unlinked, not refused: the shell must not be able to stop boot.
+        logger.warning("%s was a symlink; removed the link", squads)
+        squads.unlink()
     # A path that doesn't exist can't be walled off, and the shell could then
     # create it itself, so these are made before the first shell starts.
     directories = (
@@ -67,7 +73,7 @@ def prepare_read_only(config: Config, root: Path) -> tuple[Path, ...]:
         # Each thread's Settings.yaml and Instructions.md: owner-only to the shell.
         root / SESSIONS_DIR,
         # Each squad's Instructions.md, which its members' prompts carry.
-        root / SQUADS_DIR,
+        squads,
         # The whole folder: sqlite would replay a journal planted beside the db.
         root / state_dir(config.db_path),
         # The same one, unless ``db_path`` is elsewhere.
