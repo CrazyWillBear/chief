@@ -1,5 +1,6 @@
 """The chat-history script in the booted daemon's own sandboxed shells."""
 
+import asyncio
 import json
 import shlex
 import sys
@@ -155,6 +156,56 @@ async def test_only_a_chat_that_reads_all_sees_the_files_that_quote_others(
         path.write_text("permissions: {chats: own}\n")
         assert (await app.shell_service.run(OWNER, "echo $KEPT"))["stdout"] == ""
         assert await readable(OWNER) == []
+    finally:
+        await app.stop()
+
+
+async def test_a_program_of_a_deleted_chat_gets_nothing_from_the_next_by_its_name(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config = make_config(tmp_path, sock_path)
+    app = await build_app(config, provider=FakeProvider([]))
+    store = MessageStore(make_session_factory(app.engine))
+    manager = app.dispatcher._manager
+    keys = [
+        ShellKey("web:a"),
+        ShellKey("web:a", subagents=True),
+        ShellKey("web:a", schedule=1),
+    ]
+    script = shlex.join([sys.executable, str(SCRIPT), "search", "plan"])
+    try:
+        await manager.create("web:a", "web")
+        await store.append("web:a", [{"role": "user", "content": "plan old"}])
+        for n, key in enumerate(keys):
+            loop = f"while :; do {script} >> heard{n} 2>&1; sleep 0.05; done &"
+            await app.shell_service.run(key, loop)
+        heard = [tmp_path / f"heard{n}" for n in range(len(keys))]
+        async with asyncio.timeout(20):
+            while not all(h.exists() and "plan old" in h.read_text() for h in heard):
+                await asyncio.sleep(0.05)
+        assert await manager.delete("web:a")
+        await asyncio.sleep(0.5)
+        ended = [h.read_text() for h in heard]
+        await asyncio.sleep(0.5)
+        assert [h.read_text() for h in heard] == ended
+        await manager.create("web:a", "web")
+        await store.append(OWNER, [{"role": "user", "content": "plan private"}])
+        assert "plan private" in (await run(app, "web:a", "search", "plan"))["stdout"]
+        await asyncio.sleep(0.5)
+        assert [h.read_text() for h in heard] == ended
+        # A schedule's goes with the schedule.
+        schedule = await app.cron_service.create(
+            description="d",
+            spec="@every 9999",
+            wake_channel="web",
+            wake_thread="web:a",
+            command="true",
+        )
+        key = ShellKey("web:a", schedule=schedule)
+        await app.shell_service.run(key, "KEPT=yes")
+        assert await app.cron_service.delete(schedule)
+        assert (await app.shell_service.run(key, "echo $KEPT"))["stdout"] == ""
     finally:
         await app.stop()
 

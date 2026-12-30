@@ -341,6 +341,10 @@ async def _build_agent_core(
     )
     manager.set_on_wipe(monitors.forget_wake)
     manager.set_on_delete(gate.approvals.drop)
+    manager.set_on_delete(shell_service.forget_chat)
+    # Again for a chat made anew: a command that was about to run when the old one
+    # went may have started a shell since.
+    manager.set_on_new(shell_service.forget_chat)
 
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)
@@ -358,6 +362,7 @@ async def _build_agent_core(
         run_command=run_scheduled,
         clear_session=manager.refresh,
         notify=record_owner_notice,
+        on_delete=shell_service.forget_schedule,
     )
     idle = IdleCompactService(store, manager, config.compaction_idle_global_s)
     skills_poller = SkillsPoller(skills)

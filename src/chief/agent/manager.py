@@ -138,6 +138,7 @@ class SessionManager:
         self._on_wipe: list[Callable[[str], None]] = []
         self._on_clear: list[Callable[[str], None]] = []
         self._on_delete: list[Callable[[str], None]] = []
+        self._on_new: Callable[[str], None] = lambda thread_key: None
         self._squads: SquadLink = NoSquads()
         self._on_activity: Callable[[str], None] = lambda thread_key: None
         self._on_busy: Callable[[str], None] = lambda thread_key: None
@@ -259,11 +260,12 @@ class SessionManager:
         return [*history, *repairs]
 
     def _seed_session(self, thread_key: str, channel: str) -> None:
-        """Create a new thread's Instructions.md: the template for iMessage, else empty.
+        """Announce a new thread and create its Instructions.md.
 
-        An empty file is left out of the prompt, so this only gives the agent a
-        file it can edit.
+        That is the template for iMessage, else empty. An empty file is left out of
+        the prompt, so this only gives the agent a file it can edit.
         """
+        self._on_new(thread_key)
         if channel != IMESSAGE_CHANNEL:
             self._files.seed_instructions(thread_key, "")
             return
@@ -551,6 +553,14 @@ class SessionManager:
             callback: Called with the deleted thread key.
         """
         self._on_delete.append(callback)
+
+    def set_on_new(self, callback: Callable[[str], None]) -> None:
+        """Set the callback run when a thread's row is made, before its first turn.
+
+        Args:
+            callback: Called with the new thread key.
+        """
+        self._on_new = callback
 
     def set_on_activity(self, callback: Callable[[str], None]) -> None:
         """Set the callback run when a session's turn or tool call moves on.

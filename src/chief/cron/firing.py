@@ -14,10 +14,8 @@ from chief.persistence.models import ScheduleRow, SessionRow
 
 logger = logging.getLogger(__name__)
 
-#: Runs one command on a named shell thread, returning the shell result dict
-#: (``ShellService.run``). A command schedule cannot fire without one.
-#: Runs a schedule's command: the chat it belongs to (None once that is deleted), its
-#: id, the command.
+#: Runs a schedule's command, returning the shell's result: the chat it belongs to
+#: (None once that is deleted), its id, the command.
 RunCommand = Callable[[str | None, int, str], Awaitable[dict[str, Any]]]
 
 #: Wipes a thread's transcript (``SessionManager.refresh``); False if mid-turn.

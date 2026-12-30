@@ -159,6 +159,110 @@ async def test_closing_never_cancels_an_answer_in_progress(
     assert ended == ["finished"]
 
 
+# Asks until it is ended, and notes each answer and each moment it still runs.
+KEEP_ASKING = """
+import os, pathlib, socket, sys, time
+line = socket.socket(fileno=os.dup(int(os.environ["CHIEF_LINE"])))
+answers = line.makefile()
+out = pathlib.Path(sys.argv[1])
+while True:
+    try:
+        line.sendall(b"{}\\n")
+        said = answers.readline()
+    except OSError:
+        said = ""
+    with out.open("a") as file:
+        file.write(said.strip() + "\\n")
+    time.sleep(0.02)
+"""
+
+
+async def lines_of(file: Path) -> list[str]:
+    async with asyncio.timeout(10):
+        while not file.exists() or not file.read_text():
+            await asyncio.sleep(0.02)
+    return file.read_text().splitlines()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        ShellKey("web:a"),
+        ShellKey("web:a", subagents=True),
+        ShellKey("web:a", schedule=3),
+    ],
+)
+async def test_a_program_left_in_a_gone_chats_shell_ends_and_hears_nothing_more(
+    shells: ShellService, tmp_path: Path, key: ShellKey
+) -> None:
+    def left(name: str) -> str:
+        return shlex.join([sys.executable, "-c", KEEP_ASKING, str(tmp_path / name)])
+
+    await shells.run(key, f"{left('gone')} > /dev/null 2>&1 &")
+    await shells.run("web:b", f"{left('kept')} > /dev/null 2>&1 &")
+    assert "web:a" in (await lines_of(tmp_path / "gone"))[0]
+    shells.forget_chat("web:a")
+    heard = [line for line in await lines_of(tmp_path / "gone") if line]
+    # A chat by the same name gets a shell of its own.
+    assert '"you": "web:a"' in (await shells.run("web:a", ask("{}")))["stdout"]
+    await asyncio.sleep(0.4)
+    ran = await lines_of(tmp_path / "gone")
+    assert len([line for line in ran if line]) <= len(heard) + 1
+    others = len(await lines_of(tmp_path / "kept"))
+    await asyncio.sleep(0.3)
+    assert await lines_of(tmp_path / "gone") == ran
+    assert len(await lines_of(tmp_path / "kept")) > others
+
+
+async def test_no_answer_is_given_from_the_moment_a_chat_is_gone(
+    tmp_path: Path,
+) -> None:
+    asked, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow(thread: str, question: dict[str, Any]) -> dict[str, Any]:
+        asked.set()
+        await finish.wait()
+        return {"secret": "of the next chat"}
+
+    service = ShellService(str(tmp_path), 10.0, 1000, answer=slow)
+    out = tmp_path / "out"
+    running = asyncio.create_task(service.run("web:a", f"{ask('{}')} > {out}"))
+    await asyncio.wait_for(asked.wait(), 10)
+    service.forget_chat("web:a")
+    finish.set()
+    await asyncio.wait_for(running, 10)
+    await service.aclose()
+    assert "secret" not in out.read_text()
+
+
+async def test_a_command_waiting_for_a_gone_chats_shell_never_runs(
+    shells: ShellService, tmp_path: Path
+) -> None:
+    first = asyncio.create_task(shells.run("web:a", "sleep 5"))
+    await asyncio.sleep(0.3)
+    second = asyncio.create_task(shells.run("web:a", f"touch {tmp_path}/ran"))
+    await asyncio.sleep(0.3)
+    shells.forget_chat("web:a")
+    assert (await first)["exit_code"] == 137
+    late = await second
+    assert late["exit_code"] == 137 and "deleted" in late["stderr"]
+    assert not (tmp_path / "ran").exists()
+
+
+async def test_a_schedules_shell_goes_with_the_schedule_alone(
+    shells: ShellService,
+) -> None:
+    kept = (ShellKey("web:a"), ShellKey("web:a", schedule=4))
+    for key in (*kept, ShellKey("web:a", schedule=3), ShellKey(None, schedule=3)):
+        await shells.run(key, "KEPT=yes")
+    shells.forget_schedule(3)
+    for key in kept:
+        assert (await shells.run(key, "echo $KEPT"))["stdout"] == "yes"
+    for thread in ("web:a", None):
+        key = ShellKey(thread, schedule=3)
+        assert (await shells.run(key, "echo $KEPT"))["stdout"] == ""
+
+
 async def test_the_daemons_end_is_not_inherited_by_other_programs(
     shells: ShellService,
 ) -> None:

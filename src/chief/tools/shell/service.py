@@ -171,6 +171,24 @@ class ShellService:
         )
         return result.as_dict()
 
+    def forget_chat(self, thread: str) -> None:
+        """Close every shell of a chat that is gone, its subagents' and schedules' too.
+
+        Args:
+            thread: The chat; a later one by its name must find nothing of it running.
+        """
+        if self._host is not None:
+            self._host.drop(lambda key: key.thread == thread)
+
+    def forget_schedule(self, schedule_id: int) -> None:
+        """Close the shell of a schedule that is gone.
+
+        Args:
+            schedule_id: The schedule.
+        """
+        if self._host is not None:
+            self._host.drop(lambda key: key.schedule == schedule_id)
+
     async def aclose(self) -> None:
         """Terminate every live shell (clean teardown)."""
         if self._host is not None:

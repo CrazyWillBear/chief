@@ -48,6 +48,7 @@ class Line:
         os.close(lock)
         self._task: asyncio.Task[None] | None = None
         self._answering = False
+        self._cut = False
 
     @property
     def fd(self) -> int:
@@ -63,6 +64,10 @@ class Line:
         """Start answering; the shell has its own copy of its end by now."""
         self._theirs.close()
         self._task = asyncio.create_task(self._serve())
+
+    def cut(self) -> None:
+        """Give no more answers from now on; :meth:`close` does the rest."""
+        self._cut = True
 
     async def close(self) -> None:
         """Hang up, letting an answer in progress end first; may be called again."""
@@ -89,6 +94,8 @@ class Line:
                 self._answering = True
                 reply = await self._reply(question)
                 self._answering = False
+                if self._cut:
+                    break
                 writer.write(json.dumps(reply).encode() + b"\n")
                 await writer.drain()
         except (ValueError, OSError) as error:

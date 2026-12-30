@@ -36,6 +36,7 @@ ENCODING = "utf-8"
 TIMEOUT_EXIT_CODE = 124
 #: Shell died mid-command (EOF before the sentinel): distinct non-zero, never a bogus 0.
 SHELL_DIED_EXIT_CODE = 137
+_DROPPED = "this shell is closed: its chat or schedule was deleted"
 #: Rejected by the pre-flight parse check (the shell's own syntax-error convention).
 SYNTAX_ERROR_EXIT_CODE = 2
 #: Per-line buffer for the stream readers; the output cap is far smaller anyway.
@@ -188,6 +189,7 @@ class _Shell:
         self._argv = argv
         self._open_line = open_line
         self._line: Line | None = None
+        self._dropped = False
         self._sentinel = sentinel
         self._workdir = workdir
         #: The start dir a live shell was spawned in.
@@ -279,6 +281,9 @@ class _Shell:
     ) -> CommandResult:
         """Write one framed command and read its output (lock held)."""
         proc = await self._ensure()
+        if self._dropped:  # while this command waited, or its shell started
+            await self._terminate()
+            return CommandResult("", _DROPPED, SHELL_DIED_EXIT_CODE, False)
         assert proc.stdin is not None and proc.stdout is not None
         assert proc.stderr is not None
         marker = self._sentinel
@@ -343,12 +348,13 @@ class _Shell:
         if proc is None:
             await self._hang_up()
             return
-        with contextlib.suppress(ProcessLookupError):
+        # macOS says "not permitted" of a group that has only just ended.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             pgid = os.getpgid(proc.pid)
             os.killpg(pgid, signal.SIGINT)
             await asyncio.sleep(0.1)
-            if proc.returncode is None:
-                os.killpg(pgid, signal.SIGKILL)
+            # Also when the shell itself has ended: its background jobs ignore SIGINT.
+            os.killpg(pgid, signal.SIGKILL)
         with contextlib.suppress(Exception):
             await proc.wait()
         self._proc = None  # forces a fresh shell on the next command
@@ -356,6 +362,12 @@ class _Shell:
 
     async def close(self) -> None:
         await self._terminate()
+
+    def drop(self) -> None:
+        """Answer and run nothing from now on; :meth:`close` ends what still runs."""
+        self._dropped = True
+        if self._line is not None:
+            self._line.cut()
 
 
 class ShellHost:
@@ -391,6 +403,7 @@ class ShellHost:
         #: Random per-process marker so a command's output can't spoof the boundary.
         self._sentinel = sentinel or f"__CHIEF_SENTINEL_{secrets.token_hex(12)}__"
         self._shells: dict[Hashable, _Shell] = {}
+        self._closing: set[asyncio.Task[None]] = set()
 
     async def cwd(
         self,
@@ -463,8 +476,25 @@ class ShellHost:
             if network_cwd is not None:
                 await shell.close()
 
+    def drop(self, gone: Callable[[Any], bool]) -> None:
+        """Close shells without waiting, with whatever still runs in them.
+
+        They get no answer over their line from the moment this returns.
+
+        Args:
+            gone: Tells of a shell's key whether to close it.
+        """
+        for key in [key for key in self._shells if gone(key)]:
+            shell = self._shells.pop(key)
+            shell.drop()
+            # A task of its own: the program that asked for this may die of it.
+            closing = asyncio.create_task(shell.close())
+            self._closing.add(closing)
+            closing.add_done_callback(self._closing.discard)
+
     async def aclose(self) -> None:
         """Terminate every live shell."""
+        await asyncio.gather(*self._closing, return_exceptions=True)
         for shell in self._shells.values():
             await shell.close()
         self._shells.clear()

@@ -795,3 +795,13 @@ async def test_only_the_prompt_schedules_of_a_session_are_deleted_with_its_wakes
     await rig.service.delete_waking("web:job")
     left = [(r.wake_thread, r.command) for r in await rig.service.list_enabled()]
     assert left == [("web:job", "backup"), ("web:other", None)]
+
+
+async def test_the_id_of_a_deleted_schedule_is_told_once(rig: Rig) -> None:
+    """Its shell is closed by it, and sqlite hands the id out again."""
+    told: list[int] = []
+    rig.boot(on_delete=told.append)
+    schedule = await rig.add(command="ls")
+    assert await rig.service.delete(schedule)
+    assert not await rig.service.delete(schedule)
+    assert told == [schedule]
