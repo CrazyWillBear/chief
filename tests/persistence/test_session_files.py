@@ -779,3 +779,65 @@ def test_a_write_of_another_key_keeps_a_bad_tools_value(tmp_path: Path) -> None:
     path = _write_settings(tmp_path, "tools: {off: 3}\n")
     SessionFiles(tmp_path).set("cli:t", "pinned", True)
     assert yaml.safe_load(path.read_text()) == {"pinned": True, "tools": {"off": 3}}
+
+
+@pytest.mark.parametrize("key", ["auto", "tools"])
+def test_set_refuses_a_key_with_its_own_writer(tmp_path: Path, key: str) -> None:
+    # auto and tools change only through set_auto and set_tools_off, which check.
+    files = SessionFiles(tmp_path)
+    with pytest.raises(ValueError):
+        files.set("cli:t", key, True)
+    assert files.tools("cli:t") is None and files.auto("cli:t") is None
+
+
+def test_a_typo_elsewhere_locks_a_tools_block_the_file_holds(tmp_path: Path) -> None:
+    path = _write_settings(
+        tmp_path, "model: opus\ntools: {off: {shell: cli:lead}}\nbogus: [\n"
+    )
+    files = SessionFiles(tmp_path)
+    assert files.tools("cli:t") is LOCKED_TOOLS
+    assert files.model("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "locked to reporting tools" in problem
+    assert path.read_text().endswith("bogus: [\n")
+
+
+def test_a_typo_elsewhere_without_a_tools_block_offers_every_tool(
+    tmp_path: Path,
+) -> None:
+    _write_settings(tmp_path, "model: opus\nbogus: [\n")
+    files = SessionFiles(tmp_path)
+    assert files.tools("cli:t") is None
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "locked" not in problem
+
+
+def test_an_oversize_file_with_a_tools_line_locks_tools(tmp_path: Path) -> None:
+    padding = "#" * SETTINGS_MAX_CHARS
+    _write_settings(tmp_path, f"tools: {{off: {{shell: cli:lead}}}}\n{padding}\n")
+    files = SessionFiles(tmp_path)
+    assert files.tools("cli:t") is LOCKED_TOOLS
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "locked to reporting tools" in problem
+
+
+def test_an_unreadable_settings_file_locks_tools(tmp_path: Path) -> None:
+    # A directory where the file should be can be neither read nor parsed.
+    (session_dir("cli:t", tmp_path) / SETTINGS_FILE).mkdir(parents=True)
+    files = SessionFiles(tmp_path)
+    assert files.tools("cli:t") is LOCKED_TOOLS
+    problem = files.take_problem("cli:t")
+    assert problem is not None and "locked to reporting tools" in problem
+
+
+def test_a_holder_named_owner_is_refused(tmp_path: Path) -> None:
+    # 'owner' is the sender label for the owner; it may not hold a tool.
+    files = SessionFiles(tmp_path)
+    with pytest.raises(ValueError, match="owner"):
+        files.set_tools_off("cli:t", {"shell": "owner"})
+    assert files.tools("cli:t") is None
+
+
+def test_a_file_naming_owner_as_a_holder_locks_tools(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "tools: {off: {shell: owner}}\n")
+    assert SessionFiles(tmp_path).tools("cli:t") is LOCKED_TOOLS

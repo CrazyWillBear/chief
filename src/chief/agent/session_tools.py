@@ -4,7 +4,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from chief.agent.manager import SessionManager
-from chief.agent.mcp_hide import approve_hide, parse_globs, unmatched_note
+from chief.agent.mcp_hide import (
+    GlobAction,
+    approve_glob_change,
+    parse_globs,
+    unmatched_note,
+)
 from chief.agent.seeding import create_seeded
 from chief.agent.session_spec import SESSION_SPEC
 from chief.agent.squad_link import DeleteRefusedError
@@ -210,24 +215,23 @@ def register_session_tools(
         globs = parse_globs(mcp)
         if isinstance(globs, str):
             return globs
-        if globs is not None and not hide and target != context.thread_key:
-            if not owner_audience(context.channel, context.thread_key, owner_handles):
-                return "error: only the owner can show MCP tools in another session"
         await manager.get_or_create(target, channel)  # loads its stored globs
         state = manager.mcp
+        action: GlobAction = "hide" if hide else "show"
+        current = state.hidden(target) if hide else state.shown(target)
+        # Hiding always asks; showing asks only in another session, and a list
+        # that changes nothing never asks.
+        asks = hide or target != context.thread_key
+        if globs is not None and globs != current and asks:
+            if not await approve_glob_change(ask, context, target, globs, action):
+                # ``ApprovalBroker.ask`` DENY also covers an unanswered card.
+                return f"{action} list not changed: it was not approved"
+        if globs is not None:
+            (state.set_hidden if hide else state.set_shown)(target, globs)
+        current = state.hidden(target) if hide else state.shown(target)
         if hide:
-            # A no-op (same list, or clearing an empty one) needs no card.
-            if globs is not None and globs != state.hidden(target):
-                if not await approve_hide(ask, context, target, globs):
-                    # ``ApprovalBroker.ask`` DENY also covers an unanswered card.
-                    return "hide list not changed: it was not approved"
-                state.set_hidden(target, globs)
-            current = state.hidden(target)
             names, kind, label = state.registered, "MCP", "hidden"
         else:
-            if globs is not None:
-                state.set_shown(target, globs)
-            current = state.shown(target)
             names, kind, label = state.opt_in, "opt-in", "opt-in"
         shown = f"session '{target}' {label} MCP tools: {', '.join(current) or 'none'}"
         return shown + unmatched_note(current, names, kind)

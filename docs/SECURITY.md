@@ -82,8 +82,8 @@ A leader's post in the group chat is `lead` only for the members it mentions
   `session action=tools` (`agent/session_tools.py`) refuses a guarded chat and the
   reporting tools (`finish`, `squad_task`, `group_chat`, `send_msg`), which every session
   keeps. Each change is audited (`session_tools`) and the chat is told once. Showing MCP
-  tools in another session (`session action=mcp`) is refused unless the caller runs on
-  an owner surface (`policy.owner_audience`).
+  tools in another session (`session action=mcp`) raises an owner approval card, as
+  hiding them does (`agent/mcp_hide.py`); no card, no change, whoever asks.
 - **Accepted by the owner:** if injected text gets past the screen and turns a leader, a
   proxy or a verified session, its messages carry that weight to every session it directs, where a `peer`'s
   would not. What

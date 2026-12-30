@@ -59,6 +59,14 @@ LOCKED_TOOLS: Final[dict[str, object]] = {"locked": True}
 # The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
 RuleList = Literal["allow", "ask"]
 RULE_LISTS = frozenset({"allow", "ask"})
+# Keys written only through their own method (add_rule, set_auto, set_tools_off),
+# which check what they write; set() refuses them.
+OWN_WRITER_KEYS = frozenset({*RULE_LISTS, "auto", "tools"})
+# The sender label for the owner; a tool holder may not be named this.
+OWNER_HOLDER = "owner"
+_LOCKED_NOTE = "'tools' is locked to reporting tools until the file is fixed"
+# A line that starts a tools block; checked on the raw text, which may not parse.
+_TOOLS_LINE = re.compile(r"^tools:", re.MULTILINE)
 
 # A file's (mtime_ns, size), or None when it is absent.
 _Stamp = tuple[int, int] | None
@@ -275,12 +283,14 @@ class SessionFiles:
         current = self.tools(thread_key)
         if current is LOCKED_TOOLS:
             raise ValueError("this chat's 'tools' setting is invalid; fix it first")
+        if OWNER_HOLDER in off.values():
+            raise ValueError(f"{OWNER_HOLDER!r} is not a session; it can't take a tool")
         block = dict(current or {})
         if off:
             block["off"] = dict(off)
         else:
             block.pop("off", None)
-        self.set(thread_key, "tools", block or None)
+        self._store(thread_key, "tools", block or None)
 
     def set(self, thread_key: str, key: str, value: object | None) -> None:
         """Set a key (None clears it) and persist atomically.
@@ -296,7 +306,7 @@ class SessionFiles:
             OSError: The file or its folder is a symlink, which is never written
                 through, or the write failed; the old file and the cache are kept.
         """
-        if key not in KNOWN_KEYS or key in RULE_LISTS:
+        if key not in KNOWN_KEYS or key in OWN_WRITER_KEYS:
             raise ValueError(f"unknown setting {key!r}")
         self._store(thread_key, key, value)
 
@@ -456,40 +466,68 @@ class SessionFiles:
                 thread_key, f"{folder}: {_LINKED} — ignored, defaults apply"
             )
             return {}
-        reasons: list[str] = []
-        loaded: dict[str, object] = {}
         try:
             data = read_no_link(path).decode("utf-8")
-            if len(data) > SETTINGS_MAX_CHARS:
-                reasons = [f"over the {SETTINGS_MAX_CHARS}-char cap"]
-                data = ""
-            raw = yaml.safe_load(data)
         except FileNotFoundError:
             return {}
         except (OSError, UnicodeDecodeError) as error:
-            raw, reasons = None, [_unreadable(error)]
+            # Unknown whether it holds a tools block, so the limit holds.
+            return self._unusable(thread_key, path, [_unreadable(error)], True)
+        holds_tools = _TOOLS_LINE.search(data) is not None
+        if len(data) > SETTINGS_MAX_CHARS:
+            cap = f"over the {SETTINGS_MAX_CHARS}-char cap"
+            return self._unusable(thread_key, path, [cap], holds_tools)
+        try:
+            raw = yaml.safe_load(data)
         except yaml.YAMLError:
-            raw, reasons = None, ["not valid YAML"]
+            return self._unusable(thread_key, path, ["not valid YAML"], holds_tools)
         if raw is not None and not isinstance(raw, dict):
-            reasons.append("not a mapping")
-        elif raw is not None:
-            for key, value in raw.items():
+            return self._unusable(thread_key, path, ["not a mapping"], holds_tools)
+        reasons: list[str] = []
+        loaded: dict[str, object] = {}
+        for key, value in (raw or {}).items():
+            if key == "tools":
+                value = _tools_names(value)
+            if key not in KNOWN_KEYS:
+                reasons.append(f"unknown key {key!r}")
+            elif reason := _invalid(key, value):
+                reasons.append(reason)
                 if key == "tools":
-                    value = _tools_names(value)
-                if key not in KNOWN_KEYS:
-                    reasons.append(f"unknown key {key!r}")
-                elif reason := _invalid(key, value):
-                    reasons.append(reason)
-                    if key == "tools":
-                        # Kept, so a write of another key does not clear the lock.
-                        loaded[key] = value
-                else:
+                    # Kept, so a write of another key does not clear the lock.
                     loaded[key] = value
+            else:
+                loaded[key] = value
         if reasons:
             self._add_problem(
                 thread_key, f"{path}: {'; '.join(reasons)} — ignored, defaults apply"
             )
         return loaded
+
+    def _unusable(
+        self, thread_key: str, path: Path, reasons: list[str], holds_tools: bool
+    ) -> dict[str, object]:
+        """Ignore a whole settings file, locking tools when it may hold a block.
+
+        Args:
+            thread_key: The chat.
+            path: The settings file.
+            reasons: Why the file cannot be used.
+            holds_tools: Whether the raw text has a ``tools:`` line, or the file
+                could not be read to tell.
+
+        Returns:
+            The settings to use: none, or only the tools lock.
+        """
+        if not holds_tools:
+            self._add_problem(
+                thread_key, f"{path}: {'; '.join(reasons)} — ignored, defaults apply"
+            )
+            return {}
+        self._add_problem(
+            thread_key,
+            f"{path}: {'; '.join([*reasons, _LOCKED_NOTE])} — other settings ignored",
+        )
+        return {"tools": LOCKED_TOOLS}
 
 
 def sweep_orphans(live: Collection[str], root: Path | None = None) -> list[Path]:
@@ -583,7 +621,9 @@ def _valid_tools(value: object) -> TypeGuard[dict[str, object]]:
     on, off = value.get("on", []), value.get("off", {})
     if not isinstance(on, list) or not all(_text(name) for name in on):
         return False
-    return isinstance(off, dict) and all(_text(k) and _text(v) for k, v in off.items())
+    return isinstance(off, dict) and all(
+        _text(k) and _text(v) and v != OWNER_HOLDER for k, v in off.items()
+    )
 
 
 def _text(value: object) -> bool:

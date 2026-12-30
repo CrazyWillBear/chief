@@ -360,8 +360,8 @@ keeps a hand edit; the live globs pick it up after a restart. An agent file-tool
 raises an owner-only card that no saved rule, auto mode or `pre_tool` hook can
 clear. That card does not stop an agent switching opt-in MCP tools on: `session
 action=mcp` writes the key itself, with no card (`session` is outright), so an
-agent can show them in its own session, and in another only from an owner surface
-(`policy.owner_audience`). A subagent is built with its parent's
+agent can show them in its own session; in another, showing needs the same owner
+approval card as hiding (`agent/mcp_hide.py`). A subagent is built with its parent's
 `thread_key`, so it inherits them. See [EXTENDING.md](./EXTENDING.md).
 
 `session action=tools` narrows what a session is offered, in its `Settings.yaml`

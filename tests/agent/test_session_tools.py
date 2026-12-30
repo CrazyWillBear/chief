@@ -447,22 +447,36 @@ async def test_mcp_sets_this_threads_opt_in_globs_live_and_persisted(
     assert disk_settings("cli:self") == {"mcp": {"shown": ["mcp_big_*"]}}
 
 
-async def test_mcp_refuses_to_change_another_threads_shown_globs(
+async def test_showing_mcp_tools_in_another_session_needs_a_card(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
-    registry, manager = make_registry(store)
+    card = _Card(Approval.ONCE)
+    registry, manager = make_registry(store, ask=card)
     await store.ensure_session("cli:other", "cli")
-    stranger = ToolContext(thread_key="imessage:+15550001", channel="imessage")
-    for mcp in (["mcp_big_*"], []):
-        result = await registry.dispatch(
-            call("mcp", thread_key="cli:other", mcp=mcp), context=stranger
-        )
-        assert result.startswith("error:") and "owner" in result
+    result = await registry.dispatch(
+        call("mcp", thread_key="cli:other", mcp=["mcp_big_*"]), context=CTX
+    )
+    assert "mcp_big_*" in result
+    assert manager.mcp.shown("cli:other") == ("mcp_big_*",)
+    [(asker, question)] = card.questions
+    assert asker == "cli:self" and '"cli:other"' in question
+    assert "showing MCP tools" in question
+
+
+async def test_showing_in_another_session_is_refused_when_the_card_is_denied(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, ask=_Card(Approval.DENY))
+    await store.ensure_session("cli:other", "cli")
+    result = await registry.dispatch(
+        call("mcp", thread_key="cli:other", mcp=["mcp_big_*"]), context=CTX
+    )
+    assert result == "show list not changed: it was not approved"
     assert manager.mcp.shown("cli:other") == ()
     assert disk_settings("cli:other") == {}
 
 
-async def test_the_owner_can_show_mcp_tools_in_another_session(
+async def test_showing_in_another_session_is_refused_with_no_card_path(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
     registry, manager = make_registry(store)
@@ -470,8 +484,44 @@ async def test_the_owner_can_show_mcp_tools_in_another_session(
     result = await registry.dispatch(
         call("mcp", thread_key="cli:other", mcp=["mcp_big_*"]), context=CTX
     )
-    assert "mcp_big_*" in result
-    assert manager.mcp.shown("cli:other") == ("mcp_big_*",)
+    assert "not approved" in result
+    assert manager.mcp.shown("cli:other") == ()
+
+
+async def test_a_stranger_showing_in_another_session_also_needs_the_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.DENY)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:other", "cli")
+    stranger = ToolContext(thread_key="imessage:+15550001", channel="imessage")
+    result = await registry.dispatch(
+        call("mcp", thread_key="cli:other", mcp=["mcp_big_*"]), context=stranger
+    )
+    assert "not approved" in result
+    assert manager.mcp.shown("cli:other") == ()
+    assert len(card.questions) == 1
+
+
+async def test_showing_in_its_own_session_needs_no_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.DENY)
+    registry, manager = make_registry(store, ask=card)
+    await store.ensure_session("cli:self", "cli")
+    await registry.dispatch(call("mcp", mcp=["mcp_big_*"]), context=CTX)
+    assert manager.mcp.shown("cli:self") == ("mcp_big_*",)
+    assert card.questions == []
+
+
+async def test_showing_an_unchanged_list_in_another_session_raises_no_card(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    card = _Card(Approval.ONCE)
+    registry, _ = make_registry(store, ask=card)
+    await store.ensure_session("cli:other", "cli")
+    await registry.dispatch(call("mcp", thread_key="cli:other", mcp=[]), context=CTX)
+    assert card.questions == []
 
 
 async def test_mcp_without_a_list_reports_the_threads_globs(
@@ -837,12 +887,12 @@ async def test_a_tool_taken_by_someone_else_stays_theirs(
     registry, manager = make_registry(store, squads=_Leads({"cli:member": "cli:self"}))
     _with_tools(registry, "shell")
     await store.ensure_session("cli:member", "cli")
-    ToolSets(manager.files).set_off("cli:member", {"shell": "owner"})
+    ToolSets(manager.files).set_off("cli:member", {"shell": "cli:other"})
     result = await registry.dispatch(
         call("tools", thread_key="cli:member", take=["shell"]), context=CTX
     )
-    assert "already taken by owner" in result
-    assert ToolSets(manager.files).off("cli:member") == {"shell": "owner"}
+    assert "already taken by cli:other" in result
+    assert ToolSets(manager.files).off("cli:member") == {"shell": "cli:other"}
 
 
 async def test_give_back_returns_only_what_the_caller_took(
@@ -852,7 +902,7 @@ async def test_give_back_returns_only_what_the_caller_took(
     _with_tools(registry, "shell", "web_fetch")
     await store.ensure_session("cli:member", "cli")
     ToolSets(manager.files).set_off(
-        "cli:member", {"shell": "cli:self", "web_fetch": "owner"}
+        "cli:member", {"shell": "cli:self", "web_fetch": "cli:other"}
     )
     result = await registry.dispatch(
         call(
@@ -863,7 +913,7 @@ async def test_give_back_returns_only_what_the_caller_took(
         context=CTX,
     )
     assert "gave back shell" in result and "web_fetch" in result
-    assert ToolSets(manager.files).off("cli:member") == {"web_fetch": "owner"}
+    assert ToolSets(manager.files).off("cli:member") == {"web_fetch": "cli:other"}
 
 
 async def test_a_session_cannot_change_its_own_tools(
