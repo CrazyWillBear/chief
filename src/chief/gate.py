@@ -55,10 +55,13 @@ from chief.hooks.pretool import PreTool, Ruling, Verdict
 from chief.hooks.scope import ScopeReader
 from chief.persistence.session_files import RuleList, SessionFiles
 from chief.provider.base import ToolCall, ToolSpec
+from chief.recipients import REPLY
 from chief.tools import NeedsNetwork, ToolContext, ToolDispatcher
 
 logger = logging.getLogger(__name__)
 
+# The tools that send words out of a chat.
+_SENDS = ("send_msg", REPLY)
 
 Announce = Callable[[ToolContext, str], Awaitable[None]]
 # Says core allows a call no hook need see, where that takes more than the call.
@@ -225,9 +228,9 @@ class GatedTools:
         # once they stay silent. Any other call is cleared before them.
         lead = await self._lead_rule(call, self._context) if self._lead_rule else None
         judged = lead is not None
-        # With other people, only an "always" naming its recipients skips a send's
-        # card.
-        broad = not (self._others and call.name == "send_msg")
+        # With other people, only an "always" for this chat, or for the very
+        # recipients of a send_msg, skips a send's card.
+        broad = not (self._others and call.name in _SENDS)
         if broad and (
             rules.allowed_outright(call)
             or (lead is None and await self._is_outright(call))

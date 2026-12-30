@@ -186,6 +186,7 @@ def make_gated(
                 "schedule",
                 "squad",
                 "send_msg",
+                "reply",
                 "mcp_exa_search",
                 "vault_rotate",
             )

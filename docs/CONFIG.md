@@ -256,7 +256,7 @@ Notes on specific keys:
   `"*"` approves every tool; `gate.never` still wins. Neither `"*"` nor a bare
   name covers a tool in `gate.always_scope`, except `send_msg` while the config
   has no entry for it (core scopes it, below), and no rule covers network except
-  `shell:` ones.
+  `shell:` ones. In a chat with other people neither clears `send_msg` or `reply`.
 - **`gate.always_scope` narrows what "always" covers for a tool.**
   `{mcp_vault_fill: [item]}` records the values of those arguments;
   `{mcp_browser_click: {hook: playwright}}` records what that package's `scope`

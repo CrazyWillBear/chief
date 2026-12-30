@@ -570,3 +570,39 @@ async def test_an_always_for_those_recipients_clears_a_send_with_others(
     )
     await gated.dispatch(_send(to="web:a"))
     assert questions == []
+
+
+_REPLY = ToolCall(id="1", name="reply", arguments={"text": "hi"})
+
+
+@pytest.mark.parametrize("approved", [{"reply"}, {"*"}], ids=["bare", "all"])
+async def test_a_broad_rule_does_not_skip_a_replys_card_with_others(
+    tmp_path: Path, approved: set[str]
+) -> None:
+    gated, questions = make_gated(
+        tmp_path,
+        Approval.DENY,
+        approved=approved,
+        outright=_always_outright,
+        others=True,
+        settled=[],
+    )
+    await gated.dispatch(_REPLY)
+    assert len(questions) == 1
+
+
+async def test_this_chats_always_clears_a_reply_with_others(tmp_path: Path) -> None:
+    here = _here(tmp_path, allow=("reply",))
+    gated, questions = make_gated(
+        tmp_path, Approval.DENY, approved={"*"}, here=here, others=True, settled=[]
+    )
+    assert await gated.dispatch(_REPLY) == "ran:hi"
+    assert questions == []
+
+
+async def test_a_broad_rule_still_clears_a_reply_in_an_owner_chat(
+    tmp_path: Path,
+) -> None:
+    gated, questions = make_gated(tmp_path, Approval.DENY, approved={"*"}, settled=[])
+    assert await gated.dispatch(_REPLY) == "ran:hi"
+    assert questions == []

@@ -224,7 +224,8 @@ path the shell can write and then opens it must do the same, resolving with
    `squad` raises its own owner cards for the risky steps (SUBSYSTEMS.md, Squads),
    and neither `approved` nor `"*"` skips them.
 5. **Approved** (`list:approved`, no hook) — `"*"` or an exact name in
-   `approved` (neither covers a tool in `gate.always_scope`), or `CORE_APPROVED`: a hard-coded set, approved by core
+   `approved` (neither covers a tool in `gate.always_scope`, nor `send_msg` or `reply`
+   in a chat with other people), or `CORE_APPROVED`: a hard-coded set, approved by core
    rather than by config: the MCP OAuth tools `server_login` and
    `server_login_complete`, which only hand the owner a login link or take back
    what the owner pasted (see "MCP OAuth" below), `withdraw_approval`, which
@@ -438,8 +439,10 @@ file-tool write to a `Settings.yaml`. They exist for convenience, not as a secur
 boundary.
 
 Cards from a chat with other people offer only "Always here", never "Always
-everywhere". A saved rule for every `send_msg` does not skip the card there: only one
-naming the recipients does.
+everywhere". A broad approval (`"*"`, or a bare `send_msg` or `reply` in
+`gate.approved`) does not skip a send's card there. A `reply` skips it only on that
+chat's own "Always here", a `send_msg` only on a rule naming its recipients, and either
+when a `pre_tool` hook (auto mode's judge) allows it.
 
 - **Networked shell** saves `shell: <program> <subcommand>` per part, split on
   `;`, `&&`, `||`, `|` and `&`, offline parts such as `cd` included: otherwise
