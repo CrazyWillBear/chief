@@ -924,9 +924,10 @@ A stop with work still open says what it waits on: `held call #N` for a call the
 check held (no card yet), `waiting for approval #N` for a card the owner has not
 answered, `subagents still running`. A leader is not finished while a member is at
 work (in a turn, with mail unread, with subagents running, or with a card open, held
-or not): its stop says `members still working`. The check is `busy` (`stall.py`),
-which the stall reminder also uses. It is not the final report, which is `finished`
-or `error` and comes when that work clears. The notice says `Member X` for a squad member
+or not). Its stop is not sent for that pause, unless its turn errored: that one says
+`error; members still working`. The check is `busy` (`stall.py`), which the stall
+reminder also uses. The final report, `finished` or `error`, comes when that work
+clears. The notice says `Member X` for a squad member
 and `Session X` for a session a proxy hears of. That work clears in a member's stop, which
 re-judges its leader (`settled`, called from `on_stop` after the member's own stop): the
 leader's stop is then the final one, and its `tell_on_stop` askers are told. The leader's
@@ -959,10 +960,10 @@ or its last tool call other than a talk call), or it stopped without a word. A t
 yet begun (waiting for a free member slot) is not quiet. The notice comes from
 `"<member> (quiet)"`, names what it does and any call or approval the leader was not
 already told of (a card told of another leader still counts as untold). It is not sent
-for a turn the owner typed to the member, for a member of a stopped squad, for a
-stopped leader while a member of its squad is at work, or for a member quiet longer
-than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied session's notices go to its proxy
-the same way, once it has one, and say `Session X`.
+for a turn the owner typed to the member (its `@name` group post included), for a
+member of a stopped squad, for a stopped leader while a member of its squad is at
+work, or for a member quiet longer than 24 hours (`QUIET_CUTOFF_SECONDS`). A proxied
+session's notices go to its proxy the same way, once it has one, and say `Session X`.
 
 **A sender can ask to be told once when a session stops.** `send_msg` with `tell_on_stop`
 (`peer_messages.tell_on_stop`, nullable) marks the message. When the target next stops,
