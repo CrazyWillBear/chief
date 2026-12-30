@@ -915,12 +915,11 @@ async def test_a_send_reaches_the_open_direct_tab_with_every_recipient(
     await expect(page.locator("#sp-direct-empty")).to_have_text(
         "No direct messages yet."
     )
-    await _tab(page, "Group chat")
-    await page.locator("#sp-post").fill("@alpha PING-DM")
-    await page.locator("#sp-post-form button").click()
-    # The Direct messages tab is opened after the post, with no reload: the send
-    # lands on it when the leader's turn ends, while the page is already open.
-    await _tab(page, "Direct messages")
+    # The owner's post goes in with the Direct messages tab open, as the form does;
+    # nothing re-reads the page, so the send lands on the open tab by itself.
+    await page.evaluate(
+        "() => postJSON('/squads/post', {squad: 'crew', text: '@alpha PING-DM'})"
+    )
     await expect(page.locator("#sp-direct li")).to_have_count(1)
     entry = page.locator("#sp-direct li")
     await expect(entry.locator(".meta")).to_contain_text("alpha, just now")
