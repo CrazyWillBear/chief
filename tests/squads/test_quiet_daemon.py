@@ -21,6 +21,7 @@ from chief.boot.app import App
 from chief.peers.envelope import PeerMessage
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import PeerMessageRow
+from chief.persistence.squads import SquadStore
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import called, owner
 from tests.squads.test_board_daemon import (
@@ -35,6 +36,7 @@ from tests.squads.test_board_daemon import (
 )
 from tests.squads.test_tasks_daemon import assign, stops_with_an_open_task, tool
 
+PROXY = "web:proxy"
 MINUTE = 60
 QUIET = "has been quiet for"
 GATE = ("send_msg", "read_file", "spawn_agent", "shell")
@@ -279,3 +281,76 @@ async def test_an_owners_job_parked_on_an_approval_is_not_reported_after_it_fini
         monkeypatch.setattr(app.cleanup._manager, "peek", lambda thread: None)
         await clock.later(11)
         assert await quiet_notices(app, LEAD) == []
+
+
+async def wait_for_body(app: App, thread: str, text: str, count: int = 1) -> None:
+    """Wait until ``count`` posts or mail in a thread contain ``text``."""
+
+    async def until() -> None:
+        while sum(text in body for _, body in await bodies(app, thread)) < count:
+            await asyncio.sleep(0.02)
+
+    await asyncio.wait_for(until(), timeout=5)
+
+
+async def leader_done_with_report(provider: FakeProvider, app: App) -> None:
+    """Wait until the leader has been called with a member's report and stopped."""
+
+    def heard() -> bool:
+        return any(
+            "REPORT-7" in str(call) and IS[LEAD] in str(call) for call in provider.calls
+        )
+
+    async def until() -> None:
+        while not heard():
+            await asyncio.sleep(0.02)
+        while (session := app.cleanup._manager.peek(LEAD)) is not None and session.busy:
+            await asyncio.sleep(0.02)
+
+    await asyncio.wait_for(until(), timeout=5)
+
+
+async def test_a_proxys_job_reported_mid_turn_is_finished_once_and_stays_quiet(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    hold_a = asyncio.Event()
+    hold_report = asyncio.Event()
+    provider = FakeProvider([])
+    provider.route(
+        IS[LEAD],
+        [
+            tool_turn("send_msg", {"to": A, "text": "A-JOB-7"}),
+            text_turn("handed off"),
+            text_turn("finished"),
+            text_turn("noticed"),
+            text_turn("noticed"),
+        ],
+    )
+    provider.route(
+        "GIVE-JOB",
+        [tool_turn("send_msg", {"to": LEAD, "text": "WORK-7"}), *[text_turn("ok")] * 3],
+    )
+    # Ordered before A's first route: A's second call also carries A-JOB-7.
+    provider.route("REPORT-7", [text_turn("A finished")], hold=hold_report)
+    provider.route(
+        "A-JOB-7",
+        [tool_turn("send_msg", {"to": LEAD, "text": "REPORT-7"})],
+        hold=hold_a,
+    )
+    async with quiet_squad(tmp_path, sock_path, provider) as (app, clock):
+        await SquadStore(app.store._factory).set_proxy(LEAD, PROXY)
+        await app.store.ensure_session(PROXY, "web")
+        await app.dispatcher.handle(owner("web", PROXY, "GIVE-JOB"))
+        # A is parked mid-turn, so the leader's first stop finds it working.
+        await called(provider, "A-JOB-7")
+        await wait_for_body(app, PROXY, "stopped: members still working")
+        hold_a.set()
+        await called(provider, "REPORT-7")
+        # The leader hears the report and finishes while A is still parked.
+        await leader_done_with_report(provider, app)
+        hold_report.set()
+        await settled(app)
+        finished = [b for _, b in await bodies(app, PROXY) if "stopped: finished" in b]
+        assert len(finished) == 1
+        await clock.later(11)
+        assert await quiet_notices(app, PROXY) == []

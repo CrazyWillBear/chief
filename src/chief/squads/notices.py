@@ -175,8 +175,11 @@ class StopNotices:
             return
         if not await self._idle([squad.leader, *squad.members]):
             return
-        text, failed = self._waiting.pop(squad.leader)
-        await self.stopped(squad.leader, text, failed)
+        # Another member's stop may have judged the leader while this one waited.
+        pending = self._waiting.pop(squad.leader, None)
+        if pending is None:
+            return
+        await self.stopped(squad.leader, *pending)
 
     async def _notify(
         self,
