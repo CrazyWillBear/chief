@@ -18,7 +18,7 @@ from chief.approvals import ApprovalBroker
 from chief.card_frame import card_frame
 from chief.peers.envelope import body_of
 from chief.peers.router import PeerRouter
-from chief.persistence.models import SquadPostRow
+from chief.persistence.models import DirectRow, SquadPostRow
 from chief.persistence.squads import Squad
 from chief.persistence.tasks import SquadTask
 from chief.session_status import SessionStatuses
@@ -104,6 +104,7 @@ def build_squad_page_routes(
             ],
             "tasks": [_task(squad, task, by_number) for task in found],
             "posts": [_post(row, working[row.key]) for row in rows],
+            "direct": [_direct(row) for row in await router.direct_log(squad.key)],
             # At the cap the page can ask for no more, whatever is left.
             "older": older and limit < _POSTS_MAX,
             "finished": [
@@ -226,6 +227,10 @@ async def _answering(
         for key in await squads.woken_by(thread, open_posts):
             names[key].append(short_name(thread))
     return names
+
+
+def _direct(row: DirectRow) -> dict[str, Any]:
+    return {"at": row.created_at, "from": row.sender, "text": row.text} | row.recipients
 
 
 def _post(row: SquadPostRow, answering: list[str]) -> dict[str, Any]:

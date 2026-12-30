@@ -12,10 +12,12 @@ from chief.adapters.base import SYSTEM, Message
 from chief.approval_tools import CardOutcomes
 from chief.approvals import Card
 from chief.budget import Budget
+from chief.peers.envelope import direct_row
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SquadPostRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import TaskNote
+from chief.recipients import Recipients
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_board_daemon import at_call, let_through
@@ -481,3 +483,42 @@ async def test_a_squad_at_its_limit_cannot_be_resumed_from_the_page(
         refused = await client.post("/squads/resume", json={"squad": "squad-1"})
         assert refused.status_code == 409 and "is at its $2.00 limit" in refused.text
         assert (await page_of(client))["stopped"] is True
+
+
+async def test_the_page_lists_the_squads_direct_messages_oldest_first(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        seat = await app.dispatcher._manager.squads.seat("web:lead")
+        assert seat is not None
+        blind = Recipients(("web:a",), bcc=("web:z",))
+        await app.store.save_mails(
+            [
+                direct_row("m-1", "web:lead", blind, "first", seat.key),
+                direct_row(
+                    "m-2", "web:a", Recipients(("web:lead",)), "second", seat.key
+                ),
+                direct_row("m-3", "web:z", Recipients(("web:a",)), "elsewhere", None),
+            ]
+        )
+        page = await page_of(client)
+        assert [
+            {k: row[k] for k in ("from", "to", "cc", "bcc", "text")}
+            for row in page["direct"]
+        ] == [
+            {
+                "from": "web:lead",
+                "to": ["web:a"],
+                "cc": [],
+                "bcc": ["web:z"],
+                "text": "first",
+            },
+            {
+                "from": "web:a",
+                "to": ["web:lead"],
+                "cc": [],
+                "bcc": [],
+                "text": "second",
+            },
+        ]

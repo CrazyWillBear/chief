@@ -4,6 +4,7 @@ Mail is a ``peer_messages`` row per receiver; a post is one row for the whole
 squad (``chief.persistence.board``). A reader sees both as mail.
 """
 
+import json
 import time
 from collections.abc import Sequence
 from datetime import UTC
@@ -30,6 +31,8 @@ from chief.persistence.board import (
     woken,
 )
 from chief.persistence.models import (
+    Base,
+    DirectRow,
     PeerMessageRow,
     SessionRow,
     SquadMemberRow,
@@ -106,11 +109,12 @@ class MailStore(SessionSettings):
         """
         await self.save_mails([mail])
 
-    async def save_mails(self, mails: list[PeerMessageRow]) -> None:
-        """Save messages to their sessions, unread, all or none.
+    async def save_mails(self, mails: Sequence[Base]) -> None:
+        """Save rows, messages unread, all or none.
 
         Args:
-            mails: The message rows, saved in one transaction.
+            mails: The rows, saved in one transaction: a send's copies and its
+                owner's log row.
         """
         async with self._factory() as db:
             db.add_all(mails)
@@ -177,14 +181,24 @@ class MailStore(SessionSettings):
 
         Args:
             sender: The session that may have written.
-            recipient: The session it may have written to.
+            recipient: The session it may have written to, under any of ``to``,
+                ``cc`` or ``bcc``.
         """
         async with self._factory() as db:
-            sent = select(PeerMessageRow.id).where(
-                PeerMessageRow.sender == sender,
-                PeerMessageRow.recipient == recipient,
-            )
+            # Quoted, the key matches a whole recipient, never part of another.
+            named = func.instr(DirectRow.recipients, json.dumps(recipient)) > 0
+            sent = select(DirectRow.id).where(DirectRow.sender == sender, named)
             return await db.scalar(sent.limit(1)) is not None
+
+    async def direct_log(self, squad_key: str) -> Sequence[DirectRow]:
+        """List a squad's logged sends, oldest first.
+
+        Args:
+            squad_key: The squad's key.
+        """
+        async with self._factory() as db:
+            logged = select(DirectRow).where(DirectRow.squad_key == squad_key)
+            return (await db.scalars(logged.order_by(DirectRow.id))).all()
 
     async def owes_wake(self, thread_key: str) -> bool:
         """Tell whether something unread is meant to start a turn on a thread.

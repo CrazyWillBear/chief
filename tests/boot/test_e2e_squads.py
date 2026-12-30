@@ -21,8 +21,10 @@ from playwright.async_api import (
 )
 
 from chief.boot.app import App
+from chief.peers.envelope import direct_row
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import SquadTask, TaskNote
+from chief.recipients import Recipients
 from tests.boot.browser import live_config, login, serving, wait_for
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
@@ -880,6 +882,28 @@ async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(
     await expect(dialog).to_be_visible()
     await page.keyboard.press("Escape")
     await expect(dialog).to_be_hidden()
+
+
+async def test_the_page_logs_the_owners_direct_messages_with_every_recipient(
+    live: tuple[App, str], browser: Browser
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:beta", "web:gamma", "web:delta")
+    await _crew(app)
+    [crew] = await _squads(app).all()
+    sent = Recipients(("web:beta",), cc=("web:gamma",), bcc=("web:delta",))
+    await app.store.save_mails(
+        [direct_row("m-1", "web:alpha", sent, "ship it", crew.key)]
+    )
+
+    page = await signed_in(browser, base_url)
+    await _squad(page, "crew").locator(".squad-name").click()
+    await _tab(page, "Direct messages")
+    [entry] = await page.locator("#sp-direct li").all()
+    await expect(entry.locator(".meta")).to_contain_text("alpha, to beta")
+    await expect(entry.locator(".meta")).to_contain_text("cc gamma")
+    await expect(entry.locator(".meta")).to_contain_text("bcc delta")
+    await expect(entry).to_contain_text("ship it")
 
 
 async def test_the_page_lists_a_squads_finished_sessions_to_read(

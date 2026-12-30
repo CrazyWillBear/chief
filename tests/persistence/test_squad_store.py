@@ -3,10 +3,12 @@
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from chief.peers.envelope import direct_row
 from chief.persistence.db import make_session_factory
 from chief.persistence.models import SquadMemberRow, SquadRow
 from chief.persistence.squads import SquadStore
 from chief.persistence.store import MessageStore
+from chief.recipients import Recipients
 
 
 @pytest.fixture
@@ -189,3 +191,14 @@ async def test_all_names_every_leader_and_member_as_inside(squads: SquadStore) -
     assert squads.inside == frozenset()
     await squads.all()
     assert squads.inside == {"web:lead", "web:a"}
+
+
+async def test_deleting_a_squad_deletes_its_direct_log(
+    squads: SquadStore, store: MessageStore
+) -> None:
+    squad = await squads.insert("site", "web:lead", made=False)
+    await store.save_mails(
+        [direct_row("m-1", "web:lead", Recipients(("web:a",)), "hi", squad.key)]
+    )
+    await squads.delete(squad.id)
+    assert await store.direct_log(squad.key) == []

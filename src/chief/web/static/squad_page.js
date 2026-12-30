@@ -119,6 +119,7 @@ function paintPage(view){
   paintWaiting(view);
   if (sectionChanged("finished", view.finished)) paintFinished(view.finished);
   if (sectionChanged("tasks", view.tasks)) paintTasks(view.tasks);
+  if (sectionChanged("direct", view.direct)) setItems(el("sp-direct"), view.direct.map(directItem));
   const names = view.members.map((m) => m.name);
   if (sectionChanged("posts", [view.posts, numbers, view.older, names]))
     paintPosts(view, numbers);
@@ -226,6 +227,17 @@ el("sp-tabs").onkeydown = (e) => {
   const tab = tabs[(to + tabs.length) % tabs.length];
   showTab(tab.dataset.tab); tab.focus();
 };
+
+/* one send the owner's log keeps: who sent it, who got each copy, and its text */
+function directItem(d){
+  const li = make("li", "post"), body = make("div", "md");
+  const addressed = [["to", d.to], ["cc", d.cc], ["bcc", d.bcc]]
+    .filter(([, threads]) => threads.length)
+    .map(([label, threads]) => `${label} ${threads.map(threadTitle).join(", ")}`);
+  li.append(make("p", "meta", `${threadTitle(d.from)}, ${addressed.join("; ")}`), body);
+  setMarkdown(body, d.text);
+  return li;
+}
 
 function paintFinished(threads){
   const box = el("sp-finished"), [summary, list] = box.children;

@@ -79,6 +79,7 @@
       </section>
       <div id="sp-tabs" class="sp-tabs" role="tablist" aria-label="Squad sections">
         <button id="sp-tab-posts" type="button" role="tab" data-tab="posts" aria-controls="sp-panel-posts" aria-selected="true">Group chat</button>
+        <button id="sp-tab-direct" type="button" role="tab" data-tab="direct" aria-controls="sp-panel-direct" aria-selected="false" tabindex="-1">Direct messages</button>
         <button id="sp-tab-members" type="button" role="tab" data-tab="members" aria-controls="sp-panel-members" aria-selected="false" tabindex="-1">Members</button>
         <button id="sp-tab-settings" type="button" role="tab" data-tab="settings" aria-controls="sp-panel-settings" aria-selected="false" tabindex="-1">Settings</button>
       </div>
@@ -95,6 +96,9 @@
           <p id="sp-wakes" class="meta"></p>
           <button class="box on" type="submit">Post</button>
         </form>
+      </section>
+      <section id="sp-panel-direct" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-direct" hidden>
+        <ol id="sp-direct" class="sp-list"></ol>
       </section>
       <section id="sp-panel-members" class="sp-part" role="tabpanel" aria-labelledby="sp-tab-members" hidden>
         <ul id="sp-members" class="sp-list"></ul>

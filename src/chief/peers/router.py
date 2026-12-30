@@ -27,6 +27,7 @@ from chief.audit import AuditLog
 from chief.peers.envelope import (
     PeerMessage,
     addressing_of,
+    direct_row,
     mail_row,
     new_id,
     render,
@@ -35,6 +36,7 @@ from chief.peers.envelope import (
 from chief.peers.loopguard import LOOP_WARNING, PairCounter
 from chief.peers.pauses import Pauses
 from chief.peers.trust import SUBAGENT_PREFIX, label_for
+from chief.persistence.models import Base, DirectRow
 from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.recipients import Recipients
@@ -191,10 +193,13 @@ class PeerRouter:
             )
             paused = self._pauses.paused(sender, thread)
             copies.append((message, channel, rendered, label, paused))
-        # All or nothing: nothing is recorded or woken unless every copy is saved.
-        await self._store.save_mails(
-            [mail_row(m, rendered, label) for m, _, rendered, label, _ in copies]
-        )
+        rows: list[Base] = [
+            mail_row(m, rendered, label) for m, _, rendered, label, _ in copies
+        ]
+        squad_key = await self._manager.squads.squad_key_of(sender, *targets)
+        rows.append(direct_row(shared, sender, recipients, text, squad_key))
+        # All or nothing: nothing is recorded or woken unless every row is saved.
+        await self._store.save_mails(rows)
         sent: list[str] = []
         kept: list[str] = []
         for message, channel, _, _, paused in copies:
@@ -211,6 +216,14 @@ class PeerRouter:
                 )
         report = [f"sent {shared} to {', '.join(sent)}"] if sent else []
         return "\n".join(report + kept)
+
+    async def direct_log(self, squad_key: str) -> Sequence[DirectRow]:
+        """List a squad's logged sends, oldest first, for the owner's page.
+
+        Args:
+            squad_key: The squad's key.
+        """
+        return await self._store.direct_log(squad_key)
 
     async def label(self, sender: str, to: str) -> str:
         """Say who a session's words to another are stored as coming from.

@@ -6,11 +6,13 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from chief.peers.envelope import direct_row
 from chief.persistence.db import SessionFactory, make_session_factory
 from chief.persistence.models import PeerMessageRow
 from chief.persistence.store import MessageStore
 from chief.provider.base import for_model
 from chief.provider.images import MAIL_ID_KEY
+from chief.recipients import Recipients
 
 
 def mail(
@@ -58,10 +60,44 @@ def test_peer_text_cannot_forge_prompt_sections() -> None:
 async def test_a_thread_has_messaged_only_the_thread_it_sent_to(
     store: MessageStore,
 ) -> None:
-    await store.save_mail(mail("m-1", to="cli:b"))
+    await store.save_mails(
+        [direct_row("m-1", "cli:a", Recipients(("cli:b",)), "hi", None)]
+    )
 
     assert await store.messaged("cli:a", "cli:b")
     assert not await store.messaged("cli:b", "cli:a")
+
+
+async def test_the_direct_log_outlives_clearing_either_thread(
+    store: MessageStore,
+) -> None:
+    await store.save_mails(
+        [direct_row("m-1", "cli:a", Recipients(("cli:b",)), "hi", None)]
+    )
+
+    await store.clear("cli:a")
+    await store.clear("cli:b")
+
+    assert await store.messaged("cli:a", "cli:b")
+
+
+async def test_a_squads_direct_log_lists_each_send_once_oldest_first(
+    store: MessageStore,
+) -> None:
+    everyone = Recipients(("cli:b",), cc=("cli:c",), bcc=("cli:d",))
+    await store.save_mails([direct_row("m-1", "cli:a", everyone, "all", "sq@1")])
+    await store.save_mails(
+        [direct_row("m-2", "cli:b", Recipients(("cli:a",)), "yes", "sq@1")]
+    )
+    await store.save_mails(
+        [direct_row("m-3", "cli:a", Recipients(("cli:z",)), "x", "sq@2")]
+    )
+
+    [first, second] = await store.direct_log("sq@1")
+
+    assert (first.message_id, first.sender, first.text) == ("m-1", "cli:a", "all")
+    assert first.recipients == {"to": ["cli:b"], "cc": ["cli:c"], "bcc": ["cli:d"]}
+    assert (second.message_id, second.sender) == ("m-2", "cli:b")
 
 
 async def test_unread_mail_comes_back_oldest_first_until_it_is_in_the_transcript(

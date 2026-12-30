@@ -457,6 +457,35 @@ async def test_one_send_stores_each_copy_with_its_own_label(
         assert "which speaks" not in outside["content"]
 
 
+async def test_a_squad_send_is_logged_once_with_every_recipient(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("You now lead squad", [text_turn("leading")])
+    provider.route("from session", [text_turn("noted")] * 3)
+    async with squad(tmp_path, sock_path, provider) as app:
+        await use(
+            app,
+            provider,
+            LEADER,
+            "send_msg",
+            to="web:a",
+            cc=["web:b"],
+            bcc=["web:other"],
+            text="all",
+        )
+        seat = await app.dispatcher._manager.squads.seat(LEADER)
+        assert seat is not None
+        [logged] = await app.store.direct_log(seat.key)
+        assert logged.sender == LEADER
+        assert logged.recipients == {
+            "to": ["web:a"],
+            "cc": ["web:b"],
+            "bcc": ["web:other"],
+        }
+        assert logged.text == "all"
+
+
 async def test_session_list_names_each_squads_leader_and_marks_the_leaders(
     tmp_path: Path, sock_path: Path
 ) -> None:

@@ -12,7 +12,7 @@ import secrets
 import time
 from dataclasses import dataclass
 
-from chief.persistence.models import PeerMessageRow
+from chief.persistence.models import DirectRow, PeerMessageRow
 from chief.policy import frame_untrusted, unframe_untrusted
 from chief.recipients import Recipients
 
@@ -64,6 +64,39 @@ def addressing_of(recipients: Recipients, blind: bool = False) -> str:
     if blind:
         parts.append("you were bcc'd")
     return ", " + ", ".join(parts)
+
+
+def direct_row(
+    message_id: str,
+    sender: str,
+    recipients: Recipients,
+    text: str,
+    squad_key: str | None,
+) -> DirectRow:
+    """Build the owner's log row for one send, with every recipient named.
+
+    Args:
+        message_id: The send's shared id.
+        sender: The session that sent it.
+        recipients: Who it went to, under ``to``, ``cc`` and ``bcc``.
+        text: The message body as the sender wrote it.
+        squad_key: The squad the send is news of, else None.
+
+    Returns:
+        A new, unsaved ``squad_direct_log`` row.
+    """
+    return DirectRow(
+        message_id=message_id,
+        sender=sender,
+        recipients={
+            "to": list(recipients.to),
+            "cc": list(recipients.cc),
+            "bcc": list(recipients.bcc),
+        },
+        text=text,
+        created_at=time.time(),
+        squad_key=squad_key,
+    )
 
 
 def mail_row(message: PeerMessage, rendered: str, label: str) -> PeerMessageRow:

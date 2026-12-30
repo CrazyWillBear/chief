@@ -739,7 +739,12 @@ delivers.
 
 **Delivery is a saved row.** `deliver` writes the rendered message to the
 `peer_messages` table before it wakes anyone; "delivered" means "this session has
-unread mail". A busy receiver's inbox is told (`Session.offer_mail`) and its turn
+unread mail".
+
+**The owner's direct log.** `PeerRouter.send` saves one `squad_direct_log` row per
+send, in the same transaction as its copies, naming every `to`, `cc` and `bcc`. It is
+the owner's Direct messages tab, and `messaged` reads it. A clear keeps it; deleting
+the squad drops its rows (`squad_key`); a send outside any squad keeps its row. A busy receiver's inbox is told (`Session.offer_mail`) and its turn
 reads the mail after its next tool batch; an idle receiver, or one whose turn
 ended first, gets a tracked background `Dispatcher.wake_mail`. Never awaited
 inline — that would stall the sender, or deadlock on a self-thread. Any turn that
@@ -909,7 +914,8 @@ attached after the tools are registered).
   session. Monitor, schedule and mail wakes run a member's turns as before.
 - `message_problem(caller, target, answering=False)`: any session may message a member;
   a member messages outside its squad only when `answering` (the target has messaged
-  it). `PeerRouter.send` applies it. A finished session reaches nobody and nobody
+  it, per the `squad_direct_log` table, which a clear keeps). `PeerRouter.send` applies
+  it. A finished session reaches nobody and nobody
   reaches it.
 - `reach_problem(caller, target, wipes=False)`: the narrower rule for everything else:
   a member reaches only its own squad, an outside session reaches a squad only through
