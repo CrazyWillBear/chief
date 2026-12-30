@@ -34,7 +34,7 @@ from chief.agent.model_call import OnDelta
 from chief.agent.prompt import INSTRUCTIONS_PATH, SOUL_PATH, read_owner_file
 from chief.agent.reply_reminder import TALK, Reply
 from chief.agent.restart_gate import NullGate, RestartGate, TurnTicket
-from chief.agent.timestamps import user_message
+from chief.agent.timestamps import tool_message, user_message
 from chief.agent.turn_budget import (
     BUDGET_STOP_TEXT,
     SpendStop,
@@ -63,6 +63,12 @@ logger = logging.getLogger(__name__)
 # Turns that run uncompacted after a threshold compaction fails, before the
 # next try; the history is whole meanwhile, and 0.4 of the window leaves room.
 COMPACT_BACKOFF_TURNS = 5
+
+# The answer a tool call gets when its turn is cut off before the result is kept.
+INTERRUPTED_RESULT = (
+    "error: interrupted before this tool call finished; it may or may not have "
+    "taken effect, so check before repeating it"
+)
 
 
 async def _never_stopped() -> str | None:
@@ -483,6 +489,8 @@ class Session:
             opening, self._outcomes = self._outcomes, []
             mail_opens = False
             if opening:
+                # Answer a cut-off call first, or the pair lands ahead of it.
+                await self._repair_unanswered()
                 await self._store.append(self.thread_key, opening)
                 self._messages.extend(opening)
             elif not (resume and self._owes_reply()):
@@ -620,6 +628,7 @@ class Session:
         woken_by: frozenset[str],
     ) -> TurnResult:
         self._typed = typed_by_owner(opening, self._typed)
+        await self._repair_unanswered()
         # A stopped squad's member keeps its message for after /squad resume:
         # stored and marked read, no model call, no hooks or compaction.
         if held := await self._stop_text():
@@ -679,6 +688,7 @@ class Session:
             *opening,
         ]
         baseline = len(transcript)
+        self._messages.extend(persisted)
         # Where this turn starts, for the pre_tool hooks: its first opening
         # message, or the outcome or resumed message before it and its hook blocks.
         start = baseline - len(opening)
@@ -690,46 +700,33 @@ class Session:
         async def stop() -> bool:
             return spend.stop() or await self._stop_text() is not None
 
-        try:
-            result = await run_turn(
-                provider=self._provider,
-                model=model,
-                messages=transcript,
-                start=start,
-                tools=self._tools,
-                on_delta=self._streamed(on_delta),
-                post_tool=tool_screener(
-                    self._hooks, self._hooks_timeout_seconds, logger
-                ),
-                on_commit=self._live_append,
-                on_tool=self._tool_started(on_tool),
-                on_tool_result=self._tool_ended(on_tool_result),
-                injections=self._inbox,
-                on_interim=on_interim,
-                on_reasoning=self._streamed(on_reasoning),
-                # Not output for the page: only moves the quiet check's stamp.
-                on_progress=self._stamp,
-                stop=stop,
-                on_usage=on_usage,
-                effort=self.effort,
-                undelivered=unstreamed(self._origin_channel),
-                reply=self._reply,
-            )
-        except BaseException:
-            # A provider/network raise mid-turn must not orphan the turn: the
-            # store already has the user message and whatever `_live_append`
-            # committed (`transcript` is mutated in place by `run_turn`), so
-            # in-memory history has to catch up to the same point before the
-            # exception propagates — otherwise the next turn diverges from
-            # what's on disk.
-            self._messages.extend([*persisted, *transcript[baseline:]])
-            raise
+        result = await run_turn(
+            provider=self._provider,
+            model=model,
+            messages=transcript,
+            start=start,
+            tools=self._tools,
+            on_delta=self._streamed(on_delta),
+            post_tool=tool_screener(self._hooks, self._hooks_timeout_seconds, logger),
+            on_commit=self._live_append,
+            on_tool=self._tool_started(on_tool),
+            on_tool_result=self._tool_ended(on_tool_result),
+            injections=self._inbox,
+            on_interim=on_interim,
+            on_reasoning=self._streamed(on_reasoning),
+            # Not output for the page: only moves the quiet check's stamp.
+            on_progress=self._stamp,
+            stop=stop,
+            on_usage=on_usage,
+            effort=self.effort,
+            undelivered=unstreamed(self._origin_channel),
+            reply=self._reply,
+        )
         if spend.stop() and not result.text:
             result = replace(result, text=BUDGET_STOP_TEXT, from_host=True)
         elif not result.text and (held := await self._stop_text()):
             result = replace(result, text=held, from_host=True)
         new_messages = [*persisted, *transcript[baseline:]]
-        self._messages.extend(new_messages)
         if result.last_prompt_tokens:
             # That prompt carried everything but the reply it produced.
             sent = estimate_tokens(self._messages[:-1])
@@ -1002,8 +999,17 @@ class Session:
         )
 
     async def _commit(self, new_messages: list[dict[str, Any]]) -> None:
-        self._messages.extend(new_messages)
         await self._store.append(self.thread_key, new_messages)
+        self._messages.extend(new_messages)
+
+    async def _repair_unanswered(self) -> None:
+        """Answer each call a cut-off turn left open, before the next model call."""
+        repairs = [
+            tool_message(call["id"], INTERRUPTED_RESULT)
+            for call in unanswered_calls(self._messages)
+        ]
+        if repairs:
+            await self._commit(repairs)
 
     async def record_notice(self, text: str) -> bool:
         """Record a notice from chief as an assistant message, between turns.
@@ -1025,10 +1031,12 @@ class Session:
             return True
 
     async def _live_append(self, message: dict[str, Any]) -> None:
-        """Persist one turn message the instant the loop produces it."""
+        """Persist one turn message the instant the loop produces it.
+
+        Memory takes the message only once the store has it, so after a failed
+        write the two still agree.
+        """
         self._stamp()
         self._typed = typed_by_owner((message,), self._typed)
-        # ``self._messages`` is extended once, in ``_one_turn``, after the whole
-        # turn finishes; this only writes the store early, so a concurrent
-        # reader sees real progress mid-turn.
         await self._store.append(self.thread_key, [message])
+        self._messages.append(message)

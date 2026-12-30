@@ -7,6 +7,7 @@ so every default lives on the schema and nowhere else.
 
 import dataclasses
 import logging
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -60,11 +61,16 @@ def load_raw(path: Path = Path("config.yaml")) -> dict[str, Any]:
         The raw mapping, ``{}`` when the file is absent.
 
     Raises:
-        ConfigError: On a duplicate top-level or nested key.
+        ConfigError: On a duplicate top-level or nested key, or a file that is
+            not a mapping.
     """
-    if path.exists():
-        return yaml.load(path.read_text(), Loader=_StrictLoader) or {}
-    return {}
+    if not path.exists():
+        return {}
+    raw = yaml.load(path.read_text(), Loader=_StrictLoader) or {}
+    if not isinstance(raw, dict):
+        # The type only: the file may hold credentials, and this text is logged.
+        raise ConfigError(f"{path}: must be a mapping, got {type(raw).__name__}")
+    return raw
 
 
 # Yaml blocks: the field ``<block>_<key>`` is read from ``<block>.<key>``; every
@@ -135,9 +141,10 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         The typed config.
 
     Raises:
-        ConfigError: If a value is the wrong shape, ``imessage.mode`` is anything
-            but the ignored ``dedicated``, or ``imessage.owner_db_path`` is set
-            without ``imessage.self_handles``.
+        ConfigError: If a value is the wrong shape or would misfire (a negative
+            or NaN ``budget.cap_usd``, ``max_concurrent_sessions`` below 1),
+            ``imessage.mode`` is anything but the ignored ``dedicated``, or
+            ``imessage.owner_db_path`` is set without ``imessage.self_handles``.
     """
     raw = load_raw(path)
     mode = _lookup(raw, "imessage.mode")
@@ -172,6 +179,18 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         # ``from None``: pydantic's own text repeats the input, and the chained
         # traceback lands in the log — a block may hold credentials.
         raise ConfigError(_describe(exc)) from None
+    # These pass the type check but would misfire: a NaN or negative cap reads as
+    # no cap at all, and zero sessions leaves every turn waiting forever.
+    if not (math.isfinite(config.budget_cap_usd) and config.budget_cap_usd >= 0):
+        raise ConfigError(
+            f"budget.cap_usd: got {config.budget_cap_usd!r} — use 0 for no cap, or "
+            "a dollar amount such as 20"
+        )
+    if config.max_concurrent_sessions < 1:
+        raise ConfigError(
+            f"max_concurrent_sessions: got {config.max_concurrent_sessions!r} — set "
+            "at least 1, e.g. 10"
+        )
     if config.imessage_owner_db_path and not config.imessage_self_handles:
         # Fail closed: without self_handles, chief's own replies come back out
         # of the owner's store as ordinary inbound rows and reach the bus.

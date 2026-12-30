@@ -86,16 +86,15 @@ def as_handles(value: Any) -> tuple[str, ...]:
         return ()
     if isinstance(value, str):
         return (value,)
-    if isinstance(value, list | tuple):
-        return tuple(str(v) for v in value)
+    if isinstance(value, list | tuple) and all(isinstance(v, str) for v in value):
+        return tuple(value)
     # A bare ``+15551234567`` parses as the int 15551234567, silently dropping the
     # "+"; coercing it would scope to the wrong chat and fail silently. Raising
     # also turns a ``tuple(int)`` TypeError deep in boot (a boot loop) into an
     # actionable error.
     raise ConfigError(
-        "imessage.owner_handles must be a quoted handle or a list of quoted "
-        f'handles (e.g. ["+15551234567"]), got {type(value).__name__} '
-        f"{value!r} — quote it so YAML keeps the leading '+'."
+        f"imessage.owner_handles: got {value!r} — quote each handle so YAML keeps "
+        "the leading '+', e.g. ['+15551234567']"
     )
 
 
