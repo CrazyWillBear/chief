@@ -201,11 +201,12 @@ def test_a_chat_with_other_people_takes_its_list_by_name(tmp_path: Path) -> None
     assert _offered(sets, other_people=True) == {"web_fetch", "send_msg"}
 
 
-def test_a_chat_with_other_people_with_an_unknown_list_offers_nothing(
+def test_a_chat_with_other_people_with_an_unknown_list_keeps_send_msg(
     tmp_path: Path,
 ) -> None:
-    sets = _sets(tmp_path, "tools: {set: nosuch}\n")
-    assert _offered(sets, other_people=True) == set()
+    for name in ("nosuch", "bare"):
+        sets = _sets(tmp_path, f"tools: {{set: {name}}}\n")
+        assert _offered(sets, other_people=True) == {"send_msg"}
 
 
 def test_a_chat_with_other_people_refuses_reply_once_it_is_off(tmp_path: Path) -> None:
@@ -215,9 +216,9 @@ def test_a_chat_with_other_people_refuses_reply_once_it_is_off(tmp_path: Path) -
     assert sets.admits("cli:t", "send_msg", other_people=True)
 
 
-def test_a_locked_chat_with_other_people_offers_nothing(tmp_path: Path) -> None:
+def test_a_locked_chat_with_other_people_keeps_send_msg(tmp_path: Path) -> None:
     sets = _sets(tmp_path, "tools: 3\n")
-    assert _offered(sets, other_people=True) == set()
+    assert _offered(sets, other_people=True) == {"send_msg"}
 
 
 def test_the_panel_lists_only_lists_with_an_allow(tmp_path: Path) -> None:

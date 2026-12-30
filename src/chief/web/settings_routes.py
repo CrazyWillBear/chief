@@ -5,10 +5,10 @@ arguments, and the chat's auto mode.
 
 Each tool is On, Ask me each time, or Off. Off is the owner's ``tools`` entry
 (``OWNER_HOLDER``); Ask is an ``ask`` rule under the tool's bare name. The reporting
-tools are always On and never change here. A chat whose settings cannot be used, has
-a tool set, or has a bad tools block shows its tools as they are, and changes none of
-them. A change the owner makes here is the owner typing in the chat, so it is recorded
-as such.
+tools (only ``send_msg`` in a chat with other people) are always On and never change
+here. A chat whose settings cannot be used, or has a bad tools block, shows its tools
+as they are, and changes none of them. A change the owner makes here is the owner
+typing in the chat, so it is recorded as such.
 """
 
 from collections.abc import Callable, Mapping
@@ -19,9 +19,8 @@ from starlette.routing import Route
 
 from chief.agent.manager import SessionManager
 from chief.agent.tool_sets import (
-    REPORTING_TOOLS,
-    SEND_MSG,
     ToolSets,
+    always_offered,
     steer_words,
 )
 from chief.mcpclient.manager import mcp_offered
@@ -38,6 +37,11 @@ def _note(fixed: bool, offered: bool) -> str | None:
     if fixed:
         return REPORTS_BACK
     return None if offered else NOT_OFFERED
+
+
+def _kept(other_people: bool) -> str:
+    """Name what a chat is still offered when its tools setting can't be used."""
+    return "only send_msg is" if other_people else "only the reporting tools are"
 
 
 def build_settings_routes(
@@ -61,7 +65,7 @@ def build_settings_routes(
     """
     files = manager.files
 
-    def notices(thread: str) -> list[str]:
+    def notices(thread: str, other_people: bool) -> list[str]:
         """Say why a chat's tools cannot be changed here, one line each."""
         messages = []
         path = files.settings_path(thread)
@@ -73,19 +77,19 @@ def build_settings_routes(
         block = files.tools(thread)
         if block is LOCKED_TOOLS:
             messages.append(
-                "This chat's tools setting is bad, so only the reporting tools are "
-                f"offered. Fix {path} to change its tools here."
+                f"This chat's tools setting is bad, so {_kept(other_people)} offered. "
+                f"Fix {path} to change its tools here."
             )
         return messages
 
     def list_notice(thread: str, other_people: bool) -> list[str]:
-        """Say why a tool list the chat names offers nothing, if one does."""
+        """Say why a tool list the chat names can't be used, if one can't."""
         name = tool_sets.list_problem(thread, other_people=other_people)
         if name is None:
             return []
-        what = "nothing" if other_people else "only the reporting tools"
         return [
-            f"Tool list '{name}' is not defined, or has no allow, so {what} is offered."
+            f"Tool list '{name}' is not defined, or has no allow, "
+            f"so {_kept(other_people)} offered."
         ]
 
     def listed(thread: str) -> list[str]:
@@ -116,13 +120,12 @@ def build_settings_routes(
         """Each listed tool, with what the chat really does with it."""
         mcp = manager.mcp
         blocked = files.blocked(thread) is not None
-        frozen = bool(notices(thread))
+        frozen = bool(notices(thread, other_people))
         off = tool_sets.off(thread)
         asked = files.rules(thread, "ask")
         out: list[dict[str, object]] = []
         for name in listed(thread):
-            # With other people only send_msg is always on; the list says the rest.
-            fixed = name in REPORTING_TOOLS and (not other_people or name == SEND_MSG)
+            fixed = always_offered(name, other_people=other_people)
             offered = fixed or mcp_offered(
                 name,
                 opt_in=mcp.opt_in,
@@ -160,7 +163,8 @@ def build_settings_routes(
         other_people = await others(thread)
         return JSONResponse(
             {
-                "notices": notices(thread) + list_notice(thread, other_people),
+                "notices": notices(thread, other_people)
+                + list_notice(thread, other_people),
                 "lists": list_options(thread, other_people),
                 "tools": rows(thread, other_people),
                 "always_here": list(files.rules(thread, "allow")),

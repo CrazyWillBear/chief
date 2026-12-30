@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from chief.config.schema import ToolProfile
 from chief.persistence.session_files import SETTINGS_FILE, SessionFiles, session_dir
 from chief.policy import owner_audience
+from chief.web.settings_routes import REPORTS_BACK
 from tests.web.test_web import WebParts, build_app, login
 
 MCP_TOOL = "mcp_google_list_events"
@@ -298,6 +299,29 @@ async def test_a_tool_list_the_config_does_not_define_is_named_in_a_notice(
 
     assert any("'nosuch' is not defined" in notice for notice in body["notices"])
     assert _states(body) == {"read_file": "off", "shell": "off", MCP_TOOL: "off"}
+
+
+@pytest.mark.parametrize("tools", ["[not, a, block]", "{set: nosuch}"])
+async def test_a_bad_list_in_a_chat_with_other_people_still_offers_send_msg(
+    engine: AsyncEngine, tmp_path: Path, tools: str
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    path = session_dir(STRANGER, tmp_path) / SETTINGS_FILE
+    path.parent.mkdir(parents=True)
+    # An ask rule lists send_msg, which this app does not register.
+    path.write_text(f"tools: {tools}\n")
+    parts[4].files.add_rule(STRANGER, "ask", "send_msg")
+
+    body = (await _get(parts, STRANGER)).json()
+
+    row = _rows(body)["send_msg"]
+    assert row["state"] != "off"
+    assert row["note"] == REPORTS_BACK
+    assert _states(body)["shell"] == "off"
+    assert any("only send_msg is offered" in notice for notice in body["notices"])
 
 
 async def test_an_unusable_settings_file_asks_every_call_and_cannot_change(

@@ -5,10 +5,10 @@ or several (``tool_profiles``, or the built-in ``texting``): a tool is offered
 only if every named list admits it. ``on`` adds extra names on top of the list,
 and ``off`` takes names away, each marked with the session that took it. An
 unknown list, or one with no ``allow``, offers only the reporting tools. A chat
-with other people (anyone but the owner) takes ``texting`` when it names no list, is
-offered nothing for an unknown list, and keeps ``send_msg``. Only the owner picks a
+with other people (anyone but the owner) takes ``texting`` when it names no list, and
+always keeps ``send_msg`` in place of the reporting tools. Only the owner picks a
 chat's list, so a list may offer it anything; ``steer_words`` says what the panel
-warns about. A bad block offers only the reporting tools. The block is read live,
+warns about. A bad block is treated as an unknown list. The block is read live,
 so an edit applies to the next model call.
 """
 
@@ -52,6 +52,16 @@ STEERS_OTHER = "running actions on this machine or in your chats"
 BUILT_IN_LISTS = {TEXTING: ToolProfile(allow=(REPLY,))}
 
 
+def always_offered(name: str, *, other_people: bool) -> bool:
+    """Tell whether a session keeps a tool whatever its ``tools`` block says.
+
+    Args:
+        name: The tool's name.
+        other_people: Whether the session's chat reaches anyone but the owner.
+    """
+    return name == SEND_MSG if other_people else name in REPORTING_TOOLS
+
+
 def steer_words(tool: str) -> str | None:
     """Say what a tool lets a chat's people steer, None for one that is safe.
 
@@ -87,20 +97,22 @@ class ToolSets:
             name: The tool's name.
             other_people: Whether the session's chat reaches anyone but the owner.
         """
+        if always_offered(name, other_people=other_people):
+            return True
+        return self._listed(
+            thread_key, name, other_people=other_people
+        ) and name not in self.off(thread_key)
+
+    def _listed(self, thread_key: str, name: str, *, other_people: bool) -> bool:
+        """Whether a session's lists and ``on`` offer a tool, whatever is off."""
         block = self._files.tools(thread_key)
         if block is LOCKED_TOOLS:
-            return not other_people and name in REPORTING_TOOLS
-        if not other_people and name in REPORTING_TOOLS:
-            return True
+            return False
         names = self.chosen(thread_key, other_people=other_people)
         if names is None:
-            return name not in self.off(thread_key)
+            return True
         profiles = self._profiles(names)
         if profiles is None:
-            return False
-        if other_people and name == SEND_MSG:
-            return True
-        if name in self.off(thread_key):
             return False
         on = block.get("on") if isinstance(block, dict) else None
         if isinstance(on, list) and name in on:
@@ -137,7 +149,7 @@ class ToolSets:
         )
 
     def list_problem(self, thread_key: str, *, other_people: bool) -> str | None:
-        """Return the first list name a session names that offers nothing, if any.
+        """Return the first list a session names that is unknown or empty, if any.
 
         Args:
             thread_key: The session.

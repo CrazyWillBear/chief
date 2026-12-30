@@ -608,7 +608,8 @@ A chat whose audience is not the owner has no owner-only floor on its tools. Its
 list is the chat's `tools` block: `set` names a list (`texting` unless the owner
 names another), `on` adds tools to it and `off` removes them. Setting a tool to On or to
 Ask in the panel puts it in `on`; Ask also saves its `ask` rule, so each call is carded.
-`texting` is `reply` only, and `send_msg` stays on. A list may give such a chat any
+`texting` is `reply` only. `send_msg` is always on, and is all that is left when the
+`tools` block is bad or names an unknown list. A list may give such a chat any
 tool, so the panel asks once before it saves a list or a tool that could let the other people steer it. That is
 every tool but `reply` and `send_msg`, MCP tools and ones added later included: a
 `schedule` or `monitor` can wake another of the owner's chats. A few have words of their
