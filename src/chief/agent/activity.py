@@ -17,6 +17,7 @@ from chief.provider.images import (
     HOOK_KEY,
     MAIL_ID_KEY,
     NOTE_KEY,
+    NOTICE_KEY,
 )
 
 
@@ -51,7 +52,12 @@ async def read_activity(store: MessageStore, thread_key: str) -> Activity:
     Returns:
         The thread's activity, with ``running`` and ``tool`` unset.
     """
-    rows = await store.timed_messages(thread_key)
+    # A notice is chief's own word, not a turn: it must not look like one.
+    rows = [
+        row
+        for row in await store.timed_messages(thread_key)
+        if NOTICE_KEY not in row[1]
+    ]
     if not rows:
         return Activity()
     seen = rows[-1][0]

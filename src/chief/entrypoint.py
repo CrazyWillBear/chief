@@ -65,10 +65,7 @@ async def report_restart(app: "App", instance_dir: Path) -> None:
     if not owner_audience(channel, thread, owner_handles=handles):
         channel, thread = primary_target(app.config)
         text = f"{text} [asked in thread {notice.thread_key}]"
-    try:
-        await app.dispatcher.adapter(channel).send(thread, text)
-    except Exception:
-        logger.exception("could not report the restart on %s", notice.channel)
+    await app.dispatcher.keep_notice(channel, thread, text)
 
 
 async def deliver_subagent_notices(app: "App", data_dir: Path) -> None:

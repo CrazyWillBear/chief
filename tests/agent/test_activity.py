@@ -16,6 +16,7 @@ from chief.provider.images import (
     INJECTED_KEY,
     MAIL_ID_KEY,
     NOTE_KEY,
+    NOTICE_KEY,
     SYNTHETIC_KEY,
 )
 
@@ -151,3 +152,15 @@ async def test_the_transcript_is_not_typed_after_mail_that_woke_the_member(
 def test_a_joined_owner_message_is_still_the_owners() -> None:
     joined = {"role": "user", "content": "stop", INJECTED_KEY: True, SENDER_KEY: OWNER}
     assert typed_by_owner([MAIL, CALLS, RESULT, joined])
+
+
+async def test_a_notice_after_a_finished_turn_changes_nothing(
+    store: MessageStore,
+) -> None:
+    key = "web:member"
+    await store.append(key, [OWNERS_TEXT, CALLS, RESULT, CLOSING])
+    before = await read_activity(store, key)
+    await store.append(
+        key, [{"role": "assistant", "content": "back up", NOTICE_KEY: True}]
+    )
+    assert await read_activity(store, key) == before

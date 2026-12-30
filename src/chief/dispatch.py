@@ -411,7 +411,7 @@ class Dispatcher:
         )
         for card_id in self._approvals.take_refused():
             notice = asyncio.create_task(
-                self.post_notice(
+                self.keep_notice(
                     message.channel, message.thread_key, refusal_text(card_id)
                 )
             )
@@ -647,7 +647,7 @@ class Dispatcher:
             text: The notice's text.
 
         Returns:
-            True once recorded; False when a tool call is still unanswered.
+            True once recorded; False when a call or message is still unanswered.
         """
         session = await self._manager.get_or_create(thread_key, channel)
         return await session.record_notice(text)
@@ -662,13 +662,13 @@ class Dispatcher:
 
         Returns:
             True once recorded; a live send that fails is logged only. False when
-            the thread's session refuses (a tool call is unanswered) or the record
-            fails.
+            the thread's session refuses (a call or message is unanswered) or the
+            record fails.
         """
         try:
             if not await self.record_notice(channel, thread_key, text):
                 logger.info(
-                    "%s has an unanswered tool call; the notice waits", thread_key
+                    "%s has an unanswered call or message; the notice waits", thread_key
                 )
                 return False
         except Exception:

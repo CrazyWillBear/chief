@@ -46,6 +46,9 @@ SYNTHETIC_KEY = "synthetic"
 # Set on an assistant message whose text the host sent nowhere (an iMessage
 # thread the owner reads only through ``text_owner``).
 UNSENT_KEY = "unsent"
+# Set on an assistant message that records a notice from chief itself (a restart's
+# "back up"): it is not a turn, so it never ends or starts one.
+NOTICE_KEY = "notice"
 # What a stored message is, for chief's own use: never sent to a model.
 STORED_ONLY_KEYS = (
     IMAGES_KEY,
@@ -58,6 +61,7 @@ STORED_ONLY_KEYS = (
     NOTE_KEY,
     CARD_ID_KEY,
     UNSENT_KEY,
+    NOTICE_KEY,
 )
 # A flat per-image estimate for the compaction threshold: a ~1568px photo is
 # about 1.6k tokens to Claude; counting its base64 (~400k chars) would trip

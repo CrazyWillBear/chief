@@ -20,6 +20,7 @@ from chief.boot.app import App, build_app
 from chief.entrypoint import report_restart
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.restart.notice import RestartNotice, write_restart_notice
+from chief.web.view import render_transcript
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
 
@@ -270,6 +271,20 @@ async def test_a_reply_on_the_owners_web_thread_is_sent(
         )
         assert web.sent == [("web:main", "morning")]
         assert web.deltas
+
+
+async def test_restart_notice_is_kept_in_the_web_thread(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    # Live only, the notice vanished on a page reload: it is recorded in the thread.
+    async with running(tmp_path, sock_path, FakeProvider([])) as (app, _device, web):
+        write_restart_notice(tmp_path, RestartNotice("web", "web:main"))
+        await report_restart(app, tmp_path)
+        rows = render_transcript(await app.store.load("web:main"))
+        assert [row["text"] for row in rows if row["role"] == "chief"] == [
+            "✅ restart success — back up"
+        ]
+        assert web.sent == [("web:main", "✅ restart success — back up")]
 
 
 async def test_restart_notice_for_a_stranger_thread_goes_to_the_owner_instead(
