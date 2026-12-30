@@ -345,7 +345,9 @@ async def _build_agent_core(
     async def record_owner_notice(text: str) -> bool:
         return await dispatcher.post_notice(*primary, text)
 
-    async def run_scheduled(thread: str, schedule: int, command: str) -> dict[str, Any]:
+    async def run_scheduled(
+        thread: str | None, schedule: int, command: str
+    ) -> dict[str, Any]:
         with restart.outside_turn():
             return await shell_service.run(ShellKey(thread, schedule=schedule), command)
 

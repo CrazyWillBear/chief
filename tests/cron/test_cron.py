@@ -208,7 +208,7 @@ async def test_quiet_hours_hold_a_prompt_to_their_end_but_not_a_command(
     # A silent command has no owner attention to protect, so it runs.
     ran: list[str] = []
 
-    async def run(thread: str, schedule: int, command: str) -> dict[str, Any]:
+    async def run(thread: str | None, schedule: int, command: str) -> dict[str, Any]:
         ran.append(f"{thread} {schedule} {command}")
         return {"exit_code": 0}
 
@@ -217,9 +217,31 @@ async def test_quiet_hours_hold_a_prompt_to_their_end_but_not_a_command(
     command_id = await rig.add(command="ls")
     await rig.tick()
     assert await rig.tick(minutes=1) == []
-    assert ran == [f"cli:home {command_id} ls"]
+    assert ran == [f"None {command_id} ls"]  # no such chat here
     assert await rig.tick(minutes=118) == []
     assert await rig.tick(minutes=1) == ["cli:home"]
+
+
+async def test_a_command_belongs_to_the_chat_that_made_it_not_to_its_name(
+    rig: Rig,
+) -> None:
+    """What a scheduled command may read follows its chat."""
+    ran: list[str | None] = []
+
+    async def run(thread: str | None, schedule: int, command: str) -> dict[str, Any]:
+        ran.append(thread)
+        return {"exit_code": 0}
+
+    rig.boot(run_command=run)
+    await rig.store.ensure_session("web:a", "web")
+    await rig.add("web:a", command="ls")
+    await rig.tick()
+    await rig.tick(minutes=1)
+    await rig.store.delete_session("web:a")
+    await rig.tick(minutes=1)
+    await rig.store.ensure_session("web:a", "web")
+    await rig.tick(minutes=1)
+    assert ran == ["web:a", None, None]
 
 
 async def test_a_command_schedule_runs_in_its_own_shell_and_wakes_nobody(
@@ -229,7 +251,7 @@ async def test_a_command_schedule_runs_in_its_own_shell_and_wakes_nobody(
         workspace_dir=str(tmp_path / "ws"), timeout_seconds=5.0, output_limit=10_000
     )
 
-    async def run(thread: str, schedule: int, command: str) -> dict[str, Any]:
+    async def run(thread: str | None, schedule: int, command: str) -> dict[str, Any]:
         return await shell.run(ShellKey(thread, schedule=schedule), command)
 
     rig.boot(run_command=run)
@@ -246,7 +268,7 @@ async def test_a_command_schedule_runs_in_its_own_shell_and_wakes_nobody(
 
 
 async def test_a_failing_schedule_costs_no_other_schedule(rig: Rig) -> None:
-    async def broken(thread: str, schedule: int, command: str) -> dict[str, Any]:
+    async def broken(thread: str | None, schedule: int, command: str) -> dict[str, Any]:
         raise OSError("no shell")
 
     rig.boot(run_command=broken)

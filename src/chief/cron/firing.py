@@ -10,14 +10,15 @@ from typing import Any
 from chief.adapters.base import SYSTEM, HandleMessage, Message
 from chief.agent.wipe import ShieldedError
 from chief.persistence.db import SessionFactory
-from chief.persistence.models import ScheduleRow
+from chief.persistence.models import ScheduleRow, SessionRow
 
 logger = logging.getLogger(__name__)
 
 #: Runs one command on a named shell thread, returning the shell result dict
 #: (``ShellService.run``). A command schedule cannot fire without one.
-#: Runs a schedule's command: the chat it belongs to, its id, the command.
-RunCommand = Callable[[str, int, str], Awaitable[dict[str, Any]]]
+#: Runs a schedule's command: the chat it belongs to (None once that is deleted), its
+#: id, the command.
+RunCommand = Callable[[str | None, int, str], Awaitable[dict[str, Any]]]
 
 #: Wipes a thread's transcript (``SessionManager.refresh``); False if mid-turn.
 ClearSession = Callable[[str], Awaitable[bool]]
@@ -82,7 +83,7 @@ class Firing:
         logger.info("schedule %s fired: %s", schedule.id, schedule.description)
         if schedule.command:
             await self._run_scheduled_command(
-                schedule.wake_thread, schedule.id, schedule.command
+                await self._chat_of(schedule), schedule.id, schedule.command
             )
             return
         # The wait for a thread can outlast the row as it was when it came due:
@@ -167,8 +168,16 @@ class Firing:
         if recorded:
             self._told.add(_told_key(schedule))
 
+    async def _chat_of(self, schedule: ScheduleRow) -> str | None:
+        """The chat that made the schedule, not a later one by the same name."""
+        async with self._factory() as db:
+            chat = await db.get(SessionRow, schedule.wake_thread)
+        if chat is None or chat.created_at > schedule.created_at:
+            return None
+        return chat.thread_key
+
     async def _run_scheduled_command(
-        self, thread: str, schedule_id: int, command: str
+        self, thread: str | None, schedule_id: int, command: str
     ) -> None:
         """Run a command row on a shell of its own, with its chat's rights."""
         # The dedicated shell keeps scheduled work from mutating a

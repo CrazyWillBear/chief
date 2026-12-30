@@ -682,11 +682,13 @@ shell starts with one end of a socket pair, so chief knows who asks by the end i
 holds, never by what the question says. No other shell can open that end. The questions
 are three fixed ones (list, search, read), never SQL, and the permission is read again
 for each. A chat's subagents share one shell, and a scheduled command has its own; both
-ask as that chat, and may read what it may when they ask. Which chat a shell belongs to
-is never read from a name (`ShellKey`): an agent can name a chat anything. A granted
-network run gets no answers. The line is no wall between a chat and what it runs: any
-program in its shell may ask what the chat itself may. With `shell.sandbox: false` the
-shell can read the database file directly, so the permission then holds nothing back.
+ask as that chat, and may read what it may when they ask. Once that chat is deleted its
+scheduled commands count as no chat's, also when a new one gets the same name. Which
+chat a shell belongs to is never read from a name (`ShellKey`): an agent can name a
+chat anything. A granted network run gets no answers. The line is no wall between a
+chat and what it runs: any program in its shell may ask what the chat itself may. With
+`shell.sandbox: false` the shell can read the database file directly, so the permission
+then holds nothing back.
 
 Some files hold what was said in several chats (`boot/walls.py`, `private_paths`): the
 instance's git history, whose older commits quote messages, `data/audit.jsonl`,
