@@ -195,6 +195,27 @@ def fetch_rows(db_path: Path, after: int) -> list[PolledRow]:
         ]
 
 
+def last_rowid_sent_by(db_path: Path, when: float) -> int:
+    """Return the highest rowid whose message was sent at or before ``when``.
+
+    Walks back from the head, so only the rows sent after ``when`` are read.
+
+    Args:
+        db_path: The ``chat.db`` to read.
+        when: Epoch seconds.
+
+    Returns:
+        That rowid, or 0 when every row was sent after ``when``.
+    """
+    with open_ro(db_path) as conn:
+        for rowid, date in conn.execute(
+            "SELECT ROWID, date FROM message ORDER BY ROWID DESC"
+        ):
+            if sent_at(date or 0) <= when:
+                return int(rowid)
+    return 0
+
+
 def head_rowid(db_path: Path) -> int:
     """Return the store's current max rowid, where a first boot starts.
 

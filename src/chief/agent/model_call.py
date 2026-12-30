@@ -20,6 +20,7 @@ from chief.provider.base import (
     ProviderError,
     ReasoningDelta,
     Sampling,
+    StreamCut,
     TextDelta,
     ToolCall,
     for_model,
@@ -88,8 +89,8 @@ async def stream_once(
     )
     try:
         return await attempt(images=True)
-    except ProviderError:
-        if started or not loadable(messages):
+    except ProviderError as exc:
+        if started or isinstance(exc, StreamCut) or not loadable(messages):
             raise
         logger.warning("model %s refused the photos; retrying without them", model)
         return await attempt(images=False)

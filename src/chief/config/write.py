@@ -117,7 +117,7 @@ def _merge(node: CommentedMap, updates: dict[str, Any], *, last: bool) -> None:
             # In place, so the comments on the items already there stay.
             current.extend(_pinned(value[len(current) :]))
         else:
-            _add(node, key, _pinned(value), last=last)
+            _add(node, _pinned(key), _pinned(value), last=last)
 
 
 def _extends(value: Any, current: Any) -> bool:
@@ -141,11 +141,11 @@ def _add(node: CommentedMap, key: str, value: Any, *, last: bool = False) -> Non
 
 
 def _pinned(value: Any) -> Any:
-    """Quote any string the strict loader would read back as another type."""
+    """Quote any string, key or value, the strict loader would read as another type."""
     # ruamel writes YAML 1.2, where a bare off or 9:30 is still a string; the
     # strict loader reads YAML 1.1, where they are a bool and an int.
     if isinstance(value, dict):
-        return {key: _pinned(item) for key, item in value.items()}
+        return {_pinned(key): _pinned(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_pinned(item) for item in value]
     if (

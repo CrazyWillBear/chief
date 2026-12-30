@@ -201,12 +201,13 @@ function track(f){
 
 function render(f){
   if (f.type === "command"){ onCommand(f); return; }  /* beside a turn, not in it */
-  if (!["inbound", "tool", "thinking", "delta", "final"].includes(f.type)) return;
+  if (!["inbound", "tool", "text", "thinking", "delta", "final"].includes(f.type)) return;
   /* any frame but more thinking ends the thinking block; inbound/tool/thinking
      close the streaming bubble, so later text lands below them as history has it */
   if (f.type !== "thinking") liveThink = null;
   if (f.type === "inbound"){ live = null; onInbound(f); }
   else if (f.type === "tool"){ live = null; addTool(f.call_id, f.name); }
+  else if (f.type === "text"){ live = null; dropTool(f.call_id); addMsg("chief", f.text); }
   else if (f.type === "thinking"){
     live = null; if (!liveThink) liveThink = addThinking("");
     liveThink.textContent += f.text;

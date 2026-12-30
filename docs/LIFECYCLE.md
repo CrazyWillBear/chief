@@ -350,7 +350,9 @@ exempt, as `squads/group_text.py` escaped the posts in it when it was built.
    one later in the turn is stored as `EMPTY_TURN`. Where a tool
    answer is still owed (step 3) an empty first one is silence, not an error: it is
    reminded and not stored, and only an empty answer to that raises. An `error` chunk in an
-   OpenAI-compatible stream raises too.
+   OpenAI-compatible stream raises too. A stream that closes before its finish signal
+   (`[DONE]` or a non-null `finish_reason`; Anthropic's `message_stop` or `stop_reason`)
+   raises as cut off, and its partial text is not stored.
 2. Appends the assistant message — with its `reasoning`, display-only, when
    the model sent any, and marked `unsent` on the owner's own iMessage threads.
 3. **No tool calls, and no owner message injected mid-turn waiting → return
@@ -423,9 +425,12 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
   send for `result.notice`.
 - **On the owner's own iMessage threads** the model's deltas, interim answers and
   final text go to the cockpit only, marked `unsent`; its `text_owner` calls
-  (`agent/text_owner.py`) are sent as they run. What chief itself writes still
-  goes out: `result.notice`, errors, command answers, and a `result.text` that is
-  `from_host` (a budget refusal or stop, the iteration-cap error).
+  (`agent/text_owner.py`) are sent as they run. A text the owner got (its result
+  is `TEXTED`) shows in the cockpit as a chief message where its tool step stood,
+  live (a `text` frame) and from history; a failed one stays a tool step. What
+  chief itself writes still goes out: `result.notice`, errors, command answers,
+  and a `result.text` that is `from_host` (a budget refusal or stop, the
+  iteration-cap error).
 - iMessage passes handle and text to JXA as **argv, never spliced into the
   script**.
 - Socket writes to the writer stored for that thread; with no live connection the

@@ -1,6 +1,7 @@
 """How both HTTP backends read a stream that arrives in awkward pieces or drops."""
 
 import json
+import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -151,3 +152,94 @@ async def test_only_a_drop_before_any_data_is_retried_and_only_twice(
     # Any data was generated and billed, so asking again would pay twice.
     events, error, calls = await _collect(backend, [_Body(wire[:1], drop=True), good])
     assert "ReadError" in str(error) and calls == 1
+
+
+CUT_OFF = "the model's reply was cut off before it finished; send your message again"
+FINISH: dict[Callable[..., Any], str] = {
+    OpenRouterProvider: "stop",
+    AnthropicProvider: "end_turn",
+}
+
+
+def _data_line(payload: dict[str, Any]) -> bytes:
+    return f"data: {json.dumps(payload)}\n\n".encode()
+
+
+def _stop(backend: Callable[..., Any], reason: str | None) -> bytes:
+    """The chunk that carries a finish reason, in the backend's own shape."""
+    if backend is OpenRouterProvider:
+        return _data_line({"choices": [{"delta": {}, "finish_reason": reason}]})
+    return _data_line({"type": "message_delta", "delta": {"stop_reason": reason}})
+
+
+@BACKENDS
+async def test_a_stream_cut_before_its_end_marker_is_an_error(
+    backend: Callable[..., Any], wire: list[bytes]
+) -> None:
+    # The end marker is the proof the reply is whole: a clean disconnect
+    # without it is a cut, and the model is not asked again.
+    _, error, calls = await _collect(backend, [_Body(wire[:-1])])
+    assert (str(error), calls) == (CUT_OFF, 1)
+
+
+@BACKENDS
+async def test_a_stream_cut_mid_event_is_an_error(
+    backend: Callable[..., Any], wire: list[bytes]
+) -> None:
+    raw = b"".join(wire)
+    _, error, calls = await _collect(backend, [_Body([raw[: len(raw) // 2]])])
+    assert (str(error), calls) == (CUT_OFF, 1)
+
+
+@BACKENDS
+async def test_a_finish_signal_completes_a_stream_without_its_end_marker(
+    backend: Callable[..., Any], wire: list[bytes]
+) -> None:
+    pieces = [*wire[:-1], _stop(backend, FINISH[backend])]
+    events, error, calls = await _collect(backend, [_Body(pieces)])
+    assert (error, calls) == (None, 1)
+    final = events.pop()
+    assert [e for e in events if not isinstance(e, Progress)] == [TextDelta(TEXT)]
+    assert isinstance(final, Completion) and final.text == TEXT
+
+
+@BACKENDS
+async def test_a_null_finish_reason_is_not_a_finish_signal(
+    backend: Callable[..., Any], wire: list[bytes]
+) -> None:
+    pieces = [*wire[:-1], _stop(backend, None)]
+    _, error, calls = await _collect(backend, [_Body(pieces)])
+    assert (str(error), calls) == (CUT_OFF, 1)
+
+
+async def test_openrouter_finish_reason_error_is_an_error() -> None:
+    pieces = [*_openrouter_wire()[:-1], _stop(OpenRouterProvider, "error")]
+    _, error, calls = await _collect(OpenRouterProvider, [_Body(pieces)])
+    assert (str(error), calls) == (
+        "model stream error: the reply ended with finish_reason 'error'",
+        1,
+    )
+
+
+@BACKENDS
+async def test_garbled_data_before_the_finish_signal_is_an_error(
+    backend: Callable[..., Any], wire: list[bytes]
+) -> None:
+    pieces = [*wire[:-1], b'data: {"usage": \n\n', _stop(backend, FINISH[backend])]
+    _, error, calls = await _collect(backend, [_Body(pieces)])
+    assert (str(error), calls) == (CUT_OFF, 1)
+
+
+@BACKENDS
+async def test_garbled_data_after_the_finish_signal_keeps_the_reply(
+    backend: Callable[..., Any], wire: list[bytes], caplog: pytest.LogCaptureFixture
+) -> None:
+    # The reply is whole; only trailing data (such as OpenRouter's usage chunk)
+    # is lost, so it is logged rather than failing the turn.
+    pieces = [*wire[:-1], _stop(backend, FINISH[backend]), b'data: {"usage": \n\n']
+    with caplog.at_level(logging.WARNING):
+        events, error, calls = await _collect(backend, [_Body(pieces)])
+    assert (error, calls) == (None, 1)
+    final = events[-1]
+    assert isinstance(final, Completion) and final.text == TEXT
+    assert any(r.levelno == logging.WARNING for r in caplog.records)

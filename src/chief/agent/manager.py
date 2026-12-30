@@ -15,7 +15,7 @@ from chief.agent.compaction import Compactor, CompactResult
 from chief.agent.mcp_globs import McpGlobs
 from chief.agent.reach import reach_text
 from chief.agent.restart_gate import RestartGate
-from chief.agent.session import Session, unanswered_calls
+from chief.agent.session import INTERRUPTED_RESULT, Session, unanswered_calls
 from chief.agent.squad_link import DeleteRefusedError, NoSquads, SquadLink
 from chief.agent.text_owner import IMESSAGE_CHANNEL, TEXT_REPLY, only_text_owner
 from chief.agent.timestamps import tool_message
@@ -249,10 +249,7 @@ class SessionManager:
         if not missing:
             return history
         repairs = [
-            tool_message(
-                call.get("id"),
-                "error: interrupted before this tool call finished (process restarted)",
-            )
+            tool_message(call.get("id"), f"{INTERRUPTED_RESULT} (process restarted)")
             for call in missing
         ]
         await self._store.append(thread_key, repairs)

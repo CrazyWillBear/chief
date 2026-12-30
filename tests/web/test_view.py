@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+from chief.agent.text_owner import TEXT_OWNER, TEXTED
 from chief.provider.images import MAIL_ID_KEY
 from chief.web.view import find_tool_call, render_transcript
 
@@ -125,4 +126,34 @@ def test_a_saved_chief_notice_is_a_notice_mail_row() -> None:
 
     assert render_transcript(messages) == [
         {"role": "owner", "text": "stopped", "mail": "chief", "notice": True}
+    ]
+
+
+def _text_owner_call(call_id: str, text: str) -> dict[str, Any]:
+    return _assistant_call(call_id, TEXT_OWNER, {"text": text})
+
+
+def test_a_text_the_owner_got_is_a_chief_row() -> None:
+    messages: list[dict[str, Any]] = [
+        _text_owner_call("t1", "on it"),
+        {"role": "tool", "tool_call_id": "t1", "content": TEXTED},
+    ]
+    assert render_transcript(messages) == [
+        {"role": "chief", "text": "on it", "call_id": "t1"}
+    ]
+
+
+def test_a_text_that_failed_stays_a_tool_row() -> None:
+    messages: list[dict[str, Any]] = [
+        _text_owner_call("t1", "on it"),
+        {"role": "tool", "tool_call_id": "t1", "content": "error: no phone"},
+    ]
+    assert render_transcript(messages) == [
+        {"role": "tool", "call_id": "t1", "name": TEXT_OWNER}
+    ]
+
+
+def test_a_text_with_no_result_yet_stays_a_tool_row() -> None:
+    assert render_transcript([_text_owner_call("t1", "on it")]) == [
+        {"role": "tool", "call_id": "t1", "name": TEXT_OWNER}
     ]
