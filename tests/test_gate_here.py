@@ -419,6 +419,34 @@ async def test_an_ask_shell_rule_cards_a_path_named_program(tmp_path: Path) -> N
     assert "can't be read" in net.questions[0]
 
 
+@pytest.mark.parametrize(
+    "command",
+    ["git pu''sh", '"gi"t push', "git pu\\sh", "GIT Push", "git 'push'"],
+)
+async def test_an_ask_shell_rule_cards_a_program_split_by_quotes_or_case(
+    tmp_path: Path, command: str
+) -> None:
+    net = _Net(tmp_path, here=_here(tmp_path, ask=("shell: git push",)))
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": command})
+    )
+    assert len(net.questions) == 1
+    assert "This chat always asks for shell: git push." in net.questions[0]
+
+
+@pytest.mark.parametrize("command", ["git push $REMOTE", "git pu?h", "git pu{sh,}"])
+async def test_an_ask_shell_rule_cards_a_command_that_expands_before_it_runs(
+    tmp_path: Path, command: str
+) -> None:
+    # The words the shell runs depend on an expansion, so none can be checked.
+    net = _Net(tmp_path, here=_here(tmp_path, ask=("shell: git push",)))
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": command})
+    )
+    assert len(net.questions) == 1
+    assert "can't be read" in net.questions[0]
+
+
 async def test_an_ask_shell_rule_cards_a_very_long_command(tmp_path: Path) -> None:
     words = " ".join(["x"] * 20_000)
     net = _Net(tmp_path, here=_here(tmp_path, ask=("shell: git push",)))

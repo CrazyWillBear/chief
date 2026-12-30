@@ -42,6 +42,7 @@ from chief.gate_policy import (
     GatePolicy,
     recipient_rules,
     shell_rule_matches,
+    shell_words_unreadable,
 )
 from chief.gate_text import (
     announce_text,
@@ -362,7 +363,7 @@ class GatedTools:
         rules = sorted(a for a in self._here_rules("ask") if a.startswith(SHELL_PREFIX))
         if not rules:
             return None
-        if self._policy.shell_rules(command) is None:
+        if self._policy.shell_rules(command) is None or shell_words_unreadable(command):
             return (
                 "This chat asks for shell: rules, and this command can't be "
                 "read, so none can be checked."

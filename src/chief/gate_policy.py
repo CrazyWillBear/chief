@@ -2,6 +2,7 @@
 
 import json
 import re
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -84,25 +85,49 @@ def recipient_rules(call: ToolCall) -> list[str]:
 # The words a shell reads as one name. A quote, a path separator, an operator or
 # ``=`` ends one, so ``sh -c 'cd x && git push'`` reads as its words.
 _SHELL_WORD = re.compile(r"[A-Za-z0-9_.-]+")
+# Characters a shell expands or globs, so the words it runs are not in the text.
+_EXPANDS = re.compile(r"[${*?]")
+
+
+def shell_words_unreadable(command: str) -> bool:
+    """Say whether a command expands or globs, so no rule can name its words."""
+    return _EXPANDS.search(command) is not None
+
+
+def _command_words(command: str) -> list[list[str]]:
+    """Return the command's words as written, and with quotes and escapes removed.
+
+    ``git pu''sh`` and ``"gi"t push`` run ``git push``, so both readings count.
+    """
+    readings = [command]
+    try:
+        readings.append(" ".join(shlex.split(command)))
+    except ValueError:
+        pass
+    return [_SHELL_WORD.findall(text.lower()) for text in readings]
 
 
 def shell_rule_matches(rule: str, command: str) -> bool:
     """Say whether a shell "ask" rule's words appear in order in a command.
 
     Read loosely on purpose, so a rule also cards a command that wraps its
-    program (``sh -c``, ``timeout``, a path to it). It may card more than the
-    command runs, which only ever asks.
+    program (``sh -c``, ``timeout``, a path to it), splits it with quotes, or
+    changes its case. It may card more than the command runs, which only ever asks.
 
     Args:
         rule: A ``shell: …`` rule.
         command: The command line.
 
     Returns:
-        True when each of the rule's words comes after the one before it.
+        True when each of the rule's words comes after the one before it, in the
+        command as written or with its quotes removed.
     """
-    wanted = _SHELL_WORD.findall(rule.removeprefix(SHELL_PREFIX))
-    have = iter(_SHELL_WORD.findall(command))
-    return all(word in have for word in wanted)
+    wanted = _SHELL_WORD.findall(rule.removeprefix(SHELL_PREFIX).lower())
+    for words in _command_words(command):
+        have = iter(words)
+        if all(word in have for word in wanted):
+            return True
+    return False
 
 
 @dataclass
