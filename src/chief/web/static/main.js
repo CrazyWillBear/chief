@@ -4,6 +4,13 @@ const state = {current: null, sessions: [], squads: [], models: [], finished: []
   commands: [],
   page: null, pageKey: null};  /* the squad whose page is open in place of the chat */
 const unread = new Set();
+/* the chat the owner is looking at: open, in a visible tab, with no squad page over it */
+const onScreen = (tk) => !!tk && tk === state.current && !state.page && !document.hidden;
+/* the owner has seen the chat: the server keeps the mark, and every tab hears of it */
+function seen(tk){
+  unread.delete(tk); renderBuffers();
+  postJSON("/read", {thread: tk});
+}
 
 /* a group has no core send path (imsg only) — the one view-only case */
 const isGroup = (s) => !!s && s.channel === "imessage" && GROUP_RE.test(s.thread);
@@ -75,7 +82,8 @@ function switchTo(tk){
   /* not for the page's own first chat: the owner may have the drawer open already */
   if (state.current) closeDrawer();
   closePage();
-  state.current = tk; unread.delete(tk);
+  state.current = tk;
+  if (onScreen(tk)) seen(tk);
   renderHeader(); renderBuffers();
   /* the open chat keeps its stream: a new one would miss what is sent meanwhile */
   if (open) toBottom(); else openThread(tk);

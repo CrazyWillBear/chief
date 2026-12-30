@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from chief.agent.text_owner import TEXT_OWNER, TEXTED
+from chief.provider.base import EMPTY_TURN
 from chief.provider.images import GROUP_EARLIER, GROUP_KEY, MAIL_ID_KEY
 from chief.web.view import find_tool_call, has_news, render_transcript
 
@@ -186,6 +187,17 @@ def test_a_tool_only_turn_or_a_failed_text_is_not_news() -> None:
 
 def test_the_owners_own_text_is_not_news() -> None:
     assert not has_news([{"role": "user", "content": "hi"}])
+
+
+def test_a_turn_that_ended_with_no_text_is_not_news() -> None:
+    # the placeholder stored when the model answers nothing after its tool calls
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "read that file"},
+        _assistant_call("c1", "read_file", {"path": "/tmp/x"}),
+        {"role": "tool", "tool_call_id": "c1", "content": "file contents"},
+        {"role": "assistant", "content": EMPTY_TURN},
+    ]
+    assert not has_news(messages)
 
 
 def test_mail_and_notices_are_news() -> None:

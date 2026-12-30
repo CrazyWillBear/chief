@@ -5,6 +5,7 @@ from typing import Any
 
 from chief.agent.text_owner import TEXT_OWNER, TEXTED
 from chief.peers.envelope import mail_view
+from chief.provider.base import EMPTY_TURN
 from chief.provider.images import (
     GROUP_KEY,
     HOOK_KEY,
@@ -102,7 +103,8 @@ def has_news(messages: list[dict[str, Any]]) -> bool:
     """Tell whether unseen messages hold something the owner should look at.
 
     That is a chief reply or a mail row (a direct message or a notice). Owner text,
-    tool calls, a failed text and squad group context do not count.
+    tool calls, a failed text, the placeholder for a turn that answered nothing and
+    squad group context do not count.
 
     Args:
         messages: A chat's unseen wire messages, oldest first.
@@ -113,7 +115,8 @@ def has_news(messages: list[dict[str, Any]]) -> bool:
     # ponytail: renders the whole unseen tail on every /sessions; fine while unread
     # tails stay short, cache per thread if they grow.
     return any(
-        row["role"] == "chief" or "mail" in row for row in render_transcript(messages)
+        (row["role"] == "chief" and row["text"] != EMPTY_TURN) or "mail" in row
+        for row in render_transcript(messages)
     )
 
 
