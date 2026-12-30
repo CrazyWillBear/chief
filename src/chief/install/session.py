@@ -11,6 +11,7 @@ anything runs.
 """
 
 import base64
+import subprocess
 from dataclasses import dataclass
 
 from chief.install.account import Step
@@ -30,6 +31,7 @@ __all__ = [
     "desktop_removal_steps",
     "disk_encrypted",
     "password_conflict",
+    "password_works",
     "read_desktop",
     "session_plan",
 ]
@@ -106,6 +108,28 @@ def password_conflict(login_password: str, apple_id_password: str) -> str | None
             "macOS refuses automatic login when they match"
         )
     return None
+
+
+def password_works(user: str, password: str) -> bool:
+    """Try an account's login password on this Mac.
+
+    Args:
+        user: An account that exists.
+        password: The password to try.
+
+    Returns:
+        Whether macOS accepts it.
+    """
+    done = subprocess.run(
+        ["dscl", ".", "-authonly", user],
+        input=f"{password}\n",
+        text=True,
+        capture_output=True,
+        check=False,
+        # With a terminal it would ask there, and ignore its stdin.
+        start_new_session=True,
+    )
+    return done.returncode == 0
 
 
 def read_desktop(user: str, runner: Runner = default_runner) -> Desktop:
@@ -260,11 +284,6 @@ def _auto_login_steps(
     if not password:
         raise ValueError("automatic login needs chief's login password")
     return (
-        Step(
-            f"check {user}'s password: a wrong one stops the Mac at its login window",
-            ("dscl", ".", "-authonly", user),
-            stdin=f"{password}\n",
-        ),
         Step(
             # Not `sysadminctl -autologin set`: on macOS 26 it names the account,
             # fails to store the password (error 22), and exits 0.

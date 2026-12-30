@@ -47,12 +47,10 @@ def test_no_desktop_needs_no_steps() -> None:
 def test_an_unencrypted_mac_logs_chief_in_by_itself() -> None:
     plan = _plan(Desktop(encrypted=False, sharing=True), password="hunter2")
     assert _commands(plan) == [
-        "dscl . -authonly chief",
         "sudo sh -c umask 077; rm -f /etc/kcpassword; base64 -d > /etc/kcpassword",
         "sudo defaults write /Library/Preferences/com.apple.loginwindow "
         "autoLoginUser chief",
     ]
-    assert plan.steps[0].stdin == "hunter2\n"
     with pytest.raises(ValueError, match="needs chief's login password"):
         _plan(Desktop(encrypted=False))
 
@@ -61,7 +59,7 @@ def test_an_unencrypted_mac_logs_chief_in_by_itself() -> None:
 def test_the_stored_login_password_is_the_one_macos_reads_back(password: str) -> None:
     """The last one is the length a real Mac logged in with."""
     plan = _plan(Desktop(encrypted=False, sharing=True), password=password)
-    stored = base64.b64decode(plan.steps[1].stdin or "")
+    stored = base64.b64decode(plan.steps[0].stdin or "")
     key = bytes.fromhex("7d895223d2bcddeaa3b91f")
     read = bytes(c ^ key[i % 11] for i, c in enumerate(stored))
     assert len(stored) % 12 == 0 and read.split(b"\0")[0] == password.encode()
@@ -124,12 +122,19 @@ def test_automatic_login_refuses_a_password_matching_the_apple_id() -> None:
     assert _password(answers, Desktop(encrypted=False), *typed) == "other-one"
 
 
-def test_an_existing_accounts_password_is_asked_only_for_automatic_login() -> None:
+def test_an_existing_accounts_password_is_asked_only_for_automatic_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wrong one is asked again: it would stop the Mac at its login window."""
+    monkeypatch.setattr(
+        "chief.install.account_ask.password_works",
+        lambda user, password: (user, password) == ("chief", "theirs"),
+    )
     answers = Answers("existing", imessage=True)
     assert _password(answers, None) is None
     assert _password(answers, Desktop(encrypted=True)) is None
     assert _password(answers, Desktop(False, logs_in_alone=True)) is None
-    assert _password(answers, Desktop(encrypted=False), "theirs") == "theirs"
+    assert _password(answers, Desktop(encrypted=False), "typo", "theirs") == "theirs"
 
 
 # --- the boot check

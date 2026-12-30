@@ -13,7 +13,7 @@ from pathlib import Path
 from chief.install.account import DEFAULT_USER
 from chief.install.grant_check import grant_reason
 from chief.install.identity import admin_reason
-from chief.install.session import Desktop, password_conflict
+from chief.install.session import Desktop, password_conflict, password_works
 from chief.install.wizard_io import MIN_PASSWORD_LENGTH, WizardIO
 
 CREATE = "create"
@@ -93,7 +93,11 @@ def ask_password(
     if answers.choice == EXISTING:
         if desktop is None or not auto_login or desktop.logs_in_alone:
             return None
-        return io.prompt_secret(f"  {answers.user}'s login password: ")
+        while True:
+            password = io.prompt_secret(f"  {answers.user}'s login password: ")
+            if password_works(answers.user, password):
+                return password
+            io.say("  macOS says that is not its password — try again.")
     if platform != "darwin":
         return None
     return _new_password(
