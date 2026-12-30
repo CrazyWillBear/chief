@@ -18,7 +18,7 @@ from chief.decision_records import DECISIONS_DIR
 from chief.handover import STATE
 from chief.home import code_dir
 from chief.persistence.session_files import SESSIONS_DIR
-from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
+from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.boot.test_app import boot, make_config, shutdown
 from tests.fakes import FakeProvider

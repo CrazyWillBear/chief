@@ -1,1 +1,1 @@
-"""Host shell tool: service (spec + handler), persistent host, framing, prompt."""
+"""Host shell tool: service (spec + handler), persistent host, prompt."""

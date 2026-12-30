@@ -31,7 +31,7 @@ from chief.persistence.state_dir import enter_state_dir, state_dir
 from chief.provider.base import ToolCall
 from chief.restart.inflight import INFLIGHT_FILE, InflightLog
 from chief.tools import ToolContext, ToolRegistry
-from chief.tools.shell.frame import TIMEOUT_EXIT_CODE, resolve_shell
+from chief.tools.shell.host import TIMEOUT_EXIT_CODE, resolve_shell
 from chief.tools.shell.network import NetworkRules
 from chief.tools.shell.notice import SandboxNotice
 from chief.tools.shell.sandbox import (

@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import text
 
 from chief.boot.app import App
-from chief.tools.shell.frame import resolve_shell
+from chief.tools.shell.host import resolve_shell
 from chief.tools.shell.sandbox import build_sandbox
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import Ticks, mail_in, running
