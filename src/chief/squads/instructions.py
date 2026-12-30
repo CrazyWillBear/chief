@@ -3,13 +3,15 @@
 It sits in ``squads/<folder>`` under the instance, beside the squad's shared
 folder (``data/squads/<folder>``) rather than in it, so members, who write the
 shared folder with no card, cannot reach it. The folder is walled from the shell
-and floored for the file tools (``boot/walls.py``).
+and floored for the file tools (``boot/walls.py``). It goes with its squad: every
+change to the squads removes the folder of any squad that is gone.
 """
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from chief.home import chief_home
-from chief.persistence.session_files import INSTRUCTIONS_FILE
+from chief.persistence.session_files import INSTRUCTIONS_FILE, sweep_dirs
 from chief.squads.shared import folder_name
 
 SQUADS_DIR = Path("squads")
@@ -22,3 +24,18 @@ def squad_instructions_file(squad_key: str) -> Path:
         squad_key: The squad's ``Squad.key``.
     """
     return chief_home() / SQUADS_DIR / folder_name(squad_key) / INSTRUCTIONS_FILE
+
+
+def sweep_instructions(squad_keys: Iterable[str]) -> list[Path]:
+    """Remove each folder under ``squads/`` whose squad is not in ``squad_keys``.
+
+    A symlinked folder is unlinked, never followed.
+
+    Args:
+        squad_keys: The key of every squad that still exists.
+
+    Returns:
+        The folders removed.
+    """
+    live = {folder_name(key) for key in squad_keys}
+    return sweep_dirs(chief_home() / SQUADS_DIR, lambda name: name in live)

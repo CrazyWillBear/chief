@@ -17,7 +17,7 @@ from chief.squads.instructions import squad_instructions_file
 from tests.boot.test_app import web_cockpit
 from tests.fakes import FakeProvider, text_turn
 from tests.squads.test_squad_daemon import wakes_done
-from tests.squads.test_squad_page_web import made_squad
+from tests.squads.test_squad_page_web import chatter, made_squad
 
 LEAD = "web:lead"
 MEMBER = "web:a"
@@ -165,3 +165,80 @@ async def test_a_squad_folder_that_is_a_symlink_is_not_read(
     [system] = systems_of(provider, "PING")
     assert "hunter2" not in system
     assert SQUAD_INSTRUCTIONS_INTRO not in system
+
+
+async def test_deleting_a_squad_removes_its_instructions_folder(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        folder = squad_instructions_file(await squad_key(app)).parent
+        write_text(folder / INSTRUCTIONS_FILE, "Ship Fridays.")
+
+        deleted = await client.post("/squads/delete", json={"squad": "squad-1"})
+
+        assert deleted.status_code == 200
+        assert not folder.exists()
+
+
+async def test_removing_the_last_member_removes_the_squads_instructions_folder(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        folder = squad_instructions_file(await squad_key(app)).parent
+        write_text(folder / INSTRUCTIONS_FILE, "Ship Fridays.")
+
+        removed = await client.post(
+            "/squads/remove", json={"squad": "squad-1", "session": "a"}
+        )
+
+        assert removed.status_code == 200
+        assert await SquadStore(make_session_factory(app.engine)).all() == []
+        assert not folder.exists()
+
+
+async def test_a_folder_of_a_gone_squad_is_swept_and_a_live_one_kept(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        live = squad_instructions_file(await squad_key(app))
+        write_text(live, "Ship Fridays.")
+        gone = write_text(live.parent.parent / "gone-1" / INSTRUCTIONS_FILE, "Old.")
+
+        # A change that holds the squads lock: the sweep runs after it.
+        await client.post(
+            "/squads/members-talk", json={"squad": "squad-1", "talk": True}
+        )
+
+        assert not gone.parent.exists()
+        assert live.read_text() == "Ship Fridays."
+
+
+async def test_the_boot_sweep_removes_a_folder_of_a_gone_squad(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    gone = write_text(squad_instructions_file("gone-3"), "Old.")
+
+    async with web_cockpit(tmp_path, sock_path, chatter()):
+        assert not gone.parent.exists()
+
+
+async def test_a_symlinked_folder_of_a_gone_squad_is_unlinked_not_followed(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    elsewhere = write_text(tmp_path / "elsewhere" / INSTRUCTIONS_FILE, "keep me")
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        live = squad_instructions_file(await squad_key(app))
+        write_text(live, "Ship Fridays.")
+        link = live.parent.parent / "gone-2"
+        link.symlink_to(elsewhere.parent, target_is_directory=True)
+
+        await client.post(
+            "/squads/members-talk", json={"squad": "squad-1", "talk": True}
+        )
+
+        assert not link.is_symlink()
+        assert elsewhere.read_text() == "keep me"
