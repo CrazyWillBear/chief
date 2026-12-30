@@ -19,11 +19,17 @@ def parse_quiet_hours(raw: str) -> QuietHours | None:
 
     Returns:
         The window's start and end, or None for no quiet hours.
+
+    Raises:
+        ValueError: If ``raw`` is not two ``HH:MM`` times joined by a dash.
     """
     if not raw:
         return None
-    start_raw, end_raw = raw.split("-")
-    return time.fromisoformat(start_raw), time.fromisoformat(end_raw)
+    try:
+        start_raw, end_raw = raw.split("-")
+        return time.fromisoformat(start_raw), time.fromisoformat(end_raw)
+    except ValueError as exc:
+        raise ValueError(f"quiet_hours: got {raw!r} — write HH:MM-HH:MM") from exc
 
 
 def next_fire(spec: str, after: datetime, quiet: QuietHours | None) -> datetime:
