@@ -23,8 +23,7 @@ from chief.hooks.context import (
     SessionFacts,
     SquadFacts,
 )
-from chief.hooks.registrar import PackageHookRegistrar
-from chief.hooks.registry import HookRegistry
+from chief.hooks.registry import HookRegistry, PackageHookRegistrar
 from chief.pkg import HookSpec, PackageLibrary, is_safe_package_name
 from chief.provider.base import Provider
 

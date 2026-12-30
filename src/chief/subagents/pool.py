@@ -13,9 +13,9 @@ import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
+from chief.agent.prompt import INSTRUCTIONS_INTRO, render_section
 from chief.agent.timestamps import user_message
 from chief.audit import AuditLog
-from chief.hooks.runner import INSTRUCTIONS_INTRO, render_section
 from chief.peers.envelope import PeerMessage, new_id, render, subagent_label
 from chief.subagents import PREAMBLE, AgentDef
 from chief.subagents.drive import RunDeps, drive
