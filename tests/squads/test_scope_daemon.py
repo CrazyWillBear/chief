@@ -148,7 +148,9 @@ async def test_owner_text_to_a_stopped_member_waits_for_the_resume(
         await on_web(app, "/squad stop site")
         sent = len(web.sent)
         await app.dispatcher.handle(owner("web", "web:a", "HOLD-ME"))
-        assert [text for _, text in web.sent[sent:]] == [STOPPED_TEXT]
+        # The leader's own reply to the note may land first.
+        to_member = [text for key, text in web.sent[sent:] if key == "web:a"]
+        assert to_member == [STOPPED_TEXT]
         # A leader's turn may read the note, which quotes HOLD-ME; the member may not.
         member_calls = [
             call
