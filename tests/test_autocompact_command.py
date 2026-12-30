@@ -203,7 +203,7 @@ async def test_default_with_a_number_saves_it_and_counts_chats_with_their_own(
     reply = await say(manager, "default 200", thread="web:b")
 
     assert reply == "Default limit is now 200k tokens. 1 of 2 chats keep their own."
-    assert load_config(home / "config.yaml").compaction_limit_tokens == 200_000
+    assert load_config(home / "config.yaml").compaction_limit == 200_000
     assert manager.files.autocompact("web:a") == 100_000
     session = await manager.get_or_create("web:b", "web")
     assert "200k tokens before compaction" in await session.context()
@@ -316,7 +316,7 @@ async def test_default_clear_sets_the_default_back_to_the_built_in(
 
     await say(manager, "default clear")
 
-    assert load_config(home / "config.yaml").compaction_limit_tokens == 0
+    assert load_config(home / "config.yaml").compaction_limit == 0
     session = await manager.get_or_create("web:a", "web")
     assert "300k tokens before compaction" in await session.context()
 

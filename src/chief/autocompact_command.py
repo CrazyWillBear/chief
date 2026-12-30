@@ -147,7 +147,7 @@ class AutocompactCommand:
         if tokens is not None and tokens < measured[1].floor:
             return _too_small(measured[1])
         saved = tokens or 0  # 0 in config.yaml means no number is set
-        if (error := save_compaction("limit_tokens", saved)) is not None:
+        if (error := save_compaction("limit", saved)) is not None:
             return error
         self._manager.set_default_autocompact(saved)
         measured = await self._usage(message, own=False)

@@ -360,16 +360,36 @@ async def test_a_default_number_beats_the_ratio() -> None:
         "m",
         FixedWindow(1_000_000),
         ratio=0.95,
-        limit_tokens=20_000,
+        limit=20_000,
     )
     _, limit = await compactor.usage(chat(2))
     assert (limit.tokens, limit.source, limit.asked) == (20_000, "default", 20_000)
 
 
-async def test_a_chats_own_number_beats_the_default() -> None:
+@pytest.mark.parametrize(
+    ("window", "tokens"), [(1_000_000, 400_000), (200_000, 80_000)]
+)
+async def test_a_default_share_follows_the_window_and_beats_the_ratio(
+    window: int, tokens: int
+) -> None:
     compactor = Compactor(
-        FakeProvider([]), "m", FixedWindow(1_000_000), limit_tokens=20_000
+        FakeProvider([]), "m", FixedWindow(window), ratio=0.95, limit=0.4
     )
+    _, limit = await compactor.usage(chat(2))
+    assert (limit.tokens, limit.source) == (tokens, "default")
+    assert (limit.asked, limit.share) == (tokens, 0.4)
+
+
+async def test_a_chats_own_share_is_capped_and_raised_like_a_number() -> None:
+    compactor = Compactor(FakeProvider([]), "m", FixedWindow(1_000_000))
+    _, high = await compactor.usage(chat(2), own_limit=1.0)
+    assert (high.tokens, high.asked, high.source) == (800_000, 1_000_000, "chat")
+    _, low = await compactor.usage(chat(2), own_limit=0.001)
+    assert (low.tokens, low.asked) == (low.floor, 1000)
+
+
+async def test_a_chats_own_number_beats_the_default() -> None:
+    compactor = Compactor(FakeProvider([]), "m", FixedWindow(1_000_000), limit=20_000)
     _, limit = await compactor.usage(chat(2), own_limit=30_000)
     assert (limit.tokens, limit.source, limit.asked) == (30_000, "chat", 30_000)
 

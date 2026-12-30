@@ -103,17 +103,20 @@ def test_a_bad_effort_is_ignored_with_one_problem(tmp_path: Path) -> None:
     assert files.take_problem("cli:t") is None
 
 
-def test_autocompact_round_trips_and_clears(tmp_path: Path) -> None:
+@pytest.mark.parametrize("value", [100_000, 0.4, 1.0])
+def test_autocompact_round_trips_and_clears(tmp_path: Path, value: int | float) -> None:
     files = SessionFiles(tmp_path)
-    files.set("cli:t", "autocompact", 100_000)
+    files.set("cli:t", "autocompact", value)
     path = session_dir("cli:t", tmp_path) / SETTINGS_FILE
-    assert yaml.safe_load(path.read_bytes()) == {"autocompact": 100_000}
-    assert files.autocompact("cli:t") == 100_000
+    assert yaml.safe_load(path.read_bytes()) == {"autocompact": value}
+    # Read back from disk: a share must not come back as a count of tokens.
+    stored = SessionFiles(tmp_path).autocompact("cli:t")
+    assert (stored, type(stored)) == (value, type(value))
     files.set("cli:t", "autocompact", None)
     assert files.autocompact("cli:t") is None
 
 
-@pytest.mark.parametrize("text", ["100k", "true", "0", "-1"])
+@pytest.mark.parametrize("text", ["100k", "true", "0", "-1", "0.0", "1.5", ".nan"])
 def test_a_bad_autocompact_is_ignored_with_one_problem(
     tmp_path: Path, text: str
 ) -> None:

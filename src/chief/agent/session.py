@@ -150,7 +150,7 @@ class Session:
         budget: Budget | None = None,
         downgrade_model: str | None = None,
         compactor: Compactor | None = None,
-        limit_reader: Callable[[], int | None] | None = None,
+        limit_reader: Callable[[], int | float | None] | None = None,
         restart_gate: RestartGate | None = None,
         origin_channel: str | None = None,
         owner_only: bool = False,
@@ -195,7 +195,7 @@ class Session:
             downgrade_model: Model used once the budget is exhausted; without
                 it an exhausted budget refuses the turn.
             compactor: Compacts long transcripts, if any.
-            limit_reader: Returns the chat's own compaction limit in tokens, or
+            limit_reader: Returns the chat's own compaction limit, or
                 None to use the default; read fresh each time it is needed.
             restart_gate: Brackets turns for restarts.
             origin_channel: Channel the thread came from.

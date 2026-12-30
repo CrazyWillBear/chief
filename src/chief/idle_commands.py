@@ -74,7 +74,7 @@ def _timer(state: IdleState | None, limit: int) -> str:
     return f" — compacts in {format_duration(ceil(left / 60) * 60)}"
 
 
-def save_compaction(key: str, value: int) -> str | None:
+def save_compaction(key: str, value: int | float) -> str | None:
     """Write one ``compaction`` key to config.yaml.
 
     Returns:

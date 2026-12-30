@@ -28,6 +28,8 @@ Ratio = Annotated[float, Field(gt=0, le=1)]
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
 # Zero is meaningful where it means "off" (the compaction.idle_* keys).
 NonNegativeInt = Annotated[int, Field(strict=True, ge=0)]
+# Strict, so a bool or a string is not read as a share.
+Share = Annotated[float, Field(strict=True, gt=0, le=1)]
 
 
 class ConfigError(ValueError):
@@ -187,14 +189,14 @@ class Config:
     imessage_self_handles: tuple[str, ...] = ()
     # Context compaction: fold old history into a summary note when a thread's
     # transcript nears the model's context window. The threshold is a token
-    # limit: the chat's own /autocompact number, else limit_tokens, else ratio
+    # limit: the chat's own /autocompact setting, else limit, else ratio
     # if it is set to anything but 0.40, else 300k; capped at 80% of the window
     # and raised to the floor. The window is the thread's *current* model's,
     # resolved per turn (config override -> OpenRouter metadata -> default_window).
     compaction_ratio: Ratio = 0.40
-    # Tokens for chats without their own limit; 0 means none is set. Written by
-    # /autocompact default <n>.
-    compaction_limit_tokens: NonNegativeInt = 0
+    # For chats without their own limit: tokens, or a share of the window (0.4 is
+    # 40%, unlike in ratio); 0 means none is set. Written by /autocompact default.
+    compaction_limit: NonNegativeInt | Share = 0
     # What a compaction keeps word for word: the last keep_chat chat messages,
     # capped at keep_recent messages of any kind; kept tool output over
     # trim_tool_tokens is cut to its head and tail.
