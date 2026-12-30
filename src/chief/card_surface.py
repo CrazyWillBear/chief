@@ -21,6 +21,7 @@ from chief.approvals import ApprovalBroker, Card, SendCard
 from chief.card_frame import card_frame, noted, tagged
 from chief.dispatch import WEB_CHANNEL, Dispatcher
 from chief.gate_held import leader_dropped, leader_expired, leader_notice
+from chief.peers.envelope import CHIEF
 from chief.policy import Audience
 from chief.tools import ToolContext
 
@@ -52,8 +53,8 @@ class Elsewhere(NamedTuple):
 
 # Says where a thread's cards show; None is in the thread itself.
 Placer = Callable[[str], Awaitable[Elsewhere | None]]
-# (channel, thread, text): deliver a message from chief to a session.
-Tell = Callable[[str, str, str], Awaitable[None]]
+# (channel, thread, text, sender): deliver a message to a session, as its sender.
+Tell = Callable[[str, str, str, str], Awaitable[None]]
 # Says a card of this thread changed where it shows or whether it is open.
 Changed = Callable[[str], None]
 
@@ -62,8 +63,17 @@ async def _own_thread(thread_key: str) -> Elsewhere | None:
     return None
 
 
-async def _tell_nobody(channel: str, thread_key: str, text: str) -> None:
+async def _tell_nobody(channel: str, thread_key: str, text: str, sender: str) -> None:
     return None
+
+
+def _sender(thread_key: str, card_id: int, outside: bool) -> str:
+    """Name who a leader's notice of a held call is from.
+
+    A member whose chat has others in it is named as itself, so the leader's turn
+    over the notice is not charged to the squad (``SquadService.charged_to``).
+    """
+    return f"{thread_key} (held call #{card_id})" if outside else CHIEF
 
 
 def _no_change(thread_key: str) -> None:
@@ -246,7 +256,11 @@ class CardSurface:
         try:
             place = await self._placer(thread_key)
             if place is not None and place.leader is not None:
-                await self._tell(*place.leader, text(place.outside))
+                await self._tell(
+                    *place.leader,
+                    text(place.outside),
+                    _sender(thread_key, card_id, place.outside),
+                )
         except Exception:
             logger.exception("failed to tell the leader about held call #%d", card_id)
 
@@ -300,7 +314,9 @@ class CardSurface:
         if card.told_leader == leader:
             return
         text = leader_notice(card.thread_key, card.id, card.notice, outside=outside)
-        await self._tell(channel, leader, text)
+        await self._tell(
+            channel, leader, text, _sender(card.thread_key, card.id, outside)
+        )
         # Only now: a leader that could not be told is tried again on a refresh.
         card.told_leader = leader
         card.shown_in = leader

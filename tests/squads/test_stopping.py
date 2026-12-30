@@ -35,7 +35,7 @@ def stops(
     budget: Budget,
     alerts: list[str],
 ) -> SquadStops:
-    async def tell(channel: str, thread_key: str, text: str) -> None:
+    async def tell(channel: str, thread_key: str, text: str, sender: str) -> None:
         told.append((channel, thread_key, text))
 
     stops = SquadStops(

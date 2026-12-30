@@ -132,8 +132,8 @@ def build_squads(
             steps cannot be asked without it.
     """
 
-    async def tell(channel: str, thread_key: str, text: str) -> None:
-        message = PeerMessage(new_id(), CHIEF, thread_key, text)
+    async def tell(channel: str, thread_key: str, text: str, sender: str) -> None:
+        message = PeerMessage(new_id(), sender, thread_key, text)
         await router.deliver(message, channel, render(message, CHIEF))
 
     async def tell_as_owner(thread_key: str, text: str) -> None:
@@ -199,7 +199,7 @@ def build_squads(
     async def tell_leader(leader: str, text: str) -> None:
         # A leader deleted along with its squad leaves the owner's chat to tell.
         thread = leader if await core.manager.channel(leader) else primary
-        await tell(await core.manager.channel(thread) or "", thread, text)
+        await tell(await core.manager.channel(thread) or "", thread, text, CHIEF)
 
     worktrees = Worktrees(
         squads,

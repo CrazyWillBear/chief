@@ -24,7 +24,7 @@ def surface(
     async def placer(thread_key: str) -> Elsewhere | None:
         return place
 
-    async def tell(channel: str, thread_key: str, text: str) -> None:
+    async def tell(channel: str, thread_key: str, text: str, sender: str) -> None:
         told.append(text)
 
     cards.set_placer(placer, tell, lambda thread_key: None)

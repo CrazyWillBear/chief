@@ -17,7 +17,6 @@ from chief.adapters.base import SYSTEM, Message
 from chief.boot.app import App
 from chief.gate_held import held_notice
 from chief.gate_text import call_text
-from chief.peers.envelope import CHIEF
 from chief.persistence.models import PeerMessageRow
 from chief.provider.base import ToolCall
 from chief.tools import ToolContext
@@ -181,7 +180,7 @@ async def test_a_stranger_members_held_call_reaches_its_leader_as_untrusted(
         await wakes_done(app)
         # The leader's copy of the call is the stranger's words, so it is framed.
         told = [
-            n.text for n in await mail_between(app, CHIEF, LEAD) if "held" in n.text
+            n.text for n in await mail_between(app, f"{STRANGER} (held call #1)", LEAD)
         ]
         assert len(told) == 1
         assert "[untrusted content " in told[0]

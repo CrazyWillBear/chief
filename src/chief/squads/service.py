@@ -249,7 +249,7 @@ class SquadService(SquadCreation):
         # Read after the change, whose sweep unassigns whoever left.
         board = {task.number: task for task in await self.tasks(changed)}
         text = summary(changed, old, open_section(changed, key, board))
-        await self._tell(seat.channel, key, text)
+        await self._tell(seat.channel, key, text, CHIEF)
         return LeaderChange(seat, old, stays)
 
     async def delete(

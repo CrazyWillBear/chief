@@ -78,7 +78,7 @@ def make_service(
     on_change: Callable[[set[str]], Awaitable[None]] = no_change,
     on_made: SessionMadeHook | None = None,
 ) -> SquadService:
-    async def tell(channel: str, thread_key: str, text: str) -> None:
+    async def tell(channel: str, thread_key: str, text: str, sender: str) -> None:
         told.append((channel, thread_key, text))
 
     async def to_owner(text: str) -> None:
