@@ -63,6 +63,14 @@ const unlabelled = (pairs) =>
 const argPairs = (args) => unlabelled(Object.entries(args).map(([k, v]) =>
   [plainName(k), typeof v === "string" ? v : JSON.stringify(v, null, 2)]));
 
+/* a card's buttons as [answer, label, class]; the always ones only when a rule
+   can be saved */
+function cardAnswers(always){
+  const answers = [["yes", "Allow", "box on"], ["always", "Always here", "box"],
+    ["always everywhere", "Always everywhere", "box"], ["no", "Don\u2019t allow", "box"]];
+  return answers.filter(([a]) => !a.startsWith("always") || always);
+}
+
 /* an approval card split for display. The server sends the parts, with argument
    names exact; a card without them shows its whole question. */
 function cardParts({id, question, tool, title, args, note, always}){

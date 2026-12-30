@@ -8,9 +8,7 @@ function approvalCard(frame){
   const reason = make("input", "reason");
   reason.placeholder = "Add a note (optional)"; reason.setAttribute("aria-label", "Note");
   const btns = make("div", "row");
-  const answers = [["yes", "Allow", "box on"], ["always", "Always allow", "box"],
-    ["no", "Don\u2019t allow", "box"]].filter(([a]) => a !== "always" || parts.always);
-  answers.forEach(([answer, label, cls]) => {
+  cardAnswers(parts.always).forEach(([answer, label, cls]) => {
     const b = make("button", cls, label); b.type = "button";
     b.onclick = () => answerCard(card, {id, answer, reason: reason.value});
     btns.appendChild(b);
