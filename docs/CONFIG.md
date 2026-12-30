@@ -405,8 +405,10 @@ matters because a bare `owner_handles: +15551234567` parses as the integer
 **`config.yaml` lives outside the checkout, so git offers no undo for a bad
 config write** — tracking this file would push `owner_handles` to a published
 repo. `data/config-history/` is the undo, restored by hand (see below). The
-`restart` tool refuses a config that will not *load*. Never hand-edit config
-from a package install; use `config_apply`.
+`restart` and `update` tools refuse a config chief could not start from: one
+that will not *load*, an alias naming an unknown backend, or quiet hours or
+shell folders that do not parse. A missing model key does not refuse. Never
+hand-edit config from a package install; use `config_apply`.
 
 ### Recovering a bad config
 
