@@ -7,7 +7,7 @@ from chief.persistence.tasks import SquadTask, TaskNote, TaskStore
 from chief.squads.prompt import prompt_block
 from chief.squads.service import SquadService
 from chief.squads.text import SquadError
-from tests.squads.test_service import manager, squads, told, woken
+from tests.squads.test_service import STRANGER, manager, squads, told, woken
 from tests.squads.test_tasks import task_store
 
 __all__ = ["manager", "squads", "task_store", "told", "woken"]  # the service fixtures
@@ -239,6 +239,21 @@ async def test_outsiders_and_removed_members_are_not_charged(
     assert await two.charged_to("web:other", frozenset({"chief"})) is None
     await two.remove("site", "a")
     assert await two.charged_to("web:a", frozenset()) is None
+
+
+async def test_a_stranger_member_is_not_charged_nor_charges_its_leader(
+    two: SquadService,
+) -> None:
+    site = next(s.key for s in await two.all() if s.name == "site")
+    await two.set_members_talk("site", False)
+    await two.add("site", STRANGER)
+    assert await two.charged_to(STRANGER, frozenset()) is None
+    assert await two.charged_to(STRANGER, frozenset({"web:lead"})) is None
+    for woken_by in (STRANGER, f"{STRANGER} (quiet)", f"{STRANGER} (held call #1)"):
+        assert await two.charged_to("web:lead", frozenset({woken_by, site})) is None
+    assert await two.charged_to("web:a", frozenset()) == site
+    assert await two.charged_to("web:lead", frozenset({"web:a", site})) == site
+    assert await two.charged_to("web:lead", frozenset({"chief", site})) == site
 
 
 @pytest.fixture

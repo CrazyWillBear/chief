@@ -120,7 +120,8 @@ class SquadView(HeldSquads):
     ) -> str | None:
         """Name the squad a model call by a thread is charged to, if any.
 
-        A member's calls always are. A leader's are only when mail opened the
+        A member's calls always are, unless ``SquadService`` exempts it for a chat
+        with others in it. A leader's are only when mail opened the
         turn: from one of its members, from chief, from an owner post (sender
         ``""``), or carrying the squad's key, as news of a member's stop or finish
         does. So its ordinary chat with the owner is not charged.

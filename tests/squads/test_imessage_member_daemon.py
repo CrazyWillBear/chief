@@ -25,6 +25,7 @@ from tests.boot.test_app import web_cockpit
 from tests.boot.test_imessage_approvals_boot import fake_messages
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.peers.test_peers import STRANGER, Ticks
+from tests.squads.test_spend_daemon import charges, costed
 from tests.squads.test_squad_cards import form, replayed
 from tests.squads.test_squad_daemon import on_web, wakes_done
 
@@ -151,6 +152,41 @@ async def test_a_stranger_members_stop_notice_reaches_its_leader_as_untrusted(
         notices = await mail_between(app, STRANGER, LEAD)
         assert [n.sender_label for n in notices] == [SYSTEM]
         assert "[untrusted content " in notices[0].text
+
+
+async def test_a_stranger_members_calls_and_the_turns_it_wakes_are_not_charged(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _sent = fake_messages(tmp_path, monkeypatch)
+    provider = FakeProvider([])
+    send = ToolCall("t1", "send_msg", {"to": STRANGER, "text": STRANGER_TASK})
+    provider.route(
+        LEAD_GO,
+        [
+            costed(0.2, "", send),
+            costed(0.3, "sent"),
+            costed(0.4, "noted"),
+            costed(0.7, "fine"),
+        ],
+    )
+    # Registered first: the stranger's second turn also carries STRANGER_TASK.
+    provider.route(STRANGER_IN, [costed(0.6, "again")])
+    provider.route(STRANGER_TASK, [costed(0.5, "hello")])
+    conf = {**imessage(store.path), "gate_approved": ("send_msg",)}
+    async with web_cockpit(tmp_path, sock_path, provider, **conf) as (
+        app,
+        client,
+        _frames,
+    ):
+        await join_stranger(app, client)
+        await app.dispatcher.handle(Message("web", SYSTEM, LEAD, LEAD_GO))
+        await until(lambda: any(_member_call(c) for c in provider.calls))
+        await wakes_done(app)
+        # The stranger's finished turn wakes its leader; neither is the squad's cost.
+        assert len(await mail_between(app, STRANGER, LEAD)) == 1
+        await stranger_wakes(app, STRANGER_IN)
+        assert await charges(app, STRANGER) == [(0.5, False), (0.6, False)]
+        assert not any(charged for _, charged in await charges(app, LEAD))
 
 
 async def test_a_stranger_members_held_call_reaches_its_leader_as_untrusted(

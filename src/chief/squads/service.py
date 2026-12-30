@@ -90,6 +90,7 @@ class SquadService(SquadCreation):
             on_made,
         )
         super().__init__(store, self._lock, manager, seats, primary, tell_owner)
+        self._audience = audience
         self._tell = tell
         self._tell_as_owner = tell_as_owner
         self._primary = primary
@@ -292,6 +293,38 @@ class SquadService(SquadCreation):
         if found.stopped:
             await self._seats.wake(found.members)
         return result
+
+    async def charged_to(
+        self, thread_key: str, woken_by: frozenset[str] = frozenset()
+    ) -> str | None:
+        """Name the squad a model call is charged to, if any.
+
+        Nothing is charged for a member whose chat has others in it, nor for a
+        leader turn that such a member's mail opened: a stranger could otherwise
+        spend the squad's limit and halt every member.
+
+        Args:
+            thread_key: The thread making the call.
+            woken_by: The senders of the mail that opened the turn and the squad
+                keys it carries; empty for a typed turn. A member's notice is
+                sent as ``member (reason)``, so the name is what precedes that.
+
+        Returns:
+            The squad's key, or None when the call is charged to no squad.
+        """
+        squad = squad_of(await self._store.all(), thread_key)
+        if squad is None:
+            return None
+        senders = {sender.partition(" (")[0] for sender in woken_by}
+        for key in {thread_key, *senders} & set(squad.members):
+            if await self._outside(key):
+                return None
+        return await super().charged_to(thread_key, woken_by)
+
+    async def _outside(self, thread_key: str) -> bool:
+        """Tell whether a session's chat has others in it, not only the owner."""
+        channel = await self._manager.channel(thread_key) or ""
+        return not self._audience(channel, thread_key)
 
     async def shielded(self, thread_key: str) -> bool:
         """Tell whether a session is guarded.
