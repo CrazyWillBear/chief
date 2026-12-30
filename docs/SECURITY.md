@@ -856,7 +856,8 @@ Default bind is `127.0.0.1:8130` — loopback only. `web_password` is deliberate
 **not** read from YAML: only from `CHIEF_WEB_PASSWORD` or `secrets/web_password`.
 
 `/app.css`, `/app.js`, `/theme.js` and the two font files are static and
-intentionally unauthenticated; every other route
+intentionally unauthenticated. So is `/instance`, a short hash of the instance's path
+that tells the installer and `chief status` whose chief answers. Every other route
 re-checks `is_authed` — except `/oauth/callback`, whose check is the link's
 `state` instead (next section).
 
@@ -1205,23 +1206,42 @@ What the boundary buys:
   chief's account is sealed by root outside the tree, in a directory chief
   cannot write, and uninstall re-checks its ownership, mode, link count, every
   directory above it and the recorded uid before handing a name to `sudo
-  userdel` (`install/account_steps.py`, `install/identity.py`).
+  userdel` (`install/account_steps.py`, `install/identity.py`). The account's checkout
+  goes with it, and `bootstrap.sh` never picks up a clone that has no account.
 
 ### What the boundary does not cover
 
 **It is accident-scoped, not adversary-proof.** Chief owns the checkout, so it can
 rewrite every file in it, `src/chief/install/` and `.git/hooks/*` included. The
-`chief` command itself belongs to root and runs nearly everything as chief, but it
-runs `launcher.sh` from the checkout to get there, and `chief start`, `stop` and
-`uninstall` run the checkout's Python **as the owner**, for their sudo. So does the
-installer when it is run again. Chief-authored code can therefore run with the
-owner's uid and cached sudo timestamp. "Its mistakes stop at its own account" is
+`chief` command itself belongs to root. For everyday commands it switches to chief's
+account before anything from the checkout runs, and it starts and stops the service
+itself. Two things still run the checkout's code **as the owner**, for their sudo:
+`chief uninstall`, and the installer when it is run again on a checkout chief owns.
+Chief-authored code can then run with the owner's uid and cached sudo timestamp.
+"Its mistakes stop at its own account" is
 true; "an injected chief cannot reach the owner" is not, and this document does not
 claim it.
 
 The corollary: **treat the tree as chief's code, not yours.** Read any local
 diff before running anything in that directory, the same way you would a pull
 request from a stranger.
+
+**A Mac chief with a desktop makes the Mac itself weaker.** The installer says so
+before it asks to go on (`install/session.py`, `SessionPlan.weaker`):
+
+- macOS logs chief in at boot, so its desktop is open on the Mac's own screen for
+  anybody standing at it. Its login password is in `/etc/kcpassword`, scrambled but
+  not encrypted, mode 0600 and root's. On a disk that isn't encrypted, whoever takes
+  the Mac can read it.
+- On an encrypted disk, chief's password can unlock it, as the owner's can.
+- Screen Sharing is on for the whole Mac, not only for chief.
+- `/bin/bash` has Full Disk Access when chief uses iMessage. That is per program, not
+  per account.
+
+Taking automatic login from another account is its own question, and defaults to no.
+Uninstalling undoes the automatic login, the stored password and chief's place on the
+Screen Sharing list, with or without the account. It leaves Screen Sharing and Full
+Disk Access on.
 
 - **Chief gets no privilege escalation. None, not deferred.** When it needs a
   system package it tells the owner what to run. Granting package installation

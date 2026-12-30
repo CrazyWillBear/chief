@@ -119,13 +119,21 @@ def test_an_uninstall_that_stopped_after_the_account_can_be_finished(
 ) -> None:
     write_record(record, "chief", FAKE_CHIEF_UID)
     fake_passwd(monkeypatch, tmp_path)  # chief is gone
-    code, _, steps = _remove(tmp_path)
-    assert code == 0
-    assert steps.ran == [
-        "sudo groupdel --force chief",
-        f"sudo rm -f {record}",
-        LAUNCHER_GONE,
-    ]
+    uid = FAKE_CHIEF_UID
+    leftovers = {
+        str(uid): [f"sudo rm -rf {code_dir()}"],
+        "bob": [],  # a new account that got the same uid: this clone is bob's
+    }
+    for owner, code_goes in leftovers.items():
+        monkeypatch.setattr(lifecycle, "tree_owner", lambda _, o=owner: (o, uid))
+        code, _, steps = _remove(tmp_path, purge_data=True)
+        assert code == 0
+        assert steps.ran == [
+            "sudo groupdel --force chief",
+            *code_goes,
+            f"sudo rm -f {record}",
+            LAUNCHER_GONE,
+        ]
 
 
 @pytest.mark.parametrize("desktop", [True, False])

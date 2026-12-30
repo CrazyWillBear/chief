@@ -62,6 +62,7 @@ def test_load_or_create_secret_persists_and_reuses(tmp_path: Path) -> None:
 OPEN_ROUTES = {
     ("/", "GET"),
     ("/login", "POST"),
+    ("/instance", "GET"),  # a short hash, for the installer: which chief is this?
     ("/app.css", "GET"),
     ("/app.js", "GET"),
     (CALLBACK_PATH, "GET"),

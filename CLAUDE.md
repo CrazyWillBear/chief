@@ -22,8 +22,8 @@ or a browser needs a desktop session, so its service lives in chief's own login.
 The daemon refuses to boot as anyone else; **to run it from a clone, set
 `CHIEF_DEV=1`** (`CHIEF_DEV=1 CHIEF_HOME=/some/dir uv run python -m chief.entrypoint`;
 tests set it themselves). `docs/OPERATIONS.md` has the account, the desktop login
-and the boot check. Lifecycle via `chief start|stop|status|update|uninstall`, which
-goes through sudo from any account but chief's.
+and the boot check. Lifecycle via `chief start|stop|status|update|uninstall`; the
+command is root's and switches to chief's account before running code from the checkout.
 Upstream cuts tagged releases with
 `chief release [major|minor|patch]`; core code is **read-only** on a box, so
 `chief update` (and chief's card-free `update` tool, which also restarts) switches

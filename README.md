@@ -92,9 +92,10 @@ wiping it.
 It asks whether Chief will use a web browser (and installs Chrome if so) and, on a
 Mac, iMessage, which needs an Apple ID of Chief's own. On a Mac either one needs
 Chief logged in to its desktop, so the installer opens a Screen Sharing window and
-walks you through that first login. After a restart, pick Chief on the login screen,
-then switch to your own account. Details are in
-[docs/OPERATIONS.md](./docs/OPERATIONS.md).
+walks you through that first login. After a restart the Mac logs Chief in by itself
+(an encrypted one once you unlock its disk), and you switch to your own account.
+The installer says what that makes less safe before it changes anything. Details are
+in [docs/OPERATIONS.md](./docs/OPERATIONS.md).
 
 On Linux the prerequisites include `bubblewrap` (`bwrap`), which sandboxes
 chief's shell: no network unless you (or auto mode) approve it, no reading

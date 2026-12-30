@@ -128,18 +128,24 @@ def uninstall(
     # home with it. No record, no question and no steps.
     record = record_path(service.platform)
     account, refusal = _recorded(record)
+    # An uninstall that stopped halfway: its home and the data went with it.
+    gone = account is not None and chief_account(record) is None
     removal: tuple[Step, ...] = ()
     if account is not None and not keep_account:
         # Chief's code goes too, or it would belong to the next account that gets
-        # this uid. A clone that isn't the account's stays.
-        code = code_dir() if tree_owner(code_dir())[1] == account[1] else None
+        # this uid. A clone that isn't the account's stays, as does that next one's.
+        owner = (str(account[1]), account[1]) if gone else account
+        code = code_dir() if tree_owner(code_dir()) == owner else None
         if _account_wanted(remove_account, assume_yes, account[0], code, confirm):
-            removal = _account_steps(service.platform, account, group, code, record)
+            removal = (
+                *remove_steps(service.platform, *account, group, gone=gone),
+                *_leftover_steps(code, record),
+            )
     try:
         run_steps(
             (
                 *(desktop_removal_steps(service.user) if mac else ()),
-                *((purge,) if purge_data else ()),
+                *((purge,) if purge_data and not gone else ()),
                 *removal,
                 launcher_step,
             ),
@@ -172,17 +178,9 @@ def uninstall(
     return 0
 
 
-def _account_steps(
-    platform: str,
-    account: tuple[str, int],
-    group: str,
-    code: Path | None,
-    record: Path,
-) -> tuple[Step, ...]:
-    """Plan deleting the account, its code and at last the record that names it."""
-    user, uid = account
+def _leftover_steps(code: Path | None, record: Path) -> tuple[Step, ...]:
+    """Plan deleting a gone account's code, then the record that names it."""
     return (
-        *remove_steps(platform, user, uid, group, gone=chief_account(record) is None),
         *(
             (Step(f"delete {code}", ("rm", "-rf", str(code)), run_as="root"),)
             if code

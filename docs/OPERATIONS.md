@@ -39,12 +39,12 @@ the dependencies have no builds for yet.
 
 ### The `chief` command
 
-`/usr/local/bin/chief` belongs to root and only names `uv` and the checkout; what it
-does is `src/chief/install/launcher.sh` there, so a new command arrives with
-`chief update`. Each command runs as **the account that owns the checkout**, which
-is chief's: from your own account it goes through `sudo`, which may ask for your
-password. `start`, `stop` and `uninstall` run as you, for the sudo they need, in
-a Python environment of your own (`~/.cache/chief/venv`), since chief's is closed to
+`/usr/local/bin/chief` belongs to root (`install.sh` writes it from
+`src/chief/install/command.sh`). It switches to chief's account through `sudo`, which
+may ask for your password, and only then runs `launcher.sh` from the checkout, so a
+new command arrives with `chief update`. `start` and `stop` ask systemd or launchd
+directly. Only `uninstall` runs chief's code as you, for the sudo it needs, in a
+Python environment of your own (`~/.cache/chief/venv`), since chief's is closed to
 you. Every other command moves into the instance dir, so the relative paths
 below are under it ([CONFIG.md](./CONFIG.md#on-disk-layout)).
 
@@ -70,8 +70,9 @@ Chief always runs as its own system account, never as you, on both platforms.
 There is no other kind of install. The installer asks:
 
 - **Create** an account (default, named `chief`) or use an **existing** one. Not
-  yours, not root, and not an admin: chief's shell tool would make an admin chief
-  as good as root.
+  yours, not root, and not an admin or an account that sudo lets do anything:
+  chief's shell tool would make that chief as good as root. The `docker`, `lxd`,
+  `incus` and `libvirt` groups count as admin.
 - **Will chief use a web browser?** If so it installs Google Chrome, and on Linux
   the virtual screen Chrome shows on (`xvfb`, `xauth`, Mesa). Chief can't install
   these itself. To add them later, run the installer again and say yes.
@@ -79,11 +80,11 @@ There is no other kind of install. The installer asks:
 - **Which of your directories may chief read, and which may it change?** The default
   is none, and none is usually right.
 
-Everything it would run is printed first, then run step by step, stopping at the
-first failure. Saying no ends the install with nothing changed. `sudo` prompts on
-the **terminal**, not on stdin, which is what lets this work through
-`curl … | bash`. Passwords never appear in an argv; they go in on stdin. The plan is
-pure data in `install/account.py` + `install/account_steps.py`, pinned in
+Everything it would run is printed first, with what it makes less safe in plain
+words, then run step by step, stopping at the first failure. Saying no ends the
+install with nothing changed. `sudo` prompts on the **terminal**, not on stdin, which
+is what lets this work through `curl … | bash`. Passwords never appear in an argv;
+they go in on stdin. The plan is pure data in `install/account.py` + `install/account_steps.py`, pinned in
 `tests/install/test_account.py`.
 
 What the plan covers: the account; a group with both of you in it, for the
@@ -113,6 +114,26 @@ from a clone as yourself: chief can then do anything you can, so never use that 
 real. The check runs after the update check, so a release that refuses by mistake is
 still reverted.
 
+### Moving over from a chief that ran as you
+
+Before chief had its own account it ran as you, from `~/.chief`. The installer finds
+that one's service, says it will stop it for good, and removes it and its `chief`
+command (`~/.local/bin/chief`) once you agree; a scripted install stops instead. It
+never touches `~/.chief`, so the new chief starts empty. To move the old one's files
+over, after the install:
+
+```
+chief stop
+sudo -H -u chief sh -c 'mv ~/.chief ~/.chief.new && mkdir -m 700 ~/.chief'
+sudo tar -C ~/.chief -cf - . \
+  | sudo -H -u chief sh -c 'tar -C ~/.chief -xf - && chmod 700 ~/.chief'
+chief start
+```
+
+The files go in as chief's own. In its `config.yaml`, remove `imessage.mode: self`
+if it is there: chief refuses to start with it. Chief then has its own Apple ID, so
+its own Messages history. Delete `~/.chief` and `~chief/.chief.new` once you are happy.
+
 ### Chief's desktop, on a Mac
 
 iMessage and a visible browser need a **real desktop session**, and nothing can open
@@ -122,7 +143,9 @@ system-level service and starts at once, with no login. Otherwise:
 - **The first time**, the installer opens Screen Sharing to this same Mac
   (`vnc://127.0.0.1`) and says what to do there: log in as chief, sign in to
   Messages with chief's Apple ID, and allow what macOS asks about. Chief starts by
-  itself at that login, and the installer then opens the web UI.
+  itself at that login, and the installer then opens the web UI. Give `/bin/bash`
+  Full Disk Access (iMessage needs it) from **your own** desktop: it counts for every
+  account, and your admin password then never goes into chief's desktop.
 - **Keep chief's desktop off the Mac's own screen.** It is open to whoever sits
   there. Chief, iMessage and the browser keep working with its desktop in the
   background, behind yours or the login window: log in to it over Screen Sharing, or
@@ -132,7 +155,9 @@ system-level service and starts at once, with no login. Otherwise:
   login), and chief starts. Its desktop is then on the Mac's own screen, unlocked:
   switch to your own account. Its password is in `/etc/kcpassword`, scrambled but not
   encrypted, which only root can read. macOS refuses when the account's password
-  matches its Apple ID password, so the installer checks and asks again.
+  matches its Apple ID password, so the installer checks and asks again. Only one
+  account can log in by itself: if another one does already, the installer asks before
+  it takes that place, and otherwise you open chief's desktop yourself after a reboot.
 - **If the disk is encrypted (FileVault)**, somebody has to unlock it first: until
   then nothing on the Mac runs, and Screen Sharing can't reach it.
   - From another computer, `ssh` to the Mac and type your password (macOS 26 or
@@ -144,6 +169,10 @@ system-level service and starts at once, with no login. Otherwise:
     (`sysadminctl -secureTokenOn`, which asks for your password itself). This way has
     not been tested. If you unlocked it as yourself, log in as chief over Screen
     Sharing.
+- **To undo it**, run the installer again and answer no to both questions, or
+  uninstall. Automatic login, its stored password and chief's place on the Screen
+  Sharing list go. Screen Sharing itself stays on, and so does chief's right to unlock
+  the disk while its account exists.
 
 ### The boot check
 
@@ -188,8 +217,9 @@ instance's `data/` and `secrets/`; without `--purge-data` it says both were kept
 then asks about **chief's account** separately — `--remove-account` /
 `--keep-account` are the non-interactive answers, and keeping is the default,
 because its home holds the instance, its message store and its Apple ID's whole
-conversation. The checkout in `/opt/chief` stays either way; without the account it is
-root's, until the installer gives it to a new one.
+conversation. Deleting the account ends its programs and deletes the
+checkout in `/opt/chief` too, if it is that account's; the question says so. The
+`chief` command goes last, so an uninstall that stopped halfway can be run again.
 
 The question is only asked when the **sealed account record** names the account this
 install set chief up with, created *or* existing, and that account still has the uid
@@ -261,9 +291,9 @@ iMessage or a browser. Then it is an agent in chief's own login
 (`~/Library/LaunchAgents` in its home) and starts when chief's desktop does.
 Running the installer again with other answers moves it. Each runs in the instance
 dir and sets `CHIEF_HOME` to it, and an explicit `PATH` so chief can reach `uv`;
-the launchd job logs to `data/chief.log` there, the systemd one to
-`journalctl -u chief`. Only root may start or stop them, which is why `chief start`
-and `chief stop` use sudo.
+the launchd job names `data/chief.log` there in `CHIEF_LOG`, which the launcher opens
+as chief, and the systemd one logs to `journalctl -u chief`. Only root may start or
+stop them, which is why `chief start` and `chief stop` use sudo.
 
 On macOS the plist runs the launcher as `/bin/bash <launcher> run`, not via its
 `#!/usr/bin/env bash` shebang. Reading Messages' `chat.db` needs **Full Disk
