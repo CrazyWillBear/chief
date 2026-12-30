@@ -249,6 +249,7 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     go_a = asyncio.Event()  # a's first call waits until the leader has assigned both
+    post_read = asyncio.Event()  # a finishes only after the leader's turn on its post
     parked = asyncio.Event()  # b's wake waits here until the daemon dies
     first = FakeProvider([])
     box = Cockpit(tmp_path, first)
@@ -263,6 +264,15 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
             text_turn("a finished"),
         ],
     )
+    first.route(B_MARK, [], hold=parked)  # its replies come after the restart
+    first.route(  # a, once it has posted
+        "@lead draft is committed",
+        [
+            tool("update", number=1, status="done", note="wrote a.txt"),
+            text_turn("draft done"),
+        ],
+        hold=post_read,
+    )
     first.route(
         A_MARK,
         [
@@ -274,12 +284,9 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
                 },
             ),
             tool_turn("group_chat", {"text": "@lead draft is committed"}),
-            tool("update", number=1, status="done", note="wrote a.txt"),
-            text_turn("draft done"),
         ],
         hold=go_a,
     )
-    first.route(B_MARK, [], hold=parked)  # its replies come after the restart
     trees = instance / "worktrees" / "site"
     async with running(
         instance, sock_path, first, agents_dir=instance / "agents", **settings
@@ -289,6 +296,8 @@ async def test_a_repo_job_hands_one_members_work_to_the_next_across_a_restart(
         await app.dispatcher.handle(from_chief(LEAD, "LEAD-GO build the site"))
         await ticks.wait(LEAD)
         go_a.set()
+        await ticks.wait(LEAD, 2)  # the leader has read a's post
+        post_read.set()
         await called(first, B_MARK)
         assert app.peers is not None
         router = app.peers.router
