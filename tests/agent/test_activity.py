@@ -16,6 +16,7 @@ from chief.provider.images import (
     INJECTED_KEY,
     MAIL_ID_KEY,
     NOTE_KEY,
+    NOTICE_KEY,
     SYNTHETIC_KEY,
 )
 
@@ -57,6 +58,11 @@ def test_mail_gives_the_work_away() -> None:
 
 def test_a_group_post_that_woke_its_reader_gives_the_work_away() -> None:
     assert gives_work({**MAIL, GROUP_KEY: GROUP_NEW}) is False
+
+
+def test_an_owners_group_post_that_woke_a_reader_gives_the_owner_the_work() -> None:
+    owners_post = {**OWNERS_TEXT, MAIL_ID_KEY: "m", GROUP_KEY: GROUP_NEW}
+    assert gives_work(owners_post) is True
 
 
 def test_group_context_gives_nothing() -> None:
@@ -151,3 +157,15 @@ async def test_the_transcript_is_not_typed_after_mail_that_woke_the_member(
 def test_a_joined_owner_message_is_still_the_owners() -> None:
     joined = {"role": "user", "content": "stop", INJECTED_KEY: True, SENDER_KEY: OWNER}
     assert typed_by_owner([MAIL, CALLS, RESULT, joined])
+
+
+async def test_a_notice_after_a_finished_turn_changes_nothing(
+    store: MessageStore,
+) -> None:
+    key = "web:member"
+    await store.append(key, [OWNERS_TEXT, CALLS, RESULT, CLOSING])
+    before = await read_activity(store, key)
+    await store.append(
+        key, [{"role": "assistant", "content": "back up", NOTICE_KEY: True}]
+    )
+    assert await read_activity(store, key) == before

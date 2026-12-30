@@ -37,6 +37,9 @@ from chief.squads.tool_add import SquadAdder
 from chief.squads.tool_spec import SQUAD_SPEC
 from chief.tools import Tool, ToolContext, ToolRegistry
 
+# A model that reaches for the task board through ``squad`` is pointed to its tool.
+_TASK_HINT = "for the task board, use the squad_task tool"
+
 
 class SquadTool:
     """Runs the ``squad`` tool's actions for the calling session."""
@@ -79,6 +82,7 @@ class SquadTool:
         path: str = "",
         landing: str = "",
         temporary: bool = False,
+        **task_args: object,
     ) -> str:
         """Run one action; a refused one returns ``error: ...`` instead of raising.
 
@@ -97,12 +101,15 @@ class SquadTool:
             path: For repo: a folder in the git repo the squad works on.
             landing: For repo: how the squad's work lands.
             temporary: For add: the new session does one job, then finishes.
+            task_args: Task-board arguments, which this tool does not take.
 
         Returns:
             What happened, or the refusal.
         """
         if context is None:
             return "error: squad needs a session context"
+        if task_args:
+            return f"error: squad takes no {', '.join(task_args)}; {_TASK_HINT}"
         made_with = (model or None, effort or None)
         try:
             if action == "members":
@@ -129,7 +136,8 @@ class SquadTool:
             return f"error: {exc}"
         return (
             f"error: unknown action {action!r}; "
-            "use create, add, remove, delete, members, escalate, proxy or repo"
+            "use create, add, remove, delete, members, escalate, proxy or repo; "
+            f"{_TASK_HINT}"
         )
 
     async def _create(
@@ -142,7 +150,9 @@ class SquadTool:
         effort: str | None,
     ) -> str:
         if (mine := squad_of(await self._squads.all(), context.thread_key)) is not None:
-            raise SquadError(f"this session is already in squad {mine.name}")
+            raise SquadError(
+                f"this session is already in squad {mine.name}; {_TASK_HINT}"
+            )
         self._squads.check_leader(context.thread_key, context.channel)
         if lead_self:
             if message:

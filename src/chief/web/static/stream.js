@@ -52,15 +52,18 @@ function placeEphemeral(tk){
     const ref = owners[e.after]; if (ref) log.insertBefore(e.node, ref);
   });
 }
-/* an error or notice arrives like a reply but is never stored: keep its row */
+/* an error or notice arrives like a reply but may never be stored: keep its row,
+   until history has it (a restart's notice is recorded later) */
 function keepUnstored(tk, rows){
   const stored = rows.filter((r) => r.role === "chief").map((r) => squash(r.text));
+  (ephemeral[tk] || []).filter((e) => e.kept && stored.includes(squash(e.text)))
+    .forEach((e) => dropEph(tk, e));
   finals.forEach(({row, text}) => {
     if (!row.isConnected || stored.some((s) => s.includes(squash(text)))) return;
     const after = ownerRows().filter((o) =>
       o.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).length;
     row.classList.add("eph");
-    (ephemeral[tk] ||= []).push({after, role: "chief", text, node: row});
+    (ephemeral[tk] ||= []).push({after, role: "chief", text, node: row, kept: true});
   });
   finals = [];
 }

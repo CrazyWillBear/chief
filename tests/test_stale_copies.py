@@ -138,9 +138,18 @@ async def test_a_notice_waits_while_a_cached_thread_has_an_unanswered_call(
         [{"role": "tool", "tool_call_id": "c1", "content": "error: interrupted"}],
     )
     await report_stale_copies(app, tmp_path, kept)
+    assert web.sent == []  # the turn still owes its reply
+
+    await store.append("web:main", [{"role": "assistant", "content": "stopped"}])
+    await report_stale_copies(app, tmp_path, kept)
 
     history = await store.load("web:main")
-    assert [m["role"] for m in history] == ["assistant", "tool", "assistant"]
+    assert [m["role"] for m in history] == [
+        "assistant",
+        "tool",
+        "assistant",
+        "assistant",
+    ]
     assert history[-1]["content"] == NOTICE
     assert web.sent == [("web:main", NOTICE)]
 

@@ -3,13 +3,15 @@
 The real ``amain`` runs three times over one CHIEF_HOME, and only the model
 provider is faked. The first card is answered by nobody: it stays open across
 the stop, the next boot tells its session, and the card after it keeps its number.
-A squad member's held call is told the same way, to its leader too.
+A squad member's held call is told the same way, to its leader too. A restart
+approved through its own card leaves its notice after the reply to its outcome.
 """
 
 import asyncio
 import contextlib
 import json
 import os
+import shutil
 import signal
 import sqlite3
 from collections.abc import AsyncIterator
@@ -20,10 +22,13 @@ import pytest
 from sse_starlette.sse import AppStatus
 
 from chief import entrypoint
+from chief.adapters.base import Message
 from chief.boot import app as boot_app
 from chief.gate_held import held_notice
 from chief.gate_text import call_text
 from chief.provider.base import ToolCall
+from chief.provider.images import NOTICE_KEY
+from chief.restart import controller
 from chief.tools import ToolContext
 from tests.boot.test_app import Streams, read_finals, send_frame
 from tests.boot.test_chief_home_boot import _connect, _free_port, _write
@@ -233,6 +238,57 @@ async def test_a_database_without_the_answer_column_boots_and_tells_the_card(
     second = FakeProvider([text_turn("resumed"), text_turn("noted")])
     async with _daemon(second, sock_path, monkeypatch):
         await _seen(second, "restarted #1")
+
+
+async def test_a_restart_approved_on_a_web_card_notices_after_the_reply(
+    tmp_path: Path, sock_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A web thread parks its card, so the approval delivers the restart's outcome.
+    _home(tmp_path, sock_path, monkeypatch)
+    monkeypatch.setenv("CHIEF_WEB_PASSWORD", "hunter2")
+    home, crashed = tmp_path / "home", tmp_path / "crashed"
+
+    def exec_then_crash() -> None:  # what the exec leaves on disk; this process goes on
+        if not crashed.exists():
+            shutil.copytree(home, crashed)
+
+    monkeypatch.setattr(controller, "restart_daemon", exec_then_crash)
+    first = FakeProvider(
+        [
+            tool_turn("restart", {"reason": "e2e"}),
+            text_turn("pending"),
+            text_turn("spare"),
+        ]
+    )
+    booted: list[boot_app.App] = []
+    async with _daemon(first, sock_path, monkeypatch, booted):
+        app = booted[-1]
+        await app.dispatcher.handle(
+            Message("web", "system", "web:main", "restart, please")
+        )
+        assert app.cards.approvals.answer(1, "yes")
+
+        async def execed() -> bool:  # the outcome is stored before the exec
+            return crashed.exists()
+
+        await eventually(execed)
+
+    # Boot on the crash: the outcome is replayed, and its notice comes after the reply.
+    monkeypatch.setenv("CHIEF_HOME", str(crashed))
+    monkeypatch.chdir(tmp_path)
+    second = FakeProvider([text_turn("noted")])
+    reboot: list[boot_app.App] = []
+    async with _daemon(second, sock_path, monkeypatch, reboot):
+        app = reboot[-1]
+
+        async def noticed() -> bool:
+            history = await app.store.load("web:main")
+            return bool(history) and history[-1].get(NOTICE_KEY) is True
+
+        await eventually(noticed)
+        history = await app.store.load("web:main")
+        assert [m["role"] for m in history[-3:]] == ["tool", "assistant", "assistant"]
+        assert history[-2]["content"] == "noted"
 
 
 async def test_a_database_from_before_open_cards_boots_with_nothing_to_tell(

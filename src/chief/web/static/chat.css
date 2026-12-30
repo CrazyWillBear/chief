@@ -34,15 +34,16 @@ button.ptag:hover{color:var(--ink);}
 .steps,.msg.group{font-size:.94rem;}
 summary{list-style:none;}
 summary::-webkit-details-marker{display:none;}
-:is(.steps,.group) summary,:is(#status,#finished) summary{display:flex; align-items:center; gap:.45rem;}
+:is(.steps,.group,.col) summary,:is(#status,#finished) summary{display:flex; align-items:center; gap:.45rem;}
 :is(.steps,.group) summary{cursor:pointer; color:var(--muted); padding:.25rem .6rem;
   margin-left:-.6rem; border-radius:8px; width:fit-content; max-width:calc(100% + .6rem);}
 :is(.steps,.group) summary:hover{color:var(--ink);}
-:is(.steps,.group) summary::after,:is(#status,#finished) summary::after{content:""; flex:none; width:.4rem;
+:is(.steps,.group,.col) summary::after,:is(#status,#finished) summary::after{content:""; flex:none; width:.4rem;
   height:.4rem; margin:-.15rem .2rem 0; border:solid currentColor; border-width:0 1.5px 1.5px 0;
   transform:rotate(45deg); transition:transform .45s;}
 .steps[open] > summary::after,.group[open] > summary::after,.step[open] > summary::after,
-#status [open] > summary::after,#finished[open] > summary::after{transform:translateY(.15rem) rotate(225deg);}
+#status [open] > summary::after,#finished[open] > summary::after,
+.col[open] > summary::after{transform:translateY(.15rem) rotate(225deg);}
 .label{flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap;}
 .hint{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -129,11 +130,11 @@ details[open]::details-content{height:auto; opacity:1;}
 #sp-waiting .sp-list li{display:flex; flex-wrap:wrap; align-items:baseline; gap:.2rem .7rem;}
 /* each card fills the row; its Open link sits on the line below */
 #sp-waiting #sp-cards li{display:block;}
-.sp-tabs{display:flex; gap:.25rem; overflow-x:auto; border-bottom:2px solid var(--soft);
+.sp-tabs{display:flex; gap:.25rem; overflow-x:auto; box-shadow:inset 0 -2px var(--soft);
   margin-bottom:0;}
 #squadpage > [role=tabpanel]{margin-top:.9rem;}
 .sp-tabs [role=tab]{background:none; border:0; border-radius:0;
-  border-bottom:3px solid transparent; margin-bottom:-2px; padding:.5rem .8rem;
+  border-bottom:3px solid transparent; padding:.5rem .8rem;
   font:inherit; color:var(--muted); white-space:nowrap; cursor:pointer;}
 .sp-tabs [aria-selected=true]{color:var(--ink); border-bottom-color:var(--ink);}
 .sp-tabs [role=tab]:focus-visible{outline:2px solid var(--ink); outline-offset:2px;}
@@ -145,6 +146,9 @@ details[open]::details-content{height:auto; opacity:1;}
 .sp-role{color:var(--muted);}
 #sp-finished{margin-top:.6rem;}
 #sp-finished summary{cursor:pointer; color:var(--muted);}
+.col summary{cursor:pointer;}
+.col summary h4{margin:0;}
+.col summary + .sp-list{margin-top:.5rem;}
 #sp-columns{margin-top:.75rem; display:grid;
   grid-template-columns:repeat(auto-fit,minmax(12rem,1fr)); gap:1rem; align-items:start;}
 .col h4{font-size:.8rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em;
