@@ -96,11 +96,12 @@ async function loadTools(){
 const agreed = (warn) => !warn || confirm(
   `People in this chat could steer these tools: ${warn.join(", ")}. Allow it?`);
 
-function renderList({options, current}){
+function renderList({options, current, several}){
   setList.replaceChildren(...options.map(({value, label, warn}) =>
     Object.assign(new Option(label, value), {warn})));
   if (!options.some(({value}) => value === current)) setList.append(new Option(current, current));
   setList.value = current;
+  setList.disabled = several;  // a choice here would drop the others
 }
 
 /* a change is saved for the chat the panel was opened for; the panel is then

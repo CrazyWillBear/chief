@@ -217,6 +217,7 @@ async def test_the_tool_list_select_offers_everything_then_the_named_lists(
             ),
         ],
         "current": "",
+        "several": False,
     }
 
 
@@ -311,9 +312,37 @@ async def test_a_list_that_is_skipped_is_named_while_the_others_count(
 
     notices = (await _panel(panel))["notices"]
 
-    assert len(notices) == 1
-    assert "'nosuch' is not defined" in notices[0]
-    assert "it is skipped" in notices[0]
+    assert any(
+        "'nosuch' is not defined" in notice and "it is skipped" in notice
+        for notice in notices
+    )
+
+
+async def test_a_chat_with_several_lists_shows_them_all_and_keeps_them(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    parts = build_app(engine, files=SessionFiles(tmp_path), audience=audience)[1]
+    await _signed_in(parts)
+    await parts[3].ensure_session(STRANGER, "imessage")
+    files = parts[4].files
+    files.set_tools_list(STRANGER, ["texting", "file-ops"])
+
+    body = (await _get(parts, STRANGER)).json()
+    chosen = await parts[0].post(
+        "/settings/list", json={"thread": STRANGER, "list": "texting"}
+    )
+    switched = await parts[0].post(
+        "/settings/tool", json={"thread": STRANGER, "tool": "shell", "state": "on"}
+    )
+
+    assert body["lists"]["current"] == "texting and file-ops"
+    assert body["lists"]["several"] is True
+    # The warning is for what the lists give together.
+    assert any("writing files in its own folder" in n for n in body["notices"])
+    assert chosen.status_code == 409
+    assert switched.status_code == 200
+    assert files.tools(STRANGER) == {"set": ["texting", "file-ops"], "on": ["shell"]}
 
 
 @pytest.mark.parametrize("tools", ["[not, a, block]", "{set: nosuch}"])

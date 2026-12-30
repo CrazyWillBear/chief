@@ -16,12 +16,19 @@ from typing import Any
 import pytest
 import yaml
 
+from chief.adapters.base import Message
 from chief.persistence.db import init_schema, make_engine, make_session_factory
 from chief.persistence.session_files import SETTINGS_FILE, session_dir
 from chief.persistence.store import MessageStore
 from chief.pkg import McpServerSpec, PackageLibrary
 from tests.boot.test_app import boot, make_config, read_finals, send_frame, shutdown
-from tests.fakes import FakeProvider, disk_settings, text_turn, tool_turn
+from tests.fakes import (
+    CapturingAdapter,
+    FakeProvider,
+    disk_settings,
+    text_turn,
+    tool_turn,
+)
 from tests.mcpclient.test_mcp import write_server, write_slow_server
 from tests.subagents.test_subagents_async import AGENT_MD, SUB_PROMPT
 
@@ -123,6 +130,33 @@ async def test_booted_app_registers_a_manifest_declared_servers_tools(
             "mcp_testsrv_env_var",
             "mcp_testsrv_cwd",
         } <= offered
+    finally:
+        await shutdown(app, streams)
+
+
+async def test_a_chat_with_other_people_is_offered_the_exa_servers_tools_only(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    command = list(write_server(tmp_path))
+    config = make_config(
+        tmp_path,
+        sock_path,
+        imessage_owner_handles=("+15550000001",),
+        mcp_servers={"exa": {"command": command}, "exa_two": {"command": command}},
+    )
+    provider = FakeProvider([text_turn("ok")])
+    app, streams = await boot(config, provider)
+    try:
+        app.dispatcher.register(CapturingAdapter("imessage"))
+        thread = "+15559990000"
+        await app.store.ensure_session(thread, "imessage")
+        await app.dispatcher.handle(
+            Message(channel="imessage", sender="system", thread_key=thread, text="hi")
+        )
+        await wait_for_call(provider, "hi")
+        names = offered(provider, 0)
+        assert {"reply", "send_msg", "mcp_exa_add"} <= names
+        assert not {name for name in names if name.startswith("mcp_exa_two_")}
     finally:
         await shutdown(app, streams)
 

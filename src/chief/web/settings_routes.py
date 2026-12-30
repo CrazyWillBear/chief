@@ -84,16 +84,27 @@ def build_settings_routes(
         return messages
 
     def list_notices(thread: str, other_people: bool) -> list[str]:
-        """Say which tool lists the chat names can't be used, one line each."""
+        """Say what the select can't: lists that are skipped, or several of them."""
         skipped = tool_sets.skipped(thread, other_people=other_people)
         chosen = tool_sets.chosen(thread, other_people=other_people)
         effect = (
             f"{_kept(other_people)} offered" if skipped == chosen else "it is skipped"
         )
-        return [
+        messages = [
             f"Tool list '{name}' is not defined, or has no allow, so {effect}."
             for name in skipped
         ]
+        if len(chosen) > 1:
+            path = files.settings_path(thread)
+            messages.append(
+                "This chat has several tool lists, which add up. "
+                f"Change them in {path}."
+            )
+            if other_people and (words := tool_sets.steerable(chosen)):
+                messages.append(
+                    f"Together they let its people steer: {', '.join(words)}."
+                )
+        return messages
 
     def listed(thread: str) -> list[str]:
         """The registered tools, then any the chat names that none registers now."""
@@ -117,7 +128,7 @@ def build_settings_routes(
             options.append(option)
         everything = chosen == [FULL] and not other_people
         current = "" if everything else " and ".join(chosen)
-        return {"options": options, "current": current}
+        return {"options": options, "current": current, "several": len(chosen) > 1}
 
     async def others(thread: str) -> bool:
         """Whether a chat reaches anyone but the owner; unknown counts as others."""
@@ -199,6 +210,12 @@ def build_settings_routes(
             return PlainTextResponse("unknown chat", status_code=404)
         if name not in ["", *tool_sets.list_names()]:
             return PlainTextResponse("unknown tool list", status_code=400)
+        chosen = tool_sets.chosen(thread, other_people=await others(thread))
+        if len(chosen) > 1:
+            return PlainTextResponse(
+                "this chat has several tool lists; change them in its settings file",
+                status_code=409,
+            )
         names = [name] if name else []
         return await saved(thread, lambda: tool_sets.set_list(thread, names))
 
