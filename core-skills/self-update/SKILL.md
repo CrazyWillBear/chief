@@ -43,10 +43,3 @@ The owner asking you directly is always allowed regardless of this setting.
 Report the outcome on the owner's primary channel when the update came from a
 schedule rather than from a conversation — a scheduled run has no human on the
 other end of the thread it woke.
-
-## Cutting a release (owner's machine, not yours)
-
-`chief release [major|minor|patch]` is the upstream side: it refuses a dirty
-tree or a red done-check, bumps the version, tags `vX.Y.Z`, pushes, and
-publishes a GitHub Release. Do not run it on a box — a box consumes releases,
-it does not cut them.

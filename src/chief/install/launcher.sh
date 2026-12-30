@@ -22,7 +22,7 @@ case "$CMD" in
     [ -O . ] || export UV_PROJECT_ENVIRONMENT="${XDG_CACHE_HOME:-$HOME/.cache}/chief/venv"
     exec "$UV_BIN" run --frozen python -m chief.install "$@"
     ;;
-  status|update|check-updates|release|wizard|compact|squad|session)
+  status|update|check-updates|wizard|compact|squad|session)
     exec "$UV_BIN" run --frozen python -m chief.install "$@"
     ;;
   *)

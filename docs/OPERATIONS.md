@@ -229,7 +229,6 @@ red when not `ok`).
 chief status     # service + web UI state
 chief update     # switch to the newest release
 chief check-updates  # is a newer core release out? (changes nothing)
-chief release <part>  # cut a release — upstream repo only, never a box
 chief start      # / stop
 chief run        # foreground, instead of the service
 chief cli        # chat with chief in the terminal
@@ -389,13 +388,16 @@ retries.
 
 ## Releases, and what `chief update` does
 
-Upstream cuts **releases**: `chief release [major|minor|patch]` refuses a dirty
-tree, a detached HEAD or a red done-check, bumps the version in
-`pyproject.toml` and `uv.lock` (a stale lock version makes every `uv run`
-rewrite the lock), commits, tags
-`vX.Y.Z`, pushes branch and tag, and publishes a GitHub Release whose notes are
-the subject lines since the previous tag. Boxes consume releases; never run this
-on one.
+Upstream cuts **releases** from a clone, with
+`scripts/release.py major|minor|patch [--notes FILE]`. It refuses a dirty tree, a
+detached HEAD or a failed done-check, bumps the version in `pyproject.toml` and
+`uv.lock` (a stale lock version makes every `uv run` rewrite the lock), commits, tags
+`vX.Y.Z`, pushes branch and tag, and publishes a GitHub Release. Its notes are `FILE`,
+or else the subject lines since the previous tag.
+
+The done-check isn't run twice. When HEAD is what origin's branch has, CI's check run on
+that commit decides: the script waits for one still running and refuses one that didn't
+pass. With no check run, or when GitHub can't be asked, it runs `scripts/check.sh`.
 
 Core code is **read-only** on a box: what chief shapes about itself lives in the
 instance dir, outside the checkout. So an update is a switch to a release tag,
