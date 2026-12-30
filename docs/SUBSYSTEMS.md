@@ -336,10 +336,10 @@ what each discovers as `mcp_<server>_<tool>`. The pieces, each small on purpose:
 |---|---|
 | `config.py` | `ServerConfig` and the strict parse of one `mcp_servers` entry; a bad entry skips only that server |
 | `headers.py` | `${secret:name}` expansion for static headers |
-| `supervisor.py` | the connect / reconnect loop, and parking on a login wall; releases a tool call whose connection died (`calls.py`) |
+| `supervisor.py` | the connect / reconnect loop, and parking on a login wall; releases a tool call whose connection died |
 | `transport.py` | opens the stdio or streamable-HTTP transport and a session on it |
-| `oauth.py` | `OAuthBroker`: per-server state (`connecting`, `connected`, `needs_auth`, `disabled`), provider construction, and the facade the supervisor, tools and commands call |
-| `oauth_flow.py`, `oauth_login.py`, `oauth_attempt.py`, `oauth_notice.py`, `oauth_types.py` | the SDK provider and its redirect/callback pair; the owner's start / complete / logout; the supervisor's pickup and ending of a `/login` attempt; the once-only "needs login" notice; shared types |
+| `oauth.py` | `OAuthBroker`: per-server state (`connecting`, `connected`, `needs_auth`, `disabled`), provider construction, the owner's start / complete / logout, and the supervisor's pickup and ending of a `/login` attempt |
+| `oauth_flow.py`, `oauth_notice.py`, `oauth_types.py` | the SDK provider and its redirect/callback pair; the once-only "needs login" notice; shared types |
 | `token_store.py` | `secrets/mcp-oauth/<server>.json`, the SDK's `TokenStorage` |
 | `auth_tools.py` | `server_login`, `server_login_complete`, `/login`, `/logout`, the pre-turn hint, and `build_broker` |
 | `../boot/mcp.py` | boot phase: the parsed configs, the broker, and the manager (`build_mcp`) |
@@ -393,7 +393,7 @@ asks `ToolSets.admits` at each call, so a change applies to the next model call.
 A server opted in with `session_context: true` registers its tools `wants_context`:
 the handler `McpManager` builds takes chief's injected `context` off the arguments
 and sends it as the call's `_meta` (`chief/thread`, `chief/channel`), through
-`Supervisor.call` to `calls.call_tool`. A subagent's call carries its parent's
+`Supervisor.call`. A subagent's call carries its parent's
 session (`subagents.SubagentScope` hands the run's context to `send_msg` and `mcp_*` tools only).
 Off by default; see [EXTENDING.md](./EXTENDING.md).
 

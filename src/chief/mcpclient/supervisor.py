@@ -12,9 +12,12 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from chief.mcpclient.calls import Live, call_tool
+from mcp import ClientSession
+from mcp.types import TextContent
+
 from chief.mcpclient.config import ServerConfig
 from chief.mcpclient.oauth_types import LoginAttempt, NeedsAuth, find_needs_auth
 from chief.mcpclient.transport import open_session
@@ -29,6 +32,14 @@ RECONNECT_DELAY_SECONDS = 5.0
 #: ``(server config, tool listing) -> tool count`` — how a connection hands its
 #: discovered tools to whoever owns the registry.
 RegisterTools = Callable[[ServerConfig, Any], int]
+
+
+@dataclass
+class _Live:
+    """The open session of one connection, and a flag that it has ended."""
+
+    session: ClientSession
+    gone: asyncio.Event
 
 
 class Supervisor:
@@ -50,7 +61,7 @@ class Supervisor:
         self.config = config
         self._register_tools = register_tools
         self._broker = broker if config.auth == "oauth" else None
-        self._live: Live | None = None
+        self._live: _Live | None = None
         #: A login wall nobody asked for gets one refresh retry before it parks
         #: the server; set from that retry until a connection comes up.
         self._retrying = False
@@ -154,7 +165,7 @@ class Supervisor:
             auth = broker.provider_for(config, attempt) if broker else None
             session = await open_session(stack, config, auth)
             self._drop()  # a refresh retry's predecessor, held until now
-            self._live = Live(session, asyncio.Event())
+            self._live = _Live(session, asyncio.Event())
             count = self._register_tools(config, await session.list_tools())
             if not ready.done():
                 ready.set_result(count)
@@ -191,7 +202,7 @@ class Supervisor:
         live = self._live
         if live is None or self._retrying or self._needs_login():
             return self._unavailable()
-        text = await call_tool(live, tool_name, arguments, meta)
+        text = await _call_tool(live, tool_name, arguments, meta)
         return self._unavailable() if text is None else text
 
     def _needs_login(self) -> bool:
@@ -203,3 +214,30 @@ class Supervisor:
         if self._needs_login():
             return f"error: {name} needs login; call server_login"
         return f"error: mcp server '{name}' is not connected"
+
+
+async def _call_tool(
+    live: _Live,
+    tool_name: str,
+    arguments: dict[str, Any],
+    meta: dict[str, Any] | None = None,
+) -> str | None:
+    """Return a tool's text, or None if the connection ended before it answered."""
+    # A request in flight when its transport dies is never answered (the SDK's
+    # session cannot deliver its "connection closed" error from inside the very
+    # teardown that raised), so race against ``gone`` or the call waits forever.
+    work = asyncio.ensure_future(
+        live.session.call_tool(tool_name, arguments, meta=meta)
+    )
+    watch = asyncio.ensure_future(live.gone.wait())
+    try:
+        await asyncio.wait({work, watch}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        watch.cancel()
+        if not work.done():
+            work.cancel()
+    if not work.done() or work.cancelled():
+        return None
+    result = work.result()
+    text = "\n".join(c.text for c in result.content if isinstance(c, TextContent))
+    return f"error: {text}" if result.isError else text
