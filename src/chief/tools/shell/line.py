@@ -74,7 +74,9 @@ class Line:
             if not self._answering:
                 self._task.cancel()
             else:
-                self._ours.shutdown(socket.SHUT_RDWR)
+                # macOS refuses this once the shell's end is gone, which ends it too.
+                with contextlib.suppress(OSError):
+                    self._ours.shutdown(socket.SHUT_RDWR)
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
         with contextlib.suppress(FileNotFoundError):
