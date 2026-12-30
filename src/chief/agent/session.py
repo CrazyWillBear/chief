@@ -774,7 +774,9 @@ class Session:
         async def ended(call: ToolCall, result: str) -> None:
             self.current_tool = None
             self._on_activity()
-            self._stamp(work=call.name not in TALK)
+            # Output only: the work began when the call did, and a call's mail to
+            # its leader is saved before it returns, so it must count as heard.
+            self._stamp()
             if inner is not None:
                 await inner(call, result)
 
