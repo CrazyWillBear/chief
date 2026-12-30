@@ -178,8 +178,8 @@ function openThread(tk){
 function onFrame(f){
   lastFrame = Date.now();
   if (f.type === "squads"){ loadSessions(); refreshPage(); return; }
-  /* a chat was read in some tab, or on the phone: an answer already on its way may predate it */
-  if (f.type === "read"){ rowChanges++; unread.delete(f.thread); renderBuffers(); return; }
+  /* a chat was read in some tab, or on the phone: the server says what is still unread */
+  if (f.type === "read"){ loadSessions(); return; }
   /* a member's card, task, turn or reading moved on: the open squad page re-reads */
   if (f.type === "activity"){ refreshPage(f.thread); return; }
   if (f.type === "tick"){ bumpThread(f.thread); refreshPage(f.thread); }

@@ -5,11 +5,13 @@ daemon. Only the LLM is stubbed. Opt-in: marked ``browser`` like the cockpit tes
 
 import asyncio
 import re
+import time
 
 import pytest
 from playwright.async_api import Browser, Locator, Page, expect
 
 from chief.boot.app import App
+from chief.web.live import mark_chat_read
 from tests.boot.browser import login
 from tests.boot.test_e2e_squads import (
     _crew,
@@ -104,6 +106,8 @@ async def test_a_stale_page_cannot_delete_a_guarded_chat(
 ) -> None:
     app, base_url = live
     await _seed(app, "web:alpha")
+    # The page's read of the chat it opens would send a frame and refetch: keep it still
+    await app.store.set_read_to("web:alpha", time.time() + 3600)
     page = await signed_in(browser, base_url)
     await _settled(page)
     await app.store.set_shielded("web:alpha", True)  # below the manager: no frame
@@ -229,6 +233,27 @@ async def test_a_reply_stays_unread_through_a_reload(
     # Main takes the newest message, so the reload opens it and leaves alpha shut
     await _reply_ticked(app, base_url, page, "web:main", "PONG")
     await page.reload()
+    await _settled(page)
+    await expect(_row(page, "alpha")).to_have_class(UNREAD)
+
+
+async def test_a_read_elsewhere_keeps_a_dot_that_newer_news_earned(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
+) -> None:
+    app, base_url = live
+    await _seed(app, "web:alpha", "web:main")
+    provider.route("PING", [text_turn("the answer")])
+    page = await signed_in(browser, base_url)
+    await _row(page, "Main").locator(".open").click()
+    await _settled(page)
+    before = time.time()
+    await _reply_ticked(app, base_url, page, "web:alpha", "PING")
+    await expect(_row(page, "alpha")).to_have_class(UNREAD)
+    # The owner read up to before the reply, so the reply is still news
+    async with page.expect_response(
+        lambda r: r.url.endswith("/sessions"), timeout=10_000
+    ):
+        await mark_chat_read(app.store, app.hub, "web:alpha", before)
     await _settled(page)
     await expect(_row(page, "alpha")).to_have_class(UNREAD)
 
