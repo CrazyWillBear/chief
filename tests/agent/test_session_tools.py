@@ -1227,6 +1227,26 @@ async def test_a_maker_may_change_the_tools_of_a_chat_that_leads_a_squad(
     assert ToolSets(manager.files).off("cli:l") == {"shell": "cli:m"}
 
 
+async def test_a_session_narrowed_past_a_tool_cannot_give_it_back(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    # Z is narrowed to research, so it is not offered shell, though it holds no
+    # tool off. A's lapsed hold on X's shell must not be handed back through Z.
+    squads = _Leads({"cli:x": "cli:z"})
+    registry, manager = make_registry(store, squads=squads)
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:x", "cli")
+    await store.ensure_session("cli:z", "cli")
+    ToolSets(manager.files).set_off("cli:x", {"shell": "cli:a"})
+    write_settings("cli:z", "tools:\n  set: research\n")
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:x", give_back=["shell"]),
+        context=ToolContext(thread_key="cli:z", channel="cli"),
+    )
+    assert "not yours to give back" in result
+    assert ToolSets(manager.files).off("cli:x") == {"shell": "cli:a"}
+
+
 async def test_a_session_cannot_change_its_own_tools(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

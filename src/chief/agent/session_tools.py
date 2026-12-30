@@ -304,7 +304,6 @@ def register_session_tools(
             elif holder != context.thread_key:
                 refused.append(f"{name} is already taken by {holder}")
         maker = await manager.made_by(context.thread_key)
-        own = tool_sets.off(context.thread_key)
         for name in returning:
             holder = off.get(name)
             if holder is None:
@@ -317,7 +316,9 @@ def register_session_tools(
                 or not await _may_change(holder, thread_key)
             )
             if holder == context.thread_key or (
-                lapsed and name not in own and thread_key != maker
+                lapsed
+                and tool_sets.admits(context.thread_key, name)
+                and thread_key != maker
             ):
                 del off[name]
                 given.append(name)
