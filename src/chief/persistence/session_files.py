@@ -57,8 +57,10 @@ KNOWN_KEYS = frozenset(
 )
 MCP_LISTS = ("shown", "hidden")
 _MCP_REASON = "'mcp' must map shown/hidden to lists of glob strings"
-_TOOLS_REASON = "'tools' must map set to a name, on to tool names, off to {tool: who}"
-# What tools() returns for a bad block: only the reporting tools stay open.
+_TOOLS_REASON = (
+    "'tools' must map set to a name or names, on to tool names, off to {tool: who}"
+)
+# What tools() returns for a bad block: it names no usable list.
 LOCKED_TOOLS: Final[dict[str, object]] = {"locked": True}
 # The gate's per-chat rule lists; each holds rule strings, as the config's lists do.
 RuleList = Literal["allow", "ask"]
@@ -73,7 +75,7 @@ OWNER_HOLDER = "owner"
 _EFFECT: Final = {
     "ask": "every call in this chat asks until it is fixed",
     "auto": "auto mode is off for this chat until it is fixed",
-    "tools": "locked to reporting tools until the file is fixed",
+    "tools": "no tool list counts until the file is fixed",
     "mcp": "every MCP tool is hidden until the file is fixed",
 }
 # Said with a file that cannot be used: its chat's calls ask, nothing is saved.

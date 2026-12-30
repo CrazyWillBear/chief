@@ -51,22 +51,24 @@ async def create_seeded(
     return True
 
 
-def _shared_limits(
-    manager: SessionManager, maker: str, thread_key: str, channel: str
-) -> dict[str, object]:
-    """The limits a chat with other people passes on; an owner chat is refused.
+def _name_lists(
+    manager: SessionManager,
+    limits: dict[str, object],
+    maker: str,
+    thread_key: str,
+    channel: str,
+) -> None:
+    """Put the lists of a maker with other people in ``limits``, by name.
 
-    The maker's tool list goes in by name, since its default is in no file.
+    Its default is in no file. An owner's chat is refused.
     """
     if manager.owner_only(channel, thread_key):
         raise PermissionError(
             "this chat has other people in it, so it can't make a chat of the owner's"
         )
-    limits = manager.files.limits_of(maker)
     lists = ToolSets(manager.files).chosen(maker, other_people=True)
     tools = limits.get("tools")
     limits["tools"] = {"set": lists, **(tools if isinstance(tools, dict) else {})}
-    return limits
 
 
 async def create_made(
@@ -86,7 +88,7 @@ async def create_made(
     The new session gets the maker's ``ask`` rules and ``tools`` block, then the
     maker is recorded and the ``session_made`` hooks run. Without a maker, it is
     only created. A maker with other people in its chat makes only chats with other
-    people, each held to the tool list the maker is held to.
+    people, each held to the tool lists the maker is held to.
 
     Args:
         manager: Creates the session.
@@ -120,7 +122,7 @@ async def create_made(
         )
     # An unknown maker has no channel, which counts as a chat with other people.
     if not manager.owner_only(await manager.channel(maker) or "", maker):
-        limits = _shared_limits(manager, maker, thread_key, channel)
+        _name_lists(manager, limits, maker, thread_key, channel)
     # The limits go in before the row, so a chat that exists always has them.
     try:
         manager.files.set_limits(thread_key, limits)
