@@ -37,7 +37,7 @@ from tests.boot.test_owner_audience import (
     wake,
 )
 from tests.fakes import CapturingAdapter, FakeProvider, text_turn, tool_turn
-from tests.peers.test_peers import Ticks
+from tests.peers.test_peers import Ticks, always_here
 from tests.squads.test_squad_daemon import on_web
 from tests.subagents.test_subagents_async import (
     AGENT_MD,
@@ -161,6 +161,7 @@ async def test_news_from_someone_else_comes_framed_with_the_rule_to_say_who_it_i
     provider.route(f"from session {STRANGER}", [texts("someone says"), text_turn("ok")])
     async with running(tmp_path, sock_path, provider) as (app, _device, _web):
         await app.store.ensure_session(OWNER_HANDLE, "imessage")
+        always_here(STRANGER, OWNER_HANDLE)
         ticks = Ticks(app)
         await app.dispatcher.handle(wake(STRANGER, "SENDER-GO"))
         await ticks.wait(OWNER_HANDLE)

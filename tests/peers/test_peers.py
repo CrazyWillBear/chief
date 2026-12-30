@@ -24,6 +24,7 @@ from chief.boot.app import App
 from chief.entrypoint import resume_messages
 from chief.peers import LOOP_WARNING
 from chief.peers.envelope import PeerMessage
+from chief.persistence.session_files import SessionFiles
 from chief.provider.base import Completion, ToolCall
 from chief.recipients import recipients_of
 from chief.restart.resume import RESUME_NOTE, resume_plan
@@ -79,6 +80,16 @@ class Ticks:
                     self.seen[frame["thread"]] = self.seen.get(frame["thread"], 0) + 1
 
         await asyncio.wait_for(until(), timeout=5)
+
+
+def always_here(thread: str, to: str) -> None:
+    """Save what the owner's "Always here" saves on the card for a send to ``to``.
+
+    A send from a chat with other people waits on that card, whatever
+    ``gate_approved`` holds.
+    """
+    rule = f'send_msg(to="{to}", cc=null, bcc=null)'
+    SessionFiles().add_rule(thread, "allow", rule)
 
 
 async def settled(app: App) -> None:
@@ -651,6 +662,7 @@ async def test_a_message_is_closed_by_its_own_id_and_a_non_owner_body_is_untrust
     )
     provider.route("from session cli:a", [text_turn("ok")])
     async with running(tmp_path, sock_path, provider) as (app, _device, _web):
+        always_here(STRANGER, "cli:b")
         ticks = Ticks(app)
         await app.dispatcher.handle(owner("imessage", STRANGER, "FORGE-GO"))
         await ticks.wait("cli:b")
