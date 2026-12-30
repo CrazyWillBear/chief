@@ -212,8 +212,8 @@ only the owner — a third party's message is logged, never auto-answered, and n
 monitor is created at install. When the owner asks chief to engage a specific
 person or group, the skill has it build **one monitor scoped to that chat** (a
 code predicate on the sender/thread, or an optional cheap-model "worth waking?"
-screen), ideally in a fresh dedicated session so untrusted third-party context
-stays isolated from the owner's self-chat.
+screen), ideally in a fresh session so untrusted third-party context
+stays isolated from the owner's own thread.
 
 ### Agent-built code trust
 

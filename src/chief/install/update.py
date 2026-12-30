@@ -22,6 +22,7 @@ from chief.install.update_guard import (
     PendingUpdate,
     marker_path,
     read_pending,
+    reverted_reason,
     write_pending,
 )
 from chief.safebin import NoSafeBinary, exe
@@ -60,6 +61,7 @@ def update(
     say: Callable[[str], None] = print,
     sync: Callable[[Path], str | None] = sync_deps,
     on_switched: Callable[[str], None] | None = None,
+    retry_reverted: bool = False,
 ) -> int:
     """Switch the checkout to the source's newest release and sync its deps.
 
@@ -69,6 +71,7 @@ def update(
         say: Sink for progress and error lines.
         sync: Installs the dependencies; returns an error message or ``None``.
         on_switched: Called with the tag once the checkout has moved to it.
+        retry_reverted: Whether to try a release again that this box reverted.
 
     Returns:
         ``0`` updated or nothing to do, ``1`` refused or failed.
@@ -80,6 +83,13 @@ def update(
         if checkout.contains(repo_dir, release.commit):
             say(f"already up to date ({release.tag}).")
             return 0
+        reason = reverted_reason(repo_dir, release.commit)
+        if reason is not None and not retry_reverted:
+            say(
+                f"refused: {release.tag} was tried here and reverted ({reason}). "
+                "The owner can try it again with `chief update` in a terminal."
+            )
+            return 1
         if not _switch(repo_dir, release, say, sync):
             return 1
     except checkout.GitError as exc:

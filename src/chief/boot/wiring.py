@@ -242,7 +242,6 @@ def build_adapters(
             owner_handles=config.imessage_owner_handles,
             poll_seconds=config.imessage_poll_seconds,
             restart=core.restart,
-            dedicated=config.imessage_dedicated,
             # Poll stage, ahead of the FIFO worker: card answers, mid-turn owner texts.
             resolve_approval=dispatcher.resolve_approval,
             inject=dispatcher.try_inject,

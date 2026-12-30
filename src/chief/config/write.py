@@ -6,9 +6,6 @@ instead of retyped by the model — and never appended, which the strict loader
 would reject as a duplicate key on the next boot. Each write is a ruamel
 round-trip, so the owner's comments and layout survive it, and it is written
 (in place) only once the new file loads through the strict loader.
-
-:func:`set_dedicated_mode` is the surgical counterpart, for the one write the
-installer makes into a file that is still all comments.
 """
 
 import io
@@ -191,30 +188,6 @@ def _note(path: list[tuple[CommentedMap, str]], text: str) -> None:
     line, newline, below = token.value.partition("\n")
     head = f"{line}; {text}" if line.strip() else f"# {text}"
     token.value = head + newline + below
-
-
-def set_dedicated_mode(config_path: Path = Path("config.yaml")) -> bool:
-    """Flip ``imessage.mode`` to ``dedicated`` in place.
-
-    Args:
-        config_path: The config file.
-
-    Returns:
-        True if the mode line was rewritten; False when the file, the
-        ``imessage:`` block, or its ``mode:`` line is absent.
-    """
-    # A surgical edit of the one line: at install time config.yaml is still
-    # the seeded template, and nothing else in it may change.
-    if not config_path.exists():
-        return False
-    text = config_path.read_text()
-    match = find_block_key(text, "imessage", "mode")
-    if match is None or not match.group(2):
-        return False
-    config_path.write_text(
-        text[: match.start()] + f"{match.group(1)}mode: dedicated" + text[match.end() :]
-    )
-    return True
 
 
 def find_block_key(text: str, block: str, key: str) -> re.Match[str] | None:

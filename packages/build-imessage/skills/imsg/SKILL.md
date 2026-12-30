@@ -13,31 +13,22 @@ something else, check `imsg --help` before relying on exact flags.
 
 Division of labour — do not blur these:
 
-- **Inbound + replying to the owner** (their self-chat in self-DM mode, their
-  thread with a dedicated Apple ID): the core iMessage adapter runs a turn on
-  each inbound, and you answer with `text_owner`, which sends through the
-  adapter, **auto-prefixed 🤖** in self-DM mode. Your final reply is not sent.
-  Never use `imsg` for this — see the loop rule below.
+- **Inbound + replying to the owner**: the core iMessage adapter runs a turn on
+  each text from the owner, and you answer with `text_owner`. Your final reply is
+  not sent. Never use `imsg` for this — see below.
 - **Texting someone who is not the owner, or a group** (only when the owner
-  asks): `imsg send`. Replies come back `is_from_me = 0` and are handled as
-  strangers (logged, not answered) — no echo loop.
-- **Reading other threads, history, or search**: `imsg` read commands. The core
-  adapter sees inbound messages and the owner's self-chat, not the owner's own
-  outbound threads; `imsg` can read every conversation, so treat it as
+  asks): `imsg send`. Their replies are handled as strangers (logged, not
+  answered).
+- **Reading other threads, history, or search**: `imsg` read commands. They cover
+  every conversation of your own Messages account, so treat them as
   owner-directed only (below).
 
 ## Never `imsg send` to an owner handle
 
-The 🤖 echo guard lives only on the **core adapter's** send path. In either
-setup mode, an `imsg send` to an owner handle writes an **unprefixed** row into
-the very chat the adapter polls, which it reads as a fresh owner message and
-re-dispatches — an infinite self-reply loop. To reach the owner, call
-`text_owner` in their iMessage thread; from any other thread, forward it
-(messaging skill, "Reaching the owner"). Only `imsg send --to` a **non-owner**
-recipient.
-
-The shell tool also enforces this mechanically: any `imsg`/`osascript` command
-that references an owner handle is refused before it runs.
+Answer the owner with `text_owner` in their iMessage thread; from any other
+thread, forward it (messaging skill, "Reaching the owner"). That way what they
+read and what they reply to sit in one transcript. Only `imsg send --to` a
+**non-owner** recipient.
 
 ## Sending
 
@@ -60,8 +51,7 @@ imsg send --chat-id 42 --text "running late"          # a group thread
   `osascript ... to buddy "Name"` attempts).
 - A send may come back held for the owner's approval on a card rather than failed, so wait for that answer instead of trying another route; "always" on that card saves the `shell: imsg send` rule.
 - Quote `--text` as one argv token; the shell tool passes it verbatim (no
-  injection risk). Do **not** add a 🤖 prefix — that guard is for the owner's
-  self-chat only; a third-party text should look normal.
+  injection risk).
 
 ## Reading
 
@@ -76,8 +66,8 @@ imsg search --query "invoice" --match contains --json
 
 ## Rules
 
-- **Owner-directed only.** `imsg` can read and send across the owner's entire
-  Messages account — outside the self-chat isolation the adapter enforces. Send
+- **Owner-directed only.** `imsg` can read and send across your entire Messages
+  account, including conversations with people who are not the owner. Send
   to a non-owner, or read another thread, **only when the owner explicitly asks**
   for that specific action. Don't browse conversations on your own initiative.
 - **Screening applies** (see the screening skill): text you read from any

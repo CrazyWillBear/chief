@@ -24,6 +24,14 @@ async def send(card: Card) -> None:
     pass
 
 
+async def next_card(broker: ApprovalBroker) -> Card:
+    """Wait for the card a blocked ask opens, once its row is saved."""
+    async with asyncio.timeout(5):
+        while not broker.open_cards():
+            await asyncio.sleep(0)
+    return broker.open_cards()[0]
+
+
 def test_parse_answer_maps_verdicts() -> None:
     assert parse_answer(" YES ") is Approval.ONCE
     assert parse_answer("always allow") is Approval.ALWAYS
@@ -349,7 +357,7 @@ async def test_a_blocked_ask_cancelled_with_no_stop_leaves_no_row(
     store = OpenCardStore(make_session_factory(engine))
     broker = ApprovalBroker(ledger=store)
     asking = asyncio.create_task(broker.ask("web:a", "ok?", send, call="shell ls"))
-    await asyncio.sleep(0.05)
+    await next_card(broker)
     asking.cancel()
     await asyncio.gather(asking, return_exceptions=True)
     await asyncio.sleep(0.05)
@@ -362,7 +370,7 @@ async def test_a_blocked_ask_cancelled_by_a_stop_keeps_its_ledger_row(
     store = OpenCardStore(make_session_factory(engine))
     broker = ApprovalBroker(ledger=store)
     asking = asyncio.create_task(broker.ask("web:a", "ok?", send, call="shell ls"))
-    await asyncio.sleep(0.05)
+    await next_card(broker)
     broker.begin_stop()
     asking.cancel()
     await asyncio.gather(asking, return_exceptions=True)
@@ -440,8 +448,7 @@ async def test_an_answered_blocked_ask_leaves_no_row(engine: AsyncEngine) -> Non
     store = OpenCardStore(make_session_factory(engine))
     broker = ApprovalBroker(ledger=store)
     asking = asyncio.create_task(broker.ask("web:a", "ok?", send, call="shell ls"))
-    await asyncio.sleep(0.01)
-    (card,) = broker.open_cards()
+    card = await next_card(broker)
     broker.answer(card.id, "yes")
     assert await asking is Approval.ONCE
     assert await store.left_open() == []

@@ -50,9 +50,9 @@ an integration. Ask for one in chat and Chief installs it. More live in
 
 ## What you can build
 
-**A personal assistant.** Chief on a Mac mini with iMessage: you text it (in
-your own self-chat, or as a contact if it has its own Apple ID), it watches the conversations you point it at, keeps a memory, and
-handles errands on a schedule. The web UI is there for approvals and longer
+**A personal assistant.** Chief on a Mac mini with iMessage: you text it
+like any other contact, on its own Apple ID. It watches the conversations you
+point it at, keeps a memory, and handles errands on a schedule. The web UI is there for approvals and longer
 work.
 
 **A software squad.** Chief headless on a Linux box with one job. A lead session
@@ -80,18 +80,21 @@ You need an OpenRouter API key to chat
 a web password, a monthly spend cap, and an optional TypeSafe key for the
 prompt-injection screen.
 
-The one-liner installs prerequisites (Homebrew on macOS, apt on Linux), clones
-Chief's code to `~/.local/share/chief` at the latest tagged release, sets up your
-instance in `~/.chief` (config, secrets, data, skills; `CHIEF_HOME` moves it),
-runs the wizard,
-offers Chief its **own system account**, installs the `chief` command and an
-autostart service (launchd or systemd user unit, skip with `--no-service`),
-starts the daemon, and opens the web UI. Running it again updates an existing
-install instead of wiping it.
+The one-liner installs prerequisites (Homebrew on macOS, apt on Linux), puts Chief's
+code in `/opt/chief` at the latest tagged release, and gives Chief its **own account**
+on your computer. Chief never runs as you, so it can only reach the files you let it.
+You need to be able to use `sudo`; the installer shows every step before running it.
+It then runs the wizard, sets Chief up in its own home (`~chief/.chief`: config,
+secrets, data, skills), installs the `chief` command and an autostart service, starts
+Chief, and opens the web UI. Running it again updates an existing install instead of
+wiping it.
 
-The account offer is interactive-only and easy to decline (`--single-user`, or
-just answer no); the single-user install stays first-class. Taking it ends the
-install before the daemon starts, with the remaining steps printed; details are
+It asks whether Chief will use a web browser (and installs Chrome if so) and, on a
+Mac, iMessage, which needs an Apple ID of Chief's own. On a Mac either one needs
+Chief logged in to its desktop, so the installer opens a Screen Sharing window and
+walks you through that first login. After a restart the Mac logs Chief in by itself
+(an encrypted one once you unlock its disk), and you switch to your own account.
+The installer says what that makes less safe before it changes anything. Details are
 in [docs/OPERATIONS.md](./docs/OPERATIONS.md).
 
 On Linux the prerequisites include `bubblewrap` (`bwrap`), which sandboxes
@@ -113,18 +116,20 @@ chief stop       # stop the daemon (chief start brings it back)
 chief run        # run in the foreground instead of the service
 chief squad      # squads, as /squad in chat (try: chief squad list --json)
 chief session    # web sessions, as /session in chat (new, list, delete, guard, unguard)
+chief cli        # chat with Chief in the terminal
 chief wizard     # re-run the first-run wizard
-chief account    # give Chief its own system user (interactive only)
 chief uninstall  # remove service + launcher; --purge-data removes data too
 ```
 
 The first conversation is the setup: Chief introduces itself and offers
-packages. There's also a local socket client: `uv run chief-cli`. `chief squad`
+packages. `chief cli` chats with it in the terminal instead. `chief squad`
 and `chief session` send their words to the running daemon, quoted as you would
 in chat (`chief session new "two words" --message "hi"`).
 
-The code checkout holds only code. Everything that is yours is in `~/.chief`, or
-wherever `CHIEF_HOME` points; back that up
+From your own account `chief` asks for your password, since it runs as Chief.
+
+The code checkout holds only code. Everything that is yours is in `~chief/.chief`;
+back that up
 (layout in [docs/CONFIG.md](./docs/CONFIG.md#on-disk-layout)).
 
 ## How a message flows

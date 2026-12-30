@@ -32,6 +32,8 @@ MARKER_NAME = "chief-update-pending.json"
 STATE_DIR_MODULE = "src/chief/persistence/state_dir.py"
 #: Beside the marker, walled like it: a revert went to a release without that.
 _OLD_LAYOUT_NAME = "chief-old-layout-ran"
+#: Beside the marker too: the last release this box reverted, and why.
+_REVERTED_NAME = "chief-reverted-release.json"
 
 # Below the restart notice's TTL, so the notice outlives the revert and can say
 # what happened.
@@ -52,6 +54,7 @@ class PendingUpdate:
         target: Release tag switched to.
         target_commit: The commit that tag names.
         boots: Boots of the target that have started.
+        reason: Why the last of those ended, when it could say.
     """
 
     previous: str
@@ -59,6 +62,7 @@ class PendingUpdate:
     target: str
     target_commit: str
     boots: int = 0
+    reason: str = ""
 
     def __post_init__(self) -> None:
         """Refuse a field of the wrong shape.
@@ -74,6 +78,7 @@ class PendingUpdate:
             all(isinstance(c, str) and _COMMIT.fullmatch(c) for c in commits)
             and isinstance(self.previous_label, str)
             and isinstance(self.target, str)
+            and isinstance(self.reason, str)
             and type(self.boots) is int
         ):
             raise ValueError("malformed update marker field")
@@ -189,6 +194,45 @@ def on_trial() -> bool:
     return _timer is not None and _timer.is_alive()
 
 
+def note_failure(repo_dir: Path, reason: str) -> None:
+    """Keep why this boot of a release on trial is ending, for whoever is told.
+
+    Args:
+        repo_dir: The box's git checkout, holding the marker.
+        reason: What went wrong.
+    """
+    path = _find_marker(repo_dir) if on_trial() else None
+    pending = read_pending(path) if path is not None else None
+    if path is not None and pending is not None:
+        write_pending(path, replace(pending, reason=reason))
+
+
+def reverted_reason(repo_dir: Path, commit: str) -> str | None:
+    """Say why this box went back from a release.
+
+    Args:
+        repo_dir: The box's git checkout.
+        commit: The release's commit.
+
+    Returns:
+        What went wrong, or ``None`` when that release was not the last one reverted.
+    """
+    try:
+        note = json.loads(checkout.git_path(repo_dir, _REVERTED_NAME).read_text())
+        return str(note["reason"]) if note["commit"] == commit else None
+    except (checkout.GitError, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _note_reverted(repo_dir: Path, commit: str, reason: str) -> None:
+    """Leave what :func:`reverted_reason` reads. Never raises."""
+    try:
+        path = checkout.git_path(repo_dir, _REVERTED_NAME)
+        path.write_text(json.dumps({"commit": commit, "reason": reason}))
+    except (checkout.GitError, OSError):
+        logger.exception("could not note the revert of %s", commit)
+
+
 def mark_healthy(instance_dir: Path, repo_dir: Path) -> None:
     """Accept the running release: stop the clock and drop the marker.
 
@@ -276,9 +320,11 @@ def _revert(
         path.unlink(missing_ok=True)
         return False
     _note_old_layout(repo_dir, pending.previous)
+    why = pending.reason or "it did not come up"
+    _note_reverted(repo_dir, pending.target_commit, why)
     failure = sync(repo_dir)
     outcome = (
-        f"{pending.target} failed its health check; reverted to "
+        f"{pending.target} failed its health check ({why}); reverted to "
         f"{pending.previous_label}"
     )
     if failure is not None:

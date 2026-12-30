@@ -455,7 +455,7 @@ async def test_compact_targets_a_named_thread(
     await store.ensure_session("+15551234567", "imessage")
     await store.append("+15551234567", chat(20))
 
-    # arrives on a cli: socket thread but names the imessage self-chat target
+    # arrives on a cli: socket thread but names the owner's imessage thread
     reply = await commands.run(msg("/compact thread=+15551234567"))
 
     assert isinstance(reply, str) and reply.startswith("compacted")

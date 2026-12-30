@@ -48,32 +48,24 @@ All converge on `Dispatcher.handle` (`dispatch.py`).
    errors so one bad row can't kill the poller.
 3. `poll_once()` walks each configured store (`Store`, `imessage_cursor.py`)
    and runs `POLL_QUERY` (`imessage_store.py`) against a **read-only** sqlite
-   URI (`mode=ro`) in a thread, `LIMIT POLL_BATCH_LIMIT`.
+   URI (`mode=ro`) in a thread, `LIMIT POLL_BATCH_LIMIT`. Only inbound rows
+   (`is_from_me = 0`) qualify, so chief's own sends never poll back.
 4. Per row, **the cursor is saved BEFORE the turn runs**. This is the
    at-most-once invariant: a hard crash mid-turn drops that row rather than
    answering it twice. Graceful restarts drain instead (§6).
-5. `_map()` → `Message` or `None`. Skips, in order: empty text; text starting
-   with `BOT_PREFIX` (chief's own echo); `from_me and not in_self` (the owner's
-   outbound copy to someone else). The `Message`'s `at` is the row's `date`, when
-   it was *sent*, so a backlog polled after downtime keeps its real times (the
-   stamp's source, `sent_at` in `imessage_store.py`); a missing or implausible
-   date falls back to the poll time.
-6. With two stores (dedicated mode), a row is skipped when the *other* store's
-   poll already read the same guid (`has_guid`, `imessage_dedup.py`): a group
-   chat both accounts are in holds each message once per store under one guid.
+5. The row becomes a `Message`; one with no text is skipped. The `Message`'s
+   `at` is the row's `date`, when it was *sent*, so a backlog polled after
+   downtime keeps its real times (the stamp's source, `sent_at` in
+   `imessage_store.py`); a missing or implausible date falls back to the poll
+   time.
+6. With two stores (below), a row is skipped when the *other* store's poll
+   already read the same guid (`has_guid`, `imessage_store.py`): a group chat
+   both accounts are in holds each message once per store under one guid.
    "Already read" is an inbound row (`is_from_me = 0`) above where that store's
    cursor first started (`.base` beside the cursor file) and at or below its
    saved position, so whichever copy is read first wins, across restarts too.
    A saved position past the store's head was saved against another `chat.db`
    (`data/` moved, or the db rebuilt), so the store starts over at its head.
-   Then `RecentDedup.is_duplicate()`
-   (`imessage_dedup.py`) on `(thread_key, sender, text)` within
-   `DEDUP_WINDOW_SECONDS` (5s, in-memory), placed by the message's `at` rather
-   than the raw `date`: a row with no usable date sits at the poll time, so a
-   real repeat hours apart from an earlier one is not taken for its twin. The
-   gap counts by size, not sign: rows come in rowid order, not date order, so a
-   twin may carry the earlier date, and a backfilled repeat from hours ago may
-   follow one from now.
 7. `resolve_approval()` is called **at poll stage, before enqueue** — see §5 for
    why that ordering is load-bearing.
 8. `ThreadFifo.put()` (`imessage_fifo.py`) → a per-`thread_key` `asyncio.Queue`
@@ -82,22 +74,17 @@ All converge on `Dispatcher.handle` (`dispatch.py`).
    `restart.fire_if_requested()` *after* the turn — safe, because the cursor is
    already durable.
 
-Steps 3, 5 and 6 above describe `imessage.mode: self` — chief on the owner's
-Apple ID. Under `mode: dedicated` (chief's own Apple ID, own user session) the
-poll runs with an **empty** self-chat scope, so only `is_from_me = 0` rows
-qualify; the `BOT_PREFIX` skip and `RecentDedup` are both bypassed (the guid
-check in step 6 stays), and
-`send()` stamps no prefix. The scope is turned off, never repointed at the
-owner's handle: that chat is chief's real conversation with the owner, so
-scoping it would poll chief's own replies back as owner input.
+Chief has its own Apple ID, so its chat with the owner is an ordinary
+conversation: the owner's texts are inbound rows from an `owner_handles` handle,
+and chief's replies are its own sends.
 
-Dedicated mode also polls a **second** store when `imessage.owner_db_path` is
-set — the owner's own `chat.db`, so monitors the owner already relies on keep
-working. Each store keeps its own cursor (rowids are per-store). One row class
-is dropped from that store and only that store: rows whose sender is in
+The poll reads a **second** store when `imessage.owner_db_path` is set — the
+owner's own `chat.db`, so monitors the owner already relies on keep working.
+Each store keeps its own cursor (rowids are per-store). One row class is dropped
+from that store and only that store: rows whose sender is in
 `imessage.self_handles`. Those are **chief's own replies seen from the owner's
-side**, ordinary `is_from_me = 0` inbound rows with no prefix left to mark
-them — delivering them would rebuild the echo loop by another route.
+side**, ordinary `is_from_me = 0` inbound rows — delivering them would have chief
+answer itself in a loop.
 
 ### Socket / CLI — `SocketAdapter` (`adapters/socket.py`), name `cli`
 
@@ -107,7 +94,7 @@ out `{type: delta|final, thread, text}`. `thread_key = f"cli:{thread}"` and
 the owner**. The last connection to speak on a thread receives its replies. No
 per-thread serialization at this layer; ordering comes only from `Session._lock`.
 
-Client is `chief-cli` (`cli.py`) — a client only, so quitting it leaves the
+Client is `chief cli` (`cli.py`) — a client only, so quitting it leaves the
 daemon running.
 
 ### Web — `WebAdapter` (`web/adapter.py`) + `build_web_app` (`web/app.py`)
@@ -439,8 +426,8 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
   (`agent/text_owner.py`) are sent as they run. What chief itself writes still
   goes out: `result.notice`, errors, command answers, and a `result.text` that is
   `from_host` (a budget refusal or stop, the iteration-cap error).
-- iMessage prefixes `BOT_PREFIX` **only when the thread is an owner handle**,
-  then passes handle and text to JXA as **argv, never spliced into the script**.
+- iMessage passes handle and text to JXA as **argv, never spliced into the
+  script**.
 - Socket writes to the writer stored for that thread; with no live connection the
   frame is logged and dropped.
 
@@ -481,17 +468,12 @@ up, and a `KeyError` there is by design a wiring bug rather than a silent drop.
    turn it would unblock. This is a fixed deadlock, not an accident.
 4. **Ordering:** iMessage is FIFO per thread, parallel across threads. Socket and
    web have no adapter-level ordering. Bus delivery is serial and awaited.
-5. **Self-DM posture:** chief runs on the owner's own Apple ID, so self-chat rows
-   carry `is_from_me = 1` and the body lives **only in `attributedBody`** with
-   `text` NULL — hence `decode_attributed_body`. A row qualifies when
-   `is_from_me = 0` OR it is in the owner's self-chat, which is exactly what
-   keeps the owner's other conversations out.
+5. **Chief never reads its own words as input.** The poll takes only
+   `is_from_me = 0` rows, and drops `imessage.self_handles` rows from the owner's
+   store, where chief's replies look inbound.
 6. **Group chats** are the one case where `thread_key` (the chat identifier) and
    `sender` (the raw handle) differ. Groups take the stranger path on purpose:
    published for monitors, never answered. A group `sender` must **never** map to
    the owner — it would let anyone in the group present as the owner, and would
    reply to a thread the one-to-one send path can't address.
-7. **Echo-loop guard:** `owner_send_guard` blocks any `imsg`/`osascript` shell
-   command referencing an owner handle. Handles are lowercased and `+`-stripped,
-   since Apple-ID emails are case-insensitive.
-8. **Web SSE is a broadcast, not a route.**
+7. **Web SSE is a broadcast, not a route.**

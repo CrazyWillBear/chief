@@ -8,23 +8,19 @@ import asyncio
 import getpass
 import os
 import sys
-import webbrowser
 from collections.abc import Sequence
-from dataclasses import replace
 from pathlib import Path
 
 from chief.config import load_config
 from chief.home import chief_home, code_dir, enter_home
-from chief.install.account_steps import record_path
-from chief.install.cli import FORWARDED, parse_args
-from chief.install.dedicated import setup_account
-from chief.install.launcher import refresh_launcher
+from chief.install.account_setup import setup_account
+from chief.install.cli import AS_OWNER, FORWARDED, parse_args
 from chief.install.lifecycle import (
     uninstall,
     wait_for_health,
     web_url,
 )
-from chief.install.posture import chief_account, read_posture
+from chief.install.posture import read_posture
 from chief.install.release import cut_release
 from chief.install.service import ServiceManager
 from chief.install.update import update
@@ -63,6 +59,7 @@ def _update(repo_dir: Path) -> int:
         repo_dir=repo_dir,
         source=load_config().update_source,
         on_switched=switched.append,
+        retry_reverted=True,
     )
     if switched:
         print(
@@ -105,12 +102,14 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
     command: str = args.command
     if command == "wizard":
         ensure_config()
+        given = sys.stdin.read().splitlines() if args.env_stdin else []
+        answers = dict(line.split("=", 1) for line in given if "=" in line)
         result = run_wizard(
             secrets_dir=Path("secrets"),
             config_path=DEFAULT_CONFIG,
             io=WizardIO(),
             interactive=not args.non_interactive,
-            env=os.environ,
+            env={**os.environ, **answers},
         )
         print(
             f"wizard done: password {result.password}, model auth "
@@ -124,38 +123,22 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
             home=Path.home(),
             io=WizardIO(),
             interactive=not args.non_interactive,
+            tree=args.tree,
             report=args.report,
-            instance=chief_home(),
-            **({"tree": args.tree} if args.tree else {}),
         )
-        print(f"account: {setup.mode} ({setup.user}), session {setup.session}")
+        print(f"account: chief runs as {setup.user}")
         for line in setup.manual:
             print(f"  - {line}")
         return 0
     if command == "service-install":
         service = ServiceManager.detect()
-        if args.home:
-            service = replace(service, home=args.home, uid=args.uid or service.uid)
-        service.install(
-            instance=chief_home(), launcher=args.launcher, start=not args.no_start
-        )
+        service.desktop = args.desktop
+        started = service.install(launcher=args.launcher, start=not args.no_start)
         print(
-            f"autostart service written to {service.definition_path}"
-            if args.no_start
-            else "autostart service installed and started."
+            "autostart service installed and started."
+            if started
+            else "autostart service installed, not started yet."
         )
-        return 0
-    if command == "service-uninstall":
-        ServiceManager.detect().uninstall()
-        print("autostart service removed.")
-        return 0
-    if command in ("start", "stop"):
-        service = ServiceManager.detect()
-        if not service.installed:
-            print("no autostart service installed — run install.sh first.")
-            return 1
-        (service.start if command == "start" else service.stop)()
-        print("started." if command == "start" else "stopped.")
         return 0
     if command == "status":
         service = ServiceManager.detect()
@@ -163,15 +146,9 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         url = web_url(args.port)
         up = wait_for_health(url, timeout=2.0)
         print(f"web:     {url} ({'responding' if up else 'not responding'})")
-        # The owner types this, so ask who chief actually is before probing.
-        # Display only, so an install from before the sealed record still
-        # reads its in-tree report.
-        user, uid = (
-            chief_account(record_path(service.platform))
-            or chief_account()
-            or (getpass.getuser(), service.uid)
+        state = read_posture(
+            platform=service.platform, user=service.user, uid=service.uid
         )
-        state = read_posture(platform=service.platform, user=user, uid=uid)
         print(f"disk:    encryption {state.encryption}")
         print(f"login:   auto {state.auto_login}, session {state.session}")
         print(f"posture: {state.summary()}")
@@ -203,7 +180,6 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         return uninstall(
             service=ServiceManager.detect(),
             launcher=args.launcher,
-            instance=chief_home(),
             purge_data=args.purge_data,
             assume_yes=args.yes,
             remove_account=args.remove_account,
@@ -214,12 +190,13 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911
         if wait_for_health(url, timeout=args.timeout):
             print(f"web UI is up: {url}")
             return 0
-        print(f"web UI did not answer within {args.timeout:.0f}s: {url}")
+        print(
+            f"chief's web UI did not answer within {args.timeout:.0f}s: {url} "
+            "(if something else does, it holds chief's port)"
+        )
         return 1
-    if command == "open-browser":
-        url = web_url(args.port)
-        opened = webbrowser.open(url)
-        print(url if opened else f"open {url} yourself (no browser found)")
+    if command == "web-url":
+        print(web_url())
         return 0
     if command in FORWARDED:
         return _ask_daemon(command, args.words)
@@ -254,8 +231,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     args = parse_args(argv)
     try:
-        enter_home()
-        refresh_launcher()
+        # The rest run as chief. These run as the owner, who has no instance.
+        if args.command not in AS_OWNER:
+            enter_home()
         return _dispatch(args)
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)

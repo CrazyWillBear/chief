@@ -25,8 +25,7 @@ class Line:
     """One message in a thread.
 
     ``id`` orders lines within their channel's store; ``sender`` is the raw
-    handle; ``mine`` marks chief's own sends. ``shared`` marks a send from an
-    account chief shares with the owner, which could be either of them.
+    handle; ``mine`` marks chief's own sends.
     ``owner_photos``: the owner attached photos, which a wake stashes into
     ``images`` (paths) only when it shows the line.
     """
@@ -38,7 +37,6 @@ class Line:
     mine: bool = False
     images: tuple[str, ...] = ()
     owner_photos: bool = False
-    shared: bool = False
 
 
 class HistorySource(Protocol):

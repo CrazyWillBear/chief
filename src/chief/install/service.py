@@ -1,22 +1,37 @@
-"""The autostart service: launchd agent on macOS, systemd user unit on Linux.
+"""The autostart service, which starts chief as its own account.
 
-Both wrap the installed launcher (``chief run``); definitions come from
-:mod:`.units` and all launchctl/systemctl work goes through one injected
-``runner``, so everything here tests without touching the machine. systemd
-user units need lingering to survive reboot (attempted best-effort); launchd
-agents get a minimal PATH, so the plist pins one that reaches ``uv``.
+Linux gets a system-level systemd unit. A Mac gets a system-level launchd job
+too, unless chief uses iMessage or a browser: those need its desktop, so the
+job then lives in chief's own login and starts when chief logs in.
+
+The ``chief`` command (command.sh) starts and stops it. Only root may change any of
+these, so commands go through ``sudo`` unless the caller already has the right.
+Definitions come from :mod:`.units`, and all work goes through one injected
+``runner``, so tests never touch the machine.
 """
 
-import logging
 import os
+import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
+from chief.home import INSTANCE_DIRNAME, code_dir
+from chief.install.account import default_home
+from chief.install.identity import (
+    account_home,
+    record_path,
+    recorded_account,
+    tree_owner,
+)
+from chief.install.old_install import old_command_steps
 from chief.install.units import (
+    LAUNCHD_DAEMON,
     LAUNCHD_LABEL,
+    SYSTEMD_UNIT,
     SYSTEMD_UNIT_NAME,
     Runner,
     default_path_env,
@@ -25,25 +40,31 @@ from chief.install.units import (
     systemd_unit,
 )
 
-logger = logging.getLogger(__name__)
+NOT_INSTALLED = "not installed"
+UNKNOWN = "unknown"
 
 
 @dataclass
 class ServiceManager:
-    """Install/uninstall/start/stop/status for the autostart unit.
+    """Install/uninstall/status for the autostart service.
 
     Attributes:
         platform: ``"darwin"`` or ``"linux"``.
-        home: Home directory the service definition lives under.
-        runner: Runs launchctl/systemctl commands; replaceable in tests.
-        uid: User id used to address the launchd GUI domain.
+        user: The account chief runs as.
+        uid: Its user id.
+        home: Its home directory.
+        desktop: On a Mac, whether chief starts with its desktop login rather
+            than with the machine.
+        runner: Runs every command; replaceable in tests.
         sleep: Pause between launchd retries; replaceable in tests.
     """
 
     platform: str
+    user: str
+    uid: int
     home: Path
+    desktop: bool = False
     runner: Runner = default_runner
-    uid: int = field(default_factory=os.getuid)
     sleep: Callable[[float], None] = time.sleep
 
     def __post_init__(self) -> None:
@@ -57,180 +78,208 @@ class ServiceManager:
 
     @classmethod
     def detect(cls, runner: Runner = default_runner) -> "ServiceManager":
-        """Build a manager for the machine this runs on.
+        """Build a manager for the chief on this machine.
 
         Args:
-            runner: Runs launchctl/systemctl commands.
+            runner: Runs every command.
 
         Returns:
-            A manager for the current user's home.
+            A manager for the recorded account, or without a record for the one that
+            owns this checkout. Either may be gone, after half an uninstall.
         """
         platform = "darwin" if sys.platform == "darwin" else "linux"
-        return cls(platform=platform, home=Path.home(), runner=runner, uid=os.getuid())
+        recorded = recorded_account(record_path(platform))
+        user, uid = recorded or tree_owner(code_dir())
+        try:
+            home, there = account_home(user), True
+        except KeyError:
+            home, there = default_home(platform, user), False
+        return cls(
+            platform=platform,
+            user=user,
+            uid=uid,
+            home=home,
+            desktop=platform == "darwin" and there and not LAUNCHD_DAEMON.exists(),
+            runner=runner,
+        )
 
     @property
-    def unit_path(self) -> Path:
-        """Return where the systemd user unit lives."""
-        return self.home / ".config" / "systemd" / "user" / SYSTEMD_UNIT_NAME
-
-    @property
-    def plist_path(self) -> Path:
-        """Return where the launchd agent plist lives."""
-        return self.home / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+    def instance(self) -> Path:
+        """Return chief's instance directory."""
+        return self.home / INSTANCE_DIRNAME
 
     @property
     def definition_path(self) -> Path:
-        """Return the service definition file for this platform."""
-        return self.plist_path if self.platform == "darwin" else self.unit_path
+        """Return where the service definition goes."""
+        if self.platform == "linux":
+            return SYSTEMD_UNIT
+        return self._agent_path if self.desktop else LAUNCHD_DAEMON
 
     @property
-    def installed(self) -> bool:
-        """Report whether the service definition exists."""
-        return self.definition_path.is_file()
+    def _agent_path(self) -> Path:
+        return self.home / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
 
     @property
-    def _domain_target(self) -> str:
-        return f"gui/{self.uid}/{LAUNCHD_LABEL}"
+    def _domain(self) -> str:
+        return f"gui/{self.uid}" if self.desktop else "system"
 
-    def install(self, *, instance: Path, launcher: Path, start: bool = True) -> None:
-        """Write the definition and enable + start it; idempotent.
+    @property
+    def _job(self) -> str:
+        return f"{self._domain}/{LAUNCHD_LABEL}"
+
+    def logged_in(self) -> bool:
+        """Report whether chief's desktop is open, which its job loads into."""
+        return self._root("launchctl", "print", f"gui/{self.uid}").returncode == 0
+
+    def install(self, *, launcher: Path, start: bool = True) -> bool:
+        """Write the definition, replacing any earlier one, and start chief.
 
         Args:
-            instance: The instance directory the daemon runs in.
             launcher: The launcher script the service runs.
-            start: When false, write the definition only and load nothing.
+            start: Whether to start it now rather than at the next boot or login.
+
+        Returns:
+            Whether chief was started; False when it waits for its first login.
 
         Raises:
-            RuntimeError: A systemctl or launchctl command failed.
+            RuntimeError: A command failed.
         """
-        path_env = default_path_env(launcher)
-        self.definition_path.parent.mkdir(parents=True, exist_ok=True)
+        self._write(launcher)
+        if self.platform == "linux":
+            self._checked("systemctl", "daemon-reload")
+            self._checked("systemctl", "enable", SYSTEMD_UNIT_NAME)
+            if start:
+                # Not `start`: a rerun must pick up the new definition.
+                self._checked("systemctl", "restart", SYSTEMD_UNIT_NAME)
+            return start
         if not start:
-            # A launchd agent cannot be bootstrapped into a graphical session
-            # that does not exist yet — the dedicated-account case, where the
-            # session appears at chief's first login and the agent loads with it.
-            self.definition_path.write_text(
-                launchd_plist(launcher=launcher, instance=instance, path_env=path_env)
-                if self.platform == "darwin"
-                else systemd_unit(
-                    launcher=launcher, instance=instance, path_env=path_env
-                )
-            )
-            return
-        if self.platform == "darwin":
-            # Bootstrap of an already-loaded label errors: bootout first
-            # (a failure there just means "not loaded").
-            self.runner(["launchctl", "bootout", self._domain_target])
-            self.definition_path.write_text(
-                launchd_plist(launcher=launcher, instance=instance, path_env=path_env)
-            )
-            self._bootstrap_after_bootout()
-            self.runner(["launchctl", "kickstart", self._domain_target])
-        else:
-            self.definition_path.write_text(
-                systemd_unit(launcher=launcher, instance=instance, path_env=path_env)
-            )
-            self._checked(["systemctl", "--user", "daemon-reload"])
-            self._checked(["systemctl", "--user", "enable", "--now", SYSTEMD_UNIT_NAME])
-            linger = self.runner(["loginctl", "enable-linger"])
-            if linger.returncode != 0:
-                logger.warning(
-                    "loginctl enable-linger failed (%s) — chief autostarts at "
-                    "login, but not before you log in after a reboot",
-                    linger.stderr.strip(),
-                )
+            return False
+        if self.desktop and not self.logged_in():
+            self._drop_the_old_command()
+            return False
+        # Bootstrap of an already-loaded label errors: bootout first (a failure
+        # there just means "not loaded").
+        self._bootout()
+        self._bootstrap_retrying()
+        self._root("launchctl", "kickstart", self._job)
+        self._drop_the_old_command()
+        return True
 
     def uninstall(self) -> None:
         """Stop the service and remove its definition."""
         if self.platform == "darwin":
-            self.runner(["launchctl", "bootout", self._domain_target])
-        elif self.installed:
-            self.runner(["systemctl", "--user", "disable", "--now", SYSTEMD_UNIT_NAME])
-        self.definition_path.unlink(missing_ok=True)
+            self._bootout()
+        else:
+            self._root("systemctl", "disable", "--now", SYSTEMD_UNIT_NAME)
+        self._checked("rm", "-f", str(self.definition_path), as_chief=self.desktop)
         if self.platform == "linux":
-            self.runner(["systemctl", "--user", "daemon-reload"])
-
-    def start(self) -> None:
-        """Start the service.
-
-        Raises:
-            RuntimeError: The start command failed.
-        """
-        if self.platform == "darwin":
-            # Bootstrap covers the post-`chief stop` state; kickstart starts.
-            self.runner(
-                ["launchctl", "bootstrap", f"gui/{self.uid}", str(self.plist_path)]
-            )
-            self._checked(["launchctl", "kickstart", self._domain_target])
-        else:
-            self._checked(["systemctl", "--user", "start", SYSTEMD_UNIT_NAME])
-
-    def stop(self) -> None:
-        """Stop the service.
-
-        Raises:
-            RuntimeError: The stop command failed.
-        """
-        if self.platform == "darwin":
-            self._checked(["launchctl", "bootout", self._domain_target])
-        else:
-            self._checked(["systemctl", "--user", "stop", SYSTEMD_UNIT_NAME])
-
-    def restart(self) -> None:
-        """Restart the service in place.
-
-        Raises:
-            RuntimeError: The restart command failed.
-        """
-        if self.platform == "darwin":
-            # ``kickstart -k`` relaunches atomically; never stop() then start():
-            # a bootout first races the drain (see ``_bootstrap_after_bootout``)
-            # and leaves the daemon down.
-            killed = self.runner(["launchctl", "kickstart", "-k", self._domain_target])
-            if killed.returncode == 0:
-                return
-            # Label not loaded at all (e.g. after an explicit `chief stop`).
-            self.runner(
-                ["launchctl", "bootstrap", f"gui/{self.uid}", str(self.plist_path)]
-            )
-            self._checked(["launchctl", "kickstart", self._domain_target])
-        else:
-            self._checked(["systemctl", "--user", "restart", SYSTEMD_UNIT_NAME])
+            self._root("systemctl", "daemon-reload")
 
     def status(self) -> str:
-        """Report the service state.
+        """Report the service state; needs no rights when chief itself asks.
 
         Returns:
             ``"not installed"``, ``"stopped"``, ``"running"`` or ``"loaded"`` on
-            macOS; ``systemctl``'s state (or ``"unknown"``) on Linux.
+            macOS; ``systemctl``'s state on Linux; ``"unknown"`` when it can't be
+            read, as from another account when the definition is in chief's home.
         """
-        if not self.installed:
-            return "not installed"
+        try:
+            self.definition_path.stat()
+        except PermissionError:
+            return UNKNOWN
+        except OSError:
+            return NOT_INSTALLED
         if self.platform == "darwin":
-            result = self.runner(["launchctl", "print", self._domain_target])
+            result = self.runner(["launchctl", "print", self._job])
             if result.returncode != 0:
                 return "stopped"
             return "running" if "state = running" in result.stdout else "loaded"
-        result = self.runner(["systemctl", "--user", "is-active", SYSTEMD_UNIT_NAME])
-        return result.stdout.strip() or "unknown"
+        result = self.runner(["systemctl", "is-active", SYSTEMD_UNIT_NAME])
+        return result.stdout.strip() or UNKNOWN
 
-    def _bootstrap_after_bootout(self, attempts: int = 20) -> None:
-        """Wait for the old job to drain, then bootstrap, retrying."""
+    def _write(self, launcher: Path) -> None:
+        """Put the definition in place, owned by whoever launchd or systemd expects."""
+        path_env = default_path_env(launcher, self.home)
+        if self.platform == "linux":
+            text = systemd_unit(
+                user=self.user,
+                launcher=launcher,
+                instance=self.instance,
+                path_env=path_env,
+            )
+        else:
+            self._drop_the_other_job()
+            text = launchd_plist(
+                launcher=launcher,
+                instance=self.instance,
+                path_env=path_env,
+                user=None if self.desktop else self.user,
+            )
+        # In /tmp: a Mac's own temp dir is closed to every account but yours, and
+        # chief has to read this. It holds no secret.
+        with tempfile.TemporaryDirectory(prefix="chief-service.", dir="/tmp") as made:
+            source = Path(made) / self.definition_path.name
+            source.write_text(text)
+            source.chmod(0o644)
+            source.parent.chmod(0o755)
+            place = ("install", "-m", "0644", str(source), str(self.definition_path))
+            if self.desktop:
+                # As chief, never root: chief owns that directory, and could have
+                # made it a link to somewhere only root may write.
+                folder = str(self.definition_path.parent)
+                self._checked("mkdir", "-p", folder, as_chief=True)
+                self._checked(*place, as_chief=True)
+            else:
+                self._checked(*place)
+
+    def _drop_the_other_job(self) -> None:
+        """Remove the job of an install that answered the desktop question otherwise."""
+        if self.desktop and LAUNCHD_DAEMON.exists():
+            self._root("launchctl", "bootout", f"system/{LAUNCHD_LABEL}")
+            self._checked("rm", "-f", str(LAUNCHD_DAEMON))
+        elif not self.desktop:
+            self._root("launchctl", "bootout", f"gui/{self.uid}/{LAUNCHD_LABEL}")
+            self._checked("rm", "-f", str(self._agent_path), as_chief=True)
+
+    def _drop_the_old_command(self) -> None:
+        """Remove the `chief` an older install put in chief's own home."""
+        # Only now: launchd ran it until the job was loaded from the new definition.
+        for step in old_command_steps(self.home, self.user):
+            self.runner(step.command())
+
+    def _bootstrap(self) -> bool:
+        argv = ("launchctl", "bootstrap", self._domain, str(self.definition_path))
+        return self._root(*argv).returncode == 0
+
+    def _bootout(self, attempts: int = 20) -> None:
+        """Unload the job, and wait until it is gone."""
         # ``bootout`` returns while the old job drains, and a bootstrap then
         # fails ``5: Input/output error``.
+        self._root("launchctl", "bootout", self._job)
         for _ in range(attempts):
-            if self.runner(["launchctl", "print", self._domain_target]).returncode:
+            if self._root("launchctl", "print", self._job).returncode:
                 break
             self.sleep(0.5)
-        argv = ["launchctl", "bootstrap", f"gui/{self.uid}", str(self.plist_path)]
+
+    def _bootstrap_retrying(self, attempts: int = 20) -> None:
         for _ in range(attempts - 1):
-            if self.runner(argv).returncode == 0:
+            if self._bootstrap():
                 return
             self.sleep(0.5)
-        self._checked(argv)
+        self._checked("launchctl", "bootstrap", self._domain, str(self.definition_path))
 
-    def _checked(self, argv: list[str]) -> None:
-        result = self.runner(argv)
+    def _root(self, *argv: str) -> subprocess.CompletedProcess[str]:
+        """Run a command with the rights the service needs."""
+        allowed = (0, self.uid) if self.desktop else (0,)
+        prefix = () if os.getuid() in allowed else ("sudo",)
+        return self.runner([*prefix, *argv])
+
+    def _checked(self, *argv: str, as_chief: bool = False) -> None:
+        if as_chief:
+            mine = os.getuid() == self.uid
+            result = self.runner([*(() if mine else ("sudo", "-u", self.user)), *argv])
+        else:
+            result = self._root(*argv)
         if result.returncode != 0:
             raise RuntimeError(
                 f"{' '.join(argv)} failed ({result.returncode}): "

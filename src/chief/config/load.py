@@ -110,7 +110,6 @@ SECRET_ENV_NAMES = tuple(_SECRET_ENV.values())
 _JUDGED = {
     "imessage_owner_handles": coerce.as_handles,
     "imessage_self_handles": coerce.as_handles,
-    "imessage_mode": coerce.imessage_mode,
     "update_autonomy": coerce.autonomy,
     "update_source": coerce.update_source,
     "provider_backends": coerce.backends,
@@ -136,10 +135,18 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         The typed config.
 
     Raises:
-        ConfigError: If a value is the wrong shape, or
-            ``imessage.owner_db_path`` is set without ``imessage.self_handles``.
+        ConfigError: If a value is the wrong shape, ``imessage.mode`` is anything
+            but the ignored ``dedicated``, or ``imessage.owner_db_path`` is set
+            without ``imessage.self_handles``.
     """
     raw = load_raw(path)
+    mode = _lookup(raw, "imessage.mode")
+    if mode not in (None, "", _MISSING, "dedicated"):
+        raise ConfigError(
+            f"imessage.mode: {mode} is not supported — sharing the owner's account "
+            "was removed; chief needs its own system account and its own Apple ID. "
+            "Once it has them, delete the line (docs/OPERATIONS.md)"
+        )
     values: dict[str, Any] = {
         name: os.environ.get(env, coerce.read_secret(Path("secrets") / name))
         for name, env in _SECRET_ENV.items()
@@ -165,14 +172,9 @@ def load_config(path: Path = Path("config.yaml")) -> Config:
         # ``from None``: pydantic's own text repeats the input, and the chained
         # traceback lands in the log — a block may hold credentials.
         raise ConfigError(_describe(exc)) from None
-    if (
-        config.imessage_dedicated
-        and config.imessage_owner_db_path
-        and not config.imessage_self_handles
-    ):
-        # Fail closed like imessage.mode itself: without self_handles, chief's
-        # own replies come back out of the owner's store as ordinary inbound
-        # rows — BOT_PREFIX is already off in dedicated mode — and reach the bus.
+    if config.imessage_owner_db_path and not config.imessage_self_handles:
+        # Fail closed: without self_handles, chief's own replies come back out
+        # of the owner's store as ordinary inbound rows and reach the bus.
         raise ConfigError(
             "imessage.owner_db_path is set but imessage.self_handles is empty "
             "— chief would read its own replies back as input; set both or "

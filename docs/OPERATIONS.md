@@ -14,32 +14,39 @@ curl -fsSL https://raw.githubusercontent.com/Wilcus-Industries/chief/main/bootst
 
 1. **Detect OS** — Darwin, or Linux with a debian-family `ID`/`ID_LIKE`. Anything
    else Linux gets a best-effort warning; anything else fails.
-2. **Prereqs** — Homebrew (macOS), git, uv.
-3. **Fetch** — clone to `~/.local/share/chief` (or `--dir`), checkout the newest
-   tag or `--ref`. **A dirty tree skips the checkout with a warning** and never
-   destroys local state.
+2. **Prereqs** — Homebrew (macOS), sudo, git, uv, bubblewrap (Linux).
+3. **Fetch** — clone to `/opt/chief` (or `--dir`), checkout the newest tag or
+   `--ref`. It is yours until the next step gives it to chief; a rerun runs git as
+   its owner. **A dirty tree skips the checkout with a warning** and never destroys
+   local state.
 4. `exec bash ./install.sh`.
 
-`install.sh` is idempotent and does prereq checks → scaffold the instance dir
-(`~/.chief`, or `CHIEF_HOME`, mode 0700, with `data/` and `secrets/`) →
-`uv sync` → wizard → **dedicated account** → launcher → service → launch. From a
-clone, run it directly to skip the bootstrap. `--single-user` skips the account
-offer; `--non-interactive` never offers it at all.
+`install.sh` can be rerun any time, and does: prereq checks → **chief's own
+account** → `uv sync`, the instance dir (`~/.chief` in chief's home, mode 0700)
+and the wizard, all run as chief → the `chief` command → the service → start →
+open the web UI. From a clone, run it directly to skip the bootstrap; chief's
+account has to be able to read the clone, so not one in a private home directory.
 
-The launcher written to `~/.local/bin/chief` bakes in the repo dir, instance dir
-and uv path, exports `CHIEF_HOME` (one already set wins), `cd`s to the repo, and
-dispatches: `run` execs the entrypoint directly, everything else execs
-`python -m chief.install <cmd>`. Both then move into the instance dir, so the
-relative paths below are under it ([CONFIG.md](./CONFIG.md#on-disk-layout)).
+`--non-interactive` is for scripts, and Linux only. It asks nothing, takes the
+defaults, and needs root or a sudo that wants no password; otherwise it stops and
+says so. On a Mac it always stops: chief's account needs your answers there.
 
-The dispatch part of the launcher (everything from `cd "$REPO_DIR"` down) is not
-baked in: it is `src/chief/install/launcher.sh` in the checkout. Each `chief`
-command, and each daemon boot that accepts its release, rewrites the installed
-body to match and keeps the header, so a new command such as `squad` reaches a
-box after `chief update` and a restart, with no `install.sh` rerun. The daemon
-refreshes the launcher of the account it runs as; for a dedicated install that is
-not yours, so your own `chief` commands do the refresh. A launcher that predates a
-command says `unknown command: <name>`: run `chief status` once to refresh it.
+Answers given as `CHIEF_*` variables reach the wizard on its stdin, never through
+sudo's environment: sudo writes the variables it keeps into the system log.
+
+The Python version is pinned in `.python-version`, so a new machine doesn't pick one
+the dependencies have no builds for yet.
+
+### The `chief` command
+
+`/usr/local/bin/chief` belongs to root (`install.sh` writes it from
+`src/chief/install/command.sh`). It switches to chief's account through `sudo`, which
+may ask for your password, and only then runs `launcher.sh` from the checkout, so a
+new command arrives with `chief update`. `start` and `stop` ask systemd or launchd
+directly. Only `uninstall` runs chief's code as you, for the sudo it needs, in a
+Python environment of your own (`~/.cache/chief/venv`), since chief's is closed to
+you. Every other command moves into the instance dir, so the relative paths
+below are under it ([CONFIG.md](./CONFIG.md#on-disk-layout)).
 
 ### The wizard
 
@@ -57,70 +64,120 @@ Three idempotent steps, each reporting `set` / `kept` / `skipped`:
 
 Re-run any time with `chief wizard`.
 
-### The dedicated system account
+### Chief's own account
 
-Default on, both platforms, **interactive only** — a scripted run refuses rather
-than adding a system user unattended. Runs *after* the wizard on purpose: the
-plan chowns the tree and what the wizard wrote, locks down `secrets/`, and
-moves the instance into chief's home.
+Chief always runs as its own system account, never as you, on both platforms.
+There is no other kind of install. The installer asks:
 
-Three cases, asked once: **create** the account (default, name overridable),
-install into an account that **already exists**, or **decline** and get exactly
-today's single-user install. Declining anywhere — the first question, or the
-confirmation before anything runs — lands on the same supported fallback.
+- **Create** an account (default, named `chief`) or use an **existing** one. Not
+  yours, not root, and not an admin or an account that sudo lets do anything:
+  chief's shell tool would make that chief as good as root. The `docker`, `lxd`,
+  `incus` and `libvirt` groups count as admin.
+- **Will chief use a web browser?** If so it installs Google Chrome, and on Linux
+  the virtual screen Chrome shows on (`xvfb`, `xauth`, Mesa). Chief can't install
+  these itself. To add them later, run the installer again and say yes.
+- **Will chief use iMessage?** (Mac only.) It needs its own Apple ID.
+- **Which of your directories may chief read, and which may it change?** The default
+  is none, and none is usually right.
 
-Everything it would run is printed first, then executed step by step, stopping
-at the first failure. `sudo` prompts on the **terminal**, not on stdin, which is
-what lets this work through `curl … | bash`. Passwords never appear in an argv;
-they go in on stdin. The whole plan is pure data in `install/account.py` +
-`install/account_steps.py` and is pinned byte-for-byte in `tests/install/test_install.py`.
+Everything it would run is printed first, with what it makes less safe in plain
+words, then run step by step, stopping at the first failure. Saying no ends the
+install with nothing changed. `sudo` prompts on the **terminal**, not on stdin, which
+is what lets this work through `curl … | bash`. Passwords never appear in an argv;
+they go in on stdin. The plan is pure data in `install/account.py` + `install/account_steps.py`, pinned in
+`tests/install/test_account.py`.
 
-What the plan covers: the account (non-admin — chief must log in graphically,
-and an admin chief would be root-equivalent via its shell tool), a shared group
-with both users in it, the tree and the instance dir chowned to chief and
-group-writable with setgid inheritance, the instance's `secrets/` carved back
-out chief-only, the instance moved to chief's `~/.chief` (chief's home gets
-group traversal, and a link is left at the old path), chief's git identity
-(git commits fail without one), `safe.directory` in the owner's
-git config (git refuses to work on a tree owned by another user), lingering on
-Linux, and the file grants the wizard asked about. `install.sh` points the
-launcher and the service at the moved instance. Chief has to be able to reach
-the tree under your home, so `install.sh` checks and stops if a `0700` parent
-is in the way. An account that already has a `~/.chief` of its own is never
-overwritten: the plan stops before anything changes hands.
+What the plan covers: the account; a group with both of you in it, for the
+directories you share; the sealed account record; the checkout, chief's to change
+and everyone's to read; chief's git identity (git commits fail without one);
+the directories you granted, with a check that chief can get to each (many homes are
+closed to other accounts; it then says what to open). On Linux the account has no password, so nobody can log
+in to it. A rerun keeps the account and skips what is done.
 
-Taking the account also sets `imessage.mode: dedicated` in `config.yaml`.
+**A directory is refused**, naming the path at fault and the next step, when one
+above it is someone else's or writable by others (sticky ones like `/tmp`
+included), or when something inside it is: not yours, writable by others (`chmod
+go-w` it), carrying a POSIX ACL (`setfacl -b` it — chmod cannot clear one), a
+socket, pipe or device, unreadable to you, or a file with a hard link to a name
+outside the tree. An earlier write grant to chief leaves directories others can
+write, and granting such a tree again can never be checked safely, so run `chmod -R
+go-w <dir>` first. When the hard-link rule fires, look before you copy: `find ~
+-samefile <path>` shows the other name, and if you did not link it there, delete the
+name inside the directory — a copy would hand chief the other file's contents.
+Symlinks inside are fine: no step follows one. A tree of over 100,000 entries is
+refused rather than walked. Grants may not overlap each other or chief's checkout.
+macOS ACLs are not visible to the check (`ls -le` shows them), so remove any first.
 
-Run it on its own with `chief account` (or `python -m chief.install account`).
+**Chief refuses to boot** as any account but the recorded one, and as root or an
+admin when there is no record. To work on chief's code, set `CHIEF_DEV=1` and run it
+from a clone as yourself: chief can then do anything you can, so never use that for
+real. The check runs after the update check, so a release that refuses by mistake is
+still reverted.
 
-### The login session — why the install ends without starting the daemon
+### Moving over from a chief that ran as you
 
-Messages only delivers into a **real graphical session**, and there is no
-supported or unsupported-but-working way to manufacture one for a chosen user
-from a root context at boot. So the installer detects the machine's
-disk-encryption state (`fdesetup status`) and picks:
+Before chief had its own account it ran as you, from `~/.chief`. The installer finds
+that one's service, says it will stop it for good, and removes it and its `chief`
+command (`~/.local/bin/chief`) once you agree; a scripted install stops instead. It
+never touches `~/.chief`, so the new chief starts empty. To move the old one's files
+over, after the install:
 
-- **Unencrypted** → the supported automatic-login path
-  (`sysadminctl -autologin set`). Chief owns the console; the owner switches to
-  their own account; unattended reboots survive. macOS refuses this when the
-  account's login password matches its Apple ID password, so the installer
-  checks and re-asks.
-- **Encrypted, or an unreadable state** → screen sharing is enabled and the
-  reconnect is a **documented human step**: after each reboot, unlock the disk
-  at the console as yourself, then connect Screen Sharing to `vnc://127.0.0.1`
-  and log in as chief. That login is what creates the session. An unreadable
-  state takes this branch on purpose — automatic login on an encrypted disk
-  silently does nothing.
+```
+chief stop
+sudo -H -u chief sh -c 'mv ~/.chief ~/.chief.new && mkdir -m 700 ~/.chief'
+sudo tar -C ~/.chief -cf - . \
+  | sudo -H -u chief sh -c 'tar -C ~/.chief -xf - && chmod 700 ~/.chief'
+chief start
+```
 
-Because chief has no session yet at install time, a launchd agent cannot be
-bootstrapped into one. The installer therefore **writes the service definition
-into chief's home and exits without starting anything**, printing the remaining
-steps. The agent loads at chief's first login.
+The files go in as chief's own. In its `config.yaml`, remove `imessage.mode: self`
+if it is there: chief refuses to start with it. Chief then has its own Apple ID, so
+its own Messages history. Delete `~/.chief` and `~chief/.chief.new` once you are happy.
+
+### Chief's desktop, on a Mac
+
+iMessage and a visible browser need a **real desktop session**, and nothing can open
+one for another account from a script. A chief that uses neither runs as a
+system-level service and starts at once, with no login. Otherwise:
+
+- **The first time**, the installer opens Screen Sharing to this same Mac
+  (`vnc://127.0.0.1`) and says what to do there: log in as chief, sign in to
+  Messages with chief's Apple ID, and allow what macOS asks about. Chief starts by
+  itself at that login, and the installer then opens the web UI. Give `/bin/bash`
+  Full Disk Access (iMessage needs it) from **your own** desktop: it counts for every
+  account, and your admin password then never goes into chief's desktop.
+- **Keep chief's desktop off the Mac's own screen.** It is open to whoever sits
+  there. Chief, iMessage and the browser keep working with its desktop in the
+  background, behind yours or the login window: log in to it over Screen Sharing, or
+  switch users once it is open. Lock Screen does nothing on a desktop in the
+  background, and chief behind a locked screen has not been tested.
+- **After a reboot** macOS logs chief in by itself (System Settings' automatic
+  login), and chief starts. Its desktop is then on the Mac's own screen, unlocked:
+  switch to your own account. Its password is in `/etc/kcpassword`, scrambled but not
+  encrypted, which only root can read. macOS refuses when the account's password
+  matches its Apple ID password, so the installer checks and asks again. Only one
+  account can log in by itself: if another one does already, the installer asks before
+  it takes that place, and otherwise you open chief's desktop yourself after a reboot.
+- **If the disk is encrypted (FileVault)**, somebody has to unlock it first: until
+  then nothing on the Mac runs, and Screen Sharing can't reach it.
+  - From another computer, `ssh` to the Mac and type your password (macOS 26 or
+    later, with Remote Login on; see `man apple_ssh_and_filevault`). macOS then logs
+    chief in. `sysadminctl -autologin status` says FileVault disables automatic
+    login; it doesn't here.
+  - On the Mac's own screen, pick chief, because macOS opens the desktop of whoever
+    unlocks the disk. The installer gives chief the right to
+    (`sysadminctl -secureTokenOn`, which asks for your password itself). This way has
+    not been tested. If you unlocked it as yourself, log in as chief over Screen
+    Sharing.
+- **To undo it**, run the installer again and answer no to both questions, or
+  uninstall. Automatic login, its stored password and chief's place on the Screen
+  Sharing list go. Screen Sharing itself stays on, and so does chief's right to unlock
+  the disk while its account exists.
 
 ### The boot check
 
-Automatic login is documented to break silently after an OS update, so the state
-is reported rather than inferred from chief going quiet. `read_posture()`
+A Mac chief that needs its desktop goes quiet without it, and automatic login is
+documented to break silently after an OS update. So the state is reported rather than inferred from chief going quiet. `read_posture()`
 (`install/posture.py`) probes the encryption setting, the automatic-login
 setting and whether a GUI domain exists for the uid, and names the failure
 modes. It surfaces in exactly two places, both required and neither a push
@@ -136,8 +193,8 @@ chief check-updates  # is a newer core release out? (changes nothing)
 chief release <part>  # cut a release — upstream repo only, never a box
 chief start      # / stop
 chief run        # foreground, instead of the service
+chief cli        # chat with chief in the terminal
 chief wizard     # re-run the first-run wizard
-chief account    # give chief its own system user (interactive only)
 chief squad ...  # squads, as /squad in chat (list [--json], new, add, remove, delete)
 chief session ...  # web sessions, as /session in chat (list [--json], new, delete, guard, unguard)
 chief uninstall  # remove service + launcher; --purge-data removes data too
@@ -156,44 +213,30 @@ the boot check: encryption, automatic login, session presence, and a one-line
 posture verdict.
 
 `uninstall` with `--purge-data` and no `--yes` prompts before deleting the
-instance's `data/` and `secrets/`; without `--purge-data` it explicitly says both were kept. It then
-asks about the **system account** separately — `--remove-account` /
+instance's `data/` and `secrets/`; without `--purge-data` it says both were kept. It
+then asks about **chief's account** separately — `--remove-account` /
 `--keep-account` are the non-interactive answers, and keeping is the default,
-because chief's home holds its own message store and the dedicated Apple ID's
-whole conversation lives there.
+because its home holds the instance, its message store and its Apple ID's whole
+conversation. Deleting the account ends its programs and deletes the
+checkout in `/opt/chief` too, if it is that account's; the question says so. The
+`chief` command goes last, so an uninstall that stopped halfway can be run again.
 
-The question is only asked when the **sealed account record** names the
-account this install set chief up with — created *or* adopted
-(`mode=existing`) — and that account still resolves to a real passwd entry
-with the uid the record holds. The record lives outside the tree, in a
-root-owned directory chief cannot write: `/Library/Application Support/chief/account`
-on macOS, `/var/lib/chief/account` on Linux. The account step writes it as
-root (`install -o root -m 0644`) once the account exists, whether it ran from
-`install.sh` or a bare `chief account`; re-runs that skip or decline the offer
-leave it alone, and `--purge-data` never touches it. A successful account
-removal deletes it as its last root step, then deletes the `~/.chief` link the
-install left in your home, which now points nowhere. If you installed with a
-custom `CHIEF_HOME`, set it to that path for the uninstall so its link goes too.
-A real directory is never deleted, and the link stays if the account does.
+The question is only asked when the **sealed account record** names the account this
+install set chief up with, created *or* existing, and that account still has the uid
+the record holds. The record is in a root-owned directory chief cannot write:
+`/Library/Application Support/chief/account` on macOS, `/var/lib/chief/account` on
+Linux. The installer writes it as root right after the account exists, and a
+successful removal deletes it last. Without a record (an install from before there
+was one) uninstall leaves the account alone; run the installer again, choosing the
+existing account, to seal one.
 
-Uninstall believes the record only when it is a single-linked regular file
-owned by root or by you, writable by nobody else, in a directory chain with no
-symlinks that nobody else can write, and with a matching uid. It never removes
-root or the account running the uninstall, and any name other than `chief`
-must be typed back — `--yes` alone never removes a custom-named account. A
-single-user install has no record, so it is never offered the deletion and
-`--remove-account` there is a no-op rather than a `userdel` aimed at whatever
-pre-existing account happens to be named `chief`. An adopted account is
-removable the same way a created one is, so on an `existing` install
-`--remove-account` deletes a user that predates chief, home and all.
-
-**Installs from before the sealed record** kept it at `data/account-setup`,
-inside the tree chief owns. Nothing there can be trusted to pick an account
-for `userdel`, so uninstall leaves the account alone and says why. Remove it by
-hand (`sudo sysadminctl -deleteUser chief -secure` and
-`sudo dseditgroup -o delete chief` on macOS), or seal a record by re-running
-the account step. `chief status` still reads the old file, since it only
-displays it.
+Uninstall believes the record only when it is a single-linked regular file owned by
+root or by you, writable by nobody else, in a directory chain with no symlinks that
+nobody else can write, and with a matching uid. It never removes root or the account
+running the uninstall, and any name other than `chief` must be typed back — `--yes`
+alone never removes a custom-named account. An existing account you gave chief is
+removable the same way, so `--remove-account` then deletes a user that predates
+chief, home and all.
 
 ## Waiting approvals: `/approvals`
 
@@ -241,11 +284,16 @@ restore.
 
 ## The service
 
-macOS uses a launchd agent (`com.chief.daemon`, plist in `~/Library/LaunchAgents`);
-Linux uses a systemd user unit (`chief.service` in `~/.config/systemd/user`).
-Either one runs in the instance dir and sets `CHIEF_HOME` to it; the launchd
-agent logs to `data/chief.log` there.
-Both set an explicit `PATH` so the service can reach `uv`.
+Chief's service is `chief.service` on Linux, a **system-level** systemd unit
+(`/etc/systemd/system`) that runs as chief. On a Mac it is the launchd job
+`com.chief.daemon`: system-level too (`/Library/LaunchDaemons`), unless chief uses
+iMessage or a browser. Then it is an agent in chief's own login
+(`~/Library/LaunchAgents` in its home) and starts when chief's desktop does.
+Running the installer again with other answers moves it. Each runs in the instance
+dir and sets `CHIEF_HOME` to it, and an explicit `PATH` so chief can reach `uv`;
+the launchd job names `data/chief.log` there in `CHIEF_LOG`, which the launcher opens
+as chief, and the systemd one logs to `journalctl -u chief`. Only root may start or
+stop them, which is why `chief start` and `chief stop` use sudo.
 
 On macOS the plist runs the launcher as `/bin/bash <launcher> run`, not via its
 `#!/usr/bin/env bash` shebang. Reading Messages' `chat.db` needs **Full Disk
@@ -257,21 +305,18 @@ grant at the next restart, leaving every iMessage poll failing with `unable to
 open database file`.
 
 launchd uses `KeepAlive={"SuccessfulExit": False}` — restart on crash, but let
-`chief stop` actually stop it. Linux additionally attempts `loginctl enable-linger`
-best-effort; a failure only warns (it autostarts at login, but not before you log
-in after a reboot).
+`chief stop` actually stop it.
 
-### Restart is `kickstart -k`, never stop-then-start
+### Restarting a Mac's job by hand: `kickstart -k`, never stop-then-start
 
-On macOS, `restart` uses `launchctl kickstart -k` — SIGKILL and relaunch,
-atomically. Only if that fails (label not loaded) does it bootstrap then kickstart.
+`sudo launchctl kickstart -k <domain>/com.chief.daemon` kills and relaunches it
+atomically (`<domain>` is `system`, or `gui/<chief's uid>` for the desktop job).
 
-**A bootout-first graceful drain is the documented outage.** It leaves an orphan
+**A bootout-first graceful drain is a documented outage.** It leaves an orphan
 half-holding the label, the follow-up bootstrap fails, and the daemon stays down
-while the caller sees a clean return. Don't reintroduce it.
-
-`install` also boots out first before writing the plist, because bootstrapping an
-already-loaded label errors.
+while the caller sees a clean return. The installer has to boot the old job out
+first, since bootstrapping a loaded label errors, so it waits for the drain and
+retries.
 
 ## Releases, and what `chief update` does
 
@@ -426,106 +471,22 @@ are bounded and fail-soft — 30s clone, 10s pull, `GIT_TERMINAL_PROMPT=0`. The
 reason: `chief-pkg` runs through the single dispatcher, so a hanging git command
 hangs the whole daemon. A stale clone is always the better failure.
 
-## Migrating a live box to the dedicated account
+## Letting chief read your own messages
 
-A human runs this, once, on one machine. There is no `chief migrate` command and
-there should not be — every step below wants eyes on it. Write the abort path
-down **before** starting; it is the last section here.
+On a Mac, chief can watch your conversations as well as its own: set
+`imessage.owner_db_path` to your `chat.db` and `imessage.self_handles` to chief's own
+handles **together**. The boot rejects one without the other, because `self_handles`
+is all that stops chief from reading its own replies back out of your store. Two
+grants are yours to make:
 
-**Before you touch anything**
+- `~/Library/Messages` is `drwx------`, so share it with chief's group:
+  `sudo chgrp -R chief ~/Library/Messages && sudo chmod -R g+rX ~/Library/Messages`,
+  from a terminal that has Full Disk Access itself, or macOS refuses it.
+- macOS privacy grants are **per account**: chief's needs its own Full Disk Access,
+  given from chief's own login (`packages/build-imessage/INSTALL.md` walks it).
 
-1. Take a full backup of the instance dir (`data/`, `secrets/`, `config.yaml`,
-   `skills/`) and of the tree (the git history — any local commits it carries
-   are not recoverable from upstream).
-2. Note the current service definition's path and contents, and where the tree
-   lives now. That pair is what the abort path restores.
-3. `chief status` and record it. This is the "known good" you are comparing to.
-4. Create chief's Apple ID (email-only) but do **not** sign in yet.
-5. Check the machine's disk-encryption state — it decides the session mechanism
-   and therefore whether reboots are unattended.
+Without either, chief logs `dropping unreadable …` and runs on its own store alone.
 
-**The migration**
-
-6. `chief stop`. Delete `packages_dir` and `compaction.prompt_file` from
-   `config.yaml` if set: relative paths now resolve against the instance dir.
-7. Move the tree to its permanent home if it is not there already, and run
-   `chief account` from inside it (or re-run `install.sh`). Answer the two file
-   grant questions deliberately; the default is none and none is usually right.
-   A grant is refused, naming the path at fault and the next step, when a
-   directory above it is someone else's or writable by others (sticky ones
-   like `/tmp` included), or when something inside it is: not yours, writable
-   by others (`chmod go-w` it), carrying a POSIX ACL (`setfacl -b` it — chmod
-   cannot clear one), a socket, pipe or device, unreadable to you, or a file
-   with a hard link to a name outside the tree (in either mode; links between
-   two names inside the tree are fine). A directory inside it others can write
-   is what an earlier write grant to chief leaves, and a re-grant of such a
-   tree can never be checked safely — chief could plant a link between the
-   check and the `chgrp` — so run `chmod -R go-w <dir>` first and grant again,
-   read or write. `chmod` does not undo a link chief planted while it could
-   write there; the hard-link rule is what catches one pointing outside. When it
-   fires, look before you copy: `find ~ -samefile <path>` shows the other name,
-   and if you did not link it there, delete the name inside the grant — a copy
-   would hand chief the other file's contents. Symlinks inside are fine: no grant step
-   follows a link it meets. A tree of over 100,000 entries is refused rather
-   than walked; grant a smaller one. Grants may not overlap: a path equal to,
-   inside or above one already granted, in either list, or chief's install
-   tree or instance dir, is refused — grant only the outer one, in one mode. Overlap is judged
-   on the directories themselves, not their spelling, since macOS's disk is
-   case-insensitive. macOS ACLs are not visible to the check
-   (`ls -le` shows them), so remove any on a tree before granting it.
-8. Confirm the instance's `secrets/` is chief-only, and that the tree and the
-   rest of the instance dir are group-editable by you.
-9. Set `imessage.owner_handles` to your handle, `imessage.self_handles` to
-   chief's new one, and `imessage.owner_db_path` to your own `chat.db` if you
-   want your existing monitors to keep working. `imessage.mode` is already
-   `dedicated`. Set `self_handles` and `owner_db_path` **together** — the boot
-   rejects one without the other, because `self_handles` is the only thing
-   stopping chief from reading its own replies back out of your store.
-   Reaching your store needs two grants the account plan does not make for you:
-   `~/Library/Messages` is `drwx------`, so aim a read grant at it
-   (`sudo chgrp -R chief ~/Library/Messages && sudo chmod -R g+rX ~/Library/Messages`,
-   from a terminal that has Full Disk Access itself, or macOS refuses it),
-   and macOS TCC is **per user** — chief's account needs its own Full Disk
-   Access grant, given from chief's own login session in step 10
-   (`packages/build-imessage/INSTALL.md` walks the same screen). Without either,
-   chief logs `dropping unreadable …` and runs on its own store alone.
-10. Log in as chief (console, or Screen Sharing to `vnc://127.0.0.1` on an
-    encrypted disk) and sign Messages into chief's Apple ID. One iMessage
-    account per user session — this is the step the whole design rests on.
-11. Make sure `uv` is on chief's PATH, then let the service load, or start it by
-    hand from chief's session.
-
-**The gate — the feature is not done until all six pass, by hand**
-
-12. The web UI is reachable at `http://127.0.0.1:8130/` from your own session
-    (loopback is machine-wide).
-13. A text from your phone to chief's **new** address arrives.
-14. Chief's reply comes back, and does **not** poll back in as input.
-15. A `restart` asked in chat comes back with "restart success".
-16. A scheduled task fires.
-17. All of the above still true after one full reboot — including whatever the
-    session mechanism requires of you.
-
-**Aborting, at any step**
-
-1. Stop the new service (`launchctl bootout` + `pkill -9 -f chief.entrypoint` on
-   macOS; plain `kickstart -k` orphans the python child).
-2. Restore the tree to its original location from the backup.
-3. Reinstall the previous service definition, exactly as recorded in step 2.
-4. Set `imessage.mode` back to `self` and clear `owner_db_path` /
-   `self_handles`.
-5. Start it and confirm the old posture works — a text to yourself gets a
-   prefixed reply, and `chief status` matches what you recorded in step 3.
-
-Signing chief's Apple ID out again is optional; the old self-chat thread is
-inert either way. Conversation history does not migrate — the dedicated
-conversation starts fresh, by design.
-
-### Two traps this box has already hit
-
-- **Don't `checkout` over local commits.** A box from before core became
-  read-only may still carry them; see "A checkout with its own commits" above.
-- **macOS 26 `chat.db` has schema drift** — no `account` table, `chat.service`
-  is now `service_name`. `POLL_QUERY` touches neither, but anything you write by
-  hand against that store during migration should be checked against the real
-  schema, not the one you remember.
+**macOS 26 `chat.db` has schema drift** — no `account` table, `chat.service` is now
+`service_name`. `POLL_QUERY` touches neither, but check anything you write by hand
+against the real schema, not the one you remember.

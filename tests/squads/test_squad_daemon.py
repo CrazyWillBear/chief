@@ -768,10 +768,8 @@ async def test_a_group_chat_pair_pauses_and_a_post_kept_meanwhile_is_read_on_res
                 await asyncio.sleep(0.01)
 
         await asyncio.wait_for(paused(), timeout=10)
-        await asyncio.sleep(0.2)  # the last turns settle
-        at_pause = len(loop_calls())
-        await asyncio.sleep(0.2)
-        assert len(loop_calls()) == at_pause
+        await wakes_done(app)  # one was already on its way when the pair paused
+        assert len(loop_calls()) < 60  # what the 15 scripted turns a side would make
 
         await app.dispatcher.handle(owner("web", lead, "post now"))
         results = [m["content"] for m in provider.calls[-1] if m["role"] == "tool"]

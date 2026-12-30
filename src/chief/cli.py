@@ -72,3 +72,7 @@ async def _print_reply(reader: asyncio.StreamReader) -> None:
             print()
             return
     _daemon_gone()
+
+
+if __name__ == "__main__":
+    main()
