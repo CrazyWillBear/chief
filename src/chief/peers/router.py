@@ -196,8 +196,10 @@ class PeerRouter:
         rows: list[Base] = [
             mail_row(m, rendered, label) for m, _, rendered, label, _ in copies
         ]
-        squad_key = await self._manager.squads.squad_key_of(sender, *targets)
-        rows.append(direct_row(shared, sender, recipients, text, squad_key))
+        squad_keys = await self._manager.squads.squad_keys_of(sender, *targets)
+        rows.extend(
+            direct_row(shared, sender, recipients, text, key) for key in squad_keys
+        )
         # All or nothing: nothing is recorded or woken unless every row is saved.
         await self._store.save_mails(rows)
         sent: list[str] = []
@@ -217,13 +219,16 @@ class PeerRouter:
         report = [f"sent {shared} to {', '.join(sent)}"] if sent else []
         return "\n".join(report + kept)
 
-    async def direct_log(self, squad_key: str) -> Sequence[DirectRow]:
-        """List a squad's logged sends, oldest first, for the owner's page.
+    async def direct_log(
+        self, squad_key: str, limit: int
+    ) -> tuple[list[DirectRow], bool]:
+        """Read a squad's newest logged sends, for the owner's page.
 
         Args:
             squad_key: The squad's key.
+            limit: How many sends to return at most; at least 1.
         """
-        return await self._store.direct_log(squad_key)
+        return await self._store.direct_log(squad_key, limit)
 
     async def label(self, sender: str, to: str) -> str:
         """Say who a session's words to another are stored as coming from.

@@ -61,7 +61,7 @@ async def test_a_thread_has_messaged_only_the_thread_it_sent_to(
     store: MessageStore,
 ) -> None:
     await store.save_mails(
-        [direct_row("m-1", "cli:a", Recipients(("cli:b",)), "hi", None)]
+        [direct_row("m-1", "cli:a", Recipients(("cli:b",)), "hi", "sq@1")]
     )
 
     assert await store.messaged("cli:a", "cli:b")
@@ -72,7 +72,7 @@ async def test_the_direct_log_outlives_clearing_either_thread(
     store: MessageStore,
 ) -> None:
     await store.save_mails(
-        [direct_row("m-1", "cli:a", Recipients(("cli:b",)), "hi", None)]
+        [direct_row("m-1", "cli:a", Recipients(("cli:b",)), "hi", "sq@1")]
     )
 
     await store.clear("cli:a")
@@ -93,11 +93,26 @@ async def test_a_squads_direct_log_lists_each_send_once_oldest_first(
         [direct_row("m-3", "cli:a", Recipients(("cli:z",)), "x", "sq@2")]
     )
 
-    [first, second] = await store.direct_log("sq@1")
+    [first, second], older = await store.direct_log("sq@1", 10)
 
     assert (first.message_id, first.sender, first.text) == ("m-1", "cli:a", "all")
     assert first.recipients == {"to": ["cli:b"], "cc": ["cli:c"], "bcc": ["cli:d"]}
     assert (second.message_id, second.sender) == ("m-2", "cli:b")
+    assert older is False
+
+
+async def test_the_direct_log_pages_its_newest_rows(
+    store: MessageStore,
+) -> None:
+    for mail_id in ("m-1", "m-2", "m-3"):
+        await store.save_mails(
+            [direct_row(mail_id, "cli:a", Recipients(("cli:b",)), mail_id, "sq@1")]
+        )
+
+    rows, older = await store.direct_log("sq@1", 2)
+
+    assert [row.message_id for row in rows] == ["m-2", "m-3"]
+    assert older is True
 
 
 async def test_unread_mail_comes_back_oldest_first_until_it_is_in_the_transcript(

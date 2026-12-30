@@ -190,15 +190,25 @@ class MailStore(SessionSettings):
             sent = select(DirectRow.id).where(DirectRow.sender == sender, named)
             return await db.scalar(sent.limit(1)) is not None
 
-    async def direct_log(self, squad_key: str) -> Sequence[DirectRow]:
-        """List a squad's logged sends, oldest first.
+    async def direct_log(
+        self, squad_key: str, limit: int
+    ) -> tuple[list[DirectRow], bool]:
+        """Read a squad's newest logged sends, oldest first.
 
         Args:
             squad_key: The squad's key.
+            limit: How many sends to return at most; at least 1.
+
+        Returns:
+            The sends, and whether older ones are left.
         """
         async with self._factory() as db:
             logged = select(DirectRow).where(DirectRow.squad_key == squad_key)
-            return (await db.scalars(logged.order_by(DirectRow.id))).all()
+            # One more than the limit, to know whether an older send is left.
+            newest = logged.order_by(DirectRow.id.desc()).limit(limit + 1)
+            rows = list((await db.scalars(newest)).all())
+        rows.reverse()
+        return rows[-limit:], len(rows) > limit
 
     async def owes_wake(self, thread_key: str) -> bool:
         """Tell whether something unread is meant to start a turn on a thread.

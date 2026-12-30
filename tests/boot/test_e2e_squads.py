@@ -21,10 +21,8 @@ from playwright.async_api import (
 )
 
 from chief.boot.app import App
-from chief.peers.envelope import direct_row
 from chief.persistence.squads import SquadStore
 from chief.persistence.tasks import SquadTask, TaskNote
-from chief.recipients import Recipients
 from tests.boot.browser import live_config, login, serving, wait_for
 from tests.fakes import FakeProvider, text_turn, tool_turn
 from tests.squads.test_repo_git import make_repo
@@ -884,26 +882,56 @@ async def test_on_a_phone_the_squad_page_fits_and_takes_a_task_by_keyboard(
     await expect(dialog).to_be_hidden()
 
 
-async def test_the_page_logs_the_owners_direct_messages_with_every_recipient(
-    live: tuple[App, str], browser: Browser
+async def test_a_send_reaches_the_open_direct_tab_with_every_recipient(
+    live: tuple[App, str], browser: Browser, provider: FakeProvider
 ) -> None:
+    """A member's send shows on the open Direct messages tab, which stays open."""
     app, base_url = live
     await _seed(app, "web:alpha", "web:beta", "web:gamma", "web:delta")
     await _crew(app)
     [crew] = await _squads(app).all()
-    sent = Recipients(("web:beta",), cc=("web:gamma",), bcc=("web:delta",))
-    await app.store.save_mails(
-        [direct_row("m-1", "web:alpha", sent, "ship it", crew.key)]
+    await _squads(app).add_member(crew.id, "web:gamma", made=False)
+    await _squads(app).add_member(crew.id, "web:delta", made=False)
+    provider.route("Your role: leader", [text_turn("noted")] * 5)
+    provider.route(
+        "PING-DM",
+        [
+            tool_turn(
+                "send_msg",
+                {
+                    "to": "web:beta",
+                    "cc": ["web:gamma"],
+                    "bcc": ["web:delta"],
+                    "text": "ship it",
+                },
+                "dm-1",
+            ),
+            text_turn("ok"),
+        ],
     )
-
     page = await signed_in(browser, base_url)
     await _squad(page, "crew").locator(".squad-name").click()
     await _tab(page, "Direct messages")
-    [entry] = await page.locator("#sp-direct li").all()
-    await expect(entry.locator(".meta")).to_contain_text("alpha, to beta")
+    await expect(page.locator("#sp-direct-empty")).to_have_text(
+        "No direct messages yet."
+    )
+    await _tab(page, "Group chat")
+    await page.locator("#sp-post").fill("@alpha PING-DM")
+    await page.locator("#sp-post-form button").click()
+    # The Direct messages tab is opened after the post, with no reload: the send
+    # lands on it when the leader's turn ends, while the page is already open.
+    await _tab(page, "Direct messages")
+    await expect(page.locator("#sp-direct li")).to_have_count(1)
+    entry = page.locator("#sp-direct li")
+    await expect(entry.locator(".meta")).to_contain_text("alpha, just now")
+    await expect(entry.locator(".meta")).to_contain_text("to beta")
     await expect(entry.locator(".meta")).to_contain_text("cc gamma")
     await expect(entry.locator(".meta")).to_contain_text("bcc delta")
     await expect(entry).to_contain_text("ship it")
+    await expect(page.locator("#sp-direct-empty")).to_be_hidden()
+    await expect(page.locator("#sp-tab-direct")).to_have_attribute(
+        "aria-selected", "true"
+    )
 
 
 async def test_the_page_lists_a_squads_finished_sessions_to_read(

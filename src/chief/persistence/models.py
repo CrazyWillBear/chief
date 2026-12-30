@@ -86,9 +86,9 @@ class DirectRow(Base):
     recipients: Mapped[dict[str, list[str]]] = mapped_column(JSON)
     text: Mapped[str] = mapped_column(String)
     created_at: Mapped[float] = mapped_column(Float)
-    # The squad a member of it sent or got the send, else None. Nullable so
-    # _reconcile_columns adds it; a squad's delete drops its rows.
-    squad_key: Mapped[str | None] = mapped_column(String, default=None, index=True)
+    # One row per squad a sender or recipient belongs to; a squad's delete drops its
+    # rows.
+    squad_key: Mapped[str] = mapped_column(String, index=True)
 
 
 class PeerMessageRow(Base):

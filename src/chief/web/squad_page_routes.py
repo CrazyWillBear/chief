@@ -67,6 +67,7 @@ def build_squad_page_routes(
 
     async def view(squad: Squad, limit: int) -> dict[str, Any]:
         rows, older = await board.recent(squad.id, limit)
+        direct, direct_older = await router.direct_log(squad.key, limit)
         spend = await stops.spend(squad)
         found = await squads.tasks(squad)
         by_number = {task.number: task for task in found}
@@ -104,9 +105,10 @@ def build_squad_page_routes(
             ],
             "tasks": [_task(squad, task, by_number) for task in found],
             "posts": [_post(row, working[row.key]) for row in rows],
-            "direct": [_direct(row) for row in await router.direct_log(squad.key)],
+            "direct": [_direct(row) for row in direct],
             # At the cap the page can ask for no more, whatever is left.
             "older": older and limit < _POSTS_MAX,
+            "direct_older": direct_older and limit < _POSTS_MAX,
             "finished": [
                 done.thread_key
                 for done in await squads.finished_sessions()

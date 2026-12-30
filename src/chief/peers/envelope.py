@@ -71,7 +71,7 @@ def direct_row(
     sender: str,
     recipients: Recipients,
     text: str,
-    squad_key: str | None,
+    squad_key: str,
 ) -> DirectRow:
     """Build the owner's log row for one send, with every recipient named.
 
@@ -80,7 +80,7 @@ def direct_row(
         sender: The session that sent it.
         recipients: Who it went to, under ``to``, ``cc`` and ``bcc``.
         text: The message body as the sender wrote it.
-        squad_key: The squad the send is news of, else None.
+        squad_key: The squad this row is logged under.
 
     Returns:
         A new, unsaved ``squad_direct_log`` row.

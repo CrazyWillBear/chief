@@ -490,6 +490,7 @@ async def test_the_page_lists_the_squads_direct_messages_oldest_first(
 ) -> None:
     async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
         await made_squad(client)
+        assert (await page_of(client))["direct"] == []
         seat = await app.dispatcher._manager.squads.seat("web:lead")
         assert seat is not None
         blind = Recipients(("web:a",), bcc=("web:z",))
@@ -499,7 +500,7 @@ async def test_the_page_lists_the_squads_direct_messages_oldest_first(
                 direct_row(
                     "m-2", "web:a", Recipients(("web:lead",)), "second", seat.key
                 ),
-                direct_row("m-3", "web:z", Recipients(("web:a",)), "elsewhere", None),
+                direct_row("m-3", "web:z", Recipients(("web:a",)), "else", "other@0"),
             ]
         )
         page = await page_of(client)
@@ -522,3 +523,21 @@ async def test_the_page_lists_the_squads_direct_messages_oldest_first(
                 "text": "second",
             },
         ]
+        assert page["direct_older"] is False
+        assert page["direct"][0]["at"] > 0
+
+
+async def test_the_page_reads_only_the_newest_direct_messages_its_limit_allows(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    async with web_cockpit(tmp_path, sock_path, chatter()) as (app, client, _frames):
+        await made_squad(client)
+        seat = await app.dispatcher._manager.squads.seat("web:lead")
+        assert seat is not None
+        to_a = Recipients(("web:a",))
+        await app.store.save_mails(
+            [direct_row(f"m-{n}", "web:lead", to_a, str(n), seat.key) for n in range(3)]
+        )
+        page = await page_of(client, posts="2")
+        assert [row["text"] for row in page["direct"]] == ["1", "2"]
+        assert page["direct_older"] is True

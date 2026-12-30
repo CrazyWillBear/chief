@@ -17,12 +17,18 @@ function paintAnswering(li, names){
     names.length ? `${nameList(names)} ${are} working on an answer` : ""));
 }
 
+/* when a post or a direct send was made, as the posts say it: "just now" or "X ago" */
+function agoText(at){
+  const age = agoAt(at, Date.now());
+  return age === "now" ? "just now" : `${age} ago`;
+}
+
 /* a post, or a note on a task: who wrote it, how long ago, and its text. The owner is
    told by the flag, as a session may be called "the owner" too */
 function postItem(p, numbers){
   const li = make("li", "post"), body = make("div", "md");
-  const age = agoAt(p.at, Date.now()), author = p.owner ? "You" : p.author;
-  li.append(make("p", "meta", `${author}, ${age === "now" ? "just now" : age + " ago"}`), body);
+  const author = p.owner ? "You" : p.author;
+  li.append(make("p", "meta", `${author}, ${agoText(p.at)}`), body);
   setMarkdown(body, p.text); linkTasks(body, numbers);  /* markdown renders no raw HTML */
   return li;
 }

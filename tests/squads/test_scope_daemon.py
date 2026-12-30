@@ -11,11 +11,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 
 from chief.adapters.base import Message
 from chief.agent.restart_gate import NullTicket
 from chief.agent.squad_link import STOPPED_TEXT
 from chief.boot.app import App
+from chief.persistence.models import DirectRow
+from chief.persistence.squads import SquadStore
 from chief.provider.base import SENDER_KEY
 from chief.recipients import Recipients
 from tests.boot.test_app import web_cockpit
@@ -476,7 +479,7 @@ async def test_a_squad_send_is_logged_once_with_every_recipient(
         )
         seat = await app.dispatcher._manager.squads.seat(LEADER)
         assert seat is not None
-        [logged] = await app.store.direct_log(seat.key)
+        [logged], _ = await app.store.direct_log(seat.key, 10)
         assert logged.sender == LEADER
         assert logged.recipients == {
             "to": ["web:a"],
@@ -484,6 +487,57 @@ async def test_a_squad_send_is_logged_once_with_every_recipient(
             "bcc": ["web:other"],
         }
         assert logged.text == "all"
+
+
+async def test_a_send_outside_every_squad_writes_no_log_row(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    provider.route("from session", [text_turn("noted")])
+    async with squad(tmp_path, sock_path, provider) as app:
+        await app.store.ensure_session("web:third", "web")
+        await use(app, provider, "web:other", "send_msg", to="web:third", text="hi")
+        async with app.store._factory() as db:
+            assert (await db.scalars(select(DirectRow))).all() == []
+
+
+async def test_a_send_across_squads_is_logged_in_each_until_that_squad_goes(
+    tmp_path: Path, sock_path: Path
+) -> None:
+    provider = FakeProvider([])
+    # web:c, a member of the other squad, answers the leader when its wake runs.
+    provider.route(
+        "from session web:lead",
+        [
+            tool_turn("send_msg", {"to": LEADER, "text": "yes"}, "ans-1"),
+            text_turn("ok"),
+        ],
+    )
+    provider.route("from session web:c", [text_turn("noted")])
+    async with squad(tmp_path, sock_path, provider) as app:
+        await app.store.ensure_session("web:c", "web")
+        crews = SquadStore(app.store._factory)
+        await crews.insert("crew", "web:other", made=False, member=("web:c", False))
+        manager = app.dispatcher._manager
+        site = await manager.squads.seat(LEADER)
+        crew = await manager.squads.seat("web:c")
+        assert site is not None and crew is not None
+        ticks = Ticks(app)
+        await use(app, provider, LEADER, "send_msg", to="web:c", text="across")
+        await ticks.wait("web:c")
+        [answer] = [
+            m["content"] for m in await app.store.load("web:c") if m["role"] == "tool"
+        ]
+        assert str(answer).startswith("sent ")
+        # Each squad logs both sends, the one and the answer.
+        assert len((await app.store.direct_log(site.key, 10))[0]) == 2
+        assert len((await app.store.direct_log(crew.key, 10))[0]) == 2
+
+        [crew_row] = [s for s in await crews.all() if s.name == "crew"]
+        await crews.delete(crew_row.id)
+
+        assert await app.store.direct_log(crew.key, 10) == ([], False)
+        assert len((await app.store.direct_log(site.key, 10))[0]) == 2
 
 
 async def test_session_list_names_each_squads_leader_and_marks_the_leaders(

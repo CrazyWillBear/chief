@@ -201,4 +201,4 @@ async def test_deleting_a_squad_deletes_its_direct_log(
         [direct_row("m-1", "web:lead", Recipients(("web:a",)), "hi", squad.key)]
     )
     await squads.delete(squad.id)
-    assert await store.direct_log(squad.key) == []
+    assert await store.direct_log(squad.key, 10) == ([], False)

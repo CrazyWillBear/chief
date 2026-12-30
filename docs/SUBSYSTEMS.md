@@ -739,12 +739,7 @@ delivers.
 
 **Delivery is a saved row.** `deliver` writes the rendered message to the
 `peer_messages` table before it wakes anyone; "delivered" means "this session has
-unread mail".
-
-**The owner's direct log.** `PeerRouter.send` saves one `squad_direct_log` row per
-send, in the same transaction as its copies, naming every `to`, `cc` and `bcc`. It is
-the owner's Direct messages tab, and `messaged` reads it. A clear keeps it; deleting
-the squad drops its rows (`squad_key`); a send outside any squad keeps its row. A busy receiver's inbox is told (`Session.offer_mail`) and its turn
+unread mail". A busy receiver's inbox is told (`Session.offer_mail`) and its turn
 reads the mail after its next tool batch; an idle receiver, or one whose turn
 ended first, gets a tracked background `Dispatcher.wake_mail`. Never awaited
 inline — that would stall the sender, or deadlock on a self-thread. Any turn that
@@ -752,6 +747,13 @@ starts, the owner's included, reads everything unread, so several messages cost
 one turn and a wake that finds nothing runs none. Each message stays its own
 transcript message, with its own header and arrival stamp; only the one that
 opens the turn lacks `INJECTED_KEY`.
+
+**The owner's direct log.** `PeerRouter.send` saves its `squad_direct_log` rows in
+the same transaction as its copies, naming every `to`, `cc` and `bcc`. A send that
+touches no squad writes none. Otherwise it writes one row per squad that the sender
+or any recipient belongs to, with the same `message_id`, so the owner's Direct
+messages tab shows it once per squad. `messaged` reads this table, and a clear keeps
+it; deleting a squad drops its rows (`squad_key`).
 
 A message is read when it is stored in the receiver's transcript:
 `MessageStore.append` sets the row's `delivered_at` in that same commit (matched
@@ -867,11 +869,11 @@ member has unread mail, or while its squad is stopped. A session with no squad b
 proxy (`hearer_of`) sends its stop to the proxy instead, and nothing once the proxy is off.
 A stop with work still open says what it waits on: `held call #N` for a call the
 check held (no card yet), `waiting for approval #N` for a card the owner has not
-answered, `subagents still running`. A leader is not finished while a member is at work (in a turn, with mail
-unread, with subagents running, or with a card open, held or not): its stop says
-`members still working`. The check is `busy` (`stall.py`), which the stall reminder
-also uses. It is not the final report, which is `finished` or
-`error` and comes when that work clears. The notice says `Member X` for a squad member
+answered, `subagents still running`. A leader is not finished while a member is at
+work (in a turn, with mail unread, with subagents running, or with a card open, held
+or not): its stop says `members still working`. The check is `busy` (`stall.py`),
+which the stall reminder also uses. It is not the final report, which is `finished`
+or `error` and comes when that work clears. The notice says `Member X` for a squad member
 and `Session X` for a session a proxy hears of.
 
 **A leader hears when a member goes quiet.** `QuietNotices` (`notices.py`) checks every
