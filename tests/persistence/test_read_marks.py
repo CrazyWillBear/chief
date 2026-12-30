@@ -129,7 +129,5 @@ async def test_racing_moves_never_take_the_mark_back(store: MessageStore) -> Non
     await store.ensure_session("web:a", "web")
     base = time.time()
     # Moves that land concurrently, in any order: the mark must end at the newest.
-    await asyncio.gather(
-        *(store.set_read_to("web:a", base + i) for i in range(20))
-    )
+    await asyncio.gather(*(store.set_read_to("web:a", base + i) for i in range(20)))
     assert await store.set_read_to("web:a", base + 19) is False
