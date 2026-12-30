@@ -416,7 +416,8 @@ boundary.
   quotes, a redirect or variable where the program goes) matches no rule and
   saves none; it goes to the `pre_tool` hooks, else a card. A chat with any
   `shell: …` "ask" rule cards it at once, once only, and no hook clears that card. So does
-  a command that expands or globs (`$`, `{`, `*`, `?`), since its words are not in the text.
+  a command that expands or globs (`$`, `{`, `*`, `?`, `[`) outside quotes and links, since
+  its words are not in the text. A `$` counts in quotes too.
 - **So is one whose words don't settle the program**: a path (`./git` can be a
   file chief wrote), an assignment anywhere before a program (`PATH=. curl`,
   `GIT_SSH_COMMAND=… git push`), or a builtin that sets variables or rebinds

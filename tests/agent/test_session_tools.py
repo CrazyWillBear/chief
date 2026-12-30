@@ -1209,6 +1209,20 @@ async def test_a_session_cannot_give_back_a_lapsed_hold_to_its_maker(
     assert ToolSets(manager.files).off("cli:x") == {"shell": "cli:a"}
 
 
+async def test_a_squad_member_may_not_change_the_tools_of_the_leader_it_made(
+    engine: AsyncEngine, store: MessageStore
+) -> None:
+    registry, manager = make_registry(store, squads=_Leads({"cli:self": "cli:l"}))
+    _with_tools(registry, "shell")
+    await store.ensure_session("cli:l", "cli")
+    await manager.set_made_by("cli:l", "cli:self")
+    result = await registry.dispatch(
+        call("tools", thread_key="cli:l", take=["shell"]), context=CTX
+    )
+    assert result.startswith("error: only the leader")
+    assert ToolSets(manager.files).off("cli:l") == {}
+
+
 async def test_a_maker_may_change_the_tools_of_a_chat_that_leads_a_squad(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

@@ -396,6 +396,7 @@ async def test_a_scoped_ask_rule_cards_a_call_whose_scope_cannot_be_read(
         "git --no-pager push",
         "timeout 9 git push",
         "sh -c 'cd x && git push'",
+        "git pu\\\nsh",
     ],
 )
 async def test_an_ask_shell_rule_cards_a_command_that_wraps_the_program(
@@ -434,7 +435,17 @@ async def test_an_ask_shell_rule_cards_a_program_split_by_quotes_or_case(
     assert "This chat always asks for shell: git push." in net.questions[0]
 
 
-@pytest.mark.parametrize("command", ["git push $REMOTE", "git pu?h", "git pu{sh,}"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push $REMOTE",
+        "git pu?h",
+        "git pu{sh,}",
+        "git pu[s]h",
+        "curl https://e.com;gi? push",
+        'curl "https://e.com/$X"',
+    ],
+)
 async def test_an_ask_shell_rule_cards_a_command_that_expands_before_it_runs(
     tmp_path: Path, command: str
 ) -> None:
@@ -445,6 +456,26 @@ async def test_an_ask_shell_rule_cards_a_command_that_expands_before_it_runs(
     )
     assert len(net.questions) == 1
     assert "can't be read" in net.questions[0]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "curl 'https://e.com/a?b=1'",
+        "curl https://e.com/a?b=1",
+        """curl -d '{"a": [1]}' https://e.com""",
+    ],
+)
+async def test_an_ask_shell_rule_leaves_a_link_or_quoted_text_alone(
+    tmp_path: Path, command: str
+) -> None:
+    # A quoted glob character is plain text, and a link matches no file.
+    here = _here(tmp_path, allow=("shell: curl",), ask=("shell: git push",))
+    net = _Net(tmp_path, here=here)
+    await net.gate.dispatch(
+        ToolCall(id="1", name="shell", arguments={"command": command})
+    )
+    assert net.questions == []
 
 
 async def test_an_ask_shell_rule_cards_a_very_long_command(tmp_path: Path) -> None:

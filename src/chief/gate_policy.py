@@ -86,12 +86,16 @@ def recipient_rules(call: ToolCall) -> list[str]:
 # ``=`` ends one, so ``sh -c 'cd x && git push'`` reads as its words.
 _SHELL_WORD = re.compile(r"[A-Za-z0-9_.-]+")
 # Characters a shell expands or globs, so the words it runs are not in the text.
-_EXPANDS = re.compile(r"[${*?]")
+_EXPANDS = re.compile(r"[${*?[]")
+# Text whose glob characters stay as they are: a quoted string, where only ``$``
+# still expands, and a link, which matches no file.
+_NOT_A_GLOB = re.compile(r"""'[^']*'|"[^"]*"|\w+://[^\s;&|()<>]*""")
 
 
 def shell_words_unreadable(command: str) -> bool:
     """Say whether a command expands or globs, so no rule can name its words."""
-    return _EXPANDS.search(command) is not None
+    text = _NOT_A_GLOB.sub(lambda m: "$" if "$" in m[0] else "", command)
+    return _EXPANDS.search(text) is not None
 
 
 def _command_words(command: str) -> list[list[str]]:
@@ -99,6 +103,7 @@ def _command_words(command: str) -> list[list[str]]:
 
     ``git pu''sh`` and ``"gi"t push`` run ``git push``, so both readings count.
     """
+    command = command.replace("\\\n", "")  # a line continuation joins its words
     readings = [command]
     try:
         readings.append(" ".join(shlex.split(command)))
