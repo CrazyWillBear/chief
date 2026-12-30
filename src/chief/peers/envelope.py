@@ -48,11 +48,12 @@ def new_id() -> str:
 
 
 def is_reply_id(reply_to: str | None) -> bool:
-    """Say whether a ``reply_to`` is absent or a message id :func:`new_id` minted.
+    """Say whether a ``reply_to`` is absent or an id a session may be shown.
 
+    That is an id :func:`new_id` minted (``m-``), or a group post's (``p-``).
     Free text is refused: a header prints ``reply_to`` outside the untrusted frame.
     """
-    return reply_to is None or re.fullmatch(r"m-[0-9a-f]{8}", reply_to) is not None
+    return reply_to is None or re.fullmatch(r"[mp]-[0-9a-f]{8}", reply_to) is not None
 
 
 def addressing_of(recipients: Recipients, blind: bool = False) -> str:

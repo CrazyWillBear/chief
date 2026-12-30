@@ -136,6 +136,7 @@ class PeerRouter:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
             refusal. Nothing is sent unless every session can be reached.
         """
+        reply_to = reply_to or None  # a blank one a model filled in is no reply
         if not is_reply_id(reply_to):
             return REPLY_REFUSED
         targets = recipients.threads
@@ -308,6 +309,7 @@ class PeerRouter:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
             refusal.
         """
+        reply_to = reply_to or None  # a blank one a model filled in is no reply
         if not is_reply_id(reply_to):
             return REPLY_REFUSED
         run = self.pool.get(run_id) if self.pool is not None else None
