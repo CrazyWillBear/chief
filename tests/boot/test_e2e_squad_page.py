@@ -483,7 +483,9 @@ async def test_the_squad_page_at_each_width_and_theme(
 
     await page.get_by_role("tab", name="Settings").click()
     await page.locator("#sp-instructions").fill("Ship on Fridays.")
-    await page.locator("#sp-instructions-form button").click()
+    async with page.expect_response("**/squads/instructions"):
+        async with page.expect_response(lambda r: "/squads/page" in r.url):
+            await page.locator("#sp-instructions-form button").click()
     await expect(page.locator("#sp-instructions")).to_have_value("Ship on Fridays.")
     if shots:
         await page.screenshot(
@@ -502,10 +504,20 @@ async def test_settings_save_the_instructions_and_a_refusal_keeps_the_typed_text
     box = page.locator("#sp-instructions")
     save = page.locator("#sp-instructions-form button")
 
+    async def save_and_repaint() -> None:
+        # A save resets the box; the page's refetch after it puts the saved text back.
+        async with page.expect_response("**/squads/instructions"):
+            async with page.expect_response(lambda r: "/squads/page" in r.url):
+                await save.click()
+
     await box.fill("Ship on Fridays.")
-    await save.click()
+    await save_and_repaint()
     await expect(box).to_have_value("Ship on Fridays.")
     [crew] = await _squads(app).all()
+    assert squad_instructions_file(crew.key).read_text() == "Ship on Fridays.\n"
+
+    # Saving again with nothing typed must keep the saved text, not a stale default.
+    await save_and_repaint()
     assert squad_instructions_file(crew.key).read_text() == "Ship on Fridays.\n"
 
     too_long = "x" * (SESSION_INSTRUCTIONS_MAX_CHARS + 1)
