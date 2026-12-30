@@ -28,6 +28,7 @@ from chief.peers.envelope import (
     PeerMessage,
     addressing_of,
     direct_row,
+    is_reply_id,
     mail_row,
     new_id,
     render,
@@ -41,6 +42,8 @@ from chief.persistence.store import MessageStore
 from chief.policy import Audience
 from chief.recipients import Recipients
 from chief.squads.text import CHIEF
+
+REPLY_REFUSED = "error: reply_to must be the id of a message, like m-0a1b2c3d"
 
 # (channel, thread): run a turn on the thread's unread mail, if it has any.
 WakeMail = Callable[[str, str], Awaitable[None]]
@@ -133,6 +136,8 @@ class PeerRouter:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
             refusal. Nothing is sent unless every session can be reached.
         """
+        if not is_reply_id(reply_to):
+            return REPLY_REFUSED
         targets = recipients.threads
         if sender in targets:
             return "error: you can't send a message to yourself"
@@ -303,6 +308,8 @@ class PeerRouter:
             The tool result: ``sent <id> …``, or an ``error: …`` string on
             refusal.
         """
+        if not is_reply_id(reply_to):
+            return REPLY_REFUSED
         run = self.pool.get(run_id) if self.pool is not None else None
         if run is None or self.pool is None:
             return "error: this subagent is no longer running"
