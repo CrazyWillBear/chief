@@ -6,7 +6,7 @@ only go back to the chat the turn came from. The owner's own handle is refused.
 
 from collections.abc import Awaitable, Callable
 
-from chief.agent.text_owner import IMESSAGE_CHANNEL
+from chief.agent.text_owner import IMESSAGE_CHANNEL, Unconfirmed
 from chief.handover import DESKTOP_CLOSED, desktop_closed
 from chief.policy import GROUP_THREAD, Audience
 from chief.provider.base import ToolSpec
@@ -62,6 +62,9 @@ def register_reply_tool(
                 await imsg("send", "--chat-identifier", thread, "--text", text)
             else:
                 await send(thread, text)
+        except Unconfirmed as doubt:
+            # No error: the loop would say that nothing went out.
+            return f"{REPLIED}, but {doubt}"
         except (OSError, RuntimeError, ValueError, KeyError) as error:
             return f"error: reply did not send: {error}"
         return REPLIED

@@ -3,6 +3,7 @@
 import pytest
 
 from chief.agent.chat_reply import REPLIED, register_reply_tool
+from chief.agent.text_owner import Unconfirmed
 from chief.handover import BOOT, DESKTOP_CLOSED, JOB_ENV
 from chief.provider.base import ToolCall
 from chief.recipients import REPLY
@@ -30,8 +31,12 @@ class FakeImsg:
         raise RuntimeError(f"imsg failed: unexpected arguments {argv}")
 
 
-def _registry(sent: list[tuple[str, str]], imsg: FakeImsg) -> ToolRegistry:
+def _registry(
+    sent: list[tuple[str, str]], imsg: FakeImsg, error: Exception | None = None
+) -> ToolRegistry:
     async def send(thread: str, text: str) -> None:
+        if error is not None:
+            raise error
         sent.append((thread, text))
 
     registry = ToolRegistry()
@@ -116,6 +121,15 @@ async def test_a_failed_send_is_reported_to_the_model() -> None:
         _call("hi"), ToolContext(GROUP, "imessage")
     )
     assert result == "error: reply did not send: imsg failed: no chat"
+
+
+async def test_an_unconfirmed_reply_counts_but_chief_hears_of_the_doubt() -> None:
+    """Told that nothing was sent, the model would send it again."""
+    result = await _registry([], FakeImsg(), Unconfirmed()).dispatch(
+        _call("hi"), ToolContext(THREAD, "imessage")
+    )
+    assert result.startswith("ok: sent to this chat")
+    assert "not confirmed" in result and "Do not send it again" in result
 
 
 @pytest.mark.parametrize("thread", [THREAD, GROUP], ids=["one-to-one", "group"])
