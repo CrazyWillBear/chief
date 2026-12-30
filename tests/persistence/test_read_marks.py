@@ -1,5 +1,6 @@
 """How far the owner has read each chat: a mark on its session row, moved forward."""
 
+import asyncio
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -122,3 +123,13 @@ async def test_a_mark_in_the_future_leaves_nothing_unseen(store: MessageStore) -
     future = datetime.now(UTC).timestamp() + 3600
     await store.set_read_to("web:a", future)
     assert await store.unseen() == {}
+
+
+async def test_racing_moves_never_take_the_mark_back(store: MessageStore) -> None:
+    await store.ensure_session("web:a", "web")
+    base = time.time()
+    # Moves that land concurrently, in any order: the mark must end at the newest.
+    await asyncio.gather(
+        *(store.set_read_to("web:a", base + i) for i in range(20))
+    )
+    assert await store.set_read_to("web:a", base + 19) is False

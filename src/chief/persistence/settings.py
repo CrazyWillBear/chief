@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
 from chief.persistence.db import SessionFactory
@@ -203,15 +203,19 @@ class SessionSettings:
         """
         moment = datetime.fromtimestamp(at, UTC)
         async with self._factory() as db:
-            row = await db.get(SessionRow, thread_key)
-            if row is None:
-                return False
-            # SQLite drops the zone; the column holds UTC.
-            if row.read_to is not None and row.read_to.replace(tzinfo=UTC) >= moment:
-                return False
-            row.read_to = moment
+            # One conditional write: a read of the mark then a write of it would let
+            # an older move overwrite a newer one that landed in between.
+            moved = await db.scalar(
+                update(SessionRow)
+                .where(
+                    SessionRow.thread_key == thread_key,
+                    or_(SessionRow.read_to.is_(None), SessionRow.read_to < moment),
+                )
+                .values(read_to=moment)
+                .returning(SessionRow.thread_key)
+            )
             await db.commit()
-            return True
+            return moved is not None
 
     async def _row_value[T](
         self, thread_key: str, column: InstrumentedAttribute[T]
