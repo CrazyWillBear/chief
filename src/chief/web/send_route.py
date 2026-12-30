@@ -35,6 +35,7 @@ def build_send_routes(
     handle: HandleMessage,
     inject: Inject,
     send_now: SendNow,
+    routable: Callable[[str], bool],
     typing_refusal: Callable[[str], Awaitable[str | None]],
 ) -> list[Route]:
     """Build the ``POST /send`` and ``POST /send/now`` routes.
@@ -49,6 +50,7 @@ def build_send_routes(
         handle: Runs a queued message as a turn.
         inject: Offers text to a thread's running turn.
         send_now: Moves a queued message into its thread's running turn.
+        routable: Says whether this chief can send on a channel at all.
         typing_refusal: Says why the owner can't type to a thread (a finished
             session); None when they can.
 
@@ -76,6 +78,11 @@ def build_send_routes(
             # one-to-one adapter; the cockpit keeps groups view-only.
             return PlainTextResponse(
                 "group threads are view-only — send with imsg", status_code=400
+            )
+        if not routable(channel):
+            # No adapter here to carry the reply, so the turn would die unseen.
+            return PlainTextResponse(
+                f"can't reach {channel} chats from this chief", status_code=409
             )
         text = str(body["text"])
         message = Message(

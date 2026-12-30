@@ -322,6 +322,17 @@ class Dispatcher:
         """
         return self._adapters[channel]
 
+    def routable(self, channel: str) -> bool:
+        """Say whether this chief has an adapter that can send on a channel.
+
+        Args:
+            channel: Channel name.
+
+        Returns:
+            True when an adapter is registered for the channel.
+        """
+        return channel in self._adapters
+
     def track(self, message: Message, command: bool = False) -> TurnTicket:
         """Record a message the moment chief holds it.
 
@@ -1008,7 +1019,8 @@ class Dispatcher:
                 result = await session.run_outcome_turn(
                     on_delta,
                     message.sender,
-                    # Stored by now, so a restart it fires owes no replay.
+                    # Stored by now; a restart it fires leaves this turn's record
+                    # open, so the next boot replays it and answers the outcome.
                     before=self._restart.fire_if_requested if self._restart else None,
                     on_tool=on_tool,
                     on_tool_result=on_tool_result,

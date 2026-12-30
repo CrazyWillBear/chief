@@ -22,9 +22,11 @@ from starlette.applications import Starlette
 from chief.adapters.base import Message
 from chief.adapters.imessage_fifo import ThreadFifo
 from chief.agent.manager import SessionManager
-from chief.agent.restart_gate import NullTicket, TurnTicket
+from chief.agent.restart_gate import NullTicket, RestartBoundary, TurnTicket
+from chief.approval_tools import outcome_pair
 from chief.bus import Event, EventBus
 from chief.dispatch import Dispatcher
+from chief.gate_outcomes import Outcome
 from chief.persistence.store import MessageStore
 from chief.provider.base import ProviderError
 from chief.restart.controller import RestartController
@@ -41,6 +43,7 @@ def make_dispatcher(
     log: InflightLog,
     gate: RestartController | None = None,
     bus: EventBus | None = None,
+    restart: RestartBoundary | None = None,
 ) -> tuple[Dispatcher, CapturingAdapter]:
     manager = SessionManager(
         provider=provider,
@@ -51,7 +54,7 @@ def make_dispatcher(
         max_concurrent=4,
         restart_gate=gate or RestartController(lambda: None),
     )
-    dispatcher = Dispatcher(manager, inflight=log, bus=bus)
+    dispatcher = Dispatcher(manager, inflight=log, bus=bus, restart=restart)
     adapter = CapturingAdapter("cli")
     dispatcher.register(adapter)
     return dispatcher, adapter
@@ -512,6 +515,7 @@ async def test_a_web_message_the_failed_turn_hands_back_is_answered_once(
         dispatcher.handle,
         dispatcher.try_inject,
         dispatcher.send_now,
+        lambda _channel: True,
         takes_messages,
     )
     transport = httpx.ASGITransport(Starlette(routes=routes))
@@ -552,3 +556,31 @@ def test_a_record_from_before_the_flag_loads_as_a_plain_message(
     path.write_text(json.dumps(data))
     [turn] = InflightLog(tmp_path).take_interrupted()
     assert (turn.text, turn.command) == ("hi", False)
+
+
+class _Exec(BaseException):
+    """Stands in for ``execv``, which never returns (so no turn catches it)."""
+
+
+class _PendingRestart:
+    async def fire_if_requested(self) -> None:
+        raise _Exec
+
+
+async def test_an_outcome_a_restart_fires_before_is_answered_after_the_reboot(
+    store: MessageStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider([text_turn("the answer")])
+    dispatcher, _ = make_dispatcher(
+        provider, store, InflightLog(tmp_path), restart=_PendingRestart()
+    )
+    await store.ensure_session("cli:t", "cli")
+    outcome = outcome_pair(1, Outcome("approved", "approved #1: shell ls: done"))
+    with pytest.raises(_Exec):
+        await dispatcher.deliver_outcome("cli", "cli:t", outcome)
+    # The exec is what ends the process: the outcome's record is still open.
+    assert leftovers(tmp_path) == [("", False)]
+
+    reboot, _ = make_dispatcher(provider, store, InflightLog(tmp_path))
+    await asyncio.gather(*await boot(reboot, InflightLog(tmp_path)))
+    assert len(provider.calls) == 1  # the owed reply is given, not dropped

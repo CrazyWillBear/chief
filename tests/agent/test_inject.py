@@ -541,7 +541,8 @@ async def test_outcomes_delivered_mid_turn_land_after_it_and_run_one_turn(
         *["assistant", "tool"] * 2,
         "assistant",
     ]
-    assert stored[4:8] == [*first, *second]
+    # They arrived at the same moment, so either may be first; no pair is split.
+    assert stored[4:8] in ([*first, *second], [*second, *first])
     assert len(provider.calls) == 3
     assert adapter.sent == [("cli:t", "started"), ("cli:t", "noted both")]
 

@@ -84,7 +84,9 @@ def to_anthropic_request(
         "model": model,
         "max_tokens": max_tokens,
         "stream": True,
-        "messages": _turns([m for m in messages if m["role"] != "system"]),
+        "messages": _opening_user(
+            _turns([m for m in messages if m["role"] != "system"])
+        ),
     }
     if system:
         body["system"] = "\n\n".join(system)
@@ -96,6 +98,18 @@ def to_anthropic_request(
             for t in tools
         ]
     return body
+
+
+# The API wants a conversation to open with a user turn. A transcript can open on
+# an assistant one (an approval outcome after /clear), so a line goes in front of it
+# here, in the request only; the stored transcript keeps no such line.
+_OPENING = "(earlier messages are not shown)"
+
+
+def _opening_user(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if turns and turns[0]["role"] == "user":
+        return turns
+    return [{"role": "user", "content": [{"type": "text", "text": _OPENING}]}, *turns]
 
 
 def _turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -366,3 +366,20 @@ def test_wire_still_hoists_the_prompt_and_compaction_note() -> None:
         {"type": "text", "text": "<hook>recall</hook>"},
         {"type": "text", "text": "now"},
     ]
+
+
+def test_a_transcript_that_opens_on_an_assistant_turn_gets_a_user_line_first() -> None:
+    # After /clear, an approval outcome is the first thing in the transcript.
+    call = {
+        "id": "approval_1_x",
+        "type": "function",
+        "function": {"name": "approval_result", "arguments": '{"card": 1}'},
+    }
+    stored: list[dict[str, Any]] = [
+        {"role": "assistant", "content": None, "tool_calls": [call], "synthetic": "x"},
+        {"role": "tool", "tool_call_id": "approval_1_x", "content": "approved #1"},
+    ]
+    body = to_anthropic_request("m", for_model(stored), [], max_tokens=10)
+    assert body["messages"][0]["role"] == "user"
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
+    assert len(stored) == 2  # the line is added to the request, never stored
