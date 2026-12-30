@@ -67,8 +67,9 @@ doing. Trust it over asking for status.
 
 **Report each result once.** For a task, the note that marks it done is the report: it
 wakes the leader and goes to the tasks that waited on it, so don't also send it as a
-message. A temporary member reports by finishing. For work that is not a task, a member
-sends its result with `send_msg`.
+message. A temporary member reports by finishing. A member with no `squad_task` (an iMessage
+chat with someone else) reports a task by `send_msg`, and you mark that task done
+yourself. For work that is not a task, a member sends its result with `send_msg`.
 
 A member messages only its squad, or a session that messaged it, and a schedule or
 monitor it sets wakes only its squad. Members don't report to the owner; the leader does.
