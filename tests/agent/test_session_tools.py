@@ -284,6 +284,36 @@ async def test_a_chat_with_other_people_passes_on_its_named_list_and_extras(
     assert manager.files.tools("+15558888") == block
 
 
+@pytest.mark.parametrize(
+    ("block", "copied"),
+    [
+        ("{on: [shell]}", None),
+        ("{on: [shell], off: {x: owner}}", {"off": {"x": "owner"}}),
+    ],
+)
+async def test_an_owner_chat_on_everything_passes_on_no_extras(
+    store: MessageStore, block: str, copied: dict[str, object] | None
+) -> None:
+    await store.ensure_session(OWNER, "imessage")
+    write_settings(OWNER, f"tools: {block}\n")
+    audience = partial(owner_audience, owner_handles=(OWNER,))
+    registry, manager = make_registry(store, owner_handles=(OWNER,), audience=audience)
+    maker = ToolContext(OWNER, "imessage")
+    await registry.dispatch(call("create", thread_key="+15558888"), context=maker)
+    assert await manager.channel("+15558888") == "imessage"
+    assert manager.files.tools("+15558888") == copied
+    sets = ToolSets(manager.files)
+    assert not sets.admits("+15558888", "shell", other_people=True)
+
+
+async def test_a_chat_with_other_people_passes_on_extras_to_its_default_list(
+    store: MessageStore,
+) -> None:
+    registry, manager = await make_shared_maker(store, "tools: {on: [shell]}\n")
+    await registry.dispatch(call("create", thread_key="+15558888"), context=SHARED)
+    assert manager.files.tools("+15558888") == {"set": ["texting"], "on": ["shell"]}
+
+
 async def test_create_copies_the_makers_hidden_mcp_tools(
     engine: AsyncEngine, store: MessageStore
 ) -> None:

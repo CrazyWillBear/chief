@@ -260,7 +260,9 @@ class ToolSets:
         self._files.set_tools_off(thread_key, off)
 
     def set_list(self, thread_key: str, names: list[str]) -> None:
-        """Choose the lists a session is offered from; [] gives every tool back.
+        """Choose the lists a session is offered from.
+
+        [] leaves none, and drops the tools added on top of them.
 
         Args:
             thread_key: The session.

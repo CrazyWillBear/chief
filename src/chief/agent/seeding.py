@@ -71,6 +71,21 @@ def _name_lists(
     limits["tools"] = {"set": lists, **(tools if isinstance(tools, dict) else {})}
 
 
+def _drop_unused_extras(limits: dict[str, object]) -> None:
+    """Drop an owner chat's ``on`` tools when it names no list.
+
+    They do nothing there, but would count in a chat with other people.
+    """
+    tools = limits.get("tools")
+    if not isinstance(tools, dict) or "set" in tools:
+        return
+    kept = {key: value for key, value in tools.items() if key != "on"}
+    if kept:
+        limits["tools"] = kept
+    else:
+        del limits["tools"]
+
+
 async def create_made(
     manager: SessionManager,
     aliases: frozenset[str],
@@ -123,6 +138,8 @@ async def create_made(
     # An unknown maker has no channel, which counts as a chat with other people.
     if not manager.owner_only(await manager.channel(maker) or "", maker):
         _name_lists(manager, limits, maker, thread_key, channel)
+    else:
+        _drop_unused_extras(limits)
     # The limits go in before the row, so a chat that exists always has them.
     try:
         manager.files.set_limits(thread_key, limits)

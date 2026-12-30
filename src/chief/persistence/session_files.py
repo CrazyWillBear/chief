@@ -373,7 +373,9 @@ class SessionFiles:
         self._store(thread_key, "tools", block or None)
 
     def set_tools_list(self, thread_key: str, names: list[str]) -> None:
-        """Set the tool lists a chat is offered from; [] clears them.
+        """Set the tool lists a chat is offered from.
+
+        [] clears them, and the tools added on top of them.
 
         Args:
             thread_key: The chat.
@@ -389,6 +391,7 @@ class SessionFiles:
             block["set"] = names[0] if len(names) == 1 else list(names)
         else:
             block.pop("set", None)
+            block.pop("on", None)
         self._store(thread_key, "tools", block or None)
 
     def limits_of(self, source: str) -> dict[str, object]:

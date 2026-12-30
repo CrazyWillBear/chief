@@ -866,6 +866,15 @@ def test_set_tools_list_round_trips_and_clears(tmp_path: Path) -> None:
     assert files.tools("cli:t") is None
 
 
+def test_clearing_the_tool_list_drops_the_tools_added_on_top(tmp_path: Path) -> None:
+    files = SessionFiles(tmp_path)
+    files.set_tools_list("cli:t", ["texting"])
+    files.set_tool("cli:t", "shell", "on")
+    files.set_tool("cli:t", "web_fetch", "off")
+    files.set_tools_list("cli:t", [])
+    assert files.tools("cli:t") == {"off": {"web_fetch": OWNER_HOLDER}}
+
+
 def test_set_tool_writes_an_extra_on_top_of_a_list(tmp_path: Path) -> None:
     files = SessionFiles(tmp_path)
     files.set_tools_list("cli:t", ["texting"])
