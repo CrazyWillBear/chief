@@ -548,7 +548,7 @@ async def test_mcp_hide_change_is_refused_with_no_card_path(
 async def test_mcp_hide_clears_another_thread_with_a_card(
     engine: AsyncEngine, store: MessageStore
 ) -> None:
-    card = _Card(Approval.ALWAYS)  # nothing to persist: just this one yes
+    card = _Card(Approval.ONCE)  # nothing to persist: just this one yes
     registry, manager = make_registry(store, ask=card)
     await store.ensure_session("cli:other", "cli")
     await registry.dispatch(
