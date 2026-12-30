@@ -1661,7 +1661,7 @@ class _Scoped:
         self._audit = tmp_path / "audit.jsonl"
         registry = ToolRegistry()
 
-        for name in ("t", "p"):
+        for name in ("t", "p", "send_msg"):
 
             async def run(_name: str = name, **_: object) -> str:
                 self.ran.append(_name)
@@ -1754,6 +1754,30 @@ async def test_a_two_argument_scope_matches_only_the_exact_pair(
     await box.gate.dispatch(_call("t", item="A", command="y"))
     await box.gate.dispatch(_call("t", item="B", command="x"))
     assert len(box.questions) == 3
+
+
+_TO_ONLY = {"send_msg": AlwaysScope(args=("to",))}
+
+
+async def test_always_on_a_send_covers_only_the_recipients_it_named(
+    tmp_path: Path,
+) -> None:
+    box = _Scoped(tmp_path, scope=_TO_ONLY)
+    await box.gate.dispatch(_call("send_msg", to="web:a"))
+    await box.settle()
+    assert box.promoted == ['send_msg(to="web:a")']
+    assert await box.gate.dispatch(_call("send_msg", to="web:a")) == "ok"
+    await box.gate.dispatch(_call("send_msg", to="web:a", cc=["web:b"]))
+    assert len(box.questions) == 2
+
+
+async def test_always_on_a_send_with_a_copy_saves_no_rule(tmp_path: Path) -> None:
+    box = _Scoped(tmp_path, scope=_TO_ONLY)
+    await box.gate.dispatch(_call("send_msg", to="web:a", bcc=["web:b"]))
+    await box.settle()
+    assert box.promoted == []
+    await box.gate.dispatch(_call("send_msg", to="web:a", bcc=["web:b"]))
+    assert len(box.questions) == 2 and box.ran == ["send_msg"]
 
 
 async def test_a_hook_scoped_rule_follows_the_hooks_value(tmp_path: Path) -> None:
