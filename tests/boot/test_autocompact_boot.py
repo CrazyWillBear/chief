@@ -7,11 +7,16 @@ from chief.config import load_config
 from tests.boot.test_app import boot, make_config, read_finals, send_frame, shutdown
 from tests.fakes import FakeProvider
 
+# A window pinned here, so the boot never fetches OpenRouter's metadata: the 200k
+# default must not be capped by a 60k fallback on an offline machine.
+WINDOWS = {"test-model": 300_000}
+
 
 async def test_the_default_it_sets_is_written_to_config_and_applies_after_a_restart(
     tmp_path: Path, sock_path: Path
 ) -> None:
-    app, streams = await boot(make_config(tmp_path, sock_path), FakeProvider([]))
+    config = make_config(tmp_path, sock_path, compaction_windows=WINDOWS)
+    app, streams = await boot(config, FakeProvider([]))
     try:
         send_frame(streams, "/autocompact default 200", thread="t1")
         reply = (await read_finals(streams, 1))[0]["text"]
@@ -25,6 +30,7 @@ async def test_the_default_it_sets_is_written_to_config_and_applies_after_a_rest
         load_config(Path("config.yaml")),
         db_path=tmp_path / "chief.db",
         socket_path=sock_path,
+        compaction_windows=WINDOWS,
     )
     app, streams = await boot(restarted, FakeProvider([]))
     try:
