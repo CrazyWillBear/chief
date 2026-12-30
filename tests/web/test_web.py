@@ -117,6 +117,7 @@ def build_app(
         handle,
         inject,
         send_now,
+        lambda _channel: True,  # these tests send to imessage and cli too
         monitors,
         store,
         _palette,
