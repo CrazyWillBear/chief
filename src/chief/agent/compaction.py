@@ -8,12 +8,14 @@ chars/4 estimate — coarse, but it only needs to keep us far from the window
 edge. A compaction that fails raises :class:`CompactionError` and changes
 nothing; callers decide whether that is fatal (it never is for a turn).
 
-The threshold is ``ratio * window``, where the window tracks the thread's
-*current* model (resolved per turn by :class:`~chief.agent.windows.WindowResolver`)
-and ``ratio`` and the keep-rules come from the ``compaction:`` config block — all
-owner-configurable. ``force=True`` (the ``/compact`` command, and idle compaction
-in :mod:`~chief.agent.idle_compact`) bypasses the threshold and compacts whatever
-old history exists. What stays
+The threshold is a token limit (:class:`Limit`): the chat's own ``/autocompact``
+number, else the default number, else the shipped 300k. It is capped at 80% of the
+window (which tracks the thread's *current* model, resolved per turn by
+:class:`~chief.agent.windows.WindowResolver`) and raised to the floor, the least
+the prompt, tools and kept messages allow. A ``compaction.ratio`` other than the
+shipped 0.40 decides, as ``ratio * window``, while no number is set. ``force=True``
+(the ``/compact`` command, and idle compaction in :mod:`~chief.agent.idle_compact`)
+bypasses the threshold and compacts whatever old history exists. What stays
 verbatim, and how kept tool output is trimmed, is
 :mod:`~chief.agent.compaction_keep`.
 
@@ -25,6 +27,7 @@ long transcript costs most and helps least; owner threads keep the window.
 
 import json
 import logging
+import math
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,7 +50,11 @@ Budgeted = Callable[[str, str], bool]  # (thread_key, channel) -> under the budg
 
 logger = logging.getLogger(__name__)
 
+# The config template used to write this value, so it counts as "no ratio chosen".
 DEFAULT_RATIO = 0.40
+DEFAULT_LIMIT_TOKENS = 300_000
+# Leaves room in the window for the reply, the note and the chars/4 estimate's error.
+SAFE_RATIO = 0.8
 KEEP_CHAT = 10
 KEEP_RECENT = 20
 TRIM_TOOL_TOKENS = 1000
@@ -61,6 +68,32 @@ class CompactResult:
 
     status: Literal["compacted", "nothing", "busy", "failed"]
     message: str  # what ``/compact`` replies with
+
+
+def _safe_tokens(window: int) -> int:
+    """The most of a model's window a compaction limit may take."""
+    return int(window * SAFE_RATIO)
+
+
+@dataclass(frozen=True)
+class Limit:
+    """A chat's compaction limit and where it came from.
+
+    ``tokens`` is the threshold that counts. ``asked`` is the number the owner or
+    the default set, None on the ratio path. ``floor`` is the least a limit can be
+    for this transcript, and ``window`` the model's context window.
+    """
+
+    tokens: int
+    source: Literal["chat", "default", "ratio"]
+    asked: int | None
+    window: int
+    floor: int
+
+    @property
+    def safe(self) -> int:
+        """The most this model may take as a limit."""
+        return _safe_tokens(self.window)
 
 
 async def announce(notice: Callable[[], Awaitable[None]] | None) -> None:
@@ -128,6 +161,7 @@ class Compactor:
         resolver: WindowSource,
         *,
         ratio: float = DEFAULT_RATIO,
+        limit_tokens: int = 0,
         keep_chat: int = KEEP_CHAT,
         keep_recent: int = KEEP_RECENT,
         trim_tool_tokens: int = TRIM_TOOL_TOKENS,
@@ -143,7 +177,10 @@ class Compactor:
             model: The model that writes a note when the caller names none,
                 also the default for window lookups.
             resolver: Resolves a model name to its context window.
-            ratio: Fraction of the window at which compaction triggers.
+            ratio: Fraction of the window that triggers compaction when no
+                token number is set; the shipped 0.40 means none was chosen.
+            limit_tokens: The default token limit for chats without their own;
+                0 means none is set. Live: ``/autocompact default`` changes it.
             keep_chat: Chat messages kept verbatim past the summary note.
             keep_recent: Cap on kept messages of any kind, tool steps included.
             trim_tool_tokens: Tokens a kept tool result or call argument may
@@ -159,6 +196,7 @@ class Compactor:
         self._model = model
         self._resolver = resolver
         self._ratio = ratio
+        self.default_tokens = limit_tokens
         self._keep_chat = keep_chat
         self._keep_recent = keep_recent
         self._trim_tool_tokens = trim_tool_tokens
@@ -180,6 +218,7 @@ class Compactor:
         focus: str | None = None,
         tools: Sequence[ToolSpec] = (),
         on_usage: OnUsage | None = None,
+        own_limit: int | None = None,
     ) -> list[dict[str, Any]] | None:
         """Compact ``messages`` into a model-written note plus the kept tail.
 
@@ -201,6 +240,8 @@ class Compactor:
                 request's cached prefix the thread's own.
             on_usage: Sees the usage of each model call the note takes as it
                 lands, those of a failed compaction too.
+            own_limit: The chat's own token limit, if it has one; it beats the
+                default and the ratio. Ignored when ``force`` is set.
 
         Returns:
             The compacted transcript, or None when nothing needs compacting.
@@ -214,7 +255,9 @@ class Compactor:
         )
         if split is None:
             return None
-        if not force and not await self._due(messages, split, model, thread, overhead):
+        if not force and not await self._due(
+            messages, split, model, thread, overhead, own_limit
+        ):
             return None
         prompt = instruction(self._prompt_file, split, focus, self._note_max_tokens)
         await announce(on_start)
@@ -240,10 +283,53 @@ class Compactor:
         messages: list[dict[str, Any]],
         model: str | None = None,
         overhead: int = 0,
-    ) -> tuple[int, int, int]:
-        """(estimated tokens, compaction threshold, window) for a transcript."""
+        own_limit: int | None = None,
+    ) -> tuple[int, Limit]:
+        """Estimate a transcript's tokens and the limit it is compared against.
+
+        Args:
+            messages: The thread's transcript.
+            model: The model whose window caps the limit; the compactor's own
+                model when None.
+            overhead: Tokens sent besides the transcript.
+            own_limit: The chat's own token limit, if it has one.
+
+        Returns:
+            The estimated tokens (transcript plus overhead) and the limit.
+        """
         window = await self._resolver.resolve(model or self._model)
-        return estimate_tokens(messages) + overhead, int(self._ratio * window), window
+        floor = self._floor(messages, overhead)
+        used = estimate_tokens(messages) + overhead
+        if (
+            own_limit is None
+            and not self.default_tokens
+            and self._ratio != DEFAULT_RATIO
+        ):
+            return used, Limit(int(self._ratio * window), "ratio", None, window, floor)
+        source: Literal["chat", "default"] = "chat" if own_limit else "default"
+        asked = own_limit or self.default_tokens or DEFAULT_LIMIT_TOKENS
+        tokens = min(max(asked, floor), _safe_tokens(window))
+        return used, Limit(tokens, source, asked, window, floor)
+
+    def _floor(self, messages: list[dict[str, Any]], overhead: int) -> int:
+        """The least limit that keeps a compacted transcript under itself.
+
+        Counts what a compaction leaves behind: the tokens sent besides the
+        transcript, the note at its cap, and the kept tail. A leading note is
+        replaced by the new one, so it is not counted.
+        """
+        split = split_tail(
+            messages, keep_chat=self._keep_chat, keep_recent=self._keep_recent
+        )
+        kept = split.kept if split else messages
+        if kept and is_note(kept[0]):
+            kept = kept[1:]
+        tokens = (
+            overhead
+            + self._note_max_tokens
+            + estimate_tokens(trim_messages(kept, self._trim_tool_tokens))
+        )
+        return math.ceil(tokens / 1000) * 1000
 
     async def _due(
         self,
@@ -252,6 +338,7 @@ class Compactor:
         model: str | None,
         thread: tuple[str, str] | None,
         overhead: int = 0,
+        own_limit: int | None = None,
     ) -> bool:
         if (
             self._message_budget > 0
@@ -264,5 +351,5 @@ class Compactor:
             and message_tokens(split.old) >= self._message_budget // 4
         ):
             return True
-        used, threshold, _ = await self.usage(messages, model, overhead)
-        return used >= threshold
+        used, limit = await self.usage(messages, model, overhead, own_limit)
+        return used >= limit.tokens

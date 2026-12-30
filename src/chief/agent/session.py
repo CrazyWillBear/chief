@@ -955,14 +955,14 @@ class Session:
         """
         if self._compactor is None:
             return "compaction is not configured"
-        used, threshold, window = await self._compactor.usage(
+        used, limit = await self._compactor.usage(
             self._messages, self.model, self._overhead
         )
-        pct = round(100 * used / threshold) if threshold else 0
+        pct = round(100 * used / limit.tokens) if limit.tokens else 0
         return (
-            f"~{used // 1000}k / {threshold // 1000}k tokens before compaction "
-            f"({pct}%), window {window // 1000}k, {len(self._messages)} messages, "
-            f"model {self.model}"
+            f"~{used // 1000}k / {limit.tokens // 1000}k tokens before compaction "
+            f"({pct}%), window {limit.window // 1000}k, "
+            f"{len(self._messages)} messages, model {self.model}"
         )
 
     async def compact(self, focus: str | None = None) -> CompactResult:
